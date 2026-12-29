@@ -11,7 +11,7 @@ use crossterm::event::{
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::ModelNames;
 use servo_agent_sdk::display_safe;
-use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed};
+use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed, WorkflowNews};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, BrowserCell, CallId, ContentPart, Escalation,
     Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, NetworkGrant, NoticeKind,
@@ -20,7 +20,7 @@ use servo_agent_sdk::{
     WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
-    CHATS_DIR, CommandLevel, Delivery, MentionedFile, Notifications, StreamItem,
+    CHATS_DIR, CommandLevel, Delivery, MentionedFile, Notifications, SessionId, StreamItem,
     SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
 };
 use servo_agent_sdk::{MemoryCounts, MemoryTouch};
@@ -56,7 +56,7 @@ pub(crate) use blocks::{Blocks, BlocksRef};
 use conversation::Own;
 pub(crate) use conversation::{Compactor, Conversation};
 use editing::{Ask, Editing};
-use modal::Modal;
+pub(crate) use modal::Modal;
 
 /// How much of a running command's output is kept to draw.
 ///
@@ -327,10 +327,11 @@ pub(crate) enum Block {
         /// The files the message carried, in the order it was sent. A line the
         /// surface typed itself carries none.
         attachments: Vec<Attachment>,
-        /// The stretches of `text` that name a real command or skill, drawn in
-        /// the tone the field gave them. Only a line the surface echoed knows
-        /// which of its bytes were typed, so a line read back from a log has none.
-        marks: Vec<Range<usize>>,
+        /// The stretches of `text` that name a real command or skill, or an input of a
+        /// workflow, in the tone the field gave them. Only a line the surface echoed
+        /// knows which of its bytes were typed, so a line read back from a log has none,
+        /// but for one that asked for a workflow.
+        marks: Vec<(Range<usize>, Role)>,
         /// The stretches that name an agent, as the log says.
         agents: Vec<Range<usize>>,
     },
@@ -389,6 +390,8 @@ pub(crate) enum Block {
     Output(String),
     /// Something the session could not do, or wants read.
     Note { kind: NoteKind, text: String },
+    /// What happened to a run of a workflow.
+    Workflow(WorkflowNews),
     /// A remark that names models, drawn as a [`Feedback`](NoteKind::Feedback) note.
     Models(ModelsNote),
     /// Something to look twice at, and the specific way to resolve it.
@@ -1473,6 +1476,7 @@ impl Question {
 
     /// Show `look` beside its words.
     pub(crate) fn with_look(mut self, look: QuestionLook) -> Self {
+        self.pick = look.first.min(self.choices.len().saturating_sub(1));
         self.look = look;
         self
     }
@@ -2381,8 +2385,8 @@ impl App {
         changed |= self.hovers();
         changed |= self.proof.came();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
-        if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
-        {
+        let runs = self.background_jobs + self.live_agents > 0 || self.workflow.is_some();
+        if runs && self.adornment_ticks.is_multiple_of(WEDGE) {
             changed = true;
         }
         // The list has a wedge of its own while GitHub is asked.
@@ -2700,12 +2704,37 @@ impl App {
         (self.viewport / 2).max(1)
     }
 
+    /// Show the agent whose session is `agent` over what a command has up. What is given back
+    /// ends when the person leaves it.
+    pub(crate) fn open_agent(&mut self, agent: SessionId) -> oneshot::Receiver<()> {
+        let modal = self.modal.take();
+        let (screen, gone) = crate::agents::Screen::over(self, modal, agent);
+        self.agents = Some(screen);
+        gone
+    }
+
+    /// Close what [`open_agent`](Self::open_agent) opened, unless the person has.
+    pub(crate) fn leave_agent(&mut self) {
+        let screen = self.agents.as_ref();
+        if screen.is_some_and(crate::agents::Screen::is_over) {
+            self.leave_agents();
+        }
+    }
+
+    /// Close the `/agents` screen, and give its place back to what a command had up.
+    pub(crate) fn leave_agents(&mut self) {
+        let beneath = self.agents.take().and_then(crate::agents::Screen::beneath);
+        if beneath.is_some() && self.modal.is_none() {
+            self.modal = beneath;
+        }
+    }
+
     /// Do what a key or a click came to on the `/agents` screen.
     fn agents_said(&mut self, outcome: crate::agents::Outcome) -> Action {
         match outcome {
             crate::agents::Outcome::Stay => Action::None,
             crate::agents::Outcome::Close => {
-                self.agents = None;
+                self.leave_agents();
                 Action::None
             }
             crate::agents::Outcome::Ask(ask) => Action::Agents(ask),
@@ -2718,6 +2747,12 @@ impl App {
     /// on. Says whether anything moved, so a notch that changed nothing draws no
     /// frame.
     pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
+        if matches!(
+            event.kind,
+            MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight
+        ) {
+            return self.modal_wheel(event).unwrap_or(false);
+        }
         let Some(down) = notch(event) else {
             return false;
         };
@@ -3627,16 +3662,18 @@ impl App {
     /// A line that names skills, shown as it is sent. The files it names come under it once
     /// the session has read them.
     pub(crate) fn echoed(&mut self, input: &servo_agent_sdk::Input) {
-        self.shows(&input.text, skill_names(&input.text, &input.expand));
+        let names = skill_names(&input.text, &input.expand).into_iter();
+        let marks = names.map(|name| (name, Role::Accent)).collect();
+        self.shows(&input.text, marks);
     }
 
     /// Keep `line` for recall and show it, marked where `marks` are.
-    fn shows(&mut self, line: &str, marks: Vec<Range<usize>>) {
+    fn shows(&mut self, line: &str, marks: Vec<(Range<usize>, Role)>) {
         self.recall(line);
         self.push_line(line, marks);
     }
 
-    fn push_line(&mut self, line: &str, marks: Vec<Range<usize>>) {
+    fn push_line(&mut self, line: &str, marks: Vec<(Range<usize>, Role)>) {
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
@@ -3647,9 +3684,9 @@ impl App {
         });
     }
 
-    /// The stretch of `line` that names a command or a skill this build has, or
-    /// nothing for a name it does not.
-    fn command_name(&self, line: &str) -> Vec<Range<usize>> {
+    /// The stretches of `line` that name a command or a skill this build has and the inputs
+    /// of a workflow, or nothing for a name it does not have.
+    fn command_name(&self, line: &str) -> Vec<(Range<usize>, Role)> {
         let end = line.find(char::is_whitespace).unwrap_or(line.len());
         let name = &line[1..end];
         let named = self.candidates.iter().any(|candidate| {
@@ -3660,7 +3697,7 @@ impl App {
                     .any(|alias| alias.eq_ignore_ascii_case(name))
         });
         match named && !name.is_empty() {
-            true => vec![Range { start: 0, end }],
+            true => crate::view::command_marks(line, &self.candidates),
             false => Vec::new(),
         }
     }

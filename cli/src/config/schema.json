@@ -2763,6 +2763,23 @@
       },
       "type": "object"
     },
+    "workflows": {
+      "additionalProperties": false,
+      "description": "Runs workflows of agents and commands.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "worktree": {
       "additionalProperties": false,
       "description": "Works with git worktrees.",

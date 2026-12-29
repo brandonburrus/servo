@@ -76,6 +76,17 @@ fn the_build_links_the_agents_plugin() {
     );
 }
 
+/// The workflows plugin is linked like the other shipped plugins, so `workflow` and
+/// `/workflows` exist in every build and `workflows.disabled` works.
+#[test]
+fn the_build_links_the_workflows_plugin() {
+    assert!(
+        ids().contains(&servo_agent_plugin_workflows::ID),
+        "{:?}",
+        ids()
+    );
+}
+
 /// Voice input is linked like the other shipped plugins, so `/voice` exists in every
 /// build and `servo plugin` can switch it off.
 #[test]

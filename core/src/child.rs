@@ -15,10 +15,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    AgentInfo, AgentLoad, AutomationRun, BackgroundProcesses, ChildHandle, ChildSpec,
-    CommandFilter, EndReason, Error, EventStream, ModelInfo, OwnTurn, QuestionReply,
-    QuestionRequest, ReasoningInfo, Result, SessionDriver, SessionError, SessionOps, SessionRef,
-    Spawned, StayOpen, SummarizerReply, SummarizerRequest, TurnOutcome, Warning, WorkOrigin,
+    AgentInfo, AgentLoad, Assignment, AutomationRun, BackgroundProcesses, ChildHandle, ChildSpec,
+    CommandFilter, EndReason, Error, EventStream, HostedJob, HostedWork, JobPost, LineOutcome,
+    ModelInfo, OwnTurn, PluginLine, QuestionReply, QuestionRequest, ReasoningInfo, Result,
+    SessionDriver, SessionError, SessionOps, SessionRef, Spawned, StartRequest, StayOpen,
+    SummarizerReply, SummarizerRequest, TurnOutcome, Warning, WorkOrigin,
 };
 use servo_agent_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
@@ -35,7 +36,7 @@ use crate::events::{Emitter, Fanout};
 use crate::metering::Meter;
 use crate::permissions::{Permissions, Surroundings};
 use crate::plugins::RedactionBoundary;
-use crate::session::{Identity, Session};
+use crate::session::{Identity, LineHost, Session};
 use crate::side_request::{Summarizer, ask_summarizer};
 use crate::title::chosen_title;
 use crate::tree::{History, Seat, Tree};
@@ -83,6 +84,8 @@ pub struct Place {
     /// What the top session calls it, when it is an agent with only agents above it.
     /// Its permission questions are put to the owner under this name.
     pub agent: Option<AskingAgent>,
+    /// What it works for, when that is not the session it was started from.
+    pub assignment: Option<Assignment>,
     /// Whether the running turn read text that came from somewhere else than the owner.
     pub outside: Arc<AtomicBool>,
     /// The automation whose run is at work in it, which is not always the one that started
@@ -472,6 +475,9 @@ struct Published {
     prompt: Mutex<Option<PromptReport>>,
     /// Where a line of the session runs, for whoever asks what would come of one.
     surroundings: Mutex<Option<(Surroundings, HostedWeakly)>>,
+    /// What a line of a plugin runs with. The session has it, and lets go of it when it
+    /// ends.
+    lines: Mutex<Weak<LineHost>>,
     /// A copy of the session's transcript, kept so a plugin can read the messages
     /// it is about to summarize. It only ever grows by what the session appended.
     transcript: Mutex<Vec<Arc<TranscriptEntry>>>,
@@ -515,6 +521,27 @@ impl SharedContext {
         let there = hosted.filter_map(|(name, command)| Some((name, command.upgrade()?)));
         around.hosted = Arc::new(there.collect());
         Some(around)
+    }
+
+    pub(crate) fn set_lines(&self, lines: &Arc<LineHost>) {
+        *self
+            .0
+            .lines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::downgrade(lines);
+    }
+
+    /// What a line of a plugin runs with and where, unless the session is over.
+    pub(crate) fn lines(&self) -> Result<(Arc<LineHost>, Surroundings)> {
+        let lines = self
+            .0
+            .lines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .upgrade();
+        lines
+            .zip(self.surroundings())
+            .ok_or_else(|| Error::Invalid("the session is over, or has not started yet".to_owned()))
     }
 
     pub(crate) fn set_surroundings(&self, mut around: Surroundings) {
@@ -1314,6 +1341,14 @@ impl SessionRef for CurrentSession {
         self.lineage.hosting.redaction().redact_text(text)
     }
 
+    fn assignment(&self) -> Option<Assignment> {
+        self.lineage.hosting.place().assignment.clone()
+    }
+
+    fn hosted_work(&self, plugin: &str) -> Option<Arc<dyn HostedWork>> {
+        self.lineage.hosting.place().agents.hosted_work(plugin)
+    }
+
     fn reasoning(&self) -> ReasoningInfo {
         self.lineage.hosting.reasoning().get()
     }
@@ -1366,6 +1401,38 @@ impl SessionOps for CurrentSession {
     async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
         let agent = crate::agents::start(&self.lineage, spec).await?;
         Ok(Arc::new(agent))
+    }
+
+    async fn host_job(&self, job: HostedJob) -> Result<Arc<dyn JobPost>> {
+        crate::agents::host(&self.lineage, job).await
+    }
+
+    async fn stop_job(&self, id: &str) -> Result<bool> {
+        Ok(self.lineage.hosting.place().agents.stop_job(id).await)
+    }
+
+    fn leave_note(&self, line: &str) -> Result<()> {
+        self.lineage.hosting.place().agents.mail().note(line);
+        Ok(())
+    }
+
+    async fn run_line(
+        &self,
+        line: PluginLine,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<LineOutcome> {
+        let (lines, around) = self.lineage.hosting.context.lines()?;
+        lines.run(line, around, cancel).await
+    }
+
+    async fn allow_start(
+        &self,
+        start: StartRequest,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        let (lines, around) = self.lineage.hosting.context.lines()?;
+        lines.allow_start(start, call_id, around, cancel).await
     }
 
     async fn agents(&self) -> Result<Vec<AgentInfo>> {
@@ -1481,6 +1548,22 @@ impl SessionOps for CurrentSession {
     async fn start_turn(&self, turn: OwnTurn) -> Result<TurnId> {
         let hosting = &self.lineage.hosting;
         hosting.place.own.start(turn, &hosting.redaction())
+    }
+
+    fn apply_config_later(&self) -> Result<()> {
+        self.lineage.hosting.place.own.apply_config()
+    }
+
+    fn log_event(&self, plugin: &str, kind: &str, data: serde_json::Value) -> Result<()> {
+        let hosting = &self.lineage.hosting;
+        // A log opens with the session's own record.
+        hosting.identity.ensure_created(&self.lineage.emitter);
+        self.lineage.emitter.commit(CommittedPayload::PluginEvent {
+            plugin: plugin.to_owned(),
+            kind: kind.to_owned(),
+            data,
+        });
+        Ok(())
     }
 
     async fn ask_owner(&self, question: QuestionRequest) -> Result<Option<QuestionReply>> {
@@ -1700,6 +1783,38 @@ impl SessionOps for ChildSession {
     async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
         let agent = crate::agents::start(&self.lineage, spec).await?;
         Ok(Arc::new(agent))
+    }
+
+    async fn host_job(&self, job: HostedJob) -> Result<Arc<dyn JobPost>> {
+        crate::agents::host(&self.lineage, job).await
+    }
+
+    async fn stop_job(&self, id: &str) -> Result<bool> {
+        Ok(self.lineage.hosting.place().agents.stop_job(id).await)
+    }
+
+    fn leave_note(&self, line: &str) -> Result<()> {
+        self.lineage.hosting.place().agents.mail().note(line);
+        Ok(())
+    }
+
+    async fn run_line(
+        &self,
+        line: PluginLine,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<LineOutcome> {
+        let (lines, around) = self.lineage.hosting.context.lines()?;
+        lines.run(line, around, cancel).await
+    }
+
+    async fn allow_start(
+        &self,
+        start: StartRequest,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        let (lines, around) = self.lineage.hosting.context.lines()?;
+        lines.allow_start(start, call_id, around, cancel).await
     }
 
     async fn agents(&self) -> Result<Vec<AgentInfo>> {
@@ -1992,6 +2107,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         read_only: above.read_only,
         max_depth: above.max_depth,
         agent: None,
+        assignment: None,
         outside: Arc::default(),
         automation: Arc::default(),
         own: OwnWork::default(),
@@ -2165,6 +2281,7 @@ pub(crate) fn spec_json(
     logged.fork = spec.fork;
     logged.read_only = spec.read_only;
     logged.limits = spec.limits;
+    logged.step = spec.step.as_deref().map(|step| redaction.redact_text(step));
     logged
 }
 
@@ -2182,7 +2299,8 @@ pub(crate) fn spec_from(recorded: &ChildSpawnSpec, task: String) -> ChildSpec {
         .with_worktree(recorded.worktree.is_some())
         .with_read_only(recorded.read_only)
         .with_allow_unenforced_read_only(recorded.unenforced)
-        .with_limits(recorded.limits);
+        .with_limits(recorded.limits)
+        .with_step(recorded.step.clone());
     spec.system_prompt.clone_from(&recorded.system_prompt);
     spec.model.clone_from(&recorded.model);
     spec.model_role = recorded.model_role.unwrap_or_default();

@@ -253,6 +253,8 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         help: None,
         models: None,
         form: None,
+        inputs: None,
+        workflow: None,
         agents: None,
         cost: None,
         used: None,
@@ -8393,6 +8395,40 @@ fn a_question_that_wraps_starts_each_row_at_the_edge() {
     }
 }
 
+/// What each choice does stands beside it, and the cursor is where the question wants it.
+#[test]
+fn a_question_about_a_workflow_explains_its_choices() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let choices = ["Run anyway", "Fix it"];
+    let q = owner_question(
+        "It has a problem",
+        Some("Fix Tests workflow"),
+        &choices,
+        false,
+    );
+    let mut look = q.look.clone();
+    look.only_choices = true;
+    look.workflow = Some("Fix Tests".to_owned());
+    look.about = vec!["Only this time".to_owned(), "Servo changes it".to_owned()];
+    look.first = 1;
+    let q = q.with_look(look);
+    let mut screen = view(&blocks, &status);
+    screen.question = Some(&q);
+    let frame = probe_at(&screen, 80, 24);
+    let (x, y) = frame.find("Fix Tests");
+    assert_eq!(frame.hue(x, y), hue(Role::Workflow));
+    assert_eq!(frame.hue(x + 10, y), hue(Role::Prose));
+    let (first, y) = frame.find("Only this time");
+    assert_eq!(frame.hue(first, y), hue(Role::Dim));
+    assert_eq!(frame.find("Servo changes it").0, first);
+    assert_eq!(frame.hue(first, y + 1), hue(Role::Dim));
+    let selected = palette().style(Role::Selected).bg;
+    let (x, y) = frame.find("Fix it");
+    assert_eq!(frame.style(x, y).bg, selected);
+    assert_ne!(frame.style(x, y - 1).bg, selected);
+}
+
 /// A multi-select question marks its choices like a Markdown task list, keeps the
 /// pointer apart from a check, requires a selection, and teaches Space and Submit.
 #[test]
@@ -9399,6 +9435,7 @@ fn leaving() -> App {
         commands: 0,
         agents: 2,
         jobs: 1,
+        workflows: 0,
     }));
     app
 }
@@ -9526,7 +9563,7 @@ fn a_marked_name_keeps_its_accent_in_the_transcript() {
         ran: true,
         files: Vec::new(),
         attachments: Vec::new(),
-        marks: vec![std::ops::Range { start: 37, end: 41 }],
+        marks: vec![(37..41, Role::Accent)],
         agents: Vec::new(),
     }];
     let view = view(&blocks, &Status::Idle);
@@ -9636,6 +9673,175 @@ fn a_call_that_became_a_job_names_the_job_and_how_long_it_ran() {
     let drawn = drawn_at(&screen, 60, 16);
     assert!(drawn.contains("→ Job 3"), "{drawn}");
     assert!(!drawn.contains("2m"), "{drawn}");
+}
+
+fn news_rows(news: WorkflowNews, width: usize) -> Vec<Line<'static>> {
+    let palette = Palette::default();
+    let mut lines = Vec::new();
+    workflow_lines(&mut lines, &news, width, Ink::new(&palette));
+    lines
+}
+
+fn plain_rows(lines: &[Line<'_>]) -> Vec<String> {
+    lines.iter().map(|line| line.to_string()).collect()
+}
+
+/// The check before a start is said with what the person chose joined to it.
+#[test]
+fn a_checked_workflow_is_joined_to_the_answer() {
+    let news = WorkflowNews::checked("fix-tests", "the sandbox is off", "Run anyway");
+    let lines = news_rows(news, 120);
+    let rows = plain_rows(&lines);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(
+        rows[0].starts_with(" ❯  Fix Tests workflow, before the start: "),
+        "{rows:?}"
+    );
+    assert_eq!(rows[1], " └→ Run anyway");
+    let palette = Palette::default();
+    let answer = lines[1].spans.last().expect("the answer");
+    assert_eq!(answer.style, palette.style(Role::Prose));
+}
+
+/// The line that starts a run and the two rows about it are one block: a line goes down the
+/// gutter from the mark and ends in an arrow at the last remark.
+#[test]
+fn a_started_workflow_is_joined_to_what_is_said_of_it() {
+    let steps = ["Find", "Convert", "Merge"].map(str::to_owned).to_vec();
+    let started = WorkflowNews::started("convert-files", 1, steps);
+    let lines = news_rows(started.clone(), 120);
+    let rows = plain_rows(&lines);
+    assert_eq!(
+        rows[0],
+        " ❯  Started Convert Files workflow: Find, Convert, Merge"
+    );
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        rows[1],
+        format!(" │  {}", servo_agent_sdk::protocol::WORKFLOW_STARTED[0])
+    );
+    assert_eq!(
+        rows[2],
+        format!(" └→ {}", servo_agent_sdk::protocol::WORKFLOW_STARTED[1])
+    );
+    let palette = Palette::default();
+    let style = |row: usize, text: &str| {
+        let span = lines[row]
+            .spans
+            .iter()
+            .find(|span| span.content.trim() == text);
+        span.expect("it is a span of its own").style
+    };
+    assert_eq!(style(0, "❯"), palette.style(Role::Workflow));
+    assert_eq!(style(0, "Convert Files"), palette.style(Role::Workflow));
+    assert_eq!(style(2, "└→"), palette.style(Role::Dim));
+
+    // The line goes on beside each row a narrower terminal needs.
+    let rows = plain_rows(&news_rows(started, 40));
+    let arrow = rows
+        .iter()
+        .position(|row| row.contains("└→"))
+        .expect("one arrow");
+    assert!(
+        rows[1..arrow].iter().all(|row| row.starts_with(" │  ")),
+        "{rows:?}"
+    );
+    assert!(
+        rows[arrow + 1..].iter().all(|row| row.starts_with("    ")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn other_news_of_a_workflow_is_one_line_with_the_reason_in_its_own_color() {
+    let failed = WorkflowNews::step_failed(
+        "convert",
+        1,
+        "Test",
+        Some("src/x.js".to_owned()),
+        "It exited with 1",
+    );
+    let lines = news_rows(failed, 90);
+    assert_eq!(
+        plain_rows(&lines),
+        [" ❯  Convert workflow: Test failed for src/x.js. It exited with 1"]
+    );
+    let last = lines[0].spans.last().expect("words");
+    assert_eq!(last.style, Palette::default().style(Role::Warn));
+
+    // The number stands apart, and the name of a setting stays as it is typed.
+    let failed = WorkflowNews::step_failed("improve", 1, "Judge#2", None, "sandbox.mode is none");
+    let lines = news_rows(failed, 90);
+    assert_eq!(
+        plain_rows(&lines),
+        [" ❯  Improve workflow: Judge #2 failed. sandbox.mode is none"]
+    );
+    let sign = lines[0].spans.iter().find(|span| span.content == "#");
+    let sign = sign.expect("it is a span of its own");
+    assert_eq!(sign.style, Palette::default().style(Role::Dim));
+}
+
+/// The diagram of a workflow stands over its start, from top to bottom where it is too wide.
+/// One that has no room at all is left out.
+#[test]
+fn the_diagram_of_a_workflow_stands_over_its_start() {
+    let source = "flowchart LR\n  b0[\"Find<br/>agent\"]\n  subgraph g0[\"Convert: each file\"]\n    \
+                  b1[\"Rewrite<br/>agent\"]\n    b2[\"Test<br/>npm test\"]\n  end\n  \
+                  b1 --> b2\n  b0 --> g0";
+    let started = WorkflowNews::started("convert", 1, vec!["Find".to_owned()]);
+    let started = started.with_diagram(source);
+    let rows = |width| plain_rows(&news_rows(started.clone(), width));
+    let at = |rows: &[String], text: &str| {
+        let row = rows.iter().position(|row| row.contains(text));
+        row.unwrap_or_else(|| panic!("no {text} in {rows:#?}"))
+    };
+    let wide = rows(100);
+    assert_eq!(at(&wide, "Find"), at(&wide, "Rewrite"), "{wide:#?}");
+    let line = at(&wide, "❯  Started Convert workflow");
+    assert_eq!(wide[line - 1], "");
+    assert!(line > at(&wide, "Rewrite"));
+    let narrow = rows(34);
+    assert!(at(&narrow, "Find") < at(&narrow, "Rewrite"), "{narrow:#?}");
+    assert!(narrow.iter().any(|row| row.contains('▼')), "{narrow:#?}");
+    assert!(rows(12)[0].starts_with(" ❯  "));
+}
+
+#[test]
+fn the_inputs_of_a_typed_workflow_are_marked_up_to_its_text() {
+    let candidates = [Candidate {
+        name: "improve".to_owned(),
+        kind: crate::menu::Kind::Workflow,
+        inputs: vec!["file".to_owned(), "focus".to_owned()],
+        ..Candidate::default()
+    }];
+    let marks = |text: &str| -> Vec<(String, Role)> {
+        let draft = crate::input::Draft {
+            text: text.to_owned(),
+            ..crate::input::Draft::default()
+        };
+        let numbers = crate::numbers::Numbers::default();
+        let marks = prompt_marks(&draft, &candidates, &[], &numbers).into_iter();
+        marks
+            .map(|(at, role)| (text[at].to_owned(), role))
+            .collect()
+    };
+    let said = |text: &str, role| (text.to_owned(), role);
+    assert_eq!(
+        marks("/improve file=@src/a.rs focus=\"a b\" and file=b"),
+        [
+            said("/improve", Role::Workflow),
+            said("file", Role::Workflow),
+            said("=", Role::Dim),
+            said("@src/a.rs", Role::Steer),
+            said("focus", Role::Workflow),
+            said("=", Role::Dim),
+        ]
+    );
+    assert_eq!(
+        marks("/improve a=b file=c"),
+        [said("/improve", Role::Workflow)]
+    );
+    assert_eq!(marks("/workflows"), [said("/workflows", Role::Accent)]);
 }
 
 /// What leads somewhere in a note is a link, and the rest of it is as dim as before.

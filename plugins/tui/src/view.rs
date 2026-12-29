@@ -22,6 +22,7 @@ mod scroll;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -71,7 +72,7 @@ use servo_agent_sdk::StartupQuestion;
 use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
-use servo_agent_sdk::protocol::TurnReason;
+use servo_agent_sdk::protocol::{RunningWorkflow, TurnReason, WorkflowInk, WorkflowNews};
 use servo_agent_sdk::{BrowserCell, GithubState, MentionKind, Rows, ThinkingVerbosity};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptLights};
 
@@ -228,6 +229,8 @@ pub(crate) struct View<'a> {
     pub(crate) models: Option<&'a crate::models::Models>,
     /// A step a command leads the person through, which takes the same band.
     pub(crate) form: Option<&'a crate::form::Form>,
+    /// The inputs a command asks for, in the field's place.
+    pub(crate) inputs: Option<&'a crate::fill::Fill>,
     /// The `/agents` screen, when it is over the surface.
     pub(crate) agents: Option<&'a crate::agents::Screen>,
     /// The `/cost` screen, when it is over the surface.
@@ -253,6 +256,8 @@ pub(crate) struct View<'a> {
     pub(crate) background_jobs: usize,
     /// How many agents below the session are queued or working.
     pub(crate) live_agents: usize,
+    /// The workflow that is running.
+    pub(crate) workflow: Option<&'a RunningWorkflow>,
     /// Whether the pop-up asking to force-stop the jobs is open.
     pub(crate) force_stop: bool,
     /// How much of each command is drawn before it is expanded.
@@ -396,11 +401,7 @@ pub(crate) fn prompt_marks(
         .map(|range| (range, Role::Paste))
         .collect();
     if draft.typed_at(0) && draft.text.starts_with('/') {
-        let end = draft
-            .text
-            .find(char::is_whitespace)
-            .unwrap_or(draft.text.len());
-        marks.push((0..end, Role::Accent));
+        marks.extend(command_marks(&draft.text, candidates));
     } else if draft.typed_at(0) && draft.text.starts_with('!') {
         marks.push((0..1, Role::Shell));
     } else if !draft.text.starts_with(['/', '!']) {
@@ -425,6 +426,74 @@ pub(crate) fn prompt_marks(
     marks
 }
 
+/// The name of the command that `line` begins with, and the inputs after that of a workflow.
+pub(crate) fn command_marks(line: &str, candidates: &[Candidate]) -> Vec<(Range<usize>, Role)> {
+    let end = line.find(char::is_whitespace).unwrap_or(line.len());
+    let name = &line[1..end];
+    let workflow = candidates
+        .iter()
+        .find(|candidate| candidate.kind == crate::menu::Kind::Workflow && candidate.name == name);
+    let Some(workflow) = workflow else {
+        return vec![(0..end, Role::Accent)];
+    };
+    let mut marks = vec![(0..end, Role::Workflow)];
+    let is_input = |name: &str| workflow.inputs.iter().any(|input| input == name);
+    marks.extend(input_marks(line, end, is_input));
+    marks
+}
+
+/// [`command_marks`] of the `line` that once asked for `workflow`, which may be gone or have
+/// other inputs since.
+pub(crate) fn asked_marks(line: &str, workflow: &str) -> Vec<(Range<usize>, Role)> {
+    let end = line.find(char::is_whitespace).unwrap_or(line.len());
+    if line[..end].strip_prefix('/') != Some(workflow) {
+        return vec![(0..end, Role::Accent)];
+    }
+    let mut marks = vec![(0..end, Role::Workflow)];
+    let is_input = |name: &str| {
+        let is_word = |char: char| char.is_alphanumeric() || matches!(char, '-' | '_');
+        !name.is_empty() && name.chars().all(is_word)
+    };
+    marks.extend(input_marks(line, end, is_input));
+    marks
+}
+
+/// The `name=value` words of `text` from `from` on that give an input a value, up to
+/// the first word that does not: from there on all of it is text.
+fn input_marks(
+    text: &str,
+    from: usize,
+    is_input: impl Fn(&str) -> bool,
+) -> Vec<(Range<usize>, Role)> {
+    let mut marks = Vec::new();
+    let mut at = from;
+    loop {
+        let rest = &text[at..];
+        let start = at + rest.len() - rest.trim_start().len();
+        let Some((name, value)) = text[start..].split_once('=') else {
+            return marks;
+        };
+        if !is_input(name) {
+            return marks;
+        }
+        let equals = start + name.len();
+        marks.push((start..equals, Role::Workflow));
+        marks.push((equals..equals + 1, Role::Dim));
+        let mut quoted = false;
+        let ends = |char: char| {
+            quoted ^= char == '"';
+            char.is_whitespace() && !quoted
+        };
+        let begins = equals + 1;
+        at = value
+            .find(ends)
+            .map_or(text.len(), |length| begins + length);
+        if value.trim_start_matches('"').starts_with('@') {
+            marks.push((begins..at, Role::Steer));
+        }
+    }
+}
+
 /// The typed mid-prompt `/name` words that name a skill of `candidates`, exact
 /// or by alias, for drawing in the accent role. A word only matches when the `/`
 /// begins a word, as the completion list reads it.
@@ -445,6 +514,7 @@ impl View<'_> {
             || self.sessions.is_some()
             || self.page.is_some()
             || self.picker.is_some()
+            || self.inputs.is_some()
             || self.aside.is_some()
             || self.startup.is_some()
             || self.permission.is_some()
@@ -577,6 +647,10 @@ impl<'a> From<&'a App> for View<'a> {
                 Some(Shown::Form { form, .. }) => Some(form),
                 _ => None,
             },
+            inputs: match up {
+                Some(Shown::Inputs { fill, .. }) => Some(fill),
+                _ => None,
+            },
             // A question takes the keyboard from the screen, so it takes its place.
             agents: app.agents.as_ref().filter(|_| front == Front::Agents),
             cost: app.cost.as_ref().filter(|_| front == Front::Cost),
@@ -590,6 +664,7 @@ impl<'a> From<&'a App> for View<'a> {
             adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
             live_agents: app.live_agents,
+            workflow: app.workflow.as_ref(),
             force_stop: app.force_stop && up.is_none(),
             commands: app.commands,
             menu: app.list().filter(|_| writing),
@@ -920,6 +995,8 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         1
     } else if let Some(open) = listed {
         open.shown(LISTED.min(most)).len()
+    } else if let Some(fill) = view.inputs {
+        fill.height(area.width as usize).clamp(1, most.max(1))
     } else {
         prompt_rows(view.prompt, area.width as usize, worded, most)
     };
@@ -999,6 +1076,10 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         settled.force_stop_shown = draw_force_stop(frame, layout[5], view);
     } else if let Some(open) = listed {
         draw_list(frame, layout[5], view, open);
+    } else if let Some(fill) = view.inputs {
+        if let Some(caret) = crate::fill::draw(frame, layout[5], fill, view.palette) {
+            frame.set_cursor_position(caret);
+        }
     } else {
         draw_prompt(
             frame,
@@ -1782,7 +1863,9 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         };
     }
     let screen = view.models.map(crate::models::Models::hints);
-    if let Some(hints) = screen.or_else(|| view.form.map(crate::form::Form::hints)) {
+    let step = || view.form.map(crate::form::Form::hints);
+    let inputs = || view.inputs.map(crate::fill::Fill::hints);
+    if let Some(hints) = screen.or_else(step).or_else(inputs) {
         let hints = hints.into_iter().map(|(keys, verb)| Hint {
             keys: crate::keymap::caps(keys),
             verb: verb.into(),
@@ -3222,6 +3305,7 @@ fn adornment_env<'a>(view: &View<'a>) -> PromptAdornmentEnv<'a> {
         .with_turn_ms(view.turn_ms)
         .with_background_jobs(view.background_jobs)
         .with_agents(view.live_agents)
+        .with_workflow(view.workflow)
         .with_tick(view.adornment_ticks)
 }
 
@@ -3604,6 +3688,7 @@ struct Ink {
     steer: Style,
     accent: Style,
     agent: Style,
+    workflow: Style,
     /// What GitHub draws as open, as merged, and as closed.
     github: [Style; 3],
     alert: Style,
@@ -3633,6 +3718,7 @@ impl Ink {
             steer: palette.style(Role::Steer),
             accent: palette.style(Role::Accent),
             agent: palette.style(Role::Agent),
+            workflow: palette.style(Role::Workflow),
             github: [Role::GithubOpen, Role::GithubMerged, Role::GithubClosed]
                 .map(|role| palette.style(role)),
             alert: palette.style(Role::Alert),
@@ -3645,6 +3731,16 @@ impl Ink {
             pictures: None,
             fades: None,
             holds: false,
+        }
+    }
+
+    /// The style of a stretch of a command line that has `role`.
+    fn typed(&self, role: Role) -> Style {
+        match role {
+            Role::Workflow => self.workflow,
+            Role::Steer => self.steer,
+            Role::Dim => self.dim,
+            _ => self.accent,
         }
     }
 
@@ -4739,7 +4835,7 @@ fn draw_startup(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize)
         (Some(title), true) => format!("\u{2026} {title}"),
         (title, _) => title.unwrap_or_default(),
     };
-    drawn.push(question_edge(width, &title, view.palette));
+    drawn.push(question_edge(width, &title, None, view.palette));
     for index in 0..rows {
         let (text, role) = layout
             .content
@@ -4887,7 +4983,17 @@ fn question_choice(view: &View<'_>, index: usize, inner: usize) -> Vec<(String, 
             ("○ ", Role::Dim)
         });
     }
+    // What each does stands in a column of its own beside them.
+    let label = |choice: &str| cells(&servo_agent_sdk::without_escapes(choice));
+    let widest = question.choices.iter().map(|it| label(it)).max();
+    let about = question.look.about.get(index).filter(|it| !it.is_empty());
+    let about = about.map(|about| {
+        let gap = widest.unwrap_or_default().saturating_sub(cells(&choice)) + 3;
+        let about = servo_agent_sdk::without_escapes(about);
+        format!("{}{about}", " ".repeat(gap))
+    });
     parts.push((&choice, Role::Prose));
+    parts.extend(about.as_deref().map(|about| (about, Role::Dim)));
     let mut room = inner;
     parts
         .into_iter()
@@ -4945,17 +5051,23 @@ fn question_drawn_line(lines: &[String], index: usize, shown: usize, inner: usiz
 }
 
 /// The top edge of the owner-question box, carrying its title when there is room.
-fn question_edge(width: usize, label: &str, palette: &Palette) -> Line<'static> {
+fn question_edge(
+    width: usize,
+    label: &str,
+    workflow: Option<&str>,
+    palette: &Palette,
+) -> Line<'static> {
     let border = palette.style(Role::Dim);
+    let prose = palette.style(Role::Prose);
     let room = width.saturating_sub(5);
     let label = one_line(label, room);
     if !label.is_empty() && cells(&label) + 5 <= width {
         let fill = width - cells(&label) - 5;
-        Line::from(vec![
-            Span::styled("╭─ ", border),
-            Span::styled(label, palette.style(Role::Prose)),
-            Span::styled(format!(" {}{}", "─".repeat(fill), "╮"), border),
-        ])
+        let mut spans = vec![Span::styled("╭─ ", border)];
+        spans.extend(crate::list::naming(&label, workflow, prose, palette));
+        let end = format!(" {}{}", "─".repeat(fill), "╮");
+        spans.push(Span::styled(end, border));
+        Line::from(spans)
     } else {
         field_edge('╭', '╮', width, border)
     }
@@ -5069,7 +5181,12 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     let body_start = q_rows + gap;
 
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
-    drawn.push(question_edge(width, &label, palette));
+    drawn.push(question_edge(
+        width,
+        &label,
+        question.look.workflow.as_deref(),
+        palette,
+    ));
     let mut on = None;
     for y in 0..rows {
         let mut spans = vec![Span::styled("│", border), Span::raw(" ")];
@@ -6159,11 +6276,13 @@ fn block_lines_stream(
             agents,
         } => {
             // A line has one or the other: a command names no agent.
-            let (named, tone) = match agents.is_empty() {
-                true => (marks, ink.accent),
-                false => (agents, ink.agent),
+            let mut marks: Vec<_> = match agents.is_empty() {
+                true => marks
+                    .iter()
+                    .map(|(at, role)| (at.clone(), ink.typed(*role)))
+                    .collect(),
+                false => agents.iter().map(|at| (at.clone(), ink.agent)).collect(),
             };
-            let mut marks: Vec<_> = named.iter().map(|at| (at.clone(), tone)).collect();
             marks.extend(numbers_of(text, files, ink));
             let marks = sent_marks(text, marks, ink);
             user_lines(out, (text, *ran, &marks), files, attachments, width, ink);
@@ -6196,6 +6315,7 @@ fn block_lines_stream(
         Block::Output(text) => output_lines(out, text, width, ink, cache),
         Block::Turn(ended) => out.push(turn_line(ended, width, ink)),
         Block::Note { kind, text } => note_lines(out, *kind, text, width, ink),
+        Block::Workflow(news) => workflow_lines(out, news, width, ink),
         Block::Models(note) => note_lines(out, NoteKind::Feedback, &note.said, width, ink),
         Block::Warning { message, hint } => warning_lines(out, message, hint, width, ink),
         Block::Failure { problem, hint } => failure_lines(out, problem, hint, width, ink),
@@ -6680,6 +6800,99 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
         let mut spans = lead(mark, mark_style);
         spans.push(Span::styled(line, style));
         out.push(Line::from(spans));
+    }
+}
+
+/// The mark of a line about a workflow, and what joins the rows below it to that.
+const WORKFLOW: char = '❯';
+const JOINED: &str = "│";
+const JOINED_LAST: &str = "└→";
+
+/// The cells before the words of a block about a workflow: a column more than elsewhere,
+/// because an arrow that joins its line takes two.
+const WORKFLOW_MARK: usize = MARK + 1;
+
+/// The most rows of the diagram over the start of a workflow. A larger one would push away what
+/// the person was reading, and `/workflows` has it.
+const PLAN_MAX: usize = 60;
+
+/// The steps of a workflow from left to right, or from top to bottom where that is too wide.
+fn workflow_plan(
+    source: &str,
+    width: usize,
+    chrome: crate::markdown::Chrome,
+) -> Option<Vec<Line<'static>>> {
+    let down = source.replacen("flowchart LR", "flowchart TB", 1);
+    let drawn = [source, &down]
+        .into_iter()
+        .find_map(|source| crate::markdown::diagram(source, width, chrome))?;
+    (drawn.len() <= PLAN_MAX).then_some(drawn)
+}
+
+/// What happened to a run of a workflow. The rows that belong to it hang below, joined by a
+/// line in the gutter.
+fn workflow_lines(out: &mut Vec<Line<'static>>, news: &WorkflowNews, width: usize, ink: Ink) {
+    let body = width.saturating_sub(WORKFLOW_MARK).max(1);
+    if let WorkflowNews::Started {
+        diagram: Some(source),
+        ..
+    } = news
+        && let Some(rows) = workflow_plan(source, body, ink.chrome)
+    {
+        for mut row in rows {
+            row.spans.insert(0, Span::raw(" ".repeat(WORKFLOW_MARK)));
+            out.push(row);
+        }
+        out.push(Line::default());
+    }
+    let gutter = |mark: &str, style: Style| {
+        let left = " ".repeat(MARK - 2);
+        let right = " ".repeat(WORKFLOW_MARK.saturating_sub(MARK - 2 + cells(mark)));
+        vec![
+            Span::raw(left),
+            Span::styled(mark.to_owned(), style),
+            Span::raw(right),
+        ]
+    };
+    let spans = news.line().into_iter().map(|(kind, text)| {
+        let style = match kind {
+            WorkflowInk::Name => ink.workflow,
+            WorkflowInk::Wrong => ink.warn,
+            WorkflowInk::Dim => ink.dim,
+            _ => ink.prose,
+        };
+        let text = plain_feedback(&text).replace('\n', " ");
+        text.chars().map(|char| (char, style)).collect::<Vec<_>>()
+    });
+    let words: Vec<(char, Style)> = spans.flatten().collect();
+    let below = news.below().into_iter();
+    let below: Vec<Vec<String>> = below
+        .map(|text| prompt_lines(&plain_feedback(text), body))
+        .collect();
+    let joined = below.iter().map(Vec::len).sum::<usize>();
+    // Every row down to the first one of the last remark is part of the line.
+    let arrow = joined.saturating_sub(below.last().map_or(0, Vec::len));
+    for (at, row) in wrap_styled(&words, body).into_iter().enumerate() {
+        let mut line = match at {
+            0 => gutter(&WORKFLOW.to_string(), ink.workflow),
+            _ if joined > 0 => gutter(JOINED, ink.dim),
+            _ => gutter("", ink.dim),
+        };
+        line.extend(runs(&row));
+        out.push(Line::from(line));
+    }
+    for (at, text) in below.into_iter().flatten().enumerate() {
+        let mut line = match at.cmp(&arrow) {
+            Ordering::Less => gutter(JOINED, ink.dim),
+            Ordering::Equal => gutter(JOINED_LAST, ink.dim),
+            Ordering::Greater => gutter("", ink.dim),
+        };
+        let style = match news {
+            WorkflowNews::Checked { .. } => ink.prose,
+            _ => ink.dim,
+        };
+        line.push(Span::styled(text, style));
+        out.push(Line::from(line));
     }
 }
 

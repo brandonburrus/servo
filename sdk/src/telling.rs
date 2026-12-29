@@ -473,6 +473,7 @@ pub fn wake_caption(trigger: &WakeTrigger) -> String {
         WakeTrigger::Agents { count } => {
             format!("Servo activated from {} ending", agents(*count))
         }
+        WakeTrigger::Workflow { name } => format!("Servo activated from the workflow {name}"),
         WakeTrigger::WakeTime { count } => {
             format!("Servo activated with {} still running", jobs(*count))
         }
@@ -496,7 +497,7 @@ pub fn wake_caption(trigger: &WakeTrigger) -> String {
 pub fn ended_caption(trigger: &WakeTrigger) -> Option<String> {
     match trigger {
         WakeTrigger::BackgroundJobs { count } => Some(format!("{} completed", jobs(*count))),
-        WakeTrigger::Agents { .. } => None,
+        WakeTrigger::Agents { .. } | WakeTrigger::Workflow { .. } => None,
         WakeTrigger::WakeTime { count } => Some(format!("{} still running", jobs(*count))),
         WakeTrigger::JobOutput { job } => {
             Some(format!("Background job {job} printed the text waited for"))
@@ -542,11 +543,12 @@ pub fn agent_answers<'a>(
     let mut rest = content;
     agents
         .iter()
-        .map(|ReportedAgent { id, .. }| {
+        .map(|agent| {
+            let (id, word) = (&agent.id, agent.word());
             let (words, after) = rest
                 .trim_start()
-                .strip_prefix(&format!("[{token} agent {id} begins]\n"))?
-                .split_once(&format!("\n[{token} agent {id} ends]"))?;
+                .strip_prefix(&format!("[{token} {word} {id} begins]\n"))?
+                .split_once(&format!("\n[{token} {word} {id} ends]"))?;
             rest = after;
             Some((id.clone(), words))
         })

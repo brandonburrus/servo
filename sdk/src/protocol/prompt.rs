@@ -23,6 +23,10 @@ pub struct PromptEnv {
     /// command leaves itself out of a session that does not have it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commands: Option<Vec<String>>,
+    /// Whether the session is a step of a workflow, which hands back results and has
+    /// nobody who reads a summary.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub step: bool,
 }
 
 impl PromptEnv {
@@ -37,7 +41,14 @@ impl PromptEnv {
             arch: arch.into(),
             workspace_root: workspace_root.into(),
             commands: None,
+            step: false,
         }
+    }
+
+    #[must_use]
+    pub fn with_step(mut self, step: bool) -> Self {
+        self.step = step;
+        self
     }
 
     /// The commands the session offers.
