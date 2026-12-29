@@ -20,6 +20,8 @@ export interface Reply {
 /** A host that runs `servo rpc` as a child, as the Tauri shell does. */
 export class NodeHost implements Host {
   child: ChildProcess | null = null;
+  /** What the owner picks in the dialog of the system. */
+  chosen: string | null = null;
   constructor(private readonly program: string, private readonly env: NodeJS.ProcessEnv, readonly folder: string) {
     mkdirSync(folder, { recursive: true });
   }
@@ -52,7 +54,7 @@ export class NodeHost implements Host {
     writeFileSync(join(this.folder, `${file}.json`), text);
   }
   async chooseFolder() {
-    return null;
+    return this.chosen;
   }
   openLink() {}
   reveal() {}
@@ -66,7 +68,10 @@ export class World {
   readonly home = realpathSync(mkdtempSync("/tmp/servo-app-"));
   readonly project = join(this.home, "work");
   readonly desks: { desk: Desk; host: NodeHost }[] = [];
+  readonly config = join(this.home, ".servo/config.json");
   env: Record<string, string> = {};
+  /** Where the model is, for a test that sets it up itself. */
+  address = "";
   private model!: ChildProcess;
 
   static async with(replies: Reply[], mode: string, test: (world: World) => Promise<void>) {
@@ -100,13 +105,16 @@ export class World {
     };
   }
 
-  async desk(name = "app") {
+  async opens(name = "app") {
     const host = new NodeHost(SERVO!, this.env, join(this.home, name));
     const desk = new Desk(host);
     this.desks.push({ desk, host });
     await desk.start();
     await until("the sessions are listed", () => desk.isListed);
-    return desk;
+    return { desk, host };
+  }
+  async desk(name = "app") {
+    return (await this.opens(name)).desk;
   }
 
   async end() {

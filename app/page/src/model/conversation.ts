@@ -84,6 +84,10 @@ export class Conversation extends Store {
   private hasView = false;
   /** How many messages the owner sent from here. */
   sentCount = 0;
+  /** The provider whose key the owner is changing. */
+  fixes: string | null = null;
+  /** The key was changed, so trying again is what comes next. */
+  hasNewKey = false;
   /** A turn that failed is being tried again. */
   private isTrying = false;
   private movedFrom: string | null = null;
@@ -324,6 +328,11 @@ export class Conversation extends Store {
     );
   }
 
+  /** Choose a provider first. The session goes on by itself when there is one. */
+  setUp() {
+    this.desk.setUp(this);
+  }
+
   /** Leave the question alone. What waited to be sent goes back to the field. */
   dismissNeed() {
     this.stands({ is: this.session ? "stored" : "new" });
@@ -544,7 +553,12 @@ export class Conversation extends Store {
   /** Do what the owner chose about the turn that failed. */
   async take(remedy: Remedy) {
     if (!this.failed || this.isTrying) return;
+    if (remedy === "fixKey") {
+      this.fixes = this.failed.provider;
+      return this.changed();
+    }
     this.isTrying = true;
+    this.hasNewKey = false;
     this.read();
     try {
       const handle = await this.open();
@@ -556,6 +570,17 @@ export class Conversation extends Store {
       this.isTrying = false;
       this.read();
     }
+  }
+
+  /** The window for the key was closed, and `isFixed` when there is another one now. */
+  hasFixed(isFixed: boolean) {
+    this.fixes = null;
+    if (isFixed) {
+      this.hasNewKey = true;
+      // An open session reads the key again, and one that is not reads it when it opens.
+      if (this.handle) this.server.callIn(this.handle, "reload", {}, this.heard);
+    }
+    this.changed();
   }
 
   private heard = (it: unknown) => {

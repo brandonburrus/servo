@@ -5,6 +5,7 @@ import type { Detail } from "./rows";
 import { setHome } from "./seen";
 import { type Listener, Problem, Server } from "./server";
 import { type Lists, heldAs, listsOf, nameOf, rootOf } from "./sidebar";
+import { Start } from "./start";
 import { Store } from "./store";
 
 /**
@@ -34,8 +35,14 @@ const MOST_KEPT = 6;
 export class Desk extends Store implements Listener {
   readonly server: Server;
   lists: Lists = { waiting: [], groups: [] };
+  /** Whether what the app kept is read. */
+  isRead = false;
   isListed = false;
   problem: Problem | null = null;
+  /** What the owner is asked before they can work, while they are asked it. */
+  first: Start | null = null;
+  /** Hears which project the first start ended in. */
+  settled: (root: string) => void = () => {};
   own: Own = { roots: [], sessions: [], showsTerminal: false, closed: [] };
 
   private rows = new Map<string, Servo.SessionRow>();
@@ -69,12 +76,36 @@ export class Desk extends Store implements Listener {
     };
     this.drafts = await read("drafts", {});
     this.own = await read("workspaces", this.own);
+    this.asksFirst();
     await this.server.start();
   }
 
   async leave() {
     await Promise.all([...this.saving.keys()].map((file) => this.save(file)));
     await this.server.leave();
+  }
+
+  // The first start
+
+  /** Without any workspace there is nothing to show, so the owner chooses one. */
+  private asksFirst() {
+    if (!this.own.roots.length) this.first ??= new Start(this);
+    this.isRead = true;
+    this.changed();
+  }
+
+  /** Set up a provider for a session that needs one. */
+  setUp(from: Conversation) {
+    this.first ??= new Start(this, from);
+    this.changed();
+  }
+
+  /** The setup is over: with the project at `root`, or for a session that waited, or it was left. */
+  hasSetUp(root: string | null, from: Conversation | null) {
+    this.first = null;
+    if (root) this.settled(root);
+    this.changed();
+    if (from?.stage.is === "needs") from.again();
   }
 
   // What the app keeps
@@ -260,6 +291,7 @@ export class Desk extends Store implements Listener {
   /** Take a workspace out of the sidebar. Nothing of it is deleted. */
   remove(root: string) {
     this.owns({ roots: this.own.roots.filter((it) => it !== root) });
+    this.asksFirst();
   }
 
   /** The session goes on here, so it is the app's from now on, wherever it was started. */

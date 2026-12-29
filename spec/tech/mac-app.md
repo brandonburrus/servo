@@ -35,16 +35,17 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | Release | What it brings |
 |---|---|
 | 1, sessions (`S967`, built) | The sidebar with the sessions of the workspaces that the owner opened in the app, and those of the terminal when asked for. Starting, opening, steering, stopping, and leaving one. The conversation with its Markdown and colored code. Drafts and waiting messages. Permissions, sandbox reruns, and questions on cards. Model, effort, and mode, with cost and context shown |
-| 1, setup (`S182`, `S726`) | The first start, from a folder to a model. The app's own `servo`, signed and notarized, in a disk image that updates itself |
+| 1, setup (`S182`, `S726`) | The first start (built): a folder, trust, a provider, a model, and who checks commands. The app's own `servo`, signed and notarized, in a disk image that updates itself |
 | 2, everyday work | Changes, slash commands, `@` completion, attached files, a command's full output, notifications, worktrees, `servo app` |
 | 3, files and workspaces | The file tree, attaching lines, comments on changes, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
 | 4, settings | The settings window, and signing in to GitHub with pull requests in the sidebar |
 | 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
 | 6, everything else | The inspector, cost and budgets, undo, forks, side questions, archive, export, delete, storage, what is new, and diagrams |
 
-Until the setup is there, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds. A provider is set up in a terminal.
+Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
+The first start has no `New project…`, `Just chat`, or GitHub step yet. They come with what they lead to.
 Until slash commands are there, a line that begins with one, or with `!`, is not sent: a note says so, and the text stays in the field.
-A turn that failed offers `Try again`, or `Compact and try again` when the conversation no longer fits the model. The buttons that lead to the settings come with them.
+A turn that failed offers `Try again`, `Compact and try again` when the conversation no longer fits the model, or `Fix key…` when the provider refused the key. That one opens the provider's form over the session. The other buttons that lead to the settings come with them.
 
 ## The window
 
@@ -316,12 +317,15 @@ has no button on `Return`. While the app reads the shell's environment, below, i
 
 How these pages work:
 
-- **`Folder`, `Trust`, `Provider`, and `Model`** stand at the top as breadcrumbs, and each one behind the owner can be
+- **`Folder`, `Trust`, `Provider`, `Model`, and `Permissions`** stand at the top as breadcrumbs, and each one behind the owner can be
   opened again. A step that is not needed is left out, such as the provider when one is configured.
 - **The first page also has `New project…` and `Just chat`**, which need no trust question.
 - **The trust page lists what the folder brings**: its `.servo.json` and what that changes, MCP servers, skills, and agents.
 - **Providers whose key is in the shell, or that answer on this Mac, come first** and say so. A key can also be pasted. The app
-  checks it with a request that costs nothing, and lists the models that the provider answers with.
+  checks it with a request that costs nothing, and lists the models that the provider answers with. An address from the public
+  catalog is shown whole and needs a yes before a key is asked for.
+- **[Who checks commands](provider-setup.md#who-checks-commands)** comes after the model: a model, with what 100 checks cost, or none. One whose
+  provider gets no commands today says who will receive them, and asks for its key there. Nothing is written before this page is done.
 - **The last step offers GitHub**, with `Sign in to GitHub…` and `Not now` side by side as equals. It says what signing in
   is for and that Servo can only read. The app shows a short code, copies it, and opens the page on GitHub that asks for it. Then it
   says who is signed in, and whether Servo can see the chosen folder's repository. If not, `Choose repositories…` opens
@@ -418,7 +422,7 @@ At most two buttons follow, by [the cause](rpc.md#the-conversation-as-blocks):
 
 | Cause | Buttons |
 |---|---|
-| The provider refused the key, or there is none | `Fix key…`, which opens the provider in the settings, and `Try again` |
+| The provider refused the key, or there is none | `Fix key…`, which opens the provider's form over the session, and `Try again`, which stands out once the key is changed |
 | The account has no credit left | `Open <provider>`, and `Try again` |
 | Too many requests, the provider is overloaded, or no network | `Try again` |
 | The model is not there, or not for this account | `Choose a model…`, and `Try again` |

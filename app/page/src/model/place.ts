@@ -18,6 +18,7 @@ export class Place extends Store {
 
   constructor(readonly desk: Desk) {
     super();
+    desk.settled = (root) => this.new(root);
   }
 
   private get spot(): Spot | null {
@@ -104,6 +105,8 @@ export class Place extends Store {
 
   /** Start in a folder that the owner picks. */
   async chooseFolder() {
+    const { first } = this.desk;
+    if (first) return void (first.from || first.choose());
     try {
       const folder = await this.desk.host.chooseFolder();
       if (!folder) return;

@@ -100,7 +100,7 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
     inWorld([{ refuse: 401 }, { refuse: 401 }, { text: "Now." }], async (world) => {
       const { it } = await begin(world, "Begin");
       await until("it fails", () => it.failed !== null);
-      expect(it.failed!.remedies).toEqual(["tryAgain"]);
+      expect(it.failed!.remedies).toEqual(["fixKey", "tryAgain"]);
       const first = it.failed!.order;
       void it.take("tryAgain");
       expect(it.failed).toBeNull();
