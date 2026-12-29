@@ -23,6 +23,9 @@ pub(crate) trait PaletteStyle {
     /// no exact tones.
     fn tint_style(&self, role: Role) -> Style;
 
+    /// The stronger fill of the words in such a row that make the difference.
+    fn tint_marked_style(&self, role: Role) -> Style;
+
     /// What a frame is laid with before anything is drawn on it: the page, and
     /// the theme's prose ink over it, so text that names no colour of its own
     /// reads against the page the theme chose. The terminal's own ink was chosen
@@ -47,6 +50,10 @@ impl PaletteStyle for Palette {
 
     fn tint_style(&self, role: Role) -> Style {
         painted(self.tint(role))
+    }
+
+    fn tint_marked_style(&self, role: Role) -> Style {
+        painted(self.tint_marked(role))
     }
 
     fn page_style(&self) -> Style {

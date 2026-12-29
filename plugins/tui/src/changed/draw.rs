@@ -71,7 +71,8 @@ impl Drawn {
         spans.extend(self.spans);
         spans.push(Span::raw(" ".repeat(width.saturating_sub(used + 1))));
         for span in &mut spans {
-            span.style = span.style.patch(self.fill);
+            // A part with a fill of its own keeps it.
+            span.style = self.fill.patch(span.style);
         }
         spans
     }
@@ -230,6 +231,10 @@ fn line_rows(
         (false, Some(role)) if tint => palette.tint_style(role),
         _ => Style::new(),
     };
+    let marked = match role {
+        Some(role) if tint => palette.tint_marked_style(role),
+        _ => Style::new(),
+    };
     let sign_style = role.map_or_else(Style::new, |role| bold(palette.style(role)));
     let mut rows: Vec<Drawn> = line
         .wrapped(cells)
@@ -247,7 +252,7 @@ fn line_rows(
             };
             spans.extend(
                 runs.into_iter()
-                    .map(|run| inked(run, line.side == LineSide::Before, palette)),
+                    .map(|run| inked(run, line.side == LineSide::Before, marked, palette)),
             );
             Drawn {
                 spans,
@@ -268,8 +273,11 @@ fn line_rows(
     rows
 }
 
-fn inked(run: Run, gone: bool, palette: &Palette) -> Span<'static> {
+/// `run` in its color. `marked` is the fill of what makes the line differ, and where there
+/// is none that part is underlined.
+fn inked(run: Run, gone: bool, marked: Style, palette: &Palette) -> Span<'static> {
     let mut style = match run.code {
+        _ if gone && run.marked && marked.bg.is_some() => palette.style(Role::Prose),
         _ if gone => palette.style(Role::Dim),
         Some(code) => {
             let style = palette.code_style(code);
@@ -281,7 +289,10 @@ fn inked(run: Run, gone: bool, palette: &Palette) -> Span<'static> {
         None => palette.style(Role::Prose),
     };
     if run.marked {
-        style = bold(style).add_modifier(Modifier::UNDERLINED);
+        style = match marked.bg {
+            Some(_) => style.patch(marked),
+            None => bold(style).add_modifier(Modifier::UNDERLINED),
+        };
     }
     Span::styled(run.text, style)
 }

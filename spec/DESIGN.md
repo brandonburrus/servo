@@ -329,7 +329,7 @@ send and shell mode. Purple is an agent, and a gray
 lavender a held paste. The number of an issue or a pull request has GitHub's own green, purple, and red, which nothing else takes.
 
 **The Two Fill Rule.** There are two fills over the page: the turn band and the
-selected completion row. Only `/diff` has another, the tint of a changed line, which
+selected completion row. Only `/diff` has another, the tint of a changed line and of the words in it that differ, which
 [its section](#the-diff-screen) describes. The page itself is the theme's, and optional: `dark`,
 `light` and both high-contrast themes paint one, `ansi` never does, and a user
 theme may. It is painted only where the terminal takes an exact tone, which is
@@ -1447,6 +1447,8 @@ the line already ran once and was stopped at a guarded file.
   `ALERT`. Prose on it still reads at 7:1 in every built-in theme. It is drawn only with exact tones,
   and not with `tui.diff_tint: false`. The line under the cursor of an open file has the selected fill
   in place of it.
+- **The words that make the difference** in a line that replaced another have 34% in place of 15%, and
+  those of a removed line are `PROSE`. Where there is no tint they are bold and underlined.
 - **A comment is under its last line**, from where the code starts: `You` in `STEER`, `on 3 lines` in
   `FAINT` when it is about several, and its words in `PROSE`. A row in `WARN` says when it may be out of
   date. While it is written its row is the field, with `Your comment` in `FAINT` when empty.
