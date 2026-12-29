@@ -2,17 +2,22 @@ import type { Blockquote, Nodes, Paragraph, PhrasingContent, Root } from "mdast"
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { nest } from "./html";
 
 /** Deeper than this, a reader could not follow it, and reading it would take too much stack. */
 export const MOST_NESTING = 200;
 
-/** What `markdown` says, as a tree that the page draws itself. None of it ever becomes HTML. */
+/** `&amp;` and the like, which only the parser knows all of. */
+const decode = (text: string) =>
+  text.replace(/&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z][a-z\d]{1,31});/gi, (it) => plain(fromMarkdown(it)));
+
+/** What `markdown` says, as a tree that the page draws itself. No HTML of it ever reaches the page. */
 export function parse(markdown: string): Root {
   if (nesting(markdown) > MOST_NESTING) {
     const text = { type: "text", value: markdown } as const;
     return { type: "root", children: [{ type: "paragraph", children: [text] }] };
   }
-  return fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  return nest(fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }), decode);
 }
 
 /**
@@ -54,6 +59,10 @@ export function nesting(markdown: string): number {
   }
   return most;
 }
+
+/** `markdown` without a tag that is still written at its end, which would show as text until it is whole. */
+export const settled = (markdown: string): string =>
+  markdown.replace(/<\/?(?:[a-z][a-z\d]*(?:\s+[a-z]+=(?:"[^"]*"?)?)*\s*)?$/i, "");
 
 /** Whether it is a line that is only bold, as models often write a title. */
 export function isTitle(it: Paragraph): boolean {

@@ -148,6 +148,48 @@ const asks = (call: string, description: string, line: string, dir: string, sugg
   }, { state: "live" }),
 ];
 
+/** What else GitHub's Markdown has, with HTML that must stay text or do nothing. */
+const GFM = `<details>
+<summary>Toggle section</summary>
+
+Hidden until **expanded**.[^1]
+
+- with a list
+
+</details>
+
+<details open><summary>Open <code>one</code></summary>Said on one line.</details>
+
+Press <kbd>⌘</kbd> <kbd>K</kbd>, H<sub>2</sub>O, x<sup>2</sup>, <ins>new</ins> and <mark>marked</mark>.<br>After a break &amp; a footnote[^named], and [a named link][guide].
+
+> [!TIP]
+> An alert with \`code\`.
+
+> [!CAUTION]
+> Another one.
+
+- [x] Done
+- [ ] Not done
+
+| Left | Middle | Right |
+|:---|:---:|---:|
+| a<br>b | ~~c~~ | 1 |
+
+<table><tr><th>HTML</th><th>table</th></tr><tr><td>one</td><td><b>two</b></td></tr></table>
+
+<p align="center">In the middle</p>
+
+![A picture](https://example.com/a.png) and https://example.com
+
+<script>alert(1)</script>
+
+<img src="https://example.com/b.png" onerror="alert(1)" alt="b"> <a href="javascript:alert(1)">not a link</a> and Vec<String> <!-- hidden -->
+
+[^1]: The first note.
+[^named]: Another, with \`code\` and [a link](https://example.com).
+
+[guide]: https://example.com/guide`;
+
 const MARKDOWN = `## Run it
 
 The service answers on port \`8080\`. **Start it once** and it *stays* there, or ~~don't~~ see [the guide](https://example.com/guide).
@@ -249,12 +291,19 @@ export const SCENES: Record<string, Scene> = {
     session: "night", cost: 0e12, full: 4,
     blocks: [
       user("Run the import and tell me if anything looks off."),
+      block("warning", { hint: "Ask it to read the file in parts, or raise `limits.output` in the config of this project to keep more of it." }, {
+        text: "The output of the command was cut",
+      }),
       block("failure", { hint: "Nothing was sent. Your message is still here.", retryable: true }, { text: "OpenRouter refused the key" }),
     ],
   },
   markdown: {
     session: "hooks", cost: 0.46e12, full: 12,
     blocks: [user("Show me everything."), reply(MARKDOWN), end(3000)],
+  },
+  gfm: {
+    session: "hooks", cost: 0.46e12, full: 12,
+    blocks: [user("Show me everything."), reply(GFM), end(3000)],
   },
   trust: {
     session: "login", blocks: [],

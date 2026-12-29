@@ -4,7 +4,8 @@ import { askOf } from "../src/model/ask";
 import { refusal } from "../src/model/conversation";
 import { type Own, ownLists, ownSpaces } from "../src/model/desk";
 import { DOTS, FRONT, SIDE, SWAY_TIME, TURN_TIME, facesAt } from "../src/model/mark";
-import { alertOf, destination, isTitle, parse, plain } from "../src/model/rich";
+import { type Tag, namedIn } from "../src/model/html";
+import { alertOf, destination, isTitle, parse, plain, settled } from "../src/model/rich";
 import { output, spelled, spelledWith } from "../src/model/seen";
 import { linesOf } from "../src/model/server";
 import { type Lists, heldAs, listsOf } from "../src/model/sidebar";
@@ -245,6 +246,49 @@ describe("Markdown", () => {
     }
     expect(parse("**a** and _b_ in `c` [d](e) ".repeat(500)).children[0]).toHaveProperty("children.length", 3999);
     expect(parse("-".repeat(5000)).children[0]!.type).toBe("thematicBreak");
+  });
+
+  /** `name(children)` for each tag and part, for a test to compare. */
+  const shape = (it: { type: string }): string => {
+    if (it.type === "text") return JSON.stringify((it as { value: string } & typeof it).value);
+    const children = (it as { children?: { type: string }[] } & typeof it).children?.map(shape).join(" ") ?? "";
+    return `${it.type === "tag" ? `<${(it as Tag).name}>` : it.type}(${children})`;
+  };
+  const shapes = (markdown: string) => parse(markdown).children.map(shape);
+
+  test("a tag that GitHub knows holds what stands between it", () => {
+    expect(shapes("<details>\n<summary>Toggle</summary>\n\nHidden **one**.\n\n</details>\n\nAfter")).toEqual([
+      '<details>(<summary>("Toggle") paragraph("Hidden " strong("one") "."))', 'paragraph("After")',
+    ]);
+    expect(shapes("H<sub>2</sub>O<br>a &amp; b")).toEqual(['paragraph("H" <sub>("2") "O" <br>() "a & b")']);
+    expect(shapes("<ul><li>a<li>b &lt;</ul>")).toEqual(['<ul>(<li>("a") <li>("b " "<"))'].map((it) => it.replace('"b " "<"', '"b <"')));
+    // It is still written, or ends what never began.
+    expect(shapes("<details><summary>One</summary>\n\ntext")).toEqual(['<details>(<summary>("One") paragraph("text"))']);
+    expect(shapes("a</b> <i>b")).toEqual(['paragraph("a" " " <i>("b"))']);
+  });
+
+  test("other HTML is only text, and no attribute goes on but a few", () => {
+    for (const it of ["<script>alert(1)</script>", "<iframe src=x></iframe>", "<style>a{}</style>", "<svg onload=x>", "a Vec<String> b"])
+      expect([parse(it).children.length, plain(parse(it))], it).toEqual([1, it]);
+    expect(parse("<!-- hidden -->").children).toEqual([]);
+    const [first] = parse('<p align="center" style="position:fixed" onclick="x" id="a" class="b">t</p>').children;
+    const { position: _, children: __, ...rest } = first as Tag;
+    expect(rest).toEqual({ type: "tag", name: "p", align: "center" });
+    const deep = parse("<div>".repeat(5000));
+    expect(shape(deep).match(/<div>/g)!.length).toBe(40);
+  });
+
+  test("a tag that is still written waits until it is whole", () => {
+    for (const it of ["<", "</", "<det", "</details", '<a href="https://x', '<p align="center" '])
+      expect(settled(`Text ${it}`), it).toBe("Text ");
+    for (const it of ["", "a < b", "<b>", "a <- b", "1 <2", "</details>"]) expect(settled(it), it).toBe(it);
+  });
+
+  test("footnotes and named links are found, in the order they are named", () => {
+    const { links, notes } = namedIn(parse("a[^b] c[^a] [x][Y]\n\n[^a]: one\n[^b]: two\n[^never]: three\n\n[y]: https://x.y"));
+    expect(notes.map((it) => plain(it))).toEqual(["two", "one"]);
+    expect([...links].map(([name, it]) => [name, it.url])).toEqual([["y", "https://x.y"]]);
+    expect(namedIn(parse("a[^b]")).notes).toEqual([]);
   });
 
   test("an unfinished reply is read", () => {

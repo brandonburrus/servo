@@ -1,7 +1,8 @@
 import type { List, ListItem, Nodes, PhrasingContent, RootContent, Table } from "mdast";
-import { Fragment, type ReactNode, createContext, memo, useContext, useMemo, useRef } from "react";
+import { Fragment, type ReactNode, createContext, createElement, memo, useContext, useId, useMemo, useRef } from "react";
 import { colored } from "../model/colors";
-import { alertOf, destination, isTitle, parse, plain } from "../model/rich";
+import { type Named, type Tag, isPhrase, namedIn, paragraphs } from "../model/html";
+import { alertOf, destination, isTitle, parse, plain, settled } from "../model/rich";
 import { spelled } from "../model/seen";
 import { capital, language } from "../model/words";
 import { Icon } from "./icons";
@@ -11,12 +12,21 @@ import { useCopy } from "./Parts";
 const Fresh = createContext<number[]>([]);
 export const OpenLink = createContext<(url: string) => void>(() => {});
 const NONE: number[] = [];
+const Names = createContext<Named & { id: string }>({ links: new Map(), notes: [], id: "" });
+const InLink = createContext(false);
 /** A part fades in for 250 ms. After that it is text like the rest. */
 const FADE = 400;
 
-/** Markdown as elements. Nothing in it becomes HTML: raw HTML shows as the text that it is. */
-export const Rich = memo(function Rich({ text, isLive = false }: { text: string; isLive?: boolean }) {
-  const root = useMemo(() => parse(text), [text]);
+/** Markdown as elements. The tags that GitHub knows become elements too, and other HTML shows as the text that it is. */
+export const Rich = memo(function Rich({ text: all, isLive = false }: { text: string; isLive?: boolean }) {
+  const text = isLive ? settled(all) : all;
+  const id = useId();
+  const { root, names, said } = useMemo(() => {
+    const root = parse(text);
+    const names = { ...namedIn(root), id };
+    // A name that comes later changes what was said before it.
+    return { root, names, said: [...names.links.keys(), ...names.notes.map((it) => it.identifier)].join() };
+  }, [text, id]);
   const came = useRef<{ from: number; at: number }[]>([]);
   const length = useRef(isLive ? 0 : text.length);
   if (isLive && text.length > length.current) {
@@ -26,19 +36,41 @@ export const Rich = memo(function Rich({ text, isLive = false }: { text: string;
   length.current = text.length;
   const fresh = came.current.map((it) => it.from);
   return (
-    <div className="md">
+    <Names.Provider value={names}><div className="md">
       {root.children.map((it, at) => {
         const end = it.position?.end.offset ?? 0;
         const isFresh = fresh.length > 0 && end > fresh[0]!;
         return (
           <Fresh.Provider key={at} value={isFresh ? fresh : NONE}>
-            <Block it={it} source={text.slice(it.position?.start.offset ?? 0, end)} at={it.position?.start.offset ?? 0} />
+            <Block it={it} source={`${said}\n${text.slice(it.position?.start.offset ?? 0, end)}`} at={it.position?.start.offset ?? 0} />
           </Fresh.Provider>
         );
       })}
-    </div>
+      {names.notes.length > 0 && <Notes />}
+    </div></Names.Provider>
   );
 });
+
+const jump = (id: string) => (event: React.MouseEvent) => {
+  event.preventDefault();
+  document.getElementById(id)?.scrollIntoView({ block: "center" });
+};
+
+/** The footnotes, below everything else as on GitHub. */
+function Notes() {
+  const { notes, id } = useContext(Names);
+  return (
+    <section className="fnotes" aria-label="Footnotes">
+      {notes.map((it, at) => (
+        <div key={it.identifier} id={`${id}n${at}`} className="li">
+          <span className="mk">{at + 1}.</span>
+          <div className="mdin2"><Blocks of={it.children} /></div>
+          <a href={`#${id}r${at}`} className="a" aria-label={`Back to footnote ${at + 1} in the text`} onClick={jump(`${id}r${at}`)}>↩</a>
+        </div>
+      ))}
+    </section>
+  );
+}
 
 /** One part of the text. The same source is the same part, so a reply that grows draws only its end. */
 const Block = memo(
@@ -61,9 +93,10 @@ const Block = memo(
           </div>
         );
       }
-      case "html": return <p className="px">{spelled(it.value)}</p>;
-      case "definition": return null;
-      case "footnoteDefinition": return <Blocks of={it.children} />;
+      case "tag": return <Element tag={it} />;
+      // They are drawn where something names them.
+      case "definition":
+      case "footnoteDefinition": return null;
       default: return <p className="px">{plain(it)}</p>;
     }
   },
@@ -116,7 +149,10 @@ function Items({ list }: { list: List }) {
 
 function Grid({ table }: { table: Table }) {
   const [head, ...rows] = table.children;
-  const side = (at: number) => (table.align?.[at] === "right" ? "right" : undefined);
+  const side = (at: number) => {
+    const it = table.align?.[at];
+    return it === "right" || it === "center" ? it : undefined;
+  };
   return (
     <div className="tb">
       <table>
@@ -158,35 +194,138 @@ function Code({ code, name }: { code: string; name: string | null | undefined })
 const Spans = ({ of }: { of: PhrasingContent[] }) => of.map((it, at) => <Span key={at} it={it} />);
 
 function Span({ it }: { it: PhrasingContent }): ReactNode {
-  const openLink = useContext(OpenLink);
+  const { links, notes, id } = useContext(Names);
   switch (it.type) {
     case "text": return <Text value={spelled(it.value)} at={it.position?.start.offset ?? 0} />;
     case "strong": return <span className="b"><Spans of={it.children} /></span>;
     case "emphasis": return <span className="i"><Spans of={it.children} /></span>;
     case "delete": return <span className="s"><Spans of={it.children} /></span>;
     case "inlineCode": return <span className="c">{spelled(it.value)}</span>;
-    case "break": return "\n";
-    case "link": {
-      const to = destination(it.url);
-      if (!to) return <Spans of={it.children} />;
-      return (
-        <a
-          className="a" href={to} title={plain(it) === it.url ? undefined : spelled(to)} rel="noreferrer"
-          onClick={(event) => {
-            event.preventDefault();
-            openLink(to);
-          }}
-        >
-          <Spans of={it.children} />
-        </a>
-      );
+    case "break": return <br />;
+    case "link": return <Link to={it.url} text={plain(it)}><Spans of={it.children} /></Link>;
+    case "linkReference": {
+      const to = links.get(it.identifier)?.url ?? "";
+      return <Link to={to} text={plain(it)}><Spans of={it.children} /></Link>;
     }
-    // Loading it would tell its server that somebody reads this.
-    case "image": return it.alt || it.url;
-    case "html": return spelled(it.value);
+    // Loading it would tell its server that somebody reads this, so it is a link.
+    case "image": return <Link to={it.url} text={it.alt ?? ""}>{spelled(it.alt || it.url)}</Link>;
+    case "imageReference": {
+      const to = links.get(it.identifier)?.url ?? "";
+      return <Link to={to} text={it.alt ?? ""}>{spelled(it.alt || to)}</Link>;
+    }
+    case "footnoteReference": {
+      const at = notes.findIndex((one) => one.identifier === it.identifier);
+      if (at < 0) return null;
+      return <sup><a id={`${id}r${at}`} href={`#${id}n${at}`} className="a" aria-label={`Footnote ${at + 1}`} onClick={jump(`${id}n${at}`)}>{at + 1}</a></sup>;
+    }
+    case "tag": return <Element tag={it} />;
     default: return plain(it as Nodes);
   }
 }
+
+/** A link that a click may open. Otherwise it is only its words, as is one inside another. */
+function Link({ to, text, children }: { to: string; text: string; children: ReactNode }) {
+  const openLink = useContext(OpenLink);
+  const isInside = useContext(InLink);
+  const url = destination(to);
+  if (!url || isInside) return children;
+  return (
+    <InLink.Provider value>
+      <a
+        className="a" href={url} title={text === to ? undefined : spelled(url)} rel="noreferrer"
+        onClick={(event) => {
+          event.preventDefault();
+          openLink(url);
+        }}
+      >
+        {children}
+      </a>
+    </InLink.Provider>
+  );
+}
+
+/** Words as they are, and anything else below each other. */
+const Mixed = ({ of }: { of: Tag["children"] }) =>
+  of.every(isPhrase) ? <Spans of={of} /> : <div className="mdin2"><Blocks of={paragraphs(of)} /></div>;
+
+/** A tag of the text as the page's own element. Only what `Tag` holds of its attributes is known here. */
+function Element({ tag }: { tag: Tag }): ReactNode {
+  const { name, children } = tag;
+  const style = tag.align ? { textAlign: tag.align } : {};
+  switch (name) {
+    case "br": return <br />;
+    case "wbr": return <wbr />;
+    case "hr": return <hr style={{ width: "100%", height: 1, border: 0, margin: 0, background: "var(--hair)" }} />;
+    case "a": return <Link to={tag.href ?? ""} text={plain(tag as Nodes)}><Mixed of={children} /></Link>;
+    case "img": return <Link to={tag.href ?? ""} text={tag.alt ?? ""}>{spelled(tag.alt || tag.href || "")}</Link>;
+    case "b":
+    case "strong": return <span className="b"><Mixed of={children} /></span>;
+    case "i":
+    case "em":
+    case "cite":
+    case "dfn":
+    case "var": return <span className="i"><Mixed of={children} /></span>;
+    case "s":
+    case "strike":
+    case "del": return <span className="s"><Mixed of={children} /></span>;
+    case "code":
+    case "samp":
+    case "tt": return <span className="c"><Mixed of={children} /></span>;
+    case "abbr":
+    case "span": return <Mixed of={children} />;
+    case "p":
+    case "div":
+    case "center": return <div className="px" style={name === "center" ? { textAlign: "center" } : style}><Mixed of={children} /></div>;
+    case "h1":
+    case "h2":
+    case "h3":
+    case "h4":
+    case "h5":
+    case "h6": {
+      const level = Number(name[1]);
+      return <div role="heading" aria-level={level} className={`hx h${Math.min(level, 4)}`} style={style}><Mixed of={children} /></div>;
+    }
+    case "pre": return <Code code={plain(tag as Nodes).replace(/^\n/, "")} name={null} />;
+    case "blockquote": return <div className="qt"><Blocks of={paragraphs(children)} /></div>;
+    case "table": {
+      // Rows may stand in the table itself, and the page needs a body around them.
+      const isRow = (it: Tag["children"][number]) => it.type === "tag" && it.name === "tr";
+      const rows = children.filter(isRow);
+      return (
+        <div className="tb">
+          <table>
+            <Parts of={children.filter((it) => !isRow(it))} />
+            {rows.length > 0 && <tbody><Parts of={rows} /></tbody>}
+          </table>
+        </div>
+      );
+    }
+    case "thead":
+    case "tbody":
+    case "tfoot":
+    case "tr":
+    case "ul":
+    case "dl": return createElement(name, null, <Parts of={children} />);
+    case "ol": return <ol start={tag.start}><Parts of={children} /></ol>;
+    case "details": {
+      const at = children.findIndex((it) => it.type === "tag" && it.name === "summary");
+      const summary = children[at] as Tag | undefined;
+      return (
+        <details open={tag.isOpen}>
+          <summary><span className="chev"><Icon of="CHEV" /></span><span>{summary ? <Mixed of={summary.children} /> : "Details"}</span></summary>
+          <div className="mdin2"><Blocks of={paragraphs(children.filter((it) => it !== summary))} /></div>
+        </details>
+      );
+    }
+    // One outside of its details has nothing to open.
+    case "summary": return <div className="px b"><Mixed of={children} /></div>;
+    default: return createElement(name, { style }, <Mixed of={children} />);
+  }
+}
+
+/** The parts of a list or a table, which hold nothing between them. */
+const Parts = ({ of }: { of: Tag["children"] }) =>
+  of.map((it, at) => (it.type === "tag" ? <Element key={at} tag={it} /> : <Block key={at} it={it as RootContent} source={plain(it as Nodes)} at={at} />));
 
 /** Text whose newest parts fade in, each from where it began. */
 function Text({ value, at }: { value: string; at: number }) {
