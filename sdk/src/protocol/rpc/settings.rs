@@ -5,7 +5,34 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{ConfigScope, ConfigSetting, Warning};
+use crate::{CommandLevel, ConfigScope, ConfigSetting, TranscriptVerbosity, Warning};
+
+/// Read how much of a conversation the owner wants apps to show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadAppSettings {}
+
+/// The settings under `app` in the owner's config.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AppSettings {
+    /// How much of a command shows by itself.
+    pub bash_verbosity: CommandLevel,
+    /// Whether finished work folds.
+    pub transcript_verbosity: TranscriptVerbosity,
+}
+
+impl AppSettings {
+    #[must_use]
+    pub fn new(bash_verbosity: CommandLevel, transcript_verbosity: TranscriptVerbosity) -> Self {
+        Self {
+            bash_verbosity,
+            transcript_verbosity,
+        }
+    }
+}
 
 /// List every setting, with what it does and what it is set to.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

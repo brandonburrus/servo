@@ -1,0 +1,259 @@
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { Desk } from "../model/desk";
+import type { Place } from "../model/place";
+import { Problem } from "../model/server";
+import { useStore } from "../model/store";
+import { Icon, SpaceIcon, Ui } from "./icons";
+import { Loading } from "./Loading";
+import { Panel } from "./Panel";
+import { flash } from "./Parts";
+import { OpenLink } from "./Rich";
+import { Session } from "./Session";
+import { Lights, Sidebar } from "./Sidebar";
+import { places, slip } from "./slip";
+
+const light = matchMedia("(prefers-color-scheme:light)");
+const useLight = () =>
+  useSyncExternalStore((heard) => {
+    light.addEventListener("change", heard);
+    return () => light.removeEventListener("change", heard);
+  }, () => light.matches);
+
+/** What the app opens with again. */
+const LAST = "session";
+
+export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; shellAnswered: () => boolean }) {
+  useStore(desk);
+  const server = useStore(desk.server);
+  const isLight = useLight();
+  const [lights, setLights] = useState(() => localStorage.getItem("lights") ?? "monotone");
+  const [quits, setQuits] = useState<{ id: string; name: string }[] | null>(null);
+  const [isShut, setShut] = useState(false);
+  const before = useRef<ReturnType<typeof places> | null>(null);
+  const shut = (next: (is: boolean) => boolean) => {
+    before.current = places();
+    setShut(next);
+  };
+  const [hasPanel, setPanel] = useState(false);
+  const flipPanel = () => {
+    before.current = places();
+    setPanel((it) => !it);
+  };
+  useLayoutEffect(() => {
+    if (before.current) slip(before.current);
+    before.current = null;
+  }, [isShut, hasPanel]);
+  const hasBegun = useRef(false);
+
+  useEffect(() => {
+    if (!desk.isListed || hasBegun.current) return;
+    hasBegun.current = true;
+    const last = localStorage.getItem(LAST);
+    const lists = [...desk.lists.waiting, ...desk.lists.groups.flatMap((it) => it.items)];
+    const root = desk.lists.groups[0]?.root;
+    if (last && lists.some((it) => it.id === last)) place.open(last);
+    else if (root) place.new(root);
+    if (!shellAnswered())
+      place.conversation?.say(
+        new Problem("Your login shell didn't answer", "Keys and tools that its startup files set are missing. Open the app again.", "warning"),
+      );
+  });
+
+  const [isGlass, setGlass] = useState(false);
+  useEffect(() => {
+    const leave = () => void desk.leave().finally(() => desk.host.quit());
+    const acts: Record<string, () => void> = {
+      new: () => place.newHere(), folder: () => void place.chooseFolder(), back: () => place.move(-1),
+      forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
+      stop: () => place.conversation?.stop(), sidebar: () => shut((it) => !it), panel: flipPanel,
+      terminal: () => desk.toggleTerminal(), active: () => desk.readSettings(),
+      quit: () => {
+        const { working } = desk;
+        if (working.length) setQuits(working);
+        else leave();
+      },
+    };
+    desk.host.picks((name) => {
+      if (name.startsWith("lights-")) {
+        const now = name.slice(7);
+        localStorage.setItem("lights", now);
+        setLights(now);
+      } else if (name.startsWith("glass-")) setGlass(name === "glass-on");
+      else if (name === "undo" || name === "redo") {
+        // The menu takes the key, and the message field keeps its own steps.
+        const at = document.activeElement;
+        if (at?.matches(".mdin")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
+        else document.execCommand(name);
+      } else acts[name]?.();
+    });
+  }, [desk, place]);
+
+  useEffect(() => {
+    // Before the message field, where Escape stops the turn.
+    const close = (it: KeyboardEvent) => {
+      const veil = it.key === "Escape" && [...document.querySelectorAll<HTMLElement>(".veil")].at(-1);
+      if (!veil) return;
+      it.preventDefault();
+      it.stopPropagation();
+      veil.click();
+    };
+    window.addEventListener("keydown", close, true);
+    return () => window.removeEventListener("keydown", close, true);
+  }, []);
+
+  const isLoading = !desk.isListed && server.state.is !== "failed" && !desk.problem;
+  const isEmpty = desk.isListed && !desk.lists.groups.length && !desk.lists.waiting.length;
+  const hasSide = !isEmpty && !isShut;
+  const root = [
+    "sv", "k-twins", isLight ? "light" : "", lights === "none" ? "lt-none" : lights === "rainbow" ? "lt-rain" : "",
+  ].join(" ");
+  return (
+    <OpenLink.Provider value={(url) => desk.host.openLink(url)}>
+      <div
+        className={root} onClick={flash}
+        style={{ "--ba": isGlass ? 0.45 : 0.8, "--ui": "Geist,system-ui,sans-serif", "--code": '"JetBrains Mono",ui-monospace,monospace', "--tz": 1, "--cz": 1 } as React.CSSProperties}
+      >
+        <div className="win" style={{ position: "absolute", inset: 0 }}>
+          <div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} />
+          {isLoading ? <Loading /> : (
+            <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
+              {!isEmpty && (
+                <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
+                  <Sidebar desk={desk} place={place} hide={() => shut(() => true)} />
+                </div>
+              )}
+              <Main desk={desk} place={place} hasSide={hasSide} canShow={!isEmpty} show={() => shut(() => false)} {...(hasPanel ? {} : { showPanel: flipPanel })} />
+              <Panel isOpen={hasPanel} hide={flipPanel} />
+            </div>
+          )}
+        </div>
+        {quits && <Quit working={quits} desk={desk} close={() => setQuits(null)} />}
+      </div>
+    </OpenLink.Provider>
+  );
+}
+
+function Main({ desk, place, hasSide, canShow, show, showPanel }: {
+  desk: Desk; place: Place; hasSide: boolean; canShow: boolean; show: () => void; showPanel?: () => void;
+}) {
+  useStore(place);
+  const at = place.conversation;
+  const { state } = desk.server;
+  useEffect(() => {
+    if (at?.session) localStorage.setItem(LAST, at.session);
+  });
+  return (
+    <main style={{ flex: 1, minWidth: 0, position: "relative" }}>
+      {state.is === "failed" ? (
+        <Page title={state.problem.message} text={state.problem.hint} act="Try again" press={() => void desk.server.start()} />
+      ) : at ? <Session key={keyOf(at)} at={at} desk={desk} place={place} />
+      : desk.isListed && (
+        <Page
+          title="Choose a folder to work in" act="Choose a folder…" press={() => void place.chooseFolder()}
+          text="Servo reads and changes files there, and asks before it does what you didn't allow."
+        />
+      )}
+      <Header {...{ desk, place, hasSide, canShow, show, ...(showPanel ? { showPanel } : {}) }} />
+    </main>
+  );
+}
+
+const keys = new WeakMap<object, number>();
+let lastKey = 0;
+/** One view for each conversation, also when it gets its ID. */
+const keyOf = (it: object) => {
+  if (!keys.has(it)) keys.set(it, (lastKey += 1));
+  return keys.get(it)!;
+};
+
+function Header({ desk, place, hasSide, canShow, show, showPanel }: {
+  desk: Desk; place: Place; hasSide: boolean; canShow: boolean; show: () => void; showPanel?: () => void;
+}) {
+  const at = place.conversation;
+  return (
+    <header
+      data-tauri-drag-region
+      style={{ position: "absolute", top: 0, left: 0, right: 0, height: 60, boxSizing: "border-box", padding: "0 14px", display: "flex", alignItems: "center", gap: 8 }}
+    >
+      <span className={hasSide ? "narrow" : ""} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <span style={{ marginLeft: 12, display: "flex" }}><Lights margin={6} /></span>
+        {canShow && (
+          <span className="glass cap hist">
+            <button type="button" className="ib" aria-label="Show the sidebar" title="Show the sidebar" onClick={show}><Icon of="SIDE" /></button>
+            <button type="button" className="ib" aria-label="New session" title="New session  ⌘N" onClick={() => place.newHere()}><Icon of="PLUS" /></button>
+          </span>
+        )}
+      </span>
+      {at && (
+        <>
+          <span className="glass cap hist">
+            <button type="button" className="ib" aria-label="Back" title="Back  ⌘[" disabled={!place.canGoBack} onClick={() => place.move(-1)}><Icon of="BACK" /></button>
+            <button type="button" className="ib" aria-label="Forward" title="Forward  ⌘]" disabled={!place.canGoForward} onClick={() => place.move(1)}><Icon of="NEXT" /></button>
+          </span>
+          <Trail desk={desk} at={at} place={place} />
+        </>
+      )}
+      {showPanel && (
+        <>
+          <span style={{ flex: 1 }} data-tauri-drag-region />
+          <span className="glass cap topanel">
+            <button type="button" className="ib" aria-label="Show the side panel" title="Show the side panel" onClick={showPanel}><Icon of="PANEL" /></button>
+          </span>
+        </>
+      )}
+    </header>
+  );
+}
+
+function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["conversation"]>; place: Place }) {
+  useStore(at);
+  const space = desk.lists.groups.find((it) => it.root === at.root);
+  const name = at.title ?? "New session";
+  return (
+    <>
+      <nav aria-label="Breadcrumb" data-tauri-drag-region style={{ marginLeft: 4, display: "flex", alignItems: "center", gap: 7, minWidth: 0, fontSize: 14, lineHeight: "20px" }}>
+        <SpaceIcon icon={space?.icon ?? null} color={space?.color ?? null} stroke={1.6} />
+        <button type="button" className="crumb hide-s" title={`New session in ${desk.nameOf(at.root)}`} style={{ whiteSpace: "nowrap" }} onClick={() => place.new(at.root)}>
+          {desk.nameOf(at.root)}
+        </button>
+        <span className="hide-s" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
+        <h1 className="cut" title={name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{name}</h1>
+      </nav>
+      {at.branch && (
+        <span className="glass br" title={`The branch it works on: ${at.branch}`} aria-label={`Branch ${at.branch}`}>
+          <Ui of="git-branch" size={15} /><span className="cut">{at.branch}</span>
+        </span>
+      )}
+    </>
+  );
+}
+
+const Page = ({ title, text, act, press }: { title: string; text?: string | undefined; act: string; press: () => void }) => (
+  <div className="page">
+    <h2>{title}</h2>
+    {text && <p>{text}</p>}
+    <button type="button" className="ch go" onClick={press}>{act}</button>
+  </div>
+);
+
+/** What becomes of the sessions that work. Closing the app ends none by itself. */
+function Quit({ working, desk, close }: { working: { id: string; name: string }[]; desk: Desk; close: () => void }) {
+  const own = useRef<HTMLDialogElement>(null);
+  const isOne = working.length === 1;
+  useEffect(() => own.current?.showModal(), []);
+  const leave = () => void desk.leave().finally(() => desk.host.quit());
+  const shown = working.slice(0, 5).map((it) => it.name);
+  if (working.length > 5) shown.push(`and ${working.length - 5} more`);
+  return (
+    <dialog ref={own} className="quit" onClose={close} aria-label="Quit">
+      <h2>{isOne ? "A session is still working" : `${working.length} sessions are still working`}</h2>
+      <p>{shown.map((it, at) => <span key={at} className="cut" style={{ display: "block" }}>{it}</span>)}</p>
+      <div className="askb">
+        <button type="button" className="ch sml" onClick={() => own.current?.close()}>Cancel</button>
+        <span style={{ flex: 1 }} />
+        <button type="button" className="ch sml" onClick={() => void desk.stop(working.map((it) => it.id)).then(leave)}>{isOne ? "Stop It" : "Stop Them"}</button>
+        <button type="button" className="ch go" style={{ height: 30 }} autoFocus onClick={leave}>{isOne ? "Leave It Working" : "Leave Them Working"}</button>
+      </div>
+    </dialog>
+  );
+}

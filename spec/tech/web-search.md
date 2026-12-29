@@ -369,7 +369,7 @@ query to a company the owner did not choose. The trial also ends with exit `1` o
 
 The typed result, `secret`, the settings, and `Registry::secret_env` are there. The agent of a question and the top session's directory come with `S954`.
 
-A surface that does not know `secret` must not show the question, since it would show the key. The connection's version is raised for that. An editor gets no such question,
+A surface that does not know `secret` must not show the question, since it would show the key. The connection's version is raised for that. The Mac app shows it without a field and says to answer in a terminal. An editor gets no such question,
 because it may keep what is typed in a form.
 
 ## Delivery
