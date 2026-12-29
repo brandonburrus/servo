@@ -278,7 +278,7 @@ async fn a_line_nobody_can_read_is_flagged_without_a_review() {
     assert!(reviewer.saw.lock().unwrap().is_empty());
     assert_eq!(results(&log), [ReviewResult::Flag, ReviewResult::Flag]);
     assert!(
-        log.refusals()[0].contains("Write it more plainly"),
+        log.refusals()[0].contains("Write that part out"),
         "{:?}",
         log.refusals()
     );

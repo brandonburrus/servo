@@ -168,8 +168,8 @@ read-only list:
   is one review.
 - **A line that a rule already refuses or asks about is not reviewed.** Its result cannot
   change.
-- **A line that cannot be read is flagged without a review.** The model is told to write it
-  more plainly. The next one before the owner's next message is asked about.
+- **A line that cannot be read is flagged without a review.** The model is told which
+  word or option leaves open what the line runs, and to write that part out. The next one before the owner's next message is asked about.
 - **MCP tools and Servo commands that act** are reviewed with their arguments. `agent start`
   and `agent send` are not: they change nothing themselves, and every command the agent runs is
   checked.
