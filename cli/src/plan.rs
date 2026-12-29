@@ -19,13 +19,13 @@ use servo_agent_core::{
     Shell, SpendingSources, StoredLog,
 };
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, AutomationRun, CommandFilter, ContextPolicy, Error, FileRule,
-    Provider, ReasoningEffort, ReasoningInfo, RegisteredCommand, RegisteredHook,
+    ApprovalPolicy, ApprovalReport, Audience, AutomationRun, CommandFilter, ContextPolicy, Error,
+    FileRule, Provider, ReasoningEffort, ReasoningInfo, RegisteredCommand, RegisteredHook,
     Result as PluginResult, SessionId, SessionOps, SessionSource, Warning,
 };
 
 use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
-use crate::app::{self, Given};
+use crate::app::{self, Given, Reader};
 use crate::args::Fail;
 use crate::assemble::{
     CliRefresher, Installed, config_warnings, effective_approval, effective_hook_timeouts,
@@ -133,12 +133,29 @@ impl Role {
                 if let Some(note) = read_only {
                     added.about = Some((*note).to_owned());
                 }
-                prepared.child_prompt(workspace, hosted, *owner, None, &added.blocks())
+                prepared.child_prompt(
+                    workspace,
+                    hosted,
+                    Reader {
+                        owner: *owner,
+                        step: false,
+                    },
+                    None,
+                    &added.blocks(),
+                )
             }
             Self::Child { base, agent, .. } => {
                 let added = agent.as_ref().map(AgentPrompt::blocks).unwrap_or_default();
-                let prompt =
-                    prepared.child_prompt(workspace, hosted, false, base.as_deref(), &added);
+                let prompt = prepared.child_prompt(
+                    workspace,
+                    hosted,
+                    Reader {
+                        owner: false,
+                        step: self.hands_back(),
+                    },
+                    base.as_deref(),
+                    &added,
+                );
                 match agent.as_ref().and_then(|agent| agent.verbatim.as_ref()) {
                     // Already scrubbed by the session that sent it.
                     Some(text) => prompt.with_text(text),
@@ -170,6 +187,22 @@ impl Role {
         matches!(self, Self::Child { agent: Some(agent), .. } if agent.verbatim.is_some())
     }
 
+    /// Whether it is an agent that hands back what it found with a command.
+    fn hands_back(&self) -> bool {
+        matches!(self, Self::Child { agent: Some(agent), .. } if agent.closing.is_some())
+    }
+
+    /// Whether a command for `audience` by the name `name` is one for this session.
+    fn hears(&self, audience: Audience, name: &str) -> bool {
+        match audience {
+            Audience::Coordinator => match self {
+                Self::Top { .. } => self.keeps(name),
+                Self::Child { .. } => self.hands_back(),
+            },
+            _ => self.keeps(name),
+        }
+    }
+
     /// The commands of `offered` this role hosts. A session with no owner gets none that
     /// only an owner answers, one that no automation started none that are only for a run,
     /// and a read-only one only those that keep to that. One whose prompt was copied gets
@@ -187,7 +220,7 @@ impl Role {
             .into_iter()
             .filter(|registered| match registered.spec().name.as_str() {
                 "wake" => waits,
-                name => self.keeps(name),
+                name => self.hears(registered.command().audience(), name),
             })
             .filter_map(|registered| {
                 let why = if registered.requires_owner() && !self.owner() {
@@ -201,6 +234,25 @@ impl Role {
                 };
                 self.copied().then(|| Withheld::replace(&registered, why))
             })
+            .collect()
+    }
+
+    /// Those of `offered` that the session has only while an automation's run is at work in
+    /// it. One that an automation started has them anyway, and no agent has them.
+    fn run_commands(
+        &self,
+        offered: &[RegisteredCommand],
+        read_only: bool,
+    ) -> Vec<RegisteredCommand> {
+        if self.automation() || !matches!(self, Self::Top { .. }) {
+            return Vec::new();
+        }
+        offered
+            .iter()
+            .filter(|registered| registered.automation_only())
+            .filter(|registered| self.keeps(&registered.spec().name))
+            .filter(|registered| !read_only || registered.command().honors_read_only())
+            .cloned()
             .collect()
     }
 }
@@ -460,14 +512,13 @@ impl SessionPlan {
                 read_only: place.read_only,
             },
         )?;
-        let commands = role.commands(
-            prepared.hosted_commands(
-                executor.clone(),
-                Some(&open.run_dir()),
-                role.lists_owner_commands(),
-            ),
-            place.read_only,
+        let offered = prepared.hosted_commands(
+            executor.clone(),
+            Some(&open.run_dir()),
+            role.lists_owner_commands(),
         );
+        let run_commands = role.run_commands(&offered, place.read_only);
+        let commands = role.commands(offered, place.read_only);
         let hosted = names_of(&commands);
         let prompt = redaction.redact_prompt(&role.prompt(prepared, &workspace, &hosted));
         let mut warnings = Vec::new();
@@ -520,6 +571,9 @@ impl SessionPlan {
             &emitter,
             Some(handle.clone()),
         )?);
+        if let Some(dispatcher) = &dispatcher {
+            dispatcher.keep_for_runs(&run_commands);
+        }
         let extra_env = dispatcher
             .as_ref()
             .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
@@ -721,6 +775,7 @@ pub(crate) struct Wired {
     pub(crate) warnings: Vec<Warning>,
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) commands: Vec<RegisteredCommand>,
+    pub(crate) run_commands: Vec<RegisteredCommand>,
     pub(crate) dispatcher: Option<Arc<Dispatcher>>,
     pub(crate) shell: Shell,
     pub(crate) reasoning: servo_agent_core::ReasoningProfile,
@@ -783,14 +838,13 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             },
         )
         .map_err(|fail| Error::Other(fail.message()))?;
-    let commands = role.commands(
-        prepared.hosted_commands(
-            executor.clone(),
-            Some(&open.run_dir()),
-            role.lists_owner_commands(),
-        ),
-        read_only,
+    let offered = prepared.hosted_commands(
+        executor.clone(),
+        Some(&open.run_dir()),
+        role.lists_owner_commands(),
     );
+    let run_commands = role.run_commands(&offered, read_only);
+    let commands = role.commands(offered, read_only);
     let hosted = names_of(&commands);
     let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
     let mut warnings = prepared.plugins.warnings().to_vec();
@@ -811,6 +865,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             )
             .map_err(|error| Error::Other(error.to_string()))?;
             link_program(&fresh).map_err(|fail| Error::Other(fail.message()))?;
+            fresh.keep_for_runs(&run_commands);
             Some(Arc::new(fresh))
         }
     };
@@ -835,6 +890,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         warnings,
         provider,
         commands,
+        run_commands,
         dispatcher,
         shell,
         reasoning: prepared.config.reasoning_profile(&prepared.config.model),

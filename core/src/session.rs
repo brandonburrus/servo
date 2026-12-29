@@ -40,6 +40,7 @@ use tokio_util::sync::CancellationToken;
 mod backup;
 mod elicit;
 mod escalation;
+mod lines;
 mod model_round;
 mod opening;
 mod owner;
@@ -57,6 +58,7 @@ mod turn_state;
 use backup::Cause;
 pub(crate) use escalation::Approvals;
 use escalation::Watch;
+pub(crate) use lines::LineHost;
 use model_round::Sent;
 pub(crate) use owner::asking::{Asked as OwnerAsked, ask as ask_owner};
 #[cfg(test)]
@@ -432,6 +434,8 @@ pub struct SessionRefresh {
     pub executor: String,
     /// The commands for an existing dispatcher to install.
     pub commands: Vec<RegisteredCommand>,
+    /// Those that the session has only while an automation's run is at work in it.
+    pub run_commands: Vec<RegisteredCommand>,
     /// A dispatcher to adopt when the session had none and now hosts commands.
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
@@ -1033,6 +1037,8 @@ pub struct Session {
     run_limits: bool,
     /// What the model is to read with the first message, and the name of where that is from.
     beside_first: Vec<(String, String)>,
+    /// What the model is told of the run that begins with the next message.
+    run_note: Option<String>,
     /// What `session_start` handlers gave the model, until the next message is recorded.
     start_texts: Vec<HookText>,
     openings: opening::Openings,
@@ -1043,6 +1049,9 @@ pub struct Session {
     /// Where this session publishes its context for the handle a command runs
     /// with, when the host shared one.
     context_share: Option<SharedContext>,
+    /// What a line of a plugin runs with. The shared context finds it here, and no
+    /// longer than there is a session.
+    lines: Option<Arc<LineHost>>,
     /// Who can say what changed in the files. Empty without a plugin that does.
     change_sources: ChangeSources,
     /// Who can say what was spent. Empty without a plugin that keeps count.
@@ -1240,9 +1249,11 @@ impl Session {
             run_at_work: RunAtWork::default(),
             run_limits: false,
             beside_first: Vec::new(),
+            run_note: None,
             place,
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
+            lines: None,
             change_sources: ChangeSources::default(),
             spending_sources: SpendingSources::default(),
             last_usage: None,
@@ -2198,7 +2209,25 @@ impl Session {
         self.context_share = Some(shared.clone());
         self.sync_context();
         self.publish_prompt();
+        self.publish_lines();
+    }
+
+    /// Publish what a line of a plugin is held to and runs with, and where it runs.
+    fn publish_lines(&mut self) {
         self.publish_surroundings();
+        let Some(shared) = &self.context_share else {
+            return;
+        };
+        let (executor, env) = self.shell.confinement();
+        let lines = Arc::new(LineHost {
+            gate: self.gate(),
+            executor,
+            env,
+            program: self.shell.program().to_owned(),
+            guard_dir: self.shell.settings().guard_dir.clone(),
+        });
+        shared.set_lines(&lines);
+        self.lines = Some(lines);
     }
 
     /// Publish where a line of the session runs. Called when the cell is shared and
@@ -2617,8 +2646,8 @@ impl Session {
 
     /// Hold what a script invokes, and what a job is given, to the same
     /// permissions as a line. Again on a reload, because all of it can change.
-    fn install_checkpoint(&self) {
-        self.publish_surroundings();
+    fn install_checkpoint(&mut self) {
+        self.publish_lines();
         let Some(dispatcher) = &self.settings.dispatcher else {
             return;
         };
@@ -3023,6 +3052,7 @@ impl Session {
         // against the old redaction boundary or hand a child the old wiring.
         if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
             dispatcher.apply_commands(prepared);
+            dispatcher.keep_for_runs(&refresh.run_commands);
         } else if let Some(dispatcher) = &fresh {
             self.open_dispatcher(dispatcher);
         }
@@ -4128,6 +4158,13 @@ impl Session {
         self.beside_first.push((from.into(), text.into()));
     }
 
+    /// Have no message read `texts` that the one they came with did not, because it was
+    /// never read itself.
+    pub(crate) fn forget_beside(&mut self) {
+        self.beside_first.clear();
+        self.run_note = None;
+    }
+
     /// Commit `text` as a message from the person and add it to the transcript, or as one
     /// `from` somewhere else, which the model is told is not theirs.
     ///
@@ -4481,6 +4518,7 @@ impl Session {
                 input.from,
             );
             self.note_names(notes, manuals, true);
+            self.tell_of_hosted_work(true);
             self.tell_after(said, true);
             self.warn_unread(warning);
             delivered = true;
@@ -4507,13 +4545,12 @@ impl Session {
             if let Some(pass) = self.redaction.pass() {
                 pass.text(&mut report.words);
             }
-            report.words = self.shell.shortened("agent", &report.words).await;
+            let word = report.agent.word();
+            report.words = self.shell.shortened(word, &report.words).await;
         }
         // Made now, so nothing an agent wrote can have it.
         let token = crate::id::new_id_string().split_off(14).to_lowercase();
-        let count = delivery.reports.len();
-        let trigger = (count > 0).then_some(WakeTrigger::Agents { count });
-        self.record_developer_message(delivery.notice(&token), trigger, steered);
+        self.record_developer_message(delivery.notice(&token), delivery.trigger(), steered);
         let Some(mut content) = delivery.answers(&token) else {
             return;
         };
@@ -4523,11 +4560,7 @@ impl Session {
         let payload = CommittedPayload::AgentReport {
             msg_id: MsgId::from(self.mint("msg")),
             content,
-            agents: delivery
-                .reports
-                .into_iter()
-                .map(|report| report.agent)
-                .collect(),
+            agents: delivery.speakers(),
         };
         self.emitter.commit(payload.clone());
         self.transcript.apply(&EventPayload::from(payload));
@@ -4631,6 +4664,7 @@ impl Session {
             ControlFlow::Break(turn) => return Ok(turn),
             ControlFlow::Continue(said) => said,
         };
+        let from_owner = matches!(origin, TurnOrigin::User { .. });
         let at_start = std::mem::take(&mut self.start_texts);
         self.tell_of_hooks(at_start);
         self.open_with_texts(cancel).await;
@@ -4648,6 +4682,9 @@ impl Session {
             self.record_input(text, input, attachments, origin);
         }
         self.note_names(notes, manuals, false);
+        if from_owner {
+            self.tell_of_hosted_work(false);
+        }
         self.tell_after(said, false);
         self.warn_unread(unread);
 
@@ -4839,6 +4876,9 @@ impl Session {
                 );
                 for (from, text) in std::mem::take(&mut self.beside_first) {
                     self.record_user_message(text, Vec::new(), None, true, None, None, Some(from));
+                }
+                if let Some(note) = self.run_note.take() {
+                    self.tell_once(note, false);
                 }
                 if first {
                     self.title_from(&text);
@@ -5109,6 +5149,14 @@ impl Session {
             if !self.holds(&said) {
                 self.record_hook_text(&said);
             }
+        }
+    }
+
+    /// Say beside a message of the owner how the work that plugins host for the session
+    /// stands.
+    fn tell_of_hosted_work(&mut self, steered: bool) {
+        for said in self.agents().beside_message() {
+            self.record_quietly(said, steered);
         }
     }
 

@@ -1,0 +1,18 @@
+---
+source: plugins/automations/src/listing/tests.rs
+expression: "format!(\"{list}\\n{log}\\n{shown}\")"
+---
+NAME  STATE  NEXT                 LAST RUN                TODAY
+news  on     Gave up on 1 branch  completed, Today 08:45  $0.01
+
+WHEN         OUTCOME    COST   SESSION  NOTE
+Today 08:05  completed  $0.01  sess_1   #7 Lint failed: Fixed.
+Today 08:25  completed  $0.00  sess_1   #7 Lint failed, try 2: Fixed.
+Today 08:45  completed  $0.00  sess_1   #7 Lint failed, try 3: Fixed.
+Today 09:05  skipped    $0.00  -        #7 Lint failed: gave up after 3 tries
+
+
+  Today 08:05  completed  $0.01  sess_1  #7 Lint failed: Fixed.
+  Today 08:25  completed  $0.00  sess_1  #7 Lint failed, try 2: Fixed.
+  Today 08:45  completed  $0.00  sess_1  #7 Lint failed, try 3: Fixed.
+  Today 09:05  skipped    $0.00  -       #7 Lint failed: gave up after 3 tries

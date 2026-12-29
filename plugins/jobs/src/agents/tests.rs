@@ -66,13 +66,17 @@ async fn only_an_agents_log_is_refused() {
     let (session, fake) = StubSession::new(temp.path());
     let id = fake.put_agent("parser", AgentState::Finished);
     let session: Arc<dyn SessionOps> = session;
-    let error = refuse_log(session.as_ref(), &id, "look elsewhere")
+    let error = refuse_log(session.as_ref(), &id, "look elsewhere", "")
         .await
         .unwrap_err();
     assert_eq!(
         error.to_string(),
         "Invalid: job 1 is an agent, which has a conversation and not a log; look elsewhere"
     );
-    assert!(refuse_log(session.as_ref(), "2", "").await.is_ok());
-    assert!(refuse_log(session.as_ref(), "broken", "").await.is_err());
+    assert!(refuse_log(session.as_ref(), "2", "", "").await.is_ok());
+    assert!(
+        refuse_log(session.as_ref(), "broken", "", "")
+            .await
+            .is_err()
+    );
 }

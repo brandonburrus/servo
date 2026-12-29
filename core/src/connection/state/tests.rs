@@ -90,6 +90,7 @@ fn told_everything() -> State {
             help()
                 .with_subcommands(vec![help()])
                 .with_section(Some(section())),
+            servo_agent_sdk::CommandActivity::new("Opening help"),
             true,
             true,
         )]))

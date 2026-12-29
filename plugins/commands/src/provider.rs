@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, ConfiguredProvider, Error, FrontendServices, NoticeKind, PickItem, ProviderAdmin,
-    Result, SessionHandle, SlashCommand, Warning,
+    CommandActivity, CommandDoc, ConfiguredProvider, Error, FrontendServices, NoticeKind, PickItem,
+    ProviderAdmin, Result, SessionHandle, SlashCommand, Warning,
 };
 
 use crate::model;
@@ -35,6 +35,13 @@ impl SlashCommand for Provider {
 
     fn summary(&self) -> &str {
         "List the providers, or add, remove, or test one"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening providers")
+            .with_form("add", "Setting up a provider")
+            .with_form("rm", "Removing {}")
+            .with_form("test", "Testing {}")
     }
 
     fn opens(&self) -> bool {

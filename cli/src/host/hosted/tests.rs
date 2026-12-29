@@ -9,7 +9,8 @@ use serde_json::json;
 use servo_agent_core::{ProjectConfigPolicy, ProjectContent, SessionStore};
 use servo_agent_core::{TrustStore, host::HostState};
 use servo_agent_sdk::{
-    FrontendServices, OpenOptions, Placed, SlashCommand, SlashCommandOptions, WorktreeChoice,
+    CommandActivity, FrontendServices, OpenOptions, Placed, SlashCommand, SlashCommandOptions,
+    WorktreeChoice,
 };
 
 use super::super::tests::{
@@ -77,6 +78,10 @@ impl SlashCommand for OfTerminal {
 
     fn summary(&self) -> &str {
         "The terminal's"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     async fn run(

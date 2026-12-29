@@ -1768,7 +1768,7 @@ async fn theme_with_an_unknown_name_changes_nothing_and_lists_the_themes() {
         assert!(said.starts_with("No theme is named "), "{said}");
         assert!(
             said.ends_with(
-                "The themes are dark, light, dark-high-contrast, \
+                "The themes are auto, dark, light, dark-high-contrast, \
                      light-high-contrast, ansi, dusk"
             ),
             "{said}"
@@ -1846,7 +1846,7 @@ async fn theme_says_when_something_outranks_the_saved_theme() {
 #[tokio::test]
 async fn theme_with_no_name_previews_each_row_and_keeps_the_one_taken() {
     let surface =
-        Themed::over(ThemeManager::new().with_user("dusk", None)).choosing(&[1, 2, 5], Some(5));
+        Themed::over(ThemeManager::new().with_user("dusk", None)).choosing(&[2, 3, 6], Some(6));
     theme_command(&surface, "").await;
     let (items, start) = surface
         .offered
@@ -1858,6 +1858,7 @@ async fn theme_with_no_name_previews_each_row_and_keeps_the_one_taken() {
     assert_eq!(
         labels,
         [
+            "auto",
             "dark",
             "light",
             "dark-high-contrast",
@@ -1866,10 +1867,10 @@ async fn theme_with_no_name_previews_each_row_and_keeps_the_one_taken() {
             "dusk"
         ]
     );
-    assert_eq!(start, 0, "it opens on the theme in use");
-    assert_eq!(items[0].trailing.as_deref(), Some("in use"));
-    assert_eq!(items[5].trailing.as_deref(), Some("yours"));
-    assert_eq!(items[1].trailing, None);
+    assert_eq!(start, 1, "it opens on the theme in use");
+    assert_eq!(items[1].trailing.as_deref(), Some("in use"));
+    assert_eq!(items[6].trailing.as_deref(), Some("yours"));
+    assert_eq!(items[2].trailing, None);
     assert_eq!(
         surface.shown(),
         ["light", "dark-high-contrast", "dusk", "dusk"],
@@ -1897,15 +1898,15 @@ async fn theme_list_opens_on_the_theme_in_use() {
         .expect("the record is not poisoned")
         .clone()
         .expect("the list was offered");
-    assert_eq!(start, 4);
-    assert_eq!(items[4].trailing.as_deref(), Some("in use"));
+    assert_eq!(start, 5);
+    assert_eq!(items[5].trailing.as_deref(), Some("in use"));
 }
 
 /// Esc puts back the theme the list was opened on and saves nothing, however
 /// far the cursor went.
 #[tokio::test]
 async fn theme_list_backed_out_of_restores_the_original_and_writes_nothing() {
-    let surface = Themed::over(ThemeManager::new()).choosing(&[1, 2], None);
+    let surface = Themed::over(ThemeManager::new()).choosing(&[2, 3], None);
     theme_command(&surface, "").await;
     assert_eq!(surface.shown(), ["light", "dark-high-contrast", "dark"]);
     assert_eq!(surface.now(), "dark");
@@ -1928,12 +1929,12 @@ async fn theme_list_marks_the_built_in_in_use_and_not_the_file_it_shadows() {
         .expect("the record is not poisoned")
         .clone()
         .expect("the list was offered");
-    assert_eq!(start, 0);
-    assert_eq!(items[0].trailing.as_deref(), Some("in use"));
-    assert_eq!(items[5].label, "dark");
-    assert_eq!(items[5].trailing.as_deref(), Some("yours"));
+    assert_eq!(start, 1);
+    assert_eq!(items[1].trailing.as_deref(), Some("in use"));
+    assert_eq!(items[6].label, "dark");
+    assert_eq!(items[6].trailing.as_deref(), Some("yours"));
     assert!(
-        items[5].detail.is_some(),
+        items[6].detail.is_some(),
         "the row says why it cannot be used"
     );
 }
@@ -1946,7 +1947,7 @@ async fn theme_list_taking_a_shadowed_row_refuses_it_and_writes_nothing() {
         "dark",
         Some("shadowed by the built-in theme of the same name"),
     ))
-    .choosing(&[], Some(5));
+    .choosing(&[], Some(6));
     *surface.theme.lock().expect("the record is not poisoned") =
         Theme::builtin("light").expect("a built-in");
     theme_command(&surface, "").await;
@@ -1963,7 +1964,7 @@ async fn theme_list_taking_a_shadowed_row_refuses_it_and_writes_nothing() {
 #[tokio::test]
 async fn theme_list_row_with_an_error_previews_the_original() {
     let surface = Themed::over(ThemeManager::new().with_user("broken", Some("no extends")))
-        .choosing(&[1, 5], None);
+        .choosing(&[2, 6], None);
     theme_command(&surface, "").await;
     assert_eq!(surface.shown(), ["light", "dark", "dark"]);
     let (items, _) = surface
@@ -1973,7 +1974,7 @@ async fn theme_list_row_with_an_error_previews_the_original() {
         .clone()
         .expect("the list was offered");
     assert_eq!(
-        items[5].detail.as_deref(),
+        items[6].detail.as_deref(),
         Some("Cannot be used: no extends")
     );
 }
@@ -1982,7 +1983,7 @@ async fn theme_list_row_with_an_error_previews_the_original() {
 #[tokio::test]
 async fn theme_list_taking_a_broken_row_restores_the_original() {
     let surface = Themed::over(ThemeManager::new().with_user("broken", Some("no extends")))
-        .choosing(&[1], Some(5));
+        .choosing(&[2], Some(6));
     theme_command(&surface, "").await;
     assert_eq!(surface.now(), "dark");
     assert!(surface.manager.writes().is_empty());

@@ -4,26 +4,25 @@
 //! for is proof and is kept. An acceptance is not, because a gateway can accept a
 //! field and ignore it, so it is reported and forgotten.
 
+use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::{fmt, io};
+use std::sync::Arc;
 
 use futures::StreamExt as _;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    CancellationToken, Error, Event, EventSink, Media, Message, ModelRef, ModelRequest, Provider,
-    ReasoningEffort, Result, ToolDefinition, WireRequest,
+    CancellationToken, Error, Media, Message, ModelRef, ModelRequest, Provider, ReasoningEffort,
+    Result, ToolDefinition, WireRequest,
 };
 
-use servo_agent_sdk::kept::{KeptUsage, PROBE_PURPOSE};
+use servo_agent_sdk::kept::PROBE_PURPOSE;
 
 use super::{ConfiguredProviders, EFFORT_FIELDS, list, rejects_field};
 use crate::config::{
     Endpoint, FactSource, KnownFacts, Rejections, RequestParam, ResolvedModel, published,
     servo_home,
 };
-use crate::metering::{Meter, Sending, side_id};
-use crate::store::{keep, requests_of, today};
+use crate::metering::{Meter, Sending, Used, side_id};
 
 /// The most tokens one answer may hold. `responses` takes no lower limit.
 const OUTPUT_LIMIT: u64 = 16;
@@ -313,7 +312,10 @@ impl Probe {
         }
         let used = Arc::new(Used::default());
         let mut report = self.send_all(&Meter::alone(used.clone())).await;
-        report.unkept = self.keep_usage(&used).err().map(|error| error.to_string());
+        report.unkept = used
+            .keep(self.home.as_deref())
+            .err()
+            .map(|error| error.to_string());
         if !report.answers.is_empty() || report.stopped.is_none() {
             self.keep(&report)?;
         }
@@ -349,15 +351,6 @@ impl Probe {
             });
         }
         report
-    }
-
-    /// Write down what the requests used, which no session has.
-    fn keep_usage(&self, used: &Used) -> io::Result<()> {
-        let requests = requests_of(&used.0.lock().unwrap_or_else(PoisonError::into_inner));
-        match &self.home {
-            Some(home) if !requests.is_empty() => keep(home, &KeptUsage::new(today(), requests)),
-            _ => Ok(()),
-        }
     }
 
     /// Send one request, and say whether the endpoint took it.
@@ -414,20 +407,6 @@ impl Probe {
             .map_err(|error| {
                 Error::Other(format!("what the probe found could not be saved: {error}"))
             })
-    }
-}
-
-/// What the requests of a probe used, as records.
-#[derive(Default)]
-struct Used(Mutex<Vec<Event>>);
-
-impl EventSink for Used {
-    fn write(&self, event: Event) -> io::Result<()> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(event);
-        Ok(())
     }
 }
 

@@ -3,9 +3,9 @@
 use std::sync::{Arc, Mutex};
 
 use servo_agent_sdk::{
-    CommandGlob, CommittedPayload, Denial, Event, EventPayload, FileAccess, FileRule, ForkedFrom,
-    PathGlob, PathPlaces, PermissionAccess, PermissionMode, PermissionModeSource,
-    PermissionPattern, PermissionVerdict, SessionId,
+    AutomationRun, CommandGlob, CommittedPayload, Denial, Event, EventPayload, FileAccess,
+    FileRule, ForkedFrom, PathGlob, PathPlaces, PermissionAccess, PermissionMode,
+    PermissionModeSource, PermissionPattern, PermissionVerdict, RunTerms, SessionId, TurnReason,
 };
 
 use crate::config::{CommandRule, GuardedFile, PermissionsConfig};
@@ -948,4 +948,142 @@ fn a_nested_run_is_allowed_by_name_what_its_caller_is_and_nothing_of_its_own() {
     let allowed = |tool| nested.policy().allows_by_name(&argv(&["mcp-hub", tool]));
     assert!(allowed("search"));
     assert!(!allowed("delete"));
+}
+
+fn run_in(mode: PermissionMode) -> RunTerms {
+    RunTerms::default()
+        .with_permissions(Some(mode))
+        .with_automation(Some(
+            AutomationRun::new("fix-ci").with_trigger(Some("a failed check on GitHub".to_owned())),
+        ))
+}
+
+fn run_ended() -> CommittedPayload {
+    CommittedPayload::RunEnded {
+        turn_id: None,
+        reason: TurnReason::Completed,
+        stopped_by: None,
+        result: None,
+    }
+}
+
+fn chosen(mode: PermissionMode) -> CommittedPayload {
+    CommittedPayload::PermissionModeChanged { mode }
+}
+
+fn started(mode: PermissionMode) -> CommittedPayload {
+    CommittedPayload::RunStarted {
+        terms: run_in(mode),
+    }
+}
+
+/// `permissions` that have what a log of `payloads` says.
+fn restored(payloads: Vec<CommittedPayload>) -> Permissions {
+    let permissions = Permissions::default();
+    let mut all = vec![created(None)];
+    all.extend(payloads);
+    permissions.restore(Remembered::from_events(&numbered(all)));
+    permissions
+}
+
+#[test]
+fn a_run_has_the_stricter_mode_and_nothing_that_was_allowed_before_it() {
+    use PermissionMode::{All, Manual};
+    for (sessions, runs, holds) in [
+        (All, Manual, Manual),
+        (Manual, All, Manual),
+        (All, All, All),
+    ] {
+        let permissions = restored(vec![chosen(sessions), remembered("git push")]);
+        permissions.hold_run(&run_in(runs));
+        assert_eq!(permissions.policy().mode, holds);
+        assert!(answers(&permissions).is_empty());
+        let told = permissions.started_by().expect("a fact");
+        assert!(
+            told.contains("because of a failed check on GitHub"),
+            "{told}"
+        );
+
+        permissions
+            .remember(&[PermissionPattern::command("npm install")])
+            .expect("remembered");
+        assert_eq!(answers(&permissions), ["npm install"]);
+        permissions.release_run();
+        assert_eq!(permissions.policy().mode, sessions);
+        assert_eq!(answers(&permissions), ["git push", "npm install"]);
+        assert_eq!(permissions.started_by(), None);
+    }
+}
+
+#[test]
+fn a_run_without_a_mode_of_its_own_leaves_the_sessions_as_it_is() {
+    let permissions = restored(vec![remembered("git push")]);
+    permissions.hold_run(&RunTerms::default());
+    assert_eq!(answers(&permissions), ["git push"]);
+}
+
+#[test]
+fn a_run_that_was_cut_off_is_held_to_the_same_again() {
+    let log = || {
+        vec![
+            chosen(PermissionMode::All),
+            remembered("git push"),
+            started(PermissionMode::Manual),
+            remembered("npm install"),
+        ]
+    };
+    let permissions = restored(log());
+    assert_eq!(permissions.policy().mode, PermissionMode::Manual);
+    permissions.hold_run(&run_in(PermissionMode::Manual));
+    assert_eq!(
+        answers(&permissions),
+        ["npm install"],
+        "it was allowed in the run"
+    );
+    permissions.release_run();
+    assert_eq!(answers(&permissions), ["git push", "npm install"]);
+    assert_eq!(permissions.policy().mode, PermissionMode::All);
+
+    let mut over = log();
+    over.push(run_ended());
+    let permissions = restored(over);
+    assert_eq!(answers(&permissions), ["git push", "npm install"]);
+    assert_eq!(permissions.policy().mode, PermissionMode::All);
+}
+
+#[test]
+fn the_owner_can_choose_another_mode_while_a_run_works() {
+    let permissions = restored(vec![chosen(PermissionMode::All)]);
+    permissions.hold_run(&run_in(PermissionMode::Manual));
+    permissions.choose(PermissionMode::All).expect("chosen");
+    assert_eq!(permissions.policy().mode, PermissionMode::All);
+
+    let log = vec![started(PermissionMode::Manual), chosen(PermissionMode::All)];
+    assert_eq!(restored(log).policy().mode, PermissionMode::All);
+}
+
+#[test]
+fn what_is_forgotten_during_a_run_does_not_come_back_after_it() {
+    for (pattern, left) in [(Some("git push"), vec!["ls"]), (None, vec![])] {
+        let permissions = restored(vec![remembered("git push"), remembered("ls")]);
+        permissions.hold_run(&run_in(PermissionMode::Manual));
+        let gone = permissions.forget(pattern).expect("forgotten");
+        assert_eq!(gone, 2 - left.len());
+        assert!(answers(&permissions).is_empty());
+        permissions.release_run();
+        assert_eq!(answers(&permissions), left);
+
+        let log = restored(vec![
+            remembered("git push"),
+            remembered("ls"),
+            started(PermissionMode::Manual),
+            CommittedPayload::PermissionForgotten {
+                kind: None,
+                pattern: pattern.map(str::to_owned),
+                access: None,
+            },
+            run_ended(),
+        ]);
+        assert_eq!(answers(&log), left);
+    }
 }

@@ -264,7 +264,8 @@ pub trait Command: Send + Sync {
 
     /// Whether this command is only there in a run of an automation, where nobody may be
     /// looking. It is absent from the index, shims, and dispatcher of every other session,
-    /// and of the agents of a run.
+    /// and of the agents of a run. A run that goes on in another session has it there until
+    /// it is over, and a message says so in place of the index.
     fn automation_only(&self) -> bool {
         false
     }
@@ -314,6 +315,11 @@ pub trait Command: Send + Sync {
         false
     }
 
+    /// Which sessions the command is for.
+    fn audience(&self) -> Audience {
+        Audience::Every
+    }
+
     /// Run the command. The return value is the process exit code.
     ///
     /// The host cancels [`invocation.cancel`](Invocation::cancel) when the call
@@ -332,6 +338,18 @@ pub trait Command: Send + Sync {
     async fn help(&self, _invocation: Invocation, _io: CommandIo) -> Result<Option<i32>> {
         Ok(None)
     }
+}
+
+/// Which sessions a command is offered to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Audience {
+    /// Every session, as far as its own list of commands allows.
+    Every,
+    /// A session that a person or a script started, and an agent that hands back what it
+    /// found through its [assignment](crate::Assigner). Such an agent has the command
+    /// whatever its list of commands says. No other agent has it.
+    Coordinator,
 }
 
 /// What a caller asked for: the argv after the program name, and where from.
@@ -408,6 +426,15 @@ impl Invocation {
             read_only: false,
             timeout: None,
         }
+    }
+
+    /// Whether a person typed this themselves, and not a model or one of its scripts.
+    ///
+    /// The host of a session settles the variable that says so for every command it runs,
+    /// whatever the caller sent.
+    #[must_use]
+    pub fn by_person(&self) -> bool {
+        !self.env.contains_key("SERVO_BASH")
     }
 
     /// Hold off the timeout of the `bash` call that is waiting for this command, for

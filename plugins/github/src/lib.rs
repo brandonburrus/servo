@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
+    GitHubReader, GitHubRepository, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig,
+    Registry, Result, SlashCommandOptions,
 };
 
 pub use crate::account::{Account, Entering, SignInProblem, Via};
@@ -21,7 +22,7 @@ use crate::asker::Asker;
 use crate::gh::Gh;
 use crate::reader::Reader;
 use crate::references::References;
-use crate::repository::Finder;
+use crate::repository::{Finder, GITHUB, Repository};
 use crate::settings::Settings;
 use crate::slash::GitHubSlash;
 
@@ -51,6 +52,19 @@ const NARROW: &[NarrowRule] = &[
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {
     Arc::new(GitHub { gh: Gh::default() })
+}
+
+/// What reads `repository` with the login that the program `gh` has, for whoever works outside
+/// of a session. It is `None` for a repository that is not on github.com.
+#[must_use]
+pub fn reader(gh: &Path, repository: &GitHubRepository) -> Option<Arc<dyn GitHubReader>> {
+    let named = Repository::on_github(&repository.to_string());
+    let named = named.filter(|_| repository.host == GITHUB)?;
+    // Nothing is looked up there, because the repository is known.
+    let folder = Path::new("/");
+    let finder = Arc::new(Finder::new(folder, Some(named)));
+    let github = Asker::new(Gh::at(gh), None);
+    Some(Arc::new(Reader::new(finder, github, folder)))
 }
 
 #[derive(Clone, Debug)]

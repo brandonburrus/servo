@@ -57,6 +57,10 @@ async fn a_failure_is_said_in_words_of_our_own() {
             missing,
         ),
         (
+            "echo \"gh: Could not resolve to a Repository with the name 'a/b'.\" >&2; exit 1",
+            missing,
+        ),
+        (
             "echo 'gh: Resource protected by SSO (HTTP 403)' >&2; exit 1",
             missing,
         ),

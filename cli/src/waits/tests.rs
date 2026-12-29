@@ -42,7 +42,7 @@ impl StatusContribution for Keychain {
     }
 
     fn status(&self) -> Option<String> {
-        (!self.silent).then(|| "Waiting for OS Keychain...".to_owned())
+        (!self.silent).then(|| "Waiting for you to unlock the keychain".to_owned())
     }
 
     fn needs_owner(&self) -> Option<OwnerNeed> {
@@ -67,7 +67,7 @@ fn a_wait_is_said_once_and_again_when_it_is_another() {
     keychain.waits(true);
 
     let line = said.recv_timeout(FOREVER).expect("it says so");
-    assert_eq!(line, "servo: Waiting for OS Keychain...");
+    assert_eq!(line, "servo: Waiting for you to unlock the keychain");
     keychain.looked_at();
     assert!(said.try_recv().is_err(), "once is enough");
 

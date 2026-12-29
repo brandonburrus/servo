@@ -54,6 +54,9 @@ fn every_role_holds_its_contrast_wherever_it_is_drawn() {
             (Role::GithubMerged, band),
             (Role::GithubClosed, band),
             (Role::GithubOpen, selected),
+            (Role::Workflow, page),
+            (Role::Workflow, band),
+            (Role::Workflow, selected),
             (Role::GithubMerged, selected),
             (Role::GithubClosed, selected),
             (Role::Steer, page),
@@ -69,6 +72,11 @@ fn every_role_holds_its_contrast_wherever_it_is_drawn() {
                 // These are GitHub's own colors, to be known by, and what is at the right
                 // of the row says the same in words.
                 role if github.contains(&role) && behind == selected => 4.0,
+                // The owner chose an indigo that nothing else can be taken for. The text in it
+                // is a name that its row or its line says in words as well.
+                Role::Workflow if behind == selected => 2.9,
+                Role::Workflow if behind == band => 3.3,
+                Role::Workflow => 3.7,
                 _ => 4.4,
             };
             assert!(
@@ -537,6 +545,24 @@ fn a_tint_is_the_page_with_a_little_of_the_role_in_it() {
             });
             let held = contrast(prose, tint);
             assert!(held >= 7.0, "{}: {role:?} holds {held:.2}", theme.name());
+
+            // What differs stands out from the rest of its row, and still reads.
+            let Paint::Background(Tone::Rgb(r, g, b)) = palette.tint_marked(role) else {
+                panic!("{}: {role:?} has one tint and not the other", theme.name());
+            };
+            let marked = (r, g, b);
+            let apart = contrast(marked, tint);
+            assert!(
+                apart >= 1.15,
+                "{}: {role:?} is {apart:.2} apart",
+                theme.name()
+            );
+            let held = contrast(prose, marked);
+            assert!(
+                held >= 7.0,
+                "{}: marked {role:?} holds {held:.2}",
+                theme.name()
+            );
         }
     }
 }

@@ -1,0 +1,11 @@
+---
+import { markPaths, SHORTEST } from '../lib/servo-mark';
+
+const dots = SHORTEST * 4;
+const paths = markPaths(SHORTEST, 0);
+---
+
+<svg class="tui-mark" viewBox={`0 0 ${dots} ${dots}`} data-servo-mark aria-hidden="true">
+  <path class="tui-mark-face" d={paths.face}></path>
+  <path class="tui-mark-side" d={paths.side}></path>
+</svg>

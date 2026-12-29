@@ -340,6 +340,19 @@ impl Surface {
         }
     }
 
+    /// Read until the selected row starts with `wanted`.
+    fn wait_for_selected(&mut self, wanted: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        while !self.screen.selects(wanted) {
+            assert!(
+                Instant::now() < deadline,
+                "the surface never selected `{wanted}`; it showed:\n{}",
+                self.screen.text()
+            );
+            self.settle(Duration::from_millis(20));
+        }
+    }
+
     /// Read until there is a session a prompt goes to at once.
     fn wait_until_ready(&mut self) {
         let deadline = Instant::now() + PATIENCE;
@@ -458,9 +471,8 @@ impl Surface {
     /// again until the choice is marked. Each press is given longer than that moment to
     /// have worked, or the next would move the mark on.
     fn mark(&mut self, key: &str, choice: &str) {
-        let marked = format!("\u{203a} {choice}");
         let deadline = Instant::now() + PATIENCE;
-        while !self.screen.text().contains(&marked) {
+        while !self.screen.selects(choice) {
             assert!(
                 Instant::now() < deadline,
                 "the surface never marked `{choice}`; it showed:\n{}",
@@ -468,9 +480,7 @@ impl Surface {
             );
             self.type_at(key);
             let pressed = Instant::now();
-            while pressed.elapsed() < Duration::from_millis(700)
-                && !self.screen.text().contains(&marked)
-            {
+            while pressed.elapsed() < Duration::from_millis(700) && !self.screen.selects(choice) {
                 self.settle(Duration::from_millis(20));
             }
         }
@@ -2295,7 +2305,7 @@ fn a_line_typed_over_a_running_turn_steers_it_by_default() {
     surface.type_at("use the v2 api");
     surface.wait_for("use the v2 api");
     assert!(
-        !surface.screen.text().contains("Steer \u{2192}"),
+        !surface.screen.text().contains("Steer \u{276f}"),
         "a terminal that cannot report a held modifier gets the arrow alone"
     );
     surface.type_at("\r");
@@ -2350,7 +2360,7 @@ fn a_line_typed_over_a_running_turn_queues_when_the_config_says_to() {
     surface.type_at("then update the docs");
     surface.wait_for("then update the docs");
     assert!(
-        !surface.screen.text().contains("Queue \u{2192}"),
+        !surface.screen.text().contains("Queue \u{276f}"),
         "a terminal that cannot report a held modifier gets the arrow alone"
     );
     surface.type_at("\r");
@@ -2819,20 +2829,20 @@ fn the_arrow_follows_the_held_modifier_where_the_terminal_reports_it() {
     surface.type_at("start the build\r");
     surface.wait_for("Executing");
     surface.type_at("then update the docs");
-    surface.wait_for("Steer \u{2192}");
+    surface.wait_for("Steer \u{276f}");
     surface.wait_for("Ctrl+Enter Queue");
 
     // The left Alt key down (modifiers 3: alt) and up (modifiers 1, event type 3).
     surface.type_at("\u{1b}[57443;3u");
-    surface.wait_for("Queue \u{2192}");
+    surface.wait_for("Queue \u{276f}");
     surface.type_at("\u{1b}[57443;1:3u");
-    surface.wait_until_gone("Queue \u{2192}");
-    surface.wait_for("Steer \u{2192}");
+    surface.wait_until_gone("Queue \u{276f}");
+    surface.wait_for("Steer \u{276f}");
 
     // The left Ctrl key down, and then Enter with it held: Ctrl+Enter is a key of its
     // own in this terminal, and it queues.
     surface.type_at("\u{1b}[57442;5u");
-    surface.wait_for("Queue \u{2192}");
+    surface.wait_for("Queue \u{276f}");
     surface.type_at("\u{1b}[13;5u");
     surface.wait_for("Queued Messages");
     surface.type_at("\u{1b}[57442;1:3u");
@@ -3860,7 +3870,7 @@ fn start_locked(home: &Path, mock: &Mock, backend: &Path) -> Surface {
     })
 }
 
-const KEYCHAIN_WAIT: &str = "Waiting for OS Keychain...";
+const KEYCHAIN_WAIT: &str = "Waiting for you to unlock the keychain";
 
 /// A turn whose key is behind a locked keychain says so above the field, and goes on
 /// once the keychain answers.
@@ -4082,10 +4092,10 @@ fn the_wheel_moves_a_page_and_a_picker() {
     surface.type_at("\u{1b}");
     surface.wait_until_gone("Changelog › 0.1.0");
 
-    // The list opens on the theme in use, `dark`, and one notch is one row.
+    // The list opens on the theme in use, `auto`, and one notch is one row.
     surface.type_at("/theme\r");
     surface.wait_for("Enter Choose");
-    surface.type_at(NOTCH_DOWN);
+    surface.type_at(&NOTCH_DOWN.repeat(2));
     surface.take_the_row("The theme is now light");
     let config = std::fs::read_to_string(scratch.path().join(".servo/config.json"))
         .expect("the theme was saved");
@@ -4349,7 +4359,7 @@ fn help_lists_the_commands_this_build_has_and_writes_the_one_chosen() {
     surface.type_at("\r");
     surface.wait_until_gone("Check it twice.");
     surface.wait_for("/agents start --agent checker");
-    surface.wait_until_gone("Running /help");
+    surface.wait_until_gone("Opening help");
     assert_eq!(mock.received(), 0, "help is answered by the surface");
 
     // The first takes the line away, and the second leaves.
@@ -4498,7 +4508,7 @@ fn a_tui_prompt_can_grant_trust_for_an_untrusted_project() {
     // in several reads, so wait for its last words before reading the screen.
     surface.wait_for("Esc Decline");
     assert!(
-        !surface.screen.text().contains(SETTLED) && !surface.screen.text().contains("→"),
+        !surface.screen.text().contains(SETTLED) && !surface.screen.text().contains("❯"),
         "the prompt inbox is replaced, not shown beside the question: {}",
         surface.screen.text()
     );
@@ -5840,7 +5850,7 @@ fn a_command_that_cannot_be_cancelled_runs_to_the_end_whatever_is_typed() {
     surface.type_at("\u{1b}");
     surface.wait_for("the slow fixture command finished");
     // Until the escape is read, a key sent after it is one with Alt held.
-    surface.wait_until_gone("Running /fixture-slow");
+    surface.wait_until_gone("Running the slow fixture");
     assert!(
         !surface.screen.text().contains("was cancelled"),
         "nothing was cancelled"
@@ -6520,7 +6530,7 @@ fn a_refused_command_is_answered_at_the_surface() {
 
     surface.type_at("narrow\r");
     surface.wait_for("Run once without the sandbox");
-    surface.wait_for("› Deny");
+    surface.wait_for_selected("Deny");
     surface.wait_for("Allow once: write /Users/Shared");
     // The box names the command it would run again, and only the refusal that
     // matters: the terminal is refused to every command.
@@ -7439,14 +7449,14 @@ fn a_session_closes_behind_the_one_that_took_its_place() {
     let first = only_session(scratch.path());
 
     surface.type_at("/clear\r");
-    surface.wait_for("Closing the previous session");
+    surface.wait_for("Closing first question");
     surface.type_at("second question\r");
     surface.wait_for("the second answer");
     finished(&mut surface);
     assert_eq!(count(), 0, "the first session is still being closed");
 
     surface.type_at(&format!("/resume {first}\r"));
-    surface.wait_for("Closing the previous session");
+    surface.wait_for("Closing first question");
     std::fs::write(&go, "").expect("the hook goes on");
     surface.wait_for("the first answer");
     let deadline = Instant::now() + PATIENCE;
@@ -7665,7 +7675,7 @@ fn leaving_while_the_session_opens_says_so_and_ends_at_a_second_signal() {
         assert!(made.success());
         let mock = Mock::start(Vec::new());
         let mut surface = Surface::start(scratch.path(), &mock);
-        surface.wait_for("Opening the session");
+        surface.wait_for("Starting a new session");
         leave_with_work_under_way(&mut surface);
         surface.wait_for("servo is still closing the session you left");
         surface.wait_for("press Ctrl+C to stop waiting");
@@ -8783,7 +8793,8 @@ fn the_theme_list_previews_a_row_and_backing_out_restores_the_page() {
     surface.type_at("/theme\r");
     surface.wait_for("Enter Choose");
 
-    surface.type_at("j");
+    // From `auto`, the theme in use, over `dark` to `light`.
+    surface.type_at("jj");
     surface.wait_for_paint("48;2;253;246;227");
 
     surface.raw.clear();
@@ -8807,7 +8818,7 @@ fn a_theme_taken_from_the_list_is_the_one_the_next_start_opens_in() {
     surface.wait_until_ready();
     surface.type_at("/theme\r");
     surface.wait_for("Enter Choose");
-    surface.type_at("j");
+    surface.type_at("jj");
     surface.take_the_row("The theme is now light");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -9106,9 +9117,9 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
 
     surface.wait_for("╭─ Question");
     surface.wait_for("Which target?");
-    surface.wait_for("› Staging");
-    surface.wait_for("Waiting for user input...");
-    surface.wait_for("j+k Move");
+    surface.wait_for_selected("Staging");
+    surface.wait_for("Waiting for your answer");
+    surface.wait_for("↑↓ Move");
     surface.wait_for("Tab Context");
     assert!(
         !surface.screen.text().contains("? Question"),
@@ -9124,11 +9135,11 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
         surface.screen.text()
     );
     surface.type_at("j");
-    surface.wait_for("› Production");
+    surface.wait_for_selected("Production");
     surface.type_at("k");
-    surface.wait_for("› Staging");
+    surface.wait_for_selected("Staging");
     surface.type_at("j");
-    surface.wait_for("› Production");
+    surface.wait_for_selected("Production");
     surface.wait_for("Tab to add additional context.");
     surface.type_at("\t");
     surface.wait_for("Tab Choices");
@@ -9142,17 +9153,17 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
 
     surface.wait_for("╭─ Checks");
     surface.wait_for("Which checks should run?");
-    surface.wait_for("› ○ Lint");
+    surface.wait_for_selected("○ Lint");
     surface.wait_for("Space Toggle");
     surface.wait_for("Tab Context");
     surface.type_at("j");
-    surface.wait_for("› ○ Docs");
+    surface.wait_for_selected("○ Docs");
     surface.type_at(" ");
-    surface.wait_for("› ✓ Docs");
+    surface.wait_for_selected("✓ Docs");
     surface.type_at("k");
-    surface.wait_for("› ○ Lint");
+    surface.wait_for_selected("○ Lint");
     surface.type_at(" ");
-    surface.wait_for("› ✓ Lint");
+    surface.wait_for_selected("✓ Lint");
     surface.press_until_gone("\r", "╭─ Checks");
 
     surface.wait_for("╭─ Banner text");

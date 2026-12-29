@@ -19,6 +19,10 @@ pub struct Screen {
     cols: usize,
     rows: usize,
     cells: Vec<Vec<char>>,
+    /// The cells that were written in reversed colors, as a selected row is without exact ones.
+    reversed: Vec<Vec<bool>>,
+    /// Whether what is written now is reversed.
+    reverse: bool,
     row: usize,
     col: usize,
     /// The tail of a control sequence whose write ended before its last byte.
@@ -37,6 +41,8 @@ impl Screen {
             cols,
             rows,
             cells: vec![vec![' '; cols]; rows],
+            reversed: vec![vec![false; cols]; rows],
+            reverse: false,
             row: 0,
             col: 0,
             pending: String::new(),
@@ -128,8 +134,10 @@ impl Screen {
         }
         if self.row < self.rows && self.col < self.cols {
             self.cells[self.row][self.col] = ch;
+            self.reversed[self.row][self.col] = self.reverse;
             if width == 2 && self.col + 1 < self.cols {
                 self.cells[self.row][self.col + 1] = ' ';
+                self.reversed[self.row][self.col + 1] = self.reverse;
             }
         }
         self.col += width;
@@ -155,6 +163,7 @@ impl Screen {
         let first = numbers.first().copied().unwrap_or(0);
         let second = numbers.get(1).copied().unwrap_or(0);
         match final_byte {
+            'm' => self.look(&numbers),
             'H' | 'f' => {
                 self.row = first.max(1).saturating_sub(1).min(self.rows - 1);
                 self.col = second.max(1).saturating_sub(1).min(self.cols - 1);
@@ -179,6 +188,24 @@ impl Screen {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// What a change of colors and attributes says about reversing.
+    fn look(&mut self, numbers: &[usize]) {
+        let mut numbers = numbers.iter();
+        while let Some(number) = numbers.next() {
+            match number {
+                0 | 27 => self.reverse = false,
+                7 => self.reverse = true,
+                // A color from the table has its number behind it, an exact one its three parts.
+                38 | 48 | 58 => match numbers.next() {
+                    Some(5) => drop(numbers.next()),
+                    Some(2) => drop(numbers.nth(2)),
+                    _ => {}
+                },
+                _ => {}
+            }
         }
     }
 
@@ -212,6 +239,22 @@ impl Screen {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// Whether a selected row starts with `words`, behind the edge of its box.
+    #[must_use]
+    pub fn selects(&self, words: &str) -> bool {
+        self.cells
+            .iter()
+            .zip(&self.reversed)
+            .any(|(cells, reversed)| {
+                let selected = cells
+                    .iter()
+                    .zip(reversed)
+                    .filter(|(_, reversed)| **reversed);
+                let selected: String = selected.map(|(cell, _)| *cell).collect();
+                selected.trim_start_matches(['│', ' ']).starts_with(words)
+            })
     }
 
     /// Whether the surface has a session, so that a prompt goes to it at once: the row

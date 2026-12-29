@@ -55,6 +55,8 @@ pub(super) enum Job {
     Command {
         line: String,
         name: String,
+        /// What it does, for a person.
+        doing: String,
         cancellable: bool,
     },
     /// Reading the files that what is to be sent names at `mentions`. The person can take it
@@ -113,10 +115,14 @@ impl Running {
     /// What it does, for a person.
     fn label(&self) -> String {
         match &self.job {
-            Job::Command { name, .. } => format!("Running /{name}"),
-            Job::Attach { .. } => READING.to_owned(),
+            Job::Command { doing, .. } => doing.clone(),
+            Job::Attach { mentions, .. } => match mentions.len() {
+                0 => READING.to_owned(),
+                1 => "Reading the file".to_owned(),
+                files => format!("Reading {files} files"),
+            },
             Job::Place(_) => PLACING.to_owned(),
-            Job::Open { .. } => OPENING.to_owned(),
+            Job::Open { next, .. } => about("Opening", next.title(), OPENING),
         }
     }
 
@@ -252,6 +258,7 @@ impl Attended<'_> {
             app.give_back_after(Work::Command, Ending::Failed);
             return;
         };
+        let doing = command.activity().of(args);
         let docs = self.shared.slash_docs();
         if let Some(path) = commands::help_path(&docs, &name, args) {
             let page = commands::help_page(&docs, &path);
@@ -264,7 +271,7 @@ impl Attended<'_> {
             && self.shared.library().is_some()
             && let Some(act) = commands::stored::Act::of(args)
         {
-            self.begins(Job::command(line, name.clone(), false), None);
+            self.begins(Job::command(line, name.clone(), doing, false), None);
             self.on_a_thread(Ran::died, move |shared, session| async move {
                 let acting = seen::acting_on(Arc::clone(&session), act.run(&shared, session));
                 let (failure, saw) = seen::watch(caught(&name, acting)).await;
@@ -293,7 +300,7 @@ impl Attended<'_> {
         // terminal only through `FrontendServices`, which has none to open, and adding one
         // would put this surface's view in the plugin contract.
         if name == commands::KEYBINDS {
-            self.begins(Job::command(line, name, false), None);
+            self.begins(Job::command(line, name, doing, false), None);
             let shared = Arc::clone(&self.shared);
             self.call(Kind::Command, |_| async move {
                 let ((), saw) = seen::watch(shared.keybinds(&args)).await;
@@ -307,7 +314,7 @@ impl Attended<'_> {
         }
         // So is the help, which reads every command and runs none.
         if name == commands::HELP && args.is_empty() {
-            self.begins(Job::command(line, name, false), None);
+            self.begins(Job::command(line, name, doing, false), None);
             let shared = Arc::clone(&self.shared);
             self.call(Kind::Command, |session| async move {
                 let shown = shared.help(|text| session.redact_text(text));
@@ -325,7 +332,10 @@ impl Attended<'_> {
         let closed = (!commands::leaves(&line)).then(|| self.monitor.calls.all_closed());
         let cancellable = command.cancellable();
         let (stop, stopped) = oneshot::channel();
-        self.begins(Job::command(line, name.clone(), cancellable), Some(stop));
+        self.begins(
+            Job::command(line, name.clone(), doing, cancellable),
+            Some(stop),
+        );
         self.on_a_thread(Ran::died, move |shared, session| async move {
             let mut stopped = pin!(told(stopped));
             if let Some(closed) = closed
@@ -465,13 +475,14 @@ impl Attended<'_> {
             Some(Running {
                 job: Job::Command { .. },
                 ..
-            }) if closing.is_some() => Some(CLOSING.to_owned()),
-            // The hint says how to cancel it, and it says itself what it does.
-            Some(running) if running.ends_by_leaving() => None,
+            }) if closing.is_some() => {
+                let title = closing.and_then(|(_, title)| title);
+                Some(about("Closing", title, CLOSING))
+            }
             Some(running) => Some(running.label()),
             None => closing
-                .is_some_and(|since| since.elapsed() >= NOTICE && !app.status.busy())
-                .then(|| CLOSING.to_owned())
+                .filter(|(since, _)| since.elapsed() >= NOTICE && !app.status.busy())
+                .map(|(_, title)| about("Closing", title, CLOSING))
                 .or_else(|| {
                     let (said, since) = self.resolving.as_ref()?;
                     (since.elapsed() >= NOTICE).then(|| said.clone())
@@ -722,13 +733,21 @@ fn lowered(label: &str) -> String {
 }
 
 impl Job {
-    pub(super) fn command(line: String, name: String, cancellable: bool) -> Self {
+    pub(super) fn command(line: String, name: String, doing: String, cancellable: bool) -> Self {
         Self::Command {
             line,
             name,
+            doing,
             cancellable,
         }
     }
+}
+
+/// What is done to the session called `title`, or `unnamed` while it has no title.
+fn about(does: &str, title: Option<String>, unnamed: &str) -> String {
+    let title = title.map(|title| title.split_whitespace().collect::<Vec<_>>().join(" "));
+    let named = title.filter(|title| !title.is_empty());
+    named.map_or_else(|| unnamed.to_owned(), |title| format!("{does} {title}"))
 }
 
 /// What `stopped` waits to be told, and nothing when nobody is left to tell it.

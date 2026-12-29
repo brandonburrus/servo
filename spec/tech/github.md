@@ -113,7 +113,8 @@ Not everybody has `gh`, so the owner can sign in to GitHub with [`/github`](#fro
 app](mac-app.md#github). It is never needed: without it Servo works as it does in a project that is not on GitHub.
 
 **Which login is used.** For `github.com` it is Servo's own sign-in, and `gh`'s login where there is none. For any other host it is `gh`'s, as
-above. This holds for all that the plugin reads: pull requests by branch, the completion list, and references. With the sign-in the
+above. This holds for all that the plugin reads in a session: pull requests by branch, the completion list, and references. The checks of
+[automations](automations.md) run outside of one and use `gh` alone. With the sign-in the
 plugin sends the same requests to `https://api.github.com` itself, with the same timeouts, limits, and fixed reasons, and starts no `gh`.
 
 **How it works.**

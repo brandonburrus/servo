@@ -7,11 +7,14 @@ use servo_agent_sdk::{
     PermissionCause, PermissionId, PermissionItem, PermissionVerdict, ToolCall, Usage,
 };
 
+use servo_agent_sdk::palette::Role;
+
 use crate::app::permission::tests::{
     Asking, app, choose, command, drawn, event, guarded, manual, press, remembering, settle,
     standing, three_parts, type_in,
 };
 use crate::app::{Action, App};
+use crate::palette_style::PaletteStyle;
 use crossterm::event::KeyCode;
 
 fn buffer(app: &App, width: u16, height: u16) -> (Buffer, ratatui::layout::Position) {
@@ -34,6 +37,27 @@ fn underlined(app: &App) -> String {
         .filter(|cell| cell.modifier.contains(Modifier::UNDERLINED))
         .map(|cell| cell.symbol())
         .collect()
+}
+
+/// What the rows with the selected fill say, without the edge.
+fn filled(app: &App, width: u16, height: u16) -> Vec<String> {
+    let (buffer, _) = buffer(app, width, height);
+    let fill = app.palette.style(Role::Selected);
+    let rows = buffer.content().chunks(width.into());
+    rows.map(|row| {
+        let marked = |cell: &&ratatui::buffer::Cell| match fill.bg {
+            Some(bg) => cell.bg == bg,
+            None => cell.modifier.contains(Modifier::REVERSED),
+        };
+        let said: String = row
+            .iter()
+            .filter(marked)
+            .map(|cell| cell.symbol())
+            .collect();
+        said.trim_matches(['│', ' ']).to_owned()
+    })
+    .filter(|row| !row.is_empty())
+    .collect()
 }
 
 /// The rows of the box, borders included.
@@ -64,9 +88,12 @@ fn the_whole_line_is_shown_with_the_part_that_raised_it_marked() {
     ));
     assert_eq!(underlined(&app), "git push origin main");
     let screen = drawn(&mut app, 80, 24);
-    assert!(screen.contains("Waiting for permission..."), "{screen}");
     assert!(
-        screen.contains("↑/↓ Move  Tab Reason  Enter Choose  Esc No"),
+        screen.contains("Waiting for you to allow a command"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("↑↓ Move  Enter Choose  Tab Reason  Esc Decline"),
         "{screen}"
     );
     insta::assert_snapshot!(boxed(&screen));
@@ -204,13 +231,13 @@ fn a_line_that_imitates_the_box_is_indented_under_its_label() {
         screen.contains("│          - ls · asked by nobody"),
         "{screen}"
     );
-    assert_eq!(screen.matches("│ › ").count(), 1, "{screen}");
+    assert_eq!(filled(&app, 80, 24), ["No"], "{screen}");
 
     // With no room for the label the line still starts further in than the answers.
     let screen = drawn(&mut app, 24, 24);
     assert!(screen.contains("│ $ true"), "{screen}");
     assert!(screen.contains("│   › Once"), "{screen}");
-    assert_eq!(screen.matches("│ › ").count(), 1, "{screen}");
+    assert_eq!(filled(&app, 24, 24), ["No"], "{screen}");
 }
 
 /// Positions a log got wrong mark nothing and stop nothing.
@@ -242,7 +269,7 @@ fn the_box_holds_its_frame_and_its_answers_on_narrow_and_short_terminals() {
                         "{width}x{height}: {row:?}\n{screen}"
                     );
                 }
-                assert!(screen.contains("› "), "{width}x{height}: {screen}");
+                assert_eq!(filled(&app, width, height), ["No"], "{screen}");
                 if whole(&app) {
                     break;
                 }
@@ -251,7 +278,7 @@ fn the_box_holds_its_frame_and_its_answers_on_narrow_and_short_terminals() {
             settle(&mut app);
             press(&mut app, KeyCode::Down);
             let screen = drawn(&mut app, width, height);
-            assert!(screen.contains("› Once"), "{width}x{height}: {screen}");
+            assert_eq!(filled(&app, width, height), ["Once"], "{screen}");
             assert_eq!(
                 press(&mut app, KeyCode::Enter),
                 Action::ResolvePermission(PermissionId::from("perm_1"), PermissionAnswer::Once),
@@ -280,7 +307,7 @@ fn the_field_being_typed_is_always_on_screen() {
         type_in(&mut app, " Z");
         let screen = drawn(&mut app, width, height);
         assert!(
-            screen.contains("› git push Z"),
+            screen.contains("│ git push Z"),
             "{width}x{height}: {screen}"
         );
         let (cells, caret) = buffer(&app, width, height);
@@ -450,4 +477,29 @@ fn a_question_about_a_named_shell_says_what_its_commands_changed() {
     let screen = drawn(&mut standing(asking(&[])), 80, 24);
     assert!(screen.contains("Shell:   py"), "{screen}");
     assert!(!screen.contains("Earlier commands"), "{screen}");
+}
+
+/// A workflow the model starts is asked about as what it is: its steps and limits, and not
+/// the command that starts it.
+#[test]
+fn a_start_shows_what_would_begin() {
+    let about = [
+        "Rewrite each file in modern JavaScript",
+        "folder = src",
+        "",
+        "Find",
+        "Convert (for each file in Find, 4 at once)",
+        "  Rewrite",
+        "  Test",
+        "Limits: $5.00",
+    ];
+    let cause = PermissionCause::start(
+        "Start the workflow convert?",
+        about.map(str::to_owned).to_vec(),
+    );
+    let line = "workflow start convert";
+    let mut app = standing(Asking::about(line, vec![command(line, line, cause)]));
+    insta::assert_snapshot!(boxed(&drawn(&mut app, 80, 30)));
+    let narrow = drawn(&mut app, 24, 30);
+    assert!(narrow.contains("Start the workf"), "{narrow}");
 }

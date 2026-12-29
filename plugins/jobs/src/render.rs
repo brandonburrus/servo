@@ -1,6 +1,8 @@
 //! How a background job is rendered in command output and `/jobs`.
 
-use servo_agent_sdk::{AgentState, BackgroundEntry, BackgroundKind, Result, without_escapes};
+use servo_agent_sdk::{
+    AgentState, BackgroundEntry, BackgroundEntryState, BackgroundKind, Result, without_escapes,
+};
 
 use crate::agents;
 use crate::manager::{self, Host, Listed, Record, natural_cmp, now_ms};
@@ -58,6 +60,29 @@ impl Row {
             log_bytes: None,
             truncated: false,
             note: agent.note.as_deref().map(|note| cell(note, redact)),
+            excluded: false,
+            wake_armed: false,
+        }
+    }
+
+    pub(crate) fn from_run(
+        run: &BackgroundEntry,
+        now: u64,
+        redact: &(dyn Fn(&str) -> String + Send + Sync),
+    ) -> Self {
+        let status = match &run.state {
+            BackgroundEntryState::Workflow(state) => state.to_string(),
+            _ => "running".to_owned(),
+        };
+        Self {
+            id: cell(&run.id, redact),
+            name: name_cell(run.label.as_deref(), redact),
+            status,
+            kind: BackgroundKind::Workflow,
+            age: format_age(now.saturating_sub(run.started_at_ms) / 1000),
+            log_bytes: None,
+            truncated: false,
+            note: run.note.as_deref().map(|note| cell(note, redact)),
             excluded: false,
             wake_armed: false,
         }
@@ -188,6 +213,14 @@ pub(crate) async fn list_rows(
             agents::list(host)
                 .iter()
                 .map(|(agent, state)| Row::from_agent(agent, *state, now, redact)),
+        );
+    }
+    if only.is_none() {
+        let now = now_ms();
+        rows.extend(
+            agents::runs(host)
+                .iter()
+                .map(|run| Row::from_run(run, now, redact)),
         );
     }
     // How waiting treats each one is the host's to say.

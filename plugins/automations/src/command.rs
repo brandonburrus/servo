@@ -35,6 +35,9 @@ nobody there. `automation propose` shows
 the user all of a file, and they save it, turn it on, or say no. `automation enable`
 asks them to turn on one that is saved.
 
+Read one with `automation show`, or as a file in ~/.servo/automations. Nothing there can
+be written but by the user's answer to `automation propose`.
+
 The user's own commands are under `servo automation`, and in /automation. Only they
 can turn one off, run it, or remove it.
 
@@ -70,17 +73,23 @@ Settings:
                  git: { branch: main }            new commits on a branch of cwd
                  files: { paths: [\"docs/**\"] }   files in cwd that changed
                  session: { ends: true }          a session of the user's in cwd that ended
+                 github: { repo: owner/name, event: ci_failed }   see below
                  check: watch-prices.py           what a script prints, see below
-               The last four are looked at every 5 minutes, or as `every: 15m` beside them
+               The last five are looked at every 5 minutes, or as `every: 15m` beside them
                says. What is there when it is turned on starts nothing, and neither does
                what an automation did. The run is told what was found.
-  worktree     true for a git worktree of its own for each run
+  goes_to      new (default) for a new session for each run; continue for one session that
+               every run goes on in; dispatch to have a small model pick, for each thing that
+               was found, an earlier session, a new one, or none
+  session      with goes_to: continue, the ID of a session of the user's to go on in
+  worktree     true for a git worktree of its own for each new session
   on_ask       when a run needs the user: wait, refuse, or a time to wait (24h)
   model        provider/model; the user's by default
   effort       the model's reasoning effort
   agent        the agent definition it runs as
-  permissions  manual or all; the user's by default, or manual where that is auto.
-               Without a word from the user it is manual, which asks about commands
+  permissions  manual, all, or auto, in which a model reviews what no rule decides; the
+               user's by default, or manual where that is auto. Without a word from the
+               user it is manual, which asks about commands
   limits       cost (2) and day_cost (10) in US dollars, day_runs (20), time (1h), and
                for a model without a known price tokens and day_tokens
   missed       once (default) or skip, for times when the computer was off
@@ -103,6 +112,19 @@ secret unless these stand beside `check`:
 A host is reached over HTTPS at port 443. The secret shop-token comes as $SHOP_TOKEN.
 Try the script here before you propose it. Without a sandbox on this computer a script
 is refused.
+
+The entry github asks with the login of the user's gh. Its event is one of
+  ci_failed          a check failed on an open pull request or the default branch. The run
+                     gets two more tries when its own fix fails too
+  review_requested   the user's review was asked for
+  assigned           an issue or pull request was assigned to the user, also by themselves
+  labeled            an issue or pull request got a label, which `label: bug` names
+  commented          somebody wrote a comment
+Take the event that is what the user asked for. When none is, such as for a merge, do not
+take one that is close to it: tell them what can be watched, and offer a check script or a
+look at set times instead.
+`mine: true` keeps to pull requests and issues of the user's. A run gets text only of people
+who can write to the repository, unless `by: anyone` stands there too.
 
 A run has no memory of this conversation, so the task says everything it needs. It gets
 the last answer of the run before it.

@@ -9,10 +9,10 @@ expression: "boxed(&drawn(&mut app, 80, 24))"
 │                                                                            │
 │ Asked by permission mode manual                                            │
 │                                                                            │
-│ › No                                                                       │
-│   Once                                                                     │
-│   This session                                                             │
-│   Always                                                                   │
+│ No                                                                         │
+│ Once                                                                       │
+│ This session                                                               │
+│ Always                                                                     │
 │                                                                            │
 │ Tab to give the model a reason.                                            │
 ╰────────────────────────────────────────────────────────────────────────────╯

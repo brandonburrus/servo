@@ -235,6 +235,12 @@ impl Terminal {
         locked(&self.screen).text()
     }
 
+    /// Whether the marked row starts with `words`.
+    #[must_use]
+    pub fn selects(&self, words: &str) -> bool {
+        locked(&self.screen).selects(words)
+    }
+
     /// Wait until the screen shows `wanted`.
     ///
     /// # Panics
@@ -242,6 +248,17 @@ impl Terminal {
     /// If it never does. The message says what it shows.
     pub fn wait_for(&self, wanted: &str) {
         self.wait_until(wanted, |screen| screen.text().contains(wanted));
+    }
+
+    /// Wait until nothing on the screen says `unwanted`.
+    ///
+    /// # Panics
+    ///
+    /// If it stays.
+    pub fn wait_until_gone(&self, unwanted: &str) {
+        self.wait_until(&format!("the screen without {unwanted}"), |screen| {
+            !screen.text().contains(unwanted)
+        });
     }
 
     fn wait_until(&self, wanted: &str, shown: impl Fn(&Screen) -> bool) {

@@ -12,7 +12,8 @@ export interface TuiDemoTurn {
   /** What closes the turn. */
   took: string;
   turnCost: string;
-  reasoning: string;
+  /** The lines of the thought, each shown in place of the one before. */
+  reasoning: string[];
   thoughtMs: number;
   command: {
     description: string;
@@ -28,11 +29,13 @@ export const tuiDemoTurns: TuiDemoTurn[] = [
     prompt: 'Find title validation.',
     context: '2% context',
     cost: '$0.01',
-    took: '4s',
+    took: '5s',
     turnCost: '$0.01',
-    reasoning:
-      'Title validation is probably in src/todos.ts or the todo tests. Search both for validateTitle.',
-    thoughtMs: 1200,
+    reasoning: [
+      'Title validation is probably in src/todos.ts or the todo tests.',
+      'Search both for validateTitle.',
+    ],
+    thoughtMs: 2100,
     command: {
       description: 'Search for title validation and tests',
       command: 'rg -n "validateTitle" src tests',
@@ -53,8 +56,8 @@ export const tuiDemoTurns: TuiDemoTurn[] = [
     cost: '$0.02',
     took: '5s',
     turnCost: '$0.01',
-    reasoning: 'Run the todo suite and confirm that every test passes.',
-    thoughtMs: 900,
+    reasoning: ['Run the todo suite and confirm that every test passes.'],
+    thoughtMs: 1100,
     command: {
       description: 'Run the todo test suite',
       command: 'npm test -- todo',

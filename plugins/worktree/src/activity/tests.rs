@@ -7,7 +7,7 @@ fn it_says_what_is_under_way_and_stops_when_that_is_over() {
     let removing = activity.removing();
     assert_eq!(activity.label(), Some("Removing worktree"));
     let adding = activity.adding();
-    assert_eq!(activity.label(), Some("Creating new worktree"));
+    assert_eq!(activity.label(), Some("Creating a worktree"));
     drop(adding);
     assert_eq!(activity.label(), Some("Removing worktree"));
     drop(removing);
@@ -22,7 +22,7 @@ fn work_that_overlaps_is_said_until_the_last_of_it_ends() {
     let first = activity.adding();
     let second = activity.adding();
     drop(first);
-    assert_eq!(activity.label(), Some("Creating new worktree"));
+    assert_eq!(activity.label(), Some("Creating a worktree"));
     drop(second);
     assert_eq!(activity.label(), None);
 }

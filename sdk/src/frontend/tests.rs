@@ -61,6 +61,10 @@ impl SlashCommand for Plain {
         "does nothing"
     }
 
+    fn activity(&self) -> crate::CommandActivity {
+        crate::CommandActivity::new("Testing")
+    }
+
     async fn run(
         &self,
         _args: &str,
@@ -377,6 +381,10 @@ fn a_command_can_answer_to_aliases_it_owns() {
             "lives elsewhere"
         }
 
+        fn activity(&self) -> crate::CommandActivity {
+            crate::CommandActivity::new("Testing")
+        }
+
         async fn run(
             &self,
             _args: &str,
@@ -442,4 +450,45 @@ fn a_completion_shows_its_value_unless_it_is_given_a_label() {
         ("jobs logs", None, "Read a log")
     );
     assert_eq!(plain.with_label("Logs").label.as_deref(), Some("Logs"));
+}
+
+#[test]
+fn an_activity_names_what_the_line_is_about() {
+    let activity = CommandActivity::new("Opening jobs")
+        .with_argument("Opening {}")
+        .with_form("kill", "Stopping {}");
+    for (args, said) in [
+        ("", "Opening jobs"),
+        ("  --all ", "Opening jobs"),
+        ("kill", "Stopping"),
+        ("kill dev server --now", "Stopping dev server"),
+        ("rate limiter\nand more", "Opening rate limiter"),
+    ] {
+        assert_eq!(activity.of(args), said, "{args}");
+    }
+    assert_eq!(CommandActivity::new("Copying").of("2"), "Copying");
+}
+
+#[test]
+fn an_activity_is_words_for_a_person() {
+    assert!(CommandActivity::new("Opening jobs").is_proper());
+    for text in [
+        "",
+        "opening jobs",
+        "Opening jobs.",
+        "Running /jobs",
+        "Opening\njobs",
+    ] {
+        assert!(!CommandActivity::new(text).is_proper(), "{text}");
+        assert!(
+            !CommandActivity::new("Opening")
+                .with_form("ls", text)
+                .is_proper()
+        );
+        assert!(
+            !CommandActivity::new("Opening")
+                .with_argument(text)
+                .is_proper()
+        );
+    }
 }

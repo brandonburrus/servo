@@ -174,6 +174,7 @@ fn posture_from_executor_preserves_the_executors_own_report() {
                 egress_broker: None,
                 hosted_boundary_outside_containment: false,
                 escalation_grants: 0,
+                keeps_read_only: false,
             }
         }
     }

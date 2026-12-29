@@ -1,7 +1,7 @@
 //! What a person types, completed by the host: only it has the workspace and the plugins.
 
 use servo_agent_sdk::protocol::connection::Complete;
-use servo_agent_sdk::{Completion, Completions};
+use servo_agent_sdk::{CommandActivity, Completion, Completions};
 use tokio::sync::Notify;
 
 use super::remote::joined;
@@ -36,6 +36,10 @@ impl SlashCommand for Pick {
 
     fn summary(&self) -> &str {
         "Picks"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     async fn completions(

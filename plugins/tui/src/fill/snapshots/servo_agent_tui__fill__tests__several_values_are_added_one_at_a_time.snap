@@ -1,0 +1,9 @@
+---
+source: plugins/tui/src/fill/tests.rs
+expression: "drawn(&fill, 60, 5).0"
+---
+"╭ Workflows › Improve ─────────────────────────────────────╮"
+"│ notes  one, two lines, Another, or Enter to go on        │"
+"│        What to keep in mind                              │"
+"│                                                          │"
+"╰──────────────────────────────────────────────────────────╯"

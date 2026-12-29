@@ -37,6 +37,15 @@ pub(crate) struct Line {
     pub(crate) cost_micros: u64,
     #[serde(default)]
     pub(crate) tokens: u64,
+    /// What failed on GitHub that it is about, in a few words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) what: Option<String>,
+    /// Which try it was to have the checks of a branch pass, from the second on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) nth: Option<u32>,
+    /// Why it went to the session that it did, when there is something to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) note: Option<String>,
 }
 
 /// What a run is for.
@@ -58,7 +67,10 @@ pub(crate) enum Outcome {
     Failed,
     /// It did not start.
     Skipped,
-    /// What a check found was the work of an automation, so nothing was to start.
+    /// It did not start, because the runs before it did not help.
+    GaveUp,
+    /// What a check found was the work of an automation, or a model said that there is nothing
+    /// to do about it.
     Ignored,
 }
 
@@ -69,7 +81,7 @@ impl Outcome {
             Self::Completed => "It ended without an answer",
             Self::Stopped => "It was stopped",
             Self::Failed => "It failed",
-            Self::Skipped => "It did not start",
+            Self::Skipped | Self::GaveUp => "It did not start",
             Self::Ignored => "An automation did it",
         }
     }
@@ -79,7 +91,7 @@ impl Outcome {
             Self::Completed => "completed",
             Self::Stopped => "stopped",
             Self::Failed => "failed",
-            Self::Skipped => "skipped",
+            Self::Skipped | Self::GaveUp => "skipped",
             Self::Ignored => "ignored",
         }
     }
@@ -99,7 +111,35 @@ impl Line {
             answer: None,
             cost_micros: 0,
             tokens: 0,
+            what: None,
+            nth: None,
+            note: None,
         }
+    }
+
+    /// What there is to say of how it went, or why it did not start.
+    pub(crate) fn how(&self) -> Option<String> {
+        let how = self.why.as_ref().or(self.answer.as_ref())?;
+        Some(match &self.note {
+            Some(note) => format!("{how} ({note})"),
+            None => how.clone(),
+        })
+    }
+
+    /// The same after what it is about, and which try it was.
+    pub(crate) fn said(&self) -> Option<String> {
+        let how = self.how();
+        let Some(what) = &self.what else {
+            return how;
+        };
+        let what = match self.nth {
+            Some(nth) => format!("{what}, try {nth}"),
+            None => what.clone(),
+        };
+        Some(match how {
+            Some(how) => format!("{what}: {how}"),
+            None => what,
+        })
     }
 
     /// The same with what it was for. The log needs no more than how to find that again.

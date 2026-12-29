@@ -142,7 +142,7 @@ fn closing_leaves_the_draft_and_the_turn_alone() {
         ctrl(&mut app, 'r');
         types(&mut app, "zebra");
         let seen = shown(&mut app);
-        assert!(seen.contains("No prompt matches"), "{seen}");
+        assert!(seen.contains("Nothing matches"), "{seen}");
         press(&mut app, KeyCode::Enter);
         assert!(app.recalling().is_some(), "there is none to take");
         let closed = match close {

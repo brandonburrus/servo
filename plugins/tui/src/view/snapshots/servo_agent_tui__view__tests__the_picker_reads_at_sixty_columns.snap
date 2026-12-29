@@ -25,4 +25,4 @@ expression: "drawn_at(&view, 60, 24)"
  │ rebuild the spec as an OKF bundle   01JPXY2D4…4R6T8VWX │
  ╰────────────────────────────────────────────────────────╯
 
- Sonnet 5                 j+k Move  Enter Choose  Esc Close
+ Sonnet 5                  ↑↓ Move  Enter Choose  Esc Close

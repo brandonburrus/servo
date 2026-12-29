@@ -696,7 +696,15 @@ fn slash_commands_that_print_work_and_those_with_a_screen_are_not_offered() {
     let offered: BTreeSet<&str> = offered
         .filter(|name| !name.starts_with("fixture-"))
         .collect();
-    let wanted = ["compact", "effort", "goal", "reload", "rename", "update"];
+    let wanted = [
+        "compact",
+        "effort",
+        "goal",
+        "reload",
+        "rename",
+        "update",
+        "workflows",
+    ];
     assert_eq!(offered, BTreeSet::from(wanted));
     for elsewhere in ["/cost", "/quit", "/goal"] {
         let sent = editor.send(&id, elsewhere);

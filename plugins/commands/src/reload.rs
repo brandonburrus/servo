@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Error, FrontendServices, NoticeKind, Result, SessionHandle, SessionSurfaces, SlashCommand,
-    Warning,
+    CommandActivity, Error, FrontendServices, NoticeKind, Result, SessionHandle, SessionSurfaces,
+    SlashCommand, Warning,
 };
 
 /// `/reload`: rebuild config and plugin contributions for later turns.
@@ -17,6 +17,10 @@ impl SlashCommand for Reload {
 
     fn summary(&self) -> &str {
         "Reload config, plugins, and the system prompt"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Reloading settings and plugins")
     }
 
     fn details(&self) -> &str {

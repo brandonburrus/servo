@@ -1,0 +1,17 @@
+---
+// The two lights on the border of the prompt, at rest until `lib/prompt-lights.ts` moves
+// them. Each edge has its own strip of the way round, so a light follows the corners.
+const EDGES = ['top', 'right', 'bottom', 'left'];
+---
+
+<span class="prompt-lights" data-prompt-lights aria-hidden="true">
+  {EDGES.map((edge) => (
+    <span class={`prompt-lights-edge prompt-lights-edge--${edge}`}>
+      <span class="prompt-lights-track">
+        <span class="prompt-lights-trail" />
+        <span class="prompt-lights-rest" />
+        <span class="prompt-lights-work" />
+      </span>
+    </span>
+  ))}
+</span>

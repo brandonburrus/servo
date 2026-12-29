@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Error, FrontendServices, NoticeKind, OpenPage, Page, PageAnswer, PageChoice, PageQuestion,
-    Result, SessionHandle, SlashCommand,
+    CommandActivity, Error, FrontendServices, NoticeKind, OpenPage, Page, PageAnswer, PageChoice,
+    PageQuestion, Result, SessionHandle, SlashCommand,
 };
 
 use crate::git::Refusal;
@@ -220,6 +220,10 @@ impl SlashCommand for Undo {
 
     fn summary(&self) -> &str {
         "Put the workspace files back as they were before a change"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Finding changes to undo")
     }
 
     fn opens(&self) -> bool {

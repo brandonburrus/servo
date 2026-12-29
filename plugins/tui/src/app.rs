@@ -11,7 +11,7 @@ use crossterm::event::{
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::ModelNames;
 use servo_agent_sdk::display_safe;
-use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed};
+use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed, WorkflowNews};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, BrowserCell, CallId, ContentPart, Escalation,
     Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, NetworkGrant, NoticeKind,
@@ -20,7 +20,7 @@ use servo_agent_sdk::{
     Warning,
 };
 use servo_agent_sdk::{
-    CHATS_DIR, CommandLevel, Delivery, MentionedFile, Notifications, StreamItem,
+    CHATS_DIR, CommandLevel, Delivery, MentionedFile, Notifications, SessionId, StreamItem,
     SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
 };
 use servo_agent_sdk::{MemoryCounts, MemoryTouch};
@@ -56,7 +56,7 @@ pub(crate) use blocks::{Blocks, BlocksRef};
 use conversation::Own;
 pub(crate) use conversation::{Compactor, Conversation};
 use editing::{Ask, Editing};
-use modal::Modal;
+pub(crate) use modal::Modal;
 
 /// How much of a running command's output is kept to draw.
 ///
@@ -327,10 +327,11 @@ pub(crate) enum Block {
         /// The files the message carried, in the order it was sent. A line the
         /// surface typed itself carries none.
         attachments: Vec<Attachment>,
-        /// The stretches of `text` that name a real command or skill, drawn in
-        /// the tone the field gave them. Only a line the surface echoed knows
-        /// which of its bytes were typed, so a line read back from a log has none.
-        marks: Vec<Range<usize>>,
+        /// The stretches of `text` that name a real command or skill, or an input of a
+        /// workflow, in the tone the field gave them. Only a line the surface echoed
+        /// knows which of its bytes were typed, so a line read back from a log has none,
+        /// but for one that asked for a workflow.
+        marks: Vec<(Range<usize>, Role)>,
         /// The stretches that name an agent, as the log says.
         agents: Vec<Range<usize>>,
     },
@@ -389,6 +390,8 @@ pub(crate) enum Block {
     Output(String),
     /// Something the session could not do, or wants read.
     Note { kind: NoteKind, text: String },
+    /// What happened to a run of a workflow.
+    Workflow(WorkflowNews),
     /// A remark that names models, drawn as a [`Feedback`](NoteKind::Feedback) note.
     Models(ModelsNote),
     /// Something to look twice at, and the specific way to resolve it.
@@ -940,21 +943,21 @@ pub(crate) fn unit_expandable(
 
 /// What the session is doing, in one phrase.
 ///
-/// The words are the three things that actually take time, and each is said only
-/// while it is true. A turn that has streamed nothing is `Working`: something was
-/// asked for and nothing has come back, and a word for that is all the surface
-/// can honestly claim. `Thinking` is reasoning and nothing else, and `Executing`
-/// is a call being written or a command being run — the label used to cover all
-/// of it with `Thinking`, so a round that was waiting on a command said the one
-/// thing that was not happening.
+/// Each word is said only while it is true, and no two things share one. A turn that has
+/// streamed nothing is `Working`: something was asked for and nothing has come back, and a
+/// word for that is all the surface can honestly claim. `Thinking` is reasoning and nothing
+/// else, `Writing` is the reply, `Preparing` is a call being written, and `Executing` is a
+/// command that runs.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Status {
     Idle,
     Working,
     Thinking,
-    /// A call is being composed or a command it asked for is running. Which one
-    /// is the transcript's business: the block is on the screen, and a row that
-    /// named it too would spend the cells the keys need on the same word twice.
+    Writing,
+    Preparing,
+    /// A command is running. Which one is the transcript's business: the block is on the
+    /// screen, and a row that named it too would spend the cells the keys need on the same
+    /// words twice.
     Executing,
     Retrying(Retry),
     Stopping,
@@ -1006,6 +1009,8 @@ impl Status {
             Status::Idle => None,
             Status::Working => Some("Working".to_owned()),
             Status::Thinking => Some("Thinking".to_owned()),
+            Status::Writing => Some("Writing".to_owned()),
+            Status::Preparing => Some("Preparing".to_owned()),
             Status::Executing => Some("Executing".to_owned()),
             Status::Retrying(retry) => Some(retry.doing(Instant::now())),
             Status::Stopping => Some("Stopping".to_owned()),
@@ -1471,6 +1476,7 @@ impl Question {
 
     /// Show `look` beside its words.
     pub(crate) fn with_look(mut self, look: QuestionLook) -> Self {
+        self.pick = look.first.min(self.choices.len().saturating_sub(1));
         self.look = look;
         self
     }
@@ -1592,6 +1598,20 @@ pub(crate) struct App {
     pub(crate) screen_height: u16,
     /// Whether the view was moved past the end of the transcript, which it still follows.
     pub(crate) past_end: bool,
+    /// The step of the work that stays on screen for a moment.
+    pub(crate) steps: crate::steps::Steps,
+    /// What the attention line says that goes away by itself.
+    pub(crate) passing: crate::passing::Passing,
+    /// What lights up, and since when.
+    pub(crate) flash: Option<(crate::flash::Lit, Instant)>,
+    /// The cell the mouse is on, once it moved.
+    pub(crate) pointer: Option<(u16, u16)>,
+    /// What it is over that takes a click.
+    pub(crate) hover: Option<hovering::Hover>,
+    /// Where the person was when they last went to another window.
+    pub(crate) since: Option<crate::since::Since>,
+    /// The lights around the prompt.
+    pub(crate) lights: crate::lights::Lights,
     /// The number of the last row there is, on the last draw.
     pub(crate) furthest: usize,
     /// What an empty prompt asks.
@@ -1782,6 +1802,9 @@ pub(crate) struct App {
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
     /// How the Markdown of the prompt looks, for the text it was last read in.
     pub(crate) written: std::cell::RefCell<crate::written::Written>,
+    pub(crate) proof: crate::proof::Proof,
+    /// The list for a misspelled word, while it is up.
+    pub(crate) spelling: Option<proofing::Spelling>,
     /// How many ticks the transcript has seen while busy, for its spinners.
     pub(crate) ticks: u64,
     /// How many ticks the surface has seen, for prompt adornments; unlike the
@@ -1845,6 +1868,13 @@ impl App {
             line_width: 0,
             screen_height: 0,
             past_end: false,
+            steps: Default::default(),
+            passing: Default::default(),
+            flash: None,
+            pointer: None,
+            hover: None,
+            since: None,
+            lights: Default::default(),
             furthest: 0,
             nudges: crate::tips::Nudges::now(),
             tips: Default::default(),
@@ -1913,6 +1943,8 @@ impl App {
             unlisted: false,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             written: std::cell::RefCell::default(),
+            proof: crate::proof::Proof::default(),
+            spelling: None,
             reading: Reading::default(),
             aim: None,
             recall: None,
@@ -2050,6 +2082,8 @@ impl App {
         self.reads = std::mem::take(&mut from.reads);
         self.notice = from.notice.take();
         self.news = std::mem::take(&mut from.news);
+        self.passing = std::mem::take(&mut from.passing);
+        self.lights = from.lights;
         self.closed = from.closed;
         self.keep_lines(from);
         self.carry_tips(from);
@@ -2343,9 +2377,16 @@ impl App {
         changed |= self.clock();
         changed |= self.expire_dictation_note();
         changed |= self.turning_images;
+        changed |= self.rendered.get_mut().fades();
+        changed |= self.paces();
+        changed |= self.news_passes();
+        changed |= self.lights_go();
+        changed |= self.flash_goes();
+        changed |= self.hovers();
+        changed |= self.proof.came();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
-        if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
-        {
+        let runs = self.background_jobs + self.live_agents > 0 || self.workflow.is_some();
+        if runs && self.adornment_ticks.is_multiple_of(WEDGE) {
             changed = true;
         }
         // The list has a wedge of its own while GitHub is asked.
@@ -2386,6 +2427,12 @@ impl App {
         // measurement and the settle only takes the last one of them.
         if let Some(since) = self.thinking {
             self.tick_thought(now.duration_since(since));
+            // The line that its row shows can have stood long enough, with nothing new.
+            if self.look.motion
+                && let Some(at) = self.reply
+            {
+                self.touch(at);
+            }
         }
         let spin = self.ticks.is_multiple_of(SPIN_EVERY);
         self.tick_calls(now, spin);
@@ -2398,7 +2445,15 @@ impl App {
     /// them are built again, and the frozen rows a reader scrolled back to are
     /// dropped with them, since they are lines in the old styles too.
     pub(crate) fn set_theme(&mut self, theme: servo_agent_sdk::palette::Theme) {
-        self.set_palette(Palette::for_terminal(theme));
+        crate::daylight::follow(theme.follows_page());
+        self.set_palette(Palette::for_terminal(theme.on(crate::daylight::ground())));
+    }
+
+    /// Draw for the page that the terminal turned out to have, if the theme follows it.
+    pub(crate) fn follow_page(&mut self) {
+        if self.palette.theme().follows_page() {
+            self.set_theme(self.palette.theme().clone());
+        }
     }
 
     /// Draw with `palette` from now on, as [`App::set_theme`] does with a theme.
@@ -2649,12 +2704,37 @@ impl App {
         (self.viewport / 2).max(1)
     }
 
+    /// Show the agent whose session is `agent` over what a command has up. What is given back
+    /// ends when the person leaves it.
+    pub(crate) fn open_agent(&mut self, agent: SessionId) -> oneshot::Receiver<()> {
+        let modal = self.modal.take();
+        let (screen, gone) = crate::agents::Screen::over(self, modal, agent);
+        self.agents = Some(screen);
+        gone
+    }
+
+    /// Close what [`open_agent`](Self::open_agent) opened, unless the person has.
+    pub(crate) fn leave_agent(&mut self) {
+        let screen = self.agents.as_ref();
+        if screen.is_some_and(crate::agents::Screen::is_over) {
+            self.leave_agents();
+        }
+    }
+
+    /// Close the `/agents` screen, and give its place back to what a command had up.
+    pub(crate) fn leave_agents(&mut self) {
+        let beneath = self.agents.take().and_then(crate::agents::Screen::beneath);
+        if beneath.is_some() && self.modal.is_none() {
+            self.modal = beneath;
+        }
+    }
+
     /// Do what a key or a click came to on the `/agents` screen.
     fn agents_said(&mut self, outcome: crate::agents::Outcome) -> Action {
         match outcome {
             crate::agents::Outcome::Stay => Action::None,
             crate::agents::Outcome::Close => {
-                self.agents = None;
+                self.leave_agents();
                 Action::None
             }
             crate::agents::Outcome::Ask(ask) => Action::Agents(ask),
@@ -2667,6 +2747,12 @@ impl App {
     /// on. Says whether anything moved, so a notch that changed nothing draws no
     /// frame.
     pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
+        if matches!(
+            event.kind,
+            MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight
+        ) {
+            return self.modal_wheel(event).unwrap_or(false);
+        }
         let Some(down) = notch(event) else {
             return false;
         };
@@ -2747,6 +2833,12 @@ impl App {
     /// Fold one stream item in.
     pub(crate) fn apply(&mut self, item: StreamItem) -> bool {
         let covered = self.approval.is_some();
+        // It leaves the dock for the transcript, so the dock's rows are not given back.
+        if matches!(&item, StreamItem::Event { event, .. }
+            if matches!(event.payload, EventPayload::UserMessage { .. }))
+        {
+            self.rendered.get_mut().stays_up();
+        }
         let changed = self.conversation.apply(item);
         if covered && self.approval.is_none() {
             self.stand_leaving();
@@ -3065,6 +3157,9 @@ impl App {
         if names_skills {
             return Action::InlineSkills { line, steer };
         }
+        // The rows that the field pushed up as this was written stay up: the message fills
+        // the room under them.
+        self.rendered.get_mut().stays_up();
         match steer {
             true => Action::Steer(line),
             false => Action::Send(line),
@@ -3137,7 +3232,7 @@ impl App {
     /// the turn.
     fn awaits_a_turn(&mut self) {
         if !self.status.busy() {
-            self.status = Status::Thinking;
+            self.status = Status::Working;
         }
     }
 
@@ -3549,6 +3644,8 @@ impl App {
     /// keeps its line off the screen is owed.
     pub(crate) fn recall(&mut self, line: &str) {
         self.history.push(line).ok();
+        // What came before this is not new any more.
+        self.since = None;
     }
 
     /// The line of a command that says something at once.
@@ -3562,16 +3659,18 @@ impl App {
     /// A line that names skills, shown as it is sent. The files it names come under it once
     /// the session has read them.
     pub(crate) fn echoed(&mut self, input: &servo_agent_sdk::Input) {
-        self.shows(&input.text, skill_names(&input.text, &input.expand));
+        let names = skill_names(&input.text, &input.expand).into_iter();
+        let marks = names.map(|name| (name, Role::Accent)).collect();
+        self.shows(&input.text, marks);
     }
 
     /// Keep `line` for recall and show it, marked where `marks` are.
-    fn shows(&mut self, line: &str, marks: Vec<Range<usize>>) {
+    fn shows(&mut self, line: &str, marks: Vec<(Range<usize>, Role)>) {
         self.recall(line);
         self.push_line(line, marks);
     }
 
-    fn push_line(&mut self, line: &str, marks: Vec<Range<usize>>) {
+    fn push_line(&mut self, line: &str, marks: Vec<(Range<usize>, Role)>) {
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
@@ -3582,9 +3681,9 @@ impl App {
         });
     }
 
-    /// The stretch of `line` that names a command or a skill this build has, or
-    /// nothing for a name it does not.
-    fn command_name(&self, line: &str) -> Vec<Range<usize>> {
+    /// The stretches of `line` that name a command or a skill this build has and the inputs
+    /// of a workflow, or nothing for a name it does not have.
+    fn command_name(&self, line: &str) -> Vec<(Range<usize>, Role)> {
         let end = line.find(char::is_whitespace).unwrap_or(line.len());
         let name = &line[1..end];
         let named = self.candidates.iter().any(|candidate| {
@@ -3595,7 +3694,7 @@ impl App {
                     .any(|alias| alias.eq_ignore_ascii_case(name))
         });
         match named && !name.is_empty() {
-            true => vec![Range { start: 0, end }],
+            true => crate::view::command_marks(line, &self.candidates),
             false => Vec::new(),
         }
     }
@@ -3674,6 +3773,7 @@ impl App {
         self.track_modifiers(&key);
         if key.kind != KeyEventKind::Release {
             self.aside_note = None;
+            self.lights.typed();
         }
         // Typing, moving the cursor, and paging change no block, so the transcript
         // the view keeps stays good: only the handlers that change one say so.
@@ -3879,7 +3979,7 @@ impl App {
                 AsideOutcome::Stay => {}
                 AsideOutcome::Stop if pending => {
                     self.aside = None;
-                    self.aside_note = Some("Stopped the side question".to_owned());
+                    self.say("Stopped the side question".to_owned());
                 }
                 AsideOutcome::Close | AsideOutcome::Stop => self.put_aside_away(),
                 AsideOutcome::Copy(text) => {
@@ -3892,8 +3992,7 @@ impl App {
                     self.put_aside_away();
                     self.input.accept_dictation();
                     self.input.append_answer(&crate::clipboard::plain(&text).0);
-                    self.aside_note =
-                        Some("The answer is in your prompt. Nothing was sent".to_owned());
+                    self.say("The answer is in your prompt. Nothing was sent".to_owned());
                 }
                 AsideOutcome::Retry(line) => {
                     // As if it were typed again, so it waits for what a line would wait for.
@@ -4248,6 +4347,9 @@ impl App {
     /// it here means the rows on the screen are the rows for the text on the
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
+        if let Some(menu) = self.spells() {
+            return Some(menu);
+        }
         // Nothing is typed in NORMAL, whose keys the list would compete with.
         if self.unlisted || self.input.normal() == Some(true) || self.recalling().is_some() {
             return None;
@@ -4341,6 +4443,9 @@ impl App {
         let Some(menu) = self.list() else {
             return;
         };
+        if menu.word().is_some() {
+            return self.spell(&menu);
+        }
         let Some(done) = menu.completed(self.input.text()) else {
             return;
         };
@@ -4573,6 +4678,7 @@ impl App {
             KeyAction::Dictate => return Action::Dictate,
             KeyAction::Sessions => return Action::ShowSessions,
             KeyAction::SearchPrompts => self.recall_prompts(),
+            KeyAction::Spelling => self.show_spelling(),
             KeyAction::AnswerAgent => self.take_agents(),
             KeyAction::EditFirstQueued => return self.ask_queue(Ask::Edit(End::First)),
             KeyAction::EditLastQueued => return self.ask_queue(Ask::Edit(End::Last)),
@@ -5022,6 +5128,7 @@ pub(crate) mod clicking;
 mod conversation;
 pub(crate) mod editing;
 pub(crate) mod grant;
+pub(crate) mod hovering;
 pub(crate) mod modal;
 mod older;
 mod open;
@@ -5032,6 +5139,7 @@ pub(crate) use older::log;
 pub(crate) use older::{Above, LONG_PAGE, PAGE, Reading};
 pub(crate) use open::{Opened, Spot};
 pub(crate) mod permission;
+pub(crate) mod proofing;
 mod queue;
 pub(crate) mod recall;
 mod reviewing;

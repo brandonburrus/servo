@@ -38,6 +38,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::browser::{Ask, Browser, Got, Question, Said, draw_question};
 use crate::clicks::Clicks;
+use crate::flow::Flow;
 use crate::frontend::NOTICE;
 use crate::keymap::{By, Context, Keymap};
 use crate::list;
@@ -160,6 +161,7 @@ enum Content {
         natural: Vec<usize>,
     },
     Browser(Box<Browser>),
+    Diagram(Box<Flow>),
 }
 
 /// What is being read: one text, or the parts of one.
@@ -202,7 +204,7 @@ struct Wrapped {
 const WORKING: &str = "Working";
 
 /// How the labels of actions begin, and what the page says while one is done.
-const DOING: [(&str, &str); 31] = [
+const DOING: [(&str, &str); 33] = [
     ("Add", "Adding"),
     ("Approve", "Approving"),
     ("Bring", "Bringing"),
@@ -213,6 +215,7 @@ const DOING: [(&str, &str); 31] = [
     ("End", "Ending"),
     ("Forget", "Forgetting"),
     ("Fork", "Forking"),
+    ("Go", "Going"),
     ("Install", "Installing"),
     ("Log", "Logging"),
     ("Look", "Looking"),
@@ -234,6 +237,7 @@ const DOING: [(&str, &str); 31] = [
     ("Try", "Trying"),
     ("Turn", "Turning"),
     ("Update", "Updating"),
+    ("Use", "Using"),
 ];
 
 /// What the page says while the action `label` names is done: `Turning off` for `Turn off`.
@@ -243,7 +247,7 @@ fn doing(label: &str) -> String {
     let label = label.split(" and ").next().unwrap_or(&label);
     let (verb, rest) = label.split_at(label.find(' ').unwrap_or(label.len()));
     let known = DOING.iter().find(|(says, _)| *says == verb);
-    known.map_or_else(|| WORKING.to_owned(), |(_, does)| format!("{does}{rest}"))
+    known.map_or_else(|| label.to_owned(), |(_, does)| format!("{does}{rest}"))
 }
 
 /// A page that is open.
@@ -312,6 +316,9 @@ impl Pager {
             PageContent::Browser { browser, sheets } => {
                 Content::Browser(Box::new(Browser::new(title.clone(), browser, sheets)))
             }
+            PageContent::Diagram(diagram) => {
+                Content::Diagram(Box::new(Flow::new(title.clone(), diagram)))
+            }
             // A kind of page a later SDK adds.
             _ => Content::Text(UNKNOWN.to_owned()),
         };
@@ -348,6 +355,13 @@ impl Pager {
             (&mut self.content, &page.content)
         {
             old.show(title.clone(), browser.clone(), sheets.clone());
+            self.title = title;
+            return;
+        }
+        if let (Content::Diagram(old), PageContent::Diagram(diagram)) =
+            (&mut self.content, &page.content)
+        {
+            old.show(title.clone(), diagram.clone());
             self.title = title;
             return;
         }
@@ -514,6 +528,12 @@ impl Pager {
             let said = question.click(x, y);
             return self.heard(said);
         }
+        if let Content::Diagram(flow) = &mut self.content {
+            return match flow.click(x, y) {
+                Control::Act(act) => self.begin(act),
+                control => control,
+            };
+        }
         if self.browser().is_none() {
             return match self.clicks.at(x, y) {
                 Some((row, _)) if row == self.cursor.picked => self.open(),
@@ -548,7 +568,11 @@ impl Pager {
     pub(crate) fn hints(&self) -> Option<Vec<(String, String)>> {
         match &self.question {
             Some(question) => Some(question.hints()),
-            None => self.browser().map(Browser::hints),
+            None => match &self.content {
+                Content::Browser(browser) => Some(browser.hints()),
+                Content::Diagram(flow) => Some(flow.hints()),
+                _ => None,
+            },
         }
     }
 
@@ -586,7 +610,7 @@ impl Pager {
             (Content::Text(_) | Content::Parts(_), _) => Mode::Read,
             (Content::Table { .. }, Some(_)) => Mode::Detail,
             (Content::Table { .. }, None) => Mode::List,
-            (Content::Browser(_), _) => Mode::Browse,
+            (Content::Browser(_) | Content::Diagram(_), _) => Mode::Browse,
         }
     }
 
@@ -601,6 +625,23 @@ impl Pager {
     pub(crate) fn browser_mut(&mut self) -> Option<&mut Browser> {
         match &mut self.content {
             Content::Browser(browser) => Some(browser),
+            _ => None,
+        }
+    }
+
+    /// Say `text` on a page that has a place for it.
+    pub(crate) fn tell(&mut self, text: String) {
+        match &mut self.content {
+            Content::Browser(browser) => browser.tell(text),
+            Content::Diagram(flow) => flow.tell(&text),
+            _ => {}
+        }
+    }
+
+    /// The diagram, on a page that draws one.
+    pub(crate) fn flow(&self) -> Option<&Flow> {
+        match &self.content {
+            Content::Diagram(flow) => Some(flow),
             _ => None,
         }
     }
@@ -633,6 +674,12 @@ impl Pager {
                 return Control::Stay;
             }
             return match browser.key(keymap, key) {
+                Control::Act(act) => self.begin(act),
+                control => control,
+            };
+        }
+        if let Content::Diagram(flow) = &mut self.content {
+            return match flow.key(keymap, &key) {
                 Control::Act(act) => self.begin(act),
                 control => control,
             };
@@ -817,7 +864,7 @@ impl Pager {
             (Content::Text(text), _) => Some(Body::Text(text)),
             (Content::Parts(parts), _) => Some(Body::Parts(parts)),
             (Content::Table { .. }, Some(_)) => self.opened_detail.as_deref().map(Body::Text),
-            (Content::Table { .. }, None) | (Content::Browser(_), _) => None,
+            (Content::Table { .. }, None) | (Content::Browser(_) | Content::Diagram(_), _) => None,
         }
     }
 
@@ -897,7 +944,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, pager: &Pager, palette: &P
     match pager.browser() {
         Some(browser) if browser.is_bare() => {}
         Some(browser) => crate::browser::draw(frame, area, browser, palette),
-        None => draw_text(frame, area, pager, palette),
+        None => match pager.flow() {
+            Some(flow) => crate::flow::draw(frame, area, flow, palette),
+            None => draw_text(frame, area, pager, palette),
+        },
     }
     if let Some(question) = pager.question() {
         let near = pager.browser().and_then(Browser::beside);
@@ -1080,6 +1130,7 @@ fn lay(body: Body<'_>, width: usize) -> Vec<Laid> {
                 PagePart::Text { text, marker, .. } => {
                     named(inked(text, width, Ink::Prose), marker.as_deref(), width)
                 }
+                PagePart::Source { text, .. } => inked(text, width, Ink::Prose),
                 PagePart::Note { text } => inked(text, width, Ink::Note),
                 PagePart::Rule => inked(&"─".repeat(width.max(1)), width, Ink::Rule),
                 // A kind of part a later SDK adds.
@@ -1256,6 +1307,15 @@ fn spelled(part: PagePart) -> PagePart {
             text: spell(&text),
             marker: marker.map(|marker| one_line(&marker)),
             language,
+        },
+        PagePart::Source {
+            text,
+            language,
+            line,
+        } => PagePart::Source {
+            text: spell(&text),
+            language,
+            line,
         },
         PagePart::Note { text } => PagePart::Note { text: spell(&text) },
         other => other,

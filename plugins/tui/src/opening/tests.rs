@@ -8,9 +8,9 @@ use futures::StreamExt;
 use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
-    CommandLevel, CreateOpts, FrontendHost, ListFilter, Listing, NoticeKind, Page, PickItem,
-    Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, ResumeOpts,
-    SessionId, SessionMeta, SessionSurfaces, Sessions, SlashCommand, TurnId,
+    CommandActivity, CommandLevel, CreateOpts, FrontendHost, ListFilter, Listing, NoticeKind, Page,
+    PickItem, Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan,
+    ResumeOpts, SessionId, SessionMeta, SessionSurfaces, Sessions, SlashCommand, TurnId,
 };
 use tokio::sync::Notify;
 
@@ -873,10 +873,10 @@ async fn a_start_that_takes_long_says_what_it_waits_for() {
     assert!(!desk.shared.drawn()[0].contains("Checking"));
 
     desk.host.settles(StartupAnswer::proceed());
-    desk.shows("Opening the session").await;
+    desk.shows("Starting a new session").await;
     desk.host.open.comes_to(Ok(()));
     desk.until("ready and quiet", |desk| {
-        desk.shared.is_attached() && !desk.screen().contains("Opening the session")
+        desk.shared.is_attached() && !desk.screen().contains("Starting a new session")
     })
     .await;
 }
@@ -918,7 +918,7 @@ async fn a_trusted_project_that_loads_slowly_is_said_to_be_loading() {
     assert_eq!(*desk.host.agreed.lock().expect("not poisoned"), [true]);
 
     desk.host.answered.comes_to(Ok(StartupAnswer::proceed()));
-    desk.shows("Opening the session").await;
+    desk.shows("Starting a new session").await;
     let drawn = desk.shared.drawn();
     assert!(
         !drawn[before..]
@@ -1343,6 +1343,10 @@ impl SlashCommand for Nightly {
         "compacts"
     }
 
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
+    }
+
     fn cancellable(&self) -> bool {
         self.1
     }
@@ -1640,6 +1644,10 @@ impl SlashCommand for Does {
         "does"
     }
 
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
+    }
+
     async fn run(
         &self,
         _args: &str,
@@ -1887,6 +1895,10 @@ impl SlashCommand for Waits {
 
     fn summary(&self) -> &str {
         "waits"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     async fn run(
