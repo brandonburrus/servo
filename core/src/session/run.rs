@@ -448,8 +448,9 @@ impl Session {
 
     /// Record how the run went, and be an ordinary session from here on.
     ///
-    /// Its spend limits stay until nothing it started is at work or a person says
-    /// something: what goes on after a failure must not spend what the run could not.
+    /// Its spend limits stay, and its commands stay offline, until nothing it started is at
+    /// work or a person says something: what goes on after a failure must not have what the
+    /// run could not.
     fn end_run(&mut self) {
         let Some(run) = self.run.take() else {
             return;
@@ -472,7 +473,6 @@ impl Session {
             .map(|check| check(&self.last_reply().unwrap_or_default(), self.cut_short()));
         self.permissions.release_run();
         self.place.set_automation(None);
-        self.place.offline.store(false, Ordering::SeqCst);
         if let Some(dispatcher) = &self.settings.dispatcher {
             dispatcher.end_loan();
         }
@@ -491,7 +491,7 @@ impl Session {
             self.settings.params.remove("response_format");
             self.publish_aside();
         }
-        self.run_limits = !terms.limits.is_empty();
+        self.run_limits = !terms.limits.is_empty() || terms.offline;
         self.run_at_work.set(false);
     }
 
@@ -505,6 +505,7 @@ impl Session {
             self.place
                 .tree
                 .limit_run(&self.settings.session_id, SpendCap::default());
+            self.place.offline.store(false, Ordering::SeqCst);
         }
     }
 

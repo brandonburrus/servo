@@ -9,9 +9,16 @@ jobs:
   https:
     runs-on: macos-latest
     timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
       - run: |
           mkdir -p "$RUNNER_TEMP/w" && cd "$RUNNER_TEMP/w" && W=$(pwd -P)
+          sw_vers; which -a curl git python3 pip3 gh go
           base() { cat <<P
           (version 1)
           (deny default)
@@ -35,24 +42,27 @@ jobs:
           (allow network-outbound (literal "/private/var/run/mDNSResponder"))
           P
           }
+          lookup() { echo "(allow mach-lookup (global-name \"$1\"))"; }
           base > a.sb
-          { base; echo '(allow mach-lookup (global-name "com.apple.trustd.agent"))'; } > b.sb
-          mkdir g c; printf 'package main\nimport ("fmt";"net/http")\nfunc main(){ r,e:=http.Get("https://proxy.golang.org/golang.org/x/text/@latest"); if e!=nil {panic(e)}; fmt.Println(r.Status) }\n' > g/m.go
+          { base; lookup com.apple.trustd.agent; } > b.sb
+          { base; lookup com.apple.TrustEvaluationAgent; } > c.sb
+          { base; lookup com.apple.trustd.agent; lookup com.apple.TrustEvaluationAgent; } > d.sb
+          echo '(version 1)(allow default)' > z.sb
+          mkdir g
+          printf 'package main\nimport ("fmt";"net/http")\nfunc main(){ r,e:=http.Get("https://proxy.golang.org/golang.org/x/text/@latest"); if e!=nil {panic(e)}; fmt.Println(r.Status) }\n' > g/m.go
+          export GOFLAGS=-mod=mod GOTOOLCHAIN=local
           (cd g && go mod init p && go build -o ../gohttp .) 2>&1 | tail -2
-          (cd c && cargo init -q --name p && echo 'itoa = "1"' >> Cargo.toml)
-          for p in a b; do
-            export TMPDIR="$W" CARGO_HOME="$W/ch-$p" GOPATH="$W/gp-$p" GOCACHE="$W/gc-$p" npm_config_cache="$W/npm-$p" PIP_NO_CACHE_DIR=1 CARGO_NET_RETRY=0
-            t() { n=$1; shift; if perl -e 'alarm 60; exec @ARGV' sandbox-exec -f $p.sb "$@" > out 2>&1; then echo "$p $n OK"; else echo "$p $n FAIL"; tail -4 out; fi; }
+          for p in z a b c d; do
+            export TMPDIR="$W" GOPATH="$W/gp-$p" GOMODCACHE="$W/gm-$p" GOCACHE="$W/gc-$p" PIP_NO_CACHE_DIR=1
+            t() { n=$1; shift; if perl -e 'alarm 40; exec @ARGV' sandbox-exec -f $p.sb "$@" > out 2>&1; then echo "$p $n OK"; else echo "$p $n FAIL"; head -3 out | cut -c1-200; fi; }
             t curl /usr/bin/curl -sS -o /dev/null https://example.com
-            t git git ls-remote https://github.com/brandonburrus/servo HEAD
+            t curlnpm /usr/bin/curl -sS -o /dev/null https://registry.npmjs.org/left-pad
+            t gitapple /usr/bin/git ls-remote https://github.com/brandonburrus/servo HEAD
             t go ./gohttp
             t gomod go mod download golang.org/x/text@v0.20.0
-            t cargo cargo fetch --manifest-path c/Cargo.toml
-            t npm npm view left-pad version
-            t node node -e 'fetch("https://registry.npmjs.org/left-pad").then(r=>console.log(r.status),e=>{console.error(e);process.exit(1)})'
             t pip python3 -m pip download --no-deps -d d-$p six
-            t python python3 -c 'import urllib.request as u; print(u.urlopen("https://pypi.org/simple/six/").status)'
-            t rustup rustup check
-            t gh gh api -H "Authorization:" zen
+            t applepy /usr/bin/python3 -c 'import urllib.request as u; print(u.urlopen("https://pypi.org/simple/six/").status)'
+            t gh gh api zen
           done
+          log show --last 3m --style compact --predicate 'eventMessage CONTAINS "deny(1) mach-lookup"' | grep -oE '[a-zA-Z0-9_.-]+\([0-9]+\) deny\(1\) mach-lookup .*' | sed -E 's/\([0-9]+\)//' | sort | uniq -c | sort -rn | head -40
           true

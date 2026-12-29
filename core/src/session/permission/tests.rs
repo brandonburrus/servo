@@ -457,7 +457,9 @@ async fn a_run_that_is_offline_is_so_until_it_is_over() {
     assert!(offline.load(Ordering::SeqCst));
 
     let turn = run(&mut session).await;
-    session.run_turn_over(turn.reason, turn.stopped_by.as_ref(), false);
+    // The run is over at once when it failed, and an agent of it can still be at work.
+    assert!(session.run_turn_over(turn.reason, turn.stopped_by.as_ref(), true));
+    assert!(offline.load(Ordering::SeqCst) && session.run_limits_stay());
     session.run_is_quiet();
     assert!(!offline.load(Ordering::SeqCst));
 }
