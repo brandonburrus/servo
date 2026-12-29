@@ -899,6 +899,7 @@ impl Prepared {
         extra_env: &[(String, String)],
     ) -> Shell {
         let mut settings = ShellSettings::from_config(&self.config, workspace);
+        settings.home = user_home(&self.env);
         settings.outputs_dir = session.map(servo_agent_core::OpenSession::outputs_dir);
         settings.guard_dir = session.map(servo_agent_core::OpenSession::run_dir);
         // `$SESSION` is the directory those two live in: a result names a spilled
