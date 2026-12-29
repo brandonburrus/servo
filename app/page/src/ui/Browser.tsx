@@ -3,8 +3,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type Line, type Look, groupsOf, hasMore, keyOf, lineOf, listOf } from "../model/browse";
 import { spelled } from "../model/seen";
 import type { SheetOf, Slash } from "../model/slash";
+import { capital } from "../model/words";
 import { Dialog } from "./Dialog";
-import { Icon } from "./icons";
+import { Icon, Ui } from "./icons";
 import { Cell, Leads, PageParts } from "./PageParts";
 import { Grow } from "./Parts";
 
@@ -16,6 +17,13 @@ const ENOUGH_TO_SEARCH = 8;
 const SHEETS: Partial<Record<string, string>> = {
   details: "Details", whole: "All of it", records: "Records", request: "Request", request_body: "Request as sent", review: "Review", review_body: "Review as sent",
 };
+
+/** What Servo says of a memory. A row in the app begins with a capital. */
+const STATES = new Set(["important", "new", "not listed", "replaces one", "removes it"]);
+const ICONS: [RegExp, React.ComponentProps<typeof Ui>["of"]][] = [
+  [/^edit/i, "pencil"], [/^(remove|delete)/i, "trash"], [/important$/i, "pin"], [/^to (every|this) project/i, "folder"],
+];
+const iconOf = (label: string) => ICONS.find(([name]) => name.test(label))?.[1];
 
 /** What there is to read of a row. What was there stays until there is something newer. */
 function useParts(slash: Slash, page: Page, row: number | null, sheet: Servo.Sheet | null) {
@@ -74,8 +82,9 @@ export function BrowserPage({ slash, page }: { slash: Slash; page: Page }) {
   const look: Look = { view, within, typed, found, sorted };
   const groups = useMemo(() => groupsOf(browser, look), [browser, view, within, typed, found, sorted]);
   const shown = browser.views[view];
-  const columns = (shown?.columns ?? []).filter((at) => browser.columns?.[at]);
   const isTable = within === null && !typed && (!!shown?.headings || !!shown?.table);
+  // Only the columns of a table need a name.
+  const columns = (shown?.columns ?? []).filter((at) => !isTable || browser.columns?.[at]);
   const views = browser.views.map((it, at) => ({ ...it, at })).filter((it) => it.name && !it.table);
 
   const list = useRef<HTMLDivElement>(null);
@@ -194,7 +203,10 @@ function RowLine({ line, isOpen, press, goes, columns, isTable, children }: {
   const { row } = line;
   const opens = goes || row.sheets.length > 0 || !!row.actions?.length;
   const cells = isTable ? columns.map((at) => <span key={at} className="cell">{row.cells?.[at] && <Cell it={row.cells[at]} />}</span>)
-    : columns.flatMap((at) => (row.cells?.[at]?.text ? [<span key={at} className="cell"><Cell it={row.cells[at]} /></span>] : []));
+    : columns.flatMap((at) => {
+      const it = row.cells?.[at];
+      return it?.text ? [<span key={at} className="cell"><Cell it={STATES.has(it.text) ? { ...it, text: capital(it.text) } : it} /></span>] : [];
+    });
   const hasOpened = useRef(isOpen);
   if (isOpen) hasOpened.current = true;
   return (
@@ -253,13 +265,14 @@ function Inside({ slash, page, line, sheet, pick, goTo, act }: {
       <span ref={end} style={{ display: "block", height: 1 }} />
       {actions.length > 0 && (
         <div className="mac">
-          {actions.map((it) => {
+          {actions.map((it, at) => {
+            const icon = iconOf(it.label);
             const waits = !!it.read_first && !isRead;
             return (
               <button
-                key={it.id} type="button" className={it.key === "enter" || it.read_first ? "ch lt" : "tx tink"} disabled={waits}
+                key={it.id} type="button" className={it.read_first ? "ch go" : it.key === "enter" || (mustRead && at === 1) ? "ch lt" : "tx tink"} disabled={waits}
                 title={waits ? "Read to the end first" : undefined} onClick={(event) => event.detail <= 1 && act(it.id, row.id)}
-              >{spelled(it.label)}</button>
+              >{icon && <Ui of={icon} size={15} color="var(--dim)" />}{spelled(it.label)}</button>
             );
           })}
         </div>

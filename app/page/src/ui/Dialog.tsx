@@ -8,10 +8,17 @@ export function Dialog({ title, width, back, close, tools, children }: {
   back?: (() => void) | undefined;
 }) {
   const own = useRef<HTMLDialogElement>(null);
-  useEffect(() => own.current?.showModal(), []);
+  useEffect(() => {
+    const it = own.current!;
+    it.showModal();
+    // The browser would take the first button there is.
+    (it.querySelector<HTMLElement>("[data-first]") ?? it).focus({ preventScroll: true });
+  }, []);
+  // Servo says more of a page after a dot.
+  const [name, ...rest] = title.split(" · ");
   return (
     <dialog
-      ref={own} className="setw sheet" aria-label={title} style={{ "--w": `${width}px` } as React.CSSProperties}
+      ref={own} tabIndex={-1} className="setw sheet" aria-label={title} style={{ "--w": `${width}px` } as React.CSSProperties}
       onCancel={(event) => {
         event.preventDefault();
         (back ?? close)();
@@ -25,7 +32,7 @@ export function Dialog({ title, width, back, close, tools, children }: {
     >
       <header>
         {back && <button type="button" className="ib sback" aria-label="Back" title="Back  esc" onClick={back}><Icon of="BACK" /></button>}
-        <h2 className="cut">{title}</h2>
+        <h2 className="cut">{name}{rest.length > 0 && <span className="sm2">{rest.join(", ")}</span>}</h2>
         {tools}
         <button type="button" className="ib" aria-label="Close" onClick={close} style={{ marginRight: -8 }}><Icon of="X" /></button>
       </header>

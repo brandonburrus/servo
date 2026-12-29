@@ -56,7 +56,7 @@ export function Under({ at, desk, place, offers, load }: {
   const [open, setOpen] = useState<Kind | null>(null);
   // It keeps what it showed while it closes.
   const [last, setLast] = useState<Kind>("Model");
-  const [spot, setSpot] = useState<{ isBelow: boolean; style: CSSProperties }>({ isBelow: false, style: {} });
+  const [spot, setSpot] = useState<{ isBelow: boolean; style: CSSProperties }>({ isBelow: false, style: { bottom: 0 } });
   const menu = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const [pointed, setPointed] = useState<string | null>(null);

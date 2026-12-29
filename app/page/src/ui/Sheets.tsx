@@ -152,12 +152,12 @@ function Plain({ slash, it, close, answer }: { slash: Slash; it: SheetOf<"questi
         {code?.under && <PageParts parts={code.under} />}
         {field && (field.lines ? (
           <textarea
-            className="well garea" rows={5} aria-label={titleOf(it)} placeholder={field.hint} value={text} autoFocus spellCheck={!field.secret}
+            className="well garea" rows={5} aria-label={titleOf(it)} placeholder={field.hint} value={text} data-first spellCheck={!field.secret}
             onChange={(event) => setText(event.target.value)} onKeyDown={(event) => event.key === "Enter" && event.metaKey && send()}
           />
         ) : (
           <input
-            type={field.secret ? "password" : "text"} className="well sline" aria-label={titleOf(it)} placeholder={field.hint} value={text} autoFocus
+            type={field.secret ? "password" : "text"} className="well sline" aria-label={titleOf(it)} placeholder={field.hint} value={text} data-first
             spellCheck={false} autoComplete="off" onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => event.key === "Enter" && !event.nativeEvent.isComposing && send()}
           />
@@ -199,7 +199,7 @@ function Choice({ name, note, tag, icon, opens, isFirst, take }: {
   const open = useContext(OpenLink);
   const link = opens ? destination(opens) : null;
   return (
-    <button type="button" className="choice" autoFocus={isFirst} title={link ?? undefined} onClick={once(link ? () => open(link) : take)}>
+    <button type="button" className="choice" data-first={isFirst || undefined} title={link ?? undefined} onClick={once(link ? () => open(link) : take)}>
       {icon}
       <span style={{ flex: 1, minWidth: 0 }}>{spelled(name)}{note && <span className="ds">{spelled(note)}</span>}</span>
       {tag && <span className="sm2">{spelled(tag)}</span>}
@@ -245,7 +245,7 @@ function FormDialog({ it, form, close, answer }: { it: SheetOf<"question">; form
         {main >= 0 && (
           <textarea
             className="well garea" rows={3} aria-label={fields[main]!.hint || fields[main]!.name} placeholder={isGoal ? "What has to be true at the end?" : fields[main]!.example || fields[main]!.hint}
-            value={typed[main]} autoFocus={(form.field ?? 0) === main} onChange={type(main)} onKeyDown={enter}
+            value={typed[main]} data-first={(form.field ?? 0) === main || undefined} onChange={type(main)} onKeyDown={enter}
           />
         )}
         {question.error && (!fields.length || (form.field ?? 0) === main) && <p className="serr" role="alert">{spelled(question.error)}</p>}
@@ -274,7 +274,7 @@ function FormDialog({ it, form, close, answer }: { it: SheetOf<"question">; form
                 </span>
                 <input
                   type="text" className={`well gin ${isGoal && n > 1 ? "num" : ""}`} style={isGoal && n > 1 ? {} : { width: 230 }} spellCheck={false}
-                  placeholder={one.example || (one.needed ? "" : "Optional")} value={typed[n]} autoFocus={n === (form.field ?? 0)} onChange={type(n)} onKeyDown={enter}
+                  placeholder={one.example || (one.needed ? "" : "Optional")} value={typed[n]} data-first={n === (form.field ?? 0) || undefined} onChange={type(n)} onKeyDown={enter}
                 />
               </label>
             ))}
@@ -336,7 +336,7 @@ function ReadFirst({ page, choices, close, answer }: { page: Servo.QuestionPage;
       </div>
       <div className="sbtns">
         {choices.map((it, n) => (
-          <button key={n} type="button" className={n === 0 ? "ch go" : "ch lt"} style={{ order: last - n }} autoFocus={n === last} disabled={n !== last && !isRead} title={n !== last && !isRead ? "Read to the end first" : it.note} onClick={once(() => answer({ chosen: n }))}>{spelled(it.label)}</button>
+          <button key={n} type="button" className={n === 0 ? "ch go" : "ch lt"} style={{ order: last - n }} data-first={n === last || undefined} disabled={n !== last && !isRead} title={n !== last && !isRead ? "Read to the end first" : it.note} onClick={once(() => answer({ chosen: n }))}>{spelled(it.label)}</button>
         ))}
       </div>
     </Dialog>
@@ -357,7 +357,7 @@ function Picks({ title, items, close, take }: { title: string; items: Pickable[]
       tools={hasSearch && (
         <label className="well sfind">
           <Icon of="FIND" />
-          <input type="text" aria-label="Search" placeholder="Search" autoFocus spellCheck={false} value={typed} onChange={(event) => setTyped(event.target.value)}
+          <input type="text" aria-label="Search" placeholder="Search" data-first spellCheck={false} value={typed} onChange={(event) => setTyped(event.target.value)}
             onKeyDown={(event) => event.key === "Enter" && shown[0] && take(shown[0].n)} />
         </label>
       )}
@@ -429,7 +429,7 @@ function InputsDialog({ it, slash }: { it: SheetOf<"form">; slash: Slash }) {
                 />
               ) : (
                 <input
-                  type="text" className="well gin" style={{ width: 230 }} aria-label={one.name} autoFocus={at === 0} spellCheck={false}
+                  type="text" className="well gin" style={{ width: 230 }} aria-label={one.name} data-first={at === 0 || undefined} spellCheck={false}
                   inputMode={one.takes === "number" ? "decimal" : "text"} placeholder={one.default ?? (one.optional ? "Optional" : one.takes === "file" ? "Path of a file" : "")}
                   value={values[one.name]![0]} onChange={(event) => set(one.name, [event.target.value])}
                   onKeyDown={(event) => event.key === "Enter" && !event.nativeEvent.isComposing && send()}
@@ -450,7 +450,7 @@ function AskDialog({ it, slash }: { it: SheetOf<"ask">; slash: Slash }) {
   return (
     <Dialog title={spelled(it.question)} width={560} close={() => slash.close(it)}>
       <input
-        type="text" className="well sline" aria-label={it.question} autoFocus value={text} onChange={(event) => setText(event.target.value)}
+        type="text" className="well sline" aria-label={it.question} data-first value={text} onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => event.key === "Enter" && !event.nativeEvent.isComposing && send()}
       />
       <Buttons close={() => slash.close(it)} verb="OK" go={send} />

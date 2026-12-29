@@ -85,6 +85,7 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
         else leave();
       },
     };
+    place.quits = acts.quit!;
     desk.host.picks((name) => {
       if (name.startsWith("lights-")) {
         const now = name.slice(7);
@@ -174,7 +175,7 @@ function Main({ desk, place, hasSide, canShow, isGone, show, showPanel }: {
   const at = place.conversation;
   const { state } = desk.server;
   useEffect(() => {
-    if (at?.session) localStorage.setItem(LAST, at.session);
+    if (at?.session && !at.isBlank) localStorage.setItem(LAST, at.session);
   });
   return (
     <main className={isGone ? "gone" : ""} style={{ flex: 1, minWidth: 0, position: "relative" }}>

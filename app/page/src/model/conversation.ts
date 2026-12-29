@@ -457,6 +457,8 @@ export class Conversation extends Store {
   closeIfIdle() {
     const { handle } = this;
     if (this.viewers || this.stage.is !== "open" || !handle || this.isWorking) return;
+    // Servo stores no session without a message, so this one would be gone.
+    if (this.isBlank) return;
     if (this.asks.length || this.outbox.length || this.queue.length || this.undo || !this.slash.isIdle) return;
     this.close();
     this.stands({ is: "stored" });
