@@ -25,7 +25,10 @@ const QUIET_SWITCHES: &[&str] = &[
 const QUIET_FEATURES: &str = "OptimizationHints,OptimizationGuideModelDownloading,MediaRouter,\
     Translate,AutofillServerCommunication,InterestFeedContentSuggestions,\
     CertificateTransparencyComponentUpdater,DialMediaRouteProvider,NetworkTimeServiceQuerying,\
-    SegmentationPlatform,PushMessaging,AsyncDns";
+    SegmentationPlatform,PushMessaging,AsyncDns,\
+    AimEnabled,AimServerEligibilityEnabled,AimServerRequestOnStartupEnabled,\
+    AimServerRequestOnIdentityChangeEnabled,AimUrlNavigationFetchEnabled,\
+    TranslateRankerQuery,TranslateRankerEnforcement,WebRtcHideLocalIpsWithMdns";
 fn quiet_preferences() -> Vec<(&'static str, Json)> {
     let off = [
         "safebrowsing.enabled",
@@ -121,6 +124,8 @@ wrap_app! {
                 for name in QUIET_SWITCHES {
                     line.append_switch(Some(&(*name).into()));
                 }
+                // The proxy looks names up. Chromium itself has no reason to, and WebRTC would.
+                set("host-resolver-rules", "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1");
                 set("force-webrtc-ip-handling-policy", "disable_non_proxied_udp");
                 // A second value would replace the one CEF has set, which it needs.
                 let name = CefString::from("disable-features");

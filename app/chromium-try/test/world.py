@@ -25,7 +25,7 @@ Sie hat Text, ein Formular und einen Knopf.</p>
 <script>
 window.presses = []
 b.onclick = event => {
-  presses.push({trusted: event.isTrusted, active: navigator.userActivation.isActive})
+  presses.push({at: [event.screenX, event.screenY], trusted: event.isTrusted, active: navigator.userActivation.isActive})
   said.textContent = 'pressed ' + presses.length
 }
 const settle = work => Promise.race([work, new Promise(done => setTimeout(() => done('no answer'), 6000))])

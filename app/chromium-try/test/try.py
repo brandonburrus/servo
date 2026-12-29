@@ -20,7 +20,8 @@ from pathlib import Path
 from drive import HERE, App, Connections, net_log
 from world import Datagrams, Proxy, Site
 
-BOUNDS = [600, 0, 600, 760]
+# From the left and from the bottom of the window's inside, which is 900 by 600.
+BOUNDS = [450, 0, 450, 560]
 
 
 def size(path: Path) -> int:
@@ -106,10 +107,11 @@ def main() -> None:
         for field in ("[name=text]", "[name=email]", "[name=address]", "[name=cc]", "#p"):
             app.script("a", f"document.querySelector('{field}').focus()")
             app.cdp("a", "Input.insertText", text="hunter2 example")
+        seen["reach"] = app.script("a", f"reach('http://127.0.0.1:{canary.port}/secret', '127.0.0.1:{udp.port}')", 30)
         app.script("a", "document.forms[0].requestSubmit()")
         time.sleep(2)
-        tab("c", "one", [600, 0, 600, 300], "http://no-such-name.example/some/path")
-        tab("d", "one", [600, 0, 600, 300], "https://example.com/")
+        tab("c", "one", [450, 0, 450, 200], "http://no-such-name.example/some/path")
+        tab("d", "one", [450, 0, 450, 200], "https://example.com/")
         seen["https page"] = app.wait("loaded_page", 20, tab="d")
         time.sleep(max(0, seconds - (time.monotonic() - began)))
 
@@ -131,6 +133,8 @@ def main() -> None:
     net.unlink(missing_ok=True)
     seen["said"] = app.events[-25:]
     seen["errors"] = (out / f"{what}.stderr").read_text(errors="replace")[-4000:]
+    if app.process.returncode < 0:
+        time.sleep(15)  # macOS takes a while to write its report.
     for report in (Path.home() / "Library/Logs/DiagnosticReports").glob("Chromium Try*"):
         if report.stat().st_mtime > started:
             seen.setdefault("crash reports", []).append(crash(report))
@@ -161,7 +165,7 @@ def full(app, seen, out, site, udp, canary, proxy, tab, here) -> None:  # noqa: 
     def profiles() -> None:
         # Two profiles at once: each with its own proxy and its own cookies.
         app.script("a", "document.cookie = 'mine=a; max-age=999'")
-        tab("b", "two", [600, 0, 600, 260])
+        tab("b", "two", [450, 0, 450, 200])
         app.wait("loaded_page", 20, tab="b")
         seen["profiles"] = {
             "cookie in one": app.script("a", "document.cookie"),
@@ -205,16 +209,12 @@ def full(app, seen, out, site, udp, canary, proxy, tab, here) -> None:  # noqa: 
         # The same from a real mouse and keyboard.
         x, y = spot["button"]
         app.script("a", "presses.length = 0; t.value = ''")
-        left, top = app.script("a", "[screenX, screenY]")
-        seen["where the page thinks it is"] = [left, top]
         fx, fy = app.script("a", "(() => { const r = t.getBoundingClientRect(); return [r.x + 20, r.y + 10] })()")
         press = out / "press"
         subprocess.run(["swiftc", "-o", press, HERE / "press.swift"], check=True, capture_output=True)
         owner = sum(it.get("event") == "owner" for it in app.events)
-        # The view starts at 600, 0 of a window at 40, 60. Its title bar is 28 or 32 high.
-        title = app.script("a", "outerHeight - innerHeight")
-        seen["title bar by the page"] = title
-        base = (left, top) if left >= 600 else (640, 92)
+        # The window is at 40, 60, its title bar is 32 high, and the view starts 40 below that.
+        base = (40 + 450, 60 + 32 + 40)
         subprocess.run([press, str(base[0] + x), str(base[1] + y), ""])
         subprocess.run([press, str(base[0] + fx), str(base[1] + fy), "by hand é"])
         time.sleep(1)

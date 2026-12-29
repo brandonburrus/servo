@@ -74,7 +74,7 @@ fn main() {
         .setup(|app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Chromium Try")
-                .inner_size(1200.0, 760.0)
+                .inner_size(900.0, 600.0)
                 .position(40.0, 60.0)
                 .build()?;
             let handle = app.handle().clone();
