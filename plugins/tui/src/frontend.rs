@@ -45,7 +45,7 @@ use crate::files::Asking;
 use crate::held::{Ahead, Ending, Position, Work};
 use crate::history::{self, History};
 use crate::keymap_file;
-use crate::leaving::{Going, Leaving, Parting};
+use crate::leaving::{Going, Leaving, Parting, goes_on_unseen};
 use crate::notice;
 use crate::notify::Known;
 use crate::offers::Offers;
@@ -1479,8 +1479,7 @@ impl Attended<'_> {
             let (session, sessions) = (Arc::clone(unshown), Arc::clone(&self.caps.sessions));
             let ended = EndReason::Completed;
             let calls = &mut self.monitor.calls;
-            // The person ended the one on screen, and may not know what else runs in this.
-            match quits && unshown.activity().surfaces.is_none() {
+            match quits && !goes_on_unseen(&**unshown) {
                 true => calls.close(session, sessions, std::future::ready(ended)),
                 false => calls.leave(session, sessions, ended),
             }

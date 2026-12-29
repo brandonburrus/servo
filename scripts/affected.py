@@ -74,6 +74,7 @@ UNTESTED_PATHS = (
     ".claude/",
     ".github/ISSUE_TEMPLATE/",
     ".impeccable/",
+    "app/",
     "clients/",
     "docs/",
     "evals/",
@@ -82,6 +83,9 @@ UNTESTED_PATHS = (
     "spec/",
 )
 UNTESTED_FILES = ("deny.toml", "ruff.toml", "rustfmt.toml", ".gitignore", ".gitattributes")
+# The Mac app, the types it reads `servo rpc` with, which change with the protocol, and
+# what defines its jobs.
+APP_PATHS = ("app/", "clients/typescript/", ".github/workflows/ci.yml", "Taskfile.yml")
 # These scripts decide what CI runs and what passes.
 CI_SCRIPTS = ("scripts/affected.py", "scripts/check-coverage.py")
 # What `Lint` has nothing to say about.
@@ -163,17 +167,19 @@ class Selection:
     tested: set[str]
     lint: bool
     native: bool
+    app: bool
 
 
-def full(crates: Workspace, why: str, native: bool = True) -> Selection:
+def full(crates: Workspace, why: str, native: bool = True, app: bool = True) -> Selection:
     names = set(crates.dirs)
-    return Selection(why, names, names, names, True, native)
+    return Selection(why, names, names, names, True, native, app)
 
 
 def select(root: Path, paths: list[str], crates: Workspace) -> Selection:
     changed: set[str] = set()
     read: set[str] = set()
     native = any(path.startswith(NATIVE_PATHS) for path in paths)
+    app = any(path.startswith(APP_PATHS) for path in paths)
     for path in paths:
         owner = crates.owner(root / path)
         known = readers(path)
@@ -186,10 +192,10 @@ def select(root: Path, paths: list[str], crates: Workspace) -> Selection:
             or path in UNTESTED_FILES
             or ("/" not in path and path.endswith(".md"))
         ):
-            return full(crates, f"{path} can change any test", native)
+            return full(crates, f"{path} can change any test", native, app)
     affected = with_dependents(changed, crates.dependents)
     lint = any(not path.startswith(PROSE_PATHS) for path in paths)
-    return Selection(None, changed, affected, affected | read, lint, native)
+    return Selection(None, changed, affected, affected | read, lint, native, app)
 
 
 def flags(chosen: set[str], crates: Workspace) -> str:
@@ -236,6 +242,7 @@ def outputs(selection: Selection, crates: Workspace) -> dict[str, str]:
         "e2e": json.dumps(e2e),
         "macos": json.dumps(macos),
         "lint": json.dumps(selection.lint),
+        "app": json.dumps(selection.app),
         "floors": " ".join(floors),
     }
 
@@ -255,6 +262,7 @@ def summary(selection: Selection, planned: dict[str, str]) -> str:
         f"- Unit test jobs: {jobs}\n"
         f"- End-to-end: {'yes' if planned['e2e'] == 'true' else 'no'}\n"
         f"- macOS: {', '.join(json.loads(planned['macos'])) or 'no'}\n"
+        f"- Mac app: {'yes' if planned['app'] == 'true' else 'no'}\n"
     )
 
 

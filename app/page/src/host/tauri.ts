@@ -1,0 +1,62 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { Host, StoreFile } from "../model/host";
+import { Problem } from "../model/server";
+
+type Said = { lines: string[] } | { over: string };
+
+/** The Tauri shell, which runs `servo rpc` and keeps the files. */
+export class TauriHost implements Host {
+  /** Whether the login shell gave its environment. */
+  shellAnswered = true;
+  /** One line after the other, because two calls may overtake each other. */
+  private sending: Promise<unknown> = Promise.resolve();
+
+  async start(heard: (lines: string[]) => void, over: (said: string) => void) {
+    const channel = new Channel<Said>();
+    channel.onmessage = (it) => ("lines" in it ? heard(it.lines) : over(it.over));
+    try {
+      this.shellAnswered = await invoke<boolean>("start", { heard: channel });
+    } catch (error) {
+      const [message, ...hint] = String(error).split(". ");
+      throw new Problem(message!, hint.join(". ") || undefined);
+    }
+  }
+  send(line: string) {
+    // When it can't be sent, `servo rpc` has ended, and `over` says so.
+    this.sending = this.sending.then(() => invoke("send", { line })).catch(() => {});
+  }
+  async close() {
+    await this.sending;
+    await invoke("close");
+  }
+  kill() {
+    void invoke("end");
+  }
+  read(name: StoreFile) {
+    return invoke<string | null>("read", { name });
+  }
+  write(name: StoreFile, text: string) {
+    return invoke<void>("write", { name, text });
+  }
+  chooseFolder() {
+    return invoke<string | null>("choose_folder");
+  }
+  openLink(url: string) {
+    void invoke("open_link", { url });
+  }
+  reveal(path: string) {
+    void invoke("reveal", { path });
+  }
+  picks(heard: (name: string) => void) {
+    void listen<string>("picked", (it) => heard(it.payload));
+    void invoke<{ glass: boolean; lights: string }>("look").then((it) => {
+      heard(it.glass ? "glass-on" : "glass-off");
+      heard(`lights-${it.lights}`);
+    });
+    window.addEventListener("focus", () => heard("active"));
+  }
+  quit() {
+    void invoke("quit");
+  }
+}

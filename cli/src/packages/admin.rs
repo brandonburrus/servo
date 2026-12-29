@@ -14,8 +14,8 @@ use servo_agent_core::{Sources, change_package, forget_package};
 use servo_agent_sdk::packages::{
     ListedPackage, PackageAbout, PackageAdmin, PackageAnswers, PackageDifference, PackageFile,
     PackageFound, PackageGrant, PackageInside, PackageListing, PackageNews, PackageOffer,
-    PackagePart, PackageRun, PackageSetting, PackageShelf, PackageState, PackageUpdate,
-    PackageVariable,
+    PackagePart, PackageRun, PackageSetting, PackageShelf, PackageSkipped, PackageState,
+    PackageUpdate, PackageVariable,
 };
 use servo_agent_sdk::{Error, Result};
 
@@ -149,7 +149,10 @@ impl PackageAdmin for Owned {
                 PackageSetting::WaitDays(days) => {
                     (vec!["min_age_days"], Some(serde_json::json!(days)))
                 }
-                PackageSetting::Variable(variable, given) => {
+                PackageSetting::Variable {
+                    name: variable,
+                    from: given,
+                } => {
                     grant = variable.clone();
                     let value = match given {
                         None => None,
@@ -159,7 +162,12 @@ impl PackageAdmin for Owned {
                         Some(PackageGrant::Secret(secret)) => {
                             Some(serde_json::json!({ "secret": secret }))
                         }
-                        Some(_) => return Ok(()),
+                        Some(_) => {
+                            return Err(Fail::new(
+                                "a value is written into the settings by hand",
+                                "name a variable of the environment or a stored secret",
+                            ));
+                        }
                     };
                     (vec!["env", grant.as_str()], value)
                 }
@@ -400,11 +408,11 @@ fn place(about: &mut PackageAbout, candidate: &Candidate) {
     let findings = candidate.findings();
     let submodules = findings.submodules.iter().map(|path| {
         let why = "it is another repository, which is not fetched";
-        (path.clone(), why.to_owned())
+        PackageSkipped::new(path, why)
     });
     let large = findings.lfs_files.iter().map(|path| {
         let why = "its content is in Git LFS, which is not fetched";
-        (path.clone(), why.to_owned())
+        PackageSkipped::new(path, why)
     });
     about.skipped.extend(submodules.chain(large));
 }
@@ -498,7 +506,7 @@ fn about(context: Option<&Context>, contents: &Contents) -> PackageAbout {
         .with_npm(npm.map(|npm| npm.direct.clone()).unwrap_or_default())
         .with_skipped(
             skipped
-                .map(|it| (it.what.clone(), it.why.clone()))
+                .map(|it| PackageSkipped::new(&it.what, &it.why))
                 .collect(),
         )
 }

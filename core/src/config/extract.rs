@@ -30,13 +30,13 @@ use super::source::FactSource;
 use super::theme;
 use super::types::{MIN_MAX_WIDTH, MOST_COMPLETIONS};
 use super::{
-    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, Cutoff, DEFAULT_API, Endpoint,
-    INTERACTIONS_API, KeySource, LogLevel, LoggingConfig, MESSAGES_API, ModelCapabilities,
-    ModelProfile, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig, OtlpProtocol, OverLimit,
-    PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, Preset, ProviderCapabilities, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat,
-    SandboxConfig, SessionConfig, StorageConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
-    TuiConfig, TuiStart, UpdateConfig, by_glob,
+    AVAILABLE_LOG_LEVELS, AppConfig, BashConfig, BudgetsConfig, CacheMode, Cutoff, DEFAULT_API,
+    Endpoint, INTERACTIONS_API, KeySource, LogLevel, LoggingConfig, MESSAGES_API,
+    ModelCapabilities, ModelProfile, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig,
+    OtlpProtocol, OverLimit, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, Preset,
+    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
+    RequestKnobs, RequestParam, ResponseFormat, SandboxConfig, SessionConfig, StorageConfig,
+    TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig, TuiStart, UpdateConfig, by_glob,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -55,6 +55,7 @@ pub(super) struct Settings {
     pub session: SessionConfig,
     pub trust: TrustConfig,
     pub permissions: PermissionsConfig,
+    pub app: AppConfig,
 }
 
 pub(super) fn extract(
@@ -69,6 +70,7 @@ pub(super) fn extract(
         bash: extract_bash(merged, origins)?,
         budgets: extract_budgets(merged, origins)?,
         tui: extract_tui(merged, origins, env)?,
+        app: extract_app(merged, origins)?,
         plugins: extract_plugins(merged, layers),
         telemetry: extract_telemetry(merged, origins)?,
         logging: extract_logging(merged, origins, env)?,
@@ -1547,6 +1549,69 @@ fn extract_notifications(
     Ok(())
 }
 
+/// How much of a command the surface whose settings are in `block` shows.
+fn command_level(
+    merged: &Value,
+    origins: &Origins,
+    block: &str,
+) -> Result<CommandLevel, ConfigError> {
+    let name = format!("{block}.bash_verbosity");
+    let level = match merged.get(block) {
+        Some(block) => string_field(block, "bash_verbosity", origins, &key(&name))?,
+        None => None,
+    };
+    let Some(level) = level else {
+        return Ok(CommandLevel::default());
+    };
+    CommandLevel::parse(&level).ok_or_else(|| {
+        located(
+            origins,
+            &key(&name),
+            format!("{name} is {level}, which is not a command level"),
+            format!(
+                "use one of: {}",
+                CommandLevel::ALL.map(CommandLevel::as_str).join(", ")
+            ),
+        )
+    })
+}
+
+/// Whether the surface whose settings are in `block` folds work.
+fn transcript_verbosity(
+    merged: &Value,
+    origins: &Origins,
+    block: &str,
+) -> Result<TranscriptVerbosity, ConfigError> {
+    let name = format!("{block}.transcript_verbosity");
+    let level = match merged.get(block) {
+        Some(block) => string_field(block, "transcript_verbosity", origins, &key(&name))?,
+        None => None,
+    };
+    let Some(level) = level else {
+        return Ok(TranscriptVerbosity::default());
+    };
+    TranscriptVerbosity::parse(&level).ok_or_else(|| {
+        located(
+            origins,
+            &key(&name),
+            format!("{name} is {level}, which is not a transcript verbosity"),
+            format!(
+                "use one of: {}",
+                TranscriptVerbosity::ALL
+                    .map(TranscriptVerbosity::as_str)
+                    .join(", ")
+            ),
+        )
+    })
+}
+
+fn extract_app(merged: &Value, origins: &Origins) -> Result<AppConfig, ConfigError> {
+    Ok(AppConfig {
+        bash_verbosity: command_level(merged, origins, "app")?,
+        transcript_verbosity: transcript_verbosity(merged, origins, "app")?,
+    })
+}
+
 fn extract_tui(
     merged: &Value,
     origins: &Origins,
@@ -1556,50 +1621,8 @@ fn extract_tui(
         theme: extract_theme(merged, origins, env)?,
         ..TuiConfig::default()
     };
-    if let Some(block) = merged.get("tui")
-        && let Some(level) =
-            string_field(block, "bash_verbosity", origins, &key("tui.bash_verbosity"))?
-    {
-        tui.bash_verbosity = CommandLevel::parse(&level).ok_or_else(|| {
-            located(
-                origins,
-                &key("tui.bash_verbosity"),
-                format!("tui.bash_verbosity is {level}, which is not a command level"),
-                format!(
-                    "use one of: {}",
-                    CommandLevel::ALL
-                        .iter()
-                        .map(|level| level.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            )
-        })?;
-    }
-    if let Some(block) = merged.get("tui")
-        && let Some(level) = string_field(
-            block,
-            "transcript_verbosity",
-            origins,
-            &key("tui.transcript_verbosity"),
-        )?
-    {
-        tui.transcript_verbosity = TranscriptVerbosity::parse(&level).ok_or_else(|| {
-            located(
-                origins,
-                &key("tui.transcript_verbosity"),
-                format!("tui.transcript_verbosity is {level}, which is not a transcript verbosity"),
-                format!(
-                    "use one of: {}",
-                    TranscriptVerbosity::ALL
-                        .iter()
-                        .map(|level| level.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            )
-        })?;
-    }
+    tui.bash_verbosity = command_level(merged, origins, "tui")?;
+    tui.transcript_verbosity = transcript_verbosity(merged, origins, "tui")?;
     if let Some(block) = merged.get("tui")
         && let Some(mode) = string_field(
             block,

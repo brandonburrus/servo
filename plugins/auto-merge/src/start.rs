@@ -618,7 +618,8 @@ impl Track {
     }
 
     /// Merge one that is ready, since the owner said so.
-    pub(crate) fn merge_now(&self, number: u64) {
+    /// It is not merged when its newest commit is another than `head`, which they saw.
+    pub(crate) fn merge_now(&self, number: u64, head: &str) {
         self.update(|state| {
             let Some(pull) = state.pulls.get(&number).cloned() else {
                 return;
@@ -626,7 +627,7 @@ impl Track {
             if let Some(one) = state.kept.followed.get_mut(&number) {
                 one.refused = None;
                 one.yes = Some(crate::track::Yes {
-                    head: pull.head,
+                    head: head.to_owned(),
                     base: pull.base,
                     asked_ms: Some(crate::track::now_ms()),
                 });

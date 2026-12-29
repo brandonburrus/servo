@@ -1,0 +1,25 @@
+# app/
+
+The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/tech/mac-app.md),
+[ADR-0150](../spec/adr/0150-the-mac-app-is-a-tauri-app.md)). It is not released, and the public docs do not mention it.
+
+- `page/`: TypeScript and React. `src/model` holds what the app knows and never draws, `src/ui` draws it, and `src/host` is
+  the only place that reaches outside of the page. The web interface is meant to use the same page with another `Host`.
+- `shell/`: Rust. The window, the menu bar, and the `servo rpc` process. A Cargo workspace of its own.
+
+## Constraints
+
+- **Servo is reached only through `servo rpc`.** Its types come from `clients/typescript`, which `task app:types` writes.
+- **Nothing in the app sends telemetry or analytics, and the page loads nothing from the network.** The policy in
+  `shell/tauri.conf.json` enforces the second. A picture in a reply is a link.
+- **A reply is untrusted text.** `page/src/model/html.ts` lists the HTML tags that are drawn, and only the attributes in
+  `Tag` go on. Never set HTML from a string.
+- **A command that the page may call is named in `shell/build.rs` and in `shell/capabilities/main.json`.**
+- **Nothing may flicker or jump.** A row keeps its identity while it changes, what is above the view keeps its place, and
+  sending a message does not scroll.
+
+## Working on it
+
+- `npm run dev` in `page/` opens it without Servo. `?scene=<name>` picks one of `src/host/scene-data.ts`, such as `gfm`.
+- `task mac:test` runs every check. `task mac:build` puts `Servo.app` under `shell/target/release/bundle/macos/`.
+- To try a build without your own sessions, start the program inside `Servo.app` with another `HOME`. `open` starts it in yours.

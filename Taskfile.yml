@@ -162,12 +162,16 @@ tasks:
   test:doctests:
     desc: Run doctests, when the workspace has any
     cmds:
-      # `cargo test --doc` builds a rustdoc harness for every crate, which is
-      # about a minute of compilation with nothing to run when no crate has a
-      # doctest. The gate stays: it runs the whole set as soon as one appears.
+      # Only the crates that have a doctest, because `--workspace` compiles every crate
+      # to run the few there are.
       - cmd: |
-          if grep -rqE '^\s*///.*```' --include='*.rs' core sdk cli plugins testing; then
-            cargo test --workspace --doc --locked
+          packages=$(
+            grep -rlE '^\s*///.*```' --include='*.rs' core sdk cli plugins testing |
+              sed -E 's#^((plugins|testing)/[^/]+|[^/]+)/.*#\1/Cargo.toml#' | sort -u |
+              xargs sed -nE 's/^name = "(servo-agent[^"]*)"$/-p \1/p' | sort -u
+          )
+          if [ -n "$packages" ]; then
+            cargo test $packages --doc --locked
           else
             echo "no doctests in the workspace; nothing to run"
           fi
@@ -301,6 +305,7 @@ tasks:
     cmds:
       # cargo-deny has no --locked option; it reads Cargo.lock directly.
       - cargo deny check
+      - cargo deny --manifest-path app/shell/Cargo.toml --config deny.toml check
 
   machete:
     desc: Check for unused dependencies
@@ -384,6 +389,44 @@ tasks:
     desc: Measure how fast Swift reads what `servo rpc` sends, in a release build
     cmds:
       - swift test --package-path clients/swift -c release --filter SpeedTests
+
+  mac:page:
+    desc: Install the packages of the Mac app's page, check its types, and build it (needs Node)
+    dir: app/page
+    cmds:
+      - npm ci --no-audit --no-fund
+      - npm run build
+
+  mac:shell:
+    desc: Check the format of the Mac app's shell, lint it, and run its tests (needs a Mac)
+    dir: app/shell
+    deps: [mac:page]
+    cmds:
+      - cargo fmt --check
+      - cargo clippy --all-targets --locked -- -D warnings
+      - cargo test --locked
+
+  mac:sessions:
+    desc: Run the tests of the Mac app's page, its sessions against a real `servo rpc` included, also on Linux
+    deps: [mac:page]
+    cmds:
+      - cargo build -p servo-agent --locked
+      - SERVO_BIN={{.ROOT_DIR}}/target/debug/servo npm --prefix app/page test
+
+  mac:test:
+    desc: Run every check of the Mac app (needs a Mac)
+    cmds:
+      - task: mac:shell
+      - task: mac:sessions
+
+  mac:build:
+    desc: Build Servo.app with a `servo` inside, signed for this Mac alone (needs a Mac)
+    deps: [mac:page]
+    cmds:
+      - cargo build -p servo-agent --profile dist --locked
+      - mkdir -p app/shell/helpers
+      - cp target/dist/servo app/shell/helpers/servo
+      - cd app/shell && ../page/node_modules/.bin/tauri build --bundles app -- --locked
 
   invariants:
     desc: Run the cheap invariant checks that gate pull requests
