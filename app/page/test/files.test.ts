@@ -87,6 +87,16 @@ describe("the files of a project", () => {
     expect(rows(it)).toEqual(["src/", "b.ts"]);
   });
 
+  test("show the file that was asked for, with its folders open", async () => {
+    const { it } = world(["a.ts", "src/ui/b.ts", "src/c.ts"]);
+    it.reveal("src/ui/b.ts");
+    it.watch();
+    await until("it is there", () => it.contentPath === "src/ui/b.ts");
+    expect(rows(it)).toEqual(["src/", " ui/", "  b.ts", " c.ts", "a.ts"]);
+    it.reveal("a.ts");
+    await until("the other one is there", () => it.contentPath === "a.ts");
+  });
+
   test("hold a folder that went away", async () => {
     const { at, it } = world(["src/a.ts", "a.ts"]);
     it.watch();

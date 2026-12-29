@@ -520,6 +520,15 @@ export class Conversation extends Store {
     this.keepUnsent();
   }
 
+  /** Close it and end its host, unless somebody else has it open. */
+  async end() {
+    const { handle } = this;
+    if (!handle) return;
+    this.close();
+    this.stands({ is: "stored" });
+    await this.server.ask("sessions.close", { handle, end: true }).catch(() => {});
+  }
+
   /** Close it when nobody looks and nothing goes on. What it said stays. */
   closeIfIdle() {
     const { handle } = this;

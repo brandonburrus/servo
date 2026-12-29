@@ -46,6 +46,8 @@ export class Files extends Store {
   private open = new Set<string>();
   private isWatched = false;
   private isStale = true;
+  /** A file to show once the folder is read. */
+  private wanted: string | null = null;
   private reading = 0;
   private contentOf = 0;
   private hash: string | null = null;
@@ -89,6 +91,17 @@ export class Files extends Store {
       this.folders.clear();
       this.open.clear();
       this.forget();
+    }
+    if (this.wanted !== null) {
+      const { wanted } = this;
+      this.wanted = null;
+      const names = wanted.split("/");
+      names.slice(0, -1).forEach((_, at) => this.open.add(names.slice(0, at + 1).join("/")));
+      if (this.path !== wanted) {
+        this.path = wanted;
+        this.picked = null;
+        this.hash = null;
+      }
     }
     try {
       const wanted = ["", ...this.open];
@@ -206,6 +219,12 @@ export class Files extends Store {
     }
     this.changed();
     this.hear();
+  }
+
+  /** Show the file at `path`, with the folders around it open. */
+  reveal(path: string) {
+    this.wanted = path;
+    this.touch();
   }
 
   choose(path: string) {

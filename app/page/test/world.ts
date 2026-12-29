@@ -65,6 +65,9 @@ export class NodeHost implements Host {
   }
   openSettings() {}
   settingsChanged() {}
+  async chooseSave() {
+    return this.chosen;
+  }
   async chooseFiles() {
     return [];
   }

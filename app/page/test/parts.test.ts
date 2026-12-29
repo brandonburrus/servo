@@ -7,7 +7,7 @@ import { type Tag, namedIn } from "../src/model/html";
 import { alertOf, destination, isTitle, parse, plain, settled } from "../src/model/rich";
 import { output, spelled, spelledWith } from "../src/model/seen";
 import { linesOf } from "../src/model/server";
-import { type Lists, heldAs, listsOf } from "../src/model/sidebar";
+import { type Lists, VIEW, type View, heldAs, itemsOf, listsOf } from "../src/model/sidebar";
 import { COMMAND, isShell, partsOf } from "../src/model/typed";
 import * as Words from "../src/model/words";
 
@@ -74,6 +74,30 @@ describe("the sidebar", () => {
     expect(mark("2026-12-01T10:29:00Z")).toBe("finished");
     expect(mark("2026-12-01T10:31:00Z")).toBeUndefined();
     expect(mark(null, ["s"])).toBeUndefined();
+  });
+
+  test("is grouped, ordered and filtered as the owner has it", () => {
+    const rows = [
+      row("b", 1, { pinned: true, branch: "main" }), row("a", 2, { branch: "main" }), row("c", 3, { branch: "fix", root: "/b" }),
+      row("d", 4, { archived: true }), row("w", 0, { running: now("working"), branch: "main" }), row("q", 5, { running: now("needs_you"), pinned: true }),
+    ];
+    const seen = (view: Partial<View>) => lists(rows, { view: { ...VIEW, ...view } });
+    const plain = seen({});
+    expect(names(plain.waiting)).toEqual(["The q"]);
+    expect(names(plain.pinned)).toEqual(["The b"]);
+    expect(names(itemsOf(plain)).includes("The d")).toBe(false);
+    expect(seen({ archived: true }).groups.flatMap((it) => names(it.items))).toContain("The d");
+
+    const one = seen({ group: "none", sort: "name" });
+    expect(one.sections.map((it) => names(it.items))).toEqual([["The a", "The c", "The w"]]);
+    expect(one.groups.flatMap((it) => it.items)).toEqual([]);
+    expect(seen({ group: "status" }).sections.map((it) => [it.id, names(it.items)])).toEqual([["working", ["The w"]], ["idle", ["The c", "The a"]]]);
+
+    // What waits for the owner is there whatever they look for.
+    const main = seen({ branches: ["main"], states: ["idle"] });
+    expect([names(main.waiting), names(main.pinned), main.groups.map((it) => [it.name, names(it.items), it.isOff])]).toEqual([
+      ["The q"], ["The b"], [["a", ["The a"], false], ["b", [], true]],
+    ]);
   });
 
   test("lists only what the app set up", () => {
