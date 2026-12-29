@@ -135,10 +135,9 @@ impl Gate {
         }
 
         if let Some(why) = &asked.examined.unreadable {
-            let reason = self
-                .desk
-                .redaction
-                .redact_text(&format!("nobody could say what it runs, because {why}"));
+            let reason = self.desk.redaction.redact_text(&format!(
+                "Servo can't tell what this line would do, because {why}"
+            ));
             let outcome = Outcome {
                 result: ReviewResult::Flag,
                 reason: Some(reason.clone()),
@@ -503,9 +502,8 @@ fn held_back(reason: &str, unreadable: bool) -> Refusal {
     let reason = reason.trim().trim_end_matches('.');
     let reason = if unreadable {
         format!(
-            "the permission reviewer cannot check this line: {reason}.\nWrite it more \
-             plainly, with every command and path spelled out. The next line that cannot be \
-             checked is put to the user."
+            "{reason}.\nWrite that part out, or do it in a plainer way. The next line that \
+             can't be checked is put to the user."
         )
     } else {
         format!(

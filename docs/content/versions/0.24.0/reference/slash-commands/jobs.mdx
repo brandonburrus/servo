@@ -1,0 +1,119 @@
+---
+title: /jobs
+description: "Look through this session's background jobs and their logs, or stop one."
+order: 37
+---
+
+`/jobs` opens the background jobs of the current session, each with its log. It
+comes from the [jobs plugin](/reference/built-in-plugins/jobs/) and exists only
+while that plugin is enabled. It never starts a job: the model starts jobs with
+the `job` command.
+
+```text
+/jobs [list | logs <id> [--tail N | --from BYTE] | kill <id>]
+```
+
+`/help jobs` shows the full usage.
+
+[Agents](/docs/use/agents/) are not listed here. They have a screen of their own,
+[`/agents`](/reference/slash-commands/agents/).
+
+## The screen
+
+The list has the jobs that are running, then the ones that ended, the newest
+first in each. A job is called by its name, or by its command when it has none,
+and shows how long ago it started. The list keeps itself up to date.
+
+Beside it are the command, how the job stands, when it started and ended, and the
+last six lines of its log. Below 110 columns the list has the whole width. The
+open log says how the job stands.
+
+| State | Meaning |
+|---|---|
+| `Running` | The job has not ended. |
+| `Finished` | It exited with code 0. |
+| `Failed with exit code N` | It exited with another code. |
+| `Ended by signal N` | Something other than Servo ended it. |
+| `Stopped` | You, the model, or the end of the session stopped it. |
+| `Unknown` | Its process group cannot be confirmed. The details say why. |
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` or `k` / `j` | Move between jobs. |
+| `Enter` | Open the log. |
+| `x` | Stop a running job, after a question that starts on keeping it. Take back a [timed wake](#timed-wakes) at once. |
+| `/` | Search the names, the commands, and the logs. |
+| `Esc` | Go back, or close the screen. |
+
+An open log shows its last 2,000 lines and stays at the end while the job runs.
+Scroll up to stop following it. `/jobs logs <id> --from 0` prints a longer log in
+full.
+
+### Timed wakes
+
+When the model waits for a time with
+[`wake --in`](/reference/built-in-plugins/jobs/#waiting-for-a-time), the list has a
+`Timed wake` row with the time that is left. `x` there takes the wake back, and so
+does `/jobs kill wake`. The session then waits for your next message.
+
+## Listing jobs as text
+
+`/jobs list` prints a Markdown table with one row per job.
+
+| ID | Name | Status | Age | Log | Notes |
+|---|---|---|---|---|---|
+
+- **ID** is the job's session-local id.
+- **Name** is the optional label given at start, or `-` when unnamed.
+- **Status** is `running`, `exited N`, or `killed`.
+- **Age** is how long ago the job started, as the largest whole unit: `0s`,
+  `12s`, `3m`, `4h`, or `2d`.
+- **Log** is the log size in bytes.
+- **Notes** lists `truncated` when output passed the log cap. `-` when nothing
+  applies.
+
+With no jobs, it prints `No background jobs`. A timed wake is a line below the
+table, such as `Timed wake in 10m`.
+
+## Reading a log
+
+`/jobs logs <id>` prints the job's log, the last 200 lines by default.
+
+- `--tail N` prints the last `N` lines; `--tail 0` prints nothing.
+- `--from BYTE` prints from that byte offset onwards. An offset past the end of
+  the log is refused with both the requested offset and the actual size.
+- `--tail` and `--from` cannot be combined.
+
+What is displayed has terminal control sequences stripped and the session's
+secrets redacted. The log file on disk is redacted as it is written. A job with
+no log yet prints nothing.
+
+An [agent](/docs/use/agents/) has a conversation and not a log. `/jobs logs`
+refuses one and points to `/agents`.
+
+## Killing a job
+
+`/jobs kill <id>` sends `TERM` to the job's process group, waits two seconds,
+then sends `KILL` if it is still running, and prints the resulting status. A job
+that already ended is left alone and its status is printed unchanged.
+
+For an agent it does what `/agents stop` does: the agent and everything it
+started stop.
+
+A job marked unverified is first asked to check its guard again through the
+executor. If the guard still cannot be confirmed, the command reports that and
+changes nothing; an unverified job is never reported as stopped when it might
+still be running.
+
+## Refusals
+
+`/jobs` never starts a job. `/jobs start ...` is refused with a message pointing
+to `job start`; any other unknown subcommand or malformed argument prints what
+`/jobs` accepts and changes nothing. An unknown job id is an ordinary error.
+Errors and displayed text are redacted before they are printed.
+
+## Related
+
+- [Background jobs guide](/docs/use/background-jobs/)
+- [Jobs plugin](/reference/built-in-plugins/jobs/)
+- [Slash commands](/reference/slash-commands/)
