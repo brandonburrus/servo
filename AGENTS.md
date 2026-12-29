@@ -80,8 +80,12 @@ Load the skill before the work, not after it goes wrong.
   ([ADR-0117](spec/adr/0117-experimental-mirrors-the-config.md)).
 - **The spec is the source of truth, not a history.** Update it in the same change
   that makes it false, and fix a stale line where you find it, whoever caused it.
+  Say what changed in a new file under `spec/log/`, never in `spec/log.md`.
   If the right resolution of a drift is unclear, stop and ask the owner.
   Feature work has a deliverable ID in `spec/roadmap/` before it reaches `main`.
+- **Every branch edits its own files where it can.** A list that each change adds a line
+  to makes every open pull request conflict. Give each entry a file, and print the list
+  with a task, as `task spec:log`, `spec:adrs`, and `spec:roadmap` do.
 - **Feedback describes only what ships.** Errors, warnings, hints, help, and
   other harness output never cite spec artifacts (roadmap IDs, ADRs, the spec) or
   mention planned work.
