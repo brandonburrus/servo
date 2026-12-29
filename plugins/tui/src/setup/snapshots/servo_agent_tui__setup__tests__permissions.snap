@@ -1,0 +1,27 @@
+---
+source: plugins/tui/src/setup/tests.rs
+expression: band(&desk)
+---
+ ╭ Add a provider › Anthropic › Permissions ──────────────────────────────────╮
+ │ Before a command that could change something runs, a second model checks   │
+ │ it. It holds back risky ones that you didn't ask for. Which model should   │
+ │ check?                                                                     │
+ │                                                                            │
+ │ small                                         Recommended, from 4¢ per 100 │
+ │ large, your main model                                  from $1.70 per 100 │
+ │ Jev 1.16 from TypeSafe                                     from 1¢ per 100 │
+ │ Another model                                                              │
+ │                                                                            │
+ │ Without a model                                                            │
+ │ Ask me about each command                                                  │
+ │ Run everything                                                             │
+ ├────────────────────────────────────────────────────────────────────────────┤
+ │ Cost     About 4¢ to 25¢ for 100 checks                                    │
+ │ Time     A second or two for each check. Reading files and ordinary edits  │
+ │          in your project aren't checked.                                   │
+ │ Sent to  Anthropic, which gets them already                                │
+ │                                                                            │
+ │                                                                            │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+                                                         Enter Choose  Esc Back

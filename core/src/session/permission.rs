@@ -200,7 +200,7 @@ pub(crate) struct Gate {
 
 impl Gate {
     /// Read `line` and hold it against the policy, on a thread that may block.
-    /// `None` when nothing could be refused or asked about.
+    /// `None` when that broke down and no entry or mode could stand against it.
     pub(crate) async fn examine(
         &self,
         line: &str,
@@ -240,14 +240,13 @@ impl Gate {
         look: impl FnOnce(&Policy, &Surroundings) -> Examined + Send + 'static,
     ) -> Option<Examined> {
         let policy = self.permissions.policy();
-        if !policy.in_use() && !may_model_only {
-            return None;
-        }
+        let may_run_unread = !policy.in_use() && !may_model_only;
         let read_only = policy.allowance(AllowedBy::ReadOnly);
         let hosted = Arc::clone(&around.hosted);
         let read = tokio::task::spawn_blocking(move || look(&policy, &around)).await;
         let mut examined = match read {
             Ok(examined) => examined,
+            Err(_) if may_run_unread => return None,
             // A check that broke down has not said the line is fine.
             Err(_) => Examined {
                 unreadable: Some("reading it failed".to_owned()),

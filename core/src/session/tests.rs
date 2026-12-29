@@ -10728,6 +10728,7 @@ async fn a_reload_takes_up_the_permissions_the_config_holds_now() {
                 glob: CommandGlob::parse("git push").expect("a glob"),
                 verdict: PermissionVerdict::Ask,
                 source: None,
+                from_project: false,
             }],
             ..PermissionsConfig::default()
         });

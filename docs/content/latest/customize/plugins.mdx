@@ -106,7 +106,8 @@ Some plugins change more than one command when disabled:
 - `agents`: the model can no longer start agents, custom agent files are not
   read, and `servo run --agent` is refused. `/agents` in the terminal still shows
   the agents a session has.
-- `reviewer`: the `auto` permission mode stops working, and choosing it is an error.
+- `reviewer`: no model checks commands. The `auto` permission mode stops working, and
+  choosing it is an error. The default mode is then `all`.
 - `hooks`: removes your configured handlers while built-in plugin hooks stay
   active.
 

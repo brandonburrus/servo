@@ -79,6 +79,8 @@ export interface AddProvider {
   key?: SetupKey;
   /** What the config calls it. */
   name: string;
+  /** The permission mode that new sessions start in from now on. */
+  permissions?: PermissionMode | null;
   preset?: string | null;
   /** The model of it that reviews commands from now on. */
   reviewer?: string | null;
@@ -1075,6 +1077,8 @@ export interface CheckProvider {
   key?: SetupKey;
   /** What the config calls it. */
   name: string;
+  /** The permission mode that new sessions start in from now on. */
+  permissions?: PermissionMode | null;
   preset?: string | null;
   /** The model of it that reviews commands from now on. */
   reviewer?: string | null;
@@ -5339,6 +5343,8 @@ export interface PermissionPattern {
 
 /** What decides a session's commands right now. */
 export interface PermissionReport {
+  /** What Servo refuses by itself in every mode, one kind of command each. */
+  always_refused?: string[];
   /** What the owner allowed for this session. */
   answers?: PermissionPattern[];
   entries?: PermissionEntry[];

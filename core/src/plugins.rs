@@ -2763,6 +2763,8 @@ pub struct PluginDiagnosis {
     pub warnings: Vec<Warning>,
     /// Stable id of the available registered secret store, if any.
     pub secret_store_id: Option<String>,
+    /// Whether an enabled plugin can review commands.
+    pub reviews: bool,
 }
 
 /// Validate and register plugins, collecting every problem instead of stopping at the first.
@@ -2952,6 +2954,7 @@ pub async fn diagnose_plugins(
             )
         }));
     diagnosis.warnings.extend(yielded);
+    diagnosis.reviews = !contributions.reviewers().is_empty();
     diagnosis.secret_store_id = contributions
         .secret_stores()
         .first()

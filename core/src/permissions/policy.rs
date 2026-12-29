@@ -108,6 +108,7 @@ impl Policy {
                     glob,
                     verdict: entry.verdict,
                     source: entry.source.clone(),
+                    from_project: entry.from_project,
                 }),
                 Allowed::File(pattern, access) => policy.files.push(GuardedFile {
                     rule: FileRule::new(pattern, access, entry.verdict),
@@ -177,9 +178,9 @@ impl Policy {
         }
     }
 
-    /// Whether anything could be refused or asked about. Until something can, a
-    /// line is not read at all, so a session that sets no permissions runs as it
-    /// would without the check.
+    /// Whether the config could have anything refused or asked about. Until it can, a
+    /// line is only read for the commands that Servo always refuses, and one that
+    /// cannot be read runs.
     pub(crate) fn in_use(&self) -> bool {
         self.mode != PermissionMode::All
             || !self.files.is_empty()

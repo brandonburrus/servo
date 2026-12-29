@@ -591,7 +591,8 @@ fn a_command_of_the_models_can_only_narrow_a_run() {
             "mock": {},
             "nested": { "base_url": mock.base_url(), "api_key_env": "NESTED_KEY" }
         },
-        "sandbox": { "mode": "none" }
+        "sandbox": { "mode": "none" },
+        "permissions": { "mode": "all" }
     });
     work.configure(&config);
     // Where a nested run looks, which no `SERVO_HOME` is handed on to.

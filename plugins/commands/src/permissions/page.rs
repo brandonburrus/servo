@@ -74,6 +74,8 @@ pub(super) enum Item {
         project: bool,
     },
     ReadOnly,
+    /// What Servo refuses by itself.
+    AlwaysRefused,
     Review(ReviewedLine),
     /// A part of what the sandbox does.
     Limit,
@@ -409,8 +411,40 @@ impl Shown {
                 self.add(row, Item::Answer(answer.clone()), sheet);
             }
         }
+        self.built_in(report, within);
+    }
+
+    /// What Servo decides by itself, which no row here can change.
+    fn built_in(&mut self, report: &PermissionReport, within: Option<usize>) {
+        if report.always_refused.is_empty() && report.read_only_commands.is_empty() {
+            return;
+        }
+        let under = self.label(Part::Rules, "Built in");
+        if !report.always_refused.is_empty() {
+            let mut sheet = vec![
+                PagePart::text("Servo refuses these in every mode."),
+                PagePart::note(""),
+            ];
+            for refused in &report.always_refused {
+                sheet.push(PagePart::text(format!("• {}", plain(refused))));
+            }
+            sheet.push(PagePart::note(""));
+            sheet.push(PagePart::note(
+                "A rule of yours can allow one, or ask about it, by spelling it out: sudo, or \
+                 rm -rf /usr/local. Servo reads the line only, so a script can still do any of \
+                 this.",
+            ));
+            let row = BrowserRow::new(
+                "Commands that are always refused",
+                mark(PermissionVerdict::Deny),
+                vec![0],
+            )
+            .with_id("always refused".to_owned())
+            .with_under(under)
+            .with_within(within);
+            self.add(row, Item::AlwaysRefused, sheet);
+        }
         if !report.read_only_commands.is_empty() {
-            let under = self.label(Part::Rules, "Built in");
             let sheet = vec![
                 PagePart::text(
                     "They run at once in auto and manual mode, unless a rule stops them.",
@@ -790,10 +824,13 @@ pub(super) fn sees(context: ReviewContext) -> &'static str {
 
 /// Who reviews commands, and by what.
 fn goes_by(reviewer: &ReviewerReport) -> Vec<PagePart> {
-    let chosen = plain(&reviewer.chosen_by);
+    let from = match reviewer.chosen_by.as_str() {
+        "Servo" => "chosen by Servo".to_owned(),
+        set => format!("from {}", plain(set)),
+    };
     let mut parts = vec![PagePart::field(
         "Reviewer",
-        format!("{}, from {chosen}", plain(&reviewer.model)),
+        format!("{}, {from}", plain(&reviewer.model)),
     )];
     if let Some(problem) = &reviewer.problem {
         parts.push(PagePart::Field {

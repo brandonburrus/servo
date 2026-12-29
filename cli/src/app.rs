@@ -375,13 +375,16 @@ pub(crate) fn prepare_from(
     let selected = model
         .map(|model| (model, "--model"))
         .or(inherited.map(|inherited| (inherited, "the parent session's model")));
-    let config = loaded.config(selected).map_err(fail_from)?;
+    let mut config = loaded.config(selected).map_err(fail_from)?;
     let plugins = match reused_plugins {
         Some(plugins) => plugins,
         None => plugins::register(&config.plugins, &config.price_table(), sources, Load::Full)
             .map_err(fail_plugin)?,
     };
     plugins.validate_config(&config).map_err(fail_plugin)?;
+    if plugins.contributions().reviewers().is_empty() {
+        config.permissions.without_reviewer();
+    }
     let store = plugins.secret_store();
     let redaction = plugins
         .redaction()

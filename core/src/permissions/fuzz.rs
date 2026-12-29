@@ -40,6 +40,7 @@ impl LineCheck {
             glob: CommandGlob::parse(glob).expect("a command glob"),
             verdict,
             source: None,
+            from_project: false,
         };
         Self {
             policy: Policy {

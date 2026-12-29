@@ -59,7 +59,7 @@ If the failure is a flaky test, say so and change nothing.
 | `worktree` | Whether a new session gets one | `false` |
 | `on_ask` | What a question does: `wait`, `refuse`, or how long it waits before it is refused, such as `10m`, also while a surface is attached | `24h` |
 | `model`, `effort`, `agent` | As the flags of `servo run` | The owner's config |
-| `permissions` | `all`, `auto`, or `manual` ([below](#permissions-of-a-run)) | The owner's mode, with `manual` for `auto` |
+| `permissions` | `all`, `auto`, or `manual` ([below](#permissions-of-a-run)) | The owner's mode, with `manual` for `auto`, which is the default |
 | `workflow`, `inputs` | A [workflow](#starting-a-workflow) to run in place of a task | None |
 | `limits` | See [limits](#limits) | See there |
 | `missed` | `once` or `skip`, for a time at which the machine was off or asleep | `once` |
@@ -247,7 +247,7 @@ line until the owner answers. Its limits and its `on_ask` go with each message, 
 | `auto` | `manual` | What it says |
 
 - **[`auto`](auto-permissions.md) has to be in the file.** The owner who chose it for sessions they watch has not chosen it for runs that
-  nobody does. A file may name a looser mode than the owner's, because only the owner turns one on, and the page shows it first.
+  nobody does. Since `auto` is the default, a file without `permissions` asks unless the owner set `all`. A file may name a looser mode than the owner's, because only the owner turns one on, and the page shows it first.
 - **In `auto` the reviewer decides what no rule does.** What it flags is refused with a reason, and what it flags again is a
   question, for `on_ask`. Its reviews count toward `cost`.
 - **The reviewer gets the task as the owner's words**, since they approved it. Of the item it gets one fact, that something from outside started

@@ -50,6 +50,17 @@
           "description": "What the config calls it.",
           "type": "string"
         },
+        "permissions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The permission mode that new sessions start in from now on."
+        },
         "preset": {
           "type": [
             "string",
@@ -1317,6 +1328,17 @@
         "name": {
           "description": "What the config calls it.",
           "type": "string"
+        },
+        "permissions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The permission mode that new sessions start in from now on."
         },
         "preset": {
           "type": [

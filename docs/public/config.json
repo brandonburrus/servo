@@ -1198,7 +1198,7 @@
           "type": "string"
         },
         "permissions": {
-          "description": "The model that reviews commands when `permissions.mode` is `auto`. It takes a decision model too. What a project file sets for the other roles is not used for this. Default: your own `model.decision`, then your default model.",
+          "description": "The model that reviews commands when `permissions.mode` is `auto`. It takes a decision model too. What a project file sets for the other roles is not used for this. Default: your own `model.decision`, then the small model of your default model's provider, then your default model.",
           "type": "string"
         },
         "summarizer": {
@@ -1409,7 +1409,7 @@
           "type": "object"
         },
         "mode": {
-          "default": "all",
+          "default": "auto",
           "description": "What happens to a command no entry decides. `all` runs it, `auto` has a model review it, and `manual` asks you first. A project can choose `manual`, and nothing else.",
           "enum": [
             "all",
