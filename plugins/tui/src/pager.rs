@@ -71,9 +71,9 @@ const FLOOR: usize = 4;
 /// and the last to be cut hard.
 const LAST: usize = 12;
 
-const LIST_KEYS: &str = "↑↓ move · Enter open · Esc close";
-const READ_KEYS: &str = "↑↓ scroll · PgUp/PgDn page · Esc close";
-const DETAIL_KEYS: &str = "↑↓ scroll · PgUp/PgDn page · Esc back";
+const LIST_KEYS: &str = "↑↓ move   Enter open   Esc close";
+const READ_KEYS: &str = "↑↓ scroll   PgUp/PgDn page   Esc close";
+const DETAIL_KEYS: &str = "↑↓ scroll   PgUp/PgDn page   Esc back";
 
 /// What the page is showing, which is what the keys mean.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
