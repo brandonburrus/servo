@@ -791,8 +791,10 @@ fn roots_after_providers_are_still_validated() {
 }
 
 #[test]
-fn theme_is_a_string_the_user_config_may_set() {
+fn theme_is_a_name_or_two_the_user_config_may_set() {
     user(json!({ "theme": "dark" })).expect("a theme name is a string");
+    user(json!({ "theme": { "dark": "dusk" } })).expect("one for each page");
+    located("theme.dark").expect("a side has a name of its own");
 
     let wrong = user(json!({ "theme": ["dark"] })).expect_err("a theme is one name");
     assert_eq!(
@@ -1170,6 +1172,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("tui.max_width", json!(80), UserOnly("tui.max_width"), Reload),
         ("tui.tips", json!(false), UserOnly("tui.tips"), Reload),
         ("tui.motion", json!(false), UserOnly("tui.motion"), Reload),
+        ("tui.tab_status", json!(false), UserOnly("tui.tab_status"), Reload),
         ("tui.prompt_lights", json!("x"), UserOnly("tui.prompt_lights"), Reload),
         ("tui.key_names", json!("x"), UserOnly("tui.key_names"), Reload),
         ("tui.max_completions", json!(0), UserOnly("tui.max_completions"), Reload),

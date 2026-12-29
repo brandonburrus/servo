@@ -67,7 +67,7 @@ The following minimal file loads as written against the current build:
   },
   "budgets": { "system_prompt_warn_limit": 10000 },
   // A built-in theme name, or the stem of a file in ~/.servo/themes/. User-only.
-  "theme": "dark",
+  "theme": "auto",
   "bash": {
     "default_timeout_s": 120,
     "max_timeout_s": 3600,
@@ -339,6 +339,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   | `tui.thinking_verbosity` | `line` | `line` shows a running thought on one row, `block` shows its newest rows |
   | `tui.tips` | `true` | Whether an empty conversation shows a tip. User-only |
   | `tui.motion` | `true` | Whether [text fades](../DESIGN.md#motion) in and out, and a quick step stays long enough to be read. User-only, and [unreleased](#experimental-settings) |
+  | `tui.tab_status` | `true` | Whether the [terminal's tab](../DESIGN.md#the-tab) says how the session stands. User-only, and [unreleased](#experimental-settings) |
   | `tui.prompt_lights` | `monotone` | The [lights around the prompt](../DESIGN.md#prompt-lights): `none`, `monotone` or `rainbow`. User-only, and [unreleased](#experimental-settings) |
   | `tui.key_names` | `auto` | How the terminal names keys: `auto` is `symbols` on macOS and `words` elsewhere. User-only |
   | `tui.max_completions` | `8` | The most rows of the completion list, 1 to 32, or 0 for no list. User-only |
@@ -594,9 +595,9 @@ Delivered by `F27` (`S75`, `S353`, `S76`) and decided in
 [ADR-0033](../adr/0033-themes.md). The visual side, the five built-in tables, and
 the contrast each holds are in [DESIGN](../DESIGN.md#themes).
 
-- **The key.** `theme` is a top-level string, and user-only: a project
+- **The key.** `theme` is a top-level string or an object of two, and user-only: a project
   `.servo.json` that sets it is the standard user-only error naming the file and
-  key. Its value is a built-in name (`dark`, the default; `light`;
+  key. Its value is a built-in name (`auto`, the default; `dark`; `light`;
   `dark-high-contrast`; `light-high-contrast`; `ansi`, the complete built-in set) or
   the stem of `<servo_home>/themes/<name>.json`, where `<servo_home>` is
   `$SERVO_HOME` when set and `~/.servo` otherwise. A name matches
@@ -604,6 +605,11 @@ the contrast each holds are in [DESIGN](../DESIGN.md#themes).
   is a value, not a config key, so the underscore rule for keys does not apply to it.
   Built-in names are reserved: a user file named like one is ignored, and the theme
   listing shows that entry as shadowed.
+- **Following the terminal.** `auto` is `dark` or `light`, and `{ "dark": <name>, "light": <name> }`
+  names two others, where a side left out is the built-in of its name and none may be `auto`. Core
+  hands the surface one `Theme` that holds both (`Theme::following`), and the surface asks for
+  the side it needs (`Theme::on`). How it learns which is in
+  [DESIGN](../DESIGN.md#themes). Without an answer, and in `servo run`, it is the dark one.
 - **Resolution and precedence.** The user file, then `SERVO_THEME` (empty counts as
   unset), then `-c theme=...`. Core resolves the name (`config::load_theme(&Sources,
   name)`, with `config::list_themes(&Sources)` for the listing) and hands the
@@ -611,7 +617,7 @@ the contrast each holds are in [DESIGN](../DESIGN.md#themes).
   palette reads neither the key nor the variable. An unknown name, a name that fails
   the grammar, or a user file that does not load is a configuration error (exit 2)
   naming the source of the value, with a hint listing the available names. Nothing
-  falls back to `dark`.
+  falls back to another theme.
 - **Apply timing.** `restart`: the surface reads the theme once when the process
   starts, so `servo config set theme <name>` reports `Applies: restart`, and a switch
   to a session in another workspace keeps the process's theme because the key is
@@ -625,7 +631,7 @@ the contrast each holds are in [DESIGN](../DESIGN.md#themes).
 
   ```jsonc
   {
-    // Required: a built-in other than `ansi`. It does not chain through another user theme.
+    // Required: a built-in other than `ansi` and `auto`. It does not chain through another user theme.
     "extends": "dark",
     // Optional, "#rrggbb". `null` paints no page; absent keeps the base's page.
     "page": "#1b1b1f",
@@ -684,7 +690,7 @@ place.
 
   // Shipped (F27), user-only. A built-in name, or the stem of a file in
   // ~/.servo/themes/. `SERVO_THEME` and `-c theme=...` override it. Read once at start.
-  "theme": "dark",
+  "theme": "auto",
 
   "providers": {
     "openai": {

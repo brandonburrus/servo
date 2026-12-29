@@ -37,6 +37,7 @@ use tokio::time::Instant;
 use crate::app::{Action, App};
 use crate::calls::{Calls, Came, Kind, Landed};
 use crate::commands;
+use crate::daylight;
 use crate::editor::Edited;
 use crate::elsewhere::Elsewhere;
 use crate::files::Asking;
@@ -185,6 +186,9 @@ impl Interactive {
             host,
         ));
         shared.is_in(Known::here());
+        if daylight::tells(|name| std::env::var(name).unwrap_or_default()) {
+            shared.follow_page();
+        }
         pictures::is_in(Known::here(), |name| std::env::var(name).ok());
         shared.set_statuses(self.statuses.get().cloned().unwrap_or_default());
         shared.replace_dictations(self.dictations.get().cloned().unwrap_or_default());
@@ -865,6 +869,7 @@ impl Attended<'_> {
         self.numbers.again();
         self.elsewhere.follow(self.caps.control.as_ref());
         self.follow_notices();
+        self.follow_tab();
         let background =
             refresh_background(&self.shared, &**self.session) | self.recount_before_leaving();
         let noted = self.say_what_is_going_on();

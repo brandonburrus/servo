@@ -537,6 +537,9 @@ pub struct Presentation {
     /// Whether new text fades in, and what is only news fades out.
     #[serde(default = "with_motion")]
     pub motion: bool,
+    /// Whether the terminal's tab says how the session stands.
+    #[serde(default = "with_tab_status")]
+    pub tab_status: bool,
     /// The lights around the prompt.
     #[serde(default)]
     pub prompt_lights: PromptLights,
@@ -572,6 +575,11 @@ fn with_motion() -> bool {
     true
 }
 
+/// What a peer that does not know the setting tells the terminal.
+fn with_tab_status() -> bool {
+    true
+}
+
 /// What a peer that does not know the setting draws.
 fn tinted() -> bool {
     true
@@ -590,6 +598,7 @@ impl Default for Presentation {
             max_width: widest(),
             tips: true,
             motion: true,
+            tab_status: true,
             prompt_lights: PromptLights::default(),
             max_completions: most_completions(),
             key_names: KeyNames::default(),
@@ -610,6 +619,7 @@ impl Presentation {
         with_max_width => max_width: Option<u16>,
         with_tips => tips: bool,
         with_motion => motion: bool,
+        with_tab_status => tab_status: bool,
         with_prompt_lights => prompt_lights: PromptLights,
         with_max_completions => max_completions: u8,
         with_key_names => key_names: KeyNames,

@@ -7,6 +7,7 @@
 //! on a screen nobody can read. A panic that is caught upstream and survived leaves
 //! the screen to be taken back, which is what `Screen::reclaim` is for.
 
+use std::future::poll_fn;
 use std::io::{self, stdout};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -25,6 +26,8 @@ use crossterm::terminal::{
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use tokio::sync::oneshot;
+
+use crate::daylight::Daylight;
 
 /// Whether this process pushed the keyboard flags, so the panic hook knows to pop
 /// them. The hook outlives the screen it was installed for.
@@ -204,9 +207,14 @@ impl Screen {
         }
     }
 
+    /// Whether the terminal is this surface's.
+    pub(crate) fn is_taken(&self) -> bool {
+        self.taken == Taken::Screen && self.epoch == RESTORED.load(Ordering::SeqCst)
+    }
+
     /// Write `sequence`, which draws nothing, while the terminal is this surface's.
     pub(crate) fn tell(&self, sequence: &str) {
-        if self.taken == Taken::Screen && self.epoch == RESTORED.load(Ordering::SeqCst) {
+        if !sequence.is_empty() && self.is_taken() {
             // One that is lost is no reason to end the surface.
             let _ = execute!(stdout(), Print(sequence));
         }
@@ -219,7 +227,7 @@ impl Screen {
     /// take is what tells it.
     pub(crate) fn hear_keyboard(&mut self, reports_keys: bool) {
         self.reports_keys = reports_keys;
-        if self.taken == Taken::Screen && self.epoch == RESTORED.load(Ordering::SeqCst) {
+        if self.is_taken() {
             self.push_keyboard_flags();
         }
     }
@@ -333,6 +341,8 @@ pub(crate) struct Keyboard {
     /// answer through the reader the stream takes, and opening one meanwhile would block.
     /// What is typed while it waits is kept there for the stream.
     events: Option<Events>,
+    /// Picks out what the terminal says of its page.
+    pub(crate) daylight: Daylight,
 }
 
 impl Keyboard {
@@ -341,6 +351,7 @@ impl Keyboard {
         Self {
             asked: None,
             events,
+            daylight: Daylight::default(),
         }
     }
 
@@ -350,6 +361,7 @@ impl Keyboard {
         Self {
             asked: Some(asked),
             events: Some(events),
+            daylight: Daylight::default(),
         }
     }
 
@@ -384,7 +396,13 @@ impl Keyboard {
         let events = self
             .events
             .get_or_insert_with(|| EventStream::new().boxed());
-        events.next().await?.ok()
+        poll_fn(|cx| self.daylight.poll(events, cx)).await
+    }
+
+    /// Read until the terminal has said what it was asked of its page, for whoever gives it
+    /// away: another reader would take the answer for what somebody typed.
+    pub(crate) async fn hear_page(&mut self) {
+        while self.daylight.is_out() && self.next().await.is_some() {}
     }
 }
 
@@ -420,9 +438,10 @@ fn give_caret_back() {
     }
 }
 
-/// Have the terminal free the pictures it was sent, while the screen they are on is up.
+/// Have the terminal free the pictures it was sent, while the screen they are on is up, and
+/// give its tab the name it had.
 fn give_pictures_back() {
-    let sequence = crate::pictures::given_back();
+    let sequence = crate::pictures::given_back() + &crate::tab::given_back();
     if !sequence.is_empty() {
         let _ = execute!(stdout(), Print(sequence));
     }

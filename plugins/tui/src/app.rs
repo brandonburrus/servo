@@ -2413,7 +2413,15 @@ impl App {
     /// them are built again, and the frozen rows a reader scrolled back to are
     /// dropped with them, since they are lines in the old styles too.
     pub(crate) fn set_theme(&mut self, theme: servo_agent_sdk::palette::Theme) {
-        self.set_palette(Palette::for_terminal(theme));
+        crate::daylight::follow(theme.follows_page());
+        self.set_palette(Palette::for_terminal(theme.on(crate::daylight::ground())));
+    }
+
+    /// Draw for the page that the terminal turned out to have, if the theme follows it.
+    pub(crate) fn follow_page(&mut self) {
+        if self.palette.theme().follows_page() {
+            self.set_theme(self.palette.theme().clone());
+        }
     }
 
     /// Draw with `palette` from now on, as [`App::set_theme`] does with a theme.

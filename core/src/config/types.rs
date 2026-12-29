@@ -883,6 +883,8 @@ pub struct TuiConfig {
     pub tips: bool,
     /// Whether new text fades in, and what is only news fades out. User-only.
     pub motion: bool,
+    /// Whether the terminal's tab says how the session stands. User-only.
+    pub tab_status: bool,
     /// The lights around the prompt. User-only.
     pub prompt_lights: PromptLights,
     /// The most options the completion list shows at once, or 0 for no list. User-only.
@@ -917,6 +919,7 @@ impl Default for TuiConfig {
             max_width: Some(DEFAULT_MAX_WIDTH),
             tips: true,
             motion: true,
+            tab_status: true,
             prompt_lights: PromptLights::default(),
             max_completions: DEFAULT_MAX_COMPLETIONS,
             key_names: KeyNames::default(),

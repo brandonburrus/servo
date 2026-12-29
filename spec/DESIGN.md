@@ -268,15 +268,24 @@ second surface competing with the words on it.
 
 A theme is a complete table: nineteen role tones, fourteen code-group tones (see
 [Markdown](#markdown)), and a page that may be absent. Five are built in, and their
-names are reserved.
+names are reserved, as is `auto`.
 
 | Theme | Page | Prose | What it is |
 |---|---|---|---|
-| `dark` (default) | `#17151c` | `#e8e8e8` | the neonchalk scheme on its own background: the tables in this file |
+| `dark` | `#17151c` | `#e8e8e8` | the neonchalk scheme on its own background: the tables in this file |
 | `light` | `#fdf6e3` | `#201d26` | the same roles re-derived for paper, with the code tones scaled down until each clears 4.6:1 |
 | `dark-high-contrast` | `#000000` | `#ffffff` | `dark`'s hues lightened until text holds 7:1 |
 | `light-high-contrast` | `#ffffff` | `#000000` | `light`'s hues darkened until text holds 7:1 |
 | `ansi` | none | the terminal's default ink | no exact tone: every role and code group is one of the terminal's 16 colours |
+
+**`auto`, the default, follows the terminal.** It is `dark` on a dark background and `light` on a
+light one, or two themes that the user names. The surface asks the terminal for its background
+(OSC 11) at the start, when its window comes to the front, and every 5 seconds while it is there,
+and draws the other theme when the answer changes. Nothing is said about it: the page is the
+message. The first frame waits for no answer: until there is one, for 300 ms at most, it is drawn
+with the terminal's own colors and no page. A terminal that is not known to answer, tmux and
+screen are not asked and get the dark one. The report of a change that some terminals send by
+themselves (mode 2031) is not used, because the reader loses the keys typed after one.
 
 **High contrast.** In both high-contrast themes every text role holds 7:1 against
 the page, the band and the selected row (the lowest is 7.30 in `dark` and 7.06 in
@@ -299,7 +308,7 @@ selected row is reversed, as on any 16-colour terminal. A theme that asks the
 terminal for every hue has no contrast to promise.
 
 **A user theme extends a built-in.** `$SERVO_HOME/themes/<name>.json` names a
-built-in other than `ansi` in `extends`, then overrides any role tone, code-group
+built-in other than `ansi` and `auto` in `extends`, then overrides any role tone, code-group
 tone, or the page, all as `#rrggbb`; a tone it does not set is the base's, including
 the base's ink for the 16-colour fallback, so a theme extending `light` keeps
 paper's black prose slot. A role added to the system later reaches every user theme
@@ -1865,6 +1874,19 @@ on a narrow terminal. By default:
 - **The model is called by its name**, `Opus 5.6`, and by its provider too only when two usable models read the same:
   `Anthropic / Opus 5.6` with the ` / ` in `DIM`. Before a session is open there is none, because a wrong name is worse than none.
 - **No state word joins them.** What the surface is doing is on the readout, where the work is.
+
+### The tab
+
+The terminal's tab says how the session stands to somebody who looks at another one: a mark, the
+session's title and its folder, as `● Fix the rounding · shop`.
+
+- **The marks:** `●` while Servo works, `?` when it waits for the user, `✓` when a turn ended that
+  the user has not seen, and none when it is idle or was looked at.
+- **The terminal's own progress bar** (OSC 9;4) runs without an amount while Servo works and turns
+  to its paused color while Servo waits for the user. It is sent only to terminals known to draw it:
+  Ghostty, kitty, iTerm2 and Windows Terminal. Others can take the sequence for a notification.
+- **The tab is given back** when Servo leaves or opens an editor.
+- `tui.tab_status` turns both off.
 
 ### The attention line
 

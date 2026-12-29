@@ -7887,6 +7887,9 @@ fn motion_is_turned_off_only_under_experimental() {
     let refused = read(r#"{"experimental": {"tui": {"prompt_lights": "disco"}}}"#);
     let refused = refused.map(|tui| tui.prompt_lights);
     assert_ne!(refused.ok(), Some(PromptLights::Rainbow), "it names none");
+    assert!(read("{}").expect("the defaults").tab_status);
+    let off = r#"{"experimental": {"tui": {"tab_status": false}}}"#;
+    assert!(!read(off).expect("the owner's word").tab_status);
     let refused = read(r#"{"tui": {"motion": false}}"#).expect_err("it is not released");
     assert!(
         refused.hint().contains("experimental.tui.motion"),

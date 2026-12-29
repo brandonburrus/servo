@@ -20,6 +20,8 @@ pub(crate) struct Look {
     pub(crate) tips: bool,
     /// Whether new text fades in, and what is only news fades out.
     pub(crate) motion: bool,
+    /// Whether the terminal's tab says how the session stands.
+    pub(crate) tab: bool,
     /// The lights around the prompt.
     pub(crate) lights: PromptLights,
     /// The most options a completion list shows at once. With none there is no list.
@@ -30,7 +32,9 @@ impl Default for Look {
     fn default() -> Self {
         // Off until the settings are read, so nothing that only draws once waits for a frame
         // that never comes.
-        let plain = Presentation::default().with_motion(false);
+        let plain = Presentation::default()
+            .with_motion(false)
+            .with_tab_status(false);
         Self::of(&plain.with_prompt_lights(PromptLights::None))
     }
 }
@@ -45,6 +49,7 @@ impl Look {
             thinking: presentation.thinking,
             tips: presentation.tips,
             motion: presentation.motion,
+            tab: presentation.tab_status,
             lights: presentation.prompt_lights,
             max_completions: presentation.max_completions.into(),
         }

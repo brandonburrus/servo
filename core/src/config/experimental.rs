@@ -28,6 +28,7 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["session", "output_instructions"],
     &["tui", "motion"],
     &["tui", "prompt_lights"],
+    &["tui", "tab_status"],
 ];
 
 /// Whether the plugins of a build take the settings that core read from a config.

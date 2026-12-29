@@ -65,6 +65,7 @@ use crate::picker::{self, Picker};
 use crate::seen;
 use crate::sessions::{Drafts, Place, Places};
 use crate::setup::Purpose;
+use crate::tab::{Stands, Takes};
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
 use crate::whole::{DRAWING, Whole};
@@ -448,6 +449,7 @@ impl Shared {
                 "set one, such as EDITOR=vi, and start servo again".to_owned(),
             ));
         };
+        self.hear_page().await;
         self.screen
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -512,7 +514,38 @@ impl Shared {
     ///
     /// Nothing here waits for the answer: whoever reads the next key takes it in first.
     pub(crate) fn ask_terminal(&self) {
-        self.keys().ask();
+        let mut keys = self.keys();
+        self.ask_page(&mut keys);
+        keys.ask();
+    }
+
+    /// Ask the terminal what page it has, when that is due.
+    fn ask_page(&self, keys: &mut Keyboard) {
+        if keys.daylight.asks() {
+            self.screen
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .tell(crate::daylight::ASK);
+        }
+    }
+
+    /// Know that this terminal says what page it has, for a theme that follows it.
+    pub(crate) fn follow_page(&self) {
+        self.keys().daylight.begin();
+        self.app().follow_page();
+    }
+
+    /// Have the tab say that the session called `title` stands as `stands` does.
+    pub(crate) fn name_tab(&self, takes: Takes, title: Option<&str>, stands: Stands) {
+        let name = crate::tab::name(stands, title, &self.app().cwd);
+        let screen = self
+            .screen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        // One that is not this surface's is not told, so nothing may count as said.
+        if screen.is_taken() {
+            screen.tell(&crate::tab::says(takes, name, stands));
+        }
     }
 
     fn keys(&self) -> MutexGuard<'_, Keyboard> {
@@ -584,6 +617,7 @@ impl Shared {
     pub(crate) async fn give_back(&self) {
         let answered = poll_fn(|cx| pin!(self.keys().answer()).poll(cx));
         let _ = tokio::time::timeout(REPLY, answered).await;
+        self.hear_page().await;
         self.screen
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -593,6 +627,12 @@ impl Shared {
             .lock()
             .expect("the record is not poisoned")
             .push(String::new());
+    }
+
+    /// Wait for what the terminal was asked of its page, though not for long.
+    async fn hear_page(&self) {
+        let heard = poll_fn(|cx| pin!(self.keys().hear_page()).poll(cx));
+        let _ = tokio::time::timeout(REPLY, heard).await;
     }
 
     /// How much of a command every app from the next one on shows.
@@ -749,6 +789,13 @@ impl Shared {
             // there from one still to be typed.
             if event.is_pending() && !std::mem::replace(&mut waited, true) {
                 self.app().caught_up();
+            }
+            self.ask_page(&mut keys);
+            let turned = keys.daylight.take_changed();
+            drop(keys);
+            if turned {
+                self.app().follow_page();
+                self.ask_for_frame();
             }
             event
         })
