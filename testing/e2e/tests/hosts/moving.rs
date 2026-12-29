@@ -195,6 +195,9 @@ fn a_terminal_that_is_killed_while_the_worktree_is_made_leaves_none() {
     let (mut one, before) = moving.trusted(&mock);
     let mut other = moving.open(&mock, &["session", "resume", before.session.as_str()]);
     other.wait_until_ready();
+    // It takes a line before the host counts it, and a session that was never used ends with
+    // the last terminal that is counted.
+    eventually("both are counted", || moving.home.host().surfaces == 2);
     moving.mark("hold");
     one.type_at("from the one\r");
     eventually("the hook is asked", || moving.is_marked("asked"));
