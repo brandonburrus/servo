@@ -210,3 +210,87 @@ async fn work_is_what_the_default_branch_lacks() {
     world.publish("main");
     assert!(!has().await);
 }
+
+fn named_by_sha256() -> World {
+    World::shaped(crate::testing::Shape {
+        format: ObjectFormat::Sha256,
+        ..Default::default()
+    })
+}
+
+#[tokio::test]
+async fn a_project_of_sha256_is_compared_pushed_and_handed_in() {
+    let world = named_by_sha256();
+    world.opened(312, "retry");
+    world.commit("other", "n.txt", "n\n", "Mine");
+    world.publish("other");
+    world.elsewhere("other", "o.txt", "o\n", "Theirs");
+    let tip = world.commit("retry", "b.txt", "two\n", "Two");
+    assert_eq!(tip.len(), 64);
+    let track = world.track().await;
+    let store = track.state().store.clone().expect("a store");
+    let branches = ["retry", "main", "other"];
+    store.fetch(&branches).await.expect("fetched");
+    let onto = store.tip("retry").await.expect("a commit");
+    let compared = store
+        .compare(&world.ctx(), "retry", Some(&onto), "main")
+        .await;
+    let Ok(Compared::New(new)) = compared else {
+        panic!("{compared:?}");
+    };
+    assert_eq!(new.commits.len(), 1);
+    store.push(&new.tip, "retry").await.expect("pushed");
+    assert_eq!(world.head("retry"), tip);
+    let give = [("other", "refs/servo/auto-merge/312/head")];
+    store.hand_in(&world.ctx(), &give).await.expect("handed in");
+    let there = git(&world.project, &["rev-parse", give[0].1]);
+    assert_eq!(there, world.head("other"));
+}
+
+#[tokio::test]
+async fn an_own_repository_of_the_other_format_is_made_anew() {
+    for (world, wrong) in [(named_by_sha256(), "sha1"), (World::new(), "sha256")] {
+        let home = world.hub.track(&world.ctx(), &world.around);
+        let dir = home.home().expect("a folder").join("repository");
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let format = format!("--object-format={wrong}");
+        git(&dir, &["init", "--quiet", "--bare", &format]);
+        let track = world.track().await;
+        let store = track.state().store.clone().expect("a store");
+        store.fetch(&["main"]).await.expect("fetched");
+        // One that fits is kept, with what it has.
+        track.state().store = None;
+        let track = world.track().await;
+        let store = track.state().store.clone().expect("a store");
+        assert_eq!(store.tip("main").await, Ok(world.head("main")));
+    }
+}
+
+#[tokio::test]
+async fn a_bundle_of_sha256_has_to_say_so_and_nothing_else() {
+    let world = named_by_sha256();
+    let tip = world.commit("retry", "b.txt", "two\n", "Two");
+    let track = world.track().await;
+    let store = track.state().store.clone().expect("a store");
+    let file = world.root.join("out");
+    let name = file.to_string_lossy().into_owned();
+    git(
+        &world.project,
+        &["bundle", "create", "--quiet", &name, "retry"],
+    );
+    let made = std::fs::read(&file).expect("a bundle");
+    let begins = b"# v3 git bundle\n@object-format=sha256\n";
+    let rest = made.strip_prefix(begins).expect("how it begins");
+    for begins in [
+        "# v2 git bundle\n",
+        "# v3 git bundle\n",
+        "# v3 git bundle\n@object-format=sha1\n",
+        "# v3 git bundle\n@object-format=sha256\n@filter=blob:none\n",
+    ] {
+        std::fs::write(&file, [begins.as_bytes(), rest].concat()).expect("written");
+        let taken = store.unpack(&file, "retry", &tip).await;
+        assert!(taken.is_err(), "{begins:?}");
+    }
+    std::fs::write(&file, &made).expect("written");
+    assert_eq!(store.unpack(&file, "retry", &tip).await, Ok(()));
+}

@@ -15,7 +15,7 @@ use servo_agent_sdk::{
 };
 
 use crate::ask::Ask;
-use crate::git::{Compared, New, Store, is_exposed, over_ssh};
+use crate::git::{Compared, New, Store, format_of, is_exposed, over_ssh};
 use crate::pull::{self, InTheWay, Pull, Stands, short};
 use crate::settings::Merge;
 use crate::track::{
@@ -383,7 +383,8 @@ impl Track {
                     .home()
                     .map_err(|error| Wait::Pause(error.to_string()))?;
                 let ssh = over_ssh(&self.ctx, &home, &way.repository).await;
-                let store = Store::open(git, &home, &way.repository, ssh).await;
+                let format = format_of(&self.ctx, &home).await.map_err(push_failed)?;
+                let store = Store::open(git, &home, &way.repository, format, ssh).await;
                 let store = store.map_err(push_failed)?;
                 self.state().store = Some(store.clone());
                 store
