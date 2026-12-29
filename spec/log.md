@@ -4,6 +4,8 @@
 
 - A sandboxed command can read the files of [automations](tech/automations.md) and their scripts, and still write none of them. The owner was asked to leave the sandbox
   for a `cat` of what `automation show` prints anyway. What Servo keeps beside them stays closed.
+- An Agent Plugin can be added and updated when the owner's git settings [send `https` addresses to `ssh`](tech/agent-plugins.md#installing). It is
+  still fetched over `https` alone.
 - A pull request can merge without the newest `main`, and CodeQL scans `main` at night and not each push
   ([ADR-0145](adr/0145-main-tests-what-was-merged-together.md)), by owner decision. `main` tests its newest commit, one run at a time.
 - The coverage run [writes far less](tech/quality.md#testing-strategy), which the session tests likely failed at random over.

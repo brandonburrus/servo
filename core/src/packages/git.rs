@@ -86,20 +86,49 @@ fn fetching<'a>(scratch: &'a Path, address: &'a Address) -> Fetching<'a> {
         true if address.as_str().starts_with("file://") => "file",
         _ => PROTOCOL,
     };
-    Fetching {
+    let mut fetching = Fetching {
         scratch,
         address,
         protocol,
-    }
+        kept: false,
+    };
+    fetching.kept = fetching.is_sent_elsewhere();
+    fetching
 }
 
 struct Fetching<'a> {
     scratch: &'a Path,
     address: &'a Address,
     protocol: &'static str,
+    /// Whether git is held to the address as it is written, against the owner's settings.
+    kept: bool,
 }
 
 impl Fetching<'_> {
+    /// Whether the owner's settings (`url.<base>.insteadOf`) turn the address into one of
+    /// another protocol, such as `ssh`. One that stays on `https` is theirs to choose: it can
+    /// be a mirror, or hold a login.
+    fn is_sent_elsewhere(&self) -> bool {
+        let mut ask = git(self.scratch, self.protocol);
+        ask.args(["ls-remote", "--get-url", "--", self.address.as_str()]);
+        let scheme = format!("{}://", self.protocol);
+        run(ask).is_ok_and(|url| !url.starts_with(&scheme))
+    }
+
+    /// `git` with the owner's settings, for the network.
+    fn command(&self) -> Command {
+        let mut command = git(self.scratch, self.protocol);
+        if self.kept {
+            // Git goes by the longest address that fits, and none is longer than the whole.
+            let address = self.address.as_str();
+            command
+                .env("GIT_CONFIG_COUNT", "1")
+                .env("GIT_CONFIG_KEY_0", format!("url.{address}.insteadOf"))
+                .env("GIT_CONFIG_VALUE_0", address);
+        }
+        command
+    }
+
     fn run(&self, at: &Ref) -> Result<Fetched, PackageError> {
         let remote = self.remote()?;
         if let Ref::Commit(commit) = at {
@@ -239,7 +268,7 @@ impl Fetching<'_> {
     }
 
     fn remote(&self) -> Result<Remote, PackageError> {
-        let mut list = git(self.scratch, self.protocol);
+        let mut list = self.command();
         list.args(["ls-remote", "--symref", "--", self.address.as_str()]);
         list.args(["HEAD", "refs/heads/*", "refs/tags/*"]);
         let mut remote = Remote {
@@ -271,7 +300,7 @@ impl Fetching<'_> {
     /// which can hold hooks.
     fn init(&self, name: &str, digits: usize) -> Result<PathBuf, PackageError> {
         let dir = self.scratch.join(name);
-        let mut init = git(self.scratch, self.protocol);
+        let mut init = self.command();
         init.args(["init", "--quiet", "--bare", "--template="]);
         if digits == 64 {
             init.arg("--object-format=sha256");
@@ -294,7 +323,7 @@ impl Fetching<'_> {
     }
 
     fn git(&self, dir: &Path) -> Command {
-        let mut command = git(self.scratch, self.protocol);
+        let mut command = self.command();
         command.arg("--git-dir").arg(dir);
         command
     }
@@ -302,12 +331,15 @@ impl Fetching<'_> {
     fn text(&self, command: Command) -> Result<String, PackageError> {
         run(command).map_err(|problem| {
             let refused = problem.contains("not allowed") || problem.contains("transport '");
-            let hint = match refused {
-                true => {
-                    "your git settings send this address to another protocol, and Servo \
-                         fetches over https alone"
-                }
-                false => "check the address, and that git can fetch it without asking for a login",
+            let hint = if refused {
+                "your git settings send this address to another protocol, and Servo fetches over \
+                 https alone"
+            } else if self.kept {
+                "check the address. Your git settings use another protocol for it, and Servo \
+                 fetches over https alone, so a private repository needs an https login in git, \
+                 such as from gh auth setup-git"
+            } else {
+                "check the address, and that git can fetch it without asking for a login"
             };
             self.failed(&problem, hint)
         })
