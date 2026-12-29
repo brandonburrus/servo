@@ -10,6 +10,8 @@
   [on APIs without a role for them](tech/provider-apis.md#messages). A refused command starts with `Not run:`, which `tool.vetoed` keeps as `content`. What
   a [GitHub block](tech/github.md#what-the-model-is-told) is comes with the first one and not in the system prompt. The message about an agent that ended has no counts.
   Notes after `/undo`, for a goal, and about [a pull request](tech/auto-merge.md#what-the-model-hears-of-the-rest) are Servo's, and a goal's instructions are said once.
+- A refused line that Servo cannot read [names the word or option](tech/auto-permissions.md) that leaves open what it runs, by owner decision. Before, it
+  said that "what a command starts cannot be told", which helped neither the owner nor the model.
 - The line of [`agent`](tech/subagents.md) in the prompt's command index opens with what agents are for, "Use to delegate work", by owner decision. Before, it
   said only what the command does.
 - The lines around the prompt no longer [join what they say with a dot](DESIGN.md#the-attention-line), as the owner asked: a hint is a short sentence that
