@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, ConfigScope, Error, FrontendServices, NoticeKind, Result, SessionHandle,
-    SlashCommand,
+    CommandActivity, CommandDoc, ConfigScope, Error, FrontendServices, NoticeKind, Result,
+    SessionHandle, SlashCommand,
 };
 
 use crate::admin::{self, Row, RowStatus, ToolInfo};
@@ -274,6 +274,15 @@ impl SlashCommand for McpSlash {
 
     fn summary(&self) -> &str {
         "List, add, remove, or log in and out of MCP servers"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening MCP servers")
+            .with_form("tools", "Listing the tools of {}")
+            .with_form("add", "Adding the server")
+            .with_form("rm", "Removing {}")
+            .with_form("login", "Logging in to {}")
+            .with_form("logout", "Logging out of {}")
     }
 
     fn opens(&self) -> bool {

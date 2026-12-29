@@ -52,10 +52,15 @@ impl<T: Clone> Clicks<T> {
 
     /// What is at a cell of the screen, and how many columns into it that is.
     pub(crate) fn at(&self, x: u16, y: u16) -> Option<(T, u16)> {
+        let (area, what) = self.spot(x, y)?;
+        Some((what, x - area.x))
+    }
+
+    /// The same with all of the place it has.
+    pub(crate) fn spot(&self, x: u16, y: u16) -> Option<(Rect, T)> {
         let spots = self.0.borrow();
         let on = |(area, _): &&(Rect, T)| area.contains(Position { x, y });
-        let (area, what) = spots.iter().rev().find(on)?;
-        Some((what.clone(), x - area.x))
+        spots.iter().rev().find(on).cloned()
     }
 }
 

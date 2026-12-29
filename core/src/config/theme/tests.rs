@@ -3,7 +3,7 @@ use super::super::{
 };
 use super::*;
 use serde_json::json;
-use servo_agent_sdk::palette::{Code, Role};
+use servo_agent_sdk::palette::{Code, Ground, Role};
 use std::fs;
 
 /// A servo home whose themes directory holds `files`, and the environment
@@ -255,10 +255,63 @@ fn rejected(sources: &Sources) -> ConfigError {
 }
 
 #[test]
-fn dark_is_the_theme_when_nothing_selects_one() {
+fn the_theme_follows_the_terminal_when_nothing_selects_one() {
     let (dir, _) = home(&[]);
-    assert_eq!(selected(&sources(&dir, None)), Theme::dark());
-    assert_eq!(selected(&sources(&dir, Some("{}"))), Theme::dark());
+    let auto = Theme::builtin("auto").unwrap();
+    assert!(auto.follows_page());
+    assert_eq!(selected(&sources(&dir, None)), auto);
+    assert_eq!(selected(&sources(&dir, Some("{}"))), auto);
+}
+
+#[test]
+fn an_object_names_a_theme_for_each_page() {
+    let (dir, _) = home(&[("dusk.json", r#"{ "extends": "dark-high-contrast" }"#)]);
+    let named = |theme: &str| sources(&dir, Some(&format!(r#"{{ "theme": {theme} }}"#)));
+    let theme = selected(&named(r#"{ "dark": "dusk" }"#));
+    let dusk = Theme::builtin("dark-high-contrast").unwrap().named("dusk");
+    let light = Theme::builtin("light").unwrap();
+    assert_eq!(theme, Theme::following(dusk.clone(), light.clone()));
+    let role = Role::Prose;
+    let (on_dark, on_light) = (theme.on(Some(Ground::Dark)), theme.on(Some(Ground::Paper)));
+    assert_eq!(on_dark.role(role), dusk.role(role));
+    assert_eq!(on_light.role(role), light.role(role));
+    assert_eq!(on_light.ground(), Ground::Paper);
+
+    // The variable goes before both.
+    let ansi = named(r#"{ "dark": "dusk" }"#).with_env("SERVO_THEME", "ansi");
+    assert_eq!(selected(&ansi).name(), "ansi");
+
+    for (theme, problem) in [
+        (
+            r#"{ "dark": "auto" }"#,
+            "sets theme.dark to auto, which is not a theme for one page",
+        ),
+        (
+            r#"{ "light": "nope" }"#,
+            "sets theme.light to nope, which is not a theme for one page",
+        ),
+        (
+            r#"{ "dusk": "dark" }"#,
+            "sets theme.dusk, which this build does not read",
+        ),
+        (
+            r#"{ "dark": 5 }"#,
+            "sets theme.dark to a value where a string is expected",
+        ),
+    ] {
+        assert_eq!(rejected(&named(theme)).problem(), problem, "{theme}");
+    }
+}
+
+#[test]
+fn a_theme_file_cannot_extend_the_one_that_follows_the_terminal() {
+    let (dir, _) = home(&[("mine.json", r#"{ "extends": "auto" }"#)]);
+    let refused = rejected(&sources(&dir, Some(r#"{ "theme": "mine" }"#)));
+    assert!(
+        refused.problem().ends_with("which cannot be a base"),
+        "{}",
+        refused.problem()
+    );
 }
 
 #[test]
@@ -341,7 +394,7 @@ fn an_unknown_theme_is_refused_naming_where_it_came_from_and_what_exists() {
     assert_eq!(file.problem(), "sets theme to nope, which is not a theme");
     assert_eq!(
         file.hint(),
-        "use one of: dark, light, dark-high-contrast, light-high-contrast, ansi, mine"
+        "use one of: auto, dark, light, dark-high-contrast, light-high-contrast, ansi, mine"
     );
 
     let variable = rejected(&sources(&dir, None).with_env("SERVO_THEME", "nope"));
@@ -411,6 +464,7 @@ fn the_built_ins_are_listed_first_then_the_files_by_name() {
     assert_eq!(
         names(&list),
         [
+            "auto",
             "dark",
             "light",
             "dark-high-contrast",
@@ -421,7 +475,7 @@ fn the_built_ins_are_listed_first_then_the_files_by_name() {
             "zed"
         ]
     );
-    for entry in &list.entries[..5] {
+    for entry in &list.entries[..6] {
         assert_eq!(
             (&entry.path, &entry.error),
             (&None, &None),
@@ -429,7 +483,7 @@ fn the_built_ins_are_listed_first_then_the_files_by_name() {
             entry.name
         );
     }
-    let alpha = &list.entries[5];
+    let alpha = &list.entries[6];
     assert_eq!(alpha.path, Some(dir.path().join("themes/alpha.json")));
     assert_eq!(alpha.error, None);
     assert_eq!(list.overridden_by, None);
@@ -451,8 +505,8 @@ fn a_file_named_like_a_built_in_is_listed_as_shadowed_and_never_read() {
     let (dir, _) = home(&[("dark.json", "{ not even json")]);
     let list = list_themes(&sources(&dir, None));
 
-    assert_eq!(list.entries.len(), 6);
-    let shadow = &list.entries[5];
+    assert_eq!(list.entries.len(), 7);
+    let shadow = &list.entries[6];
     assert_eq!(shadow.name, "dark");
     assert_eq!(shadow.path, Some(dir.path().join("themes/dark.json")));
     assert_eq!(
@@ -544,7 +598,7 @@ fn a_theme_is_loaded_by_name_for_a_surface_that_lets_a_person_pick() {
     assert_eq!(unknown.problem(), "nope is not a theme");
     assert_eq!(
         unknown.hint(),
-        "use one of: dark, light, dark-high-contrast, light-high-contrast, ansi, bad, mine"
+        "use one of: auto, dark, light, dark-high-contrast, light-high-contrast, ansi, bad, mine"
     );
     let broken = load_theme(&sources, "bad").unwrap_err();
     let file = dir.path().join("themes/bad.json").display().to_string();

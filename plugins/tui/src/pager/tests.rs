@@ -843,8 +843,8 @@ fn a_page_says_what_an_action_does_in_the_words_of_its_label() {
         ("See the changes", "Reading the changes"),
         ("Stop and open", "Stopping"),
         ("Log in again", "Logging in again"),
-        ("Use the default", "Working"),
-        ("", "Working"),
+        ("Use the default", "Using the default"),
+        ("Automatic: on", "Automatic: on"),
     ] {
         assert_eq!(doing(label), says, "{label}");
     }

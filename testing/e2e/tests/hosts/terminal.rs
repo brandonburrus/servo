@@ -129,10 +129,14 @@ impl Terminal {
 
     /// What a person sees.
     pub(crate) fn text(&self) -> String {
+        self.screen().text()
+    }
+
+    fn screen(&self) -> Screen {
         let (columns, rows) = self.size;
         let mut screen = Screen::new(columns.into(), rows.into());
         screen.feed(&String::from_utf8_lossy(&self.written));
-        screen.text()
+        screen
     }
 
     /// What was written after the screen was given back, as a program that fails says why.
@@ -195,8 +199,12 @@ impl Terminal {
 
     /// Read until `so` is true of the screen.
     pub(crate) fn until(&mut self, what: &str, so: impl Fn(&str) -> bool) {
+        self.until_screen(what, |screen| so(&screen.text()));
+    }
+
+    fn until_screen(&mut self, what: &str, so: impl Fn(&Screen) -> bool) {
         let give_up = Instant::now() + PATIENCE;
-        while !so(&self.text()) {
+        while !so(&self.screen()) {
             assert!(Instant::now() < give_up, "never {what}:\n{}", self.text());
             if let Ok(more) = self.seen.recv_timeout(Duration::from_millis(50)) {
                 self.written.extend(more);
@@ -226,25 +234,37 @@ impl Terminal {
     /// Press `key` until the screen shows `wanted`: a question takes none until it has stood
     /// long enough to be read. Each press has longer than that to work before the next.
     pub(crate) fn press_until(&mut self, key: &str, wanted: &str) {
-        self.press(key, &format!("showed {wanted:?}"), |text| {
-            text.contains(wanted)
+        self.press(key, &format!("showed {wanted:?}"), |screen| {
+            screen.text().contains(wanted)
+        });
+    }
+
+    /// Wait until the row that starts with `row` is the marked one.
+    pub(crate) fn wait_until_marked(&mut self, row: &str) {
+        self.until_screen(&format!("marked {row:?}"), |screen| screen.selects(row));
+    }
+
+    /// Press `key` until the row that starts with `row` is the marked one.
+    pub(crate) fn mark(&mut self, key: &str, row: &str) {
+        self.press(key, &format!("marked {row:?}"), |screen| {
+            screen.selects(row)
         });
     }
 
     /// Press `key` until the screen no longer shows `unwanted`.
     pub(crate) fn press_until_gone(&mut self, key: &str, unwanted: &str) {
-        self.press(key, &format!("dropped {unwanted:?}"), |text| {
-            !text.contains(unwanted)
+        self.press(key, &format!("dropped {unwanted:?}"), |screen| {
+            !screen.text().contains(unwanted)
         });
     }
 
-    fn press(&mut self, key: &str, what: &str, so: impl Fn(&str) -> bool) {
+    fn press(&mut self, key: &str, what: &str, so: impl Fn(&Screen) -> bool) {
         let give_up = Instant::now() + PATIENCE;
-        while !so(&self.text()) {
+        while !so(&self.screen()) {
             assert!(Instant::now() < give_up, "never {what}:\n{}", self.text());
             self.type_at(key);
             let pressed = Instant::now();
-            while pressed.elapsed() < Duration::from_millis(700) && !so(&self.text()) {
+            while pressed.elapsed() < Duration::from_millis(700) && !so(&self.screen()) {
                 if let Ok(more) = self.seen.recv_timeout(Duration::from_millis(20)) {
                     self.written.extend(more);
                 }

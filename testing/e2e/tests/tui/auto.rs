@@ -219,7 +219,7 @@ fn only_what_the_owner_typed_and_answered_reaches_the_reviewer() {
     surface.wait_until_idle();
     surface.type_at("ask me\r");
     // The command that asks holds the question too, and is on screen before the box.
-    surface.wait_for("\u{203a} Staging");
+    surface.wait_for_selected("Staging");
     surface.mark("j", "Production");
     surface.press_until_gone("\r", "Which target?");
     surface.wait_for("third done");

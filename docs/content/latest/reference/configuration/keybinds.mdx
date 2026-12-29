@@ -218,13 +218,17 @@ In a terminal that reports the mouse, a click does what the keys do:
 | Click on | What happens |
 |---|---|
 | An item in the conversation | It opens or closes. |
-| The prompt | The cursor goes there. |
+| The language above a code block, such as `rust` | The code is copied. |
+| The prompt | The cursor goes there. On a [misspelled word](/reference/built-in-plugins/tui/#spelling), its corrections open too. |
 | A row of a list, table, picker, or completion list | The row is selected. Another click takes it, as `Enter` does. |
 | A view, a scope, or a part of the path | It opens. |
 | A key on the status line, such as `Ctrl+O Browse` | The same as pressing the key. |
 | An answer to a question from the model | It is selected. Another click sends it. Where you can choose several, each click checks or clears one. |
 | An answer about permission, approval, trust, a proposed automation, a push by `/auto-merge`, a goal at its limit, leaving, or deleting a session | It is selected and nothing else. Press `Enter` to choose it. |
 | A key that installs or updates an Agent Plugin, or approves a memory | Nothing. Press the key. |
+
+In a conversation, what takes a click lights up when the mouse is over it, and the
+status line says what the click does, such as `Click Open`.
 
 While Servo holds the mouse, most terminals still let you select text with `Shift` held
 (`Option` on some macOS terminals). `/copy` copies the last reply without selecting.
@@ -407,9 +411,9 @@ other key, and the mouse wheel, does nothing.
 
 When the model asks you a question through `ask-user`, a question box takes the
 prompt's place. Its title is `Question` unless the model sets one with `-t`. The
-status line above it says `Waiting for user input...` while the box is up,
+status line above it says `Waiting for your answer` while the box is up,
 unless an operation is waiting for the OS keychain, which takes the line with
-`Waiting for OS Keychain...`.
+`Waiting for you to unlock the keychain`.
 
 A free-form question answers in a multiline editor; a choice question shows
 one-line options as a single-select or multi-select list plus an optional
@@ -437,10 +441,10 @@ non-blank.
 The prompt's `submit_alternate` keys also submit.
 
 Status hints name `Enter Submit`, `Shift+Enter Newline`, and `Esc Decline` for
-free-form; `j+k Move`, `Tab Context`, `Enter Choose`, and `Esc Decline` for
-single-select; and `j+k Move`, `Space Toggle`, `Tab Context`, `Enter Submit`,
-and `Esc Decline` for multi-select. Focused context shows `Shift+Enter Newline`,
-`Tab Choices`, `Enter Submit`, and `Esc Decline`.
+free-form; `↑↓ Move`, `Enter Choose`, `Tab Context`, and `Esc Decline` for
+single-select; and `↑↓ Move`, `Space Toggle`, `Enter Submit`, `Tab Context`,
+and `Esc Decline` for multi-select. Focused context shows `Enter Submit`,
+`Shift+Enter Newline`, `Tab Choices`, and `Esc Decline`.
 
 An approval, permission, or startup question takes precedence and hides this box without
 discarding the draft, chosen options, or context. The turn and total duration
@@ -832,6 +836,7 @@ changed: naming it in the file is a warning.
 | `cycle_permissions` | `ctrl+p` | | Move this session to the next permission mode. |
 | `dictate` | `ctrl+t` | | Start or stop [dictation](/reference/slash-commands/voice/), when a plugin provides it. |
 | `search_prompts` | `ctrl+r` | | List [earlier prompts](#earlier-prompts) to use one again. In vim's NORMAL mode the default key is redo. |
+| `spelling` | `ctrl+s` | | Correct a [misspelled word](/reference/built-in-plugins/tui/#spelling). Press it again for the word before it. |
 | `attach_clipboard` | `ctrl+v` | | [Attach the image](/reference/built-in-plugins/tui/#attached-files) on the clipboard. |
 | `answer_agent` | `ctrl+y` | | Open the permission questions that agents wait on, and keep the draft. |
 | `edit_first_queued` | `alt+up` | | Open the next message to be sent in the prompt. |

@@ -9,9 +9,9 @@ use std::collections::VecDeque;
 use futures::future::BoxFuture;
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_sdk::{
-    CommandDoc, HelpEntry, HelpSection, HelpTopic, OpenPage, PageAct, PageAnswer, PageChoice,
-    PageContent, PageField, PagePreview, PageQuestion, SessionDriver as _, SlashCommandOptions,
-    StoredSession,
+    CommandActivity, CommandDoc, HelpEntry, HelpSection, HelpTopic, OpenPage, PageAct, PageAnswer,
+    PageChoice, PageContent, PageField, PagePreview, PageQuestion, SessionDriver as _,
+    SlashCommandOptions, StoredSession,
 };
 use tokio::sync::Notify;
 
@@ -315,6 +315,10 @@ impl SlashCommand for Rich {
 
     fn summary(&self) -> &str {
         "Has it all"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     fn usage(&self) -> &str {

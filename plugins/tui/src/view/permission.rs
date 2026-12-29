@@ -61,6 +61,8 @@ struct Foot {
 /// The box as it is drawn.
 struct Plan {
     rows: Vec<Row>,
+    /// The rows the person is on.
+    on: Range<usize>,
     answers: Vec<(usize, usize)>,
     caret: Option<(usize, usize)>,
     read: Read,
@@ -110,6 +112,7 @@ pub(super) fn draw(
     }
     drawn.push(field_edge('╰', '╯', width, border));
     frame.render_widget(Paragraph::new(drawn), area);
+    crate::list::select(frame.buffer_mut(), area, plan.on, view.palette);
     if let Some((row, column)) = plan.caret.filter(|_| cursor) {
         let x = area.x + (FIELD_INSET + column) as u16;
         let y = area.y + 1 + row as u16;
@@ -136,34 +139,29 @@ pub(super) fn hints(view: &View<'_>, ask: &Ask) -> Vec<Hint> {
             verb: verb.into(),
         })
     };
-    let no = hint(KeyAction::ApprovalDeny, "No");
+    let no = hint(KeyAction::ApprovalDeny, "Decline");
     let hints = match ask.stage {
         Stage::Answering => [
-            moving(
-                keys,
-                KeyAction::ApprovalPrevious,
-                KeyAction::ApprovalNext,
-                false,
-            ),
-            tab("Reason"),
+            moving(keys, KeyAction::ApprovalPrevious, KeyAction::ApprovalNext),
             hint(KeyAction::ApprovalChoose, "Choose"),
+            tab("Reason"),
             no,
         ],
         Stage::Reasoning => [
             None,
-            tab("Answers"),
             hint(KeyAction::ApprovalChoose, "Refuse"),
+            tab("Answers"),
             no,
         ],
         Stage::Remembering | Stage::Allowing => {
             let last = ask.at + 1 >= ask.fields.len();
             [
                 None,
-                tab("Answers"),
                 hint(
                     KeyAction::ApprovalChoose,
                     if last { "Allow" } else { "Next" },
                 ),
+                tab("Answers"),
                 no,
             ]
         }
@@ -198,7 +196,7 @@ fn edge(view: &View<'_>, ask: &Ask, width: usize) -> Line<'static> {
     if !label.is_empty() {
         spans.extend([
             Span::raw(" "),
-            Span::styled(label, view.palette.style(Role::Accent)),
+            Span::styled(label, view.palette.style(Role::Prose)),
             Span::raw(" "),
         ]);
     }
@@ -260,10 +258,19 @@ fn plan(view: &View<'_>, ask: &Ask, inner: usize, rows: usize) -> Plan {
         let row = row.checked_sub(first).filter(|row| *row < answering)?;
         Some((ahead + row, answer))
     };
+    // A reason that is typed is not one of the rows to choose from.
+    let on = match ask.stage {
+        Stage::Reasoning => 0..0,
+        _ => {
+            let at = |row: usize| ahead + row.saturating_sub(first).min(answering);
+            at(foot.focus.start)..at(foot.focus.end)
+        }
+    };
     let answers = foot.answers.into_iter().filter_map(on_screen).collect();
     drawn.extend(foot.rows.into_iter().skip(first).take(answering));
     Plan {
         rows: drawn,
+        on,
         answers,
         caret,
         read,
@@ -447,34 +454,28 @@ fn globs(ask: &Ask, inner: usize, palette: &Palette, air: usize, entries: bool) 
     }
     let mut focus = 0..0;
     let mut caret = None;
-    let room = inner.saturating_sub(2).max(1);
     for (index, field) in ask.fields.iter().enumerate() {
         let start = rows.len();
         let text = field.input.text();
         let picked = index == ask.at;
-        for (row, part) in prompt_lines(text, room).into_iter().enumerate() {
-            let mark = if picked && row == 0 { "› " } else { "  " };
-            rows.push(vec![
-                Span::styled(mark, palette.style(Role::Accent)),
-                Span::raw(part),
-            ]);
-        }
+        let parts = prompt_lines(text, inner).into_iter();
+        rows.extend(parts.map(|part| vec![Span::raw(part)]));
         let (said, role) = match &field.fit {
             Fit::Covers(said) => (said, Role::Dim),
             Fit::Misses(said) => (said, Role::Warn),
             Fit::Invalid(said) => (said, Role::Alert),
         };
         let said = toned(said, palette.style(role));
-        hang(&mut rows, "  ", said, inner, palette);
+        hang(&mut rows, "", said, inner, palette);
         if let Some(entry) = entry(field).filter(|_| entries) {
             let said = format!("adds {entry} to permissions.commands in your config");
             let said = toned(&said, palette.style(Role::Dim));
-            hang(&mut rows, "  ", said, inner, palette);
+            hang(&mut rows, "", said, inner, palette);
         }
         if picked {
             focus = start..rows.len();
-            let (row, column) = prompt_cursor(text, field.input.cursor(), room);
-            caret = Some((start + row, column + 2));
+            let (row, column) = prompt_cursor(text, field.input.cursor(), inner);
+            caret = Some((start + row, column));
         }
     }
     Foot {
@@ -505,7 +506,7 @@ fn answers(ask: &Ask, inner: usize, palette: &Palette, air: usize, whole: bool) 
     for (index, answer) in ask.answers.iter().enumerate() {
         if !whole && index > 0 {
             let said = match index {
-                1 => clip("  Read the whole command to see every answer", inner),
+                1 => clip("Read the whole command to see every answer", inner),
                 _ => String::new(),
             };
             rows.push(vec![Span::styled(said, dim)]);
@@ -516,13 +517,9 @@ fn answers(ask: &Ask, inner: usize, palette: &Palette, air: usize, whole: bool) 
         if picked {
             focus = rows.len()..rows.len() + 1;
         }
-        let (mark, role) = match picked {
-            true => ("› ", Role::Accent),
-            false => ("  ", Role::Prose),
-        };
         rows.push(vec![Span::styled(
-            clip(&format!("{mark}{}", label(*answer)), inner),
-            palette.style(role),
+            clip(label(*answer), inner),
+            palette.style(Role::Prose),
         )]);
     }
     let mut caret = None;

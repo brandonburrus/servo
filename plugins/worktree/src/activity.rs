@@ -42,7 +42,7 @@ impl Activity {
 
     fn label(&self) -> Option<&'static str> {
         if self.adding.load(Ordering::Relaxed) > 0 {
-            Some("Creating new worktree")
+            Some("Creating a worktree")
         } else if self.removing.load(Ordering::Relaxed) > 0 {
             Some("Removing worktree")
         } else {

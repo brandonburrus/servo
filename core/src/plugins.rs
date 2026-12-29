@@ -1184,6 +1184,16 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
     for registered in contributions.slash_commands() {
         let command = registered.item();
         let canonical = command.name();
+        if !command.activity().is_proper() {
+            return Err(PluginError::new(
+                format!(
+                    "the {} plugin does not say properly what /{canonical} does while it runs",
+                    registered.plugin()
+                ),
+                "begin each text of its activity with a capital letter, as in `Opening jobs`, and \
+                 leave out the command's name and the full stop",
+            ));
+        }
         let mut spellings = vec![canonical];
         spellings.extend(command.aliases());
         for spelling in spellings {

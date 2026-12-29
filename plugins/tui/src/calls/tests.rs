@@ -1223,7 +1223,7 @@ async fn closing_the_previous_session_outlives_the_switch_but_not_the_surface() 
     desk.shows(CLOSING).await;
     desk.press(KeyCode::Enter, KeyModifiers::NONE);
     desk.until("sent", |_| took(&next) == ["start over"]).await;
-    desk.shows("Thinking").await;
+    desk.shows("Working").await;
     assert!(!desk.screen().contains(CLOSING), "{}", desk.screen());
     next.finish_turn(TurnReason::Completed);
     desk.shows(CLOSING).await;

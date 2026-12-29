@@ -142,6 +142,21 @@ pub(crate) struct Mention {
 /// What a sentence puts after a word, which the session takes off the end of a name too.
 const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
 
+/// The paths that `mention` may mean, `@` and quotes and all, the likeliest first.
+pub(crate) fn paths(mention: &str) -> Vec<&str> {
+    let path = mention.strip_prefix('@').unwrap_or(mention);
+    let quoted = path.strip_prefix('"').and_then(|it| it.strip_suffix('"'));
+    if let Some(quoted) = quoted {
+        return vec![quoted];
+    }
+    let bare = path.trim_end_matches(TRAILING);
+    let mut paths = vec![path];
+    if !bare.is_empty() && bare != path {
+        paths.push(bare);
+    }
+    paths
+}
+
 /// The files that are named at `expand` in the words of `draft`.
 pub(crate) fn mentions(draft: &Draft, expand: &[Range<usize>]) -> Vec<Mention> {
     let words = draft.words();
@@ -150,22 +165,9 @@ pub(crate) fn mentions(draft: &Draft, expand: &[Range<usize>]) -> Vec<Mention> {
         let written = expand
             .contains(&in_words)
             .then(|| words.get(in_words.clone()))??;
-        let path = written.strip_prefix('@')?;
-        let quoted = path.strip_prefix('"').and_then(|it| it.strip_suffix('"'));
-        let paths = match quoted {
-            Some(quoted) => vec![quoted.to_owned()],
-            None => {
-                let bare = path.trim_end_matches(TRAILING);
-                let mut paths = vec![path.to_owned()];
-                if !bare.is_empty() && bare != path {
-                    paths.push(bare.to_owned());
-                }
-                paths
-            }
-        };
         Some(Mention {
             range: in_words,
-            paths,
+            paths: paths(written).into_iter().map(str::to_owned).collect(),
             typed_here: draft.typed_here_at(range.start),
         })
     });

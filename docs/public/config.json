@@ -2111,9 +2111,25 @@
       "type": "object"
     },
     "theme": {
-      "default": "dark",
-      "description": "The theme Servo draws with.",
-      "type": "string"
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "dark": {
+              "type": "string"
+            },
+            "light": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      ],
+      "default": "auto",
+      "description": "The theme Servo draws with. `auto` is `dark` or `light`, whichever the terminal's background is, and an object with `dark` and `light` names two themes of your own for them."
     },
     "trust": {
       "additionalProperties": false,

@@ -24,8 +24,8 @@ use crate::attention::Standing;
 use crate::browser::{Browser, Sheet};
 use crate::changes::{ChangeSet, ChangeView, FileDiff};
 use crate::frontend::{
-    CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan,
-    SwitchTo, Switched,
+    CommandActivity, CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot,
+    PromptAdornmentSpan, SwitchTo, Switched,
 };
 use crate::manager::Presentation;
 use crate::offers::{ModelOffers, ModelPick};
@@ -2149,6 +2149,10 @@ impl GuardState {
 pub struct SlashState {
     #[serde(flatten)]
     pub doc: CommandDoc,
+    /// What it does, for the line that says so while it runs. A host from before there was
+    /// one says nothing.
+    #[serde(default)]
+    pub activity: CommandActivity,
     /// Whether [`CancelSlash`] stops it.
     pub cancellable: bool,
     /// Whether the typed line is shown in the conversation.
@@ -2161,9 +2165,15 @@ pub struct SlashState {
 
 impl SlashState {
     #[must_use]
-    pub fn new(doc: CommandDoc, cancellable: bool, echoed: bool) -> Self {
+    pub fn new(
+        doc: CommandDoc,
+        activity: CommandActivity,
+        cancellable: bool,
+        echoed: bool,
+    ) -> Self {
         Self {
             doc,
+            activity,
             cancellable,
             echoed,
             opens: false,

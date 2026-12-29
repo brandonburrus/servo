@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    FrontendServices, ListFilter, NoticeKind, Result, SessionHandle, SlashCommand, StoredSession,
-    SwitchTo,
+    CommandActivity, FrontendServices, ListFilter, NoticeKind, Result, SessionHandle, SlashCommand,
+    StoredSession, SwitchTo,
 };
 
 use crate::Memory;
@@ -39,6 +39,10 @@ impl SlashCommand for MemorySlash {
 
     fn summary(&self) -> &str {
         SUMMARY
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening memories")
     }
 
     fn opens(&self) -> bool {

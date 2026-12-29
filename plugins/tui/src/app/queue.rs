@@ -12,7 +12,7 @@ impl Conversation {
         self.queue.left_unsent(unsent);
         // A message can wait with no turn before it, as for the provider's key.
         if self.queue.owes() && !self.status.busy() {
-            self.status = Status::Thinking;
+            self.status = Status::Working;
         }
     }
 

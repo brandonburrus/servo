@@ -17,4 +17,4 @@ expression: "drawn_at(&view, 60, 16)"
  │ Line 6 of a prompt that is long enough to wrap around  │
  │ the edge of a narrow page.                             │
  ╰──────────────────────────────────────────── 1–12 of 60 ╯
- Sonnet 5             j+k Scroll  PgUp/PgDn Page  Esc Close
+ Sonnet 5              ↑↓ Scroll  PgUp/PgDn Page  Esc Close

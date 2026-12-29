@@ -1,4 +1,8 @@
 ---
+import PromptArrow from './PromptArrow.astro';
+import PromptLights from './PromptLights.astro';
+import ServoMark from './ServoMark.astro';
+
 // The archived editions draw their mocks with this component too, so a part that is newer
 // than they are is drawn only when a page asks for it, and a default stays as it was.
 interface Props {
@@ -14,6 +18,8 @@ interface Props {
   took?: string;
   /** The first tip, which an empty conversation has. */
   tip?: boolean;
+  /** The prompt of 0.24.0 and later, with lights on its border, and the mark behind a tip. */
+  lights?: boolean;
   placeholder?: string;
   prompt?: string;
   status?: 'idle' | 'busy';
@@ -35,6 +41,7 @@ const {
   effort,
   took,
   tip = false,
+  lights = false,
   placeholder,
   prompt = '',
   status = 'idle',
@@ -83,6 +90,7 @@ const moreCount = queued.length - queuedShown.length;
     </div>
 
     <div class="tui-mock-transcript">
+      {lights && tip && <ServoMark />}
       <slot />
       {took && (
         <div class="tui-end">
@@ -121,7 +129,8 @@ const moreCount = queued.length - queuedShown.length;
       </div>
     )}
 
-    <div class="tui-mock-field" data-action={action}>
+    <div class:list={['tui-mock-field', { 'tui-mock-field--lit': lights }]} data-action={action}>
+      {lights && <PromptLights />}
       <span class="tui-mock-prompt">
         {hasPrompt ? prompt : !placeholder && '\u00a0'}
         {(action !== 'idle' || placeholder) && (
@@ -131,7 +140,7 @@ const moreCount = queued.length - queuedShown.length;
       </span>
       <span class="tui-mock-action">
         {action === 'steer' && <span class="tui-mock-queue-word">Steer</span>}
-        <span class="tui-mock-arrow" aria-hidden="true">→</span>
+        <span class="tui-mock-arrow" aria-hidden="true">{lights ? <PromptArrow /> : '→'}</span>
       </span>
     </div>
 
@@ -146,7 +155,7 @@ const moreCount = queued.length - queuedShown.length;
         </span>
         <span class="tui-mock-hint">
           <kbd>Ctrl</kbd><span class="tui-mock-plus">+</span><kbd>O</kbd>
-          <span class="tui-mock-verb">Expand</span>
+          <span class="tui-mock-verb">{lights ? 'Browse' : 'Expand'}</span>
         </span>
         {busy && (
           <span class="tui-mock-hint">

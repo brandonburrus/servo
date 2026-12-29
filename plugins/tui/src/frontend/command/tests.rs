@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::{Error, NewSession, SlashCommand, SwitchTo, TurnReason};
+use servo_agent_sdk::{CommandActivity, Error, NewSession, SlashCommand, SwitchTo, TurnReason};
 
 use super::*;
 use crate::app::{Action, Block};
@@ -138,6 +138,10 @@ impl SlashCommand for Switches {
         "moves the branch"
     }
 
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
+    }
+
     async fn run(
         &self,
         _args: &str,
@@ -175,6 +179,10 @@ impl SlashCommand for Unseen {
 
     fn summary(&self) -> &str {
         "keeps its line off the screen"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     fn echoed(&self) -> bool {
@@ -239,6 +247,10 @@ impl SlashCommand for Stalls {
 
     fn summary(&self) -> &str {
         "opens a session and never finishes"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     fn cancellable(&self) -> bool {
@@ -401,6 +413,10 @@ impl SlashCommand for Runs {
         "records that it ran"
     }
 
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
+    }
+
     fn echoed(&self) -> bool {
         false
     }
@@ -462,6 +478,10 @@ impl SlashCommand for Stands {
 
     fn summary(&self) -> &str {
         "stands"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     fn cancellable(&self) -> bool {
@@ -631,6 +651,10 @@ impl SlashCommand for Does {
 
     fn summary(&self) -> &str {
         "does it"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     async fn run(

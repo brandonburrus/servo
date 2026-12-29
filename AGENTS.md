@@ -33,8 +33,8 @@ Breaking one of these is a design change, not a refactor, and needs an ADR in
 - **Sandboxing is the executor's job**, not the tool's. A different sandbox is a
   different `Executor`.
 - **Plugins depend only on the SDK** (`task deps:rule`), which is MIT. Everything
-  else is FSL-1.1-MIT, except the vendored `scripts/okf/` (Apache-2.0), which stays
-  unmodified.
+  else is FSL-1.1-MIT, except the vendored `scripts/okf/` (Apache-2.0) and the
+  dictionary in `plugins/tui/src/proof/` (`en_US.LICENSE`), which stay unmodified.
 - **Names are prefixed `servo-agent`**, because `servo` is Mozilla's on crates.io.
   The CLI crate is `servo-agent` and its `[[bin]]` is still `servo`.
 - **Releases go through `/release`**, never by hand: no `cargo publish`, release

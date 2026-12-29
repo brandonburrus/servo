@@ -105,7 +105,7 @@ impl StatusContribution for KeychainStatus {
     fn status(&self) -> Option<String> {
         self.0
             .any()
-            .then(|| "Waiting for OS Keychain...".to_owned())
+            .then(|| "Waiting for you to unlock the keychain".to_owned())
     }
 
     fn needs_owner(&self) -> Option<OwnerNeed> {
