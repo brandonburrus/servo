@@ -102,7 +102,7 @@ impl Permissions {
 
         let desk = self.state().desk.clone().ok_or_else(|| {
             servo_agent_sdk::Error::Invalid(
-                "this session cannot ask its owner to allow a local port".to_owned(),
+                "this session cannot ask the user to allow a local port".to_owned(),
             )
         })?;
         let grant_id = desk.next_grant_id();
@@ -237,7 +237,7 @@ impl Permissions {
         }
         if resolved == GrantDecision::Deny {
             return Err(servo_agent_sdk::Error::Invalid(format!(
-                "the owner refused this job listening on {}",
+                "the user refused this job listening on {}",
                 ports_text(&missing)
             )));
         }

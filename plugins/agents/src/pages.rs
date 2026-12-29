@@ -27,7 +27,8 @@ same files as everyone else there.";
 
 const LIST: &str = "usage: agent list [--all] [--json]
 
-List this session's agents, one line each. Agent 3's own agent 1 is called 3.1.
+List this session's agents, one line each: id, name, state, requests, cost, and time.
+Agent 3's own agent 1 is called 3.1.
 
 Options:
   --all   also list the agents below them
@@ -47,8 +48,8 @@ failure.";
 
 const STOP: &str = "usage: agent stop <id>...
 
-Stop agents and everything they started, and print how each of them stands. When one of
-the ids is unknown, nothing is stopped.
+Stop agents and everything they started, and print how each of them stands and what one
+with a worktree left in it. When one of the ids is unknown, nothing is stopped.
 
 Exit codes: 0 on success, 2 for bad usage or an unknown id, 1 for any other failure.";
 

@@ -66,7 +66,7 @@ async fn the_model_reads_how_the_goal_stands() {
     assert_eq!(code, 0);
     for part in [
         "all tests pass\n\nState: Working\n",
-        "The owner's check: cargo test (not run yet)",
+        "The user's check: cargo test (not run yet)",
         "Spent: $0.00 of $5.00",
         "Turns that Servo started: 0 of 50",
     ] {

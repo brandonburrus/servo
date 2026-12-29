@@ -310,7 +310,7 @@ fn a_run_shows_its_owner_a_notification_and_another_session_cannot() {
 
     place.servo(&["run", "say hello"]);
     let requests = place.mock.requests();
-    let listed = "Show the owner a notification.";
+    let listed = "Show the user a notification.";
     assert!(requests[0].to_string().contains(listed));
     assert!(!requests[2].to_string().contains(listed));
     let answer = messages(&requests[3]).last().expect("a message");
@@ -343,7 +343,7 @@ fn a_run_in_a_session_of_its_owners_can_notify_them_until_it_is_over() {
     place.servo(&["session", "send", session, "say hello again"]);
     place.servo(&["session", "wait", session]);
     let requests = place.mock.requests();
-    let listed = "Show the owner a notification.";
+    let listed = "Show the user a notification.";
     assert!(!requests[0].to_string().contains(listed));
     // The prompt stays as it was, and a message says it.
     assert_eq!(messages(&requests[0])[0], messages(&requests[1])[0]);

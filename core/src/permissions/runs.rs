@@ -10,10 +10,9 @@ use servo_agent_sdk::folded_name;
 use super::find::{FindWord, read_find};
 use super::line::{Text, Word};
 use super::links::{hops, plain};
-use super::options::{Given, Grammar, leading};
+use super::options::{Given, Grammar, leading, unclear_at};
 use super::walk::{Flow, Scope, Stdin, Walker, add_place, is_name, is_number, moved};
 
-const UNCLEAR: &str = "what a command starts cannot be told";
 const INPUT: &str = "a shell takes its script from its input";
 
 const EXEC: Grammar = Grammar {
@@ -131,7 +130,13 @@ impl Walker<'_> {
     /// Take in a command, and everything it starts.
     pub(super) fn run(&mut self, words: Vec<Word>, scope: &Scope, stdin: &Stdin) -> Flow {
         let Some(name) = words.first().and_then(Word::known).map(str::to_owned) else {
-            self.fail("a command's name is known only when it runs");
+            let why = match words.first().map(|word| self.quoted(word)) {
+                Some(name) if name.starts_with('`') => {
+                    format!("the command name {name} is only known when it runs")
+                }
+                _ => "a command's name is only known when it runs".to_owned(),
+            };
+            self.fail(&why);
             return Flow::stay(scope);
         };
         // `time -- rm x` runs `rm` in some shells, and no program has such a name.
@@ -158,7 +163,7 @@ impl Walker<'_> {
             "exec" => self.exec(rest, inner, stdin),
             "nohup" => {
                 self.reading.nohup |= self.tracked == 0 && !rest.is_empty();
-                self.simple_wrapper(rest, &Grammar::NONE, &inner, stdin);
+                self.simple_wrapper(&program, rest, &Grammar::NONE, &inner, stdin);
             }
             "wait" | "pkill" | "killall" => {
                 self.end_background();
@@ -172,8 +177,8 @@ impl Walker<'_> {
                 }
                 self.check_builtin(&program, rest, scope);
             }
-            "time" => self.simple_wrapper(rest, &TIME, &inner, stdin),
-            "nice" => self.simple_wrapper(rest, &NICE, &inner, stdin),
+            "time" => self.simple_wrapper(&program, rest, &TIME, &inner, stdin),
+            "nice" => self.simple_wrapper(&program, rest, &NICE, &inner, stdin),
             "timeout" => self.timeout(rest, &inner, stdin),
             "env" => self.env(rest.to_vec(), inner, stdin),
             "sudo" => self.sudo(rest, inner, stdin),
@@ -204,16 +209,28 @@ impl Walker<'_> {
     }
 
     /// The options in front of what a wrapper starts, and where that is.
-    fn wrapped(&mut self, rest: &[Word], grammar: &Grammar) -> Option<(Vec<Given>, usize)> {
+    fn wrapped(
+        &mut self,
+        program: &str,
+        rest: &[Word],
+        grammar: &Grammar,
+    ) -> Option<(Vec<Given>, usize)> {
         let read = leading(rest, grammar);
         if read.is_none() {
-            self.fail(UNCLEAR);
+            self.fail_at(program, rest, unclear_at(rest, grammar));
         }
         read
     }
 
-    fn simple_wrapper(&mut self, rest: &[Word], grammar: &Grammar, scope: &Scope, stdin: &Stdin) {
-        if let Some((_, at)) = self.wrapped(rest, grammar)
+    fn simple_wrapper(
+        &mut self,
+        program: &str,
+        rest: &[Word],
+        grammar: &Grammar,
+        scope: &Scope,
+        stdin: &Stdin,
+    ) {
+        if let Some((_, at)) = self.wrapped(program, rest, grammar)
             && at < rest.len()
         {
             self.run(rest[at..].to_vec(), scope, stdin);
@@ -221,7 +238,7 @@ impl Walker<'_> {
     }
 
     fn command_builtin(&mut self, rest: &[Word], scope: &Scope, stdin: &Stdin) -> Flow {
-        match self.wrapped(rest, &COMMAND) {
+        match self.wrapped("command", rest, &COMMAND) {
             // `-v` only says what the name is.
             Some((options, at)) if at < rest.len() && !has(&options, &["v", "V"]) => {
                 self.run(rest[at..].to_vec(), scope, stdin)
@@ -231,7 +248,7 @@ impl Walker<'_> {
     }
 
     fn exec(&mut self, rest: &[Word], mut scope: Scope, stdin: &Stdin) {
-        let Some((options, at)) = self.wrapped(rest, &EXEC) else {
+        let Some((options, at)) = self.wrapped("exec", rest, &EXEC) else {
             return;
         };
         scope.servo_env |= has(&options, &["c"]);
@@ -241,14 +258,14 @@ impl Walker<'_> {
     }
 
     fn timeout(&mut self, rest: &[Word], scope: &Scope, stdin: &Stdin) {
-        let Some((_, at)) = self.wrapped(rest, &TIMEOUT) else {
+        let Some((_, at)) = self.wrapped("timeout", rest, &TIMEOUT) else {
             return;
         };
         match rest.get(at) {
             Some(duration) if duration.text == Text::Number || duration.is_operand() => {
                 self.after(rest, at + 1, scope, stdin);
             }
-            Some(_) => self.fail(UNCLEAR),
+            Some(_) => self.fail_at("timeout", rest, at),
             None => {}
         }
     }
@@ -259,7 +276,7 @@ impl Walker<'_> {
             if !self.spend(rest.len() + 1) {
                 return;
             }
-            let Some((options, mut at)) = self.wrapped(&rest, &ENV) else {
+            let Some((options, mut at)) = self.wrapped("env", &rest, &ENV) else {
                 return;
             };
             let mut split = None;
@@ -276,7 +293,7 @@ impl Walker<'_> {
                     }
                     "S" | "split-string" => {
                         let Some(words) = value.and_then(Word::known).and_then(split_string) else {
-                            self.fail(UNCLEAR);
+                            self.fail("`env -S` is given text that Servo does not split");
                             return;
                         };
                         split = Some(words);
@@ -318,7 +335,7 @@ impl Walker<'_> {
             // folder follows it.
             let mut options = rest.iter().take_while(|word| !word.is_operand());
             if options.any(|word| word.lead().starts_with("--cwd")) {
-                self.fail(UNCLEAR);
+                self.fail_at("servo", rest, unclear_at(rest, &SERVO));
             }
             return;
         };
@@ -334,7 +351,7 @@ impl Walker<'_> {
     }
 
     fn sudo(&mut self, rest: &[Word], mut scope: Scope, stdin: &Stdin) {
-        let Some((options, mut at)) = self.wrapped(rest, &SUDO) else {
+        let Some((options, mut at)) = self.wrapped("sudo", rest, &SUDO) else {
             return;
         };
         // It starts a command with an environment of its own.
@@ -354,7 +371,7 @@ impl Walker<'_> {
     }
 
     fn xargs(&mut self, rest: &[Word], scope: &Scope) {
-        let Some((options, at)) = self.wrapped(rest, &XARGS) else {
+        let Some((options, at)) = self.wrapped("xargs", rest, &XARGS) else {
             return;
         };
         if at >= rest.len() {
@@ -386,9 +403,12 @@ impl Walker<'_> {
     }
 
     fn find(&mut self, rest: &[Word], scope: &Scope, stdin: &Stdin) {
-        let Some(read) = read_find(rest) else {
-            self.fail(UNCLEAR);
-            return;
+        let read = match read_find(rest) {
+            Ok(read) => read,
+            Err(at) => {
+                self.fail_at("find", rest, at);
+                return;
+            }
         };
         for word in read {
             let FindWord::Starts {
@@ -418,7 +438,8 @@ impl Walker<'_> {
         };
         let texts: Option<Vec<&str>> = rest.iter().map(Word::known).collect();
         let Some(texts) = texts else {
-            self.fail("it evaluates text that is known only when it runs");
+            let at = rest.iter().position(|word| word.known().is_none());
+            self.fail_at("eval", rest, at.unwrap_or_default());
             return Flow::stay(scope);
         };
         self.code(&texts.join(" "), scope)
@@ -450,7 +471,7 @@ impl Walker<'_> {
                 self.code(text, scope);
                 self.later -= 1;
             }
-            None => self.fail("it evaluates text that is known only when it runs"),
+            None => self.fail_at("trap", rest, 0),
         }
     }
 
@@ -464,7 +485,7 @@ impl Walker<'_> {
                 if word.is_operand() {
                     break;
                 }
-                self.fail(UNCLEAR);
+                self.fail_at(program, rest, at);
                 return;
             };
             if !option.starts_with(['-', '+']) {
@@ -476,7 +497,7 @@ impl Walker<'_> {
                 "--version" | "--help" => return,
                 "--norc" | "--noprofile" | "--login" | "--verbose" | "--noediting" => continue,
                 _ if option.starts_with("--") => {
-                    self.fail(UNCLEAR);
+                    self.fail_at(program, rest, at - 1);
                     return;
                 }
                 _ => {}
@@ -519,7 +540,7 @@ impl Walker<'_> {
                 Some(Some(text)) => {
                     self.code(text, scope);
                 }
-                Some(None) => self.fail("a shell is given text that is known only when it runs"),
+                Some(None) => self.fail_at(program, rest, at),
                 None => {}
             }
         } else if let Some(script) = operand.filter(|_| !from_input) {
@@ -590,8 +611,8 @@ impl Walker<'_> {
         match command.starts(&argv) {
             Some(at) => {
                 // Several words in place of one would move where it starts.
-                if !rest.iter().take(at).all(Word::is_one) {
-                    self.fail(UNCLEAR);
+                if let Some(several) = rest.iter().take(at).position(|word| !word.is_one()) {
+                    self.fail_at(program, rest, several);
                 }
                 if at < rest.len()
                     && let Some(scope) = self.deeper(scope)
@@ -613,7 +634,8 @@ impl Walker<'_> {
                     || rest.iter().any(|word| word.known().is_none())
                         && command.starts(&probe).is_some();
                 if hides {
-                    self.fail(UNCLEAR);
+                    let at = rest.iter().position(|word| word.known().is_none());
+                    self.fail_at(program, rest, at.unwrap_or_default());
                 }
             }
         }

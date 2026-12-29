@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Output;
 
 use serde_json::Value;
-use servo_agent_e2e::common::agents::{Workspace, asks, runs, says, to};
+use servo_agent_e2e::common::agents::{COMMIT, Workspace, asks, runs, says, to};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 
@@ -163,14 +163,15 @@ fn a_moved_agent_with_a_worktree_goes_on_from_its_branch() {
     let parent = |reply| to("greet me", reply);
     let child = |reply| to("do the work", reply);
     // Each time the agent answers after the turn that asked it has ended.
-    let later = |command| Reply {
+    let later = |command: &str| Reply {
         delay_ms: 2_000,
         ..runs(command)
     };
+    let makes = format!("echo made-by-the-agent > made && {COMMIT}");
     let mock = Mock::start(vec![
         parent(runs("agent start --worktree --name parser 'do the work'")),
         parent(says("waiting")),
-        child(later("echo made-by-the-agent > made")),
+        child(later(&makes)),
         child(says("it is done")),
         parent(says("done")),
         parent(runs("agent send 1 'look again'")),

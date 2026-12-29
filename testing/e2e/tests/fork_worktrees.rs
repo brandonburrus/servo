@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+use servo_agent_core::host::{HostFiles, HostRecord};
 use servo_agent_e2e::common::agents::{
     Workspace, git, messages, never, printed, runs, says, stderr, text, to, wait_until,
 };
@@ -117,6 +118,7 @@ fn a_fork_gets_a_worktree_with_the_files_as_they_are_now() {
             "worktree": worktree,
             "branch": forked.branch(),
             "start": start,
+            "base": before.1.trim(),
             "files": "now",
         })
     );
@@ -441,6 +443,13 @@ fn an_unused_worktree_goes_when_its_host_ends_and_after_a_crash() {
     terminal.enter("/fork");
     terminal.wait_for("on branch agents/");
     assert_eq!(count(), 1);
+    // It takes a line before the host counts it, and the host waits for a terminal that left
+    // uncounted as if it had yet to arrive.
+    wait_until("the fork's host to count the terminal", || {
+        let list = HostFiles::new(&work.home).list().expect("a listing");
+        let shows = |host: &HostRecord| host.session.as_str() != source && host.surfaces == 1;
+        list.hosts.iter().any(shows)
+    });
     terminal.enter("/quit");
     terminal.wait_to_end();
     wait_until("the worktree to go", || count() == 0);
@@ -744,10 +753,7 @@ fn what_a_fork_did_can_be_taken_into_its_source_and_put_back() {
     let result = printed(&mock, "look");
     assert!(result.contains("better\ntop\n"), "{result}");
     let told = mock.requests_to("look")[0].to_string();
-    assert!(
-        told.contains("The owner took changes from a fork"),
-        "{told}"
-    );
+    assert!(told.contains("The user took changes from a fork"), "{told}");
     assert!(told.contains("app/main"), "{told}");
 
     let said = take(&work, &mock, &[forked.id(), "--undo"]);
@@ -756,8 +762,8 @@ fn what_a_fork_did_can_be_taken_into_its_source_and_put_back() {
     assert_eq!(of_fork("fork.untaken")["snapshot"], record["snapshot"]);
     work.succeeds(&mock, &["run", &resume, "and now"]);
     let told = mock.requests_to("and now")[0].to_string();
-    assert_eq!(told.matches("The owner took changes").count(), 1, "{told}");
-    assert!(told.contains("The owner put back changes"), "{told}");
+    assert_eq!(told.matches("The user took changes").count(), 1, "{told}");
+    assert!(told.contains("The user put back changes"), "{told}");
 
     take(&work, &mock, &[forked.id(), "--yes"]);
     assert_eq!(status(&work.project), taken);

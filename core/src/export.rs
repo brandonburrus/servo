@@ -383,6 +383,7 @@ impl<'a> Page<'a> {
                 call_id,
                 plugin,
                 reason,
+                ..
             } => {
                 self.by(Speaker::Assistant);
                 self.command(call_id);

@@ -1,7 +1,7 @@
 ---
 type: Roadmap
 title: Servo roadmap
-description: "The delivery index: every open feature, the milestones, and the file that holds each epic's features and slices."
+description: "The delivery index: how features, slices, and milestones are written, where each one is, and what is deferred."
 tags: [spec, roadmap]
 status: draft
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
@@ -16,8 +16,9 @@ the [ADRs](adr/index.md) record decisions.
 
 ## Find what you need
 
-- **Work to pick up:** the [open features](#deliverables) table, then the one file
-  its ID links to.
+- **Work to pick up:** `task spec:roadmap` prints every open feature by priority, then
+  read the one file its ID links to.
+- **How far the milestones and epics are:** the same command prints a table of each.
 - **Where one ID is defined, open or delivered:** `grep -rnE '\*\*F49\b' spec/roadmap`.
   A feature's slices are the indented lines below it.
 - **What closes a milestone:** [roadmap/milestones.md](roadmap/milestones.md).
@@ -32,9 +33,8 @@ Do not read `roadmap/delivered/` through: it is evidence for finished work, and 
   finished feature stays whole in `open/`.
 - **Add an item:** `task spec:roadmap` prints the next free IDs in this checkout.
   Other branches may already hold them, so check again after merging `main`.
-- **After any edit under `roadmap/`:** run `task spec:roadmap`. It rewrites the three
-  tables below from those files, so never edit a table by hand, and settle a merge
-  conflict in one by running it. `task spec:validate` fails on a stale table.
+- **After any edit under `roadmap/`:** run `task spec:check`. The tables are printed and not
+  kept in this file, where each branch that finished a feature would conflict with the others.
 
 ## How to read this
 
@@ -75,101 +75,10 @@ Do not read `roadmap/delivered/` through: it is evidence for finished work, and 
 
 The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/milestones.md).
 
-<!-- generated:milestones -->
-| ID | Milestone | Status | Required features still open |
-|---|---|---|---|
-| M1 | Terminal MVP | delivered | none |
-| M2 | Measurable runs | delivered | none |
-| M3 | Trusted core | delivered | none |
-| M4 | Context and instructions | delivered | none |
-| M5 | Turn control and recovery | delivered | none |
-| M6 | Budgets and diagnostics | delivered | none |
-| M7 | Subagents | delivered | none |
-| M8 | Permissions | delivered | none |
-| M9 | Detached sessions | open | none |
-| M10 | Agent visibility | open | none |
-| M11 | Providers | open | `F185` |
-| M12 | Session management | open | none |
-| M13 | Hardening and release | open | `F62`, `F129` |
-| M14 | Mac app | open | `F59`, `F66`, `F67`, `F86`, `F95`, `F157`, `F158` |
-| M15 | Automations | open | none |
-| M16 | Web interface | open | `F71` |
-| M17 | Canvases | open | `F68`, `F164`, `F165` |
-| M18 | Linux app | open | `F160` |
-| M19 | Agent Plugins and editors | open | `F73`, `F80` |
-| M20 | Workflows and web search | open | `F56`, `F58` |
-| M21 | Platforms | open | `F39`, `F40`, `F130` |
-<!-- /generated:milestones -->
-
 ## Deliverables
 
-Every open feature, by priority, with deferred ones last:
-
-<!-- generated:open -->
-| ID | Feature | Priority | Milestone | After |
-|---|---|---|---|---|
-| [F185](roadmap/open/e01-core.md) | GitHub Copilot and Copilot Fusion | P2 | M11 | `F103` |
-| [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M13 | `F18` |
-| [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
-| [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
-| [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M14 | `F95` |
-| [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75`, `F95` |
-| [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F157` |
-| [F86](roadmap/open/e02-cli.md) | Surface entry points | P3 | M14 | `F46`, `F66` |
-| [F95](roadmap/open/e05-plugins.md) | GitHub issue and PR mentions | P3 | M14 | `F45`, `F23`, `F124` |
-| [F157](roadmap/open/e02-cli.md) | `servo rpc` | P3 | M14 | `F136`, `F139` |
-| [F158](roadmap/open/e07-desktop.md) | Mac integrations | P3 | M14 | `F66`, `F67` |
-| [F137](roadmap/open/e01-core.md) | Attach over SSH (proposed) | P3 | M15 | `F136` |
-| [F71](roadmap/open/e08-web.md) | Browser surface | P3 | M16 | `F157`, `F36` |
-| [F115](roadmap/open/e03-tui.md) | Diff review (proposed) | P3 | M16 | `F125` |
-| [F162](roadmap/open/e08-web.md) | Passkey sign-in | P3 | M16 | `F71` |
-| [F163](roadmap/open/e08-web.md) | Web changes and agents | P3 | M16 | `F71`, `F125`, `F100` |
-| [F68](roadmap/open/e07-desktop.md) | Canvases and pages | P3 | M17 | `F66`, `F71` |
-| [F164](roadmap/open/e07-desktop.md) | Browser canvas | P3 | M17 | `F68`, `F166` |
-| [F165](roadmap/open/e07-desktop.md) | Panels | P3 | M17 | `F68` |
-| [F160](roadmap/open/e07-desktop.md) | Linux app | P3 | M18 | `F71`, `F163`, `F165`, `F76` |
-| [F73](roadmap/open/e09-editor.md) | Editor support through the Agent Client Protocol | P3 | M19 | `F157` |
-| [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M19 |  |
-| [F56](roadmap/open/e05-plugins.md) | Web search and fetch | P3 | M20 | `F38` |
-| [F58](roadmap/open/e05-plugins.md) | Workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
-| [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M19 |  |
-| [F176](roadmap/open/e05-plugins.md) | Loops (deferred) | P4 | M20 |  |
-| [F194](roadmap/open/e05-plugins.md) | Reflection | P4 | M20 | `F58`, `F131` |
-| [F39](roadmap/open/e04-execution.md) | Linux containment | P5 | M21 | `F31`, `S129` |
-| [F40](roadmap/open/e04-execution.md) | Container execution | P5 | M21 | `F31`, `S129` |
-| [F41](roadmap/open/e04-execution.md) | Native Windows runtime | P5 | M21 |  |
-| [F120](roadmap/open/e10-release.md) | Native Windows distribution | P5 | M21 | `F41`, `F75` |
-| [F130](roadmap/open/e01-core.md) | Bedrock and Vertex sign-in | P5 | M21 | `F9` |
-| [F138](roadmap/open/e01-core.md) | Cloud sessions (proposed) | P5 | M21 | `F137` |
-| [F161](roadmap/open/e07-desktop.md) | Windows app | P5 | M21 | `F160`, `F41` |
-| [F53](roadmap/open/e05-plugins.md) | External subprocess host (deferred) |  |  | `F37`, `F81` |
-| [F57](roadmap/open/e05-plugins.md) | Language-server integration (deferred) |  |  |  |
-| [F82](roadmap/open/e11-sdk.md) | Python SDK (deferred) |  |  | `F81`, `F53`, `F80` |
-| [F83](roadmap/open/e11-sdk.md) | TypeScript SDK (deferred) |  |  | `F82` |
-| [F85](roadmap/open/e05-plugins.md) | External plugin session operations (deferred) |  |  | `F53` |
-| [F116](roadmap/open/e03-tui.md) | Plan mode (deferred) |  |  |  |
-| [F134](roadmap/open/e04-execution.md) | Interactive programs (deferred) |  |  |  |
-| [F156](roadmap/open/e10-release.md) | GitHub Action |  |  | `F75`, `F91` |
-<!-- /generated:open -->
-
-Each count links to the file that holds those features:
-
-<!-- generated:epics -->
-| ID | Epic | Open features | Delivered features |
-|---|---|---|---|
-| E1 | Core Agent Harness | [5](roadmap/open/e01-core.md) | [35](roadmap/delivered/e01-core.md) |
-| E2 | CLI | [2](roadmap/open/e02-cli.md) | [25](roadmap/delivered/e02-cli.md) |
-| E3 | TUI | [2](roadmap/open/e03-tui.md) | [31](roadmap/delivered/e03-tui.md) |
-| E4 | Execution Engine | [5](roadmap/open/e04-execution.md) | [15](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [27](roadmap/delivered/e05-plugins.md) |
-| E6 | Evaluation Harness | [2](roadmap/open/e06-evals.md) | [3](roadmap/delivered/e06-evals.md) |
-| E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
-| E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
-| E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
-| E10 | Release Tooling | [2](roadmap/open/e10-release.md) | [9](roadmap/delivered/e10-release.md) |
-| E11 | Plugin SDK | [3](roadmap/open/e11-sdk.md) | [3](roadmap/delivered/e11-sdk.md) |
-| E12 | Code review remediation | 0 | [1](roadmap/delivered/e12-code-review.md) |
-<!-- /generated:epics -->
+`task spec:roadmap` prints the open features by priority, with deferred ones last, and the
+open and delivered features of each epic. The text of each is under [roadmap/](roadmap/index.md).
 
 ## Deferred
 

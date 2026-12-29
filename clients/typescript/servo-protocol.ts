@@ -2680,6 +2680,12 @@ export interface EventToolFinished {
 export interface EventToolVetoed {
   type: "tool.vetoed";
   call_id: CallId;
+  /**
+   * What the model reads of it, which starts with `Not run:`. A log from before this
+   * was written down has none, and there the model read
+   * `denied by <plugin>: <reason>`.
+   */
+  content?: string | null;
   /** The plugin that refused it, by id. */
   plugin: string;
   /** Why, in the plugin's own words. */
@@ -3577,6 +3583,11 @@ export interface ForkTaken {
 
 /** Where a fork works, and what its files started as. */
 export interface ForkWorkspace {
+  /**
+   * The source's `HEAD`, when `start` is a commit Servo made of the changes that were not
+   * committed there. Absent when the branch started at `HEAD`.
+   */
+  base?: string | null;
   /** The branch of that worktree. */
   branch?: string | null;
   /** Which files it started with. */

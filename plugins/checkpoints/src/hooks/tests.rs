@@ -291,31 +291,30 @@ async fn a_failing_snapshot_is_said_once_and_the_call_carries_on() {
 }
 
 #[tokio::test]
-async fn what_an_undo_left_is_appended_to_the_next_message_once() {
+async fn what_an_undo_left_is_told_with_the_next_message_once() {
     let project = Project::new();
     project.turn("go").await;
     project.call("one", "x", |p| p.write("a", "1")).await;
-    Notes::shared().leave(&project.plugin_dir(), "[checkpoints: moved]".to_owned());
+    Notes::shared().leave(&project.plugin_dir(), "The files moved.".to_owned());
 
     let sent = project.turn("carry on").await;
-    assert_eq!(sent, "carry on\n\n[checkpoints: moved]");
+    assert_eq!(sent, "carry on\n\nThe files moved.");
     let again = project.turn("and again").await;
     assert_eq!(again, "and again", "told once");
 }
 
-/// The model is told that nothing in such a message is Servo's or the owner's, so the note
-/// waits for one that is the owner's.
+/// The owner asked nothing yet that the files matter for.
 #[tokio::test]
-async fn what_an_undo_left_is_not_appended_to_text_from_elsewhere() {
+async fn what_an_undo_left_is_not_told_with_text_from_elsewhere() {
     let project = Project::new();
     project.turn("go").await;
     project.call("one", "x", |p| p.write("a", "1")).await;
-    Notes::shared().leave(&project.plugin_dir(), "[checkpoints: moved]".to_owned());
+    Notes::shared().leave(&project.plugin_dir(), "The files moved.".to_owned());
 
     let sent = project.say_from(Some("acme/app#7"), "it crashes").await;
     assert_eq!(sent, "it crashes");
     let sent = project.say("carry on").await;
-    assert_eq!(sent, "carry on\n\n[checkpoints: moved]");
+    assert_eq!(sent, "carry on\n\nThe files moved.");
 }
 
 #[tokio::test]

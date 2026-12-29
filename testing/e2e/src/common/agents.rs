@@ -77,6 +77,10 @@ pub fn never() -> Reply {
     }
 }
 
+/// A command line with which an agent commits all of its work, as nobody does for it.
+pub const COMMIT: &str = "git add --all && git -c user.name=Agent \
+                          -c user.email=agent@example.invalid commit --quiet -m work";
+
 /// `reply`, for the session that was given `task` and no other. An agent and the
 /// session that started it ask at the same time, so a script for more than one of
 /// them says whose each reply is.

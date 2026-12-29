@@ -375,7 +375,7 @@ fn a_file_entry_holds_from_the_shells_folder_and_home() {
     );
     let results = &session.results;
     for at in [1, 5] {
-        assert!(results[at].starts_with("denied"), "{}", results[at]);
+        assert!(results[at].starts_with("Not run: "), "{}", results[at]);
     }
     assert_eq!(session.outputs()[3], "fine\n");
     // Outside the shell, `~` is the owner's home, where there is no such file.

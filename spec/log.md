@@ -1,9 +1,20 @@
 # Log
 
+This file is closed. A new entry goes in a file of its own under [log/](log/index.md), and `task spec:log` prints them all.
+
 ## 2026-12-29
 
-- Long lists and tables, commands in a git checkout, and listings of many sessions [are faster](tech/quality.md#what-grows-with-a-session). The checkpoint after a
-  command is [taken while the model reads its output](tech/plugin-system.md#checkpoints-plugin), and the next command waits for it.
+- [The model or the user acts](PRD.md#vision) (`F212`, [ADR-0146](adr/0146-the-model-or-the-user-acts.md)), by owner decision: Servo tells the model what it needs to know, and by itself only
+  guards and keeps books. Servo no longer commits for an agent. One that is about to end is told once what it has not committed, and what
+  is left stays in its [worktree](tech/subagents.md#worktrees), which the result names.
+- The owner read every text that Servo sends a model and approved these changes. The person is "the user" in all of them. Servo's messages are between `<harness>` tags
+  [on APIs without a role for them](tech/provider-apis.md#messages). A refused command starts with `Not run:`, which `tool.vetoed` keeps as `content`. What
+  a [GitHub block](tech/github.md#what-the-model-is-told) is comes with the first one and not in the system prompt. The message about an agent that ended has no counts.
+  Notes after `/undo`, for a goal, and about [a pull request](tech/auto-merge.md#what-the-model-hears-of-the-rest) are Servo's, and a goal's instructions are said once.
+- A refused line that Servo cannot read [names the word or option](tech/auto-permissions.md) that leaves open what it runs, by owner decision. Before, it
+  said that "what a command starts cannot be told", which helped neither the owner nor the model.
+- The line of [`agent`](tech/subagents.md) in the prompt's command index opens with what agents are for, "Use to delegate work", by owner decision. Before, it
+  said only what the command does.
 - The lines around the prompt no longer [join what they say with a dot](DESIGN.md#the-attention-line), as the owner asked: a hint is a short sentence that
   names its command, as in `2 memories to approve, review them with /memory`, and a list of keys has wider gaps.
 - A sandboxed command can read the files of [automations](tech/automations.md) and their scripts, and still write none of them. The owner was asked to leave the sandbox

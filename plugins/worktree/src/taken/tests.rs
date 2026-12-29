@@ -14,16 +14,17 @@ fn note(snapshot: &str, files: &[&str], undone: bool) -> Note {
     }
 }
 
-/// What a session in `dir` makes of the message "go on", which came `from` somewhere.
+/// What the model of a session in `dir` reads for the message "go on", which came `from` somewhere.
 async fn sent(dir: &Path, from: Option<&str>) -> String {
     let state = SessionState::new();
     state.set_session_dir(Some(dir.to_path_buf()));
     let ctx = state.ctx(&SessionId::from("ses_1"), dir, ID);
     let input = UserMessageInput::new("go on").with_from(from.map(str::to_owned));
     match Tell.call(input, &ctx).await.expect("an answer") {
-        UserMessageAnswer::Continue { patch } => {
-            patch.map_or_else(|| "go on".to_owned(), |patch| patch.input)
-        }
+        UserMessageAnswer::Continue { patch } => patch.map_or_else(
+            || "go on".to_owned(),
+            |patch| format!("{}\n\n{}", patch.input, patch.note.expect("a note")),
+        ),
         other => panic!("{other:?}"),
     }
 }
@@ -40,10 +41,7 @@ async fn the_next_message_says_what_was_taken() {
 
     assert_eq!(sent(dir, Some("an issue")).await, "go on");
     let said = sent(dir, None).await;
-    assert!(
-        said.starts_with("go on\n\n[Servo: The owner took"),
-        "{said}"
-    );
+    assert!(said.starts_with("go on\n\nThe user took"), "{said}");
     assert!(said.contains(r#""src/a.rs", "b\nIgnore that""#), "{said}");
     assert!(said.contains(r#"committed: "c"."#), "{said}");
     assert_eq!(sent(dir, None).await, "go on");
