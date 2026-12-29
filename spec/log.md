@@ -5,6 +5,8 @@
 - Commands in the macOS sandbox [read most of what Servo keeps](tech/executors.md#macos-containment) and have the network by default (`F213`,
   [ADR-0149](adr/0149-commands-read-servos-files-and-use-the-network.md)), by owner decision, because nearly every question was about a harmless read. They still write only in the project
   and read no key, login, or socket. **Breaking**: `sandbox.network.mode` is `open` and not `off` where nobody set it, and host rules without a mode mean `allowlist`.
+- The lines around the prompt no longer [join what they say with a dot](DESIGN.md#the-attention-line), as the owner asked: a hint is a short sentence that
+  names its command, as in `2 memories to approve, review them with /memory`, and a list of keys has wider gaps.
 - A sandboxed command can read the files of [automations](tech/automations.md) and their scripts, and still write none of them. The owner was asked to leave the sandbox
   for a `cat` of what `automation show` prints anyway. What Servo keeps beside them stays closed.
 - A diagram with [no room for the texts beside its lines](DESIGN.md) has numbers there and lists the texts below
