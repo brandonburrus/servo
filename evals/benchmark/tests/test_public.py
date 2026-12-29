@@ -98,6 +98,17 @@ def test_a_run_says_what_it_is_missing(
     assert "--image" in capsys.readouterr().err
 
 
+def test_parts_share_the_tasks_and_keep_the_arms_of_one_together() -> None:
+    def part(text: str) -> list[str]:
+        args = ["run", "--out", "x", "--servo-bin", "x", "--total-usd", "1", "--month-share", "5"]
+        parsed = cli._parser().parse_args([*args, "--part", text])
+        return [trial.key for trial in cli._trials(cli.NAMES, parsed)]
+
+    one, two = part("1/2"), part("2/2")
+    assert sorted(one + two) == sorted(part("1/1"))
+    assert not {key.rsplit("/", 2)[0] for key in one} & {key.rsplit("/", 2)[0] for key in two}
+
+
 SERVO, OPENCODE = os.environ.get("SERVO_EVAL_BIN"), os.environ.get("SERVO_EVAL_OPENCODE")
 TASK = {
     "task.toml": """schema_version = "2.0"

@@ -21,6 +21,13 @@ from servo_bench.series import newest, run_all
 NAMES = (*SUITES, public.NAME)
 
 
+def _part(text: str) -> tuple[int, int]:
+    number, _, of = text.partition("/")
+    if not (number.isdigit() and of.isdigit() and 1 <= int(number) <= int(of)):
+        raise argparse.ArgumentTypeError(f"not like 2/3: {text}")
+    return int(number), int(of)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="servo_bench", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -30,6 +37,9 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--suite", action="append", choices=NAMES, help="default: all")
     run.add_argument("--task", action="append", help="only these tasks")
     run.add_argument("--repeats", type=int, help="in place of the number of each suite")
+    run.add_argument(
+        "--part", type=_part, default=(1, 1), metavar="N/OF", help="share the tasks and the money"
+    )
     run.add_argument("--effort", help="reasoning effort, in place of the model's default")
     run.add_argument("--at-once", type=int, default=2)
     run.add_argument("--total-usd", type=float, required=True, help="most that the run may use")
@@ -65,10 +75,9 @@ def _run(args: argparse.Namespace) -> int:
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    allowance = Allowance(
-        args.total_usd, meters=lambda: read_meters(key), month_share=args.month_share
-    )
-    print(f"{len(trials)} runs, at most ${args.total_usd:.2f}", flush=True)
+    total = args.total_usd / args.part[1]
+    allowance = Allowance(total, meters=lambda: read_meters(key), month_share=args.month_share)
+    print(f"{len(trials)} runs, at most ${total:.2f}", flush=True)
     _, stopped = run_all(
         trials,
         args.out.resolve(),
@@ -94,7 +103,11 @@ def _trials(names: Sequence[str], args: argparse.Namespace) -> list[Any]:
     asked = set(args.task or ())
     if unknown := asked - {task for _, task in found}:
         raise ValueError(f"no such task: {', '.join(sorted(unknown))}")
-    return [trial for trial, task in found if not asked or task in asked]
+    tasks = list(dict.fromkeys(task for _, task in found if not asked or task in asked))
+    # All trials of a task are in one part, so that its arms run on the same machine.
+    number, of = args.part
+    own = set(tasks[number - 1 :: of])
+    return [trial for trial, task in found if task in own]
 
 
 def _runner(names: Sequence[str], args: argparse.Namespace) -> Callable[[Any, Path], Any]:

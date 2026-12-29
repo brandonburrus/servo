@@ -58,7 +58,9 @@ def run_all[T: AnyTrial](
     """
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "trials.jsonl"
-    before = read_records(path)
+    keys = {trial.key for trial in trials}
+    # Other parts of the run can be in the file too.
+    before = [record for record in read_records(path) if record["key"] in keys]
     done = {record["key"]: record for record in before if record["error"] is None}
     # What earlier parts of this run used counts too, also for trials that failed.
     # One whose cost is unknown counts as its whole limit.
