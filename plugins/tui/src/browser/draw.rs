@@ -738,14 +738,7 @@ impl Pen<'_> {
     }
 
     fn inked(&self, ink: Ink) -> Style {
-        if let Some(drawn) = ink.drawn {
-            return drawn;
-        }
-        let style = self.palette.style(ink.role);
-        match ink.bold {
-            true => style.add_modifier(Modifier::BOLD),
-            false => style,
-        }
+        ink.style(self.palette)
     }
 
     /// What is behind the row the person is on, under what the row is called.

@@ -8,8 +8,8 @@ use crate::frontend::panicked;
 use crate::history::History;
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, PageAct, PageAction, PageAnswer,
-    PageChoice, PageField, PageKey, PagePart, PageQuestion, PageRow, SessionSurfaces, Sessions,
-    Sheet, SlashCommand, SlashCommandOptions,
+    PageChoice, PageCode, PageField, PageKey, PagePart, PageQuestion, PageRow, SessionSurfaces,
+    Sessions, Sheet, SlashCommand, SlashCommandOptions,
 };
 
 struct Status(Option<&'static str>);
@@ -984,6 +984,38 @@ async fn a_command_acts_on_the_page_it_has_up() {
     assert_eq!(page.next().await, None);
     assert_eq!(page.ask(PageQuestion::new("Still?")).await, None);
     assert_eq!(written(&shared), "draf|t");
+}
+
+/// A page that is only there to ask on leaves the conversation on screen, and a code on it is
+/// copied without a key.
+#[tokio::test]
+async fn a_bare_page_shows_what_is_asked_over_the_conversation() {
+    let shared = writing("draft");
+    let page = shared
+        .open_page(Page::to_ask_on("GitHub"))
+        .await
+        .expect("it opens");
+    let url = "https://github.com/login/device".to_owned();
+    let question = PageQuestion::new("Sign in")
+        .with_code(Some(PageCode::new("WDJB-MJHT")))
+        .with_choices(vec![PageChoice::new("Open").with_opens(Some(url))]);
+    let mut asks = Box::pin(page.ask(question));
+    assert!(asks.as_mut().now_or_never().is_none());
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    let seen = sees(&shared);
+    assert!(seen.contains("Copied to your clipboard"), "{seen}");
+    assert!(seen.contains("draft"), "the rest is there: {seen}");
+    press(&shared, KeyCode::Enter);
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    let seen = sees(&shared);
+    assert!(seen.contains("a test opens nothing"), "{seen}");
+    assert!(asks.as_mut().now_or_never().is_none(), "it still waits");
+    press(&shared, KeyCode::Esc);
+    assert_eq!(asks.await, None);
 }
 
 /// A text of more than one line goes to the person's editor, which only the loop can open,
