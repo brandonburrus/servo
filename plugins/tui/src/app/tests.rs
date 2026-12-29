@@ -6460,6 +6460,27 @@ fn a_job_start_counts_when_its_invocation_closes_after_the_call() {
 }
 
 #[test]
+fn a_question_that_is_a_step_of_a_command_leaves_it_a_command() {
+    let mut app = app();
+    app.apply(started("call_q"));
+    let mut asked = owner_question("q1", "Which service?");
+    if let StreamItem::Event { event, .. } = &mut asked
+        && let EventPayload::QuestionRequested { look, .. } = &mut event.payload
+    {
+        look.decline = Some("Back".to_owned());
+    }
+    app.apply(asked);
+    app.apply(question_resolved(
+        "q1",
+        servo_agent_sdk::QuestionOutcome::Answered,
+    ));
+    app.apply(finished("call_q", Some(0), "found"));
+
+    let summary = summary_stats(&app.blocks).expect("something to say");
+    assert_eq!((summary.commands, summary.questions), (1, 0));
+}
+
+#[test]
 fn a_call_that_starts_a_job_and_asks_a_question_counts_both() {
     let mut app = app();
     app.apply(started("call_q"));

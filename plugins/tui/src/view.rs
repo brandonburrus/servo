@@ -4786,7 +4786,17 @@ fn question_lines(view: &View<'_>, inner: usize) -> Vec<String> {
         return vec![String::new()];
     };
     let text = servo_agent_sdk::without_escapes(&question.text);
-    let mut lines = prompt_lines(&text, inner);
+    let mut lines: Vec<String> = text
+        .split('\n')
+        .flat_map(|line| {
+            let mut rows = wrap(line, inner);
+            // The space that a row was broken at does not open the next one.
+            for row in rows.iter_mut().skip(1) {
+                row.drain(..row.len() - row.trim_start().len());
+            }
+            rows
+        })
+        .collect();
     lines.extend(question_warning(question, inner));
     lines
 }

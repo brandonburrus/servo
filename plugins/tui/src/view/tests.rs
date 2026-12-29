@@ -8369,6 +8369,30 @@ fn a_question_for_a_secret_shows_only_how_long_it_is() {
     }
 }
 
+/// The space that a row of a question was broken at does not indent the next row.
+#[test]
+fn a_question_that_wraps_starts_each_row_at_the_edge() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let q = owner_question(
+        "Exa, Tavily, Firecrawl, or your own server.",
+        None,
+        &[],
+        false,
+    );
+    for width in 24..60 {
+        let mut screen = view(&blocks, &status);
+        screen.question = Some(&q);
+        screen.hide_timers = true;
+        let drawn = drawn_at(&screen, width, 24);
+        let indented = drawn.lines().find(|row| {
+            row.split_once("│  ")
+                .is_some_and(|(_, rest)| rest.starts_with(char::is_alphabetic))
+        });
+        assert_eq!(indented, None, "at {width}: {drawn}");
+    }
+}
+
 /// A multi-select question marks its choices like a Markdown task list, keeps the
 /// pointer apart from a check, requires a selection, and teaches Space and Submit.
 #[test]
