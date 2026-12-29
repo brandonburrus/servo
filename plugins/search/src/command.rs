@@ -58,6 +58,9 @@ and that web search has to be set up from the main session.";
 const SECRET: &str =
     "the search holds a secret, so nothing was sent. Take it out of the query and the hosts.";
 
+pub(crate) const OFFLINE: &str = "this run may not use the network, because somebody other than the user can \
+have a say in it. Nothing was sent. Go on with what you have, and say what you could not look up.";
+
 const CANCELLED: &str = "the search was interrupted.";
 
 const TOLD: &str = "The user was told. Go on with what you have, and say what you could not \
@@ -158,6 +161,10 @@ impl SearchCommand {
         let Some(session) = invocation.session.as_deref() else {
             return Err(Refusal::failed("search only works in a session."));
         };
+        // The sandbox holds the commands of such a run, and this one is not in it.
+        if session.is_offline() {
+            return Err(Refusal::failed(OFFLINE));
+        }
         // Words that Servo knows for a secret go to nobody.
         let hosts = query.sites.iter().chain(&query.excluded);
         let mut sent = std::iter::once(&query.words).chain(hosts);

@@ -105,6 +105,7 @@ struct Session {
     dir: PathBuf,
     config: Mutex<Map<String, Value>>,
     read_only_config: bool,
+    offline: bool,
     warnings: Mutex<Vec<Warning>>,
     network: Option<NetworkPolicy>,
 }
@@ -135,6 +136,9 @@ impl SessionRef for Session {
             false,
             0,
         ))
+    }
+    fn is_offline(&self) -> bool {
+        self.offline
     }
     fn redact_text(&self, text: &str) -> String {
         text.replace("hunter2", "[redacted]")
@@ -243,6 +247,7 @@ impl Desk {
                 dir: dir.path().to_owned(),
                 config: Mutex::default(),
                 read_only_config: false,
+                offline: false,
                 warnings: Mutex::default(),
                 network: None,
             }),
@@ -320,6 +325,21 @@ impl Desk {
         let store = self.store.as_ref().expect("a store");
         store.kept.lock().expect("a store").get(name).cloned()
     }
+}
+
+/// Somebody else can have chosen the words, which then carry what the run has read.
+#[tokio::test]
+async fn a_run_without_a_network_sends_and_asks_nothing() {
+    let mut desk = Desk::new([]).await;
+    desk.settings = json!({"strategy": "tavily", "tavily": {"api_key_env": "GOOD_KEY"}});
+    desk.session().offline = true;
+    let (code, said) = desk.run("rust async").await;
+    assert_eq!(code, 1);
+    assert!(said.contains("may not use the network"), "{said}");
+    assert!(desk.stand.got().is_empty() && desk.asked().is_empty());
+
+    desk.session().offline = false;
+    assert_eq!(desk.run("rust async").await.0, 0);
 }
 
 const RESULT: &str = "\n1. Found\n   https://a.com/x\n   it is here\n";

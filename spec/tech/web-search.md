@@ -339,6 +339,8 @@ query to a company the owner did not choose. The trial also ends with exit `1` o
   Where commands may use the network themselves, they can reach the web without `search` too, and neither `search.disabled` nor a `deny` for `search` stops that.
   With the network off, `search` is still a way for text to leave the machine: 400 characters of query and 10 host names in each search. Whoever wants none sets `search.disabled`, or a
   `deny` for `search`.
+- **A run that a stranger can have a say in cannot search** ([automations](automations.md#security)), with or without a sandbox: its words could carry what the run has read.
+  `SessionRef::is_offline` says so, to an agent of the run as well, and the search exits `1` before it asks or sends anything.
 - **Redirects are not followed**, so a key never goes to another host. Certificates are checked. A reply is read to 2 MB and no further.
 - **Servo opens no address that a result names.**
 - **Results can try to steer the model.** The first line and the limits make that harder and do not prevent it. Permissions and the sandbox are what holds.

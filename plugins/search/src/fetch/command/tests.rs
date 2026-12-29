@@ -12,6 +12,7 @@ struct Session {
     home: tempfile::TempDir,
     origin: Option<WorkOrigin>,
     ctx: SessionCtx,
+    offline: bool,
 }
 
 impl Session {
@@ -30,7 +31,14 @@ impl Session {
             log.lock().expect("told").push(said.to_owned());
         }));
         let ctx = state.ctx(&SessionId::new("mine"), home.path(), crate::ID);
-        (Self { home, origin, ctx }, told)
+        let offline = false;
+        let session = Self {
+            home,
+            origin,
+            ctx,
+            offline,
+        };
+        (session, told)
     }
 }
 
@@ -43,6 +51,9 @@ impl SessionRef for Session {
     }
     fn dir(&self) -> Option<PathBuf> {
         Some(self.home.path().to_owned())
+    }
+    fn is_offline(&self) -> bool {
+        self.offline
     }
     fn redact_text(&self, text: &str) -> String {
         text.replace("hunter 2", "[REDACTED]")
@@ -165,6 +176,19 @@ async fn an_address_with_a_secret_is_not_sent() {
     assert!(failed.contains("has a secret in it") && !failed.contains("hunter"));
     assert!(site.asked.lock().expect("the log").is_empty());
     assert_eq!(decoded("a%2Fb%zz%4"), "a/b%zz%4");
+}
+
+#[tokio::test]
+async fn a_run_without_a_network_opens_nothing_new() {
+    let site = Site::answering(vec![html(b"<h1>One</h1>")]).await;
+    let (fetch, mut session) = (fetch(None), Session::new());
+    session.offline = true;
+    let session = Arc::new(session);
+    let address = site.at("/x").to_string();
+    let (code, said, failed) = run(&fetch, &session, &[&address]).await;
+    assert_eq!((code, said.as_str()), (1, ""));
+    assert!(failed.contains("may not use the network"), "{failed}");
+    assert!(site.asked.lock().expect("the log").is_empty());
 }
 
 #[tokio::test]

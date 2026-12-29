@@ -19,6 +19,7 @@ use super::known::Known;
 use super::open::{Failure, Reach};
 use super::page::{Page, printed};
 use super::store::{Kept, Store};
+use crate::command::OFFLINE;
 
 pub(crate) const NAME: &str = "fetch";
 const SUMMARY: &str = "Read a public web page as Markdown. A long page is saved to a file, and you \
@@ -219,6 +220,13 @@ impl Fetch {
         address: &Address,
         session: Option<&Arc<dyn SessionOps>>,
     ) -> std::result::Result<Page, Stopped> {
+        // The sandbox holds the commands of such a run, and this one is not in it.
+        if session.is_some_and(|session| session.is_offline()) {
+            return Err(Stopped {
+                code: 1,
+                said: OFFLINE.to_owned(),
+            });
+        }
         let network = session.and_then(|session| session.sandbox());
         let network = network.map(|posture| posture.network);
         let opened = self.reach.open(address, network.as_ref()).await?;

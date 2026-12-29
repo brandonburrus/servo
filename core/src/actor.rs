@@ -764,6 +764,10 @@ impl SessionRef for Driven {
         self.hosted.sandbox()
     }
 
+    fn is_offline(&self) -> bool {
+        self.hosted.is_offline()
+    }
+
     fn read_denied(&self) -> Option<Vec<std::path::PathBuf>> {
         self.hosted.read_denied()
     }
