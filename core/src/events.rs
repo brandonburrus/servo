@@ -569,6 +569,12 @@ impl Emitter {
     /// The same, with `last` committed first. Nothing is committed after it, because
     /// the gate is held until the sink is gone.
     pub(crate) fn release_after(&self, last: Option<CommittedPayload>) {
+        self.release_after_with(last, || {});
+    }
+
+    /// [`release_after`](Self::release_after), with `after` run once the last record
+    /// is written and synced, while the sink still holds what keeps anyone else out.
+    pub(crate) fn release_after_with(&self, last: Option<CommittedPayload>, after: impl FnOnce()) {
         let _gate = self
             .inner
             .commit_gate
@@ -583,11 +589,13 @@ impl Emitter {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        if let Some(sink) = sink
+        if let Some(sink) = &sink
             && let Err(error) = sink.sync()
         {
             self.latch(SinkError::from(error));
         }
+        after();
+        drop(sink);
     }
 
     /// The sink's first failure, if it has had one.

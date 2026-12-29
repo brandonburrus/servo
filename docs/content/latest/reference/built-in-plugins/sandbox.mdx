@@ -93,7 +93,7 @@ Paths are canonicalized through their longest existing prefix, so an absent
 protected path is still denied, then deduplicated. The current command's own
 session directory is readable after the protected denies, except its host-owned
 state (`blobs`, `outputs`, `bin`, `run`, `jobs`, `plugins`, `meta.json`,
-`meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`,
+`meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `usage.json`, `usage.json.tmp`, `lock`, `dropped`,
 `dropped.tmp`, `reaped`, `reaped.tmp`, `unsaved`, and `storage.json`), which
 stays write-denied. Its `lock` cannot be read either.
 
