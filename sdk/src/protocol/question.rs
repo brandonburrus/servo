@@ -22,7 +22,7 @@ pub enum QuestionOutcome {
     /// The owner supplied an answer. The answer itself is command output, not
     /// part of this record.
     Answered,
-    /// The user declined to answer.
+    /// The owner declined to answer.
     Declined,
     /// The turn, call, or surface ended before an answer was resolved.
     Cancelled,
@@ -62,7 +62,7 @@ pub enum QuestionReply {
     /// [`secret`](QuestionLook::secret). No other question takes it, and that one takes no
     /// other answer.
     Secret(SecretAnswer),
-    /// The user declined to answer.
+    /// The owner declined to answer.
     Declined,
     /// This surface has no way to put the question to a person. It is not a no: the model is
     /// told that it can ask in its reply instead.

@@ -29,7 +29,7 @@ A command that fails is a small thing in a transcript. The model goes on, and ma
 4. **With a service, the search that was refused runs with it**, and the model is not told of the halt. **Without one, search is over for the session**, and
    the model gets an error that says so.
 5. **Servo never changes the service by itself.**
-6. **A plugin's command may ask the user for a secret, and may ask from an agent.** The secret reaches the command and never the model. ADR-0035 kept both out, because it had only
+6. **A plugin's command may ask the owner for a secret, and may ask from an agent.** The secret reaches the command and never the model. ADR-0035 kept both out, because it had only
    questions that the model writes.
 
 ## Alternatives Considered
