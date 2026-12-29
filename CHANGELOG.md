@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-29
+
+### Fixed
+
+- **Your home folder is protected.** Servo now refuses commands that delete or move it,
+  such as `rm -rf ~`. The notes of 0.24.0 promised that, but it did not work.
+- **File rules that start with `~/` work.** Entries of `permissions.files` such as
+  `~/notes/**` were ignored when Servo checked a command before running it.
+- **Reading in your home folder needs no review.** Commands that only read and name `~` or
+  `$HOME`, such as `find ~/code -name notes.md`, run like those with the whole path. In
+  `auto` they could be refused.
+- **`dir: "~"` works.** The model can start a command in your home folder this way.
+
 ## [0.24.0] - 2026-12-29
 
 ### Added
@@ -2269,7 +2282,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.24.1...HEAD
+[0.24.1]: https://github.com/brandonburrus/servo/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/brandonburrus/servo/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/brandonburrus/servo/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/brandonburrus/servo/compare/v0.21.0...v0.22.0
