@@ -34,7 +34,10 @@ impl Asker {
         let whole = format!("repos/{owner}/{name}/{path}");
         match self.signed_in(repository, Asked::Get(&whole), limit).await {
             Some(answer) => answer,
-            None => self.gh.get(folder, repository, path, limit).await,
+            None => {
+                let said = self.gh.get(folder, repository, path, limit).await;
+                self.can_sign_in(repository, said)
+            }
         }
     }
 
@@ -58,7 +61,8 @@ impl Asker {
             Some(answer) => answer,
             None => {
                 let gh = &self.gh;
-                gh.query(folder, repository, query, number, limit).await
+                let said = gh.query(folder, repository, query, number, limit).await;
+                self.can_sign_in(repository, said)
             }
         }
     }
@@ -85,6 +89,20 @@ impl Asker {
         self.gh.job_log(folder, repository, job, most, limit).await
     }
 
+    /// `said` by `gh`, with what the owner can do when it has no login: Servo has its own.
+    fn can_sign_in(
+        &self,
+        repository: &Repository,
+        said: Result<Vec<u8>, Problem>,
+    ) -> Result<Vec<u8>, Problem> {
+        said.map_err(|problem| match problem {
+            Problem::NotInstalled if self.account_for(repository).is_some() => {
+                Problem::NotSignedIn(GITHUB.to_owned())
+            }
+            problem => problem,
+        })
+    }
+
     /// Whether there is a login for `host`, which makes it one of GitHub's.
     pub(crate) async fn knows(&self, folder: &Path, host: &str, limit: Duration) -> bool {
         host == GITHUB || self.gh.knows(folder, host, limit).await
@@ -93,7 +111,7 @@ impl Asker {
     /// Servo's sign-in is for github.com only.
     pub(crate) fn account_for(&self, repository: &Repository) -> Option<&Account> {
         let account = self.account.as_ref();
-        account.filter(|_| repository.host == GITHUB)
+        account.filter(|_| repository.is_on_github())
     }
 
     /// The answer that the owner's sign-in gets, or `None` when there is none.

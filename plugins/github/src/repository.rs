@@ -26,6 +26,11 @@ pub(crate) struct Repository {
 }
 
 impl Repository {
+    /// Whether Servo's own sign-in can be for it.
+    pub(crate) fn is_on_github(&self) -> bool {
+        self.host == GITHUB
+    }
+
     /// `owner/name` on github.com.
     pub(crate) fn on_github(named: &str) -> Option<Self> {
         Self::at(GITHUB, named)
