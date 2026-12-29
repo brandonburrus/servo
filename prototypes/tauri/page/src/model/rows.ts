@@ -64,6 +64,8 @@ export function waits(block: Servo.Block): boolean {
 
 export function isShown(block: Servo.Block): boolean {
   if (waits(block)) return false;
+  // One that was just answered would show for a moment beside the command that it allowed.
+  if (block.state === "live" && "answer" in block && block.answer !== "deny") return false;
   // A reply that only calls commands has no words.
   if (block.kind === "reply") return !blank(block.markdown) || block.cut != null;
   if (block.kind === "thought")

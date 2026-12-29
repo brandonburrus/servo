@@ -1,7 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { describe, expect, test } from "vitest";
 import { colored } from "../src/model/colors";
-import { rowsOf } from "../src/model/rows";
+import { isShown, rowsOf } from "../src/model/rows";
 import { effortName, ended } from "../src/model/words";
 import { price, room } from "../src/ui/ModelCard";
 
@@ -46,4 +46,9 @@ test("a command that waits for its card has no line of its own", () => {
   });
   const detail = { folds: true, commands: "command" } as Parameters<typeof rowsOf>[3];
   expect(rowsOf([held("waiting", 1), held("running", 2)], new Set(), null, detail).map((it) => it.order)).toEqual([2]);
+});
+
+test("a question that was just allowed is not shown beside its command", () => {
+  const asked = (answer: string | null, state: string) => isShown({ kind: "permission", answer, state } as unknown as Servo.Block);
+  expect([asked(null, "live"), asked("once", "live"), asked("deny", "live"), asked("once", "done")]).toEqual([false, false, true, true]);
 });

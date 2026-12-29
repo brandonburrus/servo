@@ -11,7 +11,7 @@ use tauri::{
 use tauri_plugin_liquid_glass::{LiquidGlassConfig, LiquidGlassExt};
 
 /// Where the canvas has the first window button, from the edges of the window to its middle.
-const BUTTONS: LogicalPosition<f64> = LogicalPosition { x: 25.0, y: 30.0 };
+const BUTTONS: LogicalPosition<f64> = LogicalPosition { x: 25.0, y: 32.0 };
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
