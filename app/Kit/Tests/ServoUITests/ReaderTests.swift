@@ -325,7 +325,7 @@ import XCTest
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
             window.layoutIfNeeded()
-            // The buttons of a card wait before they can be pressed.
+            // The buttons of the card about trust wait before they can be pressed.
             try await Task.sleep(for: .milliseconds(700))
             window.layoutIfNeeded()
             let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
@@ -460,6 +460,164 @@ import XCTest
                     files: [".servo.json", ".servo/agents/a.md"],
                     keys: ["mcp_servers"])
             ).frame(width: 660))
+    }
+
+    private func asked(_ content: Servo.Block.Content, _ command: String? = nil) throws -> Ask {
+        let block = Servo.Block(
+            id: Servo.BlockId(rawValue: "0.9"), order: 9, state: .live, text: "", content: content)
+        return try XCTUnwrap(
+            Ask(block) { _ in command.map { Servo.CommandBlock(command: $0, ran: .waiting) } })
+    }
+
+    /// The buttons in `node`, by name, which those of a scroll bar do not have.
+    ///
+    /// The nodes of SwiftUI have the methods of `NSAccessibilityProtocol`, but do not say that they
+    /// conform to it.
+    private func buttons(in node: NSObject) -> [(name: String, node: NSObject)] {
+        func get(_ name: String) -> Any? {
+            node.responds(to: Selector(name))
+                ? node.perform(Selector(name))?.takeUnretainedValue() : nil
+        }
+        let inside = (get("accessibilityChildren") as? [NSObject] ?? []).flatMap(buttons)
+        guard get("accessibilityRole") as? String == NSAccessibility.Role.button.rawValue,
+            let name = get("accessibilityLabel") as? String, !name.isEmpty
+        else { return inside }
+        return [(name, node)] + inside
+    }
+
+    private func says(_ name: String, _ node: NSObject) -> Bool {
+        typealias Method = @convention(c) (NSObject, Selector) -> Bool
+        return unsafeBitCast(node.method(for: Selector(name)), to: Method.self)(
+            node, Selector(name))
+    }
+
+    /// Each button of a card answers from the first moment that it is there.
+    func testACardIsAnsweredAtOnce() async throws {
+        NSApplication.shared.accessibilitySetValue(
+            true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let desk = Desk(folder: folder)
+        // It writes what it is told to a file with the name of its argument, which is `rpc`.
+        desk.server.start(
+            .init(
+                program: URL(filePath: "/usr/bin/tee"), environment: [:], folder: folder,
+                version: "1"))
+        defer {
+            desk.server.leave()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let it = desk.newConversation(in: "/tmp/\(UUID().uuidString)/api")
+        it.handle = "h"
+
+        func answers() -> [NSDictionary] {
+            let said = try? String(contentsOf: folder.appending(path: "rpc"), encoding: .utf8)
+            return (said ?? "").split(separator: "\n").compactMap {
+                let line = try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? NSDictionary
+                guard line?["method"] as? String == "session.answer" else { return nil }
+                return line?.value(forKeyPath: "params.params") as? NSDictionary
+            }
+        }
+        /// Press `name` on a card that was just made, and give back what Servo was told.
+        func press(_ name: String, _ ask: Ask, isIgnored: Bool = false) async throws
+            -> NSDictionary?
+        {
+            let before = answers().count
+            let window = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 720, height: 500),
+                styleMask: [.borderless], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: Card(conversation: it, ask: ask))
+            window.contentView = host
+            window.layoutIfNeeded()
+            let all = buttons(in: host)
+            for button in all {
+                XCTAssert(
+                    says("isAccessibilityEnabled", button.node), "\(button.name) of \(ask.title)")
+            }
+            let button = try XCTUnwrap(
+                all.first { $0.name.hasPrefix(name) }, "\(name) in \(all.map(\.name))")
+            _ = says("accessibilityPerformPress", button.node)
+            for _ in 0..<(isIgnored ? 20 : 200) where answers().count == before {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return answers().count == before ? nil : answers().last
+        }
+        func written(_ answer: Servo.Answer) throws -> NSDictionary? {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(answer)) as? NSDictionary
+        }
+
+        let wraps = "docker run --rm --volume /Users/me/api:/work registry.example.com/limiter "
+        let long = (1...40).map { "echo line \($0) of a long command" }.joined(separator: "\n")
+        let call = Servo.CallId(rawValue: "c")
+        let approval = Servo.ApprovalId(rawValue: "a")
+        let denied = Servo.Escalation(
+            denials: [.init(operation: "write", target: "/Users/me/.cache/go")], exitCode: 1,
+            grant: .init(write: ["/Users/me/.cache/go"]))
+        let cards = [
+            permission("git push"), permission(wraps + wraps), permission(long),
+            try asked(
+                .sandbox(.init(approvalId: approval, callId: call, detail: denied)), "go build"),
+            // A command that reads a secret has not run yet.
+            try asked(
+                .sandbox(.init(approvalId: approval, callId: call, detail: .init(denials: []))),
+                "cat .npmrc"),
+            try asked(
+                .grant(
+                    .init(
+                        grantId: Servo.GrantId(rawValue: "g"),
+                        request: .listen(.init(command: "npm run dev", ports: [5173]))))),
+        ]
+        for ask in cards {
+            XCTAssertGreaterThan(ask.choices.count, 1)
+            for choice in ask.choices {
+                let told = try await press(choice.name, ask)
+                XCTAssertEqual(told, try written(choice.answer), "\(choice.name) of \(ask.title)")
+            }
+        }
+
+        let id = Servo.QuestionId(rawValue: "q")
+        let plain = try asked(
+            .question(
+                .init(
+                    callId: call, choices: ["PostgreSQL", "SQLite"], question: "Which database?",
+                    questionId: id)))
+        let page = try asked(
+            .question(
+                .init(
+                    callId: call, choices: ["Turn it on", "Leave it off"], onlyChoices: true,
+                    page: .init(
+                        about: "Every weekday", path: ["digest"],
+                        sections: [
+                            .init(
+                                lines: (1...40).map { .text(.init(text: "Step \($0)")) },
+                                title: "What it is told")
+                        ]), question: "Turn on digest?", questionId: id)))
+        for ask in [plain, page] {
+            for choice in try XCTUnwrap(ask.question).choices {
+                let told = try await press(choice, ask)
+                let reply = Servo.QuestionReply.answeredChoices(.init(choices: [choice]))
+                let answer = Servo.Answer.questionId(.init(questionId: id, reply: reply))
+                XCTAssertEqual(told, try written(answer), choice)
+            }
+            let told = try await press("Skip", ask)
+            let answer = Servo.Answer.questionId(.init(questionId: id, reply: .declined))
+            XCTAssertEqual(told, try written(answer))
+        }
+
+        // The first press of a double click can bring another card under the pointer.
+        for clicks in [2, 1] {
+            let up = try XCTUnwrap(
+                NSEvent.mouseEvent(
+                    with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: 0, context: nil, eventNumber: 0, clickCount: clicks, pressure: 0))
+            NSApplication.shared.postEvent(up, atStart: true)
+            _ = NSApplication.shared.nextEvent(
+                matching: .leftMouseUp, until: nil, inMode: .default, dequeue: true)
+            XCTAssertEqual(NSApplication.shared.currentEvent?.clickCount, clicks)
+            let told = try await press("Once", cards[0], isIgnored: clicks == 2)
+            XCTAssertEqual(told == nil, clicks == 2)
+        }
     }
 
     func testANewSession() async throws {
