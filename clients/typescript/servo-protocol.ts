@@ -230,6 +230,11 @@ export interface AgentWorktree {
    * shape, so one the owner made is left alone.
    */
   branch: string;
+  /**
+   * Whether it belongs to a run of a plugin, whose agents and commands share it. None of
+   * them removes it when it ends.
+   */
+  shared?: boolean;
   /** The checkout it was made from, as an absolute path to its root. */
   source: string;
   /** The commit its work starts after. */

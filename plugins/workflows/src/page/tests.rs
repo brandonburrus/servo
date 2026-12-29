@@ -265,6 +265,23 @@ async fn the_person_repairs_opens_and_stops() {
 }
 
 #[tokio::test]
+async fn the_person_goes_on_with_a_run_that_was_cut_off() {
+    let stage = convert().await;
+    stage.reopen().await;
+    let (desk, acts) = Desk::new();
+    let seen = Arc::clone(&desk.seen);
+    acts.send(PageAct::new(RESUME, Vec::new())).unwrap();
+    drop(acts);
+    let session: Arc<dyn SessionHandle> = Arc::clone(&stage) as _;
+    assert!(attend(&stage.workflows, &desk, session).await);
+    let pages = seen.pages.lock().unwrap();
+    let actions = &browser(&pages[0]).actions;
+    assert!(actions.iter().any(|it| it.id == RESUME), "{actions:?}");
+    assert_eq!(seen.said.lock().unwrap()[0], "The workflow goes on");
+    assert!(stage.logged().contains(&"workflow.resumed".to_owned()));
+}
+
+#[tokio::test]
 async fn a_surface_without_pages_is_said_so() {
     let stage = Stage::new("convert-files", CONVERT, |_, _| Reply::Works);
     let session: Arc<dyn SessionHandle> = Arc::clone(&stage) as _;

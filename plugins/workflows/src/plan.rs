@@ -291,6 +291,9 @@ impl<'a> Plan<'a> {
     /// further down in the file counts.
     pub(crate) fn gives(&self, at: usize, result: &str) -> Option<(usize, Type)> {
         let node = &self.nodes[at];
+        if node.step.worktree && result == "branch" {
+            return Some((at, Type::Text));
+        }
         let own = node.step.outputs.iter().find(|field| field.name == result);
         if let Some(own) = own {
             return Some((at, own.ty.clone()));
@@ -313,6 +316,7 @@ impl<'a> Plan<'a> {
     fn results(&self, at: usize, into: &mut BTreeSet<String>) {
         let node = &self.nodes[at];
         into.extend(node.step.outputs.iter().map(|field| field.name.clone()));
+        into.extend(node.step.worktree.then(|| "branch".to_owned()));
         match &node.step.kind {
             Kind::Command { .. } => {
                 into.extend(["passed", "output", "lines"].map(str::to_owned));

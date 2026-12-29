@@ -15,6 +15,7 @@ use crate::ask::{self, Allowed, Answer, Findings};
 use crate::change::lay_out;
 use crate::check::check;
 use crate::file::{Count, Entries, Kind, Limits, Parallel, Problem, Repeat, Step, Workflow, parse};
+use crate::files;
 use crate::folder::{
     self, Closed, FILE, Found, Listed, Place, Scope, Shelves, Shown, copy, missing,
 };
@@ -22,11 +23,8 @@ use crate::given::Given;
 use crate::live::{self, Begin, Hosted, Live, Moment, wanted};
 use crate::run::{Run, whole, with_defaults};
 use crate::store::{self, Stored};
-use crate::value::{Type, Value};
+use crate::value::Value;
 use crate::{ID, show};
-
-/// The largest file that an input can name.
-const INPUT_FILE_MAX: u64 = 100 * 1024 * 1024;
 
 /// The most characters of an input in the question at a start.
 const SHOWN_MAX: usize = 200;
@@ -211,7 +209,8 @@ impl Workflows {
         session: &dyn SessionOps,
     ) -> Vec<Wrong> {
         let closed = Closed::of(session);
-        inputs(workflow, given, session, &closed)
+        let base = session.cwd().unwrap_or_default();
+        inputs(workflow, given, &base, &closed)
             .err()
             .unwrap_or_default()
     }
@@ -276,6 +275,12 @@ impl Workflows {
         let state = session.plugin_dir(ID).ok_or_else(|| {
             Error::Invalid("this session has no folder to keep a run in".to_owned())
         })?;
+        if live::of(session.as_ref()).is_none()
+            && let Some((dir, mut last)) = store::last(&store::runs(&state))
+        {
+            // Servo may have exited before it was done with these.
+            live::end_all(&dir, &mut last, session.as_ref()).await;
+        }
         let (number, dir) = store::next(&store::runs(&state))
             .map_err(|error| Error::Other(format!("the run has no folder: {error}")))?;
         let new = New {
@@ -372,6 +377,7 @@ impl Workflows {
         stored.ended_ms = Some(store::now_ms());
         store::save(&dir, stored)
             .map_err(|error| Error::Other(format!("the run could not be written: {error}")))?;
+        live::end_all(&dir, stored, session).await;
         let name = run.workflow().name.clone();
         let ms = stored.lasted_ms(0);
         let mut news = WorkflowNews::ended(&name, stored.number, WorkflowState::Stopped, ms);
@@ -419,10 +425,8 @@ impl Workflows {
             // It can repair that by itself, and the owner need not hear of it.
             return Err(refused(&found.name, &findings.wrong));
         }
-        let inputs = inputs(&workflow, given, session.as_ref(), &closed).map_err(|wrong| {
-            let wrong = wrong.into_iter().map(|wrong| wrong.text);
-            Error::Invalid(wrong.collect::<Vec<_>>().join("\n"))
-        })?;
+        let base = session.cwd().unwrap_or_default();
+        let inputs = inputs(&workflow, given, &base, &closed).map_err(misfits)?;
         let is_new = found.scope == Scope::Project && !new.host.is_trusted(&found.name);
         if let Who::Model { call, cancel } = who
             && !Allowed::covers(new.state, &found.name, given)
@@ -619,7 +623,7 @@ fn is_free(session: &dyn SessionOps) -> Result<()> {
     )))
 }
 
-fn refused(name: &str, problems: &[Problem]) -> Error {
+pub(crate) fn refused(name: &str, problems: &[Problem]) -> Error {
     Error::Invalid(told(name, problems))
 }
 
@@ -642,15 +646,20 @@ pub(crate) struct Wrong {
     pub(crate) missing: bool,
 }
 
-/// The value of each input, from what was given.
+pub(crate) fn misfits(wrong: Vec<Wrong>) -> Error {
+    let wrong = wrong.into_iter().map(|wrong| wrong.text);
+    Error::Invalid(wrong.collect::<Vec<_>>().join("\n"))
+}
+
+/// The value of each input, from what was given. A file is looked for from `base`.
 ///
 /// # Errors
 ///
 /// Every one that is missing, unknown, or does not fit.
-fn inputs(
+pub(crate) fn inputs(
     workflow: &Workflow,
     given: &Given,
-    session: &dyn SessionOps,
+    base: &Path,
     closed: &Closed,
 ) -> std::result::Result<BTreeMap<String, Value>, Vec<Wrong>> {
     let mut wrong: Vec<Wrong> = Vec::new();
@@ -675,11 +684,16 @@ fn inputs(
             say(name, text, false);
             continue;
         };
-        let value = input.field.ty.value(given).and_then(|value| {
-            if input.field.ty == Type::File {
-                return file(&value.text(), session, closed);
+        let value = input.field.ty.value(given).and_then(|value| match value {
+            Value::File(given) => file(&given, base, closed).map(Value::File),
+            Value::Image(given) => {
+                let path = file(&given, base, closed)?;
+                match files::image(&base.join(&path)) {
+                    Some(_) => Ok(Value::Image(path)),
+                    None => Err(files::not_an_image(&given)),
+                }
             }
-            Ok(value)
+            other => Ok(other),
         });
         match value {
             Ok(value) => {
@@ -722,22 +736,17 @@ fn inputs(
     }
 }
 
-/// The path of a file that somebody named, from the folder of the session when it is there.
-fn file(
-    given: &str,
-    session: &dyn SessionOps,
-    closed: &Closed,
-) -> std::result::Result<Value, String> {
+/// The path of a file that somebody named, from `base` when it is in there.
+fn file(given: &str, base: &Path, closed: &Closed) -> std::result::Result<String, String> {
     let given = given.trim();
     let given = given.strip_prefix('@').unwrap_or(given);
-    let base = session.cwd().unwrap_or_default();
     let none = |error: std::io::Error| format!("is a file that cannot be read: {given}: {error}");
     let at = fs::canonicalize(base.join(given)).map_err(none)?;
     let about = fs::metadata(&at).map_err(none)?;
     if !about.is_file() {
         return Err(format!("has to be a file, and {given} is none"));
     }
-    if about.len() > INPUT_FILE_MAX {
+    if about.len() > files::FILE_MAX {
         return Err(format!("is {given}, which has more than 100 MiB"));
     }
     if closed.has(&at) {
@@ -745,10 +754,10 @@ fn file(
             "is {given}, which this session's commands may not read"
         ));
     }
-    let base = fs::canonicalize(&base).unwrap_or(base);
+    let base = fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
     let path = at.strip_prefix(&base).unwrap_or(&at);
     let path = path.to_str().ok_or("has a name that is not UTF-8")?;
-    Ok(Value::Text(path.to_owned()))
+    Ok(path.to_owned())
 }
 
 /// What the owner is asked before the model starts one.

@@ -312,7 +312,9 @@ pub use library::{
     UsageStream,
 };
 #[cfg(feature = "plugin")]
-pub use lines::{LINE_OUTPUT_MAX, LineOutcome, LineRan, LineTap, PluginLine, StartRequest};
+pub use lines::{
+    LINE_OUTPUT_MAX, LineFile, LineOutcome, LineRan, LineTap, PluginLine, StartRequest,
+};
 #[cfg(feature = "plugin")]
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked, ListFilter,
@@ -430,9 +432,9 @@ pub use session::{
     Activity, ApprovalReport, BTW_PURPOSE, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery,
     EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, OwnTurn,
     PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
-    SessionOps, SessionRef, Spawned, StayOpen, StoredRecord, StreamItem, SummarizerReply,
-    SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages, ViewStream, Viewed,
-    WatchFrom, Watched, WorkOrigin, counts_as_request,
+    SessionOps, SessionRef, SharedWorktree, Spawned, StayOpen, StoredRecord, StreamItem,
+    SummarizerReply, SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages,
+    ViewStream, Viewed, WatchFrom, Watched, WorkOrigin, WorktreeLeft, counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};

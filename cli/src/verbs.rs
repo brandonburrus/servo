@@ -572,6 +572,8 @@ pub(crate) const VERBS: &[Verb] = &[
                 ),
                 switch(&["--quiet", "-q"]),
                 AGENT,
+                always(&["--workflow"], Value::Workflow),
+                always(&["--input"], Value::Text),
                 MODEL,
                 EFFORT,
                 RESUME,

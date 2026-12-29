@@ -443,6 +443,10 @@
           "description": "The branch it is on. Servo removes a branch by this name and never by its\nshape, so one the owner made is left alone.",
           "type": "string"
         },
+        "shared": {
+          "description": "Whether it belongs to a run of a plugin, whose agents and commands share it. None of\nthem removes it when it ends.",
+          "type": "boolean"
+        },
         "source": {
           "description": "The checkout it was made from, as an absolute path to its root.",
           "type": "string"

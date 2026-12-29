@@ -509,6 +509,9 @@ extension Servo {
         /// The branch it is on. Servo removes a branch by this name and never by its
         /// shape, so one the owner made is left alone.
         public var branch: Swift.String
+        /// Whether it belongs to a run of a plugin, whose agents and commands share it. None of
+        /// them removes it when it ends.
+        public var shared: Swift.Bool
         /// The checkout it was made from, as an absolute path to its root.
         public var source: Swift.String
         /// The commit its work starts after.
@@ -517,11 +520,13 @@ extension Servo {
         public init(
             base: Swift.String? = nil,
             branch: Swift.String,
+            shared: Swift.Bool = false,
             source: Swift.String,
             start: Swift.String
         ) {
             self.base = base
             self.branch = branch
+            self.shared = shared
             self.source = source
             self.start = start
         }
@@ -529,8 +534,27 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case base
             case branch
+            case shared
             case source
             case start
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            base = try box.decodeIfPresent(Swift.String.self, forKey: .base)
+            branch = try box.decode(Swift.String.self, forKey: .branch)
+            shared = try box.decodeIfPresent(Swift.Bool.self, forKey: .shared) ?? false
+            source = try box.decode(Swift.String.self, forKey: .source)
+            start = try box.decode(Swift.String.self, forKey: .start)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(base, forKey: .base)
+            try box.encode(branch, forKey: .branch)
+            if shared != false { try box.encode(shared, forKey: .shared) }
+            try box.encode(source, forKey: .source)
+            try box.encode(start, forKey: .start)
         }
     }
 

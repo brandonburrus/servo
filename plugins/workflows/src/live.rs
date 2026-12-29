@@ -30,6 +30,8 @@ pub(crate) use agent::wanted;
 pub(crate) use ask::CLOSED;
 mod command;
 mod news;
+mod tree;
+pub(crate) use tree::end_all;
 
 /// How often a run with a limit on its time looks at the clock.
 const TICK: Duration = Duration::from_secs(1);
@@ -64,6 +66,8 @@ pub(crate) struct Live {
     held: Mutex<Held>,
     /// How many commands run together.
     slots: Semaphore,
+    /// Held while a worktree is made.
+    making: tokio::sync::Mutex<()>,
     cancel: CancellationToken,
 }
 
@@ -77,6 +81,8 @@ struct Held {
     fresh: Vec<usize>,
     /// Whether the session was told that the run is interrupted.
     told_paused: bool,
+    /// The worktrees that are being ended.
+    closing: BTreeSet<usize>,
 }
 
 /// One agent or command at work.
@@ -148,8 +154,10 @@ impl Live {
                 reported,
                 fresh: Vec::new(),
                 told_paused,
+                closing: BTreeSet::new(),
             }),
             slots,
+            making: tokio::sync::Mutex::default(),
             cancel: CancellationToken::new(),
         })
     }
@@ -305,7 +313,9 @@ impl Live {
     ) -> Result<Vec<Worker>, E> {
         let mut held = self.held();
         let actions = with(&mut held.run)?;
+        let session = self.session();
         let mut stopped = Vec::new();
+        let mut closing = Vec::new();
         for action in actions {
             match action {
                 Action::Start(work) => {
@@ -314,7 +324,11 @@ impl Live {
                         ..Worker::default()
                     };
                     held.workers.insert(work, worker.clone());
-                    held.stored.steps.insert(work, Told::now());
+                    let told = Told {
+                        is_again: held.stored.steps.contains_key(&work),
+                        ..Told::now()
+                    };
+                    held.stored.steps.insert(work, told);
                     tokio::spawn(work_on(Arc::clone(self), work, worker));
                 }
                 Action::Stop(work) => {
@@ -323,20 +337,35 @@ impl Live {
                         stopped.push(worker.clone());
                     }
                 }
+                Action::Close(tree) => closing.push(tree),
             }
         }
         held.close();
         self.tell(&mut held);
-        if let Err(error) = store::save(&self.dir, &self.stored(&held)) {
-            self.warn(&error);
-        }
+        self.write_down(&held);
         let is_over = standing(held.run.state()).is_over();
         drop(held);
         if is_over {
             self.cancel.cancel();
             self.lock_session().take();
         }
+        for tree in closing {
+            if let Some(session) = &session {
+                self.close(tree, Arc::clone(session));
+            }
+        }
+        self.sweep(session);
         Ok(stopped)
+    }
+
+    fn save(&self) {
+        self.write_down(&self.held());
+    }
+
+    fn write_down(&self, held: &Held) {
+        if let Err(error) = store::save(&self.dir, &self.stored(held)) {
+            self.warn(&error);
+        }
     }
 
     /// How `work` ended.
@@ -373,9 +402,13 @@ impl Live {
         self.lock_session().clone()
     }
 
-    /// Where `work` can keep files.
-    fn own(&self, work: usize) -> PathBuf {
-        self.dir.join("work").join(work.to_string())
+    /// Make a folder where `work` can keep files, and give its real path, which is how the
+    /// sandbox knows it.
+    fn made_own(&self, work: usize) -> Result<PathBuf, String> {
+        let own = self.dir.join("work").join(work.to_string());
+        std::fs::create_dir_all(&own)
+            .and_then(|()| std::fs::canonicalize(&own))
+            .map_err(|error| format!("its folder could not be made: {error}"))
     }
 
     fn stored(&self, held: &Held) -> Stored {

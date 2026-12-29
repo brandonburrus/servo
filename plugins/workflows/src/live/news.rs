@@ -227,7 +227,7 @@ impl Live {
         self.note(&format!("The user stopped the workflow {}.", self.name));
     }
 
-    fn note(&self, line: &str) {
+    pub(super) fn note(&self, line: &str) {
         if let Some(post) = self.post.get() {
             post.note(line);
         }
@@ -304,6 +304,7 @@ fn ended(live: &Live, held: &Held) -> JobNews {
         };
         facts.push(format!("Steps that failed: {}{more}.", names.join(", ")));
     }
+    facts.extend(held.stored.left.iter().cloned());
     facts.push("`workflow show` has every step and its results.".to_owned());
     JobNews::new(facts).with_words(show::result(run).as_deref().map(cut))
 }

@@ -171,7 +171,7 @@ fn what_is_wrong_with_a_setting_is_told_on_its_line() {
         ("model:", "`model` needs a value"),
         ("ask: yes", "`ask` needs 2 to 20 choices"),
         ("ask: yes, yes", "twice"),
-        ("worktree", "`worktree` does not work in this version"),
+        ("worktree: yes", "stands alone"),
         ("effort: very high", "single token"),
         ("skills: a,,b", "a name is missing"),
         ("outputs: Score (number)", "`Score` cannot be a name"),
@@ -361,4 +361,22 @@ fn everything_wrong_is_told_at_once_in_the_order_of_the_file() {
     let lines: Vec<u32> = problems.iter().map(|problem| problem.line).collect();
     assert_eq!(lines, [6, 7, 10]);
     assert_eq!(problems[2].step.as_deref(), Some("B"));
+}
+
+#[test]
+fn only_a_step_that_changes_something_gets_a_worktree() {
+    for (setting, why) in [
+        ("read only", "changes nothing"),
+        ("ask: a, b", "cannot have `worktree`"),
+        ("run: ls", "cannot have `worktree`"),
+    ] {
+        let text = format!(
+            "---\nname: sample\ndescription: A sample\n---\n# A\n- worktree\n- {setting}\n\nDo it.\n"
+        );
+        let wrong = parse(&text).unwrap_err();
+        let told = wrong
+            .iter()
+            .any(|wrong| wrong.line == 6 && wrong.text.contains(why));
+        assert!(told, "{wrong:?}");
+    }
 }

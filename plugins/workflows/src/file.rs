@@ -17,13 +17,15 @@ use crate::words::{HEADING_MAX, is_heading, is_name, listed, nearest};
 const NAME_MAX: usize = 32;
 
 /// The settings that a heading can have, and those that only a later version reads.
-const SETTINGS: [&str; 17] = [
+const SETTINGS: [&str; 19] = [
     "ask",
     "agent",
     "model",
     "effort",
     "skills",
     "read only",
+    "keep agent",
+    "worktree",
     "outputs",
     "run",
     "steps",
@@ -36,14 +38,7 @@ const SETTINGS: [&str; 17] = [
     "retry",
     "time limit",
 ];
-const LATER: [&str; 6] = [
-    "workflow",
-    "with",
-    "next",
-    "inputs",
-    "worktree",
-    "keep agent",
-];
+const LATER: [&str; 4] = ["workflow", "with", "next", "inputs"];
 const FIELDS: [&str; 6] = [
     "name",
     "description",
@@ -137,6 +132,8 @@ pub struct Step {
     pub retry: Option<Retry>,
     /// How long it may take.
     pub time_limit: Option<Duration>,
+    /// Whether it works in a git worktree, which the steps of a group share.
+    pub worktree: bool,
 }
 
 /// What a step does.
@@ -158,6 +155,8 @@ pub enum Kind {
         skills: Vec<String>,
         /// Whether it can only read.
         read_only: bool,
+        /// Whether one agent does every round of the loop that it is in.
+        keep: bool,
     },
     /// A command runs.
     Command {
@@ -626,6 +625,7 @@ impl Reader {
                 "effort",
                 "skills",
                 "read only",
+                "keep agent",
                 "outputs",
                 "run",
                 "time limit",
@@ -637,6 +637,8 @@ impl Reader {
                 "effort",
                 "skills",
                 "read only",
+                "keep agent",
+                "worktree",
                 "outputs",
                 "steps",
                 "for each",
@@ -647,7 +649,16 @@ impl Reader {
                 "retry",
                 "time limit",
             ],
-            (false, true) => &["agent", "model", "effort", "skills", "read only", "steps"],
+            (false, true) => &[
+                "agent",
+                "model",
+                "effort",
+                "skills",
+                "read only",
+                "keep agent",
+                "worktree",
+                "steps",
+            ],
             (false, false) => &["steps"],
         };
         let what = match (group, command, ask) {
@@ -683,6 +694,10 @@ impl Reader {
             let text =
                 "a step can have `for each` or `repeat`; put one of them on a group around it";
             self.wrong(line_of("repeat"), Some(name), text);
+        }
+        if found.worktree && found.read_only {
+            let text = "a step that is `read only` changes nothing, so it needs no `worktree`";
+            self.wrong(line_of("worktree"), Some(name), text);
         }
         let many = found.each.is_some()
             || matches!(
@@ -727,6 +742,7 @@ impl Reader {
                 effort: found.effort,
                 skills: found.skills,
                 read_only: found.read_only,
+                keep: found.keep_agent,
             },
         };
         Step {
@@ -742,6 +758,7 @@ impl Reader {
             stop_when: found.stop_when,
             retry: found.retry,
             time_limit: found.time_limit,
+            worktree: found.worktree,
         }
     }
 
@@ -789,6 +806,8 @@ struct Found {
     effort: Option<ReasoningEffort>,
     skills: Vec<String>,
     read_only: bool,
+    keep_agent: bool,
+    worktree: bool,
     outputs: Vec<Field>,
     run: Option<String>,
     parallel: bool,
@@ -805,11 +824,17 @@ struct Found {
 impl Found {
     fn read(&mut self, key: &str, value: &str) -> Result<(), String> {
         let about = |why: String| format!("`{key}`: {why}");
-        if key == "read only" {
+        let alone = match key {
+            "read only" => Some(&mut self.read_only),
+            "keep agent" => Some(&mut self.keep_agent),
+            "worktree" => Some(&mut self.worktree),
+            _ => None,
+        };
+        if let Some(alone) = alone {
             if !value.is_empty() {
-                return Err("`read only` stands alone, without a value".to_owned());
+                return Err(format!("`{key}` stands alone, without a value"));
             }
-            self.read_only = true;
+            *alone = true;
             return Ok(());
         }
         if SETTINGS.contains(&key) && value.is_empty() {

@@ -38,6 +38,15 @@ pub(super) struct View<'a> {
 }
 
 impl Seen {
+    /// Every value that is there.
+    pub(crate) fn each(&self) -> impl Iterator<Item = &Given> {
+        let all = match self {
+            Self::One(one) => std::slice::from_ref(one),
+            Self::Many(many) => many.as_slice(),
+        };
+        all.iter().flatten()
+    }
+
     /// All of it as one value. Lists are joined into one, and what gave nothing is left out.
     pub(crate) fn joined(self) -> Option<Given> {
         let many = match self {
@@ -154,6 +163,7 @@ impl View<'_> {
         };
         let look = Look {
             result,
+            is_branch: result == "branch" && self.plan.nodes[to].step.worktree,
             all,
             partial: matches!(place.from, From::Inside(_, true)),
             inner: self.lanes(place),
@@ -281,6 +291,17 @@ impl View<'_> {
                 _ => None,
             };
         }
+        if path.is_empty() && look.is_branch {
+            let given = |branch: &str| Given {
+                value: Value::Text(branch.to_owned()),
+                // Servo chose it.
+                from_step: false,
+            };
+            return match lane.state {
+                Progress::Waiting | Progress::Running | Progress::Interrupted => None,
+                _ => Some(vec![lane.branch().map(given)]),
+            };
+        }
         let failed = lane.state == Progress::Failed && !lane.ran_out;
         if failed || lane.state == Progress::Skipped {
             return Some(vec![None]);
@@ -405,6 +426,8 @@ pub(crate) fn whole(value: &Value) -> Option<usize> {
 /// What is looked for, and by whom.
 struct Look<'a> {
     result: &'a str,
+    /// Whether that is the branch of a worktree, which the lane has and not its work.
+    is_branch: bool,
     all: bool,
     /// Whether entries that still work count too, as ones that gave nothing so far.
     partial: bool,

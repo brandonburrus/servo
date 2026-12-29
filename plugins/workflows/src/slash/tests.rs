@@ -198,3 +198,32 @@ async fn a_read_only_session_starts_none() {
         .await;
     assert!(refused.unwrap_err().message().contains("read-only"));
 }
+
+#[tokio::test]
+async fn a_person_saves_a_run_and_goes_on_with_one() {
+    let stage = stage();
+    let desk = Desk::plain();
+    let manage = Manage::new(Arc::clone(&stage.workflows));
+    let refused = manage.run("resume", &desk, session(&stage)).await;
+    assert!(refused.is_err(), "there is nothing to go on with");
+    let refused = manage.run("save", &desk, session(&stage)).await;
+    assert!(refused.is_err(), "there is nothing to save");
+
+    let start = "start fix file=cart.rs it adds up wrong";
+    manage.run(start, &desk, session(&stage)).await.unwrap();
+    stage.stands(WorkflowState::Running).await;
+    let refused = manage.run("save one two", &desk, session(&stage)).await;
+    assert!(refused.unwrap_err().message().contains("takes one name"));
+    manage
+        .run("save mend", &desk, session(&stage))
+        .await
+        .unwrap();
+    let saved = stage.path("project/.servo/workflows/mend/WORKFLOW.md");
+    let text = std::fs::read_to_string(saved).unwrap();
+    assert!(text.contains("name: mend"), "{text}");
+
+    stage.reopen().await;
+    assert!(crate::start::interrupted(stage.as_ref()).is_some());
+    manage.run("resume", &desk, session(&stage)).await.unwrap();
+    stage.stands(WorkflowState::Running).await;
+}

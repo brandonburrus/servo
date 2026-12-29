@@ -365,6 +365,13 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
             "--detach is not available from a bash tool call",
             "drop the flag, or start an agent for work that is to go on by itself",
         )),
+        // The session asks its user first, and one that a step started could go in a circle.
+        RunArgs {
+            workflow: Some(_), ..
+        } => Some(Fail::new(
+            "--workflow is not available from a bash tool call",
+            "start it in this session with workflow start; a step of a workflow cannot start one",
+        )),
         // It turns off the hooks, one that blocks commands among them.
         RunArgs { simple: true, .. } => Some(Fail::new(
             "--simple is not available from a bash tool call",
@@ -1104,6 +1111,10 @@ pub(crate) struct RunArgs {
     pub commands: Option<CommandLevel>,
     /// `--agent`: the definition the whole run follows.
     pub agent: Option<String>,
+    /// `--workflow`: the workflow it starts in place of a task.
+    pub workflow: Option<String>,
+    /// `--input`, repeatable: what that workflow is given, as `name=value`.
+    pub inputs: Vec<String>,
     /// `-m/--model`, which outranks the config layers.
     pub model: Option<String>,
     /// `--effort/--thinking`: the reasoning level this run asks for.
@@ -2160,6 +2171,8 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         quiet: false,
         commands: None,
         agent: None,
+        workflow: None,
+        inputs: Vec::new(),
         model: None,
         effort: None,
         resume: None,
@@ -2279,6 +2292,19 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Short('j') | Long("json") => args.json = true,
             Short('m') | Long("model") => args.model = Some(model_name(parser)?),
             Short('A') | Long("agent") => agent_name(&mut args.agent, parser)?,
+            Long("workflow") => {
+                let name = text_after(parser, "--workflow", "the name of a workflow")?;
+                if args.workflow.replace(name).is_some() {
+                    return Err(Fail::new(
+                        "a run starts one workflow",
+                        "pass --workflow only once",
+                    ));
+                }
+            }
+            Long("input") => {
+                let input = text_after(parser, "--input", "an input as name=value")?;
+                args.inputs.push(input);
+            }
             Short('R') | Long("read-only") => args.read_only = true,
             Short('S') | Long("simple") => args.simple = true,
             Long("trust") => args.trust = true,
@@ -2368,6 +2394,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             "a session that is deleted is never listed; drop one of the two",
         ));
     }
+    workflow_fits(&args)?;
     if args.task == Task::Stdin && args.output_schema == Some(SchemaSource::Stdin) {
         return Err(Fail::new(
             "the task and the schema cannot both come from stdin",
@@ -2375,6 +2402,51 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         ));
     }
     Ok(Command::Run(Box::new(args)))
+}
+
+/// The text after `flag`, which is `what`.
+fn text_after(parser: &mut lexopt::Parser, flag: &str, what: &str) -> Result<String, Fail> {
+    let refused = || {
+        Fail::new(
+            format!("{flag} takes {what}"),
+            "servo workflow ls lists the workflows here with their inputs",
+        )
+    };
+    let value = parser.value().map_err(|_| refused())?;
+    let value = value.into_string().map_err(|_| refused())?;
+    match value.is_empty() {
+        true => Err(refused()),
+        false => Ok(value),
+    }
+}
+
+/// A workflow has its own steps, so what says something about a task has no place beside it.
+fn workflow_fits(args: &RunArgs) -> Result<(), Fail> {
+    if args.workflow.is_none() {
+        return match args.inputs.is_empty() {
+            true => Ok(()),
+            false => Err(Fail::new(
+                "--input is for a workflow",
+                "name one with --workflow, or drop --input",
+            )),
+        };
+    }
+    let beside = [
+        ("a task", args.task != Task::Missing),
+        ("--resume", args.resume.is_some()),
+        ("--agent", args.agent.is_some()),
+        ("--attach", !args.attach.is_empty()),
+        ("--from", args.from.is_some()),
+        ("--detach", args.detach),
+        ("--read-only", args.read_only),
+    ];
+    match beside.iter().find(|(_, is_there)| *is_there) {
+        Some((what, _)) => Err(Fail::new(
+            format!("--workflow cannot be used with {what}"),
+            "drop one of the two; --input name=value gives a workflow what it needs",
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Take `value` as the task of a run that has none yet.
@@ -4617,8 +4689,9 @@ built from source is left where it is, and the command says how to remove it.
 
 pub(crate) const RUN_HELP: &str = "\
 Usage: servo run <task|-> [options]
+       servo run --workflow <name> [--input <name=value>]... [options]
 
-Run one task headlessly, then exit.
+Run one task or one workflow headlessly, then exit.
 
 Arguments:
   <task>    What to do. `-` reads the task from stdin. Beside a task, text piped to
@@ -4659,6 +4732,13 @@ Options:
   -A, --agent <name>    Run as an agent definition, with its instructions, model,
                         effort, commands, limits, and restrictions. The options
                         given here win over it
+      --workflow <name> Start this workflow in place of a task, and end with what
+                        the session says about its results. One with a step that
+                        asks you something is refused. `servo workflow ls` lists
+                        them
+      --input <name=value>
+                        What the workflow is given. Repeatable, also for one name
+                        that takes a list
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
   -e, --effort LEVEL, --thinking LEVEL
                         Ask for a reasoning effort level the model supports
@@ -4716,7 +4796,8 @@ The answer goes on stdout and progress on stderr. Commands refused for want of
 permission are listed on stderr at the end. Exits 0 when the turn completed, 1
 on a model or tool failure, 2 on a usage or config problem, 3 when interrupted,
 4 when a budget or time limit stopped it, 5 when `--on-ask fail` did, and 6 when
-the answer does not fit --output-schema.
+the answer does not fit --output-schema. With --workflow it is also 1 when the
+workflow did not finish, whatever the answer says, and 4 when a limit held it up.
 ";
 
 pub(crate) const SESSION_HELP: &str = "\

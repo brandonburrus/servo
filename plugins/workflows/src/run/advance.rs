@@ -8,7 +8,7 @@ use crate::plan::{From, Plan, at_once_many};
 use crate::value::Value;
 
 use super::see::{Place, View, by_entry};
-use super::{Action, Given, Lane, Progress, Record, Run, STEPS_MAX, State, Work, together};
+use super::{Action, Given, Lane, Progress, Record, Run, STEPS_MAX, State, Tree, Work, together};
 
 impl Run {
     /// Start everything that can start, and get what has to be done for it.
@@ -31,7 +31,7 @@ impl Run {
         let both = |work: usize| stopped.contains(&work) && started.contains(&work);
         let mut actions = actions;
         actions.retain(|action| {
-            let (Action::Start(work) | Action::Stop(work)) = action;
+            let (Action::Start(work) | Action::Stop(work) | Action::Close(work)) = action;
             !both(*work)
         });
         actions
@@ -75,6 +75,10 @@ impl Run {
             self.record.cut(*work, Progress::Running);
         }
         self.actions.extend(cut.into_iter().map(Action::Start));
+        // Nobody may be looking at these any more.
+        let lanes = self.record.stages.iter_mut().flat_map(|it| &mut it.lanes);
+        let closing = lanes.filter(|lane| lane.tree == Tree::Closing);
+        self.actions.extend(closing.filter_map(Lane::close));
         Ok(self.advance())
     }
 
@@ -90,14 +94,14 @@ impl Run {
 fn starts(action: &Action) -> Option<usize> {
     match action {
         Action::Start(work) => Some(*work),
-        Action::Stop(_) => None,
+        Action::Stop(_) | Action::Close(_) => None,
     }
 }
 
 fn stops(action: &Action) -> Option<usize> {
     match action {
         Action::Stop(work) => Some(*work),
-        Action::Start(_) => None,
+        Action::Start(_) | Action::Close(_) => None,
     }
 }
 
@@ -203,7 +207,9 @@ impl Next<'_> {
             .filter(|work| work.stages.is_empty())
             .filter(|work| work.state == Progress::Running)
             .any(|work| !matches!(self.step(work.stage).kind, Kind::Ask { .. }));
-        self.record.state = if working {
+        let mut lanes = self.record.stages.iter().flat_map(|stage| &stage.lanes);
+        let is_closing = lanes.any(Lane::is_closing);
+        self.record.state = if working || is_closing {
             State::Running
         } else {
             State::Blocked
@@ -252,14 +258,17 @@ impl Next<'_> {
                 return false;
             }
         }
+        // One whose worktree is looked at has done its work, which is not thrown away.
+        let is_closing = self.record.stages[at].lanes.iter().any(Lane::is_closing);
         if let Some(condition) = stop_when
             && !all
+            && !is_closing
             && self.holds_over(at, &condition)
         {
             let left = self.record.leave(at, "it was not needed any more");
             self.actions.extend(left.into_iter().map(Action::Stop));
-            if !many {
-                self.finish_group(at);
+            if !many && !self.finish_group(at) {
+                return false;
             }
             (all, early) = (true, true);
         }
@@ -270,13 +279,21 @@ impl Next<'_> {
         all
     }
 
-    /// A group that was ended early has finished with what its steps gave.
-    fn finish_group(&mut self, stage: usize) {
-        let lane = &mut self.record.stages[stage].lanes[0];
+    /// A group that was ended early has finished with what its steps gave. It says no while
+    /// its worktree is looked at.
+    fn finish_group(&mut self, stage: usize) -> bool {
+        let has_tree = self.step(stage).worktree;
+        let at = &mut self.record.stages[stage];
+        let lane = &mut at.lanes[0];
         lane.state = Progress::Finished;
         if let Some(work) = lane.tries.last().and_then(|rounds| rounds.last()) {
             self.record.works[*work].state = Progress::Finished;
         }
+        if has_tree {
+            at.state = Progress::Running;
+            self.actions.extend(lane.close());
+        }
+        !has_tree
     }
 
     fn holds_over(&self, stage: usize, condition: &Condition) -> bool {
@@ -341,6 +358,14 @@ impl Next<'_> {
                 Progress::Waiting | Progress::Running => {}
                 Progress::Failed => return at.passed_over,
                 _ => return true,
+            }
+            match at.tree {
+                Tree::Open => {}
+                Tree::Closing => return false,
+                Tree::Closed(_) => {
+                    self.finish_lane(stage, lane);
+                    return true;
+                }
             }
             let last = at.tries.last().and_then(|rounds| rounds.last()).copied();
             let Some(work) = last else {
@@ -537,9 +562,15 @@ impl Next<'_> {
     }
 
     fn finish_lane(&mut self, stage: usize, lane: usize) {
-        let keep_if = self.step(stage).keep_if.clone();
-        self.record.stages[stage].lanes[lane].state = Progress::Finished;
+        let step = self.step(stage);
+        let (has_tree, keep_if) = (step.worktree, step.keep_if.clone());
         self.changed = true;
+        let at = &mut self.record.stages[stage].lanes[lane];
+        if has_tree && at.tree == Tree::Open {
+            self.actions.extend(at.close());
+            return;
+        }
+        at.state = Progress::Finished;
         let Some(condition) = keep_if else {
             return;
         };
@@ -604,7 +635,12 @@ impl Lane {
             passed_over: false,
             ran_out: false,
             kept: None,
+            tree: Tree::Open,
         }
+    }
+
+    fn is_closing(&self) -> bool {
+        self.state == Progress::Running && self.tree == Tree::Closing
     }
 }
 

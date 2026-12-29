@@ -16,6 +16,8 @@ use crate::folder::FILE;
 use crate::live::Moment;
 use crate::run::{Record, Run, State};
 use crate::value::Value;
+use servo_agent_sdk::SharedWorktree;
+use servo_agent_sdk::protocol::AgentWorktree;
 
 /// Why a run ended that was cut off.
 pub(crate) const EXITED: &str = "Servo exited";
@@ -61,6 +63,29 @@ pub(crate) struct Stored {
     /// Where the workflow was when the run started.
     #[serde(default)]
     pub(crate) from: Option<PathBuf>,
+    /// The worktrees that are there, by the first step in each.
+    #[serde(default)]
+    pub(crate) trees: BTreeMap<usize, Tree>,
+    /// What is told of those that stay after they were over.
+    #[serde(default)]
+    pub(crate) left: Vec<String>,
+}
+
+/// A worktree of a run.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Tree {
+    pub(crate) worktree: AgentWorktree,
+    /// The folder in it that stands for that of the session.
+    pub(crate) dir: PathBuf,
+}
+
+impl From<SharedWorktree> for Tree {
+    fn from(made: SharedWorktree) -> Self {
+        Self {
+            worktree: made.worktree,
+            dir: made.dir,
+        }
+    }
 }
 
 /// One time that a step ran, beside what decides the order.
@@ -68,6 +93,12 @@ pub(crate) struct Stored {
 pub(crate) struct Told {
     /// The agent, as the session calls it.
     pub(crate) agent: Option<String>,
+    /// Whether it was started before, and cut off.
+    #[serde(default)]
+    pub(crate) is_again: bool,
+    /// The copy of the workflow that it was started by.
+    #[serde(default)]
+    pub(crate) copy: u32,
     /// What the agent was told to do.
     pub(crate) task: Option<String>,
     /// The command line, with its values.
@@ -108,6 +139,8 @@ impl Stored {
             progress: None,
             told_at: 0,
             from: None,
+            trees: BTreeMap::new(),
+            left: Vec::new(),
         }
     }
 
@@ -228,6 +261,13 @@ pub(crate) fn load(runs: &Path, number: u32) -> io::Result<Moment> {
         tails: BTreeMap::new(),
         is_live: false,
     })
+}
+
+/// The newest run in `runs`, with its folder.
+pub(crate) fn last(runs: &Path) -> Option<(PathBuf, Stored)> {
+    let number = *numbers(runs).last()?;
+    let stored = load(runs, number).ok()?.stored;
+    Some((runs.join(number.to_string()), stored))
 }
 
 /// The newest run in `runs`, when it is interrupted, and whether that is news: it was going

@@ -87,7 +87,8 @@ fn same_inputs(old: &Workflow, new: &Workflow) -> bool {
 }
 
 /// The settings of a step that differ, as its file names them.
-fn settings(old: &Step, new: &Step) -> Vec<&'static str> {
+/// The settings that differ between two versions of a step, by name.
+pub(crate) fn settings(old: &Step, new: &Step) -> Vec<&'static str> {
     let mut differs = Vec::new();
     let mut look = |name, differ: bool| {
         if differ {
@@ -103,6 +104,7 @@ fn settings(old: &Step, new: &Step) -> Vec<&'static str> {
                 effort,
                 skills,
                 read_only,
+                keep,
                 ..
             },
             Kind::Agent {
@@ -112,6 +114,7 @@ fn settings(old: &Step, new: &Step) -> Vec<&'static str> {
                 effort: new_effort,
                 skills: new_skills,
                 read_only: new_read_only,
+                keep: new_keep,
                 ..
             },
         ) => {
@@ -121,6 +124,7 @@ fn settings(old: &Step, new: &Step) -> Vec<&'static str> {
             look("effort", effort != new_effort);
             look("skills", skills != new_skills);
             look("read only", read_only != new_read_only);
+            look("keep agent", keep != new_keep);
         }
         (Kind::Command { line }, Kind::Command { line: new }) => look("run", line != new),
         (
@@ -150,6 +154,7 @@ fn settings(old: &Step, new: &Step) -> Vec<&'static str> {
     look("stop when", old.stop_when != new.stop_when);
     look("retry", old.retry != new.retry);
     look("time limit", old.time_limit != new.time_limit);
+    look("worktree", old.worktree != new.worktree);
     differs
 }
 
@@ -284,6 +289,11 @@ impl Remap<'_> {
             } else if is_going && !same_shape(old, new) {
                 wrong.push(format!(
                     "{name} has started, so its `for each` and `repeat` can only get other values"
+                ));
+            }
+            if old.worktree != new.worktree {
+                wrong.push(format!(
+                    "{name} has started, so it cannot get or lose its `worktree`"
                 ));
             }
             if !comes_again && same_kind && old.outputs != new.outputs {

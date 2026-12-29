@@ -173,3 +173,97 @@ async fn a_workflow_is_saved_after_a_yes() {
     global.await.unwrap();
     assert!(stage.path("home/workflows/own/WORKFLOW.md").is_file());
 }
+
+const LOOP: &str = "\
+---
+name: tidy
+description: Tidy up
+---
+
+# Loop
+
+- repeat: 3 times
+
+## Fix
+
+- keep agent
+- outputs: note
+
+Fix it. {{Look.output}}
+
+## Look
+
+- run: printf 'worse than before' && sleep 0.2
+";
+
+/// Each agent, with what it was told after its first task.
+fn agents(stage: &Stage) -> Vec<Vec<String>> {
+    let agents = stage.agents.lock().unwrap();
+    let told = agents
+        .iter()
+        .map(|agent| agent.told.lock().unwrap().clone());
+    told.collect()
+}
+
+async fn told(stage: &Stage, count: usize) {
+    let all = |agents: Vec<Vec<String>>| agents.iter().map(|told| told.len() + 1).sum::<usize>();
+    while all(agents(stage)) < count {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn one_agent_does_every_round() {
+    let stage = Stage::new("tidy", LOOP, |_, _| Reply::Gives("note=done"));
+    stage.workflow(&["start", "tidy"]).await;
+    stage.stands(WorkflowState::Finished).await;
+    let agents = agents(&stage);
+    let [told] = agents.as_slice() else {
+        panic!("{agents:?}");
+    };
+    assert_eq!(told.len(), 2);
+    assert!(
+        told[0].starts_with("Fix it. `Look.output` (below)"),
+        "{told:?}"
+    );
+    assert!(told[0].contains("worse than before"), "{told:?}");
+    assert!(told[0].contains("workflow finish note=<text>"), "{told:?}");
+}
+
+#[tokio::test]
+async fn it_goes_on_after_a_restart_and_a_new_text() {
+    let stage = Stage::new("tidy", LOOP, |_, spec| {
+        match spec.task.contains("worse") && !spec.task.contains("Mend") {
+            true => Reply::Works,
+            false => Reply::Gives("note=done"),
+        }
+    });
+    stage.workflow(&["start", "tidy"]).await;
+    told(&stage, 2).await;
+    stage.reopen().await;
+    stage.workflow(&["show"]).await;
+    edit(&stage, "Fix it.", "Mend it.");
+    assert_eq!(stage.workflow(&["change"]).await.0, 0);
+    let (code, said) = stage.workflow(&["resume"]).await;
+    assert_eq!(code, 0, "{said}");
+    stage.stands(WorkflowState::Finished).await;
+    let agents = agents(&stage);
+    assert_eq!(agents.len(), 1, "{agents:?}");
+    assert_eq!(agents[0].len(), 3);
+    assert!(agents[0][1].starts_with("Mend it."), "{agents:?}");
+}
+
+#[tokio::test]
+async fn another_setting_needs_a_new_agent() {
+    let stage = Stage::new("tidy", LOOP, |_, _| Reply::Gives("note=done"));
+    stage.workflow(&["start", "tidy"]).await;
+    told(&stage, 1).await;
+    stage.workflow(&["show"]).await;
+    edit(&stage, "- keep agent", "- keep agent\n- effort: high");
+    let (code, said) = stage.workflow(&["change"]).await;
+    assert_eq!(code, 0, "{said}");
+    stage.stands(WorkflowState::Finished).await;
+    let agents = agents(&stage);
+    assert_eq!(agents.len(), 2, "{agents:?}");
+    assert_eq!(agents[0].len() + agents[1].len(), 1);
+}

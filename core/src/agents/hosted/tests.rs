@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentOutcome, AgentSent, AgentState, Assigner, Assignment, ChildSpec, EventPayload,
-    HandBackError, HostedWork, WakeTrigger,
+    HandBackError, HostedWork, Invocation, WakeTrigger,
 };
 
 use super::super::tests::{Top, World, eventually, in_state};
@@ -47,7 +47,7 @@ impl Assigner for Boss {
         None
     }
 
-    fn hand_back(&self, words: &[String], _: Option<&[u8]>) -> Result<String, HandBackError> {
+    async fn hand_back(&self, words: &[String], _: &Invocation) -> Result<String, HandBackError> {
         Ok(words.join(" "))
     }
 

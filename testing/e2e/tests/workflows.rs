@@ -4,8 +4,9 @@
 #![cfg(unix)]
 
 use serde_json::{Value, json};
+use servo_agent_e2e::common::agents::text as message_text;
 use servo_agent_e2e::common::agents::{
-    Terminal, Workspace, after, messages, never, runs, says, stderr, text, to, tool_result,
+    Terminal, Workspace, after, git, messages, never, runs, says, stderr, text, to, tool_result,
 };
 use servo_agent_e2e::common::mock::Mock;
 
@@ -360,4 +361,168 @@ fn a_model_writes_a_workflow_and_starts_it() {
 
 fn title(name: &str) -> String {
     name[..1].to_uppercase() + &name[1..]
+}
+
+/// One agent does both rounds, in one conversation, and hands its results back in each.
+#[test]
+fn a_step_that_keeps_its_agent_goes_on_with_it() {
+    let mock = Mock::start(vec![
+        to("make it work", runs("workflow start fix what='the cart'")),
+        after(
+            3,
+            to("Improve the cart.", runs("workflow finish note=first")),
+        ),
+        to("Improve the cart.", says("one round is done")),
+        to("make it work", says("it is running")),
+        to("Improve the cart.", runs("workflow finish note=second")),
+        to("Improve the cart.", says("both rounds are done")),
+        to("make it work", says("all is improved")),
+    ]);
+    let workspace = workspace();
+    let text = "---\nname: fix\ndescription: Improve it\ninputs:\n  what (text): What\n---\n\
+                # Loop\n- repeat: 2 times\n\n## Improve\n- keep agent\n- outputs: note\n\n\
+                Improve {{what}}.\n\n# Report\n- run: echo it said {{Improve.note}}\n";
+    std::fs::write(workspace.home.join("workflows/fix/WORKFLOW.md"), text).expect("a workflow");
+    workspace.succeeds(&mock, &["run", "make it work"]);
+
+    let asked = mock.requests_to("Improve the cart.");
+    assert_eq!(asked.len(), 4);
+    let handed = tool_result(&asked[3]);
+    assert!(handed.contains("Handed back."), "{handed}");
+    let all = messages(&asked[3])
+        .iter()
+        .map(message_text)
+        .collect::<String>();
+    assert!(all.contains("one round is done"), "{all}");
+    let last = mock.requests_to("make it work");
+    let told = messages(last.last().expect("a request"));
+    let told = told.iter().map(message_text).collect::<String>();
+    assert!(told.contains("it said second"), "{told}");
+}
+
+#[test]
+fn a_shell_runs_a_workflow_and_gets_the_answer_of_its_session() {
+    let mock = Mock::start(vec![
+        to(
+            "Plan how to fix the cart.",
+            runs("workflow finish parts=one"),
+        ),
+        to("Plan how to fix the cart.", says("planned")),
+        to("Do the part one.", says("first done")),
+        to("checked the cart", says("the cart is fixed")),
+    ]);
+    let workspace = workspace();
+    let run = ["run", "--workflow", "fix", "--input", "what=the cart"];
+    let output = workspace.succeeds(&mock, &run);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "the cart is fixed\n"
+    );
+}
+
+#[test]
+fn a_shell_is_told_when_a_workflow_does_not_finish() {
+    let workspace = workspace();
+    let text = "---\nname: fix\ndescription: Fix it\n---\n# Check\n- run: exit 3\n";
+    let file = workspace.home.join("workflows/fix/WORKFLOW.md");
+    std::fs::write(&file, text).expect("a workflow");
+    let mock = Mock::start(vec![says("I cannot repair this")]);
+    let run = ["run", "--workflow", "fix"];
+    let output = workspace.servo(&mock, &run);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(output.stdout, b"I cannot repair this\n");
+    assert!(
+        stderr(&output).contains("the workflow is blocked"),
+        "{output:?}"
+    );
+
+    let limited = text.replace("# Check", "# Look\n\nLook.\n\n# Check");
+    std::fs::write(&file, limited).expect("a workflow");
+    let mock = Mock::start(vec![to("Look.", runs("true"))]);
+    let output = workspace.servo(&mock, &[&run[..], &["--max-requests", "1"]].concat());
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+}
+
+#[test]
+fn a_workflow_that_cannot_run_is_refused_before_there_is_a_session() {
+    let workspace = workspace();
+    let mock = Mock::start(Vec::new());
+    let refused = |args: &[&str], why: &str| {
+        let output = workspace.servo(&mock, &[&["run", "--workflow"], args].concat());
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(stderr(&output).contains(why), "{output:?}");
+    };
+    refused(&["none"], "there is no workflow called none");
+    refused(&["fix"], "what is missing");
+    refused(
+        &["fix", "--input", "what=it", "a task"],
+        "cannot be used with a task",
+    );
+    let asks = FIX.replace(
+        "# Check\n- run:",
+        "# Sure\n- ask: yes, no\n\nSure?\n\n# Check\n- run:",
+    );
+    let file = workspace.home.join("workflows/fix/WORKFLOW.md");
+    std::fs::write(file, asks).expect("a workflow");
+    refused(
+        &["fix", "--input", "what=it"],
+        "asks the user something at Sure",
+    );
+    assert!(!workspace.home.join("sessions").exists() || workspace.logs().is_empty());
+}
+
+/// The steps of a group share a worktree, a step hands an image on to a model, and the
+/// project's own files stay as they were.
+#[test]
+fn a_group_works_in_a_worktree_and_an_image_is_handed_on() {
+    let workspace = workspace();
+    workspace.configure(&json!({
+        "sandbox": {"mode": "none"},
+        "permissions": {"commands": {"workflow start fix": "allow"}},
+        "providers": {"mock": {"capabilities": {"parts": ["text", "image"]}}},
+    }));
+    let project = &workspace.project;
+    git(project, &["init", "-q", "-b", "main"]);
+    git(project, &["add", "-A"]);
+    git(project, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    let text = "---\nname: fix\ndescription: Draw it\n---\n\
+                # Work\n- worktree\n\n\
+                ## Draw\n- outputs: picture (image)\n\nDraw the cart.\n\n\
+                ## Keep\n- run: test -f cart.png && git add . && git -c user.name=A -c user.email=a@b.c commit -qm cart\n\n\
+                # Look\nLook at {{Draw.picture}}.\n\n\
+                # Report\n- run: echo it is on {{Work.branch}}\n";
+    let file = workspace.home.join("workflows/fix/WORKFLOW.md");
+    std::fs::write(file, text).expect("a workflow");
+    // The first bytes say that it is a PNG.
+    let draws =
+        "printf '\\211PNG\\r\\n\\032\\nrest' > cart.png && workflow finish picture=cart.png";
+    let mock = Mock::start(vec![
+        to("make it work", runs("workflow start fix")),
+        to("Draw the cart.", runs(draws)),
+        to("Draw the cart.", says("drawn")),
+        // It is asked about the picture, and leaves it for the next step.
+        to("Draw the cart.", says("drawn, for the next step")),
+        to("Look at", says("it is a cart")),
+        to("make it work", says("it is running")),
+        to("make it work", says("all is drawn")),
+    ]);
+    workspace.succeeds(&mock, &["run", "make it work"]);
+
+    let looks = mock.requests_to("Look at");
+    let content = messages(&looks[0]).last().expect("a task")["content"].to_string();
+    assert!(
+        content.contains("data:image/png;base64,iVBORw0KGgpyZXN0"),
+        "{content}"
+    );
+    let last = mock.requests_to("make it work");
+    let told: String = messages(last.last().expect("a request"))
+        .iter()
+        .map(message_text)
+        .collect();
+    assert!(told.contains("it is on agents/fix-work"), "{told}");
+    assert!(!project.join("cart.png").exists());
+    let files = git(project, &["ls-tree", "--name-only", "agents/fix-work"]);
+    assert!(files.contains("cart.png"), "{files}");
+    // Its commits are on the branch, so the worktree has gone.
+    assert!(!workspace.worktree("fix-work").exists());
 }

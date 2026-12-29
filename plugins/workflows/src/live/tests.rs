@@ -377,3 +377,129 @@ async fn the_session_says_how_often_it_is_told() {
     let (moment, _) = crate::start::interrupted(stage.as_ref()).unwrap();
     assert_eq!(moment.stored.progress, Some(0), "it holds after a restart");
 }
+
+fn trees(body: &str) -> String {
+    format!("---\nname: one\ndescription: One step\n---\n\n{body}")
+}
+
+#[tokio::test]
+async fn the_steps_of_a_group_share_a_worktree_and_its_branch_is_handed_on() {
+    let body = "\
+# Work
+- worktree
+
+## Write
+- run: echo new > made
+
+## Look
+Look.
+
+## Read
+- run: cat made && touch done
+
+# End
+- run: echo {{Work.branch}} {{Read.output}}
+";
+    let stage = begun(&trees(body), |_| Reply::Says("Seen.")).await;
+    stage.stands(WorkflowState::Finished).await;
+    let moment = of(stage.as_ref()).unwrap().moment();
+    let last = moment.stored.steps.values().next_back().unwrap();
+    assert_eq!(last.said.as_deref(), Some("1 new"));
+    assert_eq!(*stage.trees.lock().unwrap(), ["one Work"]);
+    let shared = stage.agents.lock().unwrap()[0].spec.shared_worktree.clone();
+    assert_eq!(shared.unwrap().branch, "1");
+    // It is no longer there, and the project never had the file.
+    assert!(!stage.path("trees/1").exists());
+    assert!(!stage.path("project/made").exists());
+    assert!(moment.stored.trees.is_empty());
+    let notes = stage.heard.notes.lock().unwrap().join("\n");
+    assert!(
+        notes.contains("The worktree of one Work: submodules are empty"),
+        "{notes}"
+    );
+    let (_, said) = stage.workflow(&["show", "Work"]).await;
+    assert!(said.contains("BRANCH\n1"), "{said}");
+}
+
+#[tokio::test]
+async fn the_session_is_told_of_a_worktree_with_files_that_nobody_committed() {
+    let body = "# Work\n- worktree\n\n## Write\n- run: touch loose\n";
+    let stage = begun(&trees(body), |_| Reply::Works).await;
+    stage.stands(WorkflowState::Finished).await;
+    let facts = stage.news().last().unwrap().facts.join("\n");
+    let told =
+        "Work of the workflow one left 1 file uncommitted in its worktree. Its worktree stays.";
+    assert!(facts.contains(told), "{facts}");
+    assert!(stage.path("trees/1/loose").exists());
+}
+
+#[tokio::test]
+async fn a_worktree_that_cannot_be_made_fails_the_step() {
+    let body = "# Barred\n- worktree\n\nDo it.\n";
+    let stage = begun(&trees(body), |_| Reply::Works).await;
+    stage.stands(WorkflowState::Blocked).await;
+    assert_eq!(
+        why(&stage),
+        "its worktree could not be made: this is no repository"
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_was_cut_off_goes_on_in_the_worktree_that_it_had() {
+    let begun_once = std::sync::atomic::AtomicBool::new(false);
+    let body = "# Work\n- worktree\n\n## First\n- run: touch done\n\n## Then\nDo it.\n";
+    let stage = Stage::new("one", &trees(body), move |_, _| {
+        match begun_once.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            false => Reply::Works,
+            true => Reply::Says("Done."),
+        }
+    });
+    let (code, said) = stage.workflow(&["start", "one"]).await;
+    assert_eq!(code, 0, "{said}");
+    while stage.agents.lock().unwrap().is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    stage.reopen().await;
+    assert!(stage.path("trees/1/done").exists());
+    let (code, said) = stage.workflow(&["resume"]).await;
+    assert_eq!(code, 0, "{said}");
+    stage.stands(WorkflowState::Finished).await;
+    assert_eq!(stage.trees.lock().unwrap().len(), 1);
+    let task = stage.tasks().pop().unwrap().1;
+    assert!(
+        task.contains("was started before and was cut off"),
+        "{task}"
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_is_stopped_while_it_is_cut_off_ends_its_worktree() {
+    let body = "# Work\n- worktree\n\nDo it.\n";
+    let stage = begun(&trees(body), |_| Reply::Works).await;
+    while stage.agents.lock().unwrap().is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    stage.reopen().await;
+    assert!(stage.path("trees/1").exists());
+    let (code, said) = stage.workflow(&["stop"]).await;
+    assert_eq!(code, 0, "{said}");
+    assert!(!stage.path("trees/1").exists());
+}
+
+#[tokio::test]
+async fn a_step_fails_when_its_worktree_does_not_have_a_file_of_the_run() {
+    let text = "---\nname: one\ndescription: One step\ninputs:\n  plan (file): It\n---\n\n\
+                # Work\n- worktree\n\nRead {{plan}}.\n";
+    let stage = Stage::new("one", text, |_, _| Reply::Works);
+    crate::testing::write(&stage.path("project/ignored/plan.md"), "It.");
+    let (code, said) = stage
+        .workflow(&["start", "one", "plan=ignored/plan.md"])
+        .await;
+    assert_eq!(code, 0, "{said}");
+    stage.stands(WorkflowState::Blocked).await;
+    let why = why(&stage);
+    assert!(
+        why.contains("its worktree has no file ignored/plan.md"),
+        "{why}"
+    );
+}

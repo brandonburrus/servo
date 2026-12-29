@@ -454,6 +454,13 @@ pub(crate) fn step(moment: &Moment, work: usize) -> String {
         part("TASK", told.task.as_deref().unwrap_or_default());
         part("COMMAND", told.line.as_deref().unwrap_or_default());
     }
+    let tree = run.tree_of(work);
+    if let Some(tree) = tree.and_then(|tree| moment.stored.trees.get(&tree)) {
+        part("WORKTREE", &tree.dir.display().to_string());
+    }
+    if tree.is_some() {
+        part("BRANCH", run.branch(work).unwrap_or_default());
+    }
     if !record.stages.is_empty() {
         let mut rows = Vec::new();
         for stage in &record.stages {

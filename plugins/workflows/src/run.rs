@@ -19,10 +19,12 @@ use crate::value::Value;
 
 mod advance;
 mod change;
+mod keep;
 mod repair;
 mod see;
+mod tree;
 
-pub(crate) use change::Changes;
+pub(crate) use change::{Changes, settings};
 pub(crate) use see::{Seen, whole, with_defaults};
 
 /// The most steps that one run starts.
@@ -87,6 +89,8 @@ pub enum Action {
     Start(usize),
     /// Stop it. How it ends does not matter any more.
     Stop(usize),
+    /// End the worktree that began with it, and say what is [left](Run::closed).
+    Close(usize),
 }
 
 /// How an agent or a command ended.
@@ -121,6 +125,22 @@ pub(crate) struct Lane {
     pub(crate) ran_out: bool,
     /// Whether it met `keep if`.
     pub(crate) kept: Option<bool>,
+    /// How far its worktree is.
+    #[serde(default)]
+    pub(crate) tree: Tree,
+}
+
+/// How far the worktree of a lane is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Tree {
+    /// It is there as soon as a step needs it, if the lane has one at all.
+    #[default]
+    Open,
+    /// The work has ended, and the worktree is being looked at.
+    Closing,
+    /// It is over, with the branch that has its commits.
+    Closed(Option<String>),
 }
 
 /// A value, and whether a step had a part in it.

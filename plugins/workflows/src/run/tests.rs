@@ -2,11 +2,15 @@ use super::*;
 use crate::{check, parse};
 
 mod change;
+mod keep;
+mod tree;
 
 /// A run, with what it asked to be done and has not been told about.
 struct Held {
     run: Run,
     stopped: Vec<String>,
+    /// The worktrees that are looked at.
+    closing: Vec<usize>,
 }
 
 const FRONT: &str = "---\nname: sample\ndescription: A sample\ninputs:\n  files (list, optional): a\n  \
@@ -27,6 +31,7 @@ fn with(body: &str, files: &[&str]) -> Held {
     let mut held = Held {
         run: Run::new(workflow, inputs),
         stopped: Vec::new(),
+        closing: Vec::new(),
     };
     let actions = held.run.advance();
     held.take(&actions);
@@ -36,8 +41,10 @@ fn with(body: &str, files: &[&str]) -> Held {
 impl Held {
     fn take(&mut self, actions: &[Action]) {
         for action in actions {
-            if let Action::Stop(work) = action {
-                self.stopped.push(self.run.name(*work));
+            match action {
+                Action::Stop(work) => self.stopped.push(self.run.name(*work)),
+                Action::Close(tree) => self.closing.push(*tree),
+                Action::Start(_) => {}
             }
         }
     }

@@ -153,6 +153,13 @@ impl Run {
         Ok(self.advance())
     }
 
+    /// What the failed step `name` has to give. Nothing when `finish` would refuse it.
+    pub(crate) fn owed(&self, name: &str) -> &[crate::value::Field] {
+        self.failed(name).map_or(&[], |(stage, _)| {
+            &self.heading(self.record.stages[stage].step).outputs
+        })
+    }
+
     /// Give the results of a failed step by hand. A loop that ran out takes its last round as
     /// it is, and needs none.
     ///
@@ -174,7 +181,12 @@ impl Run {
                     "{name} takes its last round as it is, so it needs no results"
                 ));
             }
-            self.record.stages[stage].lanes[lane].state = Progress::Finished;
+            let has_tree = step.worktree;
+            let lane = &mut self.record.stages[stage].lanes[lane];
+            lane.state = Progress::Finished;
+            if has_tree {
+                self.actions.extend(lane.close());
+            }
             return Ok(self.advance());
         }
         if matches!(step.kind, crate::file::Kind::Ask { .. }) {

@@ -1196,7 +1196,7 @@ impl Held {
         tokio::time::timeout(
             std::time::Duration::from_secs(20),
             self.conversation()
-                .hold(Input::new("do it"), hears, waiting),
+                .hold(Some(Input::new("do it")), hears, waiting),
         )
         .await
         .expect("the conversation ends")

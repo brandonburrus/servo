@@ -170,6 +170,34 @@ async fn what_a_line_prints_is_shown_while_it_runs_and_only_its_start_is_kept() 
 }
 
 #[tokio::test]
+async fn a_file_takes_every_byte_that_a_line_prints() {
+    let bench = Bench::new(PermissionMode::All, &[]);
+    let path = bench.own.join("copy");
+    let print = "head -c 3000000 /dev/zero; printf '\\377end'";
+    let line = |most| {
+        let line = bench.line(print);
+        line.with_file(Some(LineFile::new(&path, most)))
+    };
+    let ran = bench.ran(line(3_000_004)).await;
+    assert_eq!((ran.stdout.as_str(), ran.cut), ("", false));
+    assert_eq!(ran.stopped, None);
+    let kept = std::fs::read(&path).expect("a copy");
+    assert_eq!(kept.len(), 3_000_004);
+    assert_eq!(&kept[3_000_000..], b"\xffend");
+    let there = bench.run(line(1)).await.expect_err("it is there already");
+    assert!(
+        there.to_string().contains("could not be written"),
+        "{there}"
+    );
+    std::fs::remove_file(&path).expect("removed");
+    let ran = bench.ran(line(3_000_003)).await;
+    assert!(ran.cut);
+    let why = "it printed more than 3000003 bytes".to_owned();
+    assert_eq!(ran.stopped, Some(why));
+    assert_eq!(std::fs::metadata(&path).expect("a copy").len(), 3_000_003);
+}
+
+#[tokio::test]
 async fn a_file_put_in_place_of_the_errors_is_not_read() {
     let bench = Bench::new(PermissionMode::All, &[]);
     let line = format!(
@@ -409,4 +437,22 @@ async fn a_line_that_floods_its_errors_is_stopped() {
     assert_eq!(ran.stopped.as_deref(), Some(why));
     assert!(ran.cut);
     assert!(!bench.own.join(ERRORS_FILE).exists());
+}
+
+#[tokio::test]
+async fn a_line_runs_in_the_place_that_its_host_gives() {
+    let bench = Bench::new(PermissionMode::All, &[]);
+    let (lines, around) = bench.context.lines().expect("the session runs");
+    let place = LinePlace {
+        dir: bench.own.clone(),
+        executor: Arc::clone(&lines.executor),
+    };
+    let cancel = CancellationToken::new();
+    let ran = lines
+        .run_in(place, bench.line("pwd"), around, &cancel)
+        .await;
+    let LineOutcome::Ran(ran) = ran.expect("it runs") else {
+        panic!("it did not run");
+    };
+    assert_eq!(ran.stdout.trim_end(), bench.own.display().to_string());
 }

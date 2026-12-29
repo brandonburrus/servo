@@ -5,7 +5,7 @@
 //! command finds it: the owner's rules, the hooks, and the shell with its sandbox.
 
 use std::fs::File;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write as _};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,7 +14,7 @@ use std::time::Duration;
 use servo_agent_sdk::paths::PLUGIN_STATE_DIR;
 use servo_agent_sdk::{
     BashArgs, BashCall, CallId, Error, Executor, ExitStatus, HookPayload, HookPoint,
-    LINE_OUTPUT_MAX, LineOutcome, LineRan, LineTap, PermissionCause, PermissionItem,
+    LINE_OUTPUT_MAX, LineFile, LineOutcome, LineRan, LineTap, PermissionCause, PermissionItem,
     PermissionVerdict, PluginLine, Result, SpawnSpec, StartRequest, ToolBeforeInput,
 };
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 use super::permission::{
     Asked, Gate, Permitted, Settled, Subject, checkout_of, command_env, file_access, shown,
 };
+use crate::child::LinePlace;
 use crate::hooks::Verdict;
 use crate::permissions::{Examined, Surroundings, hardened_git_env};
 use crate::plugins::RedactionBoundary;
@@ -121,6 +122,29 @@ impl LineHost {
             Settled::Refused(refusal) => Ok(LineOutcome::Refused(refusal.reason)),
             Settled::Cancelled => Ok(LineOutcome::Cancelled),
         }
+    }
+
+    /// [`run`](Self::run) it at `place`, in the sandbox there. The rules and the hooks are
+    /// those of this session.
+    pub(crate) async fn run_in(
+        &self,
+        place: LinePlace,
+        line: PluginLine,
+        around: Surroundings,
+        cancel: &CancellationToken,
+    ) -> Result<LineOutcome> {
+        let there = Self {
+            executor: place.executor,
+            ..self.clone()
+        };
+        let checkout = checkout_of(&place.dir, &place.dir);
+        let around = Surroundings {
+            workspace: checkout.clone(),
+            checkout,
+            dir: place.dir,
+            ..around
+        };
+        there.run(line, around, cancel).await
     }
 
     /// Have the owner say yes to `start`, unless their rules or an earlier answer do.
@@ -274,6 +298,7 @@ impl LineHost {
         permitted: &Permitted,
         cancel: &CancellationToken,
     ) -> Result<LineOutcome> {
+        let into = line.file.as_ref().map(Sink::create).transpose()?;
         let path = line.own.join(ERRORS_FILE);
         let errors = Errors::create(&path)?;
         let args = vec![
@@ -299,7 +324,7 @@ impl LineHost {
                     failure.path.display()
                 ))
             })?;
-        let mut stdout = Printed::new(child.output());
+        let mut stdout = Printed::new(child.output(), into);
         let end = self
             .follow(&mut child, &mut stdout, &errors, line, cancel)
             .await;
@@ -310,6 +335,10 @@ impl LineHost {
         // Nothing that it left running outlives the step it was for.
         let _ = child.signal_group(servo_agent_sdk::Signal::Kill);
         stdout.rest().await;
+        let end = match (end, stdout.lost()) {
+            (End::Exited, Some(why)) => End::Stopped(why),
+            (end, _) => end,
+        };
         child.disarm();
         let _ = std::fs::remove_file(&path);
         let status = status?;
@@ -355,7 +384,11 @@ impl LineHost {
                         self.show(tap, stdout, errors, &mut told);
                     }
                 }
-                () = stdout.read(), if stdout.open => {}
+                () = stdout.read(), if stdout.open => {
+                    if let Some(why) = stdout.lost() {
+                        return End::Stopped(why);
+                    }
+                }
             }
         }
     }
@@ -417,10 +450,51 @@ struct Printed {
     tail: Vec<u8>,
     cut: bool,
     buf: Box<[u8]>,
+    /// Takes everything in place of `kept`.
+    into: Option<Sink>,
+}
+
+/// The file that a line's standard output goes to.
+struct Sink {
+    file: File,
+    /// How many bytes it still takes.
+    left: u64,
+    most: u64,
+    failed: Option<std::io::Error>,
+}
+
+impl Sink {
+    fn create(to: &LineFile) -> Result<Self> {
+        let made = File::options().write(true).create_new(true).open(&to.path);
+        let file = made.map_err(|error| {
+            Error::Process(format!(
+                "{} could not be written: {error}",
+                to.path.display()
+            ))
+        })?;
+        Ok(Self {
+            file,
+            left: to.most,
+            most: to.most,
+            failed: None,
+        })
+    }
+
+    /// Whether all of `read` fits. What does not is left out.
+    fn write(&mut self, read: &[u8]) -> bool {
+        let fits = read
+            .len()
+            .min(usize::try_from(self.left).unwrap_or(usize::MAX));
+        self.left -= fits as u64;
+        if self.failed.is_none() {
+            self.failed = self.file.write_all(&read[..fits]).err();
+        }
+        fits == read.len()
+    }
 }
 
 impl Printed {
-    fn new(pipe: Box<dyn AsyncRead + Send + Unpin>) -> Self {
+    fn new(pipe: Box<dyn AsyncRead + Send + Unpin>, into: Option<Sink>) -> Self {
         Self {
             pipe,
             open: true,
@@ -428,6 +502,7 @@ impl Printed {
             tail: Vec::new(),
             cut: false,
             buf: vec![0; TAIL].into_boxed_slice(),
+            into,
         }
     }
 
@@ -435,12 +510,27 @@ impl Printed {
         let count = self.pipe.read(&mut self.buf).await.unwrap_or(0);
         self.open = count > 0;
         let read = &self.buf[..count];
+        if let Some(into) = &mut self.into {
+            self.cut |= !into.write(read);
+            return;
+        }
         let room = LINE_OUTPUT_MAX - self.kept.len();
         self.kept.extend_from_slice(&read[..count.min(room)]);
         self.cut |= count > room;
         self.tail.extend_from_slice(read);
         let over = self.tail.len().saturating_sub(TAIL);
         self.tail.drain(..over);
+    }
+
+    /// Why the file that takes it does not have all of it.
+    fn lost(&self) -> Option<String> {
+        let into = self.into.as_ref()?;
+        match &into.failed {
+            Some(error) => Some(format!("what it printed could not be written: {error}")),
+            None => self
+                .cut
+                .then(|| format!("it printed more than {} bytes", into.most)),
+        }
     }
 
     /// Read what an ended line left in the pipe. Something that got away from it may

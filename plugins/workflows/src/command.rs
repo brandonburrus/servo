@@ -291,6 +291,10 @@ impl WorkflowCommand {
                 let live = current(session.as_ref())?;
                 let given = given::read(&words, invocation.stdin.as_deref())
                     .map_err(|wrong| Error::Invalid(wrong.join("\n")))?;
+                let given = live
+                    .handed_by_hand(&step, given, session.as_ref(), invocation)
+                    .await
+                    .map_err(|wrong| Error::Invalid(wrong.join("\n")))?;
                 live.change(|run| run.finish(&step, &given))
                     .map_err(Error::Invalid)?;
                 format!("{step} is finished, and the run goes on.")
@@ -598,7 +602,7 @@ impl Command for WorkflowCommand {
                 .await;
                 return Ok(2);
             };
-            return match assignment.hand_back(words, invocation.stdin.as_deref()) {
+            return match assignment.hand_back(words, &invocation).await {
                 Ok(said) => {
                     say(io.stdout(), &format!("{said}\n")).await;
                     Ok(0)
