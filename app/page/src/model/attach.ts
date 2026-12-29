@@ -172,6 +172,13 @@ export class Attachments {
       const tag = tagOf(parts.slice(from).join("/"), lines);
       if (isFree(tag)) return tag;
     }
+    // A number would name another file of the project, and this is still the path of this one.
+    if (isInside(it.path)) {
+      for (let path = `./${it.path}`; ; path = `./${path}`) {
+        const tag = tagOf(path, lines);
+        if (isFree(tag)) return tag;
+      }
+    }
     const [, stem, end] = /^(.*?)(\.[^.]*)?$/s.exec(it.name)!;
     for (let n = 2; ; n += 1) {
       const tag = tagOf(`${stem}-${n}${end ?? ""}`, lines);
