@@ -3,9 +3,11 @@
 //! Each request is fixed here: the repository and the number are those that the owner turned
 //! auto-merge on for, and nothing in one is an address or a path from GitHub or the model.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -394,10 +396,57 @@ fn next_at(text: &str) -> Option<usize> {
     })
 }
 
+/// The programs that work on GitHub with the person's own login.
+pub(crate) struct Programs {
+    /// Of `gh` and `git`, each by its whole path.
+    found: OnceLock<[Option<PathBuf>; 2]>,
+    looking: Mutex<Option<JoinHandle<[Option<PathBuf>; 2]>>>,
+}
+
+impl Programs {
+    /// The ones on `PATH` now. That is read on a thread, because `PATH` can be long and most
+    /// commands of Servo need neither.
+    pub(crate) fn look_up() -> Self {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let look = move || ["gh", "git"].map(|name| program_in(&path, name));
+        Self {
+            found: OnceLock::new(),
+            looking: Mutex::new(Some(std::thread::spawn(look))),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn known(gh: Option<PathBuf>, git: Option<PathBuf>) -> Self {
+        Self {
+            found: OnceLock::from([gh, git]),
+            looking: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn gh(&self) -> Option<PathBuf> {
+        self.found()[0].clone()
+    }
+
+    pub(crate) fn git(&self) -> Option<PathBuf> {
+        self.found()[1].clone()
+    }
+
+    fn found(&self) -> &[Option<PathBuf>; 2] {
+        self.found.get_or_init(|| {
+            let mut looking = self.looking.lock().unwrap_or_else(PoisonError::into_inner);
+            let looking = looking.take().and_then(|looking| looking.join().ok());
+            looking.unwrap_or_default()
+        })
+    }
+}
+
 /// The program `name` as it is found now, by its whole path.
 pub(crate) fn program(name: &str) -> Option<PathBuf> {
-    let folders = std::env::var_os("PATH")?;
-    std::env::split_paths(&folders)
+    program_in(&std::env::var_os("PATH")?, name)
+}
+
+fn program_in(path: &OsStr, name: &str) -> Option<PathBuf> {
+    std::env::split_paths(path)
         .filter(|folder| folder.is_absolute())
         .map(|folder| folder.join(name))
         .find(|path| is_program(path))

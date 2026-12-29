@@ -7,6 +7,107 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-29
+
+### Added
+
+- **Workflows.** Write a plan as headings in a `WORKFLOW.md`, and start it with `/<name>`.
+  Servo runs its agents and commands in order, side by side, for each entry of a list, or
+  again until a check passes, and hands results from step to step. `/workflows` shows a run
+  live, repairs or stops it, and draws it as a diagram. `servo workflow check` finds
+  mistakes before anything runs. You can also ask Servo to write one.
+- **Sign in to GitHub without `gh`.** `/github` shows a code to enter on GitHub, and
+  `servo github sign-in` does the same in a shell. `/auto-merge` and `#123`, which names an
+  issue or a pull request by its number, then work without `gh`. You choose the private
+  repositories that Servo may see. Without a sign-in, Servo uses the one of `gh` as before.
+- **Automations that react to GitHub.** A run can start when checks fail, your review is
+  asked for, something is assigned to you or gets a label, or someone comments. When a fix
+  fails too, the same session tries up to two more times. This needs `gh`, signed in.
+- **Automations that go on in one session.** With `goes_to: continue` each run adds to the
+  same session, and with `goes_to: dispatch` a small model picks the one that fits.
+  `permissions: auto` has a model review the commands of a run.
+- **Marks under unknown names and typos.** In the prompt, a red line goes under a command or
+  a file that Servo can't find, and a gray one under a misspelled English word. `Ctrl+S` or
+  a click offers corrections. The check runs on your computer. `tui.spelling` turns off the
+  gray lines.
+- **The tab shows how a session stands.** It has the session's name and says whether Servo
+  works, needs you, or is done. `tui.tab_status` turns that off.
+- **A line above what you missed.** `New since 14:02` marks what came while you were in
+  another window, in terminals that report which window is in front.
+- **Copy code with a click.** Click the language above a block of code to copy the block.
+- **More of `servo rpc` for apps.** An app can now sign you in to GitHub, show pull requests,
+  run auto-merge, manage Agent Plugins and MCP servers, and show an agent's conversation.
+
+### Changed
+
+- **Breaking: a newer log format.** Older versions of Servo can neither open a new session
+  nor one that this version has continued.
+- **Breaking: agents commit their own work.** Servo no longer commits what an agent leaves
+  behind in its own worktree. The agent is told once before it ends, and commits or discards
+  it. What an agent that was stopped or cut off had not committed stays in its worktree, and
+  your session is told where it is.
+- **Breaking: the sandbox opens the network.** Commands on macOS can now reach any address and
+  listen on a port without a question, and tools such as `gh` and `curl` can check
+  certificates. To keep the network closed, set `sandbox.network.mode` to `off` in
+  `~/.servo/config.json`. A list of hosts in `network.allow` or `network.deny` without a mode
+  now holds, and allows only the hosts you name.
+- **Breaking: `/auto-merge` answers comments.** The model now replies to review comments
+  under your name unless you turn that off with `auto_merge.reply`. A config that already
+  turns it off keeps it off.
+- **Breaking: the model pushes for `/auto-merge`.** It pushes, resolves comments, updates an
+  outdated branch, and runs a failed check again by itself. Commits from your own turns are
+  pushed only when you ask for it. A change in `.github/` no longer asks before the push,
+  and the question to merge names it.
+- **Breaking: plugins must be rebuilt for 0.25.** Plugins and applications built against
+  `servo-agent-sdk` 0.24 need to depend on 0.25 and be rebuilt to work with this release. A
+  slash command of a plugin now has to say what it does, with `SlashCommand::activity`.
+- **Fewer questions from the sandbox.** Commands on macOS can read Servo's own config,
+  sessions, and memory, and `~/.ssh/config`, but change none of them. Downloads by npm, pip,
+  uv, Go, Bun, and Deno work without a question. `~/.cargo` stays closed for writing, so a
+  build that needs new crates asks once.
+- **Breaking: more files stay closed to commands.** The default `sandbox.read_deny` now covers
+  more credential files, prompt histories, and browser folders. A command that needs one asks.
+  Commands can send what they can read, so add the folders that matter to you. Your own list
+  replaces the default one.
+- **No network for runs that strangers can start.** On macOS an automation's run has none,
+  whatever your config says, when somebody who can't write to the repository had a say in it,
+  or when its script reads from the web. Such a run can't push.
+- **The theme follows your terminal.** The new default `auto` is dark or light, whichever
+  your terminal is, and changes with it. Set `theme` to `dark` for the look of before, or
+  name a theme for each of the two.
+- **Easier to read while Servo works.** Replies fade in evenly, and quick commands stay long
+  enough to be read. The line above the prompt says what happens in words, such as
+  `Opening Session Inspector`, and hints are short sentences that name their command.
+  `tui.motion` turns the fading off.
+- **Lights around the prompt.** Two of them go around its border. Set `tui.prompt_lights` to
+  `rainbow` for more colors or `none` for a plain border.
+- **Easier to see what takes a click.** It lights up under the mouse, and the status line
+  says what a click does. Questions and lists now all look and work the same.
+- **Changed words stand out in diffs.** When a line replaces another, the words that differ
+  have a stronger background.
+- **Sessions open faster.** On an M1 Pro, a session in a small repository was ready after 61
+  milliseconds instead of 151. In a large one whose config sets `project_dirs`, it took 73
+  milliseconds instead of 4 seconds.
+- **Faster steps, long replies, and lists of sessions.** On Linux, a step in a Git checkout of
+  20,000 files spends 50 milliseconds outside the model instead of 159, and `servo session ls`
+  with 1,500 sessions takes 56 instead of 134. Long lists and tables are drawn faster too.
+- **Clearer reasons for a refused command.** When Servo can't check a command, the reason
+  names the part at fault, such as a variable that is only known when the command runs.
+- **One new prompt after the upgrade.** Some of Servo's texts for the model changed, so a
+  session from before pays for its whole conversation once more.
+
+### Fixed
+
+- **Diagrams with long labels.** One with a text that did not fit showed its source. Such a
+  text now has a number on its line and is listed under the diagram.
+- **Diagrams with names such as `Opt` or `End`.** Sequence diagrams with such names, or with
+  `#` or `;` in a message, are drawn too.
+- **The conversation stays where you scrolled.** Writing or sending a message no longer moves
+  it.
+- **Quitting right after `/fork`.** The new session's process could stay for up to 10 minutes.
+- **Agent Plugins with SSH settings in Git.** Adding or updating one failed when your Git
+  settings turn `https` addresses into `ssh` ones.
+
 ## [0.24.1] - 2026-12-29
 
 ### Fixed
@@ -114,12 +215,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/`, your home folder, or a system folder, erasing a disk, and shutting down. This
   holds in every mode. A rule in your own config that spells one out, such as
   `"sudo": "ask"`, takes it back. Everyday commands such as `rm -rf build` run as before.
-
-### Added
-
-- **Automations can notify you.** Ask for it in the task, such as "notify me when a
-  build fails", and the run shows a system notification with its own text. Before,
-  the sandbox stopped a run that tried.
 
 ## [0.23.0] - 2026-12-28
 
@@ -2282,7 +2377,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.24.1...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/brandonburrus/servo/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/brandonburrus/servo/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/brandonburrus/servo/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/brandonburrus/servo/compare/v0.22.0...v0.23.0

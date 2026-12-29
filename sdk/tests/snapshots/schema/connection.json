@@ -6568,6 +6568,10 @@
                 "null"
               ]
             },
+            "offline": {
+              "description": "Whether its commands get no network, whatever the config allows. A sandbox has to be\nthere to hold them to it.",
+              "type": "boolean"
+            },
             "on_ask": {
               "anyOf": [
                 {
@@ -13545,6 +13549,10 @@
             "integer",
             "null"
           ]
+        },
+        "offline": {
+          "description": "Whether its commands get no network, whatever the config allows. A sandbox has to be\nthere to hold them to it.",
+          "type": "boolean"
         },
         "on_ask": {
           "anyOf": [

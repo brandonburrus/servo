@@ -283,6 +283,9 @@ impl Session {
         self.approvals.hold_to(&run.terms);
         self.permissions.hold_run(&run.terms);
         self.place.set_automation(run.terms.automation.clone());
+        self.place
+            .offline
+            .store(run.terms.offline, Ordering::SeqCst);
         let lent = self.lend_for_run();
         self.run_note = lent_note(&lent).filter(|_| begins);
         if run.terms.on_ask == Some(OnAsk::Fail) {
@@ -445,8 +448,9 @@ impl Session {
 
     /// Record how the run went, and be an ordinary session from here on.
     ///
-    /// Its spend limits stay until nothing it started is at work or a person says
-    /// something: what goes on after a failure must not spend what the run could not.
+    /// Its spend limits stay, and its commands stay offline, until nothing it started is at
+    /// work or a person says something: what goes on after a failure must not have what the
+    /// run could not.
     fn end_run(&mut self) {
         let Some(run) = self.run.take() else {
             return;
@@ -487,7 +491,7 @@ impl Session {
             self.settings.params.remove("response_format");
             self.publish_aside();
         }
-        self.run_limits = !terms.limits.is_empty();
+        self.run_limits = !terms.limits.is_empty() || terms.offline;
         self.run_at_work.set(false);
     }
 
@@ -501,6 +505,7 @@ impl Session {
             self.place
                 .tree
                 .limit_run(&self.settings.session_id, SpendCap::default());
+            self.place.offline.store(false, Ordering::SeqCst);
         }
     }
 

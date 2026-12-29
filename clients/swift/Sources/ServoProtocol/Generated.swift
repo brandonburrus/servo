@@ -8962,6 +8962,9 @@ extension Servo {
                 public var maxActiveMs: Swift.UInt64?
                 /// How long the run may take, counted from when it began.
                 public var maxTimeMs: Swift.UInt64?
+                /// Whether its commands get no network, whatever the config allows. A sandbox has to be
+                /// there to hold them to it.
+                public var offline: Swift.Bool
                 /// What becomes of a question. Absent when whoever started the run did not say.
                 public var onAsk: Servo.OnAsk?
                 /// The JSON Schema the answer has to fit.
@@ -8981,6 +8984,7 @@ extension Servo {
                     limits: Servo.SpendLimits? = nil,
                     maxActiveMs: Swift.UInt64? = nil,
                     maxTimeMs: Swift.UInt64? = nil,
+                    offline: Swift.Bool = false,
                     onAsk: Servo.OnAsk? = nil,
                     outputSchema: [Swift.String: JSONValue]? = nil,
                     permissions: Servo.PermissionMode? = nil,
@@ -8993,6 +8997,7 @@ extension Servo {
                     self.limits = limits
                     self.maxActiveMs = maxActiveMs
                     self.maxTimeMs = maxTimeMs
+                    self.offline = offline
                     self.onAsk = onAsk
                     self.outputSchema = outputSchema
                     self.permissions = permissions
@@ -9007,10 +9012,43 @@ extension Servo {
                     case limits
                     case maxActiveMs = "max_active_ms"
                     case maxTimeMs = "max_time_ms"
+                    case offline
                     case onAsk = "on_ask"
                     case outputSchema = "output_schema"
                     case permissions
                     case tells
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    let box = try decoder.container(keyedBy: CodingKeys.self)
+                    approve = try box.decodeIfPresent(Servo.ApprovalPolicy.self, forKey: .approve)
+                    askTimeoutMs = try box.decodeIfPresent(Swift.UInt64.self, forKey: .askTimeoutMs)
+                    automation = try box.decodeIfPresent(Servo.AutomationRun.self, forKey: .automation)
+                    from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
+                    limits = try box.decodeIfPresent(Servo.SpendLimits.self, forKey: .limits)
+                    maxActiveMs = try box.decodeIfPresent(Swift.UInt64.self, forKey: .maxActiveMs)
+                    maxTimeMs = try box.decodeIfPresent(Swift.UInt64.self, forKey: .maxTimeMs)
+                    offline = try box.decodeIfPresent(Swift.Bool.self, forKey: .offline) ?? false
+                    onAsk = try box.decodeIfPresent(Servo.OnAsk.self, forKey: .onAsk)
+                    outputSchema = try box.decodeIfPresent([Swift.String: JSONValue].self, forKey: .outputSchema)
+                    permissions = try box.decodeIfPresent(Servo.PermissionMode.self, forKey: .permissions)
+                    tells = try box.decodeIfPresent(Servo.RunTells.self, forKey: .tells)
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encodeIfPresent(approve, forKey: .approve)
+                    try box.encodeIfPresent(askTimeoutMs, forKey: .askTimeoutMs)
+                    try box.encodeIfPresent(automation, forKey: .automation)
+                    try box.encodeIfPresent(from, forKey: .from)
+                    try box.encodeIfPresent(limits, forKey: .limits)
+                    try box.encodeIfPresent(maxActiveMs, forKey: .maxActiveMs)
+                    try box.encodeIfPresent(maxTimeMs, forKey: .maxTimeMs)
+                    if offline != false { try box.encode(offline, forKey: .offline) }
+                    try box.encodeIfPresent(onAsk, forKey: .onAsk)
+                    try box.encodeIfPresent(outputSchema, forKey: .outputSchema)
+                    try box.encodeIfPresent(permissions, forKey: .permissions)
+                    try box.encodeIfPresent(tells, forKey: .tells)
                 }
             }
 
@@ -22131,6 +22169,9 @@ extension Servo {
         public var maxActiveMs: Swift.UInt64?
         /// How long the run may take, counted from when it began.
         public var maxTimeMs: Swift.UInt64?
+        /// Whether its commands get no network, whatever the config allows. A sandbox has to be
+        /// there to hold them to it.
+        public var offline: Swift.Bool
         /// What becomes of a question. Absent when whoever started the run did not say.
         public var onAsk: Servo.OnAsk?
         /// The JSON Schema the answer has to fit.
@@ -22150,6 +22191,7 @@ extension Servo {
             limits: Servo.SpendLimits? = nil,
             maxActiveMs: Swift.UInt64? = nil,
             maxTimeMs: Swift.UInt64? = nil,
+            offline: Swift.Bool = false,
             onAsk: Servo.OnAsk? = nil,
             outputSchema: [Swift.String: JSONValue]? = nil,
             permissions: Servo.PermissionMode? = nil,
@@ -22162,6 +22204,7 @@ extension Servo {
             self.limits = limits
             self.maxActiveMs = maxActiveMs
             self.maxTimeMs = maxTimeMs
+            self.offline = offline
             self.onAsk = onAsk
             self.outputSchema = outputSchema
             self.permissions = permissions
@@ -22176,10 +22219,43 @@ extension Servo {
             case limits
             case maxActiveMs = "max_active_ms"
             case maxTimeMs = "max_time_ms"
+            case offline
             case onAsk = "on_ask"
             case outputSchema = "output_schema"
             case permissions
             case tells
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            approve = try box.decodeIfPresent(Servo.ApprovalPolicy.self, forKey: .approve)
+            askTimeoutMs = try box.decodeIfPresent(Swift.UInt64.self, forKey: .askTimeoutMs)
+            automation = try box.decodeIfPresent(Servo.AutomationRun.self, forKey: .automation)
+            from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
+            limits = try box.decodeIfPresent(Servo.SpendLimits.self, forKey: .limits)
+            maxActiveMs = try box.decodeIfPresent(Swift.UInt64.self, forKey: .maxActiveMs)
+            maxTimeMs = try box.decodeIfPresent(Swift.UInt64.self, forKey: .maxTimeMs)
+            offline = try box.decodeIfPresent(Swift.Bool.self, forKey: .offline) ?? false
+            onAsk = try box.decodeIfPresent(Servo.OnAsk.self, forKey: .onAsk)
+            outputSchema = try box.decodeIfPresent([Swift.String: JSONValue].self, forKey: .outputSchema)
+            permissions = try box.decodeIfPresent(Servo.PermissionMode.self, forKey: .permissions)
+            tells = try box.decodeIfPresent(Servo.RunTells.self, forKey: .tells)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(approve, forKey: .approve)
+            try box.encodeIfPresent(askTimeoutMs, forKey: .askTimeoutMs)
+            try box.encodeIfPresent(automation, forKey: .automation)
+            try box.encodeIfPresent(from, forKey: .from)
+            try box.encodeIfPresent(limits, forKey: .limits)
+            try box.encodeIfPresent(maxActiveMs, forKey: .maxActiveMs)
+            try box.encodeIfPresent(maxTimeMs, forKey: .maxTimeMs)
+            if offline != false { try box.encode(offline, forKey: .offline) }
+            try box.encodeIfPresent(onAsk, forKey: .onAsk)
+            try box.encodeIfPresent(outputSchema, forKey: .outputSchema)
+            try box.encodeIfPresent(permissions, forKey: .permissions)
+            try box.encodeIfPresent(tells, forKey: .tells)
         }
     }
 

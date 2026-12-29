@@ -10,8 +10,8 @@
 //! stops it and unlinks the socket. Nothing here touches the shell: the shims and
 //! the `SERVO_*` environment are handed to it through [`Dispatcher::shell_env`].
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::future::Future;
 use std::io;
@@ -2878,6 +2878,11 @@ fn install_shims(bin: &Path, names: &[String]) -> io::Result<Vec<Warning>> {
     }
 
     let mut shadowed = Vec::new();
+    let on_path = names_read_ahead();
+    let may_be_on_path = |name: &str| {
+        let names = on_path.as_ref();
+        names.is_none_or(|names| names.contains(OsStr::new(name)))
+    };
     for name in names {
         let link = bin.join(name);
         let current = std::fs::read_link(&link).ok();
@@ -2887,6 +2892,7 @@ fn install_shims(bin: &Path, names: &[String]) -> io::Result<Vec<Warning>> {
         }
         // The program finding itself on `PATH` is what was asked for.
         if exe.file_name() != Some(OsStr::new(name))
+            && may_be_on_path(name)
             && let Some(found) = find_on_path(name)
         {
             shadowed.push((name, found));
@@ -2922,6 +2928,36 @@ fn shadows(shadowed: &[(&String, PathBuf)]) -> Option<Warning> {
             ))
         }
     }
+}
+
+/// How long after it was made a list of the names on `PATH` still counts.
+const NAMES_STAY: Duration = Duration::from_secs(2);
+
+/// Being made on a thread of its own: when it began, and every name on `PATH`.
+type NamesAhead = (Instant, std::thread::JoinHandle<HashSet<OsString>>);
+
+static NAMES_ON_PATH: Mutex<Option<NamesAhead>> = Mutex::new(None);
+
+/// Read which names are on `PATH`, for a process that is about to open a session and still
+/// waits to hear which.
+pub fn read_path_ahead() {
+    let began = Instant::now();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let reading = std::thread::Builder::new().spawn(move || {
+        std::env::split_paths(&path)
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
+            .flat_map(|entries| entries.flatten().map(|entry| entry.file_name()))
+            .collect()
+    });
+    let mut ahead = NAMES_ON_PATH.lock().unwrap_or_else(PoisonError::into_inner);
+    *ahead = reading.ok().map(|reading| (began, reading));
+}
+
+/// What [`read_path_ahead`] read, once, unless that is too long ago.
+fn names_read_ahead() -> Option<HashSet<OsString>> {
+    let mut ahead = NAMES_ON_PATH.lock().unwrap_or_else(PoisonError::into_inner);
+    let (began, reading) = ahead.take()?;
+    (began.elapsed() < NAMES_STAY).then(|| reading.join().ok())?
 }
 
 /// The first executable of that name on this process's `PATH`, if any.

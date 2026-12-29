@@ -99,6 +99,8 @@ pub(super) struct Shared {
     version: String,
     pub(super) surfaces: Surfaces,
     pub(super) listed: Listed,
+    /// Whether they were ever listed.
+    pub(super) has_listed: watch::Sender<bool>,
     pub(super) place: placing::Place,
     attached: OnceLock<AttachedEnv>,
     /// What knows whether the session's log is whole.
@@ -142,6 +144,7 @@ impl Server {
                 version: version.into(),
                 surfaces,
                 listed: Listed::default(),
+                has_listed: watch::Sender::new(false),
                 place: placing::Place::default(),
                 attached: OnceLock::new(),
                 closer: OnceLock::new(),
@@ -626,6 +629,7 @@ impl Served {
     ) -> Stopped {
         let greeted_by = Instant::now() + PATIENCE;
         let mut look = tokio::time::interval(STATE_EVERY);
+        let mut first_list = self.shared.has_listed.subscribe();
         look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             if let Some(left) = self.give_due() {
@@ -669,6 +673,8 @@ impl Served {
                         None => self.view_ended(&agent),
                     },
                 () = self.out.below(UNREAD_MOST), if full => {}
+                // A client that opens the session waits for the agents it has.
+                Ok(()) = first_list.changed() => self.tell_state(),
                 _ = look.tick() => {
                     if self.greeting == Greeting::Awaited {
                         if Instant::now() >= greeted_by {
@@ -936,6 +942,9 @@ impl Served {
             }
             Then::Greeted(greeting) => {
                 self.greeting = greeting;
+                if greeting == Greeting::Given {
+                    self.shared.look_at_agents();
+                }
                 self.tell_state();
                 None
             }
