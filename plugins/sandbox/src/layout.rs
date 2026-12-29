@@ -602,7 +602,7 @@ impl Layout {
         writable.extend(scratch.iter().cloned());
         writable.extend(history.iter().cloned());
         let caches = Caches::new(context, servo_home.as_deref());
-        writable.extend(caches.folders().cloned());
+        writable.extend(caches.own.clone());
         writable.dedup();
         let mut write_denied_patterns = git_write_patterns(&workspace);
         write_denied_patterns.extend(project_file_pattern(&workspace));

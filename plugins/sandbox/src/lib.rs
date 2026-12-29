@@ -480,6 +480,7 @@ impl Executor for MacosExecutor {
                 write_denied_entries: &self.profile.layout.write_denied_entries,
                 read_deny: &self.profile.layout.read_deny,
                 home: self.home.as_deref(),
+                caches: &self.profile.layout.caches,
                 policy: &self.profile.policy,
             },
             denials,

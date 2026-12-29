@@ -6369,15 +6369,15 @@ async fn package_caches_can_be_written_and_what_runs_elsewhere_cannot() {
     for allowed in [
         "mkdir -p \"$npm_config_cache/a\" && echo 1 > \"$npm_config_cache/a/b\"".to_owned(),
         "mkdir -p \"$GOMODCACHE\" && echo 1 > \"$GOMODCACHE/a\"".to_owned(),
-        format!("echo 1 > {}/registry/a", cargo.display()),
-        format!("mkdir {}/git && echo 1 > {0}/git/a", cargo.display()),
-        format!("echo 1 > {}/.package-cache", cargo.display()),
     ] {
         assert!(writes(allowed.clone(), false).await, "{allowed}");
         assert!(!writes(allowed.clone(), true).await, "{allowed}, offline");
     }
     assert!(own.join("npm/a/b").is_file());
     for refused in [
+        format!("echo 1 > {}/registry/a", cargo.display()),
+        format!("mkdir {}/git", cargo.display()),
+        format!("echo 1 > {}/.package-cache", cargo.display()),
         format!("echo 1 > {}/bin/cargo", cargo.display()),
         format!("echo 1 > {}/config.toml", cargo.display()),
         format!("echo 1 > {}/credentials.toml", cargo.display()),
@@ -6392,6 +6392,53 @@ async fn package_caches_can_be_written_and_what_runs_elsewhere_cannot() {
         assert!(!writes(refused.clone(), false).await, "{refused}");
     }
     assert!(own.is_dir() && !own.is_symlink());
+}
+
+/// A build that goes on without Cargo's lock is not asked about, and one that needs a new crate
+/// is asked about once, for all that fetching takes.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn one_grant_is_enough_to_fetch_a_crate() {
+    let root = home_scratch("crates");
+    let home = normalized(root.path());
+    let work = home.join("work");
+    let cargo = home.join(".cargo");
+    for folder in [&work, &cargo.join("registry"), &cargo.join("bin")] {
+        std::fs::create_dir_all(folder).expect("folder");
+    }
+    let mut context = ExecutorContext::new(
+        work.clone(),
+        Some(home.clone()),
+        Some(home.join(".servo")),
+        None,
+        home.join("tmp"),
+    )
+    .with_reads_denials(true);
+    context.policy = policy(NetworkMode::Open, &[], &[]);
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+
+    let lock = format!("echo 1 > {}/.package-cache", cargo.display());
+    let (status, denials) = run_granted(&executor, &work, &lock, None).await;
+    assert!(!status.success());
+    assert_eq!(denials, []);
+
+    let fetch = format!(
+        "{lock}; cd {} && mkdir -p registry/src/a && echo 1 > registry/src/a/lib.rs",
+        cargo.display()
+    );
+    let (status, denials) = run_granted(&executor, &work, &fetch, None).await;
+    assert!(!status.success());
+    let offered = executor.grant_for(&denials).expect("a narrow grant");
+    let grant = Some(Grant::Capabilities(offered));
+    let (status, denials) = run_granted(&executor, &work, &fetch, grant.clone()).await;
+    assert!(status.success(), "{denials:?}");
+    assert!(cargo.join(".package-cache").is_file());
+
+    for closed in ["bin/cargo", "config.toml"] {
+        let line = format!("echo 1 > {}/{closed}", cargo.display());
+        let (status, _) = run_granted(&executor, &work, &line, grant.clone()).await;
+        assert!(!status.success(), "{closed}");
+    }
 }
 
 /// The first listener on one of `ports`, once there is one.

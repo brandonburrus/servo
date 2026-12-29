@@ -140,12 +140,21 @@ impl Profile {
             out.push_str(&format!("  (global-name {})\n", quote(service)));
         }
         out.push_str(")\n(allow file-read*)\n");
-        let caches = Some(&self.layout.caches).filter(|_| !offline);
-        let is_cache = |path: &PathBuf| self.layout.caches.folders().any(|cache| cache == path);
-        let writable = self.layout.writable.iter().filter(|path| !is_cache(path));
-        for path in writable.chain(caches.iter().flat_map(|caches| &caches.cargo)) {
+        let own_cache = self.layout.caches.own.as_deref();
+        for path in &self.layout.writable {
+            // It comes later, past what closes Servo's home.
+            if Some(path.as_path()) == own_cache {
+                continue;
+            }
             if let Some(text) = path.to_str() {
                 out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
+            }
+        }
+        // Refused without the tag, so that a build that fails for a reason of its own is not
+        // asked about.
+        for path in self.layout.caches.unsaid() {
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!("(deny file-write* (literal {}))\n", quote(text)));
             }
         }
         // Before the protections, so that the later rule wins over a grant.
@@ -231,7 +240,7 @@ impl Profile {
                 ));
             }
         }
-        let own_cache = caches.and_then(|caches| caches.own.as_deref());
+        let own_cache = own_cache.filter(|_| !offline);
         // The session's private scratch, and what a plugin's own process may write of its
         // state, are carved out of the whole-home and coarse parent protections.
         for path in self

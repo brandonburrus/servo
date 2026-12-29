@@ -5,7 +5,8 @@
 //! each tool at a folder of its own, which every session shares and nothing outside uses.
 //!
 //! Cargo is the exception. Its home also decides where a build finds its sources, and a
-//! project built with two of them is built anew at each change.
+//! project built with two of them is built anew at each change. So a command reads the crates
+//! that are there, and fetching another one is asked about.
 
 use std::path::{Path, PathBuf};
 
@@ -13,12 +14,18 @@ use servo_agent_sdk::{ExecutorContext, NetworkMode, PACKAGE_CACHE_DIR, ReadScope
 
 use crate::layout::normalized;
 
-/// The folders of Cargo that a build with new dependencies fills.
-const CARGO_FOLDERS: [&str; 2] = ["registry", "git"];
+/// Where Cargo keeps what it fetched from a registry, in its home.
+const CARGO_REGISTRY: &str = "registry";
 
-/// The files that Cargo writes beside them, to take turns and to know what is old.
-const CARGO_FILES: [&str; 6] = [
-    ".package-cache",
+/// Where it keeps what it cloned.
+const CARGO_CLONES: &str = "git";
+
+/// The file that whoever writes there holds.
+const CARGO_LOCK: &str = ".package-cache";
+
+/// What it writes at each build, to take turns and to know what is old. It goes on without.
+const CARGO_NOTES: [&str; 6] = [
+    CARGO_LOCK,
     ".package-cache-mutate",
     ".global-cache",
     ".global-cache-journal",
@@ -37,40 +44,27 @@ const TOOLS: [(&str, &str); 7] = [
     ("DENO_DIR", "deno"),
 ];
 
-/// The caches that one session's commands can write.
+/// The caches of one session's commands.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Caches {
-    /// The folder that holds one for each tool.
+    /// The folder that holds one for each tool, which they can write.
     pub(crate) own: Option<PathBuf>,
-    /// Folders and files of the owner's Cargo.
-    pub(crate) cargo: Vec<PathBuf>,
+    /// The home of the owner's Cargo.
+    pub(crate) cargo: Option<PathBuf>,
 }
 
 impl Caches {
-    /// Those of a session, which are only of use while its network is open.
+    /// Those of a session. The folder is only of use while its network is open.
     pub(crate) fn new(context: &ExecutorContext, servo_home: Option<&Path>) -> Self {
-        if context.policy.mode != NetworkMode::Open
-            || context.read_only
-            || context.reads != ReadScope::Open
-        {
-            return Self::default();
-        }
-        let cargo = context.home.as_deref().map(|home| {
-            let cargo = normalized(home).join(".cargo");
-            if !cargo.is_dir() {
-                return Vec::new();
-            }
-            let names = CARGO_FOLDERS.iter().chain(&CARGO_FILES);
-            // A command could leave a link there, and the next session would open what it
-            // leads to.
-            let own = names
-                .map(|name| cargo.join(name))
-                .filter(|path| normalized(path) == *path && !path.is_symlink());
-            own.collect()
-        });
+        let fills = context.policy.mode == NetworkMode::Open
+            && !context.read_only
+            && context.reads == ReadScope::Open;
+        let home = context.home.as_deref();
         Self {
-            own: servo_home.map(|home| normalized(home).join(PACKAGE_CACHE_DIR)),
-            cargo: cargo.unwrap_or_default(),
+            own: servo_home
+                .filter(|_| fills)
+                .map(|home| normalized(home).join(PACKAGE_CACHE_DIR)),
+            cargo: home.map(|home| normalized(&home.join(".cargo"))),
         }
     }
 
@@ -87,11 +81,23 @@ impl Caches {
         }
     }
 
-    /// The folders among them, for whoever wants to know what can be written.
-    pub(crate) fn folders(&self) -> impl Iterator<Item = &PathBuf> {
-        let folder = |path: &&PathBuf| CARGO_FOLDERS.iter().any(|name| path.ends_with(name));
-        let cargo = self.cargo.iter().filter(folder);
-        self.own.iter().chain(cargo)
+    /// The files of Cargo whose refusal nobody has to hear of, since the build goes on.
+    pub(crate) fn unsaid(&self) -> impl Iterator<Item = PathBuf> {
+        let cargo = self.cargo.iter();
+        cargo.flat_map(|cargo| CARGO_NOTES.map(|name| cargo.join(name)))
+    }
+
+    /// What a command that was refused a write to `path` needs, when it fetches a crate: all of
+    /// it at once, so that it is asked about once. Never the rest of Cargo's home, which holds
+    /// programs. `Some(None)` is for one that comes from a git repository, whose configuration
+    /// no grant opens.
+    pub(crate) fn for_a_crate(&self, path: &Path) -> Option<Option<[PathBuf; 2]>> {
+        let cargo = self.cargo.as_ref()?;
+        if path.starts_with(cargo.join(CARGO_CLONES)) {
+            return Some(None);
+        }
+        let fetches = path.starts_with(cargo.join(CARGO_REGISTRY));
+        fetches.then(|| Some([CARGO_REGISTRY, CARGO_LOCK].map(|name| cargo.join(name))))
     }
 
     /// Point the tools at their folders.

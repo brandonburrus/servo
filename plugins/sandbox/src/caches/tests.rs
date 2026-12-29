@@ -17,50 +17,44 @@ fn caches(context: &ExecutorContext) -> Caches {
 }
 
 #[test]
-fn caches_are_open_only_where_something_can_be_fetched_and_written() {
+fn the_folder_is_open_only_where_something_can_be_fetched_and_written() {
     let home = tempfile::tempdir().expect("home");
     let home = normalized(home.path());
-    std::fs::create_dir_all(home.join(".cargo")).expect("cargo");
     let open = caches(&context(&home, NetworkMode::Open));
-    let folders: Vec<_> = open.folders().cloned().collect();
-    assert_eq!(
-        folders,
-        [
-            home.join(".servo/package-cache"),
-            home.join(".cargo/registry"),
-            home.join(".cargo/git"),
-        ]
-    );
-    assert!(open.cargo.contains(&home.join(".cargo/.package-cache")));
-    assert!(!open.cargo.contains(&home.join(".cargo")));
-
+    assert_eq!(open.own, Some(home.join(".servo/package-cache")));
     for closed in [
         context(&home, NetworkMode::Off),
         context(&home, NetworkMode::Allowlist),
         context(&home, NetworkMode::Open).with_read_only(true),
         context(&home, NetworkMode::Open).with_reads(ReadScope::Only(Vec::new())),
     ] {
-        assert_eq!(caches(&closed).folders().count(), 0, "{closed:?}");
+        assert_eq!(caches(&closed).own, None, "{closed:?}");
     }
 }
 
-#[cfg(unix)]
 #[test]
-fn a_link_in_the_place_of_a_cache_is_not_opened() {
+fn fetching_a_crate_needs_its_folder_and_the_lock_and_nothing_else_of_cargo() {
     let home = tempfile::tempdir().expect("home");
     let home = normalized(home.path());
-    std::fs::create_dir_all(home.join(".cargo")).expect("cargo");
-    std::fs::create_dir_all(home.join("private")).expect("private");
-    let link = |to: &str, at: &str| {
-        std::os::unix::fs::symlink(home.join(to), home.join(at)).expect("link");
-    };
-    link("private", ".cargo/registry");
-    link("not-there", ".cargo/git");
-    link("private/file", ".cargo/.package-cache");
-    let open = caches(&context(&home, NetworkMode::Open));
-    let own = home.join(".servo/package-cache");
-    assert_eq!(open.folders().collect::<Vec<_>>(), [&own]);
-    assert!(!open.cargo.contains(&home.join(".cargo/.package-cache")));
+    let caches = caches(&context(&home, NetworkMode::Open));
+    let cargo = home.join(".cargo");
+    let needs = Some(Some([cargo.join("registry"), cargo.join(".package-cache")]));
+    for fetched in [
+        "registry",
+        "registry/index/crates",
+        "registry/cache/crates/a.crate",
+    ] {
+        assert_eq!(caches.for_a_crate(&cargo.join(fetched)), needs, "{fetched}");
+    }
+    assert_eq!(caches.for_a_crate(&cargo.join("git/db/a")), Some(None));
+    for other in [
+        "bin/cargo",
+        "config.toml",
+        "registry-of-mine/a",
+        ".crates.toml",
+    ] {
+        assert_eq!(caches.for_a_crate(&cargo.join(other)), None, "{other}");
+    }
 }
 
 #[test]
