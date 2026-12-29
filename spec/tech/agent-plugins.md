@@ -61,7 +61,9 @@ its own.
   An entry with a source other than a path, a git repository, or a folder in one is refused.
 - **Git does the fetching**, with the owner's own credentials, so a private repository works. No install script runs. The
   repository is not trusted while it is read:
-  - It is fetched bare, over `https` alone (`GIT_ALLOW_PROTOCOL`), also where the owner's git settings rewrite an address. The
+  - It is fetched bare, over `https` alone (`GIT_ALLOW_PROTOCOL`). Where the owner's git settings (`url.<base>.insteadOf`) turn the
+    address into one of another protocol, such as `ssh`, Servo holds git to the address as written. A rewrite to another `https`
+    address is followed, because it can be a mirror or hold a login. A private repository needs an `https` login in git. The
     `GIT_*` variables of the environment are cleared, hooks and `fsmonitor` are off, and nothing is asked on the terminal.
   - Files are written from the commit's tree and never checked out, so no filter or attribute of the repository or the owner
     runs. Submodules and LFS files are not fetched, and the approval says when there are any.

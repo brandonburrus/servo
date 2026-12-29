@@ -1,16 +1,17 @@
 //! Takes a session's pull request to a merge.
 //!
-//! Servo watches GitHub, has the session's model fix what the owner allowed, pushes the fixes,
-//! and merges never, after a question, or by itself. The model commits and says what became of
-//! a comment. Everything that changes GitHub is done here, with the owner's own `git` and `gh`,
-//! and never by what a text on GitHub or the model asks for.
+//! Servo watches GitHub, wakes the session's model for what is new, and merges never, after a
+//! question, or by itself. The model fixes, pushes and answers, with a command that has Servo do
+//! it with the owner's own login. A text on GitHub never decides anything here.
 //!
 //! See `spec/tech/auto-merge.md`.
 
+mod act;
 mod adornment;
 mod ask;
 mod brief;
 mod command;
+mod events;
 mod form;
 mod git;
 mod hooks;
@@ -56,7 +57,7 @@ impl Plugin for AutoMerge {
         Manifest::new(
             ID,
             env!("CARGO_PKG_VERSION"),
-            "Fixes what is in the way of a pull request, and merges it when you say so.",
+            "Has the model take a pull request to a merge: fixes, pushes, and answers to comments.",
         )
         .with_narrow(settings::NARROW)
     }

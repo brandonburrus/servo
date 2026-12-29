@@ -11,8 +11,17 @@
   Notes after `/undo` and for a goal are Servo's, and a goal's instructions are said once.
 - A refused line that Servo cannot read [names the word or option](tech/auto-permissions.md) that leaves open what it runs, by owner decision. Before, it
   said that "what a command starts cannot be told", which helped neither the owner nor the model.
+  Notes after `/undo`, for a goal, and about [a pull request](tech/auto-merge.md#what-the-model-hears-of-the-rest) are Servo's, and a goal's instructions are said once.
 - The line of [`agent`](tech/subagents.md) in the prompt's command index opens with what agents are for, "Use to delegate work", by owner decision. Before, it
   said only what the command does.
+- In auto-merge [the model looks after the pull request](tech/auto-merge.md#while-it-is-on) ([ADR-0147](adr/0147-the-model-looks-after-its-pull-request.md), `S1003`), by owner
+  decision: it pushes, replies, resolves, and runs a flaky check again, with commands that work in every turn. Servo wakes it for what is new, keeps the guardrails, and merges.
+  Before, Servo did those steps after each turn, and took a turn that had pushed by itself for one that did nothing. **Breaking**: `auto_merge.reply` is on by default,
+  `auto-merge fixed` and `leave` are gone, commits from the owner's own turns are no longer pushed by themselves, a change in `.github/` is pushed without a question, and the record `auto_merge.fix` is `auto_merge.push`.
+- The model hears that [the branch is out of date](tech/auto-merge.md#when-the-branch-is-out-of-date) and merges the base branch itself (`S1002`), in the push of a fix where there is one.
+  Before, GitHub merged it after the fix, and every check ran twice.
+- An Agent Plugin can be added and updated when the owner's git settings [send `https` addresses to `ssh`](tech/agent-plugins.md#installing). It is
+  still fetched over `https` alone.
 - A pull request can merge without the newest `main`, and CodeQL scans `main` at night and not each push
   ([ADR-0145](adr/0145-main-tests-what-was-merged-together.md)), by owner decision. `main` tests its newest commit, one run at a time.
 - The coverage run [writes far less](tech/quality.md#testing-strategy), which the session tests likely failed at random over.

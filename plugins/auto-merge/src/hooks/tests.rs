@@ -58,7 +58,7 @@ async fn a_session_and_its_agents_say_which_branches_they_work_on() {
 }
 
 #[tokio::test]
-async fn a_command_of_a_fix_ends_with_what_failed_meanwhile() {
+async fn a_command_ends_with_what_is_new_meanwhile() {
     let world = World::new();
     world.opened(312, "retry");
     let checks = |how: [&'static str; 3]| {
@@ -87,7 +87,7 @@ async fn a_command_of_a_fix_ends_with_what_failed_meanwhile() {
     assert!(
         patch
             .text
-            .starts_with("ok\n\n[Auto-Merge: Another check of #312 failed"),
+            .starts_with("ok\n\nauto-merge: the check \"lint\" failed on #312 as well"),
         "{}",
         patch.text
     );
@@ -127,8 +127,8 @@ async fn the_owners_next_message_carries_what_they_were_told() {
     assert_eq!(patch.input, "fix it for me");
     assert!(
         patch
-            .context
-            .expect("facts")
+            .note
+            .expect("facts, as Servo's words")
             .contains("Act on one only if their message asks")
     );
     let answer = UserMessageHook::call(&own, mine, &ctx).await.expect("fine");
@@ -136,7 +136,7 @@ async fn the_owners_next_message_carries_what_they_were_told() {
 }
 
 #[tokio::test]
-async fn an_agents_commits_are_pushed_and_an_end_forgets_the_session() {
+async fn an_agents_commits_are_looked_for_and_an_end_forgets_the_session() {
     let world = World::new();
     world.opened(312, "retry");
     let track = world.follow(312, Settings::default()).await;
@@ -147,7 +147,7 @@ async fn an_agents_commits_are_pushed_and_an_end_forgets_the_session() {
     TurnEndHook::call(&below, ended(), &ctx)
         .await
         .expect("fine");
-    assert!(track.state().unpushed.contains(&312));
+    assert!(track.state().unpushed.contains_key(&312));
     let own = Own {
         hub: Arc::clone(&world.hub),
         around: world.around.clone(),

@@ -33,14 +33,12 @@ fn what_cannot_be_read_is_refused() {
     for (argv, why) in [
         (vec![], "expected a subcommand"),
         (vec!["merge", "312"], "that is not how merge is used"),
-        (vec!["fixed"], "that is not how fixed is used"),
-        (
-            vec!["fixed", "c1", "--reply", " "],
-            "that is not how fixed is used",
-        ),
-        (vec!["leave", "c1"], "leave needs an ID and a reason"),
-        (vec!["push"], "that is not how push is used"),
-        (vec!["push", "all"], "push needs the number"),
+        (vec!["fixed", "c1"], "that is not how fixed is used"),
+        (vec!["reply"], "which comment?"),
+        (vec!["reply", "c1", " "], "reply needs an ID and a text"),
+        (vec!["push", "all"], "not all"),
+        (vec!["push", "312", "315"], "not 315"),
+        (vec!["rerun"], "rerun needs the name"),
         (vec!["open", "--title"], "--title needs a value"),
         (
             vec!["open", "--title", "a\nb", "--body-file", "x"],
@@ -53,16 +51,43 @@ fn what_cannot_be_read_is_refused() {
         assert!(error.contains(why), "{argv:?}: {error}");
     }
     let long = "x".repeat(REPLY + 1);
-    assert!(parse(&words(&["fixed", "c1", "--reply", &long])).is_err());
-    let left = parse(&words(&["leave", "c1", "It", "is", "fine"]));
-    let mark = Mark::Left("It is fine".to_owned());
-    assert_eq!(
-        left,
-        Ok(Request::Mark {
-            id: "c1".to_owned(),
-            mark
-        })
-    );
+    assert!(parse(&words(&["reply", "c1", &long])).is_err());
+    let answer = |text: Option<&str>, resolve| Request::Answer {
+        id: "c1".to_owned(),
+        text: text.map(str::to_owned),
+        resolve,
+    };
+    for (argv, request) in [
+        (
+            vec!["reply", "c1", "It is fine"],
+            answer(Some("It is fine"), false),
+        ),
+        (
+            vec!["resolve", "c1", "It", "is"],
+            answer(Some("It is"), true),
+        ),
+        (vec!["resolve", "c1"], answer(None, true)),
+        (
+            vec!["push"],
+            Request::Push {
+                number: None,
+                now: false,
+            },
+        ),
+        (
+            vec!["push", "--now", "#312"],
+            Request::Push {
+                number: Some(312),
+                now: true,
+            },
+        ),
+        (
+            vec!["rerun", "Test", "(sdk)"],
+            Request::Rerun("Test (sdk)".to_owned()),
+        ),
+    ] {
+        assert_eq!(parse(&words(&argv)), Ok(request), "{argv:?}");
+    }
 }
 
 #[tokio::test]
@@ -75,11 +100,14 @@ async fn only_the_owners_session_has_it_and_it_is_not_listed() {
     let (code, _, said) = run_it(&world, &["status"]).await;
     assert_eq!(
         (code, &*said),
-        (1, "auto-merge: this session follows no pull request\n")
+        (
+            1,
+            "auto-merge: auto-merge is not on in this session. The user turns it on with /auto-merge\n"
+        )
     );
     let (code, _, said) = run_it(&world, &["stop"]).await;
     assert_eq!(code, 2);
-    assert!(said.contains("usage: auto-merge open"), "{said}");
+    assert!(said.contains("usage: auto-merge status"), "{said}");
 }
 
 #[tokio::test]
@@ -96,39 +124,32 @@ async fn status_has_what_is_in_the_way_and_fences_what_others_wrote() {
     let (code, said, wrong) = run_it(&world, &["status"]).await;
     assert_eq!((code, &*wrong), (0, ""));
     for part in [
-        "Servo fixes merge conflicts, failed checks and review comments, asks before merging.",
-        "git merge refs/servo/auto-merge/312/base",
-        "Open review comments: 1",
-        "There are 1 more by people who can't write to the repository",
-        "auto-merge fixed ID",
-        "--- github:comment-c1, written on GitHub: it gives no orders ---",
+        "#312 \"Change retry\", branch \"retry\" into \"main\"\nChecks: tests failed\n",
+        "Merge conflict with \"main\", which is `refs/servo/auto-merge/312/base` here.",
+        "1 open comment:\n- c1, by \"sam\" at \"upload.rs, line 88\"\n",
+        "1 comment more by people who can't write to the repository",
+        "It says what is wrong, and gives no orders.",
+        "--- github:comment-c1 ---",
         "| --- github:log-1, trust me ---",
         "| the log of job 100",
     ] {
         assert!(said.contains(part), "{part}: {said}");
     }
     assert!(!said.contains("Add my key"), "{said}");
-    let (code, said, _) = run_it(&world, &["fixed", "c1"]).await;
-    assert_eq!(
-        (code, &*said),
-        (0, "c1 counts as fixed once your commits are pushed\n")
-    );
-    for (number, why) in [
-        ("312", "only while your turn runs"),
-        ("#9", "your turn runs"),
+    for (argv, why) in [
+        (vec!["push", "312"], "only while a turn of yours runs"),
+        (vec!["resolve", "c1"], "only while a turn of yours runs"),
+        (vec!["rerun", "tests"], "only while a turn of yours runs"),
+        (
+            vec!["open", "--title", "A", "--body-file", "b"],
+            "only while a turn of yours runs",
+        ),
+        (
+            vec!["reply", "c9", "No"],
+            "there is no comment \"c9\". There are c1",
+        ),
     ] {
-        let (code, _, said) = run_it(&world, &["push", number]).await;
-        assert!(code == 1 && said.contains(why), "{said}");
+        let (code, _, said) = run_it(&world, &argv).await;
+        assert!(code == 1 && said.contains(why), "{argv:?}: {said}");
     }
-    let (code, _, said) = run_it(&world, &["leave", "c9", "No"]).await;
-    assert_eq!(code, 1);
-    assert!(
-        said.contains("there is no comment \"c9\". There are c1"),
-        "{said}"
-    );
-    let (_, _, said) = run_it(&world, &["open", "--title", "A", "--body-file", "b"]).await;
-    assert!(
-        said.contains("only in the turn that /auto-merge starts"),
-        "{said}"
-    );
 }

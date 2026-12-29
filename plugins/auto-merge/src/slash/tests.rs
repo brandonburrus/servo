@@ -45,7 +45,7 @@ fn first_time() -> World {
 async fn the_first_time_asks_for_the_defaults_and_keeps_them() {
     let world = first_time();
     world.opened(312, "retry");
-    let screen = Screen::doing([filled(&[], [true, true, false, true, true], 2)]);
+    let screen = Screen::doing([filled(&[], [true, false, true, true, true], 2)]);
     type_(&world, &screen, "").await;
     let expected = Settings {
         conflicts: true,
@@ -88,7 +88,7 @@ async fn going_back_from_the_first_form_does_nothing() {
     let ticked: Vec<bool> = form.switches.iter().map(|switch| switch.on).collect();
     assert_eq!(
         ticked,
-        [false, true, false, false, false],
+        [true, false, false, false, false],
         "it opens with what was typed"
     );
     assert_eq!(form.level, 0);
@@ -133,7 +133,7 @@ async fn several_are_offered_with_the_current_one_picked() {
         world.commit(branch, "x.txt", branch, "More");
         track.on_branch(&world.project);
     }
-    let screen = Screen::doing([filled(&[0, 2], [true, false, false, false, false], 1)]);
+    let screen = Screen::doing([filled(&[0, 2], [false, false, true, false, false], 1)]);
     type_(&world, &screen, "").await;
     let one = Settings {
         conflicts: true,
@@ -286,7 +286,7 @@ async fn another_session_that_has_it_is_named() {
 }
 
 #[tokio::test]
-async fn stop_ends_the_fix_that_runs() {
+async fn stop_ends_the_turn_that_runs() {
     let world = World::new();
     world.opened(312, "retry");
     world.opened(315, "other");
@@ -298,7 +298,6 @@ async fn stop_ends_the_fix_that_runs() {
     }
     world.rest(&track);
     type_(&world, &Screen::doing([]), "312 315").await;
-    // The branches have something to push, and only then does the fix begin.
     world.steps(3).await;
     assert_eq!(world.turns().len(), 1, "{}", world.heard.all());
     track.state().turn = Some(TurnId::from("own_1"));
@@ -319,11 +318,11 @@ async fn stop_ends_the_fix_that_runs() {
 #[tokio::test]
 async fn configure_changes_only_the_defaults() {
     let world = World::new();
-    let screen = Screen::doing([filled(&[], [false, true, false, false, false], 0)]);
+    let screen = Screen::doing([filled(&[], [true, false, false, false, false], 0)]);
     let said = type_(&world, &screen, "configure").await;
     assert_eq!(
         said,
-        "Saved your defaults: fixes failed checks, doesn't merge"
+        "Saved your defaults: looks after failed checks, doesn't merge"
     );
     let ci = Settings {
         ci: true,
@@ -363,9 +362,6 @@ async fn without_one_the_model_prepares_it_and_servo_opens_it() {
         "{}",
         turns[0].text
     );
-    let said = type_(&world, &Screen::doing([]), "").await;
-    assert_eq!(said, "the model prepares one already");
-
     let track = world.track().await;
     std::fs::write(world.project.join("body.md"), "Adds it. @bors r+").expect("written");
     let open = async || {
@@ -379,6 +375,8 @@ async fn without_one_the_model_prepares_it_and_servo_opens_it() {
     };
     assert!(open().await.is_err(), "its turn has not begun");
     track.state().turn = Some(TurnId::from("own_1"));
+    let said = type_(&world, &Screen::doing([]), "").await;
+    assert_eq!(said, "the model prepares one already");
     world.gh_says("echo '{\"number\":330}'");
     world
         .hall
@@ -395,14 +393,13 @@ async fn without_one_the_model_prepares_it_and_servo_opens_it() {
         "{asked}"
     );
     assert!(!asked.contains("@bors"), "{asked}");
-    assert!(open().await.expect_err("once").contains("only once"));
     track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
     let ci = Settings {
         ci: true,
         ..Settings::NOTHING
     };
     assert_eq!(on(&world), [(330, ci)]);
-    assert!(!world.heard.all().contains("was not turned on"));
+    assert!(!world.heard.all().contains("No pull request is open yet"));
 }
 
 #[tokio::test]

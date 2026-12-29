@@ -286,15 +286,15 @@ keys are refused.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `conflicts` | boolean | `true` | Fix merge conflicts. |
-| `ci` | boolean | `true` | Fix failed checks. |
-| `comments` | boolean | `true` | Fix review comments. |
-| `resolve` | boolean | `true` | Resolve a comment once it is fixed. Does nothing without `comments`. |
-| `reply` | boolean | `false` | Reply to a comment with what was done. Does nothing without `comments`. |
+| `ci` | boolean | `true` | Wake the model for failed checks. |
+| `comments` | boolean | `true` | Wake it for review comments. |
+| `conflicts` | boolean | `true` | Wake it for merge conflicts and an outdated branch. |
+| `resolve` | boolean | `true` | Let it resolve comments, in turns that Servo starts. |
+| `reply` | boolean | `true` | Let it reply to comments under your name, in turns that Servo starts. |
 | `merge` | string | `"ask"` | `"none"` leaves the merge to you, `"ask"` asks you first, `"auto"` merges by itself. |
-| `limits.fixes` | integer | `5` | How many fixes it makes before it pauses. At least 1. |
-| `limits.cost` | number | `10` | What those fixes may cost together, in US dollars. |
-| `limits.same_check` | integer | `3` | How many times it tries to fix the same check. At least 1. |
+| `limits.fixes` | integer | `5` | How many pushes it makes in turns that Servo started, before Servo pauses. At least 1. |
+| `limits.cost` | number | `10` | What those turns may cost together, in US dollars. |
+| `limits.same_check` | integer | `3` | How many times the model is woken for the same check. At least 1. |
 
 ## `goals`
 
