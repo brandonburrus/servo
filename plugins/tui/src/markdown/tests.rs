@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::log::Dice;
 use ratatui::style::Color;
 use servo_agent_sdk::palette::Role;
 
@@ -1078,7 +1079,7 @@ fn the_incremental_cache_keeps_stable_prefix_and_open_fence_work() {
     assert_eq!(state.settled, settled);
     assert_eq!(state.prefix_end, prefix_end);
     assert!(
-        state.parsed_bytes - before < third.len() - second.len() + 32,
+        state.parsed_bytes - before <= 2 * (third.len() - prefix_end),
         "only the tail was parsed again"
     );
 
@@ -1088,7 +1089,7 @@ fn the_incremental_cache_keeps_stable_prefix_and_open_fence_work() {
     }
     let _ = cache.render(&fence, 40, chrome, base, 0);
     let state = cache.state.as_ref().expect("state");
-    let open = state.open.as_ref().expect("open fence cache");
+    let open = state.fence.as_ref().expect("open fence cache");
     let before = open.highlighted;
     let body_before = open.body.len();
     assert_eq!(before, 300);
@@ -1097,7 +1098,7 @@ fn the_incremental_cache_keeps_stable_prefix_and_open_fence_work() {
     let grown = format!("{fence}let added = 1;\nlet also = 2;\n");
     let _ = cache.render(&grown, 40, chrome, base, 0);
     let state = cache.state.as_ref().expect("state");
-    let open = state.open.as_ref().expect("open fence cache");
+    let open = state.fence.as_ref().expect("open fence cache");
     assert_eq!(
         state.prefix_end, prefix,
         "the fence did not move the prefix"
@@ -1411,4 +1412,99 @@ fn a_bar_under_another_of_its_tone_is_a_little_darker_where_the_terminal_can_sho
         ..chrome()
     };
     assert_eq!(bars(slots), [Some(Color::LightBlue); 2]);
+}
+
+/// Lines that mean something else depending on what is around them.
+fn mixed_document(dice: &mut Dice) -> String {
+    let few = [
+        "- one\n",
+        "- two **bold** words that wrap\n",
+        "* star\n",
+        "1. first\n",
+        "2. second\n",
+        "7) paren\n",
+        "- [ ] open\n",
+        "- [x] done\n",
+        "-\n",
+        "  more of it\n",
+        "  - nested\n",
+        "    - deeper\n",
+        "   1. numbered\n",
+        "\n",
+        "\n",
+        "  \n",
+        "text\n",
+        "another line of text\n",
+        "# Heading\n",
+        "---\n",
+        "===\n",
+        "> quote\n",
+        "> - in a quote\n",
+        "```rust\n",
+        "```\n",
+        "  ```\n",
+        "    code\n",
+        "\tcode\n",
+        "| a | b |\n",
+        "| - | -: |\n",
+        "| 1 | 2 |\n",
+        "| `wide cell` | and more words in it |\n",
+        "| short |\n",
+        "a | b\n",
+        "--|--\n",
+        "|\n",
+        "<div>\n",
+        "</div>\n",
+        "<!-- note\n",
+        "-->\n",
+        "a <b>c</b>\n",
+        "[link](https://example.com)\n",
+    ];
+    // Most documents stay with a few kinds of line, so that lists and tables grow long.
+    let mut kinds: Vec<&str> = (0..2 + dice.roll(5))
+        .map(|_| few[dice.roll(few.len())])
+        .collect();
+    kinds.push("- item\n");
+    if dice.one_in(3) {
+        kinds.extend(["| 1 | 2 |\n", "| x | long words |\n"]);
+    }
+    let mut document = String::new();
+    if dice.one_in(3) {
+        document.push_str("| a | b |\n| - | - |\n");
+    }
+    for _ in 0..4 + dice.roll(20) {
+        document.push_str(kinds[dice.roll(kinds.len())]);
+    }
+    if dice.one_in(12) {
+        let definitions = ["\n[link]: https://example.com\n", "\n[^1]: Note.\n"];
+        document.push_str(definitions[dice.roll(2)]);
+        document.push_str("\nsee [link] and [^1]\n");
+    }
+    document
+}
+
+#[test]
+fn a_reply_that_grows_in_pieces_is_drawn_as_the_whole_one_is() {
+    let chrome = chrome();
+    for seed in 1..=150 {
+        let mut dice = Dice::new(seed);
+        let document = mixed_document(&mut dice);
+        let width = [4, 12, 24, 60][dice.roll(4)];
+        let margin = dice.roll(2);
+        let most = [1, 6, 40][dice.roll(3)];
+        let mut cache = MarkdownCache::default();
+        let mut end = 0;
+        while end < document.len() {
+            end = (end + 1 + dice.roll(most)).min(document.len());
+            let grown = &document[..end];
+            let whole = render_styled(grown, width, chrome, Style::new(), margin);
+            let drawn = cache.render(grown, width, chrome, Style::new(), margin);
+            assert_eq!(
+                text(drawn),
+                text(&whole),
+                "seed {seed}, width {width}, prefix {grown:?}"
+            );
+            assert_eq!(drawn, whole, "seed {seed}, width {width}, prefix {grown:?}");
+        }
+    }
 }

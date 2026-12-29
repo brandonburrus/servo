@@ -85,8 +85,8 @@ struct State {
     spoke: bool,
     /// The label each call in flight is to be recorded under, by call id.
     calls: BTreeMap<String, String>,
-    /// Keeping the files as they are at an end of the turn. Its first command waits for
-    /// the start to be kept, and its first request does not.
+    /// Keeping the files as they are at an end of the turn, or after a call. The next
+    /// command waits for it, and the next request does not.
     keeping: Option<tokio::task::JoinHandle<()>>,
     /// The snapshot before the latest call was taken, so the shadow holds how things
     /// stood then.
@@ -406,8 +406,8 @@ pub(crate) async fn ended(dir: &Path) {
         .await;
 }
 
-/// Wait until the files are kept as they were when the turn started. A command would
-/// change them under it.
+/// Wait until the files are kept as they were when the turn started, or the last call ended.
+/// A command would change them under it.
 pub(crate) async fn started(ctx: &SessionCtx) {
     let keeping = ctx.with_state(|state: &mut State| state.keeping.take());
     if let Some(keeping) = keeping {
@@ -635,20 +635,27 @@ impl ToolAfterHook for After {
             (state.calls.remove(&id), state.prompt.clone(), state.spoke)
         });
         let label = label.unwrap_or_else(|| "bash call".to_owned());
-        self.0
-            .snapshot(
-                ctx,
-                "recording a call's changes",
-                spoke,
-                move |shadow, missed| {
-                    // Without the snapshot before the call, not all of it is the call's.
-                    match missed {
-                        true => shadow.take(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref()),
-                        false => shadow.take(Kind::Call, &label, Some(&id), prompt.as_deref()),
-                    }
-                },
-            )
-            .await;
+        let (shared, own) = (Arc::clone(&self.0), ctx.clone());
+        // The model reads the output meanwhile. The next call, the end of the turn, and the
+        // end of the session wait for it.
+        keep(ctx, async move {
+            shared
+                .snapshot(
+                    &own,
+                    "recording a call's changes",
+                    spoke,
+                    move |shadow, missed| {
+                        // Without the snapshot before the call, not all of it is the call's.
+                        match missed {
+                            true => {
+                                shadow.take(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref())
+                            }
+                            false => shadow.take(Kind::Call, &label, Some(&id), prompt.as_deref()),
+                        }
+                    },
+                )
+                .await;
+        });
         Ok(ToolAfterAnswer::unchanged())
     }
 }

@@ -51,6 +51,7 @@ mod names;
 mod observation;
 mod outside;
 pub mod packages;
+mod parallel;
 mod permissions;
 mod plugins;
 mod prompt;

@@ -12,6 +12,7 @@
 
 use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::sync::OnceLock;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -166,16 +167,7 @@ fn render_chunk(
     let width = width.max(1);
     let mut cur = Cursor::new(text);
     let blocks = normalize_blocks(parse_blocks(&mut cur));
-    let logicals = render_blocks(
-        &blocks,
-        width,
-        chrome,
-        RenderContext {
-            indent: 0,
-            italic_prose: false,
-            right_margin,
-        },
-    );
+    let logicals = render_blocks(&blocks, width, chrome, RenderContext::top(right_margin));
     logicals
         .into_iter()
         .map(|line| to_line(line, base))
@@ -215,7 +207,9 @@ enum Block {
 
 struct ListBlock {
     start: Option<u64>,
-    loose: bool,
+    /// Whether its items stand apart. `None` when no item has text of its own, which is
+    /// what tells.
+    loose: Option<bool>,
     items: Vec<Vec<Block>>,
 }
 
@@ -224,6 +218,9 @@ struct TableBlock {
     col_count: usize,
     rows: Vec<TableRow>,
 }
+
+/// A row's cells as they are drawn, and whether it is the heading.
+type TableCells = (bool, Vec<Vec<Span<'static>>>);
 
 struct TableRow {
     header: bool,
@@ -246,6 +243,12 @@ struct Cursor<'a> {
     events: VecDeque<Event<'a>>,
     /// Whether the text stops inside a code fence, as a reply still arriving does.
     stops_in_a_fence: bool,
+    /// Where each block that is in no other one is.
+    ranges: Vec<Range<usize>>,
+    /// Where the items of the last of those start, when it is a list.
+    items: Vec<usize>,
+    /// Whether the text defines a link or a footnote, which text far from it can use.
+    defines: bool,
 }
 
 impl<'a> Cursor<'a> {
@@ -256,9 +259,26 @@ impl<'a> Cursor<'a> {
             | Options::ENABLE_FOOTNOTES;
         let end = text.trim_end().len();
         let mut stops_in_a_fence = false;
-        let events = Parser::new_ext(text, options)
+        let (mut ranges, mut items) = (Vec::new(), Vec::new());
+        let mut depth = 0_usize;
+        let parser = Parser::new_ext(text, options);
+        let mut defines = parser.reference_definitions().iter().next().is_some();
+        let events = parser
             .into_offset_iter()
             .map(|(event, range)| {
+                match &event {
+                    Event::End(_) => depth = depth.saturating_sub(1),
+                    Event::Start(_) | Event::Rule if depth == 0 => {
+                        ranges.push(range.clone());
+                        items.clear();
+                    }
+                    Event::Start(Tag::Item) if depth == 1 => items.push(range.start),
+                    _ => {}
+                }
+                if let Event::Start(tag) = &event {
+                    depth += 1;
+                    defines |= matches!(tag, Tag::FootnoteDefinition(_));
+                }
                 if matches!(
                     event,
                     Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_)))
@@ -271,6 +291,9 @@ impl<'a> Cursor<'a> {
         Self {
             events,
             stops_in_a_fence,
+            ranges,
+            items,
+            defines,
         }
     }
 
@@ -453,12 +476,12 @@ fn language_name(info: &str) -> String {
 
 fn parse_list(cur: &mut Cursor<'_>, start: Option<u64>) -> ListBlock {
     let mut items = Vec::new();
-    let mut loose = false;
+    let mut loose = None;
     while let Some(event) = cur.next() {
         match event {
             Event::Start(Tag::Item) => {
                 let (blocks, item_loose) = parse_item(cur);
-                loose = loose || item_loose;
+                loose = loose.max(item_loose);
                 items.push(blocks);
             }
             Event::End(TagEnd::List(_)) => break,
@@ -472,9 +495,9 @@ fn parse_list(cur: &mut Cursor<'_>, start: Option<u64>) -> ListBlock {
     }
 }
 
-fn parse_item(cur: &mut Cursor<'_>) -> (Vec<Block>, bool) {
+fn parse_item(cur: &mut Cursor<'_>) -> (Vec<Block>, Option<bool>) {
     let mut blocks = Vec::new();
-    let mut loose = false;
+    let mut loose = None;
     loop {
         let Some(event) = cur.peek().cloned() else {
             break;
@@ -482,7 +505,7 @@ fn parse_item(cur: &mut Cursor<'_>) -> (Vec<Block>, bool) {
         match event {
             Event::Start(Tag::Paragraph) => {
                 cur.next();
-                loose = true;
+                loose = Some(true);
                 let tokens = parse_inline(cur, Modifier::empty(), InlineStop::End);
                 blocks.push(Block::Paragraph(tokens));
             }
@@ -533,6 +556,7 @@ fn parse_item(cur: &mut Cursor<'_>) -> (Vec<Block>, bool) {
             _ => {
                 let tokens = parse_inline(cur, Modifier::empty(), InlineStop::Item);
                 if !tokens.is_empty() {
+                    loose = loose.max(Some(false));
                     blocks.push(Block::Paragraph(tokens));
                 }
             }
@@ -838,7 +862,7 @@ fn render_blocks(
     let mut out = Vec::new();
     let mut footnoted = false;
     for block in blocks {
-        let lines = match block {
+        let mut lines = match block {
             Block::Paragraph(tokens) => render_paragraph(
                 tokens,
                 width,
@@ -892,6 +916,10 @@ fn render_blocks(
                 },
             ),
         };
+        // So that a block looks the same whether or not another follows it.
+        while lines.last().is_some_and(|line| line.spans.is_empty()) {
+            lines.pop();
+        }
         if !lines.is_empty() {
             // Footnotes read as one list, so none of them stands apart.
             if footnoted && matches!(block, Block::Footnote { .. }) {
@@ -907,9 +935,7 @@ fn render_blocks(
             });
         }
     }
-    while out.last().is_some_and(|line| line.spans.is_empty()) {
-        out.pop();
-    }
+    out.pop();
     out
 }
 
@@ -918,6 +944,17 @@ struct RenderContext {
     indent: usize,
     italic_prose: bool,
     right_margin: usize,
+}
+
+impl RenderContext {
+    /// A block that is in no other one.
+    fn top(right_margin: usize) -> Self {
+        Self {
+            indent: 0,
+            italic_prose: false,
+            right_margin,
+        }
+    }
 }
 
 struct ParagraphOptions<'a> {
@@ -1692,13 +1729,14 @@ fn render_quote(
 
 fn render_list(list: &ListBlock, width: usize, chrome: Chrome, ctx: RenderContext) -> Vec<Logical> {
     let mut number = list.start.unwrap_or(1);
+    let loose = list.loose == Some(true);
     let mut items_out = Vec::new();
     for item in &list.items {
         let marker = build_list_marker(list, item, number, chrome);
         number += 1;
-        items_out.push(render_item(item, &marker, list.loose, width, chrome, ctx));
+        items_out.push(render_item(item, &marker, loose, width, chrome, ctx));
     }
-    join_parts(items_out, list.loose)
+    join_parts(items_out, loose)
 }
 
 /// The blocks of one item after its marker, every row under the first starting
@@ -1863,15 +1901,9 @@ fn find_task_marker(item: &[Block]) -> Option<bool> {
     })
 }
 
-fn render_table(
-    table: &TableBlock,
-    width: usize,
-    chrome: Chrome,
-    ctx: RenderContext,
-) -> Vec<Logical> {
-    let width = width.max(1);
-    let indent = clamp_indent(ctx.indent).min(width.saturating_sub(1));
-    let mut rendered_rows = Vec::new();
+/// The rows of a table that hold anything, and whether each is a heading.
+fn table_cells(table: &TableBlock, chrome: Chrome, ctx: RenderContext) -> Vec<TableCells> {
+    let mut rows = Vec::new();
     for row in &table.rows {
         let base_style = if row.header {
             Style::new().add_modifier(Modifier::BOLD)
@@ -1883,12 +1915,22 @@ fn render_table(
             .iter()
             .map(|tokens| inline_spans(tokens, base_style, chrome, false, ctx.italic_prose))
             .collect();
-        let empty = cells.iter().all(|cell| spans_width(cell) == 0);
-        if empty {
-            continue;
+        if cells.iter().any(|cell| spans_width(cell) != 0) {
+            rows.push((row.header, cells));
         }
-        rendered_rows.push((row.header, cells));
     }
+    rows
+}
+
+fn render_table(
+    table: &TableBlock,
+    width: usize,
+    chrome: Chrome,
+    ctx: RenderContext,
+) -> Vec<Logical> {
+    let width = width.max(1);
+    let indent = clamp_indent(ctx.indent).min(width.saturating_sub(1));
+    let mut rendered_rows = table_cells(table, chrome, ctx);
     if rendered_rows.is_empty() {
         return Vec::new();
     }
@@ -1927,35 +1969,68 @@ fn render_table(
         }
         return render_stacked_table(&rendered_rows, available, indent);
     }
-    let overhead = 3usize.saturating_mul(columns).saturating_add(1);
+    let overhead = grid_overhead(columns);
     let widths = fit_table_widths(&rendered_rows, columns, available, overhead);
-    let segments: Vec<String> = widths.iter().map(|width| "─".repeat(width + 2)).collect();
-    let top = format!("╭{}╮", segments.join("┬"));
-    let mid = format!("├{}┤", segments.join("┼"));
-    let bottom = format!("╰{}╯", segments.join("┴"));
-    let border_style = chrome.faint;
-    let rule_line = |text: &str| {
+    let grid = Grid {
+        align: &table.align,
+        widths: &widths,
+        indent,
+        border: chrome.faint,
+    };
+    let mut out = vec![grid.top()];
+    for row in &rendered_rows {
+        grid.row(row, &mut out);
+    }
+    out.push(grid.bottom());
+    out
+}
+
+/// What the lines and the spaces of a grid take of its width.
+fn grid_overhead(columns: usize) -> usize {
+    3usize.saturating_mul(columns).saturating_add(1)
+}
+
+/// A table with a line around each cell.
+struct Grid<'a> {
+    align: &'a [Alignment],
+    widths: &'a [usize],
+    indent: usize,
+    border: Style,
+}
+
+impl Grid<'_> {
+    fn top(&self) -> Logical {
+        self.rule("╭", "┬", "╮")
+    }
+
+    fn bottom(&self) -> Logical {
+        self.rule("╰", "┴", "╯")
+    }
+
+    fn rule(&self, left: &str, cross: &str, right: &str) -> Logical {
+        let segments: Vec<String> = self.widths.iter().map(|w| "─".repeat(w + 2)).collect();
         let mut spans = Vec::new();
-        if let Some(spaces) = spaces_span(indent) {
+        if let Some(spaces) = spaces_span(self.indent) {
             spans.push(spaces);
         }
-        spans.push(Span::styled(text.to_owned(), border_style));
+        let text = format!("{left}{}{right}", segments.join(cross));
+        spans.push(Span::styled(text, self.border));
         final_line(spans)
-    };
-    let mut out = vec![rule_line(&top)];
-    for (header, cells) in &rendered_rows {
+    }
+
+    fn row(&self, (header, cells): &TableCells, out: &mut Vec<Logical>) {
         let wrapped: Vec<Vec<Vec<Span<'static>>>> = cells
             .iter()
-            .enumerate()
-            .map(|(index, cell)| wrap_spans_to_cell(cell, widths[index]))
+            .zip(self.widths)
+            .map(|(cell, width)| wrap_spans_to_cell(cell, *width))
             .collect();
         let height = wrapped.iter().map(Vec::len).max().unwrap_or(1).max(1);
         for line_index in 0..height {
             let mut spans = Vec::new();
-            if let Some(spaces) = spaces_span(indent) {
+            if let Some(spaces) = spaces_span(self.indent) {
                 spans.push(spaces);
             }
-            for (index, &column_width) in widths.iter().enumerate().take(columns) {
+            for (index, &column_width) in self.widths.iter().enumerate() {
                 let cell_line = wrapped
                     .get(index)
                     .and_then(|lines| lines.get(line_index))
@@ -1963,13 +2038,13 @@ fn render_table(
                     .unwrap_or_default();
                 let cell_width = spans_width(&cell_line);
                 let pad = column_width.saturating_sub(cell_width);
-                let align = table.align.get(index).copied().unwrap_or(Alignment::None);
+                let align = self.align.get(index).copied().unwrap_or(Alignment::None);
                 let (pad_left, pad_right) = match align {
                     Alignment::Right => (pad, 0),
                     Alignment::Center => (pad / 2, pad - pad / 2),
                     _ => (0, pad),
                 };
-                spans.push(Span::styled("│", border_style));
+                spans.push(Span::styled("│", self.border));
                 spans.push(Span::raw(" "));
                 if pad_left > 0 {
                     spans.push(Span::raw(" ".repeat(pad_left)));
@@ -1980,29 +2055,37 @@ fn render_table(
                 }
                 spans.push(Span::raw(" "));
             }
-            spans.push(Span::styled("│", border_style));
+            spans.push(Span::styled("│", self.border));
             out.push(final_line(spans));
         }
         if *header {
-            out.push(rule_line(&mid));
+            out.push(self.rule("├", "┼", "┤"));
         }
     }
-    out.push(rule_line(&bottom));
-    out
 }
 
 fn fit_table_widths(
-    rendered_rows: &[(bool, Vec<Vec<Span<'static>>>)],
+    rendered_rows: &[TableCells],
     columns: usize,
     available: usize,
     overhead: usize,
 ) -> Vec<usize> {
     let mut widths = vec![1usize; columns];
-    for (_, cells) in rendered_rows {
-        for (index, cell) in cells.iter().enumerate().take(columns) {
-            widths[index] = widths[index].max(spans_width(cell).max(1));
+    widen(&mut widths, rendered_rows);
+    fit_widths(widths, available, overhead)
+}
+
+/// Make each column at least as wide as its widest cell in `rows`.
+fn widen(widths: &mut [usize], rows: &[TableCells]) {
+    for (_, cells) in rows {
+        for (width, cell) in widths.iter_mut().zip(cells) {
+            *width = (*width).max(spans_width(cell));
         }
     }
+}
+
+/// Take from the widest columns until the table fits.
+fn fit_widths(mut widths: Vec<usize>, available: usize, overhead: usize) -> Vec<usize> {
     while widths.iter().sum::<usize>().saturating_add(overhead) > available {
         let mut wide: Option<usize> = None;
         let mut wide_val = 1usize;
@@ -2021,7 +2104,7 @@ fn fit_table_widths(
 }
 
 fn render_borderless_table(
-    rendered_rows: &[(bool, Vec<Vec<Span<'static>>>)],
+    rendered_rows: &[TableCells],
     widths: &[usize],
     columns: usize,
     gap: usize,
@@ -2074,7 +2157,7 @@ fn render_borderless_table(
 }
 
 fn render_stacked_table(
-    rendered_rows: &[(bool, Vec<Vec<Span<'static>>>)],
+    rendered_rows: &[TableCells],
     available: usize,
     indent: usize,
 ) -> Vec<Logical> {
@@ -2287,11 +2370,11 @@ pub(crate) fn warm_soon() {
 
 /// A growing markdown document rendered incrementally.
 ///
-/// The prefix up to the last blank line followed by a top-level block is
-/// stable: appending text cannot change how it parses, so its rendered rows
-/// are kept. Only the tail after it is parsed again. An open fence at the tail
-/// goes further and keeps its highlighter state, so only its final partial
-/// line is highlighted anew.
+/// Text that is appended changes only the last top-level block, so the rows of
+/// the blocks before it are kept and the text from there on is parsed again. A
+/// long last block is kept in part: the items of a list before its last one, the
+/// complete rows of a table, and the complete lines of a code fence with its
+/// highlighter's state.
 #[derive(Default)]
 pub(crate) struct MarkdownCache {
     state: Option<MarkdownState>,
@@ -2338,25 +2421,45 @@ struct MarkdownState {
     /// Cells kept clear on the right of every table.
     right_margin: usize,
     source: String,
+    /// Where the text that is parsed again on every frame starts.
     prefix_end: usize,
     /// How many of `lines` the text up to `prefix_end` drew.
     settled: usize,
-    scan_offset: usize,
-    scan_pending: String,
-    scan_fence: Option<ScanFence>,
-    boundary: Option<usize>,
-    unsafe_doc: bool,
-    open: Option<OpenFence>,
-    open_blocked: Option<usize>,
+    /// Whether the text defines a link or a footnote. Text anywhere can use it, so
+    /// nothing is kept.
+    whole: bool,
+    fence: Option<OpenFence>,
+    list: Option<OpenList>,
+    table: Option<OpenTable>,
     lines: Vec<Line<'static>>,
     #[cfg(test)]
     parsed_bytes: usize,
 }
 
+/// A list whose first items are settled. What is parsed starts with the one after them.
 #[derive(Clone, Copy)]
-struct ScanFence {
-    marker: char,
-    len: usize,
+struct OpenList {
+    /// Where the list starts in the text, and how many lines are above it.
+    start: usize,
+    above: usize,
+    /// The number of the first item that is not settled.
+    number: u64,
+    /// Whether the settled items were drawn apart.
+    loose: bool,
+}
+
+/// A table whose first rows are settled. What is parsed starts with the row after them.
+struct OpenTable {
+    /// Its first two lines, without which a row does not read as one.
+    head: String,
+    align: Vec<Alignment>,
+    rows: Vec<TableCells>,
+    /// The width of the widest settled cell of each column.
+    natural: Vec<usize>,
+    /// The widths that the settled rows are drawn with.
+    widths: Vec<usize>,
+    /// Which line is its top.
+    top: usize,
 }
 
 struct OpenFence {
@@ -2386,13 +2489,10 @@ impl MarkdownState {
             source: String::new(),
             prefix_end: 0,
             settled: 0,
-            scan_offset: 0,
-            scan_pending: String::new(),
-            scan_fence: None,
-            boundary: None,
-            unsafe_doc: false,
-            open: None,
-            open_blocked: None,
+            whole: false,
+            fence: None,
+            list: None,
+            table: None,
             lines: Vec::new(),
             #[cfg(test)]
             parsed_bytes: 0,
@@ -2400,155 +2500,258 @@ impl MarkdownState {
     }
 
     fn absorb(&mut self, text: &str) {
-        let old_len = self.source.len();
-        let delta = &text[old_len..];
-        if !self.unsafe_doc {
-            self.scan_pending.push_str(delta);
-            self.drain_scan(text);
-        }
-        if let Some(open) = self.open.as_mut() {
-            open.pending.push_str(delta);
-        }
-        self.drain_open();
-        if self.open.is_none() && !self.unsafe_doc && self.open_blocked != Some(self.prefix_end) {
-            self.try_start_open(text);
-        }
         // The cache is only reused when `text` starts with `source`, so the
         // source only ever grows: appending the new bytes avoids copying the
         // whole reply into the cache on every frame.
+        let delta = &text[self.source.len()..];
         self.source.push_str(delta);
+        if let Some(fence) = self.fence.as_mut() {
+            fence.pending.push_str(delta);
+            self.drain_fence();
+        }
+        if self.fence.is_none() && !self.whole && delta.contains('\n') {
+            self.settle(text);
+        }
         self.compose(text);
     }
 
-    fn drain_scan(&mut self, text: &str) {
-        let pending = std::mem::take(&mut self.scan_pending);
-        let mut rest = pending.as_str();
-        while !self.unsafe_doc {
-            let Some(pos) = rest.find('\n') else {
-                break;
-            };
-            let piece = &rest[..=pos];
-            let end = self.scan_offset + piece.len();
-            let raw = &piece[..pos];
-            let line = raw.strip_suffix('\r').unwrap_or(raw);
-            self.scan_line(text, line, end);
-            self.scan_offset = end;
-            rest = &rest[pos + 1..];
+    /// The blocks of `text`, the part of the reply from `prefix_end` on.
+    fn parse(&mut self, text: &str) -> Parsed {
+        let head = self.table.as_ref().map_or("", |table| table.head.as_str());
+        #[cfg(test)]
+        {
+            self.parsed_bytes += text.len();
         }
-        // A definition need not end in a newline, and it still changes how the
-        // text above it is drawn.
-        if !self.unsafe_doc && self.scan_fence.is_none() && is_unsafe_block(rest) {
-            self.drop_prefix();
-        }
-        if self.unsafe_doc {
-            self.scan_pending.clear();
-            self.scan_offset = text.len();
+        let joined;
+        let whole = if head.is_empty() {
+            text
         } else {
-            self.scan_pending = rest.to_owned();
+            joined = format!("{head}{text}");
+            &joined
+        };
+        let mut cur = Cursor::new(whole);
+        let blocks = parse_blocks(&mut cur);
+        // A block that starts behind an indent is cut at the start of its line.
+        let line_of = |at: usize| whole[..at].rfind('\n').map_or(0, |end| end + 1);
+        let in_text = |at: usize| line_of(at).saturating_sub(head.len());
+        Parsed {
+            starts: cur
+                .ranges
+                .iter()
+                .map(|range| in_text(range.start))
+                .collect(),
+            items: cur.items.iter().map(|at| in_text(*at)).collect(),
+            end: cur
+                .ranges
+                .last()
+                .map_or(0, |range| range.end.saturating_sub(head.len())),
+            defines: cur.defines,
+            blocks,
         }
     }
 
-    fn scan_line(&mut self, text: &str, line: &str, end: usize) {
-        if let Some(fence) = self.scan_fence {
-            if is_fence_close(line, fence.marker, fence.len) {
-                self.scan_fence = None;
-            }
+    /// Keep the rows of what no text after the last complete line can change.
+    fn settle(&mut self, text: &str) {
+        let lines_end = text.rfind('\n').map_or(0, |end| end + 1);
+        if lines_end <= self.prefix_end {
             return;
         }
-        if line.trim().is_empty() {
-            self.boundary = Some(end);
+        let tail = &text[self.prefix_end..lines_end];
+        let mut parsed = self.parse(tail);
+        if parsed.defines {
+            self.keep_nothing();
             return;
         }
-        if is_unsafe_block(line) {
-            self.drop_prefix();
+        if self.list_was_misread(&parsed, tail) {
+            self.reopen_list();
+            self.settle(text);
             return;
         }
-        if let Some((marker, len, _)) = fence_open_line(line) {
-            if let Some(boundary) = self.boundary.take()
-                && is_safe_block_start(line)
-            {
-                self.promote(text, boundary);
-            }
-            self.scan_fence = Some(ScanFence { marker, len });
+        let ended = parsed.has_ended(tail);
+        let Some(last) = parsed.blocks.pop() else {
+            return;
+        };
+        // Everything before the last block is over.
+        let before = parsed.blocks;
+        let from = parsed.starts.last().copied().unwrap_or(0);
+        if ended {
+            let mut all = before;
+            all.push(last);
+            self.settle_blocks(all);
+            self.prefix_end = lines_end;
             return;
         }
-        if is_safe_block_start(line) {
-            if let Some(boundary) = self.boundary.take() {
-                self.promote(text, boundary);
-            }
+        if !before.is_empty() {
+            self.settle_blocks(before);
+        }
+        self.prefix_end += from;
+        match last {
+            Block::List(list) => self.settle_items(list, &parsed.items, from, tail),
+            Block::Table(table) => self.settle_rows(&table, &tail[from..], lines_end),
+            Block::Code { .. } => self.try_start_fence(text),
+            _ => {}
+        }
+    }
+
+    /// Draw `blocks` for good. Nothing of an open list or table stays open after them.
+    fn settle_blocks(&mut self, blocks: Vec<Block>) {
+        self.lines.truncate(self.settled);
+        self.draw(blocks);
+        self.settled = self.lines.len();
+        self.list = None;
+        self.table = None;
+    }
+
+    /// Settle the items of the open list before its last one. `items` says where each
+    /// starts in `tail`, and the list starts at `from`.
+    fn settle_items(&mut self, mut list: ListBlock, items: &[usize], from: usize, tail: &str) {
+        let open = match (self.list, list.loose) {
+            (Some(open), _) => open,
+            (None, Some(loose)) => OpenList {
+                start: self.prefix_end,
+                above: self.settled,
+                number: list.start.unwrap_or(1),
+                loose,
+            },
+            // What comes next can still say that all of them stand apart.
+            (None, None) => return,
+        };
+        let Some(last) = items.last().copied().filter(|last| *last > from) else {
+            return;
+        };
+        // On its own it would read as code.
+        if tail[last..].starts_with("    ") || tail[last..].starts_with('\t') {
+            return;
+        }
+        list.items.pop();
+        let settled = u64::try_from(list.items.len()).unwrap_or(u64::MAX);
+        self.lines.truncate(self.settled);
+        self.draw(vec![Block::List(list)]);
+        self.settled = self.lines.len();
+        self.prefix_end += last - from;
+        self.list = Some(OpenList {
+            number: open.number.saturating_add(settled),
+            ..open
+        });
+    }
+
+    /// Settle the complete rows of the open table, whose text is `lines` where it is new.
+    fn settle_rows(&mut self, table: &TableBlock, lines: &str, lines_end: usize) {
+        let ctx = RenderContext::top(self.right_margin);
+        let mut rows = table_cells(table, self.chrome, ctx);
+        self.lines.truncate(self.settled);
+        // The heading is parsed again with each new row.
+        if self.table.is_some() {
+            rows.retain(|(header, _)| !header);
         } else {
-            self.boundary = None;
+            let columns = table.col_count;
+            let available = self.width.saturating_sub(self.right_margin);
+            let grid = columns > 0 && available > columns.saturating_mul(4);
+            let mut ends = lines.match_indices('\n').map(|(at, _)| at + 1);
+            let head = ends.nth(1).map(|end| lines[..end].to_owned());
+            let (true, Some(head), Some((true, _))) = (grid, head, rows.first()) else {
+                return;
+            };
+            if !self.lines.is_empty() {
+                self.lines.push(Line::default());
+            }
+            self.table = Some(OpenTable {
+                head,
+                align: table.align.clone(),
+                rows: Vec::new(),
+                natural: vec![1; columns],
+                widths: Vec::new(),
+                top: self.lines.len(),
+            });
+        }
+        self.fit_table(&rows);
+        if let Some(open) = self.table.as_mut() {
+            let drawn = open.draw(&rows, self.chrome);
+            self.lines
+                .extend(drawn.into_iter().map(|line| to_line(line, self.base)));
+            widen(&mut open.natural, &rows);
+            open.rows.extend(rows);
+        }
+        self.settled = self.lines.len();
+        self.prefix_end = lines_end;
+    }
+
+    /// Draw the settled rows of the open table anew where `rows` make a column wider.
+    fn fit_table(&mut self, rows: &[TableCells]) {
+        let Some(open) = self.table.as_mut() else {
+            return;
+        };
+        let mut natural = open.natural.clone();
+        widen(&mut natural, rows);
+        let available = self.width.saturating_sub(self.right_margin);
+        let widths = fit_widths(natural, available, grid_overhead(open.align.len()));
+        if widths == open.widths {
+            return;
+        }
+        open.widths = widths;
+        let mut drawn = vec![open.grid(self.chrome).top()];
+        drawn.extend(open.draw(&open.rows, self.chrome));
+        self.lines.truncate(open.top);
+        self.lines
+            .extend(drawn.into_iter().map(|line| to_line(line, self.base)));
+        self.settled = self.lines.len();
+    }
+
+    /// Whether what follows the settled items of a list says that they are drawn wrong. A
+    /// blank line between any two items sets all of them apart.
+    fn list_was_misread(&self, parsed: &Parsed, tail: &str) -> bool {
+        let Some(open) = &self.list else {
+            return false;
+        };
+        let Some(Block::List(list)) = parsed.blocks.first() else {
+            return true;
+        };
+        let blank = || {
+            let mut lines = tail.trim_end().lines();
+            lines.any(|line| line.trim().is_empty())
+        };
+        !open.loose && (list.loose == Some(true) || (list.loose.is_none() && blank()))
+    }
+
+    /// Go back to where the open list starts.
+    fn reopen_list(&mut self) {
+        if let Some(open) = self.list.take() {
+            self.prefix_end = open.start;
+            self.settled = open.above;
+            self.lines.truncate(open.above);
         }
     }
 
     /// Parse the whole reply from here on: what arrived can change how any
     /// earlier line reads, so none of it can be kept.
-    fn drop_prefix(&mut self) {
-        self.unsafe_doc = true;
+    fn keep_nothing(&mut self) {
+        self.whole = true;
         self.settled = 0;
         self.prefix_end = 0;
-        self.boundary = None;
-        self.open = None;
-        self.open_blocked = None;
+        self.fence = None;
+        self.list = None;
+        self.table = None;
     }
 
-    fn promote(&mut self, text: &str, boundary: usize) {
-        if boundary <= self.prefix_end || boundary > text.len() {
-            return;
-        }
-        #[cfg(test)]
-        {
-            self.parsed_bytes += boundary - self.prefix_end;
-        }
-        let chunk = render_chunk(
-            &text[self.prefix_end..boundary],
-            self.width,
-            self.chrome,
-            self.base,
-            self.right_margin,
-        );
-        if !chunk.is_empty() {
-            self.lines.truncate(self.settled);
-            self.append(chunk);
-            self.settled = self.lines.len();
-        }
-        self.prefix_end = boundary;
-        if self.open_blocked.is_some_and(|at| at != boundary) {
-            self.open_blocked = None;
-        }
-    }
-
-    fn drain_open(&mut self) {
-        let Some(open) = self.open.as_ref() else {
+    fn drain_fence(&mut self) {
+        let Some(fence) = self.fence.as_mut() else {
             return;
         };
-        let (marker, len) = (open.marker, open.len);
-        let pending = std::mem::take(&mut self.open.as_mut().expect("open").pending);
+        let pending = std::mem::take(&mut fence.pending);
         let mut rest = pending.as_str();
-        let mut closed = false;
         while let Some(pos) = rest.find('\n') {
-            let piece = &rest[..=pos];
-            let raw = &piece[..pos];
-            let line = raw.strip_suffix('\r').unwrap_or(raw);
-            if is_fence_close(line, marker, len) {
-                closed = true;
-                break;
+            let line = rest[..pos].strip_suffix('\r').unwrap_or(&rest[..pos]);
+            if is_fence_close(line, fence.marker, fence.len) {
+                self.fence = None;
+                return;
             }
-            self.open
-                .as_mut()
-                .expect("open")
-                .push_line(line, marker, len);
+            fence.push_line(line);
             rest = &rest[pos + 1..];
         }
-        if closed {
-            self.open = None;
-            self.open_blocked = Some(self.prefix_end);
-        } else if let Some(open) = self.open.as_mut() {
-            open.pending = rest.to_owned();
-        }
+        fence.pending = rest.to_owned();
     }
 
-    fn try_start_open(&mut self, text: &str) {
+    fn try_start_fence(&mut self, text: &str) {
         let tail = &text[self.prefix_end..];
         let Some(nl) = tail.find('\n') else {
             return;
@@ -2561,21 +2764,18 @@ impl MarkdownState {
         let Some((marker, len, info)) = fence_open_line(first) else {
             return;
         };
-        let Some(frame) = CodeBox::new(
-            self.width,
-            self.chrome,
-            RenderContext {
-                indent: 0,
-                italic_prose: false,
-                right_margin: self.right_margin,
-            },
-        ) else {
+        let body = &tail[nl + 1..];
+        if body.lines().any(|line| is_fence_close(line, marker, len)) {
+            return;
+        }
+        let ctx = RenderContext::top(self.right_margin);
+        let Some(frame) = CodeBox::new(self.width, self.chrome, ctx) else {
             return;
         };
         let language = language_name(&info);
         let header = to_line(frame.top(&language, self.chrome), self.base);
         let footer = to_line(frame.bottom(), self.base);
-        let mut open = OpenFence {
+        self.fence = Some(OpenFence {
             marker,
             len,
             frame,
@@ -2586,42 +2786,52 @@ impl MarkdownState {
             body: Vec::new(),
             drawn: None,
             footer,
-            pending: String::new(),
+            pending: body.to_owned(),
             #[cfg(test)]
             highlighted: 0,
-        };
-        let mut rest = &tail[nl + 1..];
-        while let Some(pos) = rest.find('\n') {
-            let piece = &rest[..=pos];
-            let raw = &piece[..pos];
-            let line = raw.strip_suffix('\r').unwrap_or(raw);
-            if is_fence_close(line, marker, len) {
-                self.open_blocked = Some(self.prefix_end);
-                return;
-            }
-            open.push_line(line, marker, len);
-            rest = &rest[pos + 1..];
-        }
-        let pending_line = rest.strip_suffix('\r').unwrap_or(rest);
-        if is_fence_close(pending_line, marker, len) {
-            return;
-        }
-        open.pending = rest.to_owned();
-        self.open = Some(open);
+        });
+        self.drain_fence();
     }
 
-    /// `rows` as the next block, with the blank row between two.
-    fn append(&mut self, rows: Vec<Line<'static>>) {
-        if !self.lines.is_empty() {
+    /// Draw `blocks` under the lines that are there, the first of them going on from an open
+    /// list or table.
+    fn draw(&mut self, mut blocks: Vec<Block>) {
+        let ctx = RenderContext::top(self.right_margin);
+        if self.table.is_some() && matches!(blocks.first(), Some(Block::Table(_))) {
+            if let Block::Table(table) = blocks.remove(0) {
+                let mut rows = table_cells(&table, self.chrome, ctx);
+                rows.retain(|(header, _)| !header);
+                self.fit_table(&rows);
+                if let Some(open) = &self.table {
+                    let mut drawn = open.draw(&rows, self.chrome);
+                    drawn.push(open.grid(self.chrome).bottom());
+                    self.lines
+                        .extend(drawn.into_iter().map(|line| to_line(line, self.base)));
+                }
+            }
+        }
+        let mut apart = true;
+        if let (Some(open), Some(Block::List(list))) = (&self.list, blocks.first_mut()) {
+            list.start = list.start.map(|_| open.number);
+            list.loose = Some(open.loose);
+            apart = open.loose;
+        }
+        let blocks = normalize_blocks(blocks);
+        let rows = render_blocks(&blocks, self.width, self.chrome, ctx);
+        if rows.is_empty() {
+            return;
+        }
+        if apart && !self.lines.is_empty() {
             self.lines.push(Line::default());
         }
-        self.lines.extend(rows);
+        self.lines
+            .extend(rows.into_iter().map(|line| to_line(line, self.base)));
     }
 
     /// Draw what comes after the rows that stand. Those are left where they are, so a
     /// frame costs what its open end does and not what the whole reply does.
     fn compose(&mut self, text: &str) {
-        if let Some(open) = self.open.as_mut() {
+        if let Some(open) = self.fence.as_mut() {
             let pending_line = open.pending.strip_suffix('\r').unwrap_or(&open.pending);
             if !is_fence_close(pending_line, open.marker, open.len) {
                 let (from, had) = open.drawn.unwrap_or_else(|| {
@@ -2642,21 +2852,79 @@ impl MarkdownState {
             // Drawn as closed below, which takes these rows away.
             open.drawn = None;
         }
+        let mut parsed = self.parse(&text[self.prefix_end..]);
+        if !self.whole && parsed.defines {
+            self.keep_nothing();
+            parsed = self.parse(text);
+        } else if self.list_was_misread(&parsed, &text[self.prefix_end..]) {
+            self.reopen_list();
+            parsed = self.parse(&text[self.prefix_end..]);
+        }
         self.lines.truncate(self.settled);
-        let tail = &text[self.prefix_end..];
-        #[cfg(test)]
-        {
-            self.parsed_bytes += tail.len();
+        self.draw(parsed.blocks);
+    }
+}
+
+/// The blocks of a text, and where in it they are. Each place is the start of a line.
+struct Parsed {
+    blocks: Vec<Block>,
+    starts: Vec<usize>,
+    /// The items of the last block, when it is a list.
+    items: Vec<usize>,
+    /// Where the last block ends.
+    end: usize,
+    /// Whether it defines a link or a footnote.
+    defines: bool,
+}
+
+impl Parsed {
+    /// Whether no line after `text` can belong to its last block, because a blank one
+    /// follows it.
+    fn has_ended(&self, text: &str) -> bool {
+        let ends = match self.blocks.last() {
+            Some(
+                Block::Paragraph(_)
+                | Block::Heading { .. }
+                | Block::Quote(_)
+                | Block::Table(_)
+                | Block::Rule,
+            ) => true,
+            Some(Block::Code { .. }) => self.starts.last().is_some_and(|start| {
+                let first = text[*start..].lines().next().unwrap_or("");
+                fence_open_line(first).is_some()
+            }),
+            _ => false,
+        };
+        let end = self.end.min(text.len());
+        let after = text[end..].matches('\n').count();
+        // Some blocks end before the end of their last line.
+        let in_line = end > 0 && !text[..end].ends_with('\n');
+        ends && after > usize::from(in_line)
+    }
+}
+
+impl OpenTable {
+    fn grid(&self, chrome: Chrome) -> Grid<'_> {
+        Grid {
+            align: &self.align,
+            widths: &self.widths,
+            indent: 0,
+            border: chrome.faint,
         }
-        let rows = render_chunk(tail, self.width, self.chrome, self.base, self.right_margin);
-        if !rows.is_empty() {
-            self.append(rows);
+    }
+
+    fn draw(&self, rows: &[TableCells], chrome: Chrome) -> Vec<Logical> {
+        let grid = self.grid(chrome);
+        let mut out = Vec::new();
+        for row in rows {
+            grid.row(row, &mut out);
         }
+        out
     }
 }
 
 impl OpenFence {
-    fn push_line(&mut self, line: &str, _marker: char, _len: usize) {
+    fn push_line(&mut self, line: &str) {
         let spans = code_line(&mut self.highlighter, line, self.chrome);
         #[cfg(test)]
         {
@@ -2672,7 +2940,7 @@ impl OpenFence {
         // The parser does not emit a final line that is only up to three
         // spaces wide at the end of the document; it waits for the line to
         // complete first.
-        if line.len() <= 3 && line.chars().all(|ch| ch == ' ' || ch == '\t') {
+        if line.len() <= 3 && line.chars().all(|ch| ch == ' ') {
             return;
         }
         let spans = code_line(&mut self.highlighter.clone(), line, self.chrome);
@@ -2711,47 +2979,6 @@ fn is_fence_close(line: &str, marker: char, len: usize) -> bool {
     }
     let run = trimmed.chars().take_while(|ch| *ch == marker).count();
     run >= len && trimmed[run..].trim().is_empty()
-}
-
-fn is_unsafe_block(line: &str) -> bool {
-    let trimmed = line.trim_start_matches(' ');
-    if line.len() - trimmed.len() <= 3 && trimmed.starts_with('<') {
-        return true;
-    }
-    if let Some(rest) = trimmed.strip_prefix('[')
-        && let Some(close) = rest.find(']')
-        && rest[close + 1..].starts_with(':')
-    {
-        return true;
-    }
-    false
-}
-
-fn is_safe_block_start(line: &str) -> bool {
-    let Some(first) = line.chars().next() else {
-        return false;
-    };
-    if line.starts_with(char::is_whitespace) {
-        return false;
-    }
-    if matches!(first, '>' | '<') {
-        return false;
-    }
-    if matches!(first, '-' | '*' | '+') {
-        let mut chars = line.chars();
-        chars.next();
-        if matches!(chars.next(), Some(' ' | '\t')) {
-            return false;
-        }
-    }
-    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
-    if digits > 0
-        && matches!(line.as_bytes().get(digits), Some(b'.' | b')'))
-        && matches!(line.as_bytes().get(digits + 1), Some(b' ' | b'\t'))
-    {
-        return false;
-    }
-    true
 }
 
 pub(crate) fn syntaxes() -> &'static SyntaxSet {
