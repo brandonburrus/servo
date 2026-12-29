@@ -7937,31 +7937,24 @@ fn how_keys_are_named_is_the_owners_to_set() {
 }
 
 #[test]
-fn motion_is_turned_off_only_under_experimental() {
+fn how_the_terminal_moves_and_marks_is_set_by_the_user() {
     let read = |user: &str| {
         let dir = tree(&[("home/config.json", user)]);
         let user = dir.path().join("home/config.json");
         load_tui_config(&Sources::new(dir.path()).with_user_config(user))
     };
-    assert!(read("{}").expect("the defaults").motion);
-    let off = r#"{"experimental": {"tui": {"motion": false}}}"#;
-    assert!(!read(off).expect("the owner's word").motion);
-    let lights = r#"{"experimental": {"tui": {"prompt_lights": "rainbow"}}}"#;
+    let tui = read("{}").expect("the defaults");
+    assert!(tui.motion && tui.tab_status && tui.spelling);
+    let off = r#"{"tui": {"motion": false, "tab_status": false, "spelling": false}}"#;
+    let tui = read(off).expect("the owner's word");
+    assert!(!tui.motion && !tui.tab_status && !tui.spelling);
+    let lights = r#"{"tui": {"prompt_lights": "rainbow"}}"#;
     let lights = read(lights).expect("the owner's word").prompt_lights;
     assert_eq!(lights, PromptLights::Rainbow);
-    let refused = read(r#"{"experimental": {"tui": {"prompt_lights": "disco"}}}"#);
-    let refused = refused.map(|tui| tui.prompt_lights);
-    assert_ne!(refused.ok(), Some(PromptLights::Rainbow), "it names none");
-    assert!(read("{}").expect("the defaults").tab_status);
-    let off = r#"{"experimental": {"tui": {"tab_status": false}}}"#;
-    assert!(!read(off).expect("the owner's word").tab_status);
-    assert!(read("{}").expect("the defaults").spelling);
-    let off = r#"{"experimental": {"tui": {"spelling": false}}}"#;
-    assert!(!read(off).expect("the owner's word").spelling);
-    let refused = read(r#"{"tui": {"motion": false}}"#).expect_err("it is not released");
+    let refused = read(r#"{"tui": {"prompt_lights": "disco"}}"#).expect_err("it names none");
     assert!(
-        refused.hint().contains("experimental.tui.motion"),
-        "{refused:?}"
+        refused.to_string().contains("tui.prompt_lights"),
+        "{refused}"
     );
 }
 
