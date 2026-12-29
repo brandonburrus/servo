@@ -9,6 +9,7 @@ use servo_agent_sdk::{
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::change::{Call, lay_out};
+use crate::file::step_count;
 use crate::folder::{Closed, FILE, Found, Scope, shown};
 use crate::live::{self, Live, Moment};
 use crate::run::Progress;
@@ -30,6 +31,7 @@ const USAGE: &str = "usage: workflow list
        workflow skip   <step>
        workflow change
        workflow save   [<name>]
+       workflow progress <n> steps | off
        workflow resume
        workflow stop";
 
@@ -135,6 +137,13 @@ fn pages(spec: CommandSpec) -> CommandSpec {
              it keeps its own.",
         ),
         page(
+            "progress",
+            "progress <n> steps | off",
+            "Say after how many steps of the current run this session is told how it stands. It \
+             holds for this\nrun and does not change the file. Failures, limits, and the end are \
+             always told.",
+        ),
+        page(
             "resume",
             "resume",
             "Go on with a run that was interrupted by a restart or stopped at a limit. A step that \
@@ -175,6 +184,8 @@ enum Request {
     Skip(String),
     Change,
     Save(Option<String>),
+    /// After how many steps, or 0 for never.
+    Progress(u32),
     Resume,
     Stop,
 }
@@ -301,6 +312,19 @@ impl WorkflowCommand {
                     .workflows
                     .save(session, name, Scope::Project, call.as_ref());
                 format!("Saved it to {}.", saved.await?.display())
+            }
+            Request::Progress(every) => {
+                let live = current(session.as_ref())?;
+                let left = live.told_every(every);
+                match every {
+                    0 => "You will be told only when a step needs you, a limit stops the run, or \
+                          it ends."
+                        .to_owned(),
+                    every => format!(
+                        "You will be told after every {}. The next time is after {left} more.",
+                        show::steps(every)
+                    ),
+                }
             }
             Request::Resume => {
                 let live = self.workflows.resume(Arc::clone(session), false).await?;
@@ -642,6 +666,12 @@ fn parse_line(argv: &[String]) -> std::result::Result<Request, String> {
         "guide" => none(Request::Guide),
         "resume" => none(Request::Resume),
         "stop" => none(Request::Stop),
+        "progress" => match rest.join(" ").as_str() {
+            "off" => Ok(Request::Progress(0)),
+            count => step_count(count).map(Request::Progress).ok_or_else(|| {
+                "workflow progress takes a number of steps from 1, or off".to_owned()
+            }),
+        },
         "change" => none(Request::Change),
         "save" if rest.is_empty() => Ok(Request::Save(None)),
         "save" => one("one name").map(|name| Request::Save(Some(name))),

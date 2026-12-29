@@ -55,6 +55,7 @@ impl Changes {
             ("inputs", !same_inputs(old, new)),
             ("uses", old.agents != new.agents || old.skills != new.skills),
             ("limits", old.limits != new.limits),
+            ("progress", old.progress != new.progress),
         ];
         changes.front = front.iter().filter(|it| it.1).map(|it| it.0).collect();
         changes.raises = raises(old, new);

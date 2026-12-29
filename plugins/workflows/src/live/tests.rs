@@ -340,3 +340,40 @@ fn a_long_text_keeps_its_end() {
         "python3 '/w/scripts/count.py' --all"
     );
 }
+
+#[tokio::test]
+async fn a_run_that_goes_well_is_told_of_after_so_many_steps() {
+    let text = "---\nname: one\ndescription: x\nprogress: 2 steps\nlimits: { requests: 50 }\n---\n\
+                # Do\n- repeat: 5 times\n\nDo it.\n";
+    let stage = begun(text, |_| Reply::Says("Done.")).await;
+    stage.stands(WorkflowState::Finished).await;
+    let news = stage.news();
+    assert_eq!(news.len(), 3, "after 2 and 4, and the end: {news:?}");
+    assert!(news[0].is_look && news[1].is_look && !news[2].is_look);
+    assert_eq!(
+        news[0].facts[0],
+        "The workflow one is running: 2 finished, 1 running."
+    );
+    assert!(news[0].facts[1].contains("0 of 50 requests"), "{news:?}");
+    assert!(news[0].facts[2].contains("after every 2 steps"));
+    assert_eq!(stage.workflow(&["progress", "3"]).await.0, 2, "it is over");
+}
+
+#[tokio::test]
+async fn the_session_says_how_often_it_is_told() {
+    let text = "---\nname: one\ndescription: x\n---\n# Do\n- run: sleep 60\n";
+    let stage = begun(text, |_| Reply::Works).await;
+    let (_, said) = stage.workflow(&["progress", "25", "steps"]).await;
+    assert_eq!(
+        said.trim(),
+        "You will be told after every 25 steps. The next time is after 25 more."
+    );
+    let (_, said) = stage.workflow(&["progress", "off"]).await;
+    assert!(said.contains("only when a step needs you"), "{said}");
+    for wrong in ["0", "often", "3 days"] {
+        assert_eq!(stage.workflow(&["progress", wrong]).await.0, 2, "{wrong}");
+    }
+    stage.reopen().await;
+    let (moment, _) = crate::start::interrupted(stage.as_ref()).unwrap();
+    assert_eq!(moment.stored.progress, Some(0), "it holds after a restart");
+}

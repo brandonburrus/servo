@@ -934,6 +934,7 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
                 facts,
                 words: words(reason, answer.as_deref(), &files, &uncommitted),
                 wakes: false,
+                is_look: false,
             }));
         }
     }
@@ -1343,6 +1344,7 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
             ),
             // The owner who stopped one is at the session already. An agent that is
             // waiting for this one has nobody else to tell it.
+            is_look: false,
             wakes: match stopped {
                 Some(Stop::Owner) => hosting.depth() > 0,
                 Some(Stop::ParentEnded | Stop::Exiting) => false,

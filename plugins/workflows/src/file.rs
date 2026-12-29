@@ -44,8 +44,15 @@ const LATER: [&str; 6] = [
     "worktree",
     "keep agent",
 ];
-const FIELDS: [&str; 5] = ["name", "description", "inputs", "uses", "limits"];
-const LATER_FIELDS: [&str; 2] = ["setup", "progress"];
+const FIELDS: [&str; 6] = [
+    "name",
+    "description",
+    "inputs",
+    "uses",
+    "limits",
+    "progress",
+];
+const LATER_FIELDS: [&str; 1] = ["setup"];
 
 /// Something wrong with a file.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -73,6 +80,8 @@ pub struct Workflow {
     pub skills: Vec<String>,
     /// What a run may use.
     pub limits: Limits,
+    /// After how many steps the coordinator looks in on a run that goes well.
+    pub progress: Option<u32>,
     /// The steps at the top, in order.
     pub steps: Vec<Step>,
 }
@@ -388,6 +397,14 @@ impl Reader {
         }
         let (agents, skills) = self.uses(front.get("uses"), at("uses"));
         let limits = self.limits(front.get("limits"), at("limits"));
+        let progress = front.get("progress").and_then(|given| {
+            let read = plain(given).and_then(|given| step_count(&given));
+            if read.is_none() {
+                let text = "`progress` needs a number of steps, as in `10 steps`";
+                self.wrong(at("progress"), None, text);
+            }
+            read
+        });
         Some(Workflow {
             name,
             description,
@@ -395,6 +412,7 @@ impl Reader {
             agents,
             skills,
             limits,
+            progress,
             steps: Vec::new(),
         })
     }
@@ -861,6 +879,14 @@ fn opened(line: &str) -> Option<&str> {
     let mark = line.chars().next().filter(|mark| "`~".contains(*mark))?;
     let count = line.len() - line.trim_start_matches(mark).len();
     (count >= 3).then(|| &line[..count])
+}
+
+/// The number in `10 steps`, from 1.
+pub(crate) fn step_count(text: &str) -> Option<u32> {
+    let mut words = text.split_whitespace();
+    let count: u32 = words.next()?.parse().ok()?;
+    let is_right = matches!(words.next(), None | Some("step" | "steps")) && words.next().is_none();
+    Some(count).filter(|count| is_right && *count > 0)
 }
 
 pub(crate) fn is_workflow_name(name: &str) -> bool {

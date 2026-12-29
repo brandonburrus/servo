@@ -54,6 +54,9 @@ pub struct JobNews {
     pub words: Option<String>,
     /// Whether it starts a turn when none is running.
     pub wakes: bool,
+    /// Whether it only says how the job stands at the moment. Such news is dropped when more
+    /// news of the job comes before the session has read it.
+    pub is_look: bool,
 }
 
 impl JobNews {
@@ -64,12 +67,14 @@ impl JobNews {
             facts,
             words: None,
             wakes: true,
+            is_look: false,
         }
     }
 
     with_fields!(
         with_words => words: Option<String>,
         with_wakes => wakes: bool,
+        with_is_look => is_look: bool,
     );
 }
 

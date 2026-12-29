@@ -3,13 +3,14 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use servo_agent_sdk::format_usd;
 use servo_agent_sdk::protocol::{WorkflowAt, time_taken, workflow_step};
 
-use crate::file::Workflow;
+use servo_agent_sdk::{format_count, format_usd};
+
+use crate::file::{Limits, Workflow};
 use crate::live::{Moment, standing};
 use crate::run::{Progress, Run};
-use crate::store::now_ms;
+use crate::store::{Stored, now_ms};
 use crate::value::Value;
 
 /// More entries than this are folded into one row for each state.
@@ -331,6 +332,37 @@ pub(crate) fn spent(moment: &Moment) -> String {
         #[allow(clippy::cast_precision_loss)]
         Some(cost) if cost > 0 => format!("{time}, {}", format_usd(cost as f64 / 1e6)),
         _ => time,
+    }
+}
+
+/// How long a run took and what it cost, with the limits that it has.
+pub(crate) fn spent_of(stored: &Stored, limits: &Limits) -> String {
+    // Exact enough for sums that a person reads.
+    #[allow(clippy::cast_precision_loss)]
+    let money = |cost: u64| format_usd(cost as f64 / 1e6);
+    let of = |used: String, most: Option<String>| match most {
+        Some(most) => format!("{used} of {most}"),
+        None => used,
+    };
+    let time = lasted_ms(stored.lasted_ms(now_ms()));
+    let mut parts = vec![of(time, limits.time.map(time_taken))];
+    if let Some(cost) = stored.cost_micros.filter(|cost| *cost > 0) {
+        parts.push(of(money(cost), limits.spend.cost_micros.map(money)));
+    }
+    if let Some(most) = limits.spend.tokens {
+        let (used, most) = (format_count(stored.tokens), format_count(most));
+        parts.push(format!("{used} of {most} tokens"));
+    }
+    if let Some(most) = limits.spend.requests {
+        parts.push(format!("{} of {most} requests", stored.requests));
+    }
+    parts.join(", ")
+}
+
+pub(crate) fn steps(count: u32) -> String {
+    match count {
+        1 => "step".to_owned(),
+        count => format!("{count} steps"),
     }
 }
 

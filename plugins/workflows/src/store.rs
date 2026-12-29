@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::file::parse;
+use crate::file::{Workflow, parse};
 use crate::folder::FILE;
 use crate::live::Moment;
 use crate::run::{Record, Run, State};
@@ -51,6 +51,13 @@ pub(crate) struct Stored {
     /// Which copy of the workflow it goes by, counted up by every change.
     #[serde(default)]
     pub(crate) copy: u32,
+    /// After how many steps the session is told how the run stands, when it said so itself: 0
+    /// for never.
+    #[serde(default)]
+    pub(crate) progress: Option<u32>,
+    /// How many steps had ended when the session was last told anything.
+    #[serde(default)]
+    pub(crate) told_at: usize,
     /// Where the workflow was when the run started.
     #[serde(default)]
     pub(crate) from: Option<PathBuf>,
@@ -98,8 +105,17 @@ impl Stored {
             paused_at_ms: None,
             only_told: false,
             copy: 0,
+            progress: None,
+            told_at: 0,
             from: None,
         }
+    }
+
+    /// After how many steps the session is told how the run stands.
+    pub(crate) fn told_every(&self, workflow: &Workflow) -> Option<u32> {
+        self.progress
+            .or(workflow.progress)
+            .filter(|every| *every > 0)
     }
 
     /// Go on as `run`, by the copy with this number.

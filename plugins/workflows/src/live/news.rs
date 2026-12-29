@@ -35,6 +35,10 @@ impl Live {
         let state = standing(held.run.state());
         let note = show::progress(&held.run);
         let failed = std::mem::take(&mut held.fresh);
+        let ended_steps = held.run.ended_steps();
+        if !failed.is_empty() || !held.run.state().goes_on() {
+            held.stored.told_at = ended_steps;
+        }
         if state.is_over() {
             let ms = held.stored.lasted_ms(0);
             let mut news = WorkflowNews::ended(&self.name, self.number, state, ms);
@@ -78,7 +82,17 @@ impl Live {
             return;
         }
         if failed.is_empty() {
-            post.stands(state, Some(note));
+            let every = held.stored.told_every(held.run.workflow());
+            let is_due = every.is_some_and(|every| {
+                ended_steps.saturating_sub(held.stored.told_at) >= every as usize
+            });
+            match every.filter(|_| is_due) {
+                Some(every) => {
+                    held.stored.told_at = ended_steps;
+                    post.tell(self.look(held, every), state, Some(note));
+                }
+                None => post.stands(state, Some(note)),
+            }
             return;
         }
         let mut wakes = false;
@@ -98,6 +112,40 @@ impl Live {
             let news = news.with_wakes(is_last && wakes);
             post.tell(news, state, Some(note.clone()));
         }
+    }
+
+    /// How a run that goes well stands.
+    fn look(&self, held: &Held, every: u32) -> JobNews {
+        let spent = show::spent_of(&self.stored(held), &held.run.workflow().limits);
+        JobNews::new(vec![
+            format!(
+                "The workflow {} is running: {}.",
+                self.name,
+                show::progress(&held.run)
+            ),
+            format!("{spent}."),
+            format!(
+                "You are told this after every {}. If nothing has to change, end your turn. \
+                 `workflow show` has the steps and their results, and `workflow progress` changes \
+                 how often you are told.",
+                show::steps(every)
+            ),
+        ])
+        .with_is_look(true)
+    }
+
+    /// Have the session told after every so many steps, or never for 0, and get after how many
+    /// more the next time is.
+    pub(crate) fn told_every(self: &Arc<Self>, every: u32) -> usize {
+        let left = {
+            let mut held = self.held();
+            held.stored.progress = Some(every);
+            let since = held.run.ended_steps().saturating_sub(held.stored.told_at);
+            (every as usize).saturating_sub(since)
+        };
+        // It is written down with the run, and may be due now.
+        self.change(|_| Ok::<_, String>(Vec::new())).ok();
+        left
     }
 
     fn limited(&self, reason: &str) -> JobNews {

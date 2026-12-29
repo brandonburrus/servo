@@ -343,6 +343,14 @@ impl Run {
         Plan::new(&self.workflow).readers(result).contains(&step)
     }
 
+    /// How many agents and commands have ended by themselves.
+    pub(crate) fn ended_steps(&self) -> usize {
+        let works = self.record.works.iter();
+        let leaves = works.filter(|work| work.stages.is_empty());
+        let ended = [Progress::Finished, Progress::Failed];
+        leaves.filter(|work| ended.contains(&work.state)).count()
+    }
+
     /// The agents and commands that work now, and the questions that wait.
     #[must_use]
     pub fn working(&self) -> Vec<usize> {

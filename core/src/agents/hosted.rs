@@ -187,6 +187,7 @@ impl JobPost for Post {
                     facts: news.facts,
                     words: news.words.unwrap_or_default(),
                     wakes: news.wakes,
+                    is_look: news.is_look,
                 })
             });
         self.stand(state, note);

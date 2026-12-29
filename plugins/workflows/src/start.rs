@@ -775,6 +775,12 @@ fn question(
     about.push(String::new());
     outline(&workflow.steps, 0, &mut about);
     about.push(format!("Limits: {}", limits(&workflow.limits)));
+    if let Some(every) = workflow.progress {
+        about.push(format!(
+            "Looks in after every {}, which the limits do not count",
+            show::steps(every)
+        ));
+    }
     let argv = vec![
         "workflow".to_owned(),
         "start".to_owned(),
