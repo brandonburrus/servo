@@ -518,7 +518,7 @@ fn a_page_is_read_before_it_is_answered() {
     desk.place("Read to the end first");
     let hints = desk.question.hints();
     assert!(
-        hints.contains(&("Esc".to_owned(), "No".to_owned())),
+        hints.contains(&("Esc".to_owned(), "Decline".to_owned())),
         "{hints:?}"
     );
     let (x, y) = desk.place("Save and turn on");

@@ -8,6 +8,10 @@
 //! Sharing the row is what keeps a choice looking like the same kind of object in
 //! both places, and it is the reason a change to one is a change to the other.
 
+use std::ops::Range;
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthChar;
@@ -116,6 +120,20 @@ pub(crate) fn row(
         }
     }
     Line::from(spans)
+}
+
+/// Mark `rows` of the box at `area`, counted from the one under its top edge, as the ones the
+/// person is on: the same marks as in [`row`], for a box that is already drawn.
+pub(crate) fn select(buffer: &mut Buffer, area: Rect, rows: Range<usize>, palette: &Palette) {
+    let fill = palette.style(Role::Selected);
+    let inside = area.height.saturating_sub(2);
+    for row in rows.start as u16..(rows.end as u16).min(inside) {
+        let line = Rect::new(area.x, area.y + 1 + row, area.width, 1).intersection(buffer.area);
+        let edge = Rect::new(line.x, line.y, line.width.min(1), line.height);
+        buffer.set_style(edge, palette.style(Role::Prose));
+        let filled = Rect::new(line.x, line.y, line.width.saturating_sub(1), line.height);
+        buffer.set_style(filled, fill);
+    }
 }
 
 /// One edge of a box, exactly `width` cells wide.

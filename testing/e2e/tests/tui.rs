@@ -340,6 +340,19 @@ impl Surface {
         }
     }
 
+    /// Read until the selected row starts with `wanted`.
+    fn wait_for_selected(&mut self, wanted: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        while !self.screen.selects(wanted) {
+            assert!(
+                Instant::now() < deadline,
+                "the surface never selected `{wanted}`; it showed:\n{}",
+                self.screen.text()
+            );
+            self.settle(Duration::from_millis(20));
+        }
+    }
+
     /// Read until there is a session a prompt goes to at once.
     fn wait_until_ready(&mut self) {
         let deadline = Instant::now() + PATIENCE;
@@ -458,9 +471,8 @@ impl Surface {
     /// again until the choice is marked. Each press is given longer than that moment to
     /// have worked, or the next would move the mark on.
     fn mark(&mut self, key: &str, choice: &str) {
-        let marked = format!("\u{203a} {choice}");
         let deadline = Instant::now() + PATIENCE;
-        while !self.screen.text().contains(&marked) {
+        while !self.screen.selects(choice) {
             assert!(
                 Instant::now() < deadline,
                 "the surface never marked `{choice}`; it showed:\n{}",
@@ -468,9 +480,7 @@ impl Surface {
             );
             self.type_at(key);
             let pressed = Instant::now();
-            while pressed.elapsed() < Duration::from_millis(700)
-                && !self.screen.text().contains(&marked)
-            {
+            while pressed.elapsed() < Duration::from_millis(700) && !self.screen.selects(choice) {
                 self.settle(Duration::from_millis(20));
             }
         }
@@ -6507,7 +6517,7 @@ fn a_refused_command_is_answered_at_the_surface() {
 
     surface.type_at("narrow\r");
     surface.wait_for("Run once without the sandbox");
-    surface.wait_for("› Deny");
+    surface.wait_for_selected("Deny");
     surface.wait_for("Allow once: write /Users/Shared");
     // The box names the command it would run again, and only the refusal that
     // matters: the terminal is refused to every command.
@@ -9098,9 +9108,9 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
 
     surface.wait_for("╭─ Question");
     surface.wait_for("Which target?");
-    surface.wait_for("› Staging");
+    surface.wait_for_selected("Staging");
     surface.wait_for("Waiting for user input...");
-    surface.wait_for("j+k Move");
+    surface.wait_for("↑↓ Move");
     surface.wait_for("Tab Context");
     assert!(
         !surface.screen.text().contains("? Question"),
@@ -9116,11 +9126,11 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
         surface.screen.text()
     );
     surface.type_at("j");
-    surface.wait_for("› Production");
+    surface.wait_for_selected("Production");
     surface.type_at("k");
-    surface.wait_for("› Staging");
+    surface.wait_for_selected("Staging");
     surface.type_at("j");
-    surface.wait_for("› Production");
+    surface.wait_for_selected("Production");
     surface.wait_for("Tab to add additional context.");
     surface.type_at("\t");
     surface.wait_for("Tab Choices");
@@ -9134,17 +9144,17 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
 
     surface.wait_for("╭─ Checks");
     surface.wait_for("Which checks should run?");
-    surface.wait_for("› ○ Lint");
+    surface.wait_for_selected("○ Lint");
     surface.wait_for("Space Toggle");
     surface.wait_for("Tab Context");
     surface.type_at("j");
-    surface.wait_for("› ○ Docs");
+    surface.wait_for_selected("○ Docs");
     surface.type_at(" ");
-    surface.wait_for("› ✓ Docs");
+    surface.wait_for_selected("✓ Docs");
     surface.type_at("k");
-    surface.wait_for("› ○ Lint");
+    surface.wait_for_selected("○ Lint");
     surface.type_at(" ");
-    surface.wait_for("› ✓ Lint");
+    surface.wait_for_selected("✓ Lint");
     surface.press_until_gone("\r", "╭─ Checks");
 
     surface.wait_for("╭─ Banner text");

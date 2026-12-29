@@ -38,7 +38,7 @@ fn a_grant_request_opens_on_no_with_its_command_and_fixed_choices() {
         "{screen}"
     );
     assert!(screen.contains("npm run dev"), "{screen}");
-    assert!(screen.contains("› No"), "{screen}");
+    assert!(screen.contains("│ No"), "{screen}");
     for choice in [
         "Yes, once",
         "Yes, for this session",
@@ -47,9 +47,9 @@ fn a_grant_request_opens_on_no_with_its_command_and_fixed_choices() {
         assert!(screen.contains(choice), "{choice}: {screen}");
     }
     assert_eq!(pick(&app), 0);
-    assert!(screen.contains("↑/↓ Move"), "{screen}");
+    assert!(screen.contains("↑↓ Move"), "{screen}");
     assert!(screen.contains("Enter Choose"), "{screen}");
-    assert!(screen.contains("Esc Deny"), "{screen}");
+    assert!(screen.contains("Esc Decline"), "{screen}");
 }
 
 #[test]

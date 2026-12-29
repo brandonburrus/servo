@@ -1138,7 +1138,7 @@ agent's label in `AGENT`: `✦ Started agent 3 (reviewer)` or `✦ Told agent 3 
 When a hosting command asks the owner a question through `ask-user`, the box takes
 the prompt field's place in the same rounded frame and dim border as the field.
 Its title is `Question` unless the model supplied one with `-t`; the sanitized
-title sits in the accent tone on the top edge when the width fits it, otherwise the
+title sits in the prose tone on the top edge when the width fits it, otherwise the
 top edge is a plain border. It is a distinct surface from the approval box: it
 never carries the `?` mark, the disclaimer, the approval choices, the send arrow,
 or a tone that reads as consent. While the box is visible, the activity line
@@ -1159,13 +1159,12 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   in the alert tone after a refused blank submit. The box shows as many draft rows
   as fit and scrolls around the caret.
 - **A choice question lists one-line choices and optional context.** A single-select
-  question marks the current row with `› ` in the accent tone and submits it on
-  `Enter`. A multi-select question draws the pointer and then the mark of a
-  [task list item](#markdown) (`› ✓ ` in the accent tone or `› ○ ` with the circle
-  dim), toggles the current row with `Space`, keeps the pointer's row and checked rows
-  in the accent tone, and submits every checked choice in offered order on
-  `Enter`. `j`/`k` and the arrow keys move the choice. Choices are clamped to their
-  row and scroll around the pointer. A multi-select submit with nothing checked
+  question [marks the current row](#questions-and-lists) and submits it on `Enter`. A
+  multi-select question starts each row with the mark of a [task list item](#markdown)
+  (`✓ ` in the accent tone or `○ ` dim), toggles the current row with `Space`, and
+  submits every checked choice in offered order on `Enter`. The words of a choice are
+  in the prose tone. `j`/`k` and the arrow keys move the choice. Choices are clamped to
+  their row and scroll around the current one. A multi-select submit with nothing checked
   stays in the box with the alert `Select at least one choice.` when there is room.
 - **A choice question offers an optional context field.** Below the choices and
   alert, separated by a blank row, when the body can hold them, that row, and a
@@ -1179,10 +1178,10 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   non-blank context with the chosen choices.
 - **The status line carries the keys.** Free-form teaches `Enter Submit`,
   `Shift+Enter Newline`, and `Esc Decline`; single-select choices teach
-  `j+k Move`, `Tab Context`, `Enter Choose`, and `Esc Decline`; multi-select
-  choices teach `j+k Move`, `Space Toggle`, `Tab Context`, `Enter Submit`, and
-  `Esc Decline`; focused context teaches `Shift+Enter Newline`, `Tab Choices`,
-  `Enter Submit`, and `Esc Decline`. The key caps come from the live keymap and
+  `↑↓ Move`, `Enter Choose`, `Tab Context`, and `Esc Decline`; multi-select
+  choices teach `↑↓ Move`, `Space Toggle`, `Enter Submit`, `Tab Context`, and
+  `Esc Decline`; focused context teaches `Enter Submit`, `Shift+Enter Newline`,
+  `Tab Choices`, and `Esc Decline`. The key caps come from the live keymap and
   an action with no key is left out. The prompt's movable alternate submit still
   submits. `Esc` declines, a refused blank answer stays in the box, and `Ctrl+C`
   interrupts the turn and cancels the question.
@@ -1206,27 +1205,42 @@ grants. Over the trust question it does nothing, for the same reason. The two
 choices of the question before leaving, which grants nothing, move under it as
 under the arrows, without wrapping.
 
+### Questions and lists
+
+Every box that asks something or lists something has the same look, whichever part of Servo draws it:
+
+- **The current row has the `Selected` fill and a bright left edge**, and nothing else: no pointer, no
+  other color, no indent. Without exact colors, and with `NO_COLOR`, the row is reversed. `ACCENT` in a
+  row is only the `✓` of something checked.
+- **The title is in the top edge**, `╭─ Title ─╮`, in `PROSE` for a question.
+- **The status line names the keys in one order**: `↑↓ Move`, `Space Toggle`, `Enter`, `Tab`, and `Esc`
+  last. `↑↓` is shown for a list where `j` and `k` move too. `Esc` on a question is `Decline`, except
+  where it only closes something.
+- **A search that finds nothing says `Nothing matches`.**
+- **The arrows go round at the ends and the wheel stops there.** The question before leaving does not go
+  round.
+
 ### Trust question
 
 Asked before the first session of a project that is not trusted. The box takes the prompt field's
-place, in the same rounded frame, with nothing in its edges:
+place, in the same rounded frame, with the question in its top edge:
 
 ```
-╭──────────────────────────────────────────────╮
+╭─ Trust this project? ────────────────────────╮
 │ Project /Users/ada/src/servo is not trusted. │
-│ Trust this project?                          │
-│                                              │
-│   Trust                                      │
-│   Decline and quit                           │
+│ Press ↑ or ↓ to choose, then Enter           │
+│ Trust                                        │
+│ Decline and quit                             │
 ╰──────────────────────────────────────────────╯
 ```
 
 - **Nothing is marked when it opens.** Both choices are in `PROSE`, so neither looks like the answer
-  that is expected. A choice that an arrow marked is in `ACCENT` behind `›`.
-- **The detail is `DIM` and the question `PROSE`.** What the config sets comes first in the detail. On
-  a short terminal the detail gives up rows from its end, marked with `…`, before anything else goes.
-- **The status line teaches** `↑/↓ Choose`, `Enter Confirm`, and `Esc Decline`. While nothing is
-  marked it leaves out `Enter Confirm`, because there is nothing to confirm, and the box says
+  that is expected. A choice that an arrow marked is [the current row](#questions-and-lists).
+- **The detail is `DIM` and the question `PROSE`.** A question too long for the edge is asked above
+  the choices, and the edge is plain. What the config sets comes first in the detail. On
+  a short terminal the detail gives up rows from its end, marked with `…`, before anything else goes. When none of it is left, the title starts with `… `.
+- **The status line teaches** `↑↓ Move`, `Enter Choose`, and `Esc Decline`. While nothing is
+  marked it leaves out `Enter Choose`, because there is nothing to choose yet, and the box says
   `Press ↑ or ↓ to choose, then Enter`.
 - **There is no caret.** What is typed goes to the prompt, which is back with it after the answer.
 
@@ -1259,7 +1273,7 @@ the line already ran once and was stopped at a guarded file.
   does nothing but refuse, the 500 ms are counted from there, and a
   [held line](tech/surfaces.md#held-lines) waits while the box is up.
 - **`Tab` from the answers takes a reason** for the model, on one line. `Esc` answers `No` from
-  anywhere.
+  anywhere, and the status line calls it `Esc Decline`.
 - **`This session` and `Always` ask for a glob for each command.** Each starts as a suggestion and
   is edited in place, and the row under it says whether it still covers the command. `Always` also
   shows the entry it will add. An invalid glob cannot be accepted. One that no longer covers the
@@ -1277,10 +1291,10 @@ the line already ran once and was stopped at a guarded file.
 - **It has the field's place**, in the same rounded frame, drawn as the
   [trust question](#trust-question) is: `Still running: 1 turn, 2 agents, 1 job` in `PROSE`,
   a blank row, then `Detach   keep working, come back with servo session resume`,
-  `Stop     end everything and quit`, and `Cancel`, the chosen row in `ACCENT` behind `›`.
+  `Stop     end everything and quit`, and `Cancel`. The title is `Leave Servo?`.
   `Detach` is chosen when it opens. The question names only what there is, singular
   at one. A `!` command is `1 command`.
-- **The status line teaches** `j+k Move`, `Enter Choose`, `Esc Cancel`, from the picker's
+- **The status line teaches** `↑↓ Move`, `Enter Choose`, `Esc Cancel`, from the picker's
   keys. `Esc` and `Ctrl+C` both cancel, so a second `Ctrl+C` is never a yes. Any other key
   is dropped, and so is a paste.
 - **Nothing unseen is confirmed.** An arrow counts only when it was
@@ -1327,7 +1341,7 @@ the line already ran once and was stopped at a guarded file.
   `Key, action, or context` in `FAINT` until something is typed, then what is typed in
   `PROSE`. Once something is typed, `N of 57` (the rows matching, of all of them) is
   held against the right edge in `FAINT`. A search nothing matches is one `FAINT` row,
-  `No binding matches that`.
+  `Nothing matches`.
 - **The actions are grouped by where they work**, each group under its name in `DIM`
   (`Prompt`, `Transcript`, `Transcript cursor`, `Completion list`, `Picker`, `Approval question`,
   `Answer sidebar`, `Owner question`, `Force-stop question`, `Agents`, `Diff`,
@@ -1395,7 +1409,7 @@ the line already ran once and was stopped at a guarded file.
   reads it before its next request`, `Not sent: ` and the reason in `WARN`, with the
   words put back in the field).
 - **Keys** are the `agents` context in the list and the field's and transcript's own in a
-  conversation. The status line teaches `j+k Move`, `Enter Open`, `x Stop`, `Esc Close`;
+  conversation. The status line teaches `↑↓ Move`, `Enter Open`, `x Stop`, `Esc Close`;
   `Enter Stop`, `Esc Keep`; and `Ctrl+O Browse`, `Enter Send`, `Esc Back`.
   The wheel moves the cursor a row a notch, stopping at the ends, and scrolls a
   conversation; it does nothing while the screen asks about its row.
@@ -1933,7 +1947,7 @@ What the person has to act on comes first. It stands under a screen too, without
 - **The keys on the status line are chosen by focus.** Up to four
   key-and-verb pairs, each a bright key cap and a dim verb. They are read from what the surface is currently
   answering: a picker or a menu open teaches the keys that move and close it
-  (`↑/↓ Move`, `Enter Run` or `Enter Select`, `Esc Close`); a bare field teaches the ones that
+  (`↑↓ Move`, `Enter Run` or `Enter Select`, `Esc Close`); a bare field teaches the ones that
   are not obvious (`Shift+Enter Newline` and `Ctrl+O Browse`) and adds `Ctrl+Enter`
   (`Alt+Enter`, or `Option+Enter` on a Mac, on a terminal that cannot send it) with
   the verb `Enter` does not
@@ -1956,7 +1970,7 @@ What the person has to act on comes first. It stands under a screen too, without
   while it waits for a key; `Enter Move` and `Esc Keep` while it asks about a
   conflict), which are written rather than read from the keymap because they are not
   bindings.
-  The help screen does the same: `↑/↓ Move`, `Enter Open`, `/ Search`, `Esc Close`, with
+  The help screen does the same: `↑↓ Move`, `Enter Open`, `/ Search`, `Esc Close`, with
   `Enter Write in prompt` where it does that.
 ### Markdown
 

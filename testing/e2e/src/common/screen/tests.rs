@@ -49,3 +49,16 @@ fn a_link_draws_its_word_and_not_its_target_however_the_write_is_split() {
         assert_eq!(screen.text(), "ab", "cut at {cut}");
     }
 }
+
+#[test]
+fn a_selected_row_is_the_reversed_one() {
+    let mut screen = Screen::new(12, 2);
+    screen.feed("\u{1b}[1;1H│ No\u{1b}[2;1H\u{1b}[38;5;7;7m│ Once\u{1b}[0m │");
+    assert!(screen.selects("Once"));
+    assert!(!screen.selects("No"));
+    screen.feed("\u{1b}[2;1H\u{1b}[48;2;7;7;7m│ Once");
+    assert!(
+        !screen.selects("Once"),
+        "parts of a color are no attributes"
+    );
+}

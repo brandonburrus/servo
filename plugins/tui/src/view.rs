@@ -1678,7 +1678,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             true => "Open",
             false => "Write in prompt",
         };
-        let moves = || Some(piece(&["\u{2191}/\u{2193}"], "Move"));
+        let moves = || Some(piece(&["\u{2191}\u{2193}"], "Move"));
         let search = || Some(piece(&["/"], "Search"));
         return match screen.mode() {
             Mode::Topics { opens } => [
@@ -1743,12 +1743,8 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             KeyAction::ApprovalNext,
             KeyAction::ApprovalChoose,
         );
-        let ((previous, next, choose), leave, [mark, take, refuse]) = if view.approving {
-            (
-                approval,
-                KeyAction::ApprovalDeny,
-                ["Move", "Choose", "Deny"],
-            )
+        let ((previous, next, choose), leave, refuse) = if view.approving {
+            (approval, KeyAction::ApprovalDeny, "Decline")
         } else if view.leaving {
             (
                 (
@@ -1757,24 +1753,15 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                     KeyAction::PickerChoose,
                 ),
                 KeyAction::PickerCancel,
-                ["Move", "Choose", "Cancel"],
+                "Cancel",
             )
         } else {
-            (
-                approval,
-                KeyAction::PickerCancel,
-                ["Choose", "Confirm", "Decline"],
-            )
+            (approval, KeyAction::PickerCancel, "Decline")
         };
-        // What grants something can come up under a line being typed, where `j` and `k`
-        // are text: only the question about leaving teaches them.
         return [
-            moving(keys, previous, next, view.leaving).map(|hint| Hint {
-                verb: mark.into(),
-                ..hint
-            }),
+            moving(keys, previous, next),
             // With no choice marked there is nothing for the key to take.
-            hint(choose, take).filter(|_| view.startup_pick.is_some()),
+            hint(choose, "Choose").filter(|_| view.startup_pick.is_some()),
             hint(leave, refuse),
         ]
         .into_iter()
@@ -1794,7 +1781,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             });
             let answers = [
                 hint(KeyAction::QuestionSubmit, "Answer"),
-                hint(KeyAction::QuestionDecline, "No"),
+                hint(KeyAction::QuestionDecline, "Decline"),
             ];
             return moves
                 .into_iter()
@@ -1805,12 +1792,12 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             let decline = hint(KeyAction::QuestionDecline, "Decline");
             if question.context_focused {
                 return [
+                    hint(KeyAction::QuestionSubmit, "Submit"),
                     hint(KeyAction::QuestionNewline, "Newline"),
                     Some(Hint {
                         keys: vec!["Tab".to_owned()],
                         verb: "Choices".into(),
                     }),
-                    hint(KeyAction::QuestionSubmit, "Submit"),
                     decline,
                 ]
                 .into_iter()
@@ -1818,7 +1805,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 .collect();
             }
             let move_hint = Some(Hint {
-                keys: vec!["j".to_owned(), "k".to_owned()],
+                keys: vec!["↑↓".to_owned()],
                 verb: "Move".into(),
             });
             let context = (!question.look.only_choices).then(|| Hint {
@@ -1833,8 +1820,8 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 return [
                     move_hint,
                     Some(toggle),
-                    context,
                     hint(KeyAction::QuestionSubmit, "Submit"),
+                    context,
                     decline,
                 ]
                 .into_iter()
@@ -1843,8 +1830,8 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             }
             return [
                 move_hint,
-                context,
                 hint(KeyAction::QuestionSubmit, "Choose"),
+                context,
                 decline,
             ]
             .into_iter()
@@ -2059,7 +2046,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         return match page.mode() {
             Mode::List => vec![
                 Hint {
-                    keys: vec!["j".to_owned(), "k".to_owned()],
+                    keys: vec!["↑↓".to_owned()],
                     verb: "Move".into(),
                 },
                 Hint {
@@ -2071,7 +2058,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             Mode::Browse => Vec::new(),
             Mode::Read | Mode::Detail => vec![
                 Hint {
-                    keys: vec!["j".to_owned(), "k".to_owned()],
+                    keys: vec!["↑↓".to_owned()],
                     verb: "Scroll".into(),
                 },
                 Hint {
@@ -2119,7 +2106,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     if let Some(open) = view.picker {
         let [previous, next, choose] = picker::keys_of(open.typing);
         return [
-            moving(keys, previous, next, !open.typing),
+            moving(keys, previous, next),
             hint(choose, "Choose"),
             hint(KeyAction::PickerCancel, "Close"),
         ]
@@ -2152,7 +2139,6 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 keys,
                 KeyAction::CompletionPrevious,
                 KeyAction::CompletionNext,
-                false,
             ),
             hint(
                 KeyAction::Complete,
@@ -2344,11 +2330,11 @@ fn preview_hints(
 
 /// The hint for moving a pick up and down, from the keys that do it.
 ///
-/// Where the arrows are the keys it is the one cap `↑/↓`. Otherwise it names the
+/// Where the arrows are the keys it is the one cap `↑↓`. Otherwise it names the
 /// down key and then the up key, preferring `letters` — the keys a picker is read
 /// with by a hand that stays on the home row, which is why its row has always read
 /// `j+k` — and the other kind when the preferred one is not bound.
-fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction, letters: bool) -> Option<Hint> {
+fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction) -> Option<Hint> {
     // Both ends are named by the same kind of key, so a partly moved pair does not
     // draw as `Down+k`: the preferred kind when both have one, the other kind when
     // both have that, and the first key of each otherwise.
@@ -2359,7 +2345,7 @@ fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction, letters: bool) ->
             .find(|key| key.is_typing() == typing)
     };
     let first = |action: KeyAction| keys.first(action);
-    let pair = [letters, !letters]
+    let pair = [false, true]
         .into_iter()
         .find_map(|typing| Some((of_kind(previous, typing)?, of_kind(next, typing)?)))
         .or_else(|| Some((first(previous)?, first(next)?)));
@@ -2367,7 +2353,7 @@ fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction, letters: bool) ->
         Some((previous, next))
             if previous.is_plain(KeyCode::Up) && next.is_plain(KeyCode::Down) =>
         {
-            vec!["\u{2191}/\u{2193}".to_owned()]
+            vec!["\u{2191}\u{2193}".to_owned()]
         }
         Some((previous, next)) => {
             let (down, up) = (next.caps(), previous.caps());
@@ -4142,6 +4128,8 @@ const FIELD_INSET: usize = 2;
 /// One startup box layout: the rows it draws and how many choices are visible.
 struct StartupLayout {
     content: Vec<(String, Role)>,
+    /// Whether all of the detail gave way, so that what is left of the box says so.
+    cut: bool,
     visible: usize,
     /// The first of the rows of each choice, and the one after the last.
     choices: Vec<usize>,
@@ -4236,7 +4224,7 @@ fn approval_footer(
         lines.push((part, Role::Dim));
     }
     let detail_len = lines.len() - detail_start;
-    for part in wrap(&question.question, inner) {
+    for part in asked(view, question, inner) {
         lines.push((part, Role::Prose));
     }
     lines.push((String::new(), Role::Dim));
@@ -4245,24 +4233,19 @@ fn approval_footer(
     let hidden = question.choices.len().saturating_sub(1);
     for (index, choice) in question.choices.iter().enumerate() {
         if !show_unsandboxed && index == hidden {
-            let wrapped = wrap(&format!("  {choice}"), inner);
-            let hint = clip(
-                "Read the whole command to see every choice",
-                inner.saturating_sub(2).max(1),
-            );
+            let wrapped = wrap(choice, inner);
+            let hint = clip("Read the whole command to see every choice", inner);
             for row in 0..wrapped.len() {
                 let line = match row {
-                    0 => format!("  {hint}"),
+                    0 => hint.clone(),
                     _ => String::new(),
                 };
                 lines.push((line, Role::Dim));
             }
             continue;
         }
-        let selected = view.startup_pick == Some(index);
-        let text = format!("{} {choice}", if selected { "›" } else { " " });
-        for part in wrap(&text, inner) {
-            lines.push((part, if selected { Role::Accent } else { Role::Prose }));
+        for part in wrap(choice, inner) {
+            lines.push((part, Role::Prose));
         }
         ends.push(lines.len());
     }
@@ -4293,6 +4276,24 @@ fn how_to_choose(keys: &Keymap) -> Option<String> {
     (!marks.is_empty()).then(|| format!("Press {} to choose, then {take}", marks.join(" or ")))
 }
 
+/// What the top edge of a startup box says, where it has the room.
+fn startup_title(view: &View<'_>, question: &StartupQuestion, inner: usize) -> Option<String> {
+    let title = match view.leaving {
+        true => "Leave Servo?",
+        false => &question.question,
+    };
+    let fits = !title.contains(char::is_control) && cells(title) + 4 <= inner;
+    fits.then(|| title.to_owned())
+}
+
+/// The question in the box itself: all of it, unless the top edge asks it.
+fn asked(view: &View<'_>, question: &StartupQuestion, inner: usize) -> Vec<String> {
+    if !view.leaving && startup_title(view, question, inner).is_some() {
+        return Vec::new();
+    }
+    wrap(&question.question, inner)
+}
+
 /// The lines of a plain startup question, wrapped to the box's inside width.
 fn plain_startup(
     view: &View<'_>,
@@ -4308,7 +4309,7 @@ fn plain_startup(
         }
     }
     let detail = lines.len();
-    for part in wrap(&question.question, inner) {
+    for part in asked(view, question, inner) {
         lines.push((part, Role::Prose));
     }
     // The air above the choices, which says how to mark one until one is marked. It takes
@@ -4328,13 +4329,11 @@ fn plain_startup(
     let mut ends = Vec::with_capacity(question.choices.len());
     for (index, choice) in question.choices.iter().enumerate() {
         let selected = view.startup_pick == Some(index);
-        let text = format!("{} {choice}", if selected { "›" } else { " " });
-        let tone = match (selected, view.startup_ready) {
-            (true, _) => Role::Accent,
-            (false, true) => Role::Prose,
-            (false, false) => Role::Dim,
+        let tone = match selected || view.startup_ready {
+            true => Role::Prose,
+            false => Role::Dim,
         };
-        for part in wrap(&text, inner) {
+        for part in wrap(choice, inner) {
             lines.push((part, tone));
         }
         ends.push(lines.len());
@@ -4345,7 +4344,9 @@ fn plain_startup(
     lines.drain(detail - over..detail);
     // What is left says that it is not the whole: the last row of the detail that is
     // kept, or the question when none is.
-    if over > 0 {
+    let cut = over > 0 && over == detail;
+    let titled = !view.leaving && startup_title(view, question, inner).is_some();
+    if over > 0 && !(cut && titled) {
         let (row, said) = match detail - over {
             0 => (0, format!("\u{2026} {}", lines[0].0)),
             kept => (
@@ -4363,6 +4364,7 @@ fn plain_startup(
     let visible = ends.iter().take_while(|end| **end - over <= rows).count();
     StartupLayout {
         content: lines,
+        cut,
         visible,
         choices: [start].iter().chain(&ends).map(|at| at - over).collect(),
         approval: None,
@@ -4439,6 +4441,7 @@ fn approval_startup(
     let choices = [footer.start].into_iter().chain(footer.ends);
     StartupLayout {
         content,
+        cut: false,
         visible,
         choices: choices.map(|at| prefix + at).collect(),
         approval: Some(ApprovalGeometry {
@@ -4460,7 +4463,7 @@ fn grant_startup(
     inner: usize,
     rows: usize,
 ) -> StartupLayout {
-    let question_rows: Vec<(String, Role)> = wrap(&question.question, inner)
+    let question_rows: Vec<(String, Role)> = asked(view, question, inner)
         .into_iter()
         .map(|line| (line, Role::Prose))
         .collect();
@@ -4481,13 +4484,11 @@ fn grant_startup(
     let mut choice_ends = Vec::with_capacity(question.choices.len());
     for (index, choice) in question.choices.iter().enumerate() {
         let selected = view.startup_pick == Some(index);
-        let text = format!("{} {choice}", if selected { "\u{203a}" } else { " " });
-        let tone = match (selected, view.startup_ready) {
-            (true, _) => Role::Accent,
-            (false, true) => Role::Prose,
-            (false, false) => Role::Dim,
+        let tone = match selected || view.startup_ready {
+            true => Role::Prose,
+            false => Role::Dim,
         };
-        for part in wrap(&text, inner) {
+        for part in wrap(choice, inner) {
             choice_rows.push((part, tone));
         }
         choice_ends.push(choice_rows.len());
@@ -4526,6 +4527,7 @@ fn grant_startup(
     let choices = [0].into_iter().chain(choice_ends);
     StartupLayout {
         content: lines,
+        cut: false,
         visible,
         choices: choices.map(|at| base + at).collect(),
         approval: None,
@@ -4536,6 +4538,7 @@ fn startup_layout(view: &View<'_>, width: usize, rows: usize) -> StartupLayout {
     let Some(question) = view.startup else {
         return StartupLayout {
             content: Vec::new(),
+            cut: false,
             visible: 0,
             choices: Vec::new(),
             approval: None,
@@ -4593,7 +4596,14 @@ fn draw_startup(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize)
         shown.set(layout.visible);
     }
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
-    drawn.push(field_edge('╭', '╮', width, border));
+    let title = view
+        .startup
+        .and_then(|question| startup_title(view, question, question_inner(width)));
+    let title = match (title, layout.cut && !view.leaving) {
+        (Some(title), true) => format!("\u{2026} {title}"),
+        (title, _) => title.unwrap_or_default(),
+    };
+    drawn.push(question_edge(width, &title, view.palette));
     for index in 0..rows {
         let (text, role) = layout
             .content
@@ -4612,6 +4622,10 @@ fn draw_startup(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize)
     }
     drawn.push(field_edge('╰', '╯', width, border));
     frame.render_widget(Paragraph::new(drawn), area);
+    if let Some(pick) = view.startup_pick.filter(|pick| *pick < layout.visible) {
+        let marked = layout.choices[pick]..layout.choices[pick + 1];
+        list::select(frame.buffer_mut(), area, marked, view.palette);
+    }
 }
 
 /// The label on the owner-question box: `Question`, unless the model named it.
@@ -4685,26 +4699,19 @@ fn question_input(input: &crate::input::Input, inner: usize) -> QuestionInput {
     }
 }
 
-/// One choice as drawn, with the pointer on the row the arrows are on and, for a
-/// multi-select question, the mark of a Markdown task item that says whether it is
+/// One choice as drawn, with, for a multi-select question, the mark of a Markdown task item that says whether it is
 /// picked. Each part keeps its own tone, and together they fit in `inner` cells.
 fn question_choice(view: &View<'_>, index: usize, inner: usize) -> Vec<(String, Role)> {
     let Some(question) = view.question else {
         return Vec::new();
     };
-    let picked = index == question.pick;
     let checked = question.multiple && question.selected.get(index).copied().unwrap_or(false);
     let choice = question
         .choices
         .get(index)
         .map(|choice| servo_agent_sdk::without_escapes(choice))
         .unwrap_or_default();
-    let role = if picked || checked {
-        Role::Accent
-    } else {
-        Role::Prose
-    };
-    let mut parts = vec![(if picked { "\u{203a} " } else { "  " }, role)];
+    let mut parts = Vec::new();
     if question.multiple {
         parts.push(if checked {
             ("✓ ", Role::Accent)
@@ -4712,7 +4719,7 @@ fn question_choice(view: &View<'_>, index: usize, inner: usize) -> Vec<(String, 
             ("○ ", Role::Dim)
         });
     }
-    parts.push((&choice, role));
+    parts.push((&choice, Role::Prose));
     let mut room = inner;
     parts
         .into_iter()
@@ -4770,14 +4777,15 @@ fn question_drawn_line(lines: &[String], index: usize, shown: usize, inner: usiz
 }
 
 /// The top edge of the owner-question box, carrying its title when there is room.
-fn question_edge(width: usize, label: &str, border: Style, accent: Style) -> Line<'static> {
+fn question_edge(width: usize, label: &str, palette: &Palette) -> Line<'static> {
+    let border = palette.style(Role::Dim);
     let room = width.saturating_sub(5);
     let label = one_line(label, room);
     if !label.is_empty() && cells(&label) + 5 <= width {
         let fill = width - cells(&label) - 5;
         Line::from(vec![
             Span::styled("╭─ ", border),
-            Span::styled(label, accent),
+            Span::styled(label, palette.style(Role::Prose)),
             Span::styled(format!(" {}{}", "─".repeat(fill), "╮"), border),
         ])
     } else {
@@ -4892,12 +4900,8 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     let body_start = q_rows + gap;
 
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
-    drawn.push(question_edge(
-        width,
-        &label,
-        border,
-        palette.style(Role::Accent),
-    ));
+    drawn.push(question_edge(width, &label, palette));
+    let mut on = None;
     for y in 0..rows {
         let mut spans = vec![Span::styled("│", border), Span::raw(" ")];
         let mut text_width = 0usize;
@@ -4916,6 +4920,9 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
                 if at < choice_rows {
                     let index = first_choice + at;
                     view.press(inside, y, Press::Choice(index));
+                    if index == question.pick {
+                        on = Some(y);
+                    }
                     for (text, role) in choice_lines.get(index).into_iter().flatten() {
                         text_width += cells(text);
                         spans.push(Span::styled(text.clone(), palette.style(*role)));
@@ -4987,6 +4994,9 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     }
     drawn.push(field_edge('╰', '╯', width, border));
     frame.render_widget(Paragraph::new(drawn), area);
+    if let Some(row) = on {
+        list::select(frame.buffer_mut(), area, row..row + 1, palette);
+    }
 
     if !cursor {
         return;

@@ -139,7 +139,7 @@ the end of the text.
 │   This session                                                           │
 │   Always                                                                 │
 ╰──────────────────────────────────────────────────────────────────────────╯
- ~/billing                       ↑/↓ Move  Tab Reason  Enter Choose  Esc Back
+ ~/billing                       ↑↓ Move  Tab Reason  Enter Choose  Esc Back
 ```
 
 - **It shows** the conversation from its end, as the session itself does: the last reply, the command that

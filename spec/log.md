@@ -8,6 +8,8 @@
   [attention line](DESIGN.md#the-attention-line) fades out, as the owner chose from a mock. `tui.motion` turns it off, under `experimental` until release.
 - The prompt has the Mac app's [two lights](DESIGN.md#prompt-lights) on its border and `❯` as its send control, in cyan where a turn starts. The owner chose the look
   from a mock, with `tui.prompt_lights` as `none`, `monotone` or `rainbow`, under `experimental` until release.
+- Every question and list has [one look](DESIGN.md#questions-and-lists): the current row has the fill and the bright left edge that lists had,
+  in place of a cyan `›`, the question is in the top edge, and the status line names the keys in one order, with `Esc Decline` on every question.
 - What stands at the end of a list row is cut before it covers the row's name or runs into the pane beside the list, which the owner saw on `/auto-merge`.
 - A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and
   changing the config [searches the project once at most](tech/config.md) ([ADR-0139](adr/0139-menus-look-where-the-last-search-found-the-files.md)): turning

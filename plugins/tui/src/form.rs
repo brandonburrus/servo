@@ -528,7 +528,7 @@ pub(crate) fn draw(
         ));
     }
     if shown.is_empty() && !form.rows.is_empty() && room > 0 {
-        let none = Span::styled(list::fit("Nothing matches that", inner), dim);
+        let none = Span::styled(list::fit("Nothing matches", inner), dim);
         lines.push(list::row(width, vec![none], Vec::new(), false, palette));
     }
     while lines.len() < height - 1 {

@@ -152,7 +152,7 @@ pub(super) fn an_answer_for_the_session_outlives_the_process_until_it_is_forgott
 
     surface.type_at("one\r");
     surface.wait_for(ASKED);
-    surface.wait_for("› No");
+    surface.wait_for_selected("No");
     surface.wait_for("Command: if true; then touch refused; fi");
     // A mark that moved says the box takes keys; `Tab` goes to the reason from any mark.
     surface.mark(DOWN, "Once");
@@ -237,7 +237,7 @@ fn an_edited_answer_covers_more_until_an_entry_denies_it_and_a_fork_has_none() {
     surface.type_at(" b");
     surface.wait_for("does not cover mkdir ab");
     surface.type_at("\u{7f}a*");
-    surface.wait_for("› mkdir a*");
+    surface.wait_for("│ mkdir a*");
     surface.wait_until_gone("does not cover");
     surface.press_until_gone("\r", "Allow for this session");
     surface.wait_for("first done");
