@@ -3,7 +3,7 @@ import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState }
 import type { Conversation } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import type { Place } from "../model/place";
-import { cost, effortName } from "../model/words";
+import { MODES, cost, effortName } from "../model/words";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";
 import { ModelCard } from "./ModelCard";
 
@@ -16,16 +16,13 @@ interface Option {
   isApart?: boolean;
   isOn: boolean;
   model?: Servo.OfferedModel;
+  /** A page of the settings with more about it. */
+  more?: string;
   pick: () => void;
 }
 type Kind = "Model" | "Effort" | "Permission mode" | "Project";
 const WIDTHS: Record<Kind, number> = { Model: 236, Effort: 212, "Permission mode": 330, Project: 212 };
 
-const MODES = [
-  ["all", "All", "shield-off", "Every command runs without a question, unless a rule asks."],
-  ["auto", "Auto", "shield-check", "A second model checks each command. Safe ones run, and it asks you about risky ones."],
-  ["manual", "Manual", "hand", "You are asked before any command that does more than read."],
-] as const;
 const BARS = ["signal-zero", "signal-low", "signal-medium", "signal-high", "signal"] as const;
 const LEVELS = ["low", "medium", "high", "xhigh", "max"];
 /** The bars of a level, or where it stands among the others when Servo names one of its own. */
@@ -98,6 +95,7 @@ export function Under({ at, desk, place, offers, load }: {
       case "Permission mode":
         return MODES.map(([id, name, icon, about]) => ({
           id, name, about, icon: <Ui of={icon} color="var(--dim)" />, isOn: id === mode?.[0],
+          ...(id === "auto" ? { more: "permissions" } : {}),
           pick: () => void at.set({ mode: id }),
         }));
       case "Project":
@@ -166,7 +164,7 @@ export function Under({ at, desk, place, offers, load }: {
         }}
       >
         <div className="opts">{all.map((it) => (
-          <div key={it.id}>
+          <div key={it.id} style={{ position: "relative" }}>
             {it.isApart && <div className="sepl" />}
             {it.head && <h3 className="mh">{it.head}</h3>}
             <button
@@ -185,6 +183,14 @@ export function Under({ at, desk, place, offers, load }: {
               </span>
               {it.isOn && <Icon of="TICK" />}
             </button>
+            {it.more && (
+              <button
+                type="button" className="ib sm" title={`${it.name} settings`} aria-label={`Settings for ${it.name}`}
+                style={{ position: "absolute", right: 5, top: 4 }} onClick={() => { setOpen(null); desk.host.openSettings(it.more); }}
+              >
+                <Ui of="settings" size={15} stroke={1.4} />
+              </button>
+            )}
           </div>
         ))}</div>
         {seen?.model && <ModelCard model={seen.model} isSwitch={!at.isNew && !seen.isOn} isBelow={spot.isBelow} />}

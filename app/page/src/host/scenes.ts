@@ -1,6 +1,14 @@
 import type * as Servo from "servo-protocol";
 import type { Host, StoreFile } from "../model/host";
-import { MODELS, ROOTS, ROWS, SCENES, SPACES, type Scene } from "./scene-data";
+import type { Look, LookChange } from "../model/look";
+import { CHOICES, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TRUST, type Scene } from "./scene-data";
+import { SETTINGS } from "./scene-settings";
+
+interface Asked {
+  id?: string;
+  name?: string;
+  answer?: unknown;
+}
 
 /**
  * A stand-in for `servo rpc` that plays the scenes of the design, so that a browser can draw the page
@@ -27,7 +35,7 @@ export class SceneHost implements Host {
   }
 
   send(line: string) {
-    const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: { id?: string } };
+    const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: Asked };
     if (id === undefined || this.scene.isSilent) return;
     queueMicrotask(() => {
       this.say({ id, result: this.answer(method, params) });
@@ -35,11 +43,13 @@ export class SceneHost implements Host {
     });
   }
 
-  private answer(method: string, params: { id?: string }): unknown {
+  private answer(method: string, params: Asked): unknown {
     const { scene } = this;
+    // The scenes have other providers than the window for the settings.
+    if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
     switch (method) {
       case "hello": return { home: "/Users/sam", protocol: 1, version: "0.0.0" } satisfies Servo.Welcome;
-      case "config.app": return { bash_verbosity: "command", transcript_verbosity: "compact" };
+      case "config.app": return SETTINGS[method];
       case "workspaces.list": return { workspaces: SPACES };
       case "sessions.watch": return { sessions: [] };
       case "sessions.list": return { more: false, sessions: ROWS } satisfies Servo.SessionList;
@@ -52,6 +62,14 @@ export class SceneHost implements Host {
       case "session.context.use": return { used: scene.full ?? 0, window: 100 } satisfies Servo.ContextUse;
       case "models.list":
       case "session.session.models": return MODELS;
+      case "folders.open": return { root: TRUST.root } satisfies Servo.FolderRoot;
+      case "folders.trust": return (params.answer ? {} : { needs: TRUST }) satisfies Servo.FolderTrust;
+      case "providers.presets": return CHOICES;
+      case "providers.list": return scene.isFirst ? { needs_setup: true, providers: [] } : CONFIGURED;
+      case "providers.check":
+        return { models: MODELS.providers.find((it) => it.name === params.name)?.models ?? [] } satisfies Servo.ProviderChecked;
+      case "providers.set_key": return { models: [] } satisfies Servo.ProviderChecked;
+      case "providers.reviewers": return REVIEWERS;
       case "session.permission.covers": return { covers: true };
       default: return {};
     }
@@ -80,16 +98,34 @@ export class SceneHost implements Host {
   kill() {}
   async read(file: StoreFile) {
     if (file === "drafts") return JSON.stringify({ [this.scene.session]: this.at.get("text") ?? "" });
+    if (this.scene.isFirst) return null;
     return JSON.stringify({ roots: ROOTS, sessions: ROWS.map((it) => it.id), showsTerminal: false, closed: [] });
   }
   async write() {}
   async chooseFolder() {
-    return null;
+    return this.scene.isFirst ? TRUST.root : null;
   }
   openLink() {}
   reveal() {}
   picks(heard: (name: string) => void) {
     (window as { pick?: unknown }).pick = heard;
   }
+  async look(heard: (look: Look) => void) {
+    let look: Look = { glass: false, lights: "monotone", theme: "system", ...(JSON.parse(localStorage.getItem("look") ?? "{}") as Partial<Look>) };
+    addEventListener("storage", (it) => it.key === "look" && heard(JSON.parse(it.newValue!) as Look));
+    this.prefer = (change) => {
+      look = Object.fromEntries(Object.entries({ ...look, ...change }).filter(([, it]) => it != null)) as unknown as Look;
+      localStorage.setItem("look", JSON.stringify(look));
+    };
+    return look;
+  }
+  prefer(_: LookChange) {}
+  async fonts() {
+    return { text: ["Avenir Next", "Charter", "Helvetica Neue", "Verdana"], code: ["Fira Code", "Menlo", "Monaco"] };
+  }
+  openSettings(page = "") {
+    open(`?settings=${page}`, "settings", "width=940,height=780");
+  }
+  settingsChanged() {}
   quit() {}
 }

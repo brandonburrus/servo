@@ -71,6 +71,16 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
       "manual",
     ));
 
+  test("takes over settings that change while it is open", () =>
+    inWorld([{ text: "Hello." }], async (world) => {
+      const { desk, it } = await begin(world, "Hello");
+      await ends(it);
+      expect(it.mode).toBe("all");
+      await desk.server.ask("config.set", { key: "permissions.mode", value: "manual" });
+      desk.takeSettings();
+      await until("its mode is the new one", () => it.mode === "manual");
+    }));
+
   test("keeps a rule as the owner changed it", () =>
     inWorld(
       [
@@ -100,7 +110,7 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
     inWorld([{ refuse: 401 }, { refuse: 401 }, { text: "Now." }], async (world) => {
       const { it } = await begin(world, "Begin");
       await until("it fails", () => it.failed !== null);
-      expect(it.failed!.remedies).toEqual(["tryAgain"]);
+      expect(it.failed!.remedies).toEqual(["fixKey", "tryAgain"]);
       const first = it.failed!.order;
       void it.take("tryAgain");
       expect(it.failed).toBeNull();

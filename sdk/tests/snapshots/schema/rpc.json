@@ -3168,6 +3168,23 @@
       ],
       "type": "object"
     },
+    "FolderTrust": {
+      "description": "What came of [`TrustFolder`].",
+      "properties": {
+        "needs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrustNeed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the owner has to be asked. Without it a session can be opened there."
+        }
+      },
+      "type": "object"
+    },
     "ForkAnswer": {
       "description": "What came of asking for a fork.",
       "oneOf": [
@@ -4493,6 +4510,23 @@
       "required": [
         "root"
       ],
+      "type": "object"
+    },
+    "ListReviewers": {
+      "description": "List the models that could review commands in the permission mode `auto`. It writes\nnothing.",
+      "properties": {
+        "setup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderSetup"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The first provider, which is not added yet, with the model that new sessions will\nstart on. The answer then has no choices when there is nothing to choose: the config\nsays already how commands are allowed, or nothing can review them."
+        }
+      },
       "type": "object"
     },
     "ListSessions": {
@@ -7872,6 +7906,74 @@
       ],
       "type": "object"
     },
+    "ProviderSetup": {
+      "description": "A provider to check, and then to add.",
+      "properties": {
+        "api": {
+          "description": "The API, for one that is not built in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base_url": {
+          "description": "Where it is, when that is not what its preset says.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "default_effort": {
+          "description": "The effort that model is asked for, when it is not left to the model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "default_model": {
+          "description": "The model that new sessions start on from now on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "$ref": "#/$defs/SetupKey"
+        },
+        "name": {
+          "description": "What the config calls it.",
+          "type": "string"
+        },
+        "permissions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The permission mode that new sessions start in from now on."
+        },
+        "preset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reviewer": {
+          "description": "The model of it that reviews commands from now on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "ProviderTested": {
       "description": "A provider that answered.",
       "properties": {
@@ -9108,6 +9210,104 @@
         }
       ]
     },
+    "ReviewerChoice": {
+      "description": "A model that could review commands, and who is sent them when it does.",
+      "properties": {
+        "decides": {
+          "description": "It is made for decisions: it answers with probabilities and writes no reasons.",
+          "type": "boolean"
+        },
+        "fallback": {
+          "description": "It is the one that reviews while the config names no reviewer.",
+          "type": "boolean"
+        },
+        "flag_above": {
+          "description": "The probability from which a decision model's answer counts as a yes, written as a\nnumber.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "As `provider/model`.",
+          "type": "string"
+        },
+        "new_to": {
+          "description": "Those of them who are sent none today.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "price": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OfferedPrice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provider": {
+          "description": "What its provider calls itself.",
+          "type": "string"
+        },
+        "receives": {
+          "description": "Who is sent the commands, in the order they go through. Nobody when it runs on this\nmachine.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderChoice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The provider to add before it can be asked."
+        },
+        "title": {
+          "description": "What to call it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model",
+        "title",
+        "provider"
+      ],
+      "type": "object"
+    },
+    "ReviewerChoices": {
+      "description": "The models that could review commands.",
+      "properties": {
+        "choices": {
+          "items": {
+            "$ref": "#/$defs/ReviewerChoice"
+          },
+          "type": "array"
+        },
+        "keeps_keys": {
+          "description": "The same as [`ProviderChoices::keeps_keys`].",
+          "type": "boolean"
+        },
+        "sandboxed": {
+          "description": "Whether a sandbox confines commands here, without which edits are reviewed too.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "choices",
+        "keeps_keys",
+        "sandboxed"
+      ],
+      "type": "object"
+    },
     "Role": {
       "description": "A job a colour does on the surface.\n\nThe list is closed on purpose. A new hue means a new job, and a new job means\na decision, not a call site that wanted one more shade of grey.",
       "oneOf": [
@@ -9992,6 +10192,23 @@
       ],
       "type": "object"
     },
+    "SetProviderKey": {
+      "description": "Give a configured provider another key, once the provider has taken it. Nothing is written\nwhen it refuses the key or does not answer.",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/SetupKey"
+        },
+        "name": {
+          "description": "What the config calls the provider.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "key"
+      ],
+      "type": "object"
+    },
     "SetSetting": {
       "description": "Set one key of the owner's config, or of a trusted project's. Nothing is written when\nthe result would not be read.",
       "properties": {
@@ -10769,6 +10986,29 @@
       "required": [
         "accept",
         "digest"
+      ],
+      "type": "object"
+    },
+    "TrustFolder": {
+      "description": "Settle whether the project of a folder is trusted, before any session is opened there.",
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrustAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the owner said to the [`FolderTrust::needs`] of the call before."
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
       ],
       "type": "object"
     },
@@ -11779,6 +12019,15 @@
         "$ref": "#/$defs/FolderRoot"
       }
     },
+    "folders.trust": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/TrustFolder"
+      },
+      "reply": {
+        "$ref": "#/$defs/FolderTrust"
+      }
+    },
     "github.cancel": {
       "from": "app",
       "params": {
@@ -12074,6 +12323,24 @@
       },
       "reply": {
         "$ref": "#/$defs/ProviderRemoved"
+      }
+    },
+    "providers.reviewers": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListReviewers"
+      },
+      "reply": {
+        "$ref": "#/$defs/ReviewerChoices"
+      }
+    },
+    "providers.set_key": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/SetProviderKey"
+      },
+      "reply": {
+        "$ref": "#/$defs/ProviderChecked"
       }
     },
     "providers.test": {

@@ -13,6 +13,7 @@ import { Field, type FieldHandle } from "./Field";
 import { Icon } from "./icons";
 import { Grow } from "./Parts";
 import { type Reader, reader } from "./reader";
+import { FixKey } from "./Start";
 import { Message, RowView, Told, wholes } from "./Rows";
 import { Under } from "./Under";
 
@@ -28,7 +29,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
   const [isAway, setAway] = useState(false);
   const [offers, setOffers] = useState<Servo.ModelOffers | null>(null);
   const load = () => void at.offers().then(setOffers, () => {});
-  useEffect(load, [at, at.isNew ? at.root : null]);
+  useEffect(load, [at, at.isNew ? at.root : null, desk.changes]);
 
   const need = at.stage.is === "needs" ? at.stage.need : null;
   const ask = need ? null : (at.asks[0] ?? null);
@@ -74,6 +75,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
           <Under at={at} desk={desk} place={place} offers={offers} load={load} />
         </div>
       </div>
+      {at.fixes && <FixKey at={at} server={desk.server} />}
     </>
   );
 }
@@ -155,7 +157,8 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
             const view = (
               <RowView
                 key={row.id} whole={it} at={at} cost={cost === null ? null : Words.cost(cost)}
-                remedies={failed?.order === row.order ? failed.remedies : NONE} level={transcript.detail.commands}
+                remedies={failed?.order === row.order ? failed.remedies : NONE}
+                next={at.hasNewKey && failed?.order === row.order ? "tryAgain" : null} level={transcript.detail.commands}
                 reply={() => replyBefore(all, n)}
               />
             );

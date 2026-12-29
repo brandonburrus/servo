@@ -1,19 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Desk } from "../model/desk";
+import { type Looks, rootOf } from "../model/look";
 import type { Place } from "../model/place";
-import { Problem } from "../model/server";
+import { SILENT } from "../model/server";
 import { useStore } from "../model/store";
-import { Icon, SpaceIcon, Ui } from "./icons";
+import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Loading } from "./Loading";
 import { Panel } from "./Panel";
 import { flash } from "./Parts";
 import { OpenLink } from "./Rich";
 import { Session } from "./Session";
 import { Lights, Sidebar } from "./Sidebar";
+import { StartPage } from "./Start";
 import { places, slip } from "./slip";
 
 const light = matchMedia("(prefers-color-scheme:light)");
-const useLight = () =>
+export const useLight = () =>
   useSyncExternalStore((heard) => {
     light.addEventListener("change", heard);
     return () => light.removeEventListener("change", heard);
@@ -22,11 +24,13 @@ const useLight = () =>
 /** What the app opens with again. */
 const LAST = "session";
 
-export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; shellAnswered: () => boolean }) {
+export function App({ desk, place, looks, shellAnswered }: {
+  desk: Desk; place: Place; looks: Looks; shellAnswered: () => boolean;
+}) {
   useStore(desk);
+  const look = useStore(looks).now;
   const server = useStore(desk.server);
   const isLight = useLight();
-  const [lights, setLights] = useState(() => localStorage.getItem("lights") ?? "monotone");
   const [quits, setQuits] = useState<{ id: string; name: string }[] | null>(null);
   const [isShut, setShut] = useState(false);
   const before = useRef<ReturnType<typeof places> | null>(null);
@@ -46,20 +50,20 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
   const hasBegun = useRef(false);
 
   useEffect(() => {
-    if (!desk.isListed || hasBegun.current) return;
+    if (!desk.isListed || desk.first || hasBegun.current) return;
     hasBegun.current = true;
     const last = localStorage.getItem(LAST);
     const lists = [...desk.lists.waiting, ...desk.lists.groups.flatMap((it) => it.items)];
     const root = desk.lists.groups[0]?.root;
-    if (last && lists.some((it) => it.id === last)) place.open(last);
-    else if (root) place.new(root);
+    // The first start leads to a session by itself.
+    const isThere = place.conversation !== null;
+    const isLast = looks.now.opens !== "new" && lists.some((it) => it.id === last);
+    if (!isThere && last && isLast) place.open(last);
+    else if (!isThere && root) place.new(root);
     if (!shellAnswered())
-      place.conversation?.say(
-        new Problem("Your login shell didn't answer", "Keys and tools that its startup files set are missing. Open the app again.", "warning"),
-      );
+      place.conversation?.say(SILENT);
   });
 
-  const [isGlass, setGlass] = useState(false);
   useEffect(() => {
     const leave = () => void desk.leave().finally(() => desk.host.quit());
     const acts: Record<string, () => void> = {
@@ -67,6 +71,7 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
       stop: () => place.conversation?.stop(), sidebar: () => shut((it) => !it), panel: flipPanel,
       terminal: () => desk.toggleTerminal(), active: () => desk.readSettings(),
+      settings: () => desk.takeSettings(),
       quit: () => {
         const { working } = desk;
         if (working.length) setQuits(working);
@@ -74,12 +79,7 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
       },
     };
     desk.host.picks((name) => {
-      if (name.startsWith("lights-")) {
-        const now = name.slice(7);
-        localStorage.setItem("lights", now);
-        setLights(now);
-      } else if (name.startsWith("glass-")) setGlass(name === "glass-on");
-      else if (name === "undo" || name === "redo") {
+      if (name === "undo" || name === "redo") {
         // The menu takes the key, and the message field keeps its own steps.
         const at = document.activeElement;
         if (at?.matches(".mdin")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
@@ -101,40 +101,37 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
     return () => window.removeEventListener("keydown", close, true);
   }, []);
 
-  const isLoading = !desk.isListed && server.state.is !== "failed" && !desk.problem;
-  const isEmpty = desk.isListed && !desk.lists.groups.length && !desk.lists.waiting.length;
-  const hasSide = !isEmpty && !isShut;
-  const root = [
-    "sv", "k-twins", isLight ? "light" : "", lights === "none" ? "lt-none" : lights === "rainbow" ? "lt-rain" : "",
-  ].join(" ");
+  const isStarting = !!desk.first && server.state.is !== "failed";
+  const isLoading = !isStarting && server.state.is !== "failed" && !(desk.isRead && (desk.isListed || desk.problem));
+  const hasSide = !isShut;
+  const root = rootOf(look, isLight);
   return (
     <OpenLink.Provider value={(url) => desk.host.openLink(url)}>
-      <div
-        className={root} onClick={flash}
-        style={{ "--ba": isGlass ? 0.45 : 0.8, "--ui": "Geist,system-ui,sans-serif", "--code": '"JetBrains Mono",ui-monospace,monospace', "--tz": 1, "--cz": 1 } as React.CSSProperties}
-      >
+      <PlainSpaces.Provider value={look.icons === false}>
+      <div className={root.className} onClick={flash} style={root.style as React.CSSProperties}>
         <div className="win" style={{ position: "absolute", inset: 0 }}>
           <div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} />
-          {isLoading ? <Loading /> : (
+          {isStarting ? (
+            <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}><StartPage start={desk.first!} server={server} isShellSilent={!shellAnswered()} /></div>
+          ) : isLoading ? <Loading /> : (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
-              {!isEmpty && (
-                <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
-                  <Sidebar desk={desk} place={place} hide={() => shut(() => true)} />
-                </div>
-              )}
-              <Main desk={desk} place={place} hasSide={hasSide} canShow={!isEmpty} show={() => shut(() => false)} {...(hasPanel ? {} : { showPanel: flipPanel })} />
+              <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
+                <Sidebar desk={desk} place={place} hide={() => shut(() => true)} />
+              </div>
+              <Main desk={desk} place={place} hasSide={hasSide} show={() => shut(() => false)} {...(hasPanel ? {} : { showPanel: flipPanel })} />
               <Panel isOpen={hasPanel} hide={flipPanel} />
             </div>
           )}
         </div>
         {quits && <Quit working={quits} desk={desk} close={() => setQuits(null)} />}
       </div>
+      </PlainSpaces.Provider>
     </OpenLink.Provider>
   );
 }
 
-function Main({ desk, place, hasSide, canShow, show, showPanel }: {
-  desk: Desk; place: Place; hasSide: boolean; canShow: boolean; show: () => void; showPanel?: () => void;
+function Main({ desk, place, hasSide, show, showPanel }: {
+  desk: Desk; place: Place; hasSide: boolean; show: () => void; showPanel?: () => void;
 }) {
   useStore(place);
   const at = place.conversation;
@@ -146,14 +143,8 @@ function Main({ desk, place, hasSide, canShow, show, showPanel }: {
     <main style={{ flex: 1, minWidth: 0, position: "relative" }}>
       {state.is === "failed" ? (
         <Page title={state.problem.message} text={state.problem.hint} act="Try again" press={() => void desk.server.start()} />
-      ) : at ? <Session key={keyOf(at)} at={at} desk={desk} place={place} />
-      : desk.isListed && (
-        <Page
-          title="Choose a folder to work in" act="Choose a folder…" press={() => void place.chooseFolder()}
-          text="Servo reads and changes files there, and asks before it does what you didn't allow."
-        />
-      )}
-      <Header {...{ desk, place, hasSide, canShow, show, ...(showPanel ? { showPanel } : {}) }} />
+      ) : at && <Session key={keyOf(at)} at={at} desk={desk} place={place} />}
+      <Header {...{ desk, place, hasSide, show, ...(showPanel ? { showPanel } : {}) }} />
     </main>
   );
 }
@@ -166,8 +157,8 @@ const keyOf = (it: object) => {
   return keys.get(it)!;
 };
 
-function Header({ desk, place, hasSide, canShow, show, showPanel }: {
-  desk: Desk; place: Place; hasSide: boolean; canShow: boolean; show: () => void; showPanel?: () => void;
+function Header({ desk, place, hasSide, show, showPanel }: {
+  desk: Desk; place: Place; hasSide: boolean; show: () => void; showPanel?: () => void;
 }) {
   const at = place.conversation;
   return (
@@ -177,12 +168,10 @@ function Header({ desk, place, hasSide, canShow, show, showPanel }: {
     >
       <span className={hasSide ? "narrow" : ""} style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ marginLeft: 12, display: "flex" }}><Lights margin={6} /></span>
-        {canShow && (
-          <span className="glass cap hist">
-            <button type="button" className="ib" aria-label="Show the sidebar" title="Show the sidebar" onClick={show}><Icon of="SIDE" /></button>
-            <button type="button" className="ib" aria-label="New session" title="New session  ⌘N" onClick={() => place.newHere()}><Icon of="PLUS" /></button>
-          </span>
-        )}
+        <span className="glass cap hist">
+          <button type="button" className="ib" aria-label="Show the sidebar" title="Show the sidebar" onClick={show}><Icon of="SIDE" /></button>
+          <button type="button" className="ib" aria-label="New session" title="New session  ⌘N" onClick={() => place.newHere()}><Icon of="PLUS" /></button>
+        </span>
       </span>
       {at && (
         <>

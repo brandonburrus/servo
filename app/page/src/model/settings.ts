@@ -1,0 +1,245 @@
+import type * as Servo from "servo-protocol";
+import type { Host } from "./host";
+import { type Listener, Problem, Server } from "./server";
+import { Store } from "./store";
+
+export type Json = Servo.JsonValue;
+export type Rule = "allow" | "ask" | "deny";
+type Rules = Record<string, Rule | { read?: Rule; write?: Rule }>;
+export type RuleKind = "commands" | "read" | "write";
+
+/** Only the owner's config has these until the app is released. */
+const APART = "experimental.";
+
+/** Servo's settings, as the window for them shows and changes them. It has a `servo rpc` of its own. */
+export class Settings extends Store implements Listener {
+  readonly server: Server;
+  /** Why Servo can't say what its settings are. */
+  problem: Problem | null = null;
+  app: Servo.AppSettings | null = null;
+  offers: Servo.ModelOffers | null = null;
+  providers: Servo.ConfiguredProvider[] | null = null;
+  /** The models that can check commands in `Auto`. */
+  reviewers: Servo.ReviewerChoice[] = [];
+  /** `null` until it was asked for and read, which can take seconds. */
+  usage: Servo.UsageReport | null = null;
+  fonts = { text: [] as string[], code: [] as string[] };
+
+  private settings = new Map<string, Servo.ConfigSetting>();
+  /** Why the last change of a setting was refused, by its key. */
+  private refusals = new Map<string, Problem>();
+  private writing: Promise<unknown> = Promise.resolve();
+  private changes = 0;
+  private asked = 0;
+  private isCounting = false;
+  private reading: Promise<void> | null = null;
+
+  constructor(readonly host: Host) {
+    super();
+    this.server = new Server(host);
+    this.server.listener = this;
+  }
+
+  start() {
+    void this.host.fonts().then((it) => {
+      this.fonts = it;
+      this.changed();
+    }, () => {});
+    return this.server.start();
+  }
+
+  isReady() {
+    void this.read();
+    if (this.isCounting) this.readUsage();
+  }
+  told() {}
+  lost() {
+    this.reading = null;
+  }
+
+  get isRead() {
+    return this.settings.size > 0;
+  }
+
+  /** Read everything again, as when the owner comes back and may have changed it elsewhere. */
+  read(): Promise<void> {
+    this.reading ??= this.readNow().finally(() => {
+      this.reading = null;
+    });
+    return this.reading;
+  }
+
+  private async readNow() {
+    const { server } = this;
+    if (server.state.is !== "ready") return;
+    try {
+      for (;;) {
+        await this.writing;
+        const before = this.changes;
+        const [list, app, providers] = await Promise.all([
+          server.ask("config.list", {}), server.ask("config.app", {}), server.ask("providers.list", {}),
+        ]);
+        // What was changed meanwhile must not jump back.
+        if (before !== this.changes) continue;
+        this.settings = new Map(list.settings.map((it) => [it.key, it]));
+        this.app = app;
+        this.providers = providers.providers;
+        this.problem = null;
+        this.changed();
+        break;
+      }
+    } catch (error) {
+      const problem = Problem.of(error);
+      if (problem.code === "gone") return;
+      this.problem = problem;
+      this.changed();
+    }
+    void this.readModels();
+  }
+
+  /** Each is shown once it is there, since asking a provider for its models can take a while. */
+  async readModels() {
+    const mine = (this.asked += 1);
+    const show = (take: () => void) => {
+      if (mine !== this.asked) return;
+      take();
+      this.changed();
+    };
+    await Promise.allSettled([
+      this.server.ask("models.list", {}).then((it) => show(() => (this.offers = it))),
+      // One of a provider that is not added yet would need its key first.
+      this.server.ask("providers.reviewers", {}).then((it) => show(() => (this.reviewers = it.choices.filter((one) => !one.setup)))),
+    ]);
+  }
+
+  readUsage() {
+    this.isCounting = true;
+    this.server.call("usage", {}, (it) => {
+      if (it instanceof Problem) return;
+      this.usage = it;
+      this.changed();
+    });
+  }
+
+  // Values
+
+  /** What counts, wherever it comes from. */
+  value(key: string): Json | undefined {
+    const it = this.settings.get(key);
+    return it?.overridden?.value ?? it?.set ?? it?.default ?? undefined;
+  }
+  /** What the owner's own config has. */
+  own = (key: string): Json | undefined => this.settings.get(key)?.set ?? undefined;
+  /** What decides the setting in place of the owner's config. */
+  decidedBy = (key: string): string | undefined => this.settings.get(key)?.overridden?.source;
+  /** Whether a session that is open keeps what it had. */
+  isForNew = (key: string) => this.settings.get(key)?.apply === "next_session";
+  refusal = (key: string): Problem | undefined => this.refusals.get(key);
+
+  // Changing
+
+  /** Show `value` at once, and take it back when Servo refuses it. `null` removes the setting. */
+  set(key: string, value: Json | null) {
+    const old = this.settings.get(key);
+    if (old) this.settings.set(key, { ...old, set: value });
+    this.save(key, () =>
+      value === null ? this.server.ask("config.unset", { key }) : this.server.ask("config.set", { key, value }),
+    );
+  }
+
+  /** One of the settings of apps. */
+  setApp<K extends keyof Servo.AppSettings>(name: K, value: Servo.AppSettings[K]) {
+    if (this.app) this.app = { ...this.app, [name]: value };
+    const key = `app.${name}`;
+    const path = this.settings.has(key) ? key : APART + key;
+    this.save(key, () => this.server.ask("config.set", { key: path, value }));
+  }
+
+  /** The model of new sessions, as `provider/model`, with its effort. */
+  setModel(model: string, effort?: string) {
+    if (this.offers)
+      this.offers = {
+        ...this.offers, default: model,
+        providers: this.offers.providers.map((it) => ({
+          ...it,
+          models: it.models.map((one) =>
+            effort && `${it.name}/${one.id}` === model ? { ...one, effort } : one),
+        })),
+      };
+    this.save("model.default", () =>
+      this.server.ask("models.set_default", { model, ...(effort ? { effort } : {}) }), true);
+  }
+
+  /** The form has saved a provider, or another key for one. */
+  providerSaved() {
+    this.changes += 1;
+    this.host.settingsChanged();
+    void this.read();
+  }
+
+  removeProvider(name: string) {
+    this.providers = this.providers?.filter((it) => it.name !== name) ?? null;
+    this.save("providers", () => this.server.ask("providers.remove", { name }), true);
+  }
+
+  private save(key: string, run: () => Promise<unknown>, reads = false) {
+    this.changes += 1;
+    this.refusals.delete(key);
+    this.changed();
+    const done = this.writing.then(run);
+    this.writing = done.then(
+      () => {
+        this.host.settingsChanged();
+        if (reads) void this.read();
+      },
+      (error) => {
+        this.refusals.set(key, Problem.of(error));
+        this.changes += 1;
+        void this.read();
+      },
+    );
+  }
+
+  // Rules
+
+  private rulesOf = (at: "commands" | "files") => (this.own(`permissions.${at}`) ?? {}) as Rules;
+
+  /** The owner's rules, each for a command, or for reading or changing files. */
+  get rules(): { kind: RuleKind; glob: string; rule: Rule }[] {
+    const files = Object.entries(this.rulesOf("files")).flatMap(([glob, it]) => {
+      const { read, write } = typeof it === "string" ? { read: undefined, write: it } : it;
+      return [
+        ...(read ? [{ kind: "read" as const, glob, rule: read }] : []),
+        ...(write ? [{ kind: "write" as const, glob, rule: write }] : []),
+      ];
+    });
+    const commands = Object.entries(this.rulesOf("commands"));
+    return [...commands.map(([glob, rule]) => ({ kind: "commands" as const, glob, rule: rule as Rule })), ...files];
+  }
+
+  /** Set a rule, or take it away with `null`. What the glob says of other things stays. */
+  setRule(kind: RuleKind, glob: string, rule: Rule | null) {
+    const at = kind === "commands" ? "commands" : "files";
+    const rules = { ...this.rulesOf(at) };
+    if (kind === "commands") {
+      if (rule) rules[glob] = rule;
+      else delete rules[glob];
+    } else {
+      const old = rules[glob];
+      const both = { ...(typeof old === "string" ? { write: old } : old) };
+      if (rule) both[kind] = rule;
+      else delete both[kind];
+      if (both.read) rules[glob] = both;
+      else if (both.write) rules[glob] = both.write;
+      else delete rules[glob];
+    }
+    this.set(`permissions.${at}`, Object.keys(rules).length ? (rules as Json) : null);
+  }
+
+  get hosts(): string[] {
+    return (this.own("sandbox.network.allow") ?? []) as string[];
+  }
+  setHosts(hosts: string[]) {
+    this.set("sandbox.network.allow", hosts.length ? [...new Set(hosts)] : null);
+  }
+}

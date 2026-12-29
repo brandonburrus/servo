@@ -218,6 +218,7 @@ because nothing of the project runs or reaches a model.
 | Method | Params | Answer |
 |---|---|---|
 | `folders.open` | `path`, which the owner chose in the app | `root`, good for the calls below in this process |
+| `folders.trust` | `path`, and the owner's `answer` to what the call before asked | `needs`, as [`sessions.open`](#about-sessions) has it for `trust`. Without it, a session there does not ask. It opens none, so the [first start](mac-app.md#how-it-looks-and-moves) can ask before there is a model |
 | `files.list` | `root`, `path?`, `after?` | One folder's `entries`, at most 1,000, folders first, and `more`. Each has `name`, `kind` (`file`, `folder`, or `link`), `bytes`, and `ignored` or `denied` when it is. `after` is the name that the last page ended with |
 | `files.find` | `root`, `text` | At most 100 `paths` that match, best first, without hidden and ignored ones |
 | `files.read` | `root`, `path` | `kind` and `bytes`. For a `text`, UTF-8 of at most 4 MiB, also `text`, `lines`, and `sha256`. For a `picture` of at most 32 MiB, `data_b64`, `media_type`, and `sha256`. Else it is `large` or `other` |
@@ -344,7 +345,7 @@ Each takes `cwd` where the answer depends on the project.
 | `config.list` | Every setting as `/config` has it: `about`, `kind`, `default`, what the owner's config has `set`, what it is `overridden` by, and when a change applies. A config of the project at `cwd` that cannot be read is in `warnings`, and one that is not trusted is left out |
 | `config.app` | How much of a conversation the owner wants apps to show: `bash_verbosity` and `transcript_verbosity` |
 | `config.set`, `config.unset` | Take a `key`, and a JSON `value` to set. Nothing is written that Servo would refuse to read |
-| `providers.list`, `providers.presets`, `providers.check`, `providers.add`, `providers.remove`, `providers.test` | As [provider setup](provider-setup.md). `check` tries a provider and saves nothing. The key is `"none"`, `{"env": name}`, or `{"given": key}`. A given key goes to the keychain, and is in no log and no answer, a refusal of malformed parameters included |
+| `providers.list`, `providers.presets`, `providers.check`, `providers.add`, `providers.set_key`, `providers.reviewers`, `providers.remove`, `providers.test` | As [provider setup](provider-setup.md). `check` tries a provider and saves nothing. `set_key` gives the configured provider `name` another `key`, and keeps it only once the provider takes it. `reviewers` lists the models that [could check commands](provider-setup.md#who-checks-commands), with who would receive them: for a `setup` that is not added yet, or beside the default model. The key is `"none"`, `{"env": name}`, or `{"given": key}`. A given key goes to the keychain, and is in no log and no answer, a refusal of malformed parameters included |
 | `models.list`, `models.set_default` | Each provider's models, asked for again with `refresh`, and the model of new sessions, saved as `provider/model` with its effort. A provider that is not configured is refused |
 | `prompts.list`, `prompts.add` | The prompt history that the terminal shares, at most 1,000, the newest last |
 | `usage` | What sessions used, by day and model, for all of them or the project at `cwd`. It reads every log, so it can take seconds |

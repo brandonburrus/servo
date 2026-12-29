@@ -10313,6 +10313,22 @@ extension Servo {
         }
     }
 
+    /// What came of `TrustFolder`.
+    public struct FolderTrust: Codable, Hashable, Sendable {
+        /// What the owner has to be asked. Without it a session can be opened there.
+        public var needs: Servo.TrustNeed?
+
+        public init(
+            needs: Servo.TrustNeed? = nil
+        ) {
+            self.needs = needs
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case needs
+        }
+    }
+
     /// What came of asking for a fork.
     public enum ForkAnswer: Codable, Hashable, Sendable {
         case made(Servo.NewFork)
@@ -12765,6 +12781,25 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case root
+        }
+    }
+
+    /// List the models that could review commands in the permission mode `auto`. It writes
+    /// nothing.
+    public struct ListReviewers: Codable, Hashable, Sendable {
+        /// The first provider, which is not added yet, with the model that new sessions will
+        /// start on. The answer then has no choices when there is nothing to choose: the config
+        /// says already how commands are allowed, or nothing can review them.
+        public var setup: Servo.ProviderSetup?
+
+        public init(
+            setup: Servo.ProviderSetup? = nil
+        ) {
+            self.setup = setup
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case setup
         }
     }
 
@@ -19388,6 +19423,60 @@ extension Servo {
         }
     }
 
+    /// A provider to check, and then to add.
+    public struct ProviderSetup: Codable, Hashable, Sendable {
+        /// The API, for one that is not built in.
+        public var api: Swift.String?
+        /// Where it is, when that is not what its preset says.
+        public var baseUrl: Swift.String?
+        /// The effort that model is asked for, when it is not left to the model.
+        public var defaultEffort: Swift.String?
+        /// The model that new sessions start on from now on.
+        public var defaultModel: Swift.String?
+        public var key: Servo.SetupKey?
+        /// What the config calls it.
+        public var name: Swift.String
+        /// The permission mode that new sessions start in from now on.
+        public var permissions: Servo.PermissionMode?
+        public var preset: Swift.String?
+        /// The model of it that reviews commands from now on.
+        public var reviewer: Swift.String?
+
+        public init(
+            api: Swift.String? = nil,
+            baseUrl: Swift.String? = nil,
+            defaultEffort: Swift.String? = nil,
+            defaultModel: Swift.String? = nil,
+            key: Servo.SetupKey? = nil,
+            name: Swift.String,
+            permissions: Servo.PermissionMode? = nil,
+            preset: Swift.String? = nil,
+            reviewer: Swift.String? = nil
+        ) {
+            self.api = api
+            self.baseUrl = baseUrl
+            self.defaultEffort = defaultEffort
+            self.defaultModel = defaultModel
+            self.key = key
+            self.name = name
+            self.permissions = permissions
+            self.preset = preset
+            self.reviewer = reviewer
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case api
+            case baseUrl = "base_url"
+            case defaultEffort = "default_effort"
+            case defaultModel = "default_model"
+            case key
+            case name
+            case permissions
+            case preset
+            case reviewer
+        }
+    }
+
     /// A provider that answered.
     public struct ProviderTested: Codable, Hashable, Sendable {
         /// What it answered, and what is known of the models that the config names, in Markdown.
@@ -21771,6 +21860,121 @@ extension Servo {
         }
     }
 
+    /// A model that could review commands, and who is sent them when it does.
+    public struct ReviewerChoice: Codable, Hashable, Sendable {
+        /// It is made for decisions: it answers with probabilities and writes no reasons.
+        public var decides: Swift.Bool
+        /// It is the one that reviews while the config names no reviewer.
+        public var fallback: Swift.Bool
+        /// The probability from which a decision model's answer counts as a yes, written as a
+        /// number.
+        public var flagAbove: Swift.String?
+        /// As `provider/model`.
+        public var model: Swift.String
+        /// Those of them who are sent none today.
+        public var newTo: [Swift.String]
+        public var price: Servo.OfferedPrice?
+        /// What its provider calls itself.
+        public var provider: Swift.String
+        /// Who is sent the commands, in the order they go through. Nobody when it runs on this
+        /// machine.
+        public var receives: [Swift.String]
+        /// The provider to add before it can be asked.
+        public var setup: Servo.ProviderChoice?
+        /// What to call it.
+        public var title: Swift.String
+
+        public init(
+            decides: Swift.Bool = false,
+            fallback: Swift.Bool = false,
+            flagAbove: Swift.String? = nil,
+            model: Swift.String,
+            newTo: [Swift.String] = [],
+            price: Servo.OfferedPrice? = nil,
+            provider: Swift.String,
+            receives: [Swift.String] = [],
+            setup: Servo.ProviderChoice? = nil,
+            title: Swift.String
+        ) {
+            self.decides = decides
+            self.fallback = fallback
+            self.flagAbove = flagAbove
+            self.model = model
+            self.newTo = newTo
+            self.price = price
+            self.provider = provider
+            self.receives = receives
+            self.setup = setup
+            self.title = title
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case decides
+            case fallback
+            case flagAbove = "flag_above"
+            case model
+            case newTo = "new_to"
+            case price
+            case provider
+            case receives
+            case setup
+            case title
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            decides = try box.decodeIfPresent(Swift.Bool.self, forKey: .decides) ?? false
+            fallback = try box.decodeIfPresent(Swift.Bool.self, forKey: .fallback) ?? false
+            flagAbove = try box.decodeIfPresent(Swift.String.self, forKey: .flagAbove)
+            model = try box.decode(Swift.String.self, forKey: .model)
+            newTo = try box.decodeIfPresent([Swift.String].self, forKey: .newTo) ?? []
+            price = try box.decodeIfPresent(Servo.OfferedPrice.self, forKey: .price)
+            provider = try box.decode(Swift.String.self, forKey: .provider)
+            receives = try box.decodeIfPresent([Swift.String].self, forKey: .receives) ?? []
+            setup = try box.decodeIfPresent(Servo.ProviderChoice.self, forKey: .setup)
+            title = try box.decode(Swift.String.self, forKey: .title)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if decides != false { try box.encode(decides, forKey: .decides) }
+            if fallback != false { try box.encode(fallback, forKey: .fallback) }
+            try box.encodeIfPresent(flagAbove, forKey: .flagAbove)
+            try box.encode(model, forKey: .model)
+            if newTo != [] { try box.encode(newTo, forKey: .newTo) }
+            try box.encodeIfPresent(price, forKey: .price)
+            try box.encode(provider, forKey: .provider)
+            if receives != [] { try box.encode(receives, forKey: .receives) }
+            try box.encodeIfPresent(setup, forKey: .setup)
+            try box.encode(title, forKey: .title)
+        }
+    }
+
+    /// The models that could review commands.
+    public struct ReviewerChoices: Codable, Hashable, Sendable {
+        public var choices: [Servo.ReviewerChoice]
+        /// The same as `ProviderChoices::keeps_keys`.
+        public var keepsKeys: Swift.Bool
+        /// Whether a sandbox confines commands here, without which edits are reviewed too.
+        public var sandboxed: Swift.Bool
+
+        public init(
+            choices: [Servo.ReviewerChoice],
+            keepsKeys: Swift.Bool,
+            sandboxed: Swift.Bool
+        ) {
+            self.choices = choices
+            self.keepsKeys = keepsKeys
+            self.sandboxed = sandboxed
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case choices
+            case keepsKeys = "keeps_keys"
+            case sandboxed
+        }
+    }
+
     /// The model that reviews commands, and what it goes by.
     public struct ReviewerReport: Codable, Hashable, Sendable {
         public var allow: [Servo.PolicyEntry]
@@ -23520,6 +23724,27 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case effort
             case model
+        }
+    }
+
+    /// Give a configured provider another key, once the provider has taken it. Nothing is written
+    /// when it refuses the key or does not answer.
+    public struct SetProviderKey: Codable, Hashable, Sendable {
+        public var key: Servo.SetupKey
+        /// What the config calls the provider.
+        public var name: Swift.String
+
+        public init(
+            key: Servo.SetupKey,
+            name: Swift.String
+        ) {
+            self.key = key
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case key
+            case name
         }
     }
 
@@ -26099,6 +26324,26 @@ extension Servo {
         }
     }
 
+    /// Settle whether the project of a folder is trusted, before any session is opened there.
+    public struct TrustFolder: Codable, Hashable, Sendable {
+        /// What the owner said to the `FolderTrust::needs` of the call before.
+        public var answer: Servo.TrustAnswer?
+        public var path: Swift.String
+
+        public init(
+            answer: Servo.TrustAnswer? = nil,
+            path: Swift.String
+        ) {
+            self.answer = answer
+            self.path = path
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case answer
+            case path
+        }
+    }
+
     /// The project that the owner is asked to trust.
     public struct TrustNeed: Codable, Hashable, Sendable {
         /// What names all of it as it is now.
@@ -27726,6 +27971,11 @@ extension Servo.OpenFolder: ServoCall {
     public typealias Reply = Servo.FolderRoot
 }
 
+extension Servo.TrustFolder: ServoCall {
+    public static let method = "folders.trust"
+    public typealias Reply = Servo.FolderTrust
+}
+
 extension Servo.CancelGitHubSignIn: ServoCall {
     public static let method = "github.cancel"
     public typealias Reply = Servo.EmptyResult
@@ -27879,6 +28129,16 @@ extension Servo.ListChoices: ServoCall {
 extension Servo.RemoveProvider: ServoCall {
     public static let method = "providers.remove"
     public typealias Reply = Servo.ProviderRemoved
+}
+
+extension Servo.ListReviewers: ServoCall {
+    public static let method = "providers.reviewers"
+    public typealias Reply = Servo.ReviewerChoices
+}
+
+extension Servo.SetProviderKey: ServoCall {
+    public static let method = "providers.set_key"
+    public typealias Reply = Servo.ProviderChecked
 }
 
 extension Servo.TestProvider: ServoCall {

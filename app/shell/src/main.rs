@@ -1,4 +1,4 @@
-//! The window around the page. It runs `servo rpc`, keeps two small files, and shows the menus. What
+//! The windows around the page. It runs `servo rpc`, keeps a few small files, and shows the menus. What
 //! the page may ask of it is all in `commands`.
 
 mod commands;
@@ -25,6 +25,10 @@ fn main() {
             commands::open_link,
             commands::reveal,
             commands::look,
+            commands::prefer,
+            commands::fonts,
+            commands::open_settings,
+            commands::settings_changed,
             commands::quit,
         ])
         .setup(|app| {
@@ -32,21 +36,29 @@ fn main() {
             menu::set(app.handle(), &look)?;
             let window = look::window(app.handle())?;
             look.show(&window)?;
+            look.color(app.handle());
             app.manage(std::sync::Mutex::new(look));
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Sessions go on without a window, and the Dock brings it back.
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+            match event {
+                // Sessions go on without a window, and the Dock brings it back.
+                WindowEvent::CloseRequested { api, .. } if window.label() == look::MAIN => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                WindowEvent::Destroyed => {
+                    let (app, label) = (window.app_handle().clone(), window.label().to_owned());
+                    std::thread::spawn(move || app.state::<servo::Servo>().close(&label));
+                }
+                _ => {}
             }
         })
         .build(tauri::generate_context!())
         .expect("the app starts")
         .run(|app, event| {
             if let RunEvent::Reopen { .. } = event
-                && let Some(window) = app.get_webview_window("main")
+                && let Some(window) = app.get_webview_window(look::MAIN)
             {
                 let _ = window.show();
                 let _ = window.set_focus();
