@@ -1,0 +1,58 @@
+name: Chromium prototype
+# Thrown away once it has answered: Chromium as a view in a Tauri app, on a Mac.
+on:
+  push:
+    branches: ["agents/project-thread-htctgq"]
+    paths: ["app/chromium-try/**", ".github/workflows/chromium-try.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: chromium-try
+  cancel-in-progress: true
+jobs:
+  try:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app/chromium-try
+    env:
+      CEF_PATH: ${{ github.workspace }}/cef
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          cache-workspaces: app/chromium-try
+      - name: Build
+        run: |
+          command -v ninja || brew install --quiet ninja
+          cargo build --release --locked --bins
+      - name: Put it together, both ways
+        run: |
+          CEF=$(dirname "$(find "$CEF_PATH" -maxdepth 4 -name 'Chromium Embedded Framework.framework' | head -1)")
+          python3 test/bundle.py target/release "$CEF" /tmp/inside inside
+          python3 test/bundle.py target/release "$CEF" /tmp/beside beside
+          mkdir -p /tmp/out && cp "$CEF/LICENSE.txt" /tmp/out/ || true
+      - name: Try it
+        run: |
+          IN="/tmp/inside/Chromium Try.app"; BY="/tmp/beside/Chromium Try.app"; H=/tmp/beside/beside/Chromium.app
+          python3 test/try.py full "$BY" "$H" /tmp/out/beside || true
+          python3 test/try.py full "$IN" "$IN" /tmp/out/inside || true
+          python3 test/try.py outside "$BY" "$H" /tmp/out/beside || true
+          python3 test/try.py quiet "$BY" "$H" /tmp/out/beside 420 > /dev/null &
+          python3 test/try.py asks "$BY" "$H" /tmp/out/beside 420 > /dev/null &
+          wait
+          cat /tmp/out/beside/quiet.json /tmp/out/beside/asks.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: seen
+          path: |
+            /tmp/out/**/*.json
+            /tmp/out/**/*.png
+            /tmp/out/**/*.log
+            /tmp/out/**/*.stderr

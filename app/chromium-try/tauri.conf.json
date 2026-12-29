@@ -1,0 +1,8 @@
+{
+  "productName": "Chromium Try",
+  "version": "0.0.0",
+  "identifier": "dev.getservo.chromium-try",
+  "build": { "frontendDist": "page" },
+  "app": { "macOSPrivateApi": true, "windows": [], "security": { "csp": "default-src 'none'; style-src 'unsafe-inline'" } },
+  "bundle": { "active": false }
+}
