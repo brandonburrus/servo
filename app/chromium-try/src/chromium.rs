@@ -66,6 +66,8 @@ pub struct Start {
     pub proxy: String,
     pub quiet: bool,
     pub net_log: Option<PathBuf>,
+    /// Take Chromium out of memory at the end, as the package does by itself.
+    pub unload: bool,
 }
 
 struct Tab {
@@ -75,6 +77,7 @@ struct Tab {
 
 thread_local! {
     static LOADER: RefCell<Option<library_loader::LibraryLoader>> = const { RefCell::new(None) };
+    static RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static TABS: RefCell<HashMap<String, Tab>> = RefCell::new(HashMap::new());
     static CONTEXTS: RefCell<HashMap<String, RequestContext>> = RefCell::new(HashMap::new());
 }
@@ -148,7 +151,13 @@ pub fn start(start: Start) {
     if !loaded {
         return;
     }
-    LOADER.set(Some(loader));
+    if start.unload {
+        LOADER.set(Some(loader));
+    } else {
+        // Dropping it takes Chromium out of the process while things of it are still in use.
+        std::mem::forget(loader);
+    }
+    RUNNING.set(true);
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let args = args::Args::new();
     let mut app = TryApp::new(start.clone());
@@ -306,8 +315,7 @@ pub fn close(tab: &str) {
 }
 
 pub fn stop() {
-    let running = LOADER.with_borrow(Option::is_some);
-    if !running {
+    if !RUNNING.replace(false) {
         return;
     }
     let names: Vec<_> = TABS.with_borrow(|all| all.keys().cloned().collect());

@@ -39,6 +39,7 @@ fn act(app: &AppHandle, line: &Value) {
             data: text(line, "data").into(),
             proxy: text(line, "proxy"),
             quiet: line["quiet"].as_bool().unwrap_or(true),
+            unload: line["unload"].as_bool().unwrap_or(false),
             net_log: line["net_log"].as_str().map(Into::into),
         }),
         "open" => {

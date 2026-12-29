@@ -1,10 +1,11 @@
 """Tries one thing and writes what it saw. It judges nothing that it did not see.
 
-try.py full|quiet|asks|outside <app> <Chromium's holder> <out> [seconds]
+try.py full|quiet|asks|unload|outside <app> <Chromium's holder> <out> [seconds]
 
 full     what a browser in the app needs
 quiet    waits, with everything switched off that Chromium would ask Google for
 asks     the same without switching anything off, to show that `quiet` would notice
+unload   quits as the `cef` package would, by taking Chromium out of memory
 outside  Chromium beside the app, without telling it so
 """
 
@@ -78,7 +79,7 @@ def main() -> None:
     watch = Connections(app)
     app.say(
         do="start", bundle=str(holder), as_main_bundle=what != "outside", data=str(data),
-        proxy=proxy.address, quiet=quiet, net_log=str(net),
+        proxy=proxy.address, quiet=quiet, net_log=str(net), unload=what == "unload",
     )
     seen["loaded"], seen["initialized"] = app.wait("loaded"), app.wait("initialized")
     seen["ready"] = bool(app.wait("ready", 20))
@@ -98,7 +99,7 @@ def main() -> None:
 
     if what == "full" and app.process.poll() is None:
         full(app, seen, out, site, udp, canary, proxy, tab, here)
-    elif what != "outside" and page:
+    elif what in ("quiet", "asks") and page:
         # What makes a browser ask: typing, a password, an address, a card, a page that fails, a
         # foreign language, and time.
         app.script("a", "document.getElementById('a').focus()")
@@ -134,8 +135,8 @@ def main() -> None:
     seen["said"] = app.events[-25:]
     seen["errors"] = (out / f"{what}.stderr").read_text(errors="replace")[-4000:]
     if app.process.returncode < 0:
-        time.sleep(15)  # macOS takes a while to write its report.
-    for report in (Path.home() / "Library/Logs/DiagnosticReports").glob("Chromium Try*"):
+        time.sleep(25)  # macOS takes a while to write its report.
+    for report in (Path.home() / "Library/Logs/DiagnosticReports").rglob("*.ips"):
         if report.stat().st_mtime > started:
             seen.setdefault("crash reports", []).append(crash(report))
     (out / f"{what}.json").write_text(json.dumps(seen, indent=1))
@@ -213,8 +214,8 @@ def full(app, seen, out, site, udp, canary, proxy, tab, here) -> None:  # noqa: 
         press = out / "press"
         subprocess.run(["swiftc", "-o", press, HERE / "press.swift"], check=True, capture_output=True)
         owner = sum(it.get("event") == "owner" for it in app.events)
-        # The window is at 40, 60, its title bar is 32 high, and the view starts 40 below that.
-        base = (40 + 450, 60 + 32 + 40)
+        # The window is at 40, 60, and the view starts 40 below its top.
+        base = (40 + 450, 60 + 40)
         subprocess.run([press, str(base[0] + x), str(base[1] + y), ""])
         subprocess.run([press, str(base[0] + fx), str(base[1] + fy), "by hand é"])
         time.sleep(1)

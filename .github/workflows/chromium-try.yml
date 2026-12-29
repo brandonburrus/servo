@@ -40,13 +40,9 @@ jobs:
       - name: Inside the app
         if: always()
         run: python3 test/try.py full "/tmp/inside/Chromium Try.app" "/tmp/inside/Chromium Try.app" /tmp/out/inside
-      - name: What it weighs
+      - name: Quitting as the package does
         if: always()
-        run: |
-          cd /tmp/inside && ditto -c -k --keepParent "Chromium Try.app" /tmp/app.zip && ls -l /tmp/app.zip
-          tar -cJf /tmp/app.tar.xz "Chromium Try.app" && ls -l /tmp/app.tar.xz
-          cd "Chromium Try.app/Contents/Frameworks/Chromium Embedded Framework.framework"
-          du -shL . Libraries Resources "Chromium Embedded Framework"; du -skL Resources/* | sort -rn | head -8
+        run: python3 test/try.py unload "/tmp/inside/Chromium Try.app" "/tmp/inside/Chromium Try.app" /tmp/out/inside
       - name: What goes to Google
         if: always()
         run: |
@@ -56,7 +52,7 @@ jobs:
           wait
           cat /tmp/out/inside/quiet.json /tmp/out/inside/asks.json
         env:
-          SECONDS_TO_WAIT: "150"
+          SECONDS_TO_WAIT: "600"
       - name: Pictures
         if: always()
         run: |
