@@ -1177,7 +1177,9 @@ The `auto_merge` plugin writes what it did, for the pull request in `number`:
 | `kind` | `data` |
 |---|---|
 | `auto_merge.started`, `auto_merge.changed` | The settings |
-| `auto_merge.fix` | The causes, the turn, the commits, and what became of each comment |
+| `auto_merge.push` | The `commits`, the `turn` if the model pushed with its command, and the `causes` it was last woken for |
+| `auto_merge.comment` | The comment, and whether it was `replied` to and `resolved` |
+| `auto_merge.rerun` | The `check` that runs again, and its `commit` |
 | `auto_merge.paused`, `auto_merge.stopped` | The `reason` |
 | `auto_merge.merged` | The commit, the merge commit, the method, and in `by` who said yes |
 | `auto_merge.refused` | The commit and the reason GitHub gave |

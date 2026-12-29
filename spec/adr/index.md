@@ -129,7 +129,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0119 | [A call that would leave a process behind is not run](0119-a-call-leaves-no-process-behind.md) | Accepted, amends 0036 | 2026-12-27 |
 | 0120 | [A long command becomes a job](0120-a-long-command-becomes-a-job.md) | Accepted, amends 0036 | 2026-12-27 |
 | 0121 | [Merging the release pull request starts the release](0121-merging-the-release-pull-request-releases.md) | Accepted, amends 0014, 0081, 0114 | 2026-12-27 |
-| 0122 | [In auto-merge the model fixes, and Servo pushes and merges](0122-servo-pushes-and-merges-for-the-owner.md) | Accepted, amends 0110, amended by 0144 | 2026-12-27 |
+| 0122 | [In auto-merge the model fixes, and Servo pushes and merges](0122-servo-pushes-and-merges-for-the-owner.md) | Superseded by 0147 | 2026-12-27 |
 | 0123 | [Memory belongs to the owner, and the model keeps it](0123-memory-is-the-owners-and-the-model-keeps-it.md) | Accepted | 2026-12-27 |
 | 0124 | [Reflection edits memory by itself, and proposes every other change](0124-reflection-edits-memory-and-proposes-the-rest.md) | Proposed, amends 0043, 0109 | 2026-12-27 |
 | 0125 | [User-level context files come from the Servo home](0125-user-level-context-files.md) | Accepted | 2026-12-28 |
@@ -150,6 +150,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0140 | [Servo refuses a few commands by itself, in every mode](0140-servo-refuses-a-few-commands-by-itself.md) | Accepted, amends 0054 | 2026-12-28 |
 | 0142 | [A session keeps its system prompt and tells the model what changed](0142-a-session-keeps-its-prompt-and-is-told-what-changed.md) | Accepted, amends 0101 | 2026-12-28 |
 | 0143 | [auto is the default permission mode, and a small model reviews when nobody chose one](0143-auto-is-the-default-mode.md) | Accepted, amends 0054, 0064 | 2026-12-28 |
-| 0144 | [Servo's sign-in to GitHub can write, so that auto-merge needs no gh](0144-servos-sign-in-can-write.md) | Accepted, amends 0110, 0122 | 2026-12-28 |
+| 0144 | [Servo's sign-in to GitHub can write, so that auto-merge needs no gh](0144-servos-sign-in-can-write.md) | Accepted, amends 0110, 0122, amended by 0147 | 2026-12-28 |
 | 0145 | [A pull request may merge without the newest main, and CodeQL runs at night](0145-main-tests-what-was-merged-together.md) | Accepted, amends 0091 | 2026-12-29 |
 | 0146 | [The model or the user acts, and Servo tells the model what it needs to know](0146-the-model-or-the-user-acts.md) | Accepted | 2026-12-29 |
+| 0147 | [In auto-merge the model looks after the pull request, and Servo watches, guards, and merges](0147-the-model-looks-after-its-pull-request.md) | Accepted, supersedes 0122, amends 0144 | 2026-12-29 |

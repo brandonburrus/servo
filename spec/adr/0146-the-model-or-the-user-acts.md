@@ -40,7 +40,8 @@ started it had to find out what the commit was.
 
 - An agent that forgets to commit costs one more turn.
 - Worktrees of stopped agents stay until somebody commits or discards what is in them, and take up disk space.
-- A feature in which Servo would act by itself needs a look at this decision first. [Auto-merge](../tech/auto-merge.md) and [workflows](../tech/workflows.md) are held to it as well.
+- A feature in which Servo would act by itself needs a look at this decision first. For auto-merge that is [ADR-0147](0147-the-model-looks-after-its-pull-request.md), and
+  [workflows](../tech/workflows.md) are held to it as well.
 
 ## Related
 

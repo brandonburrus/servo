@@ -33,7 +33,7 @@ fn what_needs_gh_says_so() {
             .map(|switch| switch.label)
             .collect()
     };
-    assert_eq!(labels(true)[4], "Reply with what was done (posts as you)");
+    assert_eq!(labels(true)[4], "Let it reply to comments (posts as you)");
     assert!(labels(false)[3].ends_with("Needs gh, which is not installed"));
     assert!(!labels(false)[1].contains("gh"));
 }
