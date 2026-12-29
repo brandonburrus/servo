@@ -149,6 +149,27 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     };
   };
 
+  /** Who checks commands in `Auto`: only some models can, and Servo has one that it takes by itself. */
+  const reviewer = (): Row => {
+    const own = role("model.permissions", "Checked by", "Chosen by Servo");
+    const at = it.value("model.permissions");
+    const now = it.reviewers.find((one) => (at ? one.model === at : one.fallback));
+    const sees = "the command, your messages and the rules";
+    const help = [
+      !at && now && `Now ${now.title}`,
+      now?.decides ? `It sees ${sees}, and gives no reason` : `It sees ${sees}, and gives its reason`,
+      now?.receives?.length && `They are sent to ${now.receives.join(" and ")}`,
+    ].filter(Boolean).join(". ");
+    const row = { ...own, ...kept("model.permissions", "Checked by", help) };
+    if (!it.reviewers.length || own.control?.is !== "menu") return row;
+    const names = it.reviewers.map((one, n): Choice => ({
+      id: one.model, name: one.title, provider: one.model.split("/")[0]!,
+      head: it.reviewers[n - 1]?.provider === one.provider ? undefined : one.provider,
+    }));
+    const other = at && !now ? [{ id: String(at), name: nameOf(String(at)), provider: String(at).split("/")[0]! }] : [];
+    return { ...row, control: { ...own.control, choices: [own.control.choices[0]!, ...other, ...names] } };
+  };
+
   // General
 
   const app = it.app;
@@ -328,7 +349,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     },
     {
       name: "Auto", rows: [
-        role("model.permissions", "Checked by", "Chosen by Servo", "It sees the command, your messages and the rules, and gives its reason"),
+        reviewer(),
         {
           ...kept("permissions.read_only_commands", "Skip the check for commands that only read", "Manual doesn’t ask about them either"),
           control: flip("permissions.read_only_commands", true),

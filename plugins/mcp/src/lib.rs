@@ -1,6 +1,7 @@
 //! MCP client plugin.
 
 mod admin;
+mod app;
 mod args;
 mod changes;
 mod client;
@@ -31,9 +32,10 @@ mod surface;
 mod testing;
 
 pub use admin::{
-    Row, RowStatus, Toggle, ToolInfo, add_edit, forget_login, login, logout, overridden, overview,
-    remove_edit, toggle_edit, tools,
+    Row, RowStatus, Toggle, ToolInfo, add_edit, forget_login, login, login_by, logout, overridden,
+    overview, remove_edit, toggle_edit, tools,
 };
+pub use app::{checked, listed, sign_in};
 pub use config::{
     Address, Entry, MAX_NAME_LEN, OAuthConfig, Resolved, ServerDef, Shadowed, Transport,
     ValueSource, is_valid_name, is_valid_secret_name, parse_server, resolve,

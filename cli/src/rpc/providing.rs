@@ -3,21 +3,18 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::connection::Call;
 use servo_agent_sdk::protocol::rpc::{
     AddProvider, CheckProvider, DefaultModelSet, ListChoices, ListModels, ListProviders,
-    ProviderList, ProviderTested, RemoveProvider, SetDefaultModel, TestProvider,
+    ListReviewers, ProviderList, ProviderTested, RemoveProvider, SetDefaultModel, SetProviderKey,
+    TestProvider,
 };
 use servo_agent_sdk::{
     Error, ModelOffers, ProviderAdded, ProviderAdmin as _, ProviderChecked, ProviderChoices,
-    ProviderRemoved, RpcError,
+    ProviderRemoved, ReviewerChoices, RpcError,
 };
 
 use super::{App, refusal};
 use crate::providers::admin::Admin;
-
-/// The calls that a key can be in.
-pub(super) const HOLD_A_KEY: [&str; 2] = [CheckProvider::METHOD, AddProvider::METHOD];
 
 type Result<T> = std::result::Result<T, RpcError>;
 
@@ -63,6 +60,20 @@ pub(super) async fn check(app: Arc<App>, asked: CheckProvider) -> Result<Provide
 pub(super) async fn add(app: Arc<App>, asked: AddProvider) -> Result<ProviderAdded> {
     let admin = app.admin();
     admin.add(&asked.setup).await.map_err(refusal)
+}
+
+pub(super) async fn set_key(app: Arc<App>, asked: SetProviderKey) -> Result<ProviderChecked> {
+    let admin = app.admin();
+    admin.set_key(asked.name, asked.key).await.map_err(refusal)
+}
+
+pub(super) async fn reviewers(app: Arc<App>, asked: ListReviewers) -> Result<ReviewerChoices> {
+    let admin = app.admin();
+    let choices = match &asked.setup {
+        Some(setup) => admin.first_reviewers(setup).await,
+        None => admin.reviewers_beside_default().await,
+    };
+    choices.map_err(refusal)
 }
 
 pub(super) async fn remove(app: Arc<App>, asked: RemoveProvider) -> Result<ProviderRemoved> {

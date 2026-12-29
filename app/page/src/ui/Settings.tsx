@@ -5,6 +5,7 @@ import type { Settings } from "../model/settings";
 import { useStore } from "../model/store";
 import { useLight } from "./App";
 import { Icon, Line, Logo, Ui } from "./icons";
+import { ProviderForm } from "./ProviderForm";
 import { Lights } from "./Sidebar";
 
 const isPage = (name: string): name is PageId => (PAGES as readonly string[]).includes(name);
@@ -354,29 +355,29 @@ const Sample = () => (
 function Provider({ settings, name, leave }: { settings: Settings; name: string; leave: () => void }) {
   const [asks, setAsks] = useState(false);
   return (
-    <section>
-      <div className="card2">
-        <div className="srow">
-          <span style={{ flex: 1, minWidth: 0 }}>
-            <span className="lb">{name ? "Change its key or address in a terminal" : "Add one in a terminal"}</span>
-            <code className="cod">servo provider add</code>
-          </span>
+    <>
+      <section style={{ gap: 0 }}>
+        <ProviderForm
+          server={settings.server} {...(name ? { provider: name } : {})}
+          done={(saved) => { if (saved) settings.providerSaved(); leave(); }}
+        />
+      </section>
+      {name && (
+        <div className="card2">
+          <div className="srow">
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span className="lb">{asks ? "Remove it from Servo?" : "Remove this provider"}</span>
+              <span className="hp">{asks ? "Sessions that use its models can’t go on with them. A key that Servo keeps for it is deleted" : "Its sessions stay"}</span>
+            </span>
+            {asks ? (
+              <>
+                <button type="button" className="ch lt" autoFocus onClick={() => setAsks(false)}>Cancel</button>
+                <button type="button" className="ch lt" style={{ color: "var(--bad)" }} onClick={() => { settings.removeProvider(name); leave(); }}>Remove</button>
+              </>
+            ) : <button type="button" className="ch lt" onClick={() => setAsks(true)}>Remove…</button>}
+          </div>
         </div>
-        {name && (
-        <div className="srow">
-          <span style={{ flex: 1, minWidth: 0 }}>
-            <span className="lb">{asks ? "Remove it from Servo?" : "Remove this provider"}</span>
-            <span className="hp">{asks ? "Sessions that use its models can’t go on with them. A key that Servo keeps for it is deleted" : "Its sessions stay"}</span>
-          </span>
-          {asks ? (
-            <>
-              <button type="button" className="ch lt" autoFocus onClick={() => setAsks(false)}>Cancel</button>
-              <button type="button" className="ch lt" style={{ color: "var(--bad)" }} onClick={() => { settings.removeProvider(name); leave(); }}>Remove</button>
-            </>
-          ) : <button type="button" className="ch lt" onClick={() => setAsks(true)}>Remove…</button>}
-        </div>
-        )}
-      </div>
-    </section>
+      )}
+    </>
   );
 }

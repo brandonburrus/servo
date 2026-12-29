@@ -210,7 +210,10 @@ export function NeedCard({ at, need }: { at: Conversation; need: Servo.Need }) {
       );
     }
     case "provider":
-      return card("No model is set up yet", "Run `servo` in a terminal once to choose a provider and a model.", again);
+      return card(
+        "No model is set up yet", "Choose who runs your models, and which one you start with.",
+        <>{cancel}<span style={{ flex: 1 }} />{go("Set up a model…", () => at.setUp())}</>,
+      );
     case "stop_old":
       return card(
         `This session runs with Servo ${spelled(need.version)}`,

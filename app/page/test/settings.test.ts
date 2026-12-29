@@ -126,6 +126,25 @@ describe.skipIf(!SERVO)("Servo's settings", { timeout: 30_000 }, () => {
       expect(row.help).toContain("SERVO_MODEL");
     }, { SERVO_MODEL: "mock/scenario" }));
 
+  test("only models that can check commands are offered for that, and who is sent them is said", () =>
+    inWorld(async (settings, world, pages) => {
+      const price = { input_micros: 1, output_micros: 1, conversation_micros: 0 };
+      await settings.read();
+      settings.reviewers = [
+        { model: "anthropic/small", title: "Small", provider: "Anthropic", fallback: true, price, receives: ["Anthropic"] },
+        { model: "typesafe/jev-1.16", title: "Jev 1.16", provider: "TypeSafe", decides: true, price, receives: ["TypeSafe"] },
+      ];
+      const row = rowOf(pages(), "model.permissions");
+      if (row.control?.is !== "menu") throw new Error("not a menu");
+      expect(row.control.choices.map((it) => [it.name, it.head])).toEqual([
+        ["Chosen by Servo", undefined], ["Small", "Anthropic"], ["Jev 1.16", "TypeSafe"],
+      ]);
+      expect(row.help).toMatch(/^Now Small\. .*gives its reason\. They are sent to Anthropic/);
+      row.control.set("typesafe/jev-1.16");
+      expect(rowOf(pages(), "model.permissions").help).toMatch(/^It sees .*gives no reason\. They are sent to TypeSafe/);
+      await until("it is kept", () => configOf(world).model?.permissions === "typesafe/jev-1.16");
+    }));
+
   test("the search finds settings on every page", () =>
     inWorld(async (_, __, pages) => {
       expect(found(pages(), " TOKENS ").map((it) => it.name)).toEqual(["Budgets: stop a session at"]);

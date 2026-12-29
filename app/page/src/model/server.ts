@@ -15,6 +15,9 @@ export class Problem extends Error {
   static gone = () => new Problem("Servo is starting again", undefined, "gone");
 }
 
+/** The app started without what the owner's shell sets. */
+export const SILENT = new Problem("Your login shell didn't answer", "Keys and tools that its startup files set are missing. Open the app again.", "warning");
+
 type AppCalls = Servo.AppCalls;
 type SessionCalls = Servo.SessionCalls;
 type Then<Reply> = (answer: Reply | Problem) => void;
@@ -205,6 +208,35 @@ export class Server extends Store {
     return new Promise<AppCalls[M]["reply"]>((done, fail) =>
       this.call(method, params, (it) => (it instanceof Problem ? fail(it) : done(it))),
     );
+  }
+
+  /** Wait until it answers. */
+  ready(): Promise<Servo.Welcome> {
+    return new Promise((done, fail) => {
+      const look = () => {
+        const { state } = this;
+        if (state.is === "starting") return false;
+        if (state.is === "ready") done(state.welcome);
+        else fail(state.problem);
+        return true;
+      };
+      if (look()) return;
+      const leave = this.subscribe(() => {
+        if (look()) leave();
+      });
+    });
+  }
+
+  /** Ask for something that changes nothing, as soon as it answers, and once more when it ended meanwhile. */
+  async again<M extends keyof AppCalls>(method: M, params: AppCalls[M]["params"]): Promise<AppCalls[M]["reply"]> {
+    await this.ready();
+    try {
+      return await this.ask(method, params);
+    } catch (error) {
+      if (Problem.of(error).code !== "gone") throw error;
+      await this.ready();
+      return this.ask(method, params);
+    }
   }
 
   askIn<M extends keyof SessionCalls>(handle: string, method: M, params: SessionCalls[M]["params"]) {

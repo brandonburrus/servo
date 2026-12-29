@@ -1,5 +1,5 @@
 import type * as Servo from "servo-protocol";
-import { MODELS } from "./scene-data";
+import { MODELS, REVIEWERS } from "./scene-data";
 
 const setting = (key: string, more: Partial<Servo.ConfigSetting> = {}): Servo.ConfigSetting => ({
   key, about: "", apply: "reload", kind: "json", ...more,
@@ -48,5 +48,6 @@ export const SETTINGS: Record<string, unknown> = {
     ...MODELS,
     providers: [...MODELS.providers, { name: "openrouter", display_name: "OpenRouter", state: { is: "key_refused", key: "$OPENROUTER_API_KEY" }, models: [] }],
   } satisfies Servo.ModelOffers,
+  "providers.reviewers": REVIEWERS,
   usage: { sessions: 212, deleted: 0, unplaced: 0, rows: [used(12, 52.65), used(1, 25.19), used(0, 6.21)] } satisfies Servo.UsageReport,
 };

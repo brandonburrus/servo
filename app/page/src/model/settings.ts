@@ -19,6 +19,8 @@ export class Settings extends Store implements Listener {
   app: Servo.AppSettings | null = null;
   offers: Servo.ModelOffers | null = null;
   providers: Servo.ConfiguredProvider[] | null = null;
+  /** The models that can check commands in `Auto`. */
+  reviewers: Servo.ReviewerChoice[] = [];
   /** `null` until it was asked for and read, which can take seconds. */
   usage: Servo.UsageReport | null = null;
   fonts = { text: [] as string[], code: [] as string[] };
@@ -75,6 +77,12 @@ export class Settings extends Store implements Listener {
         this.offers = it;
         this.changed();
       }, () => {});
+    const reviewers = () =>
+      server.ask("providers.reviewers", {}).then((it) => {
+        // One of a provider that is not added yet would need its key first.
+        this.reviewers = it.choices.filter((one) => !one.setup);
+        this.changed();
+      }, () => {});
     try {
       for (;;) {
         await this.writing;
@@ -97,7 +105,7 @@ export class Settings extends Store implements Listener {
       this.problem = problem;
       this.changed();
     }
-    await models();
+    await Promise.all([models(), reviewers()]);
   }
 
   readUsage() {
@@ -156,6 +164,12 @@ export class Settings extends Store implements Listener {
       };
     this.save("model.default", () =>
       this.server.ask("models.set_default", { model, ...(effort ? { effort } : {}) }), true);
+  }
+
+  /** The form has saved a provider, or another key for one. */
+  providerSaved() {
+    this.host.settingsChanged();
+    void this.read();
   }
 
   removeProvider(name: string) {

@@ -236,8 +236,8 @@ export const Told = ({ text, hint, isError = false }: { text: string; hint?: str
 );
 
 export const RowView = memo(
-  function RowView({ whole, at, cost, remedies, reply }: {
-    whole: Whole; at: Conversation; cost: string | null; remedies: Remedy[]; reply: () => string; level: string;
+  function RowView({ whole, at, cost, remedies, next, reply }: {
+    whole: Whole; at: Conversation; cost: string | null; remedies: Remedy[]; next: Remedy | null; reply: () => string; level: string;
   }): ReactNode {
     if ("inside" in whole) return <FoldRow row={whole.row} inside={whole.inside} at={at} />;
     const { row } = whole;
@@ -260,7 +260,7 @@ export const RowView = memo(
             <Told isError text={block.text} hint={block.hint} />
             {remedies.length > 0 && (
               <span className="fb">
-                {remedies.map((it) => <button key={it} type="button" className="ch sml" onClick={() => void at.take(it)}>{remedyName(it)}</button>)}
+                {remedies.map((it) => <button key={it} type="button" className={`ch ${it === next ? "go" : "sml"}`} style={it === next ? { height: 30 } : undefined} onClick={() => void at.take(it)}>{remedyName(it)}</button>)}
               </span>
             )}
           </section>
@@ -294,7 +294,7 @@ export const RowView = memo(
   },
   (one, other) =>
     one.cost === other.cost && one.level === other.level && one.at === other.at &&
-    one.remedies.join() === other.remedies.join() && one.whole.row === other.whole.row &&
+    one.remedies.join() === other.remedies.join() && one.next === other.next && one.whole.row === other.whole.row &&
     ("inside" in one.whole ? one.whole.inside : []).every((it, n) => it === ("inside" in other.whole ? other.whole.inside[n] : null)) &&
     ("inside" in one.whole ? one.whole.inside.length : 0) === ("inside" in other.whole ? other.whole.inside.length : 0),
 );
