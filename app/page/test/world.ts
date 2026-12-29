@@ -54,6 +54,15 @@ export class NodeHost implements Host {
   async chooseFolder() {
     return null;
   }
+  async chooseFiles() {
+    return [];
+  }
+  async copiedFiles() {
+    return [];
+  }
+  drops() {
+    return () => {};
+  }
   openLink() {}
   reveal() {}
   edit() {}

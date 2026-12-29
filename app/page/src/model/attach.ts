@@ -17,7 +17,7 @@ export interface Attached {
   /** The first lines, to show. */
   start?: string | undefined;
   excerpt?: Servo.Excerpt | undefined;
-  /** What Servo already holds of a message that was taken back. */
+  /** What Servo holds of a message that another surface sent and that was taken back here. */
   staged?: string | undefined;
 }
 
@@ -45,6 +45,9 @@ const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const isInside = (path: string | null): path is string => path !== null && !path.startsWith("/");
 const rangeOf = ({ excerpt }: Omit<Attached, "tag">): [number, number] | null =>
   excerpt ? [excerpt.first, excerpt.last] : null;
+const isSame = (one: Omit<Attached, "tag">, other: Omit<Attached, "tag">) =>
+  one.path === other.path && one.data === other.data && one.staged === other.staged && one.excerpt?.text === other.excerpt?.text &&
+  !!one.excerpt?.old === !!other.excerpt?.old;
 const startOf = (text: string) => text.split("\n", SHOWN_LINES).map((it) => it.slice(0, 200)).join("\n");
 
 export function base64Of(bytes: Uint8Array): string {
@@ -160,7 +163,7 @@ export class Attachments {
     const lines = rangeOf(it);
     const isFree = (tag: string) => {
       const other = this.held.get(tag);
-      return !other || (other.path === it.path && other.data === it.data && other.excerpt?.text === it.excerpt?.text);
+      return !other || isSame(other, it);
     };
     const parts = (it.path ?? it.name).split("/").filter(Boolean);
     for (let from = parts.length - 1; from >= 0; from -= 1) {
@@ -189,8 +192,7 @@ export class Attachments {
       const tags = found.map((it) => {
         // Servo and the model know what is in the project by its path there.
         const tag = isInside(it.path) ? tagOf(it.path) : this.freeTag(it);
-        this.held.set(tag, { ...it, tag });
-        return tag;
+        return this.holds(tag, it);
       });
       put(`${tags.join(" ")} `);
     }).finally(() => {
@@ -223,11 +225,19 @@ export class Attachments {
     return { name: own, path: null, is: kindOf(media), data: base64Of(bytes), media, bytes: bytes.length };
   }
 
+  /** What was read for a message that is gone goes with this one. */
+  addAgain(it: Attached) {
+    this.held.set(it.tag, it);
+  }
+
   /** Name lines that the owner selected, as the text does then. */
   addLines(excerpt: Servo.Excerpt): string {
     const own = { name: baseOf(excerpt.path), path: excerpt.path, is: "lines", start: startOf(excerpt.text), excerpt } as const;
-    const tag = this.freeTag(own);
-    this.held.set(tag, { ...own, tag });
+    return this.holds(this.freeTag(own), own);
+  }
+
+  private holds(tag: string, it: Omit<Attached, "tag">): string {
+    this.held.set(tag, { ...it, tag });
     return tag;
   }
 
@@ -267,23 +277,59 @@ export class Attachments {
     return { files: all.filter((it) => (it.data || it.staged) && isNew(it)), excerpts: lines, expand };
   }
 
-  /** The message was sent, so its files are not the draft's any more. */
-  clear() {
-    this.held.clear();
-    this.none.clear();
-    this.past.clear();
-    this.marks = [];
+  /**
+   * Put a message that comes back before the draft `now`, and say what the field holds then. `own` is
+   * what it had attached, and its names are changed where the draft uses them for something else.
+   */
+  before(now: string, text: string, own: Attachments): string {
+    let { marks } = own;
+    for (const name of namesOf(text).reverse()) {
+      const it = own.at(text, name);
+      if (!it) continue;
+      const other = this.held.get(it.tag);
+      if (!other || isSame(other, it)) {
+        this.held.set(it.tag, it);
+        continue;
+      }
+      const tag = this.holds(this.freeTag(it), it);
+      const next = text.slice(0, name.from) + tag + text.slice(name.from + it.tag.length);
+      marks = moved(marks, text, next, "typed");
+      text = next;
+    }
+    const start = now ? `${text}\n\n` : text;
+    this.keep(now);
+    this.marks = [...marks, ...this.marks.map((it) => ({ ...it, from: it.from + start.length, to: it.to + start.length }))];
+    return start + now;
   }
 
-  /** What was sent comes back, with where Servo was told to look in it. */
-  takeBack(all: Attached[]) {
-    for (const it of all) this.held.set(it.tag, it);
+  /** What Servo gave back of a message that waited. It answers its text, which names all of it. */
+  took({ text, attachments = [], excerpts = [], expand = [] }: Servo.Taken): string {
+    const names = namesOf(text);
+    const coder = new TextEncoder();
+    const typed = new Set(expand.map((it) => it.start));
+    const isTyped = (it: Name) => typed.has(coder.encode(text.slice(0, it.from)).length);
+    const lost: string[] = [];
+    for (const { attachment_id: staged, name, kind = "", bytes } of attachments) {
+      const own = { name: baseOf(name), path: null, is: kindOf(kind), media: kind, bytes, staged };
+      const at = names.find((it) => !isTyped(it) && it.sign === "@" && !it.lines && (it.path === name || it.path === own.name));
+      if (at) this.holds(text.slice(at.from, at.to), own);
+      else lost.push(this.holds(this.freeTag(own), own));
+    }
+    for (const excerpt of excerpts) {
+      const own = { name: baseOf(excerpt.path), path: excerpt.path, is: "lines", start: startOf(excerpt.text), excerpt } as const;
+      const at = names.find((it) =>
+        !this.at(text, it) && it.lines?.[0] === excerpt.first && it.lines[1] === excerpt.last && `/${excerpt.path}`.endsWith(`/${it.path}`));
+      if (at) this.holds(text.slice(at.from, at.to), own);
+      else lost.push(this.holds(this.freeTag(own), own));
+    }
+    this.marks = names.filter((it) => !isTyped(it) && !this.at(text, it)).map((it) => ({ from: it.from, to: it.end, is: "pasted" }));
+    return [text, ...lost].filter(Boolean).join(" ");
   }
 
   /** The folder is another one, where the same names are other files. */
   moves() {
     this.none.clear();
-    for (const [tag, it] of this.held) if (!it.data) this.held.delete(tag);
+    for (const [tag, it] of this.held) if (!it.data && !it.staged) this.held.delete(tag);
   }
 
   /** `text` as it is kept on the disk: a file that only this window has could not be found again. */

@@ -13,6 +13,11 @@ export interface Host {
   read(file: StoreFile): Promise<string | null>;
   write(file: StoreFile, text: string): Promise<void>;
   chooseFolder(): Promise<string | null>;
+  chooseFiles(): Promise<string[]>;
+  /** The paths of the files that the owner copied, such as in the Finder. */
+  copiedFiles(): Promise<string[]>;
+  /** Hear of files that are dropped on the window, until the answer is called. */
+  drops(heard: (paths: string[]) => void): () => void;
   openLink(url: string): void;
   reveal(path: string): void;
   /** Open a file in the app that the owner uses for text. It never runs it. */

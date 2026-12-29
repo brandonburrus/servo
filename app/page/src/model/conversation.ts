@@ -1,9 +1,14 @@
 import type * as Servo from "servo-protocol";
+import { type Attached, Attachments, type Given } from "./attach";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
 import { Changes } from "./changes";
 import type { Desk } from "./desk";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
+import type { How } from "./names";
+import type { Named } from "./mentions";
+import { fitting } from "./offers";
+import { Pictures } from "./pictures";
 import { Problem } from "./server";
 import { Store } from "./store";
 import { Transcript } from "./transcript";
@@ -30,13 +35,14 @@ interface Letter {
   id: string;
   text: string;
   way: Way;
-  excerpts: Servo.Excerpt[];
+  attached: Attachments;
 }
 
 /** A message that is on its way. `waits` is what it waits for during a turn, and null when it begins one. */
 export interface Sending {
   id: string;
   text: string;
+  files: Attached[];
   waits: "Now" | "Next" | null;
 }
 
@@ -116,7 +122,7 @@ export class Conversation extends Store {
 
   static fresh(root: string, desk: Desk): Conversation {
     const it = new Conversation(desk, root, root);
-    it.draft = desk.draftOf(desk.draftKey(it));
+    it.restore(desk.draftOf(desk.draftKey(it)));
     return it;
   }
 
@@ -127,7 +133,7 @@ export class Conversation extends Store {
     it.branch = row.branch ?? null;
     it.storedModel = `${row.provider}/${row.model}`;
     it.stage = { is: "stored" };
-    it.draft = desk.draftOf(row.id);
+    it.restore(desk.draftOf(row.id));
     return it;
   }
 
@@ -139,6 +145,11 @@ export class Conversation extends Store {
   }
   get isWorking() {
     return this.activity?.phase === "working";
+  }
+  /** The question that the field answers. */
+  get answering(): Question | null {
+    const question = this.asks[0]?.question;
+    return question?.takesWords ? question : null;
   }
   get isNew() {
     return this.stage.is === "new";
@@ -153,10 +164,27 @@ export class Conversation extends Store {
     return known.length ? known.reduce((a, b) => a + b, 0) : null;
   }
 
-  write(text: string) {
+  write(text: string, how: How | "undone" = "typed") {
+    this.attachments.edited(this.draft, text, how);
+    this.wrote(text);
+  }
+  private wrote(text: string) {
     this.draft = text;
-    this.desk.keepDraft(this.desk.draftKey(this), text);
+    this.keepDraft();
     this.changed();
+    // A name that is still being typed is not asked for.
+    clearTimeout(this.looking);
+    this.looking = setTimeout(() => this.lookUp(), 200);
+  }
+  private lookUp() {
+    if (this.server.state.is === "ready") void this.attachments.look(this.draft);
+  }
+  private restore(text: string) {
+    this.attachments.edited("", text, "back");
+    this.draft = text;
+  }
+  private keepDraft() {
+    this.desk.keepDraft(this.desk.draftKey(this), this.attachments.forDisk(this.draft));
   }
 
   say(notice: Problem | null) {
@@ -174,6 +202,7 @@ export class Conversation extends Store {
   /** Bring what is shown up to date. It starts no host. */
   look() {
     const { session } = this;
+    this.lookUp();
     if (this.stage.is !== "stored" || !session) return;
     if (this.desk.isRunning(session)) return void this.open().catch(() => {});
     this.server.call("sessions.read", { id: session }, (it) => {
@@ -352,12 +381,11 @@ export class Conversation extends Store {
   moves(id: string, cwd: string | null) {
     if (id === this.session) return;
     this.movedFrom = this.session;
-    const { draft } = this;
     this.desk.keepDraft(this.desk.draftKey(this), "");
     this.desk.moved(this, this.session, id);
     this.session = id;
     if (cwd) this.cwd = cwd;
-    this.desk.keepDraft(id, draft);
+    this.keepDraft();
     this.changed();
   }
 
@@ -540,34 +568,103 @@ export class Conversation extends Store {
     this.changed();
   }
 
-  // Lines of files that go with the message
+  // What goes with the message
 
-  /** What is named in the field and goes with it. */
-  private attached = new Map<string, Servo.Excerpt>();
+  /** What the draft names and what goes with it. */
+  private attachments = this.noneYet();
+  /** Where the field wants the names of files, while it is shown. */
+  putsNames: ((names: string) => void) | null = null;
+  private looking: ReturnType<typeof setTimeout> | undefined;
+
+  private noneYet() {
+    return new Attachments(() => this.server, () => this.cwd, () => this.changed());
+  }
+
+  get attached(): Attached[] {
+    const all = this.attachments.of(this.draft);
+    // An answer is only words, so the files that it names are not read.
+    return this.answering ? all.filter((it) => it.is !== "text") : all;
+  }
+  /** Whether it has something that is nowhere else. */
+  get holdsFiles() {
+    return this.isAttaching || this.attached.some((it) => it.path === null || it.is === "lines");
+  }
   get attachedCount() {
-    return this.excerptsIn(this.draft).length;
+    return this.attached.length;
+  }
+  /** What the draft names, to color it. */
+  namedIn = (text: string) => this.attachments.named(text);
+  /** Files are being read for the draft. */
+  get isAttaching() {
+    return this.attachments.isReading;
+  }
+
+  /** Attach what the owner dropped, pasted, or chose. */
+  attach(given: Given[]) {
+    if (!given.length) return;
+    if (this.answering) return this.say(new Problem("An answer can't carry files", "Answer first, then send them in a message.", "warning"));
+    const mine = this.attachments;
+    mine.add(given, () => this.draft, (names) => {
+      // The message can be gone by now, and then they go with the next one.
+      if (mine !== this.attachments) for (const it of mine.of(names)) this.attachments.addAgain(it);
+      if (this.putsNames) this.putsNames(names);
+      else this.write(`${this.draft}${/\S$/u.test(this.draft) ? " " : ""}${names}`);
+    }).then(
+      () => {
+        const way = this.sendsThen;
+        this.sendsThen = null;
+        if (way) this.send(way);
+      },
+      (error: unknown) => {
+        this.sendsThen = null;
+        this.say(Problem.of(error));
+      },
+    );
+    this.changed();
+  }
+  /** The owner sent it while a file was still being read. */
+  private sendsThen: Way | null = null;
+
+  async chooseFiles() {
+    this.attach((await this.desk.host.chooseFiles()).map((path) => ({ path })));
+  }
+
+  /** The files and agents that `typed` can be a name of, also before a session is open. */
+  async findNames(typed: string): Promise<Named> {
+    const open = await this.complete({ kind: "file", typed });
+    if (open) {
+      const [agents, files] = [true, false].map((is) => (open.rows ?? []).filter((it) => (it.kind === "agent") === is));
+      return {
+        files: files!.map((it) => it.value), agents: agents!.map((it) => ({ name: it.value, note: it.detail ?? "" })),
+        isReading: !!open.reading,
+      };
+    }
+    const agents = this.server.ask("agents.list", { cwd: this.cwd }).then((it) => it.agents, () => []);
+    const { paths } = await this.server.ask("files.find", { root: this.root, text: typed });
+    const under = this.cwd === this.root ? "" : `${this.cwd.slice(this.root.length + 1)}/`;
+    return {
+      files: paths.filter((it) => it.startsWith(under) && it !== under).map((it) => it.slice(under.length)),
+      agents: fitting(await agents, typed, (it) => it.name).map((it) => ({ name: it.name, note: it.description })),
+      isReading: false,
+    };
+  }
+  /** The issues and pull requests that can be named here. */
+  async numbers(): Promise<Servo.Completions> {
+    return (await this.complete({ kind: "reference", typed: "" })) ??
+      this.server.ask("workspaces.references", { root: this.root, typed: "" });
+  }
+
+  detach(it: Attached) {
+    this.write(this.attachments.without(this.draft, it));
   }
 
   /** Name lines of a file at the end of the draft, with what the owner says about them. */
   attachLines({ excerpt, note }: { excerpt: Servo.Excerpt; note?: string }) {
-    const mention = this.attach(excerpt);
+    const name = this.attachments.addLines(excerpt);
     // The same lines once more say nothing new, but a note about them does.
-    if (!note && names(this.draft, mention)) return;
-    const said = `${mention} ${note ? `${note}\n` : ""}`;
+    if (!note && this.attachments.of(this.draft).some((it) => it.tag === name)) return;
+    const said = `${name} ${note ? `${note}\n` : ""}`;
     this.write(this.draft + (note && this.draft && !this.draft.endsWith("\n") ? "\n" : /\S$/u.test(this.draft) ? " " : "") + said);
-  }
-  private attach(excerpt: Servo.Excerpt): string {
-    const { path, first, last } = excerpt;
-    const lines = `:${first}${last > first ? `-${last}` : ""}`;
-    const isOther = (it: Servo.Excerpt | undefined) => !!it && (it.path !== path || !!it.old !== !!excerpt.old);
-    // Two files of one name are told apart by their folder.
-    let mention = `@${path.split("/").at(-1)}${lines}`;
-    for (let name = path; isOther(this.attached.get(mention)); name = `./${name}`) mention = `@${name}${lines}`;
-    this.attached.set(mention, excerpt);
-    return mention;
-  }
-  private excerptsIn(text: string): Servo.Excerpt[] {
-    return [...this.attached].flatMap(([mention, it]) => (names(text, mention) ? [it] : []));
   }
 
   // Saying
@@ -587,16 +684,28 @@ export class Conversation extends Store {
     if (!text) return;
     const refused = refusal(text);
     if (refused) return this.say(refused);
+    if (this.isAttaching) {
+      this.sendsThen = way;
+      return;
+    }
+    this.write(this.draft.trimEnd());
+    this.write(text);
+    const { attachments } = this;
+    try {
+      attachments.loadOf(text);
+    } catch (error) {
+      return this.say(Problem.of(error));
+    }
     this.sentCount += 1;
-    const excerpts = this.excerptsIn(text);
-    this.write("");
+    this.attachments = this.noneYet();
+    this.wrote("");
     if (this.session) this.desk.takes(this.session);
     // Servo takes a message with an ID it has seen as the same one, so a message that is sent again
     // after a crash is not there twice.
-    const letter = { id: `tauri-${crypto.randomUUID()}`, text, way, excerpts };
+    const letter = { id: `tauri-${crypto.randomUUID()}`, text, way, attached: attachments };
     this.outbox.push(letter);
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
-    this.sending = [...this.sending, { id: letter.id, text, waits }];
+    this.sending = [...this.sending, { id: letter.id, text, files: attachments.of(text), waits }];
     this.changed();
     void this.pump();
   }
@@ -608,6 +717,7 @@ export class Conversation extends Store {
 
   /** Servo shows these itself now. */
   private shown(ids: string[]) {
+    for (const id of ids) if (!this.queue.some((it) => it.id === id)) this.sent.delete(id);
     if (this.sending.some((it) => ids.includes(it.id)))
       this.sending = this.sending.filter((it) => !ids.includes(it.id));
   }
@@ -629,8 +739,9 @@ export class Conversation extends Store {
       for (let letter = this.outbox[0]; letter; letter = this.outbox[0]) {
         const handle = await this.open();
         const steers = this.isWorking && letter.way === "steer";
-        const input = { send_id: letter.id, text: letter.text, ...(letter.excerpts.length ? { excerpts: letter.excerpts } : {}) };
-        await this.server.askIn(handle, steers ? "steer" : "send", input);
+        const load = await this.upload(handle, letter);
+        await this.server.askIn(handle, steers ? "steer" : "send", { send_id: letter.id, text: letter.text, ...load });
+        this.sent.set(letter.id, letter.attached);
         this.outbox.shift();
       }
     } catch (error) {
@@ -645,12 +756,39 @@ export class Conversation extends Store {
     }
   }
 
+  /** What was sent and may still be taken back, by the ID of its message. */
+  private sent = new Map<string, Attachments>();
+  readonly pictures = new Pictures((asked) => this.server.ask("sessions.blob", { id: this.session!, ...asked }));
+
+  /** Give Servo the files of a message. It takes them once, so each time that it is sent they go again. */
+  private async upload(handle: string, { text, attached }: Letter) {
+    await attached.look(text);
+    const { files, excerpts, expand } = attached.loadOf(text);
+    const attachments: string[] = [];
+    for (const it of files) {
+      if (it.data === undefined) {
+        attachments.push(it.staged!);
+        continue;
+      }
+      const taken = await this.server.askIn(handle, "attachment", { name: it.name, data_b64: it.data });
+      attachments.push(taken.attachment_id);
+      this.pictures.put(`sha256:${taken.sha256}`, it);
+    }
+    return {
+      ...(attachments.length ? { attachments } : {}), ...(excerpts.length ? { excerpts } : {}),
+      ...(expand.length ? { expand } : {}),
+    };
+  }
+
   /** Put what was not sent back into the field. */
   private giveBack() {
-    const texts = [...this.outbox.map((it) => it.text), this.draft].filter(Boolean);
+    const { outbox } = this;
     this.outbox = [];
     this.sending = [];
-    this.write(texts.join("\n\n"));
+    for (const it of outbox.reverse()) this.comesBack(it.text, it.attached);
+  }
+  private comesBack(text: string, own: Attachments) {
+    this.wrote(this.attachments.before(this.draft, text, own));
   }
 
   /** Do what the owner chose about the turn that failed. */
@@ -684,8 +822,16 @@ export class Conversation extends Store {
     if (!this.handle) return;
     this.server.callIn(this.handle, "queue.take", { queue_id: id }, (it) => {
       if (it instanceof Problem) return this.fail(it);
-      it.excerpts?.forEach((one) => this.attach(one));
-      this.write([it.text, this.draft].filter(Boolean).join("\n\n"));
+      const mine = this.sent.get(id);
+      this.sent.delete(id);
+      if (!mine) {
+        const own = this.noneYet();
+        return this.comesBack(own.took(it), own);
+      }
+      // The files are here, and they are given to Servo again when it is sent.
+      for (const { attachment_id } of it.attachments ?? [])
+        if (this.handle) this.server.callIn(this.handle, "attachment.release", { attachment_id }, () => {});
+      this.comesBack(it.text, mine);
     });
   }
 
@@ -732,6 +878,9 @@ export class Conversation extends Store {
   /** Answer in the owner's own words, which come back when Servo does not take them. */
   replyWith(question: Question, text: string) {
     if (!this.handle) return;
+    if (this.attached.length) {
+      return this.say(new Problem("An answer can't carry files", "Take them out, and send them in a message after the answer.", "warning"));
+    }
     this.write("");
     const reply: Servo.QuestionReply = question.choices.length
       ? { answered_choices: { choices: [], context: text } }
@@ -798,21 +947,16 @@ export class Conversation extends Store {
   /** Work in another project, before the first message. */
   chooseRoot(root: string) {
     if (!this.isNew || root === this.root) return;
-    const { draft } = this;
     this.desk.keepDraft(this.desk.draftKey(this), "");
     this.root = root;
     this.cwd = root;
     this.chosen = {};
-    this.write(draft || this.desk.draftOf(this.desk.draftKey(this)));
+    this.attachments.moves();
+    if (this.draft) return this.wrote(this.draft);
+    this.restore(this.desk.draftOf(this.desk.draftKey(this)));
+    this.wrote(this.draft);
   }
 }
-
-/** Whether `text` has `mention` as it is, and not as the start of another one. */
-const names = (text: string, mention: string) => {
-  for (let at = text.indexOf(mention); at >= 0; at = text.indexOf(mention, at + 1))
-    if (!/[\d-]/u.test(text[at + mention.length] ?? "")) return true;
-  return false;
-};
 
 /** What costs something, or fills the context. */
 const ASKS_AFTER = new Set(["reply", "command", "turn_end", "agent", "note"]);

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { commandOffers, commandsSource, valuesSource } from "../model/commands";
 import { type Conversation, otherWay } from "../model/conversation";
 import type { Desk } from "../model/desk";
+import { filesSource, numbersSource } from "../model/mentions";
 import { Finder } from "../model/offers";
 import type { Place } from "../model/place";
 import { firstNewer } from "../model/rows";
@@ -12,7 +13,9 @@ import { useStore } from "../model/store";
 import * as Words from "../model/words";
 import { twins } from "../design/orbit.js";
 import { AskCard, NeedCard } from "./Cards";
+import { AttachedRow } from "./Attached";
 import { Field, type FieldHandle } from "./Field";
+import { iconUrlOf } from "./FileIcon";
 import { Icon } from "./icons";
 import { Offered } from "./Offered";
 import { Grow } from "./Parts";
@@ -174,7 +177,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
               ? [<div key="since" className="since" role="separator"><span>New since {since!.time}</span></div>, view]
               : [view];
           })}
-          {begins.map((it) => <Message key={it.id} text={it.text} files={NONE} />)}
+          {begins.map((it) => <Message key={it.id} text={it.text} sent={it.files} />)}
         </div>
         <div className="past" aria-hidden />
       </div>
@@ -221,8 +224,7 @@ function Box({ at, desk, place, offers, isAsking }: {
   const [pick, setPick] = useState(() => Math.floor(Math.random() * 1000));
   const { isWorking, draft } = at;
   const isEmpty = !draft.trim();
-  const question = at.asks[0]?.question;
-  const answers = question?.takesWords ? question : null;
+  const answers = at.answering;
   // Waiting for the owner is not work.
   const mode = (isWorking || (at.sending.length > 0 && at.stage.is !== "crashed")) && !isAsking ? "working" : null;
   const now = useRef({ mode, isEmpty, offers });
@@ -234,12 +236,21 @@ function Box({ at, desk, place, offers, isAsking }: {
       efforts: () => at.efforts(now.current.offers), setEffort: (effort) => void at.set({ effort }),
       complete: (command, typed) => at.complete({ kind: "arguments", command, typed }),
     }),
+    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers()),
   ], (text, caret) => field.current?.write(text, caret)));
   useStore(finder);
   // It was typed already when `change` ran, so this is for what came from elsewhere.
   useLayoutEffect(() => finder.got(draft), [draft]);
 
   useEffect(() => field.current?.focus(), [at, place.fieldCalls]);
+  useEffect(() => {
+    at.putsNames = (names) => field.current!.insert(names);
+    const stop = desk.host.drops((paths) => at.attach(paths.map((path) => ({ path }))));
+    return () => {
+      at.putsNames = null;
+      stop();
+    };
+  }, [at]);
   useEffect(() => setPick((n) => n + 1), [isWorking]);
   useEffect(() => {
     const calm = matchMedia("(prefers-reduced-motion:reduce)");
@@ -286,16 +297,19 @@ function Box({ at, desk, place, offers, isAsking }: {
         }}
       >
         <span ref={lit} className="lit" aria-hidden>{Array.from({ length: 12 }, (_, n) => <i key={n} />)}</span>
+        <AttachedRow at={at} />
         <div className="frow" style={{ display: "flex", alignItems: "flex-end", gap: 6 }}>
           <span style={{ width: 5, flex: "none" }} />
           <Field
             handle={field} text={draft} hint={hint}
             list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)}
-            change={(text, caret) => {
+            named={at.namedIn} pasted={(data) => pastes(at, desk, data)}
+            change={(text, caret, how) => {
               typedAt.current = performance.now();
               lamp.current?.kick();
-              finder.look(text, caret);
-              at.write(text);
+              if (how === "pasted") finder.got(text);
+              else finder.look(text, caret);
+              at.write(text, how);
             }}
             press={(event) => {
               if (finder.press(event)) return true;
@@ -319,4 +333,17 @@ function Box({ at, desk, place, offers, isAsking }: {
       </div>
     </div>
   );
+}
+
+/** Attach the files that were copied. Text that comes with a picture, such as its address, is not what was meant. */
+function pastes(at: Conversation, desk: Desk, data: DataTransfer): boolean {
+  const files = [...data.files];
+  if (!files.length) return false;
+  void (async () => {
+    // From the Finder they are files that Servo reads by their paths. A copied picture has only its bytes.
+    const paths = await desk.host.copiedFiles().catch(() => []);
+    if (paths.length) return at.attach(paths.map((path) => ({ path })));
+    at.attach(await Promise.all(files.map(async (it) => ({ name: it.name, bytes: new Uint8Array(await it.arrayBuffer()) }))));
+  })();
+  return true;
 }
