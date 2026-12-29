@@ -5,6 +5,9 @@
 - Sessions open sooner, by owner request: the [process of a terminal's first session](tech/detached-sessions.md#finding-and-starting-a-host) starts with
   the terminal, the [GitHub remote](tech/github.md#which-repository) is read without starting `git`, and what goes before the log
   [waits for the log's sync](tech/sessions.md#event-log) to reach the drive on macOS.
+- A pull request can merge without the newest `main`, and CodeQL scans `main` at night and not each push
+  ([ADR-0145](adr/0145-main-tests-what-was-merged-together.md)), by owner decision. `main` tests its newest commit, one run at a time.
+- The coverage run [writes far less](tech/quality.md#testing-strategy), which the session tests likely failed at random over.
 - A pull request runs the macOS tests [only when it changes the sandbox or the permissions](tech/quality.md#what-a-pull-request-runs), because the owner found
   the wait for a Mac slowed every merge and release. `main` and a release's pull request still run them all.
 
