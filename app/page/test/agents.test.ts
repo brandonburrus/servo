@@ -128,6 +128,11 @@ describe.skipIf(!SERVO)("a session with others at work", { timeout: 30_000 }, ()
         expect(root.draft).toBe("");
         place.move(1);
         expect([place.agent, agent.draft]).toEqual([agent, "a draft"]);
+        // The page with all sessions takes the place of both, and leads back to the agent.
+        place.openAll();
+        expect([place.view, place.agent, place.hall !== null, place.root]).toEqual([null, null, true, root.root]);
+        place.move(-1);
+        expect([place.view, place.conversation, place.hall]).toEqual([agent, root, null]);
         place.enter(null);
         expect(place.view).toBe(root);
       },

@@ -5,10 +5,13 @@ import type { Place } from "../model/place";
 import { SILENT } from "../model/server";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { Hall } from "./Hall";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Diamond } from "./Agents";
 import { JobList, JobsButton } from "./JobList";
 import { Loading } from "./Loading";
+import { ManageSheet } from "./ManageSheet";
+import { Palette } from "./Palette";
 import { Panel } from "./Panel";
 import { flash } from "./Parts";
 import { OpenLink } from "./Rich";
@@ -37,6 +40,8 @@ export function App({ desk, place, looks, shellAnswered }: {
   const isLight = useLight();
   const [quits, setQuits] = useState<{ id: string; name: string }[] | null>(null);
   const [isShut, setShut] = useState(false);
+  const [isFinding, setFinding] = useState(false);
+  const menu = useRef<Record<string, () => void>>({});
   const before = useRef<ReturnType<typeof places> | null>(null);
   const shut = (next: (is: boolean) => boolean) => {
     before.current = places();
@@ -64,11 +69,10 @@ export function App({ desk, place, looks, shellAnswered }: {
     if (!desk.isListed || desk.first || hasBegun.current) return;
     hasBegun.current = true;
     const last = localStorage.getItem(LAST);
-    const lists = [...desk.lists.waiting, ...desk.lists.groups.flatMap((it) => it.items)];
     const root = desk.lists.groups[0]?.root;
     // The first start leads to a session by itself.
     const isThere = place.conversation !== null;
-    const isLast = looks.now.opens !== "new" && lists.some((it) => it.id === last);
+    const isLast = looks.now.opens !== "new" && desk.items().some((it) => it.id === last);
     if (!isThere && last && isLast) place.open(last);
     else if (!isThere && root) place.new(root);
     if (!shellAnswered())
@@ -82,6 +86,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
       stop: () => place.view?.stop(), sidebar: () => shut((it) => !it), panel: () => panelIs(!place.conversation?.isPanelOpen),
       changes: () => place.toTab("Changes"),
+      search: () => setFinding((it) => !it), sessions: () => place.openAll(),
       settings: () => desk.takeSettings(),
       terminal: () => desk.toggleTerminal(), active: () => {
         desk.readSettings();
@@ -94,6 +99,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       },
     };
     place.quits = acts.quit!;
+    menu.current = acts;
     desk.host.picks((name) => {
       if (name === "undo" || name === "redo") {
         // The menu takes the key, and the message field keeps its own steps.
@@ -107,8 +113,19 @@ export function App({ desk, place, looks, shellAnswered }: {
   useEffect(() => {
     // Before the message field, where Escape stops the turn.
     const close = (it: KeyboardEvent) => {
-      const veil = it.key === "Escape" && [...document.querySelectorAll<HTMLElement>(".veil")].at(-1);
-      const next = veil || (it.key === "Escape" && inPanel());
+      if (it.key !== "Escape") return;
+      const target = it.target as Element;
+      // A dialog and a name that is being changed close themselves.
+      if (document.querySelector("dialog[open]") || target.closest?.(".renm")) return;
+      const veil = [...document.querySelectorAll<HTMLElement>(".veil")].at(-1);
+      const { hall } = place;
+      if (!veil && hall && !target.closest?.("nav")) {
+        if (!hall.back()) place.move(-1);
+        it.preventDefault();
+        it.stopPropagation();
+        return;
+      }
+      const next = veil || inPanel();
       if (!next) return;
       it.preventDefault();
       it.stopPropagation();
@@ -133,7 +150,7 @@ export function App({ desk, place, looks, shellAnswered }: {
           ) : isLoading ? <Loading /> : (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
               <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
-                <Sidebar desk={desk} place={place} hide={() => shut(() => true)} />
+                <Sidebar desk={desk} place={place} hide={() => shut(() => true)} search={() => setFinding(true)} />
               </div>
               <Main
                 desk={desk} place={place} hasSide={hasSide} isGone={isOver} show={() => shut(() => false)}
@@ -148,6 +165,8 @@ export function App({ desk, place, looks, shellAnswered }: {
             </div>
           )}
         </div>
+        {isFinding && !isStarting && !isLoading && <Palette place={place} acts={menu.current} close={() => setFinding(false)} />}
+        <ManageSheet desk={desk} />
         {at && <UndoDialog key={keyOf(at)} at={at} />}
         {quits && <Quit working={quits} desk={desk} close={() => setQuits(null)} />}
       </div>
@@ -173,7 +192,7 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
 }) {
   useStore(place);
   const at = place.conversation;
-  const { view } = place;
+  const { hall, view } = place;
   const { state } = desk.server;
   useEffect(() => {
     if (at?.session && !at.isBlank) localStorage.setItem(LAST, at.session);
@@ -182,7 +201,8 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
     <main className={isGone ? "gone" : ""} style={{ flex: 1, minWidth: 0, position: "relative" }}>
       {state.is === "failed" ? (
         <Page title={state.problem.message} text={state.problem.hint} act="Try again" press={() => void desk.server.start()} />
-      ) : view && <Session key={keyOf(view)} at={view} desk={desk} place={place} />}
+      ) : hall ? <Hall key={keyOf(hall)} hall={hall} desk={desk} place={place} />
+      : view && <Session key={keyOf(view)} at={view} desk={desk} place={place} />}
       <Header {...{ desk, place, hasSide, show, ...(showPanel ? { showPanel } : {}) }} />
       {at && <JobList key={`jobs ${keyOf(at)}`} at={at} place={place} />}
     </main>
@@ -201,6 +221,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
   desk: Desk; place: Place; hasSide: boolean; show: () => void; showPanel?: () => void;
 }) {
   const at = place.conversation;
+  const { hall } = place;
   return (
     <header
       data-tauri-drag-region
@@ -213,13 +234,13 @@ function Header({ desk, place, hasSide, show, showPanel }: {
           <button type="button" className="ib" aria-label="New session" title="New session  ⌘N" onClick={() => place.newHere()}><Icon of="PLUS" /></button>
         </span>
       </span>
-      {at && (
+      {(at || hall) && (
         <>
           <span className="glass cap hist">
             <button type="button" className="ib" aria-label="Back" title="Back  ⌘[" disabled={!place.canGoBack} onClick={() => place.move(-1)}><Icon of="BACK" /></button>
             <button type="button" className="ib" aria-label="Forward" title="Forward  ⌘]" disabled={!place.canGoForward} onClick={() => place.move(1)}><Icon of="NEXT" /></button>
           </span>
-          <Trail desk={desk} at={at} place={place} />
+          {hall ? <HallTrail desk={desk} hall={hall} /> : at && <Trail desk={desk} at={at} place={place} />}
         </>
       )}
       <span style={{ flex: 1 }} data-tauri-drag-region />
@@ -236,7 +257,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
 function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["conversation"]>; place: Place }) {
   useStore(at);
   const [upAt, setUpAt] = useState<number | null>(null);
-  const space = desk.lists.groups.find((it) => it.root === at.root);
+  const space = desk.space(at.root);
   const session = at.title ?? "New session";
   const { agent } = place;
   const name = agent ? spelled(agent.title ?? "Agent") : session;
@@ -247,8 +268,8 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
   return (
     <>
       <nav aria-label="Breadcrumb" data-tauri-drag-region style={{ marginLeft: 4, display: "flex", alignItems: "center", gap: 7, minWidth: 0, fontSize: 14, lineHeight: "20px" }}>
-        <SpaceIcon icon={space?.icon ?? null} color={space?.color ?? null} stroke={1.6} />
-        <button type="button" className="crumb hide-s" title={`New session in ${desk.nameOf(at.root)}`} style={{ whiteSpace: "nowrap" }} onClick={() => place.new(at.root)}>
+        <SpaceIcon icon={space.icon ?? null} color={space.color ?? null} stroke={1.6} />
+        <button type="button" className="crumb hide-s" title={`All sessions of ${space.name}`} style={{ whiteSpace: "nowrap" }} onClick={() => place.openAll(at.root)}>
           {desk.nameOf(at.root)}
         </button>
         <span className="hide-s" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
@@ -292,6 +313,23 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
         </>
       )}
     </>
+  );
+}
+
+function HallTrail({ desk, hall }: { desk: Desk; hall: NonNullable<Place["hall"]> }) {
+  const { root } = useStore(hall);
+  const all = "All sessions";
+  return (
+    <nav aria-label="Breadcrumb" data-tauri-drag-region style={{ marginLeft: 4, display: "flex", alignItems: "center", gap: 7, minWidth: 0, fontSize: 14, lineHeight: "20px" }}>
+      <Ui of="layout-grid" color="var(--dim)" />
+      {root && (
+        <>
+          <button type="button" className="crumb hide-s" title="Show every workspace" style={{ whiteSpace: "nowrap" }} onClick={() => hall.set({ root: null })}>{all}</button>
+          <span className="hide-s" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
+        </>
+      )}
+      <h1 className="cut" style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{root ? desk.space(root).name : all}</h1>
+    </nav>
   );
 }
 

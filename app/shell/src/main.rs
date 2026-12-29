@@ -22,6 +22,7 @@ fn main() {
             commands::read,
             commands::write,
             commands::choose_folder,
+            commands::choose_save,
             commands::choose_files,
             commands::copied_files,
             commands::open_link,

@@ -45,11 +45,13 @@ export const Ui = ({ of, ...rest }: { of: keyof typeof ui; size?: number; stroke
   <Line d={ui[of]} {...rest} />
 );
 
-const COLORS: Record<string, string> = {
-  red: "--c5", orange: "--c8", amber: "--c6", yellow: "--c9", lime: "--c10", green: "--c7",
-  teal: "--c1", cyan: "--c11", blue: "--c2", indigo: "--c12", violet: "--c3", magenta: "--c4",
-  rose: "--c13", gray: "--c0",
+/** The colors that a workspace can have, and where the design keeps each. */
+export const COLORS: Record<string, string> = {
+  gray: "--c0", red: "--c5", orange: "--c8", amber: "--c6", yellow: "--c9", lime: "--c10", green: "--c7",
+  teal: "--c1", cyan: "--c11", blue: "--c2", indigo: "--c12", violet: "--c3", magenta: "--c4", rose: "--c13",
 };
+/** The names of the icons that a workspace can have. */
+export const SPACE_ICONS = Object.keys(lucide);
 /** Whether every workspace is a gray folder. */
 export const PlainSpaces = createContext(false);
 

@@ -1,11 +1,16 @@
 import type { Conversation } from "./conversation";
 import type { Desk } from "./desk";
+import { Hall } from "./hall";
 import { runsHere } from "./own";
 import { Problem } from "./server";
+import { itemsOf } from "./sidebar";
 import { Store } from "./store";
 
-/** `agent` is the one of the session that was entered. */
-type Spot = { root: string } | { session: string; agent?: string };
+/**
+ * `agent` is the one of the session that was entered. A page with all sessions is known by its number, since it goes
+ * on as it was left.
+ */
+type Spot = { root: string } | { session: string; agent?: string } | { hall: number };
 /** The parts of the side panel. */
 export type Tab = "Changes" | "Agents";
 const same = (a: Spot | null, b: Spot | null) => JSON.stringify(a) === JSON.stringify(b);
@@ -18,6 +23,12 @@ export class Place extends Store {
   /** The part of the side panel that is shown. */
   tab: Tab = "Changes";
   areJobsOpen = false;
+  /** The page with all sessions, which is in the place of a conversation. */
+  hall: Hall | null = null;
+  /** Goes to where a search found something in a conversation, by the number of its event. */
+  finds: (at: Conversation, seq: number, text: string) => void = () => {};
+  /** Shows a file of the project at `root`. */
+  showsFile = (root: string, path: string) => this.desk.host.edit(`${root}/${path}`);
   /** Changes when the field should get the keyboard, or the card. */
   fieldCalls = 0;
   cardCalls = 0;
@@ -27,6 +38,9 @@ export class Place extends Store {
   quits: () => void = () => {};
   private past: Spot[] = [];
   private at = -1;
+  private halls: Hall[] = [];
+  /** The workspace that was in view last. */
+  private last: string | null = null;
 
   constructor(readonly desk: Desk) {
     super();
@@ -34,6 +48,8 @@ export class Place extends Store {
     desk.shown = (next, at) => {
       if (this.conversation === at && next.session) this.open(next.session);
     };
+    desk.manage.leaves = (ids) => this.leave(ids);
+    desk.manage.opens = (id) => this.open(id);
     desk.runs = (at, name, args) => {
       if (!runsHere(this, at, name, args)) void at.slash.run(name, args);
     };
@@ -41,6 +57,7 @@ export class Place extends Store {
 
   private get spot(): Spot | null {
     const it = this.conversation;
+    if (this.hall) return { hall: this.halls.indexOf(this.hall) };
     if (!it?.session) return it && { root: it.root };
     return { session: it.session, ...(this.agent ? { agent: this.agent.inside!.id } : {}) };
   }
@@ -56,8 +73,29 @@ export class Place extends Store {
     if (session) this.go({ session, ...(agent ? { agent } : {}) });
   }
 
-  open(session: string) {
+  /** Show the session, at the event `found` when a search led there. */
+  open(session: string, found?: { seq: number; text: string }) {
     this.go({ session });
+    if (found && this.conversation?.session === session) this.finds(this.conversation, found.seq, found.text);
+  }
+  /** Show the page with all sessions, or only those of one workspace. */
+  openAll(root: string | null = null) {
+    if (this.hall?.root === root) return;
+    this.halls.push(new Hall(this.desk, root));
+    this.go({ hall: this.halls.length - 1 });
+  }
+  /** The workspace that is in view. */
+  get root(): string | null {
+    return this.conversation?.root ?? this.hall?.root ?? this.last ?? this.desk.lists.groups[0]?.root ?? null;
+  }
+
+  /** What is in view when these are gone: the session used last, or a new one. */
+  private leave(ids: string[]) {
+    const now = this.conversation;
+    if (!now?.session || !ids.includes(now.session)) return;
+    const next = itemsOf(this.desk.lists).find((it) => !ids.includes(it.id) && !it.isArchived);
+    if (next) this.open(next.id);
+    else this.new(now.root);
   }
   new(root: string) {
     this.go({ root });
@@ -65,7 +103,7 @@ export class Place extends Store {
 
   /** A new session in the workspace that is in view, or else in the one used last. */
   newHere() {
-    const root = this.conversation?.root ?? this.desk.lists.groups[0]?.root;
+    const { root } = this;
     if (root) this.new(root);
     else void this.chooseFolder();
   }
@@ -88,22 +126,26 @@ export class Place extends Store {
   }
 
   private find = (spot: Spot) =>
-    "root" in spot ? this.desk.newConversation(spot.root) : this.desk.conversation(spot.session);
+    "hall" in spot ? (this.halls[spot.hall] ?? null)
+    : "root" in spot ? this.desk.newConversation(spot.root) : this.desk.conversation(spot.session);
 
-  private show(next: Conversation, spot: Spot) {
+  private show(next: Conversation | Hall, spot: Spot) {
     const old = this.conversation;
-    const agent = ("agent" in spot && spot.agent && next.agent(spot.agent)) || null;
     const { agent: left } = this;
-    if (next === old && agent === left) return;
-    this.conversation = next;
+    const at = next instanceof Hall ? null : next;
+    const agent = (at && "agent" in spot && spot.agent && at.agent(spot.agent)) || null;
+    if (next === (old ?? this.hall) && agent === left) return;
+    this.last = this.root;
+    this.hall = next instanceof Hall ? next : null;
+    this.conversation = at;
     this.agent = agent;
-    if (next !== old) {
+    if (at !== old) {
       this.areJobsOpen = false;
-      this.desk.shows(next);
+      if (at) this.desk.shows(at);
     }
     if (agent && agent !== left) this.desk.shows(agent);
     if (left && agent !== left) this.desk.leaves(left);
-    if (old && next !== old) this.desk.leaves(old);
+    if (old && at !== old) this.desk.leaves(old);
     this.changed();
   }
 

@@ -126,7 +126,7 @@ export function Under({ at, desk, place, offers, load }: {
     }
   };
 
-  const space = desk.lists.groups.find((it) => it.root === at.root);
+  const space = desk.space(at.root);
   const used = at.context?.used;
   const room = at.context?.window;
   const part = used != null && room ? Math.round(Math.min(used / room, 1) * 100) : null;
@@ -219,7 +219,7 @@ export function Under({ at, desk, place, offers, load }: {
         {button("Permission mode", "", mode?.[1] ?? "Mode")}
         <span style={{ flex: 1 }} />
         {at.isNew ? (
-          button("Project", "tink", <><SpaceIcon icon={space?.icon ?? null} color={space?.color ?? null} size={15} />{desk.nameOf(at.root)}</>)
+          button("Project", "tink", <><SpaceIcon icon={space.icon ?? null} color={space.color ?? null} size={15} />{desk.nameOf(at.root)}</>)
         ) : (
           <>
             {info?.cost_micros != null && (

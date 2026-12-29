@@ -15,6 +15,8 @@ export interface Host {
   read(file: StoreFile): Promise<string | null>;
   write(file: StoreFile, text: string): Promise<void>;
   chooseFolder(): Promise<string | null>;
+  /** Where the owner wants to save a file that is called `name` at first. Nothing is at that place then. */
+  chooseSave(name: string): Promise<string | null>;
   chooseFiles(): Promise<string[]>;
   /** The paths of the files that the owner copied, such as in the Finder. */
   copiedFiles(): Promise<string[]>;

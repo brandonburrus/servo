@@ -4,6 +4,7 @@ import type { Look, LookChange } from "../model/look";
 import { agents } from "./scene-agents";
 import { changes } from "./scene-changes";
 import { files } from "./scene-files";
+import { manage } from "./scene-manage";
 import { commands } from "./scene-commands";
 import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TRUST, type Scene } from "./scene-data";
 import { SETTINGS } from "./scene-settings";
@@ -62,6 +63,8 @@ export class SceneHost implements Host {
     const inSession = (params as { params?: { agent?: string } }).params ?? {};
     const other = scene.hasOthers && this.others.answer(method.replace(/^session\./, ""), inSession);
     if (other) return other;
+    const managed = manage(method, params as Record<string, unknown>);
+    if (managed) return managed;
     switch (method) {
       case "hello": return { home: "/Users/sam", protocol: 1, version: "0.0.0" } satisfies Servo.Welcome;
       case "config.app": return SETTINGS[method];
@@ -136,6 +139,9 @@ export class SceneHost implements Host {
   async chooseFolder() {
     return this.scene.isFirst ? TRUST.root : null;
   }
+  async chooseSave(name: string) {
+    return `/Users/sam/Desktop/${name}`;
+  }
   async chooseFiles() {
     return [];
   }
@@ -165,7 +171,7 @@ export class SceneHost implements Host {
     return { text: ["Avenir Next", "Charter", "Helvetica Neue", "Verdana"], code: ["Fira Code", "Menlo", "Monaco"] };
   }
   openSettings(page = "") {
-    open(`?settings=${page}`, "settings", "width=940,height=780");
+    open(`?settings=${encodeURIComponent(page)}`, "settings", "width=940,height=780");
   }
   settingsChanged() {}
   quit() {}
