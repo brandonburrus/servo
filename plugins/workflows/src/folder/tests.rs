@@ -94,7 +94,7 @@ fn a_copy_has_every_file_and_nothing_that_tools_left() {
     put(&home, "one/.DS_Store", "x");
     let found = shelves(root.path()).find("one").expect("a workflow");
     let to = root.path().join("copy");
-    copy(&found.at, &to, &[]).expect("a copy");
+    copy(&found.at, &Place::of_new(&to), &[]).expect("a copy");
     assert_eq!(
         fs::read_to_string(to.join("scripts/run.py")).expect("a script"),
         "print(1)"
@@ -111,11 +111,12 @@ fn a_copy_brings_in_nothing_that_the_session_could_not_read() {
     put(&home, "one/assets/key", "secret");
     let found = shelves(root.path()).find("one").expect("a workflow");
     let denied = [found.at.path().join("assets")];
-    let refused = copy(&found.at, &root.path().join("a"), &denied).expect_err("denied");
+    let refused =
+        copy(&found.at, &Place::of_new(&root.path().join("a")), &denied).expect_err("denied");
     assert!(refused.contains("may not read"), "{refused}");
     fs::remove_file(home.join("one/assets/key")).expect("gone");
     symlink("/etc/passwd", home.join("one/assets/key")).expect("a link");
-    let refused = copy(&found.at, &root.path().join("b"), &[]).expect_err("a link");
+    let refused = copy(&found.at, &Place::of_new(&root.path().join("b")), &[]).expect_err("a link");
     assert!(refused.contains("key is a link"), "{refused}");
 }
 

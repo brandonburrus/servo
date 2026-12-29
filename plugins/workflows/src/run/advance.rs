@@ -433,7 +433,7 @@ impl Next<'_> {
         let judged = if together || *in_a_row > 1 {
             stages.len()
         } else {
-            self.named(at, until) + 1
+            self.named(work, until) + 1
         };
         if self.record.works[work].held.is_none() {
             if !self.stages(&stages[..judged], together) {
@@ -469,9 +469,14 @@ impl Next<'_> {
         }
     }
 
-    /// The last of the steps directly below `at` that `condition` names, or has below it.
-    fn named(&self, at: usize, condition: &Condition) -> usize {
-        let below = &self.plan.nodes[at].below;
+    /// The last of the steps directly in the group `work` that `condition` names, or has below
+    /// it.
+    fn named(&self, work: usize, condition: &Condition) -> usize {
+        let stages = &self.record.works[work].stages;
+        let below: Vec<usize> = stages
+            .iter()
+            .map(|at| self.record.stages[*at].step)
+            .collect();
         let terms = condition.terms.iter();
         let named = terms.filter_map(|term| match &term.left {
             Operand::Result(reference) => {

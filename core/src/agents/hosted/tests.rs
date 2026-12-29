@@ -288,7 +288,10 @@ async fn a_surface_hosts_and_stops_work_as_a_command_does() {
 #[tokio::test]
 async fn work_that_goes_on_has_what_it_used_before_and_its_limits_can_change() {
     let top = Top::new().await;
-    let requests = |most| SpendLimits::new(Some(most), None, None);
+    let requests = |most| SpendLimits {
+        requests: Some(most),
+        ..SpendLimits::default()
+    };
     let job = HostedJob::new("workflows", "sort-issues", Arc::new(Work::default()))
         .with_limits(requests(4))
         .with_before(JobSpent::new(3, 900, Some(1_500)));

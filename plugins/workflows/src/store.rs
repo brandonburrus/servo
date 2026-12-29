@@ -48,6 +48,12 @@ pub(crate) struct Stored {
     /// Whether its read-only agents are only told not to write.
     #[serde(default)]
     pub(crate) only_told: bool,
+    /// Which copy of the workflow it goes by, counted up by every change.
+    #[serde(default)]
+    pub(crate) copy: u32,
+    /// Where the workflow was when the run started.
+    #[serde(default)]
+    pub(crate) from: Option<PathBuf>,
 }
 
 /// One time that a step ran, beside what decides the order.
@@ -91,7 +97,16 @@ impl Stored {
             paused_ms: 0,
             paused_at_ms: None,
             only_told: false,
+            copy: 0,
+            from: None,
         }
+    }
+
+    /// Go on as `run`, by the copy with this number.
+    pub(crate) fn goes_by(&mut self, run: &Run, copy: u32) {
+        self.inputs = run.inputs().clone();
+        self.record = run.record.clone();
+        self.copy = copy;
     }
 
     /// How long the run has taken at `now`, without the time that it was interrupted.
@@ -127,9 +142,13 @@ pub(crate) fn runs(state: &Path) -> PathBuf {
     state.join("runs")
 }
 
-/// The copy of the workflow in the folder of a run.
-pub(crate) fn folder(run: &Path) -> PathBuf {
-    run.join("workflow")
+/// A copy of the workflow in the folder of a run. A change makes another one, and what works
+/// goes on by its own.
+pub(crate) fn folder(run: &Path, copy: u32) -> PathBuf {
+    match copy {
+        0 => run.join("workflow"),
+        copy => run.join(format!("workflow-{copy}")),
+    }
 }
 
 /// The numbers of the runs in `runs`, the oldest first.
@@ -175,7 +194,7 @@ pub(crate) fn load(runs: &Path, number: u32) -> io::Result<Moment> {
     if stored.version != VERSION {
         return Err(io::Error::other("another version of Servo wrote it"));
     }
-    let text = fs::read_to_string(folder(&dir).join(FILE))?;
+    let text = fs::read_to_string(folder(&dir, stored.copy).join(FILE))?;
     let workflow = parse(&text).map_err(|_| io::Error::other("its workflow cannot be read"))?;
     let mut run = Run::restored(workflow, stored.inputs.clone(), stored.record.clone());
     if run.state().goes_on() {

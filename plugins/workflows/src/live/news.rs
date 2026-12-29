@@ -1,11 +1,13 @@
 //! What the session hears of a run: what Servo knows, and apart from that the words of steps.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use servo_agent_sdk::protocol::{WorkflowNews, WorkflowRepair};
 use servo_agent_sdk::{Error, JobNews, Result};
 
 use super::{CLOSED, Held, Live, SESSIONS_LIMIT, standing};
+use crate::change::editable;
 use crate::folder::FILE;
 use crate::run::State;
 use crate::show;
@@ -104,7 +106,7 @@ impl Live {
             false => format!(
                 "Whether to raise it is up to the user. If they want that, change `limits` in {}, \
                  run `workflow change`, which asks them, and then `workflow resume`.",
-                self.folder().join(FILE).display()
+                self.edited().join(FILE).display()
             ),
         };
         JobNews::new(vec![
@@ -117,6 +119,13 @@ impl Live {
         ])
     }
 
+    /// Where the session can edit the workflow of the run.
+    fn edited(&self) -> PathBuf {
+        let session = self.session();
+        let place = session.and_then(|it| editable(it.as_ref(), self.number, &self.name));
+        place.map_or_else(|| self.folder(), |place| place.path())
+    }
+
     /// Say that the run goes on, and to the session when its owner did it.
     pub(crate) fn told_resumed(&self, by_owner: bool) {
         self.log(&WorkflowNews::resumed(&self.name, self.number, by_owner));
@@ -126,7 +135,7 @@ impl Live {
     }
 
     /// Write an event into the log of the session, from which a surface draws its line.
-    pub(super) fn log(&self, news: &WorkflowNews) {
+    pub(crate) fn log(&self, news: &WorkflowNews) {
         if let Some(post) = self.post.get() {
             let (kind, data) = news.event();
             post.log(&kind, data);

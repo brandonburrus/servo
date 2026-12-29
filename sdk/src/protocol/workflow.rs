@@ -196,6 +196,14 @@ pub enum WorkflowNews {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         by_owner: bool,
     },
+    /// It goes on by another version of its workflow.
+    #[non_exhaustive]
+    Changed {
+        workflow: String,
+        run: u32,
+        /// What differs: names of steps, and of settings for the whole run.
+        what: Vec<String>,
+    },
     /// The owner repaired a step that had failed.
     #[non_exhaustive]
     Repaired {
@@ -389,6 +397,15 @@ impl WorkflowNews {
     }
 
     #[must_use]
+    pub fn changed(workflow: impl Into<String>, run: u32, what: Vec<String>) -> Self {
+        Self::Changed {
+            workflow: workflow.into(),
+            run,
+            what,
+        }
+    }
+
+    #[must_use]
     pub fn repaired(
         workflow: impl Into<String>,
         run: u32,
@@ -515,6 +532,10 @@ impl WorkflowNews {
                 ],
                 false => vec![name(workflow), plain(" workflow goes on")],
             },
+            Self::Changed { workflow, what, .. } => vec![
+                name(workflow),
+                plain(&format!(" workflow changed: {}", what.join(", "))),
+            ],
             Self::Repaired {
                 workflow,
                 step,
@@ -695,6 +716,10 @@ mod tests {
             (
                 WorkflowNews::paused("convert", 1, WorkflowState::Interrupted, "Servo exited"),
                 "Convert workflow was interrupted. Servo exited",
+            ),
+            (
+                WorkflowNews::changed("convert", 1, vec!["Test".into(), "Report (new)".into()]),
+                "Convert workflow changed: Test, Report (new)",
             ),
             (
                 WorkflowNews::resumed("convert", 1, true),

@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -19,7 +20,7 @@ use servo_agent_sdk::{
 };
 use tokio::sync::Semaphore;
 
-use crate::file::Kind;
+use crate::file::{Kind, Workflow};
 use crate::run::{Action, Ended, Run, State};
 use crate::store::{self, Stored, Told};
 
@@ -52,6 +53,8 @@ pub(crate) struct Live {
     pub(crate) name: String,
     pub(crate) number: u32,
     dir: PathBuf,
+    /// Which copy of the workflow it goes by.
+    copy: AtomicU32,
     host: WorkflowSupport,
     /// Whether its read-only agents are only told not to write, as the owner said for this run.
     only_told: bool,
@@ -133,6 +136,7 @@ impl Live {
             name: run.workflow().name.clone(),
             number: stored.number,
             dir,
+            copy: AtomicU32::new(stored.copy),
             host,
             only_told: stored.only_told,
             session: Mutex::new(Some(session)),
@@ -220,7 +224,32 @@ impl Live {
 
     /// The copy of the workflow that the run goes by.
     pub(crate) fn folder(&self) -> PathBuf {
-        store::folder(&self.dir)
+        store::folder(&self.dir, self.copy.load(Relaxed))
+    }
+
+    /// Its own folder, in the state of the plugin.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Go on by the workflow `new`, which is the copy with this number.
+    ///
+    /// # Errors
+    ///
+    /// Every reason why it cannot, and then nothing has changed.
+    pub(crate) fn goes_by(self: &Arc<Self>, new: &Workflow, copy: u32) -> Result<(), Vec<String>> {
+        {
+            let mut held = self.held();
+            // The run may have gone on since this was looked at.
+            let run = held.run.changed(new)?;
+            held.stored.goes_by(&run, copy);
+            held.run = run;
+            self.copy.store(copy, Relaxed);
+        }
+        if let Some(post) = self.post.get() {
+            post.limit(new.limits.spend);
+        }
+        self.change(|run| Ok(run.advance()))
     }
 
     pub(crate) fn moment(&self) -> Moment {

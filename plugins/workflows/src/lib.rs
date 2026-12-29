@@ -5,6 +5,7 @@
 //! and leaves the work itself to whoever holds it.
 
 mod ask;
+mod change;
 mod check;
 mod command;
 mod condition;

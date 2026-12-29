@@ -2,9 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use crate::file::Repeat;
 use crate::plan::Plan;
 use crate::value::Value;
 
+use super::see::View;
 use super::{Action, Progress, Run};
 
 impl Run {
@@ -90,15 +92,50 @@ impl Run {
     /// Says why it cannot be.
     pub fn redo(&mut self, name: &str) -> Result<Vec<Action>, String> {
         let (stage, lane) = self.failed(name)?;
-        let lane = &mut self.record.stages[stage].lanes[lane];
-        if lane.ran_out {
-            return Err(format!(
-                "{name} did all of its rounds; take the last one as it is with \
-                 `workflow finish {name}`, or go on without it with `workflow skip {name}`"
-            ));
+        if self.record.stages[stage].lanes[lane].ran_out {
+            return self.go_round(name, stage, lane);
         }
+        let lane = &mut self.record.stages[stage].lanes[lane];
         lane.state = Progress::Running;
         lane.tries.push(Vec::new());
+        Ok(self.advance())
+    }
+
+    /// Go on with a loop that ran out, once a change allows it more rounds.
+    fn go_round(&mut self, name: &str, stage: usize, lane: usize) -> Result<Vec<Action>, String> {
+        let plan = Plan::new(&self.workflow);
+        let step = plan.nodes[self.record.stages[stage].step].step;
+        let rounds = self.record.stages[stage].lanes[lane].tries.last();
+        let rounds = rounds.cloned().unwrap_or_default();
+        let most = match &step.repeat {
+            Some(Repeat::Until { most, .. }) => {
+                let view = View {
+                    plan: &plan,
+                    inputs: &self.inputs,
+                    record: &self.record,
+                };
+                view.count(most)
+            }
+            _ => 0,
+        };
+        let Some(last) = rounds.last().filter(|_| rounds.len() < most) else {
+            return Err(format!(
+                "{name} did all of its rounds; take the last one as it is with \
+                 `workflow finish {name}`, go on without it with `workflow skip {name}`, or allow \
+                 it more with a higher number in its `repeat` and `workflow change`"
+            ));
+        };
+        let at = &mut self.record.stages[stage].lanes[lane];
+        at.state = Progress::Running;
+        at.ran_out = false;
+        // The steps behind the condition were left out, because no round was to follow.
+        self.record.works[*last].state = Progress::Running;
+        for inner in self.record.works[*last].stages.clone() {
+            let inner = &mut self.record.stages[inner];
+            if inner.state == Progress::LeftOut && inner.lanes.is_empty() {
+                inner.state = Progress::Waiting;
+            }
+        }
         Ok(self.advance())
     }
 

@@ -1,6 +1,8 @@
 use super::*;
 use crate::{check, parse};
 
+mod change;
+
 /// A run, with what it asked to be done and has not been told about.
 struct Held {
     run: Run,

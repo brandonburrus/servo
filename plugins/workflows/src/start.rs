@@ -12,6 +12,7 @@ use servo_agent_sdk::{
 };
 
 use crate::ask::{self, Allowed, Answer, Findings};
+use crate::change::lay_out;
 use crate::check::check;
 use crate::file::{Count, Entries, Kind, Limits, Parallel, Problem, Repeat, Step, Workflow, parse};
 use crate::folder::{self, FILE, Found, Listed, Place, Scope, Shelves, Shown, copy, missing};
@@ -78,6 +79,25 @@ impl Workflows {
             host,
             starting: tokio::sync::Mutex::new(()),
         }
+    }
+
+    pub(crate) fn shelves(&self) -> &Shelves {
+        &self.shelves
+    }
+
+    pub(crate) fn host(&self) -> Result<&WorkflowSupport> {
+        self.host.as_ref().ok_or_else(no_host)
+    }
+
+    /// Hold off every other start and change until the guard is gone.
+    ///
+    /// # Errors
+    ///
+    /// When there is one just now.
+    pub(crate) fn is_alone(&self) -> Result<tokio::sync::MutexGuard<'_, ()>> {
+        self.starting.try_lock().map_err(|_| {
+            Error::Invalid("a workflow is just being started or changed in this session".to_owned())
+        })
     }
 
     /// Every workflow as its file is now.
@@ -242,11 +262,7 @@ impl Workflows {
     ) -> Result<Begun> {
         let host = self.host.clone().ok_or_else(no_host)?;
         self.can_start(session.as_ref())?;
-        let Ok(_starting) = self.starting.try_lock() else {
-            return Err(Error::Invalid(
-                "another workflow is just being started in this session".to_owned(),
-            ));
-        };
+        let _starting = self.is_alone()?;
         let found = self.find(name, Some(session.as_ref()))?;
         let state = session.plugin_dir(ID).ok_or_else(|| {
             Error::Invalid("this session has no folder to keep a run in".to_owned())
@@ -291,11 +307,7 @@ impl Workflows {
                 "a read-only session cannot resume a workflow".to_owned(),
             ));
         }
-        let Ok(_starting) = self.starting.try_lock() else {
-            return Err(Error::Invalid(
-                "a workflow is just being started in this session".to_owned(),
-            ));
-        };
+        let _starting = self.is_alone()?;
         let live = match live::of(session.as_ref()).filter(|live| live.has_session()) {
             Some(live) => live,
             None => {
@@ -373,9 +385,9 @@ impl Workflows {
     ) -> Result<Begun> {
         let New { found, given, .. } = new;
         // Everything from here on goes by the copy, so what is checked and shown is what runs.
-        let folder = store::folder(new.dir);
+        let folder = store::folder(new.dir, 0);
         let denied = session.read_denied().unwrap_or_default();
-        copy(&found.at, &folder, &denied).map_err(Error::Invalid)?;
+        copy(&found.at, &Place::of_new(&folder), &denied).map_err(Error::Invalid)?;
         let workflow = match read(&folder)? {
             Ok(workflow) => workflow,
             Err(wrong) => {
@@ -427,6 +439,8 @@ impl Workflows {
         let run = Run::new(workflow, inputs);
         let mut stored = Stored::new(new.number, &run);
         stored.only_told = only_told;
+        stored.from = Some(found.at.path());
+        lay_out(session.as_ref(), &stored, &found.name, new.dir);
         let live = Live::new(Begin {
             run,
             stored,
@@ -543,7 +557,7 @@ pub(crate) enum Begun {
 }
 
 /// The workflow in `folder`, or what is wrong with its file.
-fn read(folder: &Path) -> Result<std::result::Result<Workflow, Vec<Problem>>> {
+pub(crate) fn read(folder: &Path) -> Result<std::result::Result<Workflow, Vec<Problem>>> {
     let text = fs::read_to_string(folder.join(FILE))
         .map_err(|error| Error::Invalid(format!("{FILE} cannot be read: {error}")))?;
     Ok(parse(&text).and_then(|workflow| {

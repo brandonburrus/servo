@@ -293,9 +293,8 @@ impl Reader {
                 wrapped = false;
             }
             option = flag;
-            if (at == 0 || was_wrapped) && reads_more(name, &words) {
-                code = Some(name);
-            } else if READ_AGAIN.contains(&name) {
+            let is_command = at == 0 || was_wrapped;
+            if READ_AGAIN.contains(&name) || (is_command && reads_more(name, &words)) {
                 code = Some(name);
             } else if PROGRAM_FIRST.contains(&name) {
                 first_is_code = Some(name);
@@ -332,7 +331,7 @@ fn reads_more(name: &str, words: &[Word]) -> bool {
     READS_MORE.contains(&name)
         || READS_MORE_WITH
             .iter()
-            .any(|(command, flags)| *command == name && flags.iter().any(|flag| has(flag)))
+            .any(|(command, flags)| *command == name && flags.iter().any(has))
 }
 
 /// Whether a flag can be the one that has code after it: `-c`, `-ec`, `-e`, `--eval`.

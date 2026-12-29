@@ -8,7 +8,8 @@ use servo_agent_sdk::{
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
-use crate::folder::{FILE, Found, shown};
+use crate::change::{Call, lay_out};
+use crate::folder::{FILE, Found, Scope, shown};
 use crate::live::{self, Live, Moment};
 use crate::run::Progress;
 use crate::start::{Begun, Who, Workflows, interrupted, none_runs, told};
@@ -27,6 +28,8 @@ const USAGE: &str = "usage: workflow list
        workflow redo   <step>
        workflow finish <step> [name=value]...
        workflow skip   <step>
+       workflow change
+       workflow save   [<name>]
        workflow resume
        workflow stop";
 
@@ -116,6 +119,22 @@ fn pages(spec: CommandSpec) -> CommandSpec {
             "Go on without a failed step. It gives no results.",
         ),
         page(
+            "change",
+            "change",
+            "Have the current run go on by its edited workflow, and print what differs. \
+             `workflow show` names the\nfolder to edit. A change applies to steps that have not \
+             started, and to the next round of a loop.\nA step that has started cannot be \
+             removed, renamed, or moved. One mistake, and the run goes on as it\nwas. Raising \
+             `limits` asks the user.",
+        ),
+        page(
+            "save",
+            "save [<name>]",
+            "Write the workflow of the current or last run, with its changes, to \
+             .servo/workflows/<name>/ in the\nproject. The user is asked first. Without a name \
+             it keeps its own.",
+        ),
+        page(
             "resume",
             "resume",
             "Go on with a run that was interrupted by a restart or stopped at a limit. A step that \
@@ -154,6 +173,8 @@ enum Request {
     Redo(String),
     Finish(String, Vec<String>),
     Skip(String),
+    Change,
+    Save(Option<String>),
     Resume,
     Stop,
 }
@@ -236,7 +257,18 @@ impl WorkflowCommand {
                 match step {
                     Some(step) => show::step(&moment, work_named(&moment, &step)?),
                     None if json => graph::json(&moment).to_string(),
-                    None => show::table(&moment),
+                    None => {
+                        let table = show::table(&moment);
+                        let edited = moment.goes_on().then(|| edited(session.as_ref(), &moment));
+                        match edited.flatten() {
+                            Some(at) => format!(
+                                "{table}\n\nIts workflow is in {}. After an edit there, `workflow \
+                                 change` applies it.",
+                                at.display()
+                            ),
+                            None => table,
+                        }
+                    }
                 }
             }
             Request::Redo(step) => {
@@ -257,6 +289,19 @@ impl WorkflowCommand {
                 live.change(|run| run.skip(&step)).map_err(Error::Invalid)?;
                 format!("The run goes on without {step}.")
             }
+            Request::Change => {
+                let _paused = invocation.pause_timeout();
+                self.workflows.change(session, &call(invocation)).await?
+            }
+            Request::Save(name) => {
+                let _paused = invocation.pause_timeout();
+                let call = (!invocation.by_person()).then(|| call(invocation));
+                let (session, name) = (session.as_ref(), name.as_deref());
+                let saved = self
+                    .workflows
+                    .save(session, name, Scope::Project, call.as_ref());
+                format!("Saved it to {}.", saved.await?.display())
+            }
             Request::Resume => {
                 let live = self.workflows.resume(Arc::clone(session), false).await?;
                 format!(
@@ -272,6 +317,19 @@ impl WorkflowCommand {
         };
         Ok((said, 0))
     }
+}
+
+fn call(invocation: &Invocation) -> Call<'_> {
+    Call {
+        id: invocation.call_id.as_ref(),
+        cancel: &invocation.cancel,
+    }
+}
+
+/// Where the session can edit the workflow of a run that goes on.
+fn edited(session: &dyn SessionOps, moment: &Moment) -> Option<std::path::PathBuf> {
+    let dir = runs_of(session)?.join(moment.stored.number.to_string());
+    lay_out(session, &moment.stored, &moment.run.workflow().name, &dir)
 }
 
 /// The run of `session` that is not over.
@@ -468,7 +526,7 @@ impl Command for WorkflowCommand {
         Audience::Coordinator
     }
 
-    /// `start` asks by itself, in every mode. `redo` and `resume` put models to work again.
+    /// `start` asks by itself, in every mode. `redo`, `change` and `resume` put models to work.
     async fn effect(&self, argv: &[String]) -> CommandEffect {
         match argv.first().map(String::as_str) {
             Some("redo")
@@ -478,7 +536,7 @@ impl Command for WorkflowCommand {
             {
                 CommandEffect::Acts
             }
-            Some("resume") if argv.len() == 1 => CommandEffect::Acts,
+            Some("resume" | "change") if argv.len() == 1 => CommandEffect::Acts,
             _ => CommandEffect::Session,
         }
     }
@@ -584,6 +642,9 @@ fn parse_line(argv: &[String]) -> std::result::Result<Request, String> {
         "guide" => none(Request::Guide),
         "resume" => none(Request::Resume),
         "stop" => none(Request::Stop),
+        "change" => none(Request::Change),
+        "save" if rest.is_empty() => Ok(Request::Save(None)),
+        "save" => one("one name").map(|name| Request::Save(Some(name))),
         "read" => one("one workflow, by its name or folder").map(Request::Read),
         "check" => one("one workflow, by its name or folder").map(Request::Check),
         "redo" => one("one step").map(Request::Redo),

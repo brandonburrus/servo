@@ -863,7 +863,7 @@ fn opened(line: &str) -> Option<&str> {
     (count >= 3).then(|| &line[..count])
 }
 
-fn is_workflow_name(name: &str) -> bool {
+pub(crate) fn is_workflow_name(name: &str) -> bool {
     name.len() <= NAME_MAX
         && name.starts_with(|c: char| c.is_ascii_lowercase())
         && name

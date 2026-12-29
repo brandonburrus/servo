@@ -332,7 +332,10 @@ impl<'a> Up<'a> {
             return Ok(None);
         };
         // What it runs by, also when the workflow has changed since.
-        let folder = store::folder(&runs.join(moment.stored.number.to_string()));
+        let folder = store::folder(
+            &runs.join(moment.stored.number.to_string()),
+            moment.stored.copy,
+        );
         let at = Place::of_run(&folder).map_err(unread)?;
         let workflow = moment.run.workflow();
         let files = self.workflows.files(&at, Some(workflow)).map_err(unread)?;

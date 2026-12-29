@@ -18,9 +18,11 @@ use crate::plan::{Plan, at_once_many, in_turn};
 use crate::value::Value;
 
 mod advance;
+mod change;
 mod repair;
 mod see;
 
+pub(crate) use change::Changes;
 pub(crate) use see::{Seen, whole, with_defaults};
 
 /// The most steps that one run starts.
