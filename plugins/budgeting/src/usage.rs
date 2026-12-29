@@ -15,6 +15,7 @@ use std::sync::mpsc;
 use serde_json::{Value, json};
 use servo_agent_sdk::kept::KeptUsage;
 use servo_agent_sdk::protocol::{CacheTtl, TurnId};
+use servo_agent_sdk::usage_file;
 use servo_agent_sdk::{Estimated, PriceTable, Pricing};
 
 use crate::cost;
@@ -119,6 +120,8 @@ pub struct Unreadable {
 pub struct Outcome {
     pub report: Report,
     pub unreadable: Vec<Unreadable>,
+    /// Sessions whose full log was read because no saved usage described it.
+    pub from_log: Vec<String>,
 }
 
 /// What one row, or the total, counts.
@@ -828,6 +831,24 @@ impl Sums {
     }
 }
 
+/// The requests of `source`: what it saved with its log, when that still describes it,
+/// else every request read from the log.
+fn read_source(
+    source: &SessionSource,
+) -> Result<(Vec<ledger::RequestRecord>, bool), ledger::LedgerError> {
+    let dir = source
+        .log
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    if let Some(saved) = usage_file::read_for(dir, &source.log) {
+        return Ok((
+            saved.requests.iter().map(ledger::from_kept).collect(),
+            false,
+        ));
+    }
+    ledger::read(&source.log).map(|ledger| (ledger.requests, true))
+}
+
 /// Report on `query`, pricing every request at `prices`.
 #[must_use]
 pub fn report(query: &Query, prices: &PriceTable) -> Outcome {
@@ -861,6 +882,7 @@ pub fn report_while(
     let mut sums = Sums::default();
     let mut sessions = 0;
     let mut unreadable = Vec::new();
+    let mut from_log = Vec::new();
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         // Room for as many as there are readers, so what is read is soon added up.
@@ -876,7 +898,7 @@ pub fn report_while(
                         break;
                     };
                     // Nobody takes it once the report was given up.
-                    if send.send((index, ledger::read(&source.log))).is_err() {
+                    if send.send((index, read_source(source))).is_err() {
                         break;
                     }
                 }
@@ -888,13 +910,16 @@ pub fn report_while(
                 break;
             }
             // A reader that panicked sends nothing more, and the scope passes that on.
-            let Ok((index, ledger)) = read.recv() else {
+            let Ok((index, records)) = read.recv() else {
                 break;
             };
-            match ledger {
-                Ok(ledger) => {
+            match records {
+                Ok((records, read_log)) => {
                     sessions += 1;
-                    for record in ledger.requests {
+                    if read_log {
+                        from_log.push((index, sources[index].id.clone()));
+                    }
+                    for record in records {
                         sums.add(query, prices, index, record);
                     }
                 }
@@ -917,7 +942,10 @@ pub fn report_while(
     }
     let Sums { rows, total } = sums;
 
+    from_log.sort_by_key(|(index, _)| *index);
+    let from_log = from_log.into_iter().map(|(_, id)| id).collect();
     Outcome {
+        from_log,
         report: Report {
             heading,
             since: query.since.clone(),
