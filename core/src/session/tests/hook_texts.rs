@@ -3,7 +3,8 @@
 use super::*;
 use servo_agent_sdk::{
     ContextEdit, ContextOp, Event, EventPayload, HookOutcome, HookPayload, HookPoint,
-    RegisteredHook, TurnReason, hook_words,
+    RegisteredHook, SessionCtx, TurnReason, UserMessageAnswer, UserMessageHook, UserMessageInput,
+    UserMessagePatch, hook_words,
 };
 
 type Seen = Arc<Mutex<Vec<HookPayload>>>;
@@ -146,6 +147,72 @@ async fn a_text_that_left_the_conversation_is_told_again() {
 
     let texts = ["go", "prompt: a note", "one", "more", "prompt: a note"];
     assert_eq!(last_asked(&plays), texts);
+}
+
+/// A plugin that ships with Servo, with something to say of each message.
+struct Notes;
+
+#[async_trait]
+impl UserMessageHook for Notes {
+    async fn call(
+        &self,
+        input: UserMessageInput,
+        _: &SessionCtx,
+    ) -> servo_agent_sdk::Result<UserMessageAnswer> {
+        let patch = UserMessagePatch::new(input.input)
+            .with_note(Some("The files moved.".to_owned()))
+            .with_reminder(Some("There is a goal.".to_owned()))
+            .with_context(Some("a file's words".to_owned()));
+        Ok(UserMessageAnswer::Continue { patch: Some(patch) })
+    }
+}
+
+/// Servo says what its own plugins know, and a reminder only to a model that does not have it.
+#[tokio::test]
+async fn a_plugins_note_is_servos_and_its_reminder_is_told_once() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let plays = Plays::new(["one", "two", "three"].map(|text| saying(text, FinishReason::STOP)));
+    let hook = RegisteredHook::user_message("goals", Arc::new(Notes));
+    let mut session = opened(&cwd, &keeps, &plays, vec![hook]);
+    sent(&mut session, "go").await;
+
+    let first = [
+        "go",
+        "The files moved.",
+        "There is a goal.",
+        "goals: a file's words",
+    ];
+    assert_eq!(last_asked(&plays), first);
+    let by_servo = |message: &&Message| matches!(message, Message::Developer { .. });
+    let asked = plays.asked().pop().expect("asked").messages;
+    assert_eq!(asked.iter().filter(by_servo).count(), 2, "{asked:?}");
+    let shown = |event: Event| {
+        matches!(
+            event.payload,
+            EventPayload::DeveloperMessage { quiet: false, .. }
+        )
+    };
+    assert!(
+        !keeps.events().into_iter().any(shown),
+        "nobody else is told"
+    );
+
+    sent(&mut session, "more").await;
+    let mut whole = first.to_vec();
+    whole.extend(["one", "more", "The files moved."]);
+    assert_eq!(last_asked(&plays), whole);
+
+    let id = session.transcript.entries()[2].id.clone().expect("an id");
+    let edit = ContextEdit::new(ContextOp::Drop, vec![id], None);
+    let edit = EventPayload::ContextEdit { edit };
+    session.transcript.apply(&edit);
+    sent(&mut session, "third").await;
+    let last = last_asked(&plays);
+    assert_eq!(
+        last[last.len() - 2..],
+        ["The files moved.", "There is a goal."]
+    );
 }
 
 #[tokio::test]

@@ -13,7 +13,7 @@ use servo_agent_sdk::{
 };
 
 use crate::evidence::{ended, is_ours};
-use crate::track::Hub;
+use crate::track::{Hub, Told};
 
 pub(crate) fn register(registry: &mut Registry, hub: &Arc<Hub>) {
     let own = Arc::new(Own(Arc::clone(hub)));
@@ -65,16 +65,15 @@ impl UserMessageHook for Own {
         if input.from.is_some() {
             return Ok(UserMessageAnswer::unchanged());
         }
-        let Some(context) = self.0.track(ctx).heard(&input.input).await else {
+        let Some(told) = self.0.track(ctx).heard(&input.input).await else {
             return Ok(UserMessageAnswer::unchanged());
         };
+        let patch = UserMessagePatch::new(input.input);
         Ok(UserMessageAnswer::Continue {
-            // The owner sees how the goal stands, so this is for the model alone.
-            patch: Some(
-                UserMessagePatch::new(input.input)
-                    .with_context(Some(context))
-                    .with_quiet(true),
-            ),
+            patch: Some(match told {
+                Told::Brief(brief) => patch.with_note(Some(brief)),
+                Told::Reminder(reminder) => patch.with_reminder(Some(reminder)),
+            }),
         })
     }
 }

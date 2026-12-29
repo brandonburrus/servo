@@ -62,7 +62,7 @@ pub(crate) fn at_most(goal: &Goal) -> String {
 fn ways(goal: &Goal) -> String {
     let check = match &goal.check {
         Some(check) => format!(
-            "Servo then runs the owner's check, `{}`, and a second model compares",
+            "Servo then runs the user's check, `{}`, and a second model compares",
             line(check, 200)
         ),
         None => "A second model then compares".to_owned(),
@@ -70,7 +70,7 @@ fn ways(goal: &Goal) -> String {
     format!(
         "- When all of it is true, run `goal done \"<how you know>\"`. {check} what you say with \
          the commands that were run and the files that changed, so run what proves it here first, and not only in an agent.\n\
-         - If only the owner can decide something, or if it can't be met, run \
+         - If only the user can decide something, or if it can't be met, run \
          `goal blocked \"<your question>\"`.\n\
          - To wait for something outside this computer, run `wake --in 10m` and end your turn. \
          Waiting for jobs and agents works as always.\n\
@@ -81,30 +81,34 @@ fn ways(goal: &Goal) -> String {
 /// What the model reads with the message that sets the goal.
 pub(crate) fn brief(goal: &Goal) -> String {
     format!(
-        "The owner's message above is a goal for this session. Keep working until all of it is \
+        "The user's message above is a goal for this session. Keep working until all of it is \
          true.\n{}",
         ways(goal)
     )
 }
 
-/// What the model reads when a turn ended too early.
+/// What the model reads when a turn ended too early. How to end the goal is in it only when
+/// the model was not told yet.
 pub(crate) fn push(goal: &Goal) -> String {
     let missing = match goal.missing.as_str() {
         "" => String::new(),
         missing => format!("Still missing: {missing}\n"),
     };
+    let ways = match goal.explained {
+        true => " `goal done`, `goal blocked` and `wake --in` work as before.".to_owned(),
+        false => format!("\n{}", ways(goal)),
+    };
     format!(
-        "Your turn ended, and the goal that the owner set is still open:\n\n{}\n\n{missing}Go on \
-         with it.\n{}",
-        goal.text,
-        ways(goal)
+        "Your turn ended, and the goal that the user set is still open:\n\n{}\n\n{missing}Go on \
+         with it.{ways}",
+        goal.text
     )
 }
 
 /// What the model reads with a message of the owner while there is a goal.
 pub(crate) fn reminder(goal: &Goal) -> String {
     format!(
-        "This session has a goal, which stays open: {}\nThe owner's message comes first. `goal \
+        "This session has a goal, which stays open: {}\nThe user's message comes first. `goal \
          show` says how the goal stands.",
         line(&goal.text, 400)
     )

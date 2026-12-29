@@ -223,10 +223,10 @@ fn confirmation(edit: &ContextEdit, held: &ContextInfo) -> String {
     let ids = ids_line(&edit.msg_ids);
     let mut done = match edit.op {
         ContextOp::Drop => {
-            format!("dropped {ids}: the model no longer sees them; the log keeps them\n")
+            format!("dropped {ids}: you are no longer sent them; the log keeps them\n")
         }
         ContextOp::Summarize => {
-            format!("summarized {ids} into one summary the model sees in their place\n")
+            format!("summarized {ids} into one summary that you are sent in their place\n")
         }
         ContextOp::Pin => format!("pinned {ids}\n"),
         ContextOp::Unpin => format!("unpinned {ids}\n"),

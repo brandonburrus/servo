@@ -180,7 +180,14 @@ pub trait ChildHost: Send + Sync {
         Ok(())
     }
 
-    /// Commit what an agent that ended left in its worktree, and say what it is.
+    /// The files an agent has not committed in the worktree it has of its own, by names a
+    /// command chose.
+    async fn uncommitted(&self, _spec: &ChildSpawnSpec) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Say what an agent that ended left in its worktree, which stays when that would lose
+    /// something.
     async fn close_agent(&self, _spec: &ChildSpawnSpec) -> AgentWork {
         AgentWork::default()
     }

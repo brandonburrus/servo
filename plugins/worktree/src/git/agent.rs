@@ -63,7 +63,7 @@ const SETTINGS: [&str; 6] = [
 const NOT_REPLACED: &str = "core.useReplaceRefs=false";
 
 /// Why a worktree is not removed, as the end of a sentence about it.
-const UNCOMMITTED: &str = "holds changes that could not be committed";
+const UNREADABLE: &str = "has files that git could not compare with its last commit";
 const OFF_BRANCH: &str = "is no longer on its branch";
 const UNFINISHED: &str = "is in the middle of a merge or a rebase";
 const NESTED: &str = "holds a repository of its own, which no commit covers";
@@ -285,14 +285,13 @@ impl Repo {
             .join(" ")
     }
 
-    /// Commit the files of the working tree on top of `parent`: staged, unstaged and
-    /// untracked ones, without the ignored. `None` when they are the ones `parent` has.
-    ///
-    /// They go through the checkout's own index, or through one that starts as a copy
-    /// of it, when `index` is given.
+    /// Make a commit of the files of the working tree on top of `parent`: staged, unstaged
+    /// and untracked ones, without the ignored. `None` when they are the ones `parent` has.
+    /// No branch moves, and they go through a copy of the checkout's index, so the checkout
+    /// stays as it is.
     pub(super) fn commit(
         &self,
-        index: Option<Copied<'_>>,
+        Copied { own, copy, unread }: Copied<'_>,
         parent: &str,
         message: &str,
         sandbox: Sandbox<'_>,
@@ -324,19 +323,14 @@ impl Repo {
             quoted(had.trim()),
             author.line(&["commit-tree", "-p", parent, "-m", message]),
         );
-        let line = match index {
-            None => write,
-            Some(Copied { own, copy, unread }) => {
-                let left = unread.map_or_else(String::new, |list| self.leave_unread(copy, list));
-                let own = quoted(&own.to_string_lossy());
-                let copy = quoted(&copy.to_string_lossy());
-                // Its time is kept: git reads a file again that is newer than the index.
-                format!(
-                    "{{ [ ! -e {own} ] || cp -f -p {own} {copy}; }} && \
-                     export GIT_INDEX_FILE={copy} && {left}{write}"
-                )
-            }
-        };
+        let left = unread.map_or_else(String::new, |list| self.leave_unread(copy, list));
+        let own = quoted(&own.to_string_lossy());
+        let copy = quoted(&copy.to_string_lossy());
+        // Its time is kept: git reads a file again that is newer than the index.
+        let line = format!(
+            "{{ [ ! -e {own} ] || cp -f -p {own} {copy}; }} && \
+             export GIT_INDEX_FILE={copy} && {left}{write}"
+        );
         let printed = sandbox(&line).map_err(|printed| Refusal::new(reason(&printed)))?;
         // Warnings come before it.
         let commit = printed.lines().last().unwrap_or_default().trim();
@@ -945,7 +939,7 @@ pub(super) fn as_now(
         copy: &scratch.dir.join("index"),
         unread: (!kept.is_empty()).then_some(list.as_path()),
     };
-    repo.commit(Some(copied), head, message, files)
+    repo.commit(copied, head, message, files)
         .map_err(|refusal| {
             Refusal::new(format!(
                 "the uncommitted changes could not be copied: {refusal}"
@@ -1054,8 +1048,19 @@ fn leaf(worktree: &AgentWorktree) -> &str {
 pub struct Left {
     /// Lines that hold only what Servo chose or counted itself.
     pub facts: Vec<String>,
-    /// The files it changed, by names a command chose.
+    /// The files it changed on its branch, by names a command chose.
     pub files: Vec<String>,
+    /// The files of its worktree that no commit has as they are, by such names too.
+    pub uncommitted: Vec<String>,
+}
+
+/// What of a worktree would be lost with it.
+#[derive(Debug, Default)]
+struct Loose {
+    /// The files that are not as the last commit has them.
+    files: Vec<String>,
+    /// Why the worktree has to stay, as the end of a sentence about it.
+    why: Option<String>,
 }
 
 /// The worktree and branch of an agent or a fork, as their repository has them now.
@@ -1373,37 +1378,51 @@ impl<'a> Tree<'a> {
             .map(drop)
     }
 
-    /// Commit what the agent left and say what it is. The worktree goes when `retire`
-    /// says so or nothing was done in it, unless that would lose something; the branch
-    /// goes when nothing was done, except that of an agent whose worktree could not be
-    /// made, `unmade`: it holds what the agent was to start from. Doing this again
+    /// Say what the agent left. The worktree goes when `retire` says so or nothing was done
+    /// in it, unless that would lose something, such as work that is not committed; the
+    /// branch goes when nothing was done, except that of an agent whose worktree could not
+    /// be made, `unmade`: it holds what the agent was to start from. Doing this again
     /// changes nothing.
+    ///
+    /// `looking` is where git can read the worktree, and can write to the folder of the
+    /// scratch. Without it nothing in the worktree is known, so it stays. `refs` can write
+    /// to the repository's refs.
     ///
     /// # Errors
     ///
     /// git refused. What is there stays.
-    pub fn end(&self, run: Sandboxes<'_>, retire: bool, unmade: bool) -> Result<Left, Refusal> {
+    pub fn end(
+        &self,
+        looking: Option<(Scratch<'_>, Sandbox<'_>)>,
+        refs: Sandbox<'_>,
+        retire: bool,
+        unmade: bool,
+    ) -> Result<Left, Refusal> {
         let mut path = self.path.as_deref();
-        let mut kept = None;
+        let mut loose = Loose::default();
         if let Some(at) = path {
             if is_marked(at) {
                 self.take_down(at)?;
                 path = None;
             } else {
-                kept = self.commit_rest(at, run.files);
+                loose = self.loose(at, looking);
             }
         }
         let tip = self.tip();
         let worked = tip.as_ref().filter(|tip| **tip != self.held.start);
+        let mut kept = loose.why;
         if let Some(at) = path {
             if kept.is_none() && has_ignored_file(at)? {
-                kept = Some(IGNORED);
+                kept = Some(IGNORED.to_owned());
             }
             if kept.is_none() && (retire || worked.is_none()) && self.take_down(at).is_err() {
-                kept = Some(STUCK);
+                kept = Some(STUCK.to_owned());
             }
         }
-        let mut left = Left::default();
+        let mut left = Left {
+            uncommitted: loose.files,
+            ..Left::default()
+        };
         if let Some(tip) = worked {
             self.describe(tip, &mut left)?;
         } else if unmade {
@@ -1412,15 +1431,37 @@ impl<'a> Tree<'a> {
                 self.held.branch
             ));
         } else if kept.is_none() {
-            self.repo.drop_branch(&self.held.branch, run.refs);
+            self.repo.drop_branch(&self.held.branch, refs);
         }
         if let (Some(at), Some(why)) = (path, kept) {
             left.facts.push(format!(
-                "Its worktree stays at {}, because it {why}.",
+                "Its worktree for branch {} stays at {}, because it {why}.",
+                self.held.branch,
                 at.display()
             ));
         }
         Ok(left)
+    }
+
+    /// The files of the worktree that are not as its last commit has them, by names a
+    /// command chose. None when there is no worktree. `files` can read it, and can write to
+    /// the folder of `scratch`.
+    ///
+    /// # Errors
+    ///
+    /// git refused.
+    pub fn uncommitted(
+        &self,
+        scratch: Scratch<'_>,
+        files: Sandbox<'_>,
+    ) -> Result<Vec<String>, Refusal> {
+        let Some(path) = self.path() else {
+            return Ok(Vec::new());
+        };
+        let checkout = Checkout::detect(path)
+            .filter(|checkout| checkout.root == path)
+            .ok_or_else(|| Refusal::new(format!("{} is no worktree", path.display())))?;
+        uncommitted(&checkout, scratch, files).map(|(files, _)| files)
     }
 
     /// Remove the worktree of a fork that nothing was done in, with its branch, and say
@@ -1557,41 +1598,34 @@ impl<'a> Tree<'a> {
             .map(|tip| tip.trim().to_owned())
     }
 
-    /// Commit what is uncommitted at `path`, or say why it has to stay there.
-    fn commit_rest(&self, path: &Path, sandbox: Sandbox<'_>) -> Option<&'static str> {
-        let checkout = Checkout::detect(path).filter(|checkout| checkout.root == path);
-        let Some(checkout) = checkout else {
-            return Some(UNCOMMITTED);
+    /// What would be lost with the worktree at `path`.
+    fn loose(&self, path: &Path, looking: Option<(Scratch<'_>, Sandbox<'_>)>) -> Loose {
+        let known = Checkout::detect(path)
+            .filter(|checkout| checkout.root == path)
+            .zip(looking)
+            .and_then(|(checkout, (scratch, files))| {
+                let found = uncommitted(&checkout, scratch, files).ok()?;
+                Some((checkout, found))
+            });
+        let Some((checkout, (files, nested))) = known else {
+            return Loose {
+                files: Vec::new(),
+                why: Some(UNREADABLE.to_owned()),
+            };
         };
-        if unfinished(&checkout).is_some() {
-            return Some(UNFINISHED);
-        }
-        if checkout.branch() != Some(self.held.branch.as_str()) {
-            return Some(OFF_BRANCH);
-        }
-        let commit = || -> Result<bool, Refusal> {
-            let repo = Repo::at(path)?;
-            let head = repo.git(HEAD_COMMIT)?.trim().to_owned();
-            let message = format!("What {} left uncommitted", self.held.branch);
-            let branch = format!("refs/heads/{}", self.held.branch);
-            if let Some(commit) = repo.commit(None, &head, &message, sandbox)? {
-                repo.write(
-                    &["update-ref", "-m", &message, &branch, &commit, &head],
-                    sandbox,
-                )?;
-            }
-            // Of a repository inside this one, a commit holds only an id.
-            let listed = repo.git(&["ls-tree", "-r", "-z", &branch])?;
-            Ok(listed
-                .split('\0')
-                .filter_map(committed)
-                .any(|(mode, _, name)| mode == "160000" && path.join(name).join(".git").exists()))
+        let why = if unfinished(&checkout).is_some() {
+            Some(UNFINISHED.to_owned())
+        } else if checkout.branch() != Some(self.held.branch.as_str()) {
+            Some(OFF_BRANCH.to_owned())
+        } else if !files.is_empty() {
+            Some(match files.len() {
+                1 => "has 1 file that is not committed".to_owned(),
+                many => format!("has {many} files that are not committed"),
+            })
+        } else {
+            nested.then(|| NESTED.to_owned())
         };
-        match commit() {
-            Ok(false) => None,
-            Ok(true) => Some(NESTED),
-            Err(_) => Some(UNCOMMITTED),
-        }
+        Loose { files, why }
     }
 
     /// Say what is on the branch at `tip`, and how to take it.
@@ -1651,6 +1685,40 @@ impl<'a> Tree<'a> {
             .push(format!("To take only its work, run: {take}"));
         Ok(())
     }
+}
+
+/// The files of `checkout` that are not as its last commit has them, and whether there is a
+/// repository of its own among them, of which a commit holds only an id.
+///
+/// What git makes to tell stays in the folder of `scratch`, so the repository gets no commit
+/// that nobody made.
+fn uncommitted(
+    checkout: &Checkout,
+    scratch: Scratch<'_>,
+    files: Sandbox<'_>,
+) -> Result<(Vec<String>, bool), Refusal> {
+    let objects = scratch.dir.join("objects");
+    fs::create_dir_all(&objects).map_err(|error| {
+        Refusal::new(format!("could not create {}: {error}", objects.display()))
+    })?;
+    let repo = Repo::at(&checkout.root)?.with_objects(Some(&objects), &[])?;
+    let head = repo.git(HEAD_COMMIT)?.trim().to_owned();
+    let message = "The files of an agent, to see what is not committed";
+    let now = as_now(&repo, checkout, &head, message, scratch, files)?;
+    let changed = match &now {
+        None => Vec::new(),
+        Some(now) => repo
+            .git(&["diff-tree", "-r", "-z", "--name-only", &head, now])?
+            .split_terminator('\0')
+            .map(str::to_owned)
+            .collect(),
+    };
+    let listed = repo.git(&["ls-tree", "-r", "-z", now.as_ref().unwrap_or(&head)])?;
+    let nested = listed
+        .split('\0')
+        .filter_map(committed)
+        .any(|(mode, _, name)| mode == "160000" && checkout.root.join(name).join(".git").exists());
+    Ok((changed, nested))
 }
 
 /// Whether the worktree at `path` has an ignored file in it that is not in a folder

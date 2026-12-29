@@ -686,6 +686,7 @@ impl<'a> Observation<'a> {
                 call_id,
                 plugin,
                 reason,
+                ..
             } => new("tool.vetoed", LogLevel::Warn)
                 .trace("tool.name", "bash")
                 .both("call_id", "tool.call.id", call_id.as_str())

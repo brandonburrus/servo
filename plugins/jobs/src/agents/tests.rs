@@ -46,7 +46,7 @@ async fn stopping_leaves_an_ended_agent_as_it_is_and_knows_what_is_not_one() {
     let (session, fake) = StubSession::new(temp.path());
     let running = fake.put_agent("parser", AgentState::Running);
     let failed = fake.put_agent("docs", AgentState::Failed);
-    let state = |info: Option<AgentInfo>| info.map(|info| info.state);
+    let state = |stopped: Option<(AgentInfo, Vec<String>)>| stopped.map(|(info, _)| info.state);
 
     assert_eq!(
         state(stop(session.as_ref(), &running).await.unwrap()),

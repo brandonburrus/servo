@@ -607,7 +607,7 @@ async fn the_setup_is_servos_own_and_nothing_of_the_runtimes() {
     let setup = &made[0];
     assert_eq!(
         setup["systemMessage"],
-        json!({ "mode": "replace", "content": "You are Servo." })
+        json!({ "mode": "replace", "content": request.with_harness_tags().system_prompt })
     );
     assert_eq!(setup["tools"]["availableTools"], json!(["custom:bash"]));
     assert_eq!(setup["enableConfigDiscovery"], false);

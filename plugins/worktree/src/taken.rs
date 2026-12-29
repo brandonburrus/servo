@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{Result, SessionCtx, UserMessageAnswer, UserMessageHook, UserMessageInput};
+use servo_agent_sdk::{
+    Result, SessionCtx, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch,
+};
 
 /// What is still to be told, in the state folder of the plugin.
 const FILE: &str = "taken.json";
@@ -45,8 +47,8 @@ impl Note {
             named.push(format!("{more} more"));
         }
         let what = match self.undone {
-            false => "The owner took changes from a fork of this session, on branch",
-            true => "The owner put back changes that came from a fork of this session, on branch",
+            false => "The user took changes from a fork of this session, on branch",
+            true => "The user put back changes that came from a fork of this session, on branch",
         };
         format!(
             "{what} {}. These files in {} changed since you last saw them, and are not committed: {}.",
@@ -98,7 +100,7 @@ impl UserMessageHook for Tell {
     }
 
     async fn call(&self, input: UserMessageInput, ctx: &SessionCtx) -> Result<UserMessageAnswer> {
-        // What somebody else wrote does not get words of Servo in it.
+        // It is about what the owner did, so it waits for their own words.
         let path: Option<PathBuf> = ctx.plugin_dir().map(|dir| dir.join(FILE));
         let Some(path) = path.filter(|_| input.from.is_none()) else {
             return Ok(UserMessageAnswer::unchanged());
@@ -114,11 +116,8 @@ impl UserMessageHook for Tell {
             );
         }
         let told: Vec<String> = notes.iter().map(Note::said).collect();
-        Ok(UserMessageAnswer::changed(format!(
-            "{}\n\n[Servo: {}]",
-            input.input,
-            told.join("\n")
-        )))
+        let patch = UserMessagePatch::new(input.input).with_note(Some(told.join("\n")));
+        Ok(UserMessageAnswer::Continue { patch: Some(patch) })
     }
 }
 

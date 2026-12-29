@@ -137,7 +137,7 @@ impl LineHost {
             PermissionVerdict::Allow if start.keeps => return Ok(()),
             PermissionVerdict::Deny => {
                 return Err(Error::Invalid(format!(
-                    "`{}` is refused by the owner's permission rules",
+                    "`{}` is refused by the user's permission rules",
                     self.redaction().redact_text(&shown)
                 )));
             }
