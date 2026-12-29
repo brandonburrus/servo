@@ -204,7 +204,9 @@ summary of one that is closed, so a report does not parse every old log whole.
   and when a resumed ancestor closes a descendant's log; after its last record and while its lock is
   still held. The first report that reads a log with no valid summary leaves one, after the report,
   only if the session is not open and the log read without error; a write that fails is silent.
-  A session whose log failed to write keeps none. A session that sent nothing leaves no file.
+  A session whose log failed to write keeps none. A session that sent nothing saves a summary
+  with no requests. A summary leaves out the estimate for a request whose process was killed,
+  which reports gain only when a resume or deletion records it.
 - **When it is ignored**: a file that does not parse, is not this version, or no longer matches its
   log's length or modification time is ignored and the log is read. Nothing wrong with it is
   reported: the log is the authority.

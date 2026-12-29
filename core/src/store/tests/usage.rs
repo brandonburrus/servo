@@ -149,13 +149,32 @@ fn a_log_that_grew_no_longer_matches_the_saved_usage_until_it_is_saved_again() {
 }
 
 #[test]
-fn a_session_that_sent_nothing_has_no_saved_usage() {
+fn a_session_that_sent_nothing_saves_an_empty_summary() {
     let (_home, store) = store();
     write_log(&store, "01AAA", &[created("01AAA")]);
 
     store.save_usage(&SessionId::from("01AAA")).expect("saved");
 
-    assert!(!store.root().join("01AAA").join(SESSION_USAGE_FILE).exists());
+    let dir = store.root().join("01AAA");
+    let saved = usage_file::read_for(&dir, &dir.join(EVENTS_FILE)).expect("an empty summary");
+    assert!(saved.requests.is_empty());
+}
+
+#[test]
+fn a_summary_leaves_out_the_estimate_of_a_killed_request() {
+    let (_home, store) = store();
+    write_log(
+        &store,
+        "01AAA",
+        &[created("01AAA"), request("turn_1", "req_1")],
+    );
+
+    store.save_usage(&SessionId::from("01AAA")).expect("saved");
+
+    let dir = store.root().join("01AAA");
+    let saved = usage_file::read_for(&dir, &dir.join(EVENTS_FILE)).expect("a summary");
+    assert_eq!(saved.requests.len(), 1);
+    assert!(!saved.requests[0].estimated);
 }
 
 #[test]

@@ -1039,10 +1039,6 @@ fn a_session_whose_children_could_not_be_looked_for_is_not_called_settled() {
     assert!(recovery[0].message.contains(child.as_str()), "{recovery:?}");
 }
 
-/// Once the resumed session has said what it found, the log of the session
-/// below is closed the way a resume closes any log, and the file that kept its
-/// verdicts is let go because the log now has them. The lock is released, and
-/// the index it left says how it ended instead of reading `active` forever.
 #[test]
 fn closing_a_session_below_keeps_its_saved_usage_up_to_date() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -1072,6 +1068,10 @@ fn closing_a_session_below_keeps_its_saved_usage_up_to_date() {
     assert_eq!(saved.requests.len(), 1);
 }
 
+/// Once the resumed session has said what it found, the log of the session
+/// below is closed the way a resume closes any log, and the file that kept its
+/// verdicts is let go because the log now has them. The lock is released, and
+/// the index it left says how it ended instead of reading `active` forever.
 #[test]
 fn the_log_of_a_session_below_is_closed_and_what_was_pending_is_forgotten() {
     let (_dir, store) = temp_store();

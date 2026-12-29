@@ -23,8 +23,8 @@ impl SessionStore {
     /// Save what the session `id` used beside its log, for a report to read without
     /// the log. The caller holds the session's lock, so the log cannot change under it.
     ///
-    /// A session that sent nothing leaves no file. A log that cannot be read leaves
-    /// none either, so the report reads it and says what is wrong with it.
+    /// A session that sent nothing saves an empty list. A log that cannot be read
+    /// leaves no file, so the report reads it and says what is wrong with it.
     pub fn save_usage(&self, id: &SessionId) -> Result<(), StoreError> {
         save_usage(&self.dir(id)?)
     }
@@ -65,12 +65,11 @@ pub(crate) fn save_usage(dir: &Path) -> Result<(), StoreError> {
             return Err(error);
         }
     };
-    let requests = requests_of(&read.events);
+    // A report of the log leaves out the estimate for a request whose process was
+    // killed; that estimate appears only when a resume or deletion adds it. The
+    // summary has to say what the log says, so deletion still uses `requests_of`.
+    let requests = summary_requests(&read.events);
     let path = usage_file::path(dir);
-    if requests.is_empty() {
-        let _ = fs::remove_file(&path);
-        return Ok(());
-    }
     let log = dir.join(EVENTS_FILE);
     let meta = fs::metadata(&log).ok();
     let log_bytes = meta.as_ref().map_or(read.good, fs::Metadata::len);
@@ -212,8 +211,20 @@ fn whole_lines(file: &mut File) -> io::Result<u64> {
 }
 
 /// Every request in the log `events` with what it used, each try that was cut off on its
-/// own. What a fork copied is not its own.
+/// own, and the estimate for one that was still out when its process was killed. What a
+/// fork copied is not its own.
 pub(crate) fn requests_of(events: &[Event]) -> Vec<KeptRequest> {
+    let killed = left_out(events).map(EventPayload::from);
+    requests_for(events, killed)
+}
+
+/// The requests a summary of the log `events` holds: what the log reported, without the
+/// estimate for a request a killed process left out.
+fn summary_requests(events: &[Event]) -> Vec<KeptRequest> {
+    requests_for(events, None)
+}
+
+fn requests_for(events: &[Event], killed: Option<EventPayload>) -> Vec<KeptRequest> {
     let mut requests: Vec<KeptRequest> = Vec::new();
     let mut turns: HashMap<&TurnId, u64> = HashMap::new();
     // Where the request is that a try belongs to.
@@ -223,8 +234,6 @@ pub(crate) fn requests_of(events: &[Event]) -> Vec<KeptRequest> {
     let mut cut = HashSet::new();
     let mut day = String::new();
     let mut copied_through = 0;
-    // Nothing was recorded for a request that was out when its process was killed.
-    let killed = left_out(events).map(EventPayload::from);
     for event in events {
         if let EventPayload::SessionCreated { forked_from, .. } = &event.payload {
             copied_through = forked_from.as_ref().map_or(0, |from| from.seq);

@@ -448,3 +448,40 @@ fn a_report_still_prints_when_the_summary_cannot_be_written() {
             .exists()
     );
 }
+
+#[test]
+fn two_reports_over_a_killed_session_agree() {
+    let (_home, store) = store_with(&[]);
+    stored(
+        &store,
+        "01KILL",
+        "/work",
+        None,
+        &[turn("turn_1"), request("turn_1", "req_1", 1)],
+    );
+
+    let first = said(&store, &priced(), None, None, true).stdout;
+    let dir = store.root().join("01KILL");
+    let saved = servo_agent_sdk::usage_file::read_for(&dir, &dir.join(EVENTS_FILE))
+        .expect("the report left a summary");
+    assert_eq!(saved.requests.len(), 1);
+    assert!(!saved.requests[0].estimated);
+
+    let second = said(&store, &priced(), None, None, true).stdout;
+    assert_eq!(second, first);
+    let report: Value = serde_json::from_str(&second).unwrap();
+    assert_eq!(report["estimated_requests"], 0);
+}
+
+#[test]
+fn the_first_report_leaves_an_empty_summary_for_a_session_that_sent_nothing() {
+    let (_home, store) = store_with(&[]);
+    stored(&store, "01EMPTY", "/work", None, &[]);
+
+    let first = said(&store, &priced(), None, None, true).stdout;
+    let dir = store.root().join("01EMPTY");
+    let saved = servo_agent_sdk::usage_file::read_for(&dir, &dir.join(EVENTS_FILE))
+        .expect("the first report saved an empty summary");
+    assert!(saved.requests.is_empty());
+    assert_eq!(said(&store, &priced(), None, None, true).stdout, first);
+}
