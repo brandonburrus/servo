@@ -1,5 +1,5 @@
 import type * as Servo from "servo-protocol";
-import type { BrowserHost, Host, StoreFile } from "../model/host";
+import type { Host, StoreFile } from "../model/host";
 import { MODELS, ROOTS, ROWS, SCENES, SPACES, type Scene } from "./scene-data";
 
 /**
@@ -7,13 +7,6 @@ import { MODELS, ROOTS, ROWS, SCENES, SPACES, type Scene } from "./scene-data";
  * beside the design's own boards. `?scene=` names one. It is not in the app.
  */
 export class SceneHost implements Host {
-  readonly browser: BrowserHost = {
-    async open(address, seen) {
-      seen({ address, title: "A page", isLoading: false, canGoBack: false, canGoForward: false, problem: null });
-    },
-    place: () => {},
-    step: () => {},
-  };
   private heard: (lines: string[]) => void = () => {};
   private readonly at = new URLSearchParams(location.search);
   private readonly scene: Scene;

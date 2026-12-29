@@ -19,35 +19,6 @@ export interface Host {
   picks(heard: (name: string) => void): void;
   /** The page is ready to leave. */
   quit(): void;
-  /** A browser that lies under the page. Only an app for the desktop has one. */
-  browser?: BrowserHost;
-}
-
-export interface BrowserHost {
-  open(address: string, seen: (page: Seen) => void): Promise<void>;
-  place(place: Opening): void;
-  step(step: "back" | "forward" | "reload" | "stop"): void;
-}
-
-export interface Seen {
-  address: string;
-  title: string;
-  isLoading: boolean;
-  canGoBack: boolean;
-  canGoForward: boolean;
-  problem: string | null;
-}
-
-/** Where the page leaves room for the browser. */
-export interface Opening {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  radius: number;
-  isShown: boolean;
-  /** Something of the page is open that takes every click. */
-  isCovered: boolean;
 }
 
 export type StoreFile = "drafts" | "workspaces";

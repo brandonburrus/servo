@@ -45,18 +45,6 @@ mark{background:color-mix(in srgb,var(--need) 30%,transparent);color:inherit;bor
 .quit::backdrop{background:rgba(0,0,0,.25)}
 .quit h2{margin:0 0 4px;font-size:15px;line-height:21px;font-weight:600}
 .quit p{margin:0 0 16px;color:var(--dim)}
-/* The side panel. The design hides it below 1180, which is wider than the window opens. */
-.slot.panel{display:block!important}
-@media (max-width:900px){.slot.panel,.topanel{display:none!important}}
-/* Its frame has no color of its own over the browser, which lies under the page. */
-.web.pane{background:none;box-shadow:none}
-.web>.top{background:color-mix(in srgb,var(--pane) 62%,transparent);border-radius:18px 18px 0 0}
-.web>.room{flex:1;min-height:0;position:relative}
-.web::after{content:"";position:absolute;inset:0;border-radius:18px;box-shadow:inset 0 0 0 1px var(--hair);pointer-events:none}
-.web .empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;border-radius:0 0 18px 18px;background:var(--pane);color:var(--dim);text-align:center;padding:24px;line-height:20px}
-.web .empty b{color:var(--ink);font-size:14px;font-weight:600}
-.web .bar{display:flex;align-items:center;gap:2px;padding:0 9px 8px}
-.web .bar input{flex:1;min-width:0;height:28px;border:0;border-radius:14px;color:var(--ink);font:12.5px/20px var(--ui)}
 /* The buttons that stand in the sidebar stand here when it has no room. */
 header>.narrow{display:none!important}
 @media (max-width:760px){header>.narrow{display:flex!important}}

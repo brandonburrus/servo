@@ -3,7 +3,6 @@ import type { Desk } from "../model/desk";
 import type { Place } from "../model/place";
 import { Problem } from "../model/server";
 import { useStore } from "../model/store";
-import { Browser } from "./Browser";
 import { Icon, SpaceIcon, Ui } from "./icons";
 import { Loading } from "./Loading";
 import { flash } from "./Parts";
@@ -28,8 +27,6 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
   const [lights, setLights] = useState(() => localStorage.getItem("lights") ?? "monotone");
   const [quits, setQuits] = useState<{ id: string; name: string }[] | null>(null);
   const [isShut, setShut] = useState(false);
-  const [hasPanel, setPanel] = useState(false);
-  const flipPanel = () => setPanel((it) => !it);
   const hasBegun = useRef(false);
 
   useEffect(() => {
@@ -52,7 +49,7 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
     const acts: Record<string, () => void> = {
       new: () => place.newHere(), folder: () => void place.chooseFolder(), back: () => place.move(-1),
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
-      stop: () => place.conversation?.stop(), sidebar: () => setShut((it) => !it), panel: flipPanel,
+      stop: () => place.conversation?.stop(), sidebar: () => setShut((it) => !it),
       terminal: () => desk.toggleTerminal(), active: () => desk.readSettings(),
       quit: () => {
         const { working } = desk;
@@ -109,8 +106,7 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
                   <Sidebar desk={desk} place={place} hide={() => setShut(true)} />
                 </div>
               )}
-              <Main desk={desk} place={place} hasSide={hasSide} canShow={!isEmpty} show={() => setShut(false)} {...(desk.host.browser && !hasPanel ? { showPanel: flipPanel } : {})} />
-              {desk.host.browser && <Browser host={desk.host.browser} isOpen={hasPanel} hide={flipPanel} />}
+              <Main desk={desk} place={place} hasSide={hasSide} canShow={!isEmpty} show={() => setShut(false)} />
             </div>
           )}
         </div>
@@ -120,8 +116,8 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
   );
 }
 
-function Main({ desk, place, hasSide, canShow, show, showPanel }: {
-  desk: Desk; place: Place; hasSide: boolean; canShow: boolean; show: () => void; showPanel?: () => void;
+function Main({ desk, place, hasSide, canShow, show }: {
+  desk: Desk; place: Place; hasSide: boolean; canShow: boolean; show: () => void;
 }) {
   useStore(place);
   const at = place.conversation;
@@ -140,7 +136,7 @@ function Main({ desk, place, hasSide, canShow, show, showPanel }: {
           text="Servo reads and changes files there, and asks before it does what you didn't allow."
         />
       )}
-      <Header {...{ desk, place, hasSide, canShow, show, ...(showPanel ? { showPanel } : {}) }} />
+      <Header {...{ desk, place, hasSide, canShow, show }} />
     </main>
   );
 }
@@ -153,8 +149,8 @@ const keyOf = (it: object) => {
   return keys.get(it)!;
 };
 
-function Header({ desk, place, hasSide, canShow, show, showPanel }: {
-  desk: Desk; place: Place; hasSide: boolean; canShow: boolean; show: () => void; showPanel?: () => void;
+function Header({ desk, place, hasSide, canShow, show }: {
+  desk: Desk; place: Place; hasSide: boolean; canShow: boolean; show: () => void;
 }) {
   const at = place.conversation;
   return (
@@ -178,14 +174,6 @@ function Header({ desk, place, hasSide, canShow, show, showPanel }: {
             <button type="button" className="ib" aria-label="Forward" title="Forward  ⌘]" disabled={!place.canGoForward} onClick={() => place.move(1)}><Icon of="NEXT" /></button>
           </span>
           <Trail desk={desk} at={at} place={place} />
-        </>
-      )}
-      {showPanel && (
-        <>
-          <span style={{ flex: 1 }} data-tauri-drag-region />
-          <span className="glass cap topanel">
-            <button type="button" className="ib" aria-label="Show the side panel" title="Show the side panel" onClick={showPanel}><Icon of="PANEL" /></button>
-          </span>
         </>
       )}
     </header>
