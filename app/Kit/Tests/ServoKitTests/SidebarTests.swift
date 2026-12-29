@@ -166,6 +166,12 @@ final class WordTests: XCTestCase {
             "Ran 1 command, loaded 1 skill, started 2 agents")
         let one = Servo.Counts(memories: .init(loaded: 1))
         let other = Servo.Counts(memories: .init(askedToSave: 1, loaded: 1))
+        XCTAssertEqual(
+            Words.parts(.init(commands: 3, thoughtMs: 4200)),
+            [
+                .init(kind: .thought, text: "Thought for 4.2s"),
+                .init(kind: .command, text: "Ran 3 commands"),
+            ])
         XCTAssertEqual(Words.folded(one + other), "Loaded 2 memories and asked to save 1 memory")
     }
 

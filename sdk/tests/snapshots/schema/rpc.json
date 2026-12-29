@@ -237,6 +237,24 @@
       ],
       "type": "object"
     },
+    "AppSettings": {
+      "description": "The settings under `app` in the owner's config.",
+      "properties": {
+        "bash_verbosity": {
+          "$ref": "#/$defs/CommandLevel",
+          "description": "How much of a command shows by itself."
+        },
+        "transcript_verbosity": {
+          "$ref": "#/$defs/TranscriptVerbosity",
+          "description": "Whether finished work folds."
+        }
+      },
+      "required": [
+        "bash_verbosity",
+        "transcript_verbosity"
+      ],
+      "type": "object"
+    },
     "ApprovalBy": {
       "description": "Who decided: the person asked, or the standing headless policy.",
       "enum": [
@@ -1470,6 +1488,26 @@
         "ran"
       ],
       "type": "object"
+    },
+    "CommandLevel": {
+      "description": "How much of a command a surface shows by default.\n\nA command is evidence in two parts — what the agent said it was doing and what\nit actually ran — and a third a reader opts into: what came back. The level is\none setting for every surface, so the terminal and the streamed log agree about\nhow much of the transcript is the record.",
+      "oneOf": [
+        {
+          "const": "description",
+          "description": "What the agent said it was doing, and nothing under it.",
+          "type": "string"
+        },
+        {
+          "const": "command",
+          "description": "The description and the command that was run.",
+          "type": "string"
+        },
+        {
+          "const": "output",
+          "description": "Both, and the output beneath them.",
+          "type": "string"
+        }
+      ]
     },
     "CommandOutput": {
       "description": "What a command printed: all of it, or its first and last part.",
@@ -6347,6 +6385,10 @@
       ],
       "type": "object"
     },
+    "ReadAppSettings": {
+      "description": "Read how much of a conversation the owner wants apps to show.",
+      "type": "object"
+    },
     "ReadCard": {
       "description": "Read what a card about a session says beyond its row. It starts no host and does not mark\nthe session as seen.",
       "properties": {
@@ -8023,6 +8065,21 @@
       ],
       "type": "object"
     },
+    "TranscriptVerbosity": {
+      "description": "How much of a session's working the terminal surface shows.\n\n`Full` draws every block on its own. `Condensed` folds contiguous pure\nthinking and running commands into one summary row, leaving the newest\naction on screen until the next one arrives.",
+      "oneOf": [
+        {
+          "const": "full",
+          "description": "Every block is drawn on its own, as it always has been.",
+          "type": "string"
+        },
+        {
+          "const": "condensed",
+          "description": "Contiguous thinking and command work folds into a summary row.",
+          "type": "string"
+        }
+      ]
+    },
     "TrimReport": {
       "description": "What trimming removed, or would.",
       "properties": {
@@ -9074,6 +9131,15 @@
       },
       "reply": {
         "$ref": "#/$defs/Changelog"
+      }
+    },
+    "config.app": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadAppSettings"
+      },
+      "reply": {
+        "$ref": "#/$defs/AppSettings"
       }
     },
     "config.list": {

@@ -47,11 +47,11 @@ use servo_agent_sdk::protocol::rpc::{
     ForkSession, Hello, IN_SESSION, InSession, KeepSession, ListAgents, ListChoices, ListFiles,
     ListFolders, ListModels, ListPrompts, ListProviders, ListSessions, ListSettings,
     ListWorkspaces, MakeProject, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
-    PresentSession, ReadAgent, ReadCard, ReadChangelog, ReadDeletion, ReadFile, ReadForkChanges,
-    ReadForkFile, ReadRecords, ReadSession, ReadStorage, ReadUsage, ReadVoice, RemoveProvider,
-    RenameSession, RunDoctor, SearchSessions, SeeSession, SetDefaultModel, SetSetting,
-    SetWorkspace, StopSession, TakeFork, TestProvider, UnsetSetting, UntakeFork, WatchFiles,
-    WatchSessions, Welcome, WriteAgent,
+    PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog, ReadDeletion, ReadFile,
+    ReadForkChanges, ReadForkFile, ReadRecords, ReadSession, ReadStorage, ReadUsage, ReadVoice,
+    RemoveProvider, RenameSession, RunDoctor, SearchSessions, SeeSession, SetDefaultModel,
+    SetSetting, SetWorkspace, StopSession, TakeFork, TestProvider, UnsetSetting, UntakeFork,
+    WatchFiles, WatchSessions, Welcome, WriteAgent,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -349,6 +349,7 @@ impl App {
             FindFiles::METHOD => self.run(id, params, files::find),
             ReadFile::METHOD => self.run(id, params, files::read),
             WatchFiles::METHOD => self.run(id, params, files::watch),
+            ReadAppSettings::METHOD => self.run(id, params, settings::app),
             ListSettings::METHOD => self.run(id, params, settings::list),
             SetSetting::METHOD => self.run(id, params, settings::set),
             UnsetSetting::METHOD => self.run(id, params, settings::unset),

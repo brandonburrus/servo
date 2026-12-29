@@ -3002,6 +3002,35 @@ fn the_output_instructions_are_replaced_only_under_experimental() {
 }
 
 #[test]
+fn what_an_app_shows_is_its_owners_and_only_under_experimental() {
+    let (dir, mut sources) = with_session(json!({}));
+    let app = |sources: &Sources| load_app_config(sources).expect("reads");
+    assert_eq!(app(&sources), AppConfig::default());
+
+    let path = dir.path().join("home/config.json");
+    let text = std::fs::read_to_string(&path).expect("the config");
+    let mut config: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    let own = json!({ "bash_verbosity": "output", "transcript_verbosity": "full" });
+    config["experimental"] = json!({ "app": own });
+    std::fs::write(&path, config.to_string()).expect("written");
+    let read = app(&sources);
+    assert_eq!(read.bash_verbosity, CommandLevel::Output);
+    assert_eq!(read.transcript_verbosity, TranscriptVerbosity::Full);
+    // The terminal has its own.
+    assert_eq!(
+        load_tui_config(&sources).expect("reads").bash_verbosity,
+        CommandLevel::Command
+    );
+
+    config["experimental"] = json!({});
+    config["app"] = own;
+    std::fs::write(&path, config.to_string()).expect("written");
+    sources.held = None;
+    let refused = load_app_config(&sources).expect_err("the app is not released");
+    assert!(refused.hint().contains("experimental.app."), "{refused:?}");
+}
+
+#[test]
 fn a_lost_terminal_leaves_its_session_running_unless_the_user_says_not_to() {
     assert_eq!(SessionConfig::default().on_disconnect, OnDisconnect::Detach);
     for (word, wanted) in [

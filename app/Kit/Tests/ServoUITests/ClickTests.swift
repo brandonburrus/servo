@@ -43,6 +43,16 @@ import XCTest
             view.mouseUp(with: try event(.leftMouseUp, points.last!))
         }
 
+        /// Press at the first place, drag to the second, and stay there for a while.
+        func hold(_ from: CGPoint, _ to: CGPoint, _ then: () -> Void = {}) async throws {
+            let view = try XCTUnwrap(hit(from))
+            view.mouseDown(with: try event(.leftMouseDown, from))
+            view.mouseDragged(with: try event(.leftMouseDragged, to))
+            then()
+            try await Task.sleep(for: .milliseconds(600))
+            view.mouseUp(with: try event(.leftMouseUp, to))
+        }
+
         private func event(_ kind: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
             try XCTUnwrap(
                 NSEvent.mouseEvent(
@@ -135,6 +145,45 @@ import XCTest
         let stage = try await stage()
         try stage.press(try stage.spot(2, 1, 40), try stage.spot(2, 300, 40))
         XCTAssertGreaterThan(stage.reader.selection()?.count ?? 0, 20)
+    }
+
+    /// A drag moves nothing until it is past an edge of what is seen, wherever that is.
+    func testADragScrollsOnlyPastTheEdge() async throws {
+        let stage = try await stage(
+            more: (5...30).map {
+                block($0, .reply(.init(markdown: String(repeating: "More. ", count: 300))))
+            })
+        let scroll = stage.reader.scroll
+        let clip = scroll.contentView
+        clip.scroll(to: CGPoint(x: 0, y: 900))
+        scroll.reflectScrolledClipView(clip)
+        try await Task.sleep(for: .milliseconds(200))
+        let foot = scroll.foot
+        let start = CGPoint(x: 400, y: 500)
+        for y in [560, 400, 300, foot + 10] {
+            try await stage.hold(start, CGPoint(x: 600, y: y))
+            XCTAssertEqual(clip.bounds.minY, 900, accuracy: 0.5, "\(y) of \(foot)")
+            XCTAssertNotNil(stage.reader.selection())
+        }
+        try await stage.hold(start, CGPoint(x: 600, y: foot - 40))
+        let down = clip.bounds.minY
+        XCTAssertGreaterThan(down, 920)
+        XCTAssertLessThan(down, stage.reader.end)
+        try await stage.hold(start, CGPoint(x: 600, y: 690))
+        XCTAssertLessThan(clip.bounds.minY, down - 20)
+        // What comes meanwhile leaves the text under the pointer where it is.
+        stage.reader.goToEnd()
+        let end = clip.bounds.minY
+        try await stage.hold(start, CGPoint(x: 600, y: 400)) {
+            let words = String(repeating: "New. ", count: 900)
+            stage.conversation.told(.viewBlock(block(31, .reply(.init(markdown: words)))))
+        }
+        XCTAssertEqual(clip.bounds.minY, end, accuracy: 0.5)
+        XCTAssertGreaterThan(stage.reader.end, end + 100)
+        XCTAssert(stage.place.reading.isAway)
+        // A click with a hand that shakes is a click.
+        try stage.press(start, CGPoint(x: 401, y: 501))
+        XCTAssertNil(stage.reader.selection())
     }
 
     /// The room below the end lies over the rows, and what floats over them has its own clicks.

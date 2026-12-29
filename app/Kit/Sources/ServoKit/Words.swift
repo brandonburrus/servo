@@ -76,33 +76,54 @@ public enum Words {
         }
     }
 
+    /// What finished work was, which has an icon.
+    public enum Kind: CaseIterable, Sendable {
+        case thought, command, job, question, skill, memory, mcp, agent, hook
+    }
+
+    /// One part of the line that stands for folded blocks, such as `ran 3 commands`.
+    public struct Part: Equatable, Sendable {
+        public var kind: Kind
+        public var text: String
+    }
+
+    /// What folded blocks did, each part with a capital.
+    public static func parts(_ counts: Servo.Counts) -> [Part] {
+        var parts: [Part] = []
+        func add(
+            _ kind: Kind, _ number: UInt64, _ one: String, _ many: String,
+            _ said: (String) -> String
+        ) {
+            guard let text = count(number, one, many).map(said) else { return }
+            parts.append(Part(kind: kind, text: text.prefix(1).uppercased() + text.dropFirst()))
+        }
+        if counts.thoughtMs > 0 {
+            parts.append(Part(kind: .thought, text: "Thought for \(took(counts.thoughtMs))"))
+        }
+        let kept = counts.memories ?? Servo.MemoryCounts()
+        add(.command, counts.commands, "command", "commands") { "ran \($0)" }
+        add(.job, counts.jobs, "background job", "background jobs") { "started \($0)" }
+        add(.question, counts.questions, "question", "questions") { "asked \($0)" }
+        add(.skill, counts.skills, "skill", "skills") { "loaded \($0)" }
+        for (number, did) in [
+            (kept.loaded, "loaded"), (kept.saved, "saved"), (kept.changed, "changed"),
+            (kept.removed, "removed"), (kept.askedToSave, "asked to save"),
+            (kept.askedToChange, "asked to change"), (kept.askedToRemove, "asked to remove"),
+        ] {
+            add(.memory, number, "memory", "memories") { "\(did) \($0)" }
+        }
+        add(.mcp, counts.mcpCalls, "MCP tool", "MCP tools") { "called \($0)" }
+        add(.agent, counts.agentsStarted, "agent", "agents") { "started \($0)" }
+        add(.agent, counts.agentsFinished, "agent", "agents") { "\($0) completed" }
+        return parts
+    }
+
     /// The line that stands for folded blocks: `Thought for 4.2s and ran 3 commands`.
     public static func folded(_ counts: Servo.Counts) -> String {
-        var parts: [String] = []
-        if counts.thoughtMs > 0 { parts.append("Thought for \(took(counts.thoughtMs))") }
-        let kept = counts.memories ?? Servo.MemoryCounts()
-        func memories(_ number: UInt64, _ did: String) -> String? {
-            count(number, "memory", "memories").map { "\(did) \($0)" }
+        let parts = parts(counts).enumerated().map { at, part in
+            at == 0 ? part.text : part.text.prefix(1).lowercased() + part.text.dropFirst()
         }
-        let rest = [
-            count(counts.commands, "command", "commands").map { "ran \($0)" },
-            count(counts.jobs, "background job", "background jobs").map { "started \($0)" },
-            count(counts.questions, "question", "questions").map { "asked \($0)" },
-            count(counts.skills, "skill", "skills").map { "loaded \($0)" },
-            memories(kept.loaded, "loaded"),
-            memories(kept.saved, "saved"),
-            memories(kept.changed, "changed"),
-            memories(kept.removed, "removed"),
-            memories(kept.askedToSave, "asked to save"),
-            memories(kept.askedToChange, "asked to change"),
-            memories(kept.askedToRemove, "asked to remove"),
-            count(counts.mcpCalls, "MCP tool", "MCP tools").map { "called \($0)" },
-            count(counts.agentsStarted, "agent", "agents").map { "started \($0)" },
-            count(counts.agentsFinished, "agent", "agents").map { "\($0) completed" },
-        ]
-        parts += rest.compactMap { $0 }
-        if let first = parts.first { parts[0] = first.prefix(1).uppercased() + first.dropFirst() }
-        return parts.count == 2 ? parts.joined(separator: " and ") : parts.joined(separator: ", ")
+        return parts.joined(separator: parts.count == 2 ? " and " : ", ")
     }
 
     /// How a turn ended: `Completed in 21.0s`.

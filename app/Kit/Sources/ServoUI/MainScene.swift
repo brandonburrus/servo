@@ -131,6 +131,9 @@ struct WindowView: View {
         }
         .onChange(of: place.conversation?.session) { _, session in last = session?.rawValue }
         .onDisappear { place.close() }
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+        ) { _ in desk.readSettings() }
     }
 
     private var split: some View {

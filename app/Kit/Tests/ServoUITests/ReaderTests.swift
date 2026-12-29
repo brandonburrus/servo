@@ -189,9 +189,9 @@ import XCTest
             stage.reader.table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? RowView)
         let button = try XCTUnwrap(view.laid?.buttons.first).rect
         XCTAssertEqual(
-            view.cursor(at: CGPoint(x: view.inset + button.midX, y: button.midY)), .pointingHand)
-        XCTAssertEqual(view.cursor(at: CGPoint(x: view.inset + 10, y: 20)), .pointingHand)
-        XCTAssertEqual(view.cursor(at: CGPoint(x: 2, y: 20)), .arrow)
+            view.pointer(at: CGPoint(x: view.inset + button.midX, y: button.midY)), .hand)
+        XCTAssertEqual(view.pointer(at: CGPoint(x: view.inset + 10, y: 20)), .hand)
+        XCTAssertEqual(view.pointer(at: CGPoint(x: 2, y: 20)), .arrow)
     }
 
     func testItStaysPutWhenTheOwnerReads() async throws {

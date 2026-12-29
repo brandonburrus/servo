@@ -922,6 +922,18 @@ impl Default for TuiConfig {
     }
 }
 
+/// How much of a conversation an app shows, which its owner alone says.
+///
+/// Each is as the setting of the same name in `tui` is for the terminal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AppConfig {
+    /// `description`, `command`, or `output`.
+    pub bash_verbosity: CommandLevel,
+    /// `full` or `condensed`.
+    pub transcript_verbosity: TranscriptVerbosity,
+}
+
 /// `tui.start`: what `servo` with nothing after it opens.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TuiStart {

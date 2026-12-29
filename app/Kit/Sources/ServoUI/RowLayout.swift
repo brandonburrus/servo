@@ -11,6 +11,8 @@ nonisolated struct RowInput: Sendable {
     var remedies: [Failed.Remedy] = []
     /// When the owner left, if this is the first row that came since.
     var since: String?
+    /// How much of a command shows by itself.
+    var detail = Servo.CommandLevel.command
 }
 
 /// Everything in a row, with its place.
@@ -34,6 +36,36 @@ nonisolated final class RowLayout: @unchecked Sendable {
         /// A ground whose lower corners are square.
         case top(CGRect, radius: CGFloat, NSColor)
         case icon(String, CGRect, NSColor)
+        case work(Words.Kind, CGRect, NSColor)
+
+        fileprivate func moved(by y: CGFloat) -> Shape {
+            func moved(_ rect: CGRect) -> CGRect { rect.offsetBy(dx: 0, dy: y) }
+            return switch self {
+            case .ground(let rect, let radius, let color):
+                .ground(moved(rect), radius: radius, color)
+            case .frame(let rect, let radius, let color):
+                .frame(moved(rect), radius: radius, color)
+            case .top(let rect, let radius, let color):
+                .top(moved(rect), radius: radius, color)
+            case .icon(let name, let rect, let color): .icon(name, moved(rect), color)
+            case .work(let kind, let rect, let color): .work(kind, moved(rect), color)
+            }
+        }
+    }
+
+    /// The last of the row is higher than its room, in which it scrolls.
+    struct Pane {
+        var rect: CGRect
+        /// How high what is in it is.
+        var content: CGFloat
+        var offset: CGFloat
+        /// Where what is in it begins.
+        var pieces: Int
+        var shapes: Int
+        var marks: Int
+        var buttons: Int
+
+        var most: CGFloat { content - rect.height }
     }
 
     enum Press: Equatable {
@@ -73,12 +105,43 @@ nonisolated final class RowLayout: @unchecked Sendable {
     var marks: [(box: TextBox, origin: CGPoint)] = []
     var width: CGFloat = 0
 
+    var pane: Pane?
+
     var length: Int { pieces.last.map { $0.start + $0.box.length } ?? 0 }
 
     fileprivate func add(_ piece: Piece) {
         var piece = piece
         piece.start = length
         pieces.append(piece)
+    }
+
+    // MARK: Pane
+
+    /// Scroll what is in the pane. Returns whether it moved.
+    @discardableResult func scroll(by distance: CGFloat) -> Bool {
+        guard var pane else { return false }
+        let to = min(max(pane.offset + distance, 0), pane.most)
+        let by = pane.offset - to
+        guard by != 0 else { return false }
+        pane.offset = to
+        self.pane = pane
+        for at in pane.pieces..<pieces.count { pieces[at].origin.y += by }
+        for at in pane.shapes..<shapes.count { shapes[at] = shapes[at].moved(by: by) }
+        for at in pane.marks..<marks.count { marks[at].origin.y += by }
+        for at in pane.buttons..<buttons.count { buttons[at].rect.origin.y += by }
+        return true
+    }
+
+    /// Whether what the pane has from `first` on is seen at `point`, if `at` is of it.
+    private func isSeen(_ at: Int, from first: Int?, _ point: CGPoint) -> Bool {
+        guard let pane, let first else { return true }
+        return at >= first ? pane.rect.contains(point) : !pane.rect.contains(point)
+    }
+
+    func button(at point: CGPoint) -> Button? {
+        buttons.indices.first {
+            buttons[$0].rect.contains(point) && isSeen($0, from: pane?.buttons, point)
+        }.map { buttons[$0] }
     }
 
     // MARK: Text
@@ -103,8 +166,12 @@ nonisolated final class RowLayout: @unchecked Sendable {
     func offset(at point: CGPoint) -> Int {
         guard var best = pieces.first else { return 0 }
         var distance = CGFloat.infinity
-        for piece in pieces {
-            let rect = CGRect(origin: piece.origin, size: piece.box.size)
+        for (index, piece) in pieces.enumerated() {
+            var rect = CGRect(origin: piece.origin, size: piece.box.size)
+            if let pane, index >= pane.pieces {
+                rect = rect.intersection(pane.rect)
+                if rect.isNull { continue }
+            }
             let down = max(rect.minY - point.y, point.y - rect.maxY, 0)
             let across = max(rect.minX - point.x, point.x - rect.maxX, 0)
             // What is on the same line is nearer than what is above.
@@ -116,7 +183,7 @@ nonisolated final class RowLayout: @unchecked Sendable {
     }
 
     func link(at point: CGPoint) -> String? {
-        for piece in pieces {
+        for (index, piece) in pieces.enumerated() where isSeen(index, from: pane?.pieces, point) {
             let local = CGPoint(x: point.x - piece.origin.x, y: point.y - piece.origin.y)
             guard local.y >= 0, local.y < piece.box.size.height, local.x >= 0,
                 local.x <= piece.box.size.width
@@ -126,10 +193,12 @@ nonisolated final class RowLayout: @unchecked Sendable {
         return nil
     }
 
+    /// Whether `point` is on the text, or between two parts of it, where a drag selects too.
     func isText(at point: CGPoint) -> Bool {
-        pieces.contains {
-            CGRect(origin: $0.origin, size: $0.box.size).insetBy(dx: -2, dy: 0).contains(point)
-        }
+        let rects = pieces.map { CGRect(origin: $0.origin, size: $0.box.size) }
+        guard let first = rects.first else { return false }
+        return rects.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -8, dy: -4)
+            .contains(point)
     }
 
     /// The word, or the paragraph, around `offset`.
@@ -156,19 +225,21 @@ nonisolated struct Composer {
         let layout = RowLayout()
         layout.width = width
         var pen = Pen(layout: layout, width: width, old: old?.width == width ? old : nil)
+        pen.before = old?.pane
+        pen.detail = input.detail
         if let since = input.since { pen.since(since) }
         switch input.row.content {
         case .fold(let fold):
             pen.y += 5
-            pen.line(fold.line, isOpen: fold.isOpen, took: fold.tookMs)
+            pen.line(fold.parts, or: fold.line, isOpen: fold.isOpen, took: fold.tookMs)
             pen.y += 5
         case .block(let block, let isOpen, let isInside):
             let isWork = isInside || input.row.id.isFold
             pen.y += isWork ? 5 : 11
             if isInside { pen.x = 18 }
             pen.thought = input.row.line
-            // It is finished, and stays for a moment so that it can be read.
-            pen.isHeld = !isWork && block.folds && block.state != .live
+            // The line of a single command stands for finished work, as that of more does.
+            pen.isFold = input.row.id.isFold
             pen.draw(block, isOpen: isOpen, cost: input.cost, remedies: input.remedies)
             pen.y += isWork ? 5 : 11
         }
@@ -189,7 +260,10 @@ nonisolated struct Composer {
         var grows = false
         /// What a thought that goes on is at.
         var thought: String?
-        var isHeld = false
+        var isFold = false
+        var detail = Servo.CommandLevel.command
+        /// The pane that the row had before.
+        var before: RowLayout.Pane?
         var left: CGFloat { width - x }
 
         // MARK: Blocks
@@ -231,30 +305,34 @@ nonisolated struct Composer {
                 } else {
                     line(
                         it.tookMs.map { "Thought for \(Words.took($0))" } ?? "Thought",
-                        isOpen: block.opens ? isOpen : nil, took: nil)
+                        isOpen: block.opens ? isOpen : nil, took: nil, kind: .thought)
                 }
                 if isOpen, !it.markdown.isEmpty {
                     y += 6
                     // Under the words of its line.
-                    let inset: CGFloat = isLive ? 24 : 18
+                    let inset: CGFloat = isLive ? 24 : Pen.words
                     x += inset
-                    markdown(it.markdown, dim: true)
+                    pane(followsEnd: isLive) { $0.markdown(it.markdown, dim: true) }
                     x -= inset
                 }
             case .command(let it), .shell(let it):
-                command(it, text: block.text, isLive: isLive, isOpen: isOpen, since: since)
+                command(
+                    it, text: block.text, kind: block.kind, isLive: isLive, isOpen: isOpen,
+                    since: since)
             case .agent(let it):
                 if isLive, it.ended == nil {
                     running(block.text, since: since)
                 } else {
-                    line(block.text, isOpen: block.opens ? isOpen : nil, took: it.tookMs)
+                    line(
+                        block.text, isOpen: block.opens ? isOpen : nil, took: it.tookMs,
+                        kind: .agent)
                 }
                 if isOpen, !it.markdown.isEmpty {
                     y += 6
                     markdown(it.markdown)
                 }
             case .hook(let it):
-                line(block.text, isOpen: isOpen, took: nil)
+                line(block.text, isOpen: isOpen, took: nil, kind: .hook)
                 if isOpen {
                     y += 6
                     paper(Seen.output(it.message))
@@ -265,7 +343,9 @@ nonisolated struct Composer {
             case .warning(let it):
                 note(block.text, "exclamationmark.triangle", Look.need, color: Look.ink)
                 if let hint = it.hint { under(hint) }
-            case .note, .skill, .question, .permission, .sandbox, .grant, .unknown, .newer:
+            case .skill, .question:
+                line(block.text, isOpen: nil, took: nil, kind: block.kind)
+            case .note, .permission, .sandbox, .grant, .unknown, .newer:
                 note(block.text, nil, Look.dim)
             }
         }
@@ -310,18 +390,20 @@ nonisolated struct Composer {
         private static let controlRoom: CGFloat = 16
 
         private mutating func command(
-            _ it: Servo.CommandBlock, text: String, isLive: Bool, isOpen: Bool, since: Date?
+            _ it: Servo.CommandBlock, text: String, kind: Words.Kind?, isLive: Bool, isOpen: Bool,
+            since: Date?
         ) {
             let name = it.description ?? text
             let command = Seen.spelled(it.command)
+            let saysCommand = !isOpen && !isFold && detail != .description
             if isLive, it.ran != .job {
                 running(name, since: since)
-                if !isOpen { first(of: command, at: 24) }
+                if saysCommand { first(of: command, at: 24) }
             } else {
                 line(
                     name, isOpen: isOpen, took: it.tookMs,
-                    bad: it.ran == .failed || it.ran == .refused)
-                if isHeld, !isOpen { first(of: command, at: 18) }
+                    bad: it.ran == .failed || it.ran == .refused, kind: kind)
+                if saysCommand { first(of: command, at: Pen.words) }
             }
             guard isOpen else { return }
             y += 6
@@ -340,7 +422,34 @@ nonisolated struct Composer {
             if let code = it.exitCode, code != 0 {
                 said += (said.isEmpty || said.hasSuffix("\n") ? "" : "\n") + "Exit code \(code)"
             }
-            paper(said.trimmingCharacters(in: .newlines), command: command)
+            let output = said.trimmingCharacters(in: .newlines)
+            // Nobody asked for this one, so it leaves room for the rest.
+            guard detail == .output else { return paper(output, command: command) }
+            pane(followsEnd: true) { $0.paper(output, command: command) }
+        }
+
+        /// The most of a thought that shows at once.
+        private static let most: CGFloat = 240
+
+        /// Draw what may be too high, and let it scroll in a pane of its own then.
+        private mutating func pane(followsEnd: Bool, _ draw: (inout Pen) -> Void) {
+            let top = y
+            let first = (
+                layout.pieces.count, layout.shapes.count, layout.marks.count, layout.buttons.count
+            )
+            draw(&self)
+            // Not for a line or two.
+            guard y - top > Pen.most + 40 else { return }
+            layout.pane = .init(
+                rect: CGRect(x: x, y: top, width: left, height: Pen.most), content: y - top,
+                offset: 0, pieces: first.0, shapes: first.1, marks: first.2, buttons: first.3)
+            y = top + Pen.most
+            guard let before else {
+                layout.scroll(by: followsEnd ? .infinity : 0)
+                return
+            }
+            let wasAtEnd = before.offset >= before.most - 1
+            layout.scroll(by: followsEnd && wasAtEnd ? .infinity : before.offset)
         }
 
         /// Fixed-width text on a ground of its own.
@@ -394,34 +503,79 @@ nonisolated struct Composer {
 
         // MARK: Lines
 
-        /// A line that a click opens, when `isOpen` says how it stands.
-        mutating func line(_ text: String, isOpen: Bool?, took: UInt64?, bad: Bool = false) {
-            let dim = Look.attributes(Look.text(13), Look.dim, height: 20)
-            if let isOpen {
-                layout.shapes.append(
-                    .icon(
-                        isOpen ? "chevron.down" : "chevron.right",
-                        CGRect(x: x, y: y + 5, width: 10, height: 10), Look.dim))
+        /// Where the words of a line with an icon start.
+        private static let words: CGFloat = 40
+
+        /// The line of finished work, each part of it behind its icon.
+        mutating func line(
+            _ parts: [Words.Part], or text: String, isOpen: Bool, took: UInt64?
+        ) {
+            guard let first = parts.first, parts.count > 1 else {
+                return line(text, isOpen: isOpen, took: took, kind: parts.first?.kind)
             }
+            let dim = Look.attributes(Look.text(13), Look.dim, height: 20)
+            let top = y
+            var at = x + 18
+            for part in parts {
+                let box = TextBox(
+                    NSAttributedString(string: part.text, attributes: dim), width: left - 100)
+                if at > x + 18, at + 22 + box.size.width > width - 64 {
+                    at = x + 18
+                    y += 22
+                }
+                layout.shapes.append(
+                    .work(part.kind, CGRect(x: at, y: y + 3, width: 14, height: 14), Look.dim))
+                layout.add(
+                    .init(
+                        box: box, origin: CGPoint(x: at + 22, y: y),
+                        gap: part == first ? "\n\n" : ", "))
+                at += 22 + box.size.width.rounded(.up) + 16
+            }
+            y += 20
+            opens(from: top, isOpen: isOpen, took: took)
+        }
+
+        /// The arrow, the time, and the button of the line that began at `top`.
+        private mutating func opens(from top: CGFloat, isOpen: Bool?, took: UInt64?) {
+            if let took {
+                layout.took = (
+                    Words.took(took), CGRect(x: width - 60, y: top, width: 60, height: 20)
+                )
+            }
+            guard let isOpen else { return }
+            layout.shapes.append(
+                .icon(
+                    isOpen ? "chevron.down" : "chevron.right",
+                    CGRect(x: x, y: top + 5, width: 10, height: 10), Look.dim))
+            layout.buttons.append(
+                .init(
+                    rect: CGRect(x: x, y: top, width: left, height: y - top), press: .toggle,
+                    name: isOpen ? "Close" : "Open"))
+        }
+
+        /// A line that a click opens, when `isOpen` says how it stands.
+        mutating func line(
+            _ text: String, isOpen: Bool?, took: UInt64?, bad: Bool = false,
+            kind: Words.Kind? = nil
+        ) {
+            let dim = Look.attributes(Look.text(13), Look.dim, height: 20)
+            let start: CGFloat = isOpen == nil ? 0 : 18
             if bad {
                 layout.shapes.append(
-                    .icon("xmark", CGRect(x: x + 18, y: y + 5, width: 10, height: 10), Look.bad))
+                    .icon(
+                        "xmark", CGRect(x: x + start + 2, y: y + 5, width: 10, height: 10),
+                        Look.bad))
+            } else if let kind {
+                layout.shapes.append(
+                    .work(kind, CGRect(x: x + start, y: y + 3, width: 14, height: 14), Look.dim))
             }
-            let inset: CGFloat = bad ? 36 : isOpen == nil ? 0 : 18
+            let inset = start + (bad || kind != nil ? 22 : 0)
             let box = TextBox(
                 NSAttributedString(string: text, attributes: dim), width: left - inset - 60)
             layout.add(.init(box: box, origin: CGPoint(x: x + inset, y: y)))
-            let rect = CGRect(x: x, y: y, width: left, height: box.size.height)
-            if let took {
-                layout.took = (
-                    Words.took(took), CGRect(x: width - 60, y: y, width: 60, height: 20)
-                )
-            }
-            if let isOpen {
-                layout.buttons.append(
-                    .init(rect: rect, press: .toggle, name: isOpen ? "Close" : "Open"))
-            }
+            let top = y
             y += box.size.height
+            opens(from: top, isOpen: isOpen, took: took)
         }
 
         /// The first line of `command`, below what it is for.

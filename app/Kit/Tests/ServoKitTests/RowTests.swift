@@ -77,6 +77,34 @@ import XCTest
         XCTAssertEqual(mirror.rows, transcript.rows)
     }
 
+    func testTheOwnerSaysHowMuchShows() async {
+        let transcript = Transcript()
+        let mirror = Mirror(transcript)
+        transcript.show(
+            [reply(1), command(2), command(3), reply(4), command(5)], older: false)
+        let before = mirror.rows
+        var detail = Detail()
+        detail.folds = false
+        transcript.detail = detail
+        XCTAssertEqual(said(mirror.rows), ["1", "2", "3", "4", "5"])
+        // All of them are laid out again.
+        XCTAssertNotEqual(before.first, mirror.rows.first)
+        detail.commands = .output
+        transcript.detail = detail
+        XCTAssertEqual(said(mirror.rows), ["1", "open 2", "open 3", "4", "open 5"])
+        transcript.toggle(1)
+        transcript.put(command(5))
+        XCTAssertEqual(said(mirror.rows), ["1", "2", "open 3", "4", "open 5"])
+        // Folded work stays one line until it is opened.
+        detail.folds = true
+        transcript.detail = detail
+        XCTAssertEqual(said(mirror.rows), ["1", "> Ran 2 commands", "4", "5"])
+        transcript.toggle(1)
+        XCTAssertEqual(
+            said(mirror.rows), ["1", "v Ran 2 commands", "  2", "  open 3", "4", "5"])
+        XCTAssertEqual(mirror.rows, transcript.rows)
+    }
+
     func testWorkThatStandsAloneHasOneLine() async {
         let transcript = Transcript()
         let mirror = Mirror(transcript)

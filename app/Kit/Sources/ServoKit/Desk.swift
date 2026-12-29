@@ -34,6 +34,13 @@ import ServoProtocol
     public var holdsOrder = false {
         didSet { if oldValue, !holdsOrder { regroup() } }
     }
+    /// How much of each conversation shows.
+    @ObservationIgnored private var detail = Detail() {
+        didSet {
+            guard detail != oldValue else { return }
+            for conversation in recent { conversation.transcript.detail = detail }
+        }
+    }
     @ObservationIgnored private var whole: Set<String> = []
     @ObservationIgnored private var seen: [Servo.SessionId: Date] = [:]
     @ObservationIgnored private var regrouping: Task<Void, Never>?
@@ -73,6 +80,15 @@ import ServoProtocol
     public func leave() {
         drafts.save()
         server.leave()
+    }
+
+    /// Read what the owner set for apps, which they may have changed since.
+    public func readSettings() {
+        server.call(Servo.ReadAppSettings()) { [weak self] answer in
+            // An older Servo has none.
+            guard let self, let settings = try? answer.get() else { return }
+            detail = Detail(settings)
+        }
     }
 
     // MARK: Listing
@@ -238,6 +254,7 @@ import ServoProtocol
     /// A window shows `conversation` from now on.
     public func shows(_ conversation: Conversation) {
         conversation.viewers += 1
+        conversation.transcript.detail = detail
         recent.removeAll { $0 === conversation }
         recent.append(conversation)
         conversation.look()
@@ -311,6 +328,7 @@ import ServoProtocol
 extension Desk: ServerListener {
     public func isReady(_ server: Server, _ welcome: Servo.Welcome) {
         list()
+        readSettings()
         for conversation in recent where conversation.viewers > 0 { conversation.look() }
         // What was on its way is sent again, in the same words and once.
         for conversation in recent { conversation.pump() }

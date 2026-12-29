@@ -4,11 +4,34 @@ import ServoKit
 import ServoProtocol
 import SwiftUI
 
+/// How the pointer looks over a place of the conversation.
+enum Pointer {
+    case arrow, text, hand
+
+    var cursor: NSCursor {
+        switch self {
+        case .arrow: .arrow
+        case .text: .iBeam
+        case .hand: .pointingHand
+        }
+    }
+
+    var style: PointerStyle {
+        switch self {
+        case .arrow: .default
+        case .text: .horizontalText
+        case .hand: .link
+        }
+    }
+}
+
 /// What stands over the conversation while it is read.
 @Observable final class Reading {
     fileprivate(set) var isAway = false
     /// How many rows came since the owner scrolled away.
     fileprivate(set) var new = 0
+    /// What the pointer looks like over it.
+    fileprivate(set) var pointer = Pointer.arrow
 
     @ObservationIgnored fileprivate weak var reader: Reader?
 
@@ -86,6 +109,8 @@ final class Reader: NSObject {
     private var unit = 1
     private var firstUnit: (Point, Point)?
     private var dragging: (timer: Timer, event: NSEvent)?
+    /// Where the button went down, in the window.
+    private var down = CGPoint.zero
     private weak var under: RowView?
 
     init(_ conversation: Conversation, _ reading: Reading) {
@@ -298,7 +323,7 @@ final class Reader: NSObject {
 
     /// Whether it is work that came just now, and not what a fold gave way to.
     private func comes(_ row: Row) -> Bool {
-        guard case .block(let block, false, false) = row.content else { return false }
+        guard case .block(let block, _, false) = row.content else { return false }
         return !row.id.isFold && block.folds
     }
 
@@ -339,6 +364,7 @@ final class Reader: NSObject {
             input.remedies = failed.remedies
         }
         if row.id == sinceRow { input.since = since?.time }
+        input.detail = conversation.transcript.detail.commands
         return input
     }
 
@@ -519,7 +545,9 @@ final class Reader: NSObject {
 
     private func keepPlace(_ onlyUp: Bool, _ change: () -> Void) {
         let first = table.row(at: CGPoint(x: 1, y: max(inView.minY, 0)))
-        let isHeld = !follows || isPast || onlyUp
+        // What is being selected stays under the pointer.
+        let isSelecting = dragging != nil
+        let isHeld = !follows || isPast || onlyUp || isSelecting
         let anchor =
             !isHeld || !shown.indices.contains(first)
             ? nil : (shown[first].id, table.rect(ofRow: first).minY - clip.bounds.minY)
@@ -532,7 +560,7 @@ final class Reader: NSObject {
         // The table can move once more when it has made the rows that came into view.
         for _ in 0..<3 {
             table.layoutSubtreeIfNeeded()
-            if follows {
+            if follows, !isSelecting {
                 // A row that got lower itself would leave little in view.
                 if let (id, away) = anchor, let at = index(of: id),
                     isPast || table.rect(ofRow: at).height >= height
@@ -714,6 +742,7 @@ final class Reader: NSObject {
     }
 
     func mouseDown(_ event: NSEvent) {
+        down = event.locationInWindow
         pressed = nil
         link = nil
         if let (row, view, at) = hit(event), let button = view.button(at: at) {
@@ -747,22 +776,43 @@ final class Reader: NSObject {
 
     func mouseDragged(_ event: NSEvent) {
         if let pressed, case .copy = pressed.button.press { return }
-        drag(event)
         guard dragging == nil else {
             dragging?.event = event
-            return
+            return drag(event)
         }
+        // A hand that shakes a little still clicks.
+        let to = event.locationInWindow
+        guard hypot(to.x - down.x, to.y - down.y) >= 3 else { return }
+        drag(event)
         // It goes on while the pointer rests past the edge.
         let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let event = self.dragging?.event,
-                    self.table.autoscroll(with: event)
-                else { return }
+                guard let self, let event = self.dragging?.event, self.goesOn(event) else {
+                    return
+                }
                 self.drag(event)
             }
         }
         RunLoop.main.add(timer, forMode: .common)
         dragging = (timer, event)
+    }
+
+    /// Scroll while the pointer is past an edge of what is in view, faster further away.
+    ///
+    /// AppKit's own way takes the room past the end for being out of view, which is most of what
+    /// is seen, and scrolls to the end at once.
+    private func goesOn(_ event: NSEvent) -> Bool {
+        let y = clip.convert(event.locationInWindow, from: nil).y
+        let view = inView
+        let past = y < view.minY ? y - view.minY : max(y - view.maxY, 0)
+        guard past != 0 else { return false }
+        let now = clip.bounds.minY
+        let step = min(max(past * 0.2, -24), 24)
+        let to = min(max(now + step, -scroll.contentInsets.top), max(end, now))
+        guard abs(to - now) > 0.1 else { return false }
+        clip.scroll(to: CGPoint(x: 0, y: to))
+        scroll.reflectScrolledClipView(clip)
+        return true
     }
 
     private func drag(_ event: NSEvent) {
@@ -777,8 +827,15 @@ final class Reader: NSObject {
     }
 
     func mouseUp(_ event: NSEvent) {
-        dragging?.timer.invalidate()
-        dragging = nil
+        if let timer = dragging?.timer {
+            timer.invalidate()
+            dragging = nil
+            // Much came while the owner selected, so what they selected stays in view.
+            if follows, table.rowsEnd - inView.maxY >= 24 {
+                follows = false
+                look()
+            }
+        }
         defer { (pressed, link) = (nil, nil) }
         guard event.clickCount <= 1, !hasSelection || pressed?.button.press != .toggle else {
             return
@@ -798,15 +855,26 @@ final class Reader: NSObject {
         guard isOnTop(at: event.locationInWindow) else { return change(under: nil) }
         let hit = hit(event)
         change(under: hit?.view, hit?.at)
-        guard let hit else { return NSCursor.arrow.set() }
-        hit.view.cursor(at: hit.at).set()
+        guard let hit else { return point(as: .arrow) }
+        point(as: hit.view.pointer(at: hit.at))
         // It says where a link leads before a click goes there.
         let tip = hit.view.link(at: hit.at)?.absoluteString ?? hit.view.button(at: hit.at)?.name
         let isLine = hit.view.button(at: hit.at)?.press == .toggle
-        table.toolTip = isLine ? nil : tip
+        // Setting it again makes AppKit look for the pointer's place again.
+        let new = isLine ? nil : tip
+        if table.toolTip != new { table.toolTip = new }
     }
 
-    func mouseLeft() { change(under: nil) }
+    /// SwiftUI sets the pointer of the whole window, so it has to know. It is a moment later.
+    private func point(as pointer: Pointer) {
+        if reading.pointer != pointer { reading.pointer = pointer }
+        pointer.cursor.set()
+    }
+
+    func mouseLeft() {
+        change(under: nil)
+        if reading.pointer != .arrow { reading.pointer = .arrow }
+    }
 
     /// Whether nothing covers the conversation at this place in the window.
     private func isOnTop(at point: CGPoint) -> Bool {
@@ -829,14 +897,14 @@ final class Reader: NSObject {
         guard let window = table.window, window.isKeyWindow else { return }
         let place = window.mouseLocationOutsideOfEventStream
         let point = table.convert(place, from: nil)
-        guard table.visibleRect.contains(point), isOnTop(at: place) else {
+        guard dragging == nil, isOnTop(at: place) else {
             return change(under: nil)
         }
         let row = table.row(at: CGPoint(x: 1, y: point.y))
         guard row >= 0, let view = view(row) else { return change(under: nil) }
         let at = view.convert(place, from: nil)
         change(under: view, at)
-        view.cursor(at: at).set()
+        self.point(as: view.pointer(at: at))
     }
 
     func menu() -> NSMenu {
@@ -914,19 +982,10 @@ final class ReaderTable: NSTableView {
     override func mouseUp(with event: NSEvent) { reader?.mouseUp(event) }
     override func menu(for event: NSEvent) -> NSMenu? { reader?.menu() }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
-        addTrackingArea(
-            NSTrackingArea(
-                rect: .zero,
-                options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                owner: self))
-    }
-
+    // The areas that send these are of the scroll view.
     override func mouseMoved(with event: NSEvent) { reader?.mouseMoved(event) }
     override func mouseExited(with event: NSEvent) { reader?.mouseLeft() }
-    override func cursorUpdate(with event: NSEvent) {}
+    override func cursorUpdate(with event: NSEvent) { reader?.mouseMoved(event) }
 
     override func keyDown(with event: NSEvent) {
         let isPlain = event.modifierFlags.isDisjoint(with: [.command, .control])
@@ -970,6 +1029,22 @@ final class ReaderScroll: NSScrollView {
         isSizing = true
         super.setFrameSize(size)
         isSizing = false
+    }
+
+    private var area: NSTrackingArea?
+
+    /// The pointer is followed here, since the insets of the table take most of it away.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard area == nil, let table = documentView else { return }
+        let new = NSTrackingArea(
+            rect: .zero,
+            options: [
+                .mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow,
+                .inVisibleRect,
+            ], owner: table)
+        addTrackingArea(new)
+        area = new
     }
 
     /// The other style draws the scroller in a layer of its own that is too narrow for the knob.
@@ -1034,4 +1109,11 @@ struct ReaderView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: NSScrollView, coordinator: Reader) { coordinator.leave() }
+}
+
+/// SwiftUI draws the pointer over the conversation, so that it does not set another one.
+struct ReaderPointer: ViewModifier {
+    let reading: Reading
+
+    func body(content: Content) -> some View { content.pointerStyle(reading.pointer.style) }
 }

@@ -250,6 +250,7 @@ private struct ItemRow: View {
     let isChosen: Bool
     let open: () -> Void
     @State private var isOver = false
+    @Environment(\.accessibilityReduceMotion) private var isStill
 
     var body: some View {
         let name = workspace.map { "\(item.name), in \($0)" } ?? item.name
@@ -260,7 +261,7 @@ private struct ItemRow: View {
                         .foregroundStyle(Color.dim).frame(width: 16)
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(item.name).lineLimit(1).truncationMode(.tail)
+                    SlidingTitle(text: item.name, isOver: isOver)
                     if item.mark == .needsYou, let line = item.line {
                         Text(line).font(.servo(12)).foregroundStyle(Color.need).lineLimit(1)
                     }
@@ -278,10 +279,64 @@ private struct ItemRow: View {
         .buttonStyle(.plain)
         .onHover { isOver = $0 }
         .hand()
-        .help(name)
+        .help(workspace ?? (isStill ? item.name : ""))
         .accessibilityLabel(name)
         .accessibilityValue(MarkView.words(item.mark))
         .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+}
+
+/// One line that fades out where there is no room for more, and slides by under the pointer.
+private struct SlidingTitle: View {
+    let text: String
+    let isOver: Bool
+    @State private var width: CGFloat = 0
+    @State private var room: CGFloat = 0
+    @State private var isSliding = false
+    @Environment(\.accessibilityReduceMotion) private var isStill
+
+    /// Between the end of the text and where it begins again.
+    private static let gap: CGFloat = 36
+    private var isLong: Bool { width > room + 0.5 }
+
+    var body: some View {
+        Text(text).lineLimit(1).opacity(0).frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { room = $0 }
+            .overlay(alignment: .leading) {
+                HStack(spacing: SlidingTitle.gap) {
+                    Text(text).fixedSize()
+                        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+                    if isLong, isOver { Text(text).fixedSize() }
+                }
+                .offset(x: isSliding ? -(width + SlidingTitle.gap) : 0)
+            }
+            .mask {
+                // A little room at the left, so that only what slides out fades there.
+                HStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [.clear, .black], startPoint: .leading, endPoint: .trailing
+                    )
+                    .frame(width: 10)
+                    Color.black
+                    LinearGradient(
+                        colors: [.black, .clear], startPoint: .leading, endPoint: .trailing
+                    )
+                    .frame(width: isLong ? 28 : 0)
+                }
+                .padding(.leading, -10)
+            }
+            .onChange(of: isOver && isLong && !isStill) { _, slides in
+                guard slides else {
+                    return withAnimation(.easeOut(duration: 0.2)) { isSliding = false }
+                }
+                // It waits at the start of each round, which is there to be read.
+                withAnimation(
+                    .linear(duration: (width + SlidingTitle.gap) / 45).delay(0.6)
+                        .repeatForever(autoreverses: false)
+                ) {
+                    isSliding = true
+                }
+            }
     }
 }
 

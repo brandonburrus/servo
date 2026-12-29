@@ -98,8 +98,8 @@ A turn that failed offers `Try again`, or `Compact and try again` when the conve
   working`, which `Return` gives, `Stop them`, or `Cancel`. A session that is also open in a
   terminal is always left. Logging out and restarting for an update leave everything without asking.
 - **When the window is narrow**, the panel goes first, then the sidebar, each with a button that
-  brings it over the conversation. Long titles are cut at the end and shown whole under the
-  pointer.
+  brings it over the conversation. A long title fades out at the end. Under the pointer it
+  slides by until its start comes round again, and with reduced motion it is shown whole beside the pointer.
 
 ### The sidebar
 
@@ -346,11 +346,18 @@ How these pages work:
   opens it, a command, or its full output. A setting shows everything. How long it took is at the
   right under the pointer. The time of what runs now is always there. One folded command shows its description, and
   one folded thought opens to its text, without a second line that says how long it took.
+- **Each kind of work has the icon that the docs have for it**: a dashed bubble for thoughts, a prompt for commands, and those of jobs, questions, skills,
+  memories, MCP, agents, and hooks. A folded line has one before each of its parts.
+- **A thought is at most 240 points high**, and a longer one scrolls in that room, fading out where there is more. One that goes
+  on follows its newest line until the owner scrolls away from it.
+- **How much shows is a setting**: [`app.bash_verbosity` and `app.transcript_verbosity`](config.md), with the values that the terminal's have.
+  By default a command that is not folded has its first line below its description. With `output` its output is open from the
+  start, in as much room as a thought has. With `full` nothing folds. The app reads them again when the owner comes back to it.
 - **Quick work can be read before it folds.** A command that comes stays for 900 ms with its description and first line, even if
   it is finished sooner. Then the newest one that came meanwhile takes its place and the others fold. When a reply or
   anything else to read comes, all of them fold at once.
 - **A thought that goes on is one line**: `Thinking` and the start of its newest line, as in the terminal. Each line stays for at least a
-  second. A click shows all of the thought.
+  second. A click shows the thought.
 - **The text of a reply comes evenly**, at most 132 ms late, and each part fades in over 250 ms. `Reduce motion` turns this off.
 - **`New since 14:02`**, in the accent with a line at each side, stands above the first block that came while the owner was in another
   window. It goes with the next message, and is not there when nothing came.

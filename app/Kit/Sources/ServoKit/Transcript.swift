@@ -28,6 +28,16 @@ public enum RowsChange: Equatable, Sendable {
     private var open: Set<Row.ID> = []
     private var watchers: [ObjectIdentifier: Watcher] = [:]
 
+    /// How much shows.
+    public var detail = Detail() {
+        didSet {
+            guard detail != oldValue else { return }
+            for at in blocks.indices { touch(at) }
+            rows = Rows.of(blocks, open: open, commands, detail)
+            tell(.all)
+        }
+    }
+
     /// Whether quick commands and the lines of a thought stay long enough to be read.
     public var holds = false
     /// Whether the text of a reply comes evenly.
@@ -93,7 +103,7 @@ public enum RowsChange: Equatable, Sendable {
         (commands, thought, text) = (.init(), nil, nil)
         blocks = page.map(held).sorted { $0.block.order < $1.block.order }
         hasOlder = older
-        rows = Rows.of(blocks, open: open, commands)
+        rows = Rows.of(blocks, open: open, commands, detail)
         tell(.all)
     }
 
@@ -266,17 +276,19 @@ public enum RowsChange: Equatable, Sendable {
     private func redraw(_ at: Int) {
         let held = blocks[at]
         let id = Row.ID(order: held.block.order, isFold: false)
-        let isFolded = held.block.isFolded && commands.shown != held.block.order
+        let isFolded =
+            held.block.isFolded && (!held.block.folds || detail.folds)
+            && commands.shown != held.block.order
         guard held.block.isShown, let row = rows.lastIndex(where: { $0.id == id }),
             !rows[row].isInside, !isFolded
         else { return lay() }
-        rows[row] = Rows.row(held, open, isInside: false)
+        rows[row] = Rows.row(held, open, detail, isInside: false)
         tell(.row(row))
     }
 
     private func lay() {
         let old = rows
-        rows = Rows.of(blocks, open: open, commands)
+        rows = Rows.of(blocks, open: open, commands, detail)
         guard let change = Transcript.change(from: old, to: rows) else { return }
         tell(change)
     }

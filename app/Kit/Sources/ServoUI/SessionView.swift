@@ -25,6 +25,7 @@ struct SessionView: View {
                         top: room.safeAreaInsets.top + 8, bottom: foot + 8,
                         spending: conversation.spending, failed: conversation.failed
                     ) { place.focus.type($0) }
+                    .modifier(ReaderPointer(reading: place.reading))
                     // At its sides is the sidebar, which would move the middle.
                     .ignoresSafeArea(edges: .vertical)
                     ground

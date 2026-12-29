@@ -229,9 +229,12 @@ final class RowView: NSView {
         guard let layout = laid, let context = NSGraphicsContext.current?.cgContext else { return }
         context.translateBy(x: inset, y: 0)
         let dirty = dirty.offsetBy(dx: -inset, dy: 0)
-        for shape in layout.shapes { draw(shape, dirty) }
+        let pane = layout.pane
+        for shape in layout.shapes.prefix(pane?.shapes ?? .max) { draw(shape, dirty) }
         if let button = layout.buttons.first(where: { $0.rect == over }) { light(button) }
-        for mark in layout.marks { mark.box.draw(at: mark.origin, in: context, dirty: dirty) }
+        for mark in layout.marks.prefix(pane?.marks ?? .max) {
+            mark.box.draw(at: mark.origin, in: context, dirty: dirty)
+        }
         // Fainter text leaves what is behind it alone, and needs no blending of what is drawn
         // already, which can take far longer than the text itself.
         let faded = faded(CACurrentMediaTime()).map { part in
@@ -243,8 +246,9 @@ final class RowView: NSView {
             for part in faded { context.addRects(part.rects) }
             context.clip(using: .evenOdd)
         }
-        for piece in layout.pieces { draw(piece, context, dirty) }
+        for piece in layout.pieces.prefix(pane?.pieces ?? .max) { draw(piece, context, dirty) }
         context.restoreGState()
+        if let pane { draw(pane, of: layout, context, dirty) }
         for part in faded {
             context.saveGState()
             context.clip(to: part.rects)
@@ -257,14 +261,85 @@ final class RowView: NSView {
             write(Words.clock(Int(Date.now.timeIntervalSince(clock.since))), clock.rect)
         }
         if isUnderPointer, let (time, rect) = layout.took { write(time, rect) }
-        for button in layout.buttons {
+        for (index, button) in layout.buttons.enumerated() {
             guard case .copy(let text) = button.press, isUnderPointer || !button.isHidden,
-                button.rect.intersects(dirty)
+                button.rect.intersects(dirty), isInView(index, pane)
             else { continue }
             icon(
                 copied == text ? "checkmark" : "square.on.square",
                 button.rect.insetBy(dx: 5, dy: 5), button.rect == over ? Look.ink : Look.dim)
         }
+    }
+
+    /// Whether the pane shows the whole button, if it is in there.
+    private func isInView(_ index: Int, _ pane: RowLayout.Pane?) -> Bool {
+        guard let pane, let laid, index >= pane.buttons else { return true }
+        return pane.rect.contains(laid.buttons[index].rect)
+    }
+
+    /// Draw what has a room of its own, fading out where there is more, with a small scroller.
+    private func draw(
+        _ pane: RowLayout.Pane, of layout: RowLayout, _ context: CGContext, _ dirty: CGRect
+    ) {
+        let room = pane.rect.insetBy(dx: -12, dy: 0)
+        let part = room.intersection(dirty)
+        guard !part.isEmpty else { return }
+        context.saveGState()
+        context.clip(to: room)
+        context.beginTransparencyLayer(in: room, auxiliaryInfo: nil)
+        for shape in layout.shapes.dropFirst(pane.shapes) { draw(shape, part) }
+        for mark in layout.marks.dropFirst(pane.marks) {
+            mark.box.draw(at: mark.origin, in: context, dirty: part)
+        }
+        for piece in layout.pieces.dropFirst(pane.pieces) { draw(piece, context, part) }
+        context.setBlendMode(.destinationOut)
+        let high: CGFloat = 28
+        let above = min(pane.offset, high)
+        let below = min(pane.most - pane.offset, high)
+        fade(context, room, from: room.minY, to: room.minY + above)
+        fade(context, room, from: room.maxY, to: room.maxY - below)
+        context.endTransparencyLayer()
+        context.restoreGState()
+        let length = max(pane.rect.height * pane.rect.height / pane.content, 24)
+        let way = (pane.rect.height - length) * pane.offset / pane.most
+        (isUnderPointer ? Look.scroller : Look.bar).setFill()
+        NSBezierPath(
+            roundedRect: CGRect(
+                x: pane.rect.maxX - 4, y: pane.rect.minY + way, width: 4, height: length),
+            xRadius: 2, yRadius: 2
+        ).fill()
+    }
+
+    /// Take away what was drawn, all of it at `edge` and nothing at `end`.
+    private func fade(_ context: CGContext, _ room: CGRect, from edge: CGFloat, to end: CGFloat) {
+        guard edge != end,
+            let gradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceGray(),
+                colors: [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)] as CFArray,
+                locations: [0, 1])
+        else { return }
+        context.drawLinearGradient(
+            gradient, start: CGPoint(x: 0, y: edge), end: CGPoint(x: 0, y: end), options: [])
+    }
+
+    /// Whether a scroll that began here goes on in the pane.
+    private var scrollsPane = false
+
+    override func scrollWheel(with event: NSEvent) {
+        let isAlone = event.phase.isEmpty && event.momentumPhase.isEmpty
+        if event.phase == .began || event.phase == .mayBegin || isAlone {
+            let at = place(convert(event.locationInWindow, from: nil))
+            scrollsPane = laid?.pane.map { $0.rect.contains(at) && canScroll($0, event) } ?? false
+        }
+        guard scrollsPane, let laid else { return super.scrollWheel(with: event) }
+        let step: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
+        if laid.scroll(by: -event.scrollingDeltaY * step) { needsDisplay = true }
+    }
+
+    /// At its ends the conversation scrolls on.
+    private func canScroll(_ pane: RowLayout.Pane, _ event: NSEvent) -> Bool {
+        let up = event.scrollingDeltaY
+        return up == 0 || (up > 0 ? pane.offset > 0 : pane.offset < pane.most)
     }
 
     /// The ground of the button that the pointer is on.
@@ -306,6 +381,9 @@ final class RowView: NSView {
         case .icon(let name, let rect, let color):
             guard rect.intersects(dirty) else { return }
             icon(name, rect, color)
+        case .work(let kind, let rect, let color):
+            guard rect.intersects(dirty) else { return }
+            Icons.draw(kind, in: rect, color)
         }
     }
 
@@ -373,16 +451,16 @@ final class RowView: NSView {
     func place(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - inset, y: point.y) }
 
     func button(at point: CGPoint) -> RowLayout.Button? {
-        laid?.buttons.first { $0.rect.contains(place(point)) }
+        laid?.button(at: place(point))
     }
 
     func link(at point: CGPoint) -> URL? {
         laid?.link(at: place(point)).flatMap(Rich.destination)
     }
 
-    func cursor(at point: CGPoint) -> NSCursor {
-        if button(at: point) != nil || link(at: point) != nil { return .pointingHand }
-        return laid?.isText(at: place(point)) == true ? .iBeam : .arrow
+    func pointer(at point: CGPoint) -> Pointer {
+        if button(at: point) != nil || link(at: point) != nil { return .hand }
+        return laid?.isText(at: place(point)) == true ? .text : .arrow
     }
 
     /// Show for a moment that `text` was copied.

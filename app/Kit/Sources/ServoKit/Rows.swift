@@ -29,9 +29,26 @@ public struct Row: Identifiable, Equatable, Sendable {
 /// Finished work next to each other, on one line until it is opened.
 public struct Fold: Equatable, Sendable {
     public var line: String
+    /// The same, one by one.
+    public var parts: [Words.Part] = []
     /// How long all of it took, when that is known.
     public var tookMs: UInt64?
     public var isOpen: Bool
+}
+
+/// How much of a conversation shows, which the owner sets under `app` in the config.
+public struct Detail: Equatable, Sendable {
+    /// How much of a command shows by itself.
+    public var commands = Servo.CommandLevel.command
+    /// Whether finished work next to each other is one line.
+    public var folds = true
+
+    public init() {}
+
+    init(_ settings: Servo.AppSettings) {
+        commands = settings.bashVerbosity
+        folds = settings.transcriptVerbosity != .full
+    }
 }
 
 /// A block as the app holds it.
@@ -110,6 +127,21 @@ extension Servo.Block {
         }
     }
 
+    /// What it is, when it is work.
+    public var kind: Words.Kind? {
+        if let counts, let first = Words.parts(counts).first { return first.kind }
+        return switch content {
+        case .thought: .thought
+        case .command(let it): it.ran == .job ? .job : .command
+        case .shell: .command
+        case .agent: .agent
+        case .skill: .skill
+        case .question: .question
+        case .hook: .hook
+        default: nil
+        }
+    }
+
     /// Whether a click has anything more to show of it.
     public var opens: Bool {
         switch content {
@@ -152,28 +184,42 @@ extension Servo.MemoryCounts {
 
 enum Rows {
     /// The rows for `blocks`, oldest first. `open` has what the owner opened.
-    static func of(_ blocks: [Held], open: Set<Row.ID>, _ commands: Pace.Commands = .init())
-        -> [Row]
-    {
+    static func of(
+        _ blocks: [Held], open: Set<Row.ID>, _ commands: Pace.Commands = .init(),
+        _ detail: Detail = .init()
+    ) -> [Row] {
         var rows: [Row] = []
         rows.reserveCapacity(blocks.count)
         var run: [Held] = []
         for held in blocks where held.block.isShown {
             if commands.waiting.contains(held.block.order) { continue }
+            if held.block.isFolded, !detail.folds {
+                // The command that was allowed is there itself.
+                if held.block.folds { rows.append(row(held, open, detail, isInside: false)) }
+                continue
+            }
             if held.block.isFolded, held.block.order != commands.shown {
                 run.append(held)
                 continue
             }
-            close(&run, into: &rows, open)
-            rows.append(row(held, open, isInside: false))
+            close(&run, into: &rows, open, detail)
+            rows.append(row(held, open, detail, isInside: false))
         }
-        close(&run, into: &rows, open)
+        close(&run, into: &rows, open, detail)
         return rows
     }
 
-    static func row(_ held: Held, _ open: Set<Row.ID>, isInside: Bool) -> Row {
+    static func row(_ held: Held, _ open: Set<Row.ID>, _ detail: Detail, isInside: Bool)
+        -> Row
+    {
         let id = Row.ID(order: held.block.order, isFold: false)
-        return row(held, isOpen: open.contains(id), isInside: isInside)
+        var isOpen = open.contains(id)
+        switch held.block.content {
+        // Its output is there until it is closed.
+        case .command, .shell: if detail.commands == .output { isOpen.toggle() }
+        default: break
+        }
+        return row(held, isOpen: isOpen, isInside: isInside)
     }
 
     private static func row(_ held: Held, isOpen: Bool, isInside: Bool) -> Row {
@@ -183,7 +229,9 @@ enum Rows {
             content: .block(held.shown, isOpen: isOpen, isInside: isInside), line: held.line)
     }
 
-    private static func close(_ run: inout [Held], into rows: inout [Row], _ open: Set<Row.ID>) {
+    private static func close(
+        _ run: inout [Held], into rows: inout [Row], _ open: Set<Row.ID>, _ detail: Detail
+    ) {
         defer { run.removeAll(keepingCapacity: true) }
         guard let first = run.first else { return }
         // It grows at both ends, so it is open when any of it was opened.
@@ -202,7 +250,8 @@ enum Rows {
         let line = told.isEmpty ? first.block.text : told
         let times = run.compactMap(\.block.tookMs)
         let fold = Fold(
-            line: line, tookMs: times.isEmpty ? nil : times.reduce(0, +), isOpen: isOpen)
+            line: line, parts: Words.parts(counts),
+            tookMs: times.isEmpty ? nil : times.reduce(0, +), isOpen: isOpen)
         var revision = Hasher()
         revision.combine(isOpen)
         for held in run { revision.combine(held.revision) }
@@ -211,6 +260,6 @@ enum Rows {
                 id: Row.ID(order: first.block.order, isFold: true), revision: revision.finalize(),
                 content: .fold(fold)))
         guard isOpen else { return }
-        rows += run.map { row($0, open, isInside: true) }
+        rows += run.map { row($0, open, detail, isInside: true) }
     }
 }

@@ -345,6 +345,14 @@ export interface App {
   version: string;
 }
 
+/** The settings under `app` in the owner's config. */
+export interface AppSettings {
+  /** How much of a command shows by itself. */
+  bash_verbosity: CommandLevel;
+  /** Whether finished work folds. */
+  transcript_verbosity: TranscriptVerbosity;
+}
+
 /**
  * Have a config that was just changed apply, when the work that is running ends at the
  * latest.
@@ -5823,6 +5831,10 @@ export interface ReadAgent {
   path: string;
 }
 
+/** Read how much of a conversation the owner wants apps to show. */
+export interface ReadAppSettings {
+}
+
 /**
  * Read a file that was sent with a message, as
  * `SessionDriver::read_blob` does, a part of at most
@@ -8106,6 +8118,7 @@ export interface AppCalls {
   "agents.read": { params: ReadAgent; reply: AgentText };
   "agents.write": { params: WriteAgent; reply: AgentWritten };
   "changelog": { params: ReadChangelog; reply: Changelog };
+  "config.app": { params: ReadAppSettings; reply: AppSettings };
   "config.list": { params: ListSettings; reply: Settings };
   "config.set": { params: SetSetting; reply: ConfigChange };
   "config.unset": { params: UnsetSetting; reply: ConfigChange };

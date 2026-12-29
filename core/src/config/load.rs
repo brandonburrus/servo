@@ -252,6 +252,12 @@ pub fn load_tui_config(sources: &Sources) -> Result<TuiConfig, ConfigError> {
     Ok(LoadedConfig::read(sources)?.tui())
 }
 
+/// Read what an app shows after validating the rest of the config, without resolving a
+/// model or endpoint.
+pub fn load_app_config(sources: &Sources) -> Result<AppConfig, ConfigError> {
+    Ok(LoadedConfig::read(sources)?.app())
+}
+
 /// Read the settings of a session after validating the rest of the config, without
 /// resolving a model or endpoint.
 pub fn load_session_config(sources: &Sources) -> Result<SessionConfig, ConfigError> {

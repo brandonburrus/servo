@@ -197,6 +197,29 @@ conversation. [`servo update`](/reference/commands/update/) installs it, and so 
 
 [`/update auto on`](/reference/slash-commands/update/#automatic-updates) turns on `auto` for you.
 
+## `app`
+
+{/* config:app */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `bash_verbosity` | Yes | `description` \| `command` \| `output` | `"command"` | How much of a command block is shown by default: what the command is for, the command too, or also what it printed. | after `/reload` |
+| `transcript_verbosity` | Yes | `full` \| `condensed` | `"condensed"` | `condensed` folds finished work next to each other into one line; `full` shows each thought and command. | after `/reload` |
+
+{/* /config */}
+
+The [Mac app](https://github.com/brandonburrus/servo/tree/main/app) reads these when its window comes to the front. Each is like the
+[`tui`](/reference/configuration/terminal/) setting of the same name, and neither changes the terminal.
+They work only under [`experimental`](#experimental) in this version, and are refused outside it:
+
+```jsonc title="~/.servo/config.json"
+{
+  "experimental": {
+    "app": { "transcript_verbosity": "full" }
+  }
+}
+```
+
 ## `session`
 
 {/* config:session */}

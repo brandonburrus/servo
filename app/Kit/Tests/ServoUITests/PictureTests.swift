@@ -147,6 +147,56 @@ import XCTest
         }
     }
 
+    func testEachIconIsThere() {
+        for kind in Words.Kind.allCases {
+            XCTAssertEqual(Icons.image(of: kind)?.size, CGSize(width: 24, height: 24), "\(kind)")
+        }
+    }
+
+    /// A long thought has a room of its own, and what is out of it is not there for the pointer.
+    func testALongThoughtScrollsInItsRoom() async throws {
+        let lines = (1...60).map { "Line \($0) of what it thought about." }
+        func rows(_ count: Int, live: Bool) -> [Row] {
+            let text = lines.prefix(count).joined(separator: "\n\n")
+            let transcript = Transcript()
+            transcript.replay([
+                block(
+                    1, .thought(.init(markdown: text, tookMs: live ? nil : 9000)), folds: true,
+                    state: live ? .live : .done)
+            ])
+            transcript.toggle(0)
+            return transcript.rows
+        }
+        let composer = Composer(width: 600)
+        XCTAssertNil(composer.lay(.init(row: rows(3, live: false)[0])).pane)
+        let done = composer.lay(.init(row: rows(60, live: false)[0]))
+        XCTAssertLessThan(done.height, 300)
+        XCTAssertEqual(done.pane?.offset, 0)
+        let point = CGPoint(x: 100, y: try XCTUnwrap(done.pane).rect.minY + 8)
+        let first = done.offset(at: point)
+        XCTAssertTrue(done.scroll(by: 300))
+        XCTAssertGreaterThan(done.offset(at: point), first)
+        // The line above it is still its own.
+        XCTAssertEqual(done.button(at: CGPoint(x: 100, y: 12))?.press, .toggle)
+        XCTAssertLessThan(done.offset(at: CGPoint(x: 60, y: 12)), 20)
+        XCTAssertTrue(done.scroll(by: .infinity))
+        XCTAssertFalse(done.scroll(by: 10))
+        XCTAssertTrue(done.text(in: NSRange(location: 0, length: done.length)).contains("Line 60"))
+        // One that goes on follows its end, until the owner scrolls away from it.
+        let live = composer.lay(.init(row: rows(40, live: true)[0]))
+        XCTAssertEqual(live.pane?.offset, live.pane?.most)
+        let more = composer.lay(.init(row: rows(50, live: true)[0]), after: live)
+        XCTAssertEqual(more.pane?.offset, more.pane?.most)
+        more.scroll(by: -200)
+        let last = composer.lay(.init(row: rows(60, live: true)[0]), after: more)
+        XCTAssertEqual(last.pane?.offset, more.pane?.offset)
+        for dark in [true, false] {
+            try keep(
+                await picture(rows(60, live: false), width: 700, dark: dark),
+                "thought-\(dark ? "dark" : "light")")
+        }
+    }
+
     /// What comes fades in, and the ground of the code that it is in stays as it is.
     func testOnlyTheTextFades() throws {
         func layout(_ code: String) -> RowLayout {
