@@ -1,14 +1,15 @@
-//! What Servo changes on GitHub, with the owner's `gh`.
+//! What Servo changes on GitHub, with the owner's sign-in or their `gh`.
 //!
 //! Each request is fixed here: the repository and the number are those that the owner turned
 //! auto-merge on for, and nothing in one is an address or a path from GitHub or the model.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::GitHubRepository;
+use servo_agent_sdk::{GitHubMethod, GitHubProblem, GitHubRefusal, GitHubRepository, GitHubWriter};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::Command;
 
@@ -48,12 +49,22 @@ pub(crate) enum Merging {
     Refused(String),
 }
 
-/// The owner's `gh`, for one repository.
-#[derive(Clone, Debug)]
+/// The login that something is changed with.
+#[derive(Clone)]
+pub(crate) enum Login {
+    /// Servo's own sign-in, which reaches the repository.
+    Servo(Arc<dyn GitHubWriter>),
+    Gh {
+        program: PathBuf,
+        /// Where it runs, which is no folder of the project.
+        folder: PathBuf,
+    },
+}
+
+/// The owner's login, for one repository.
+#[derive(Clone)]
 pub(crate) struct Writer {
-    pub(crate) gh: PathBuf,
-    /// Where it runs, which is no folder of the project.
-    pub(crate) folder: PathBuf,
+    pub(crate) login: Login,
     pub(crate) repository: GitHubRepository,
 }
 
@@ -76,7 +87,7 @@ impl Writer {
     /// Say `text` in the conversation of a pull request.
     pub(crate) async fn comment(&self, number: u64, text: &str) -> Result<(), Refusal> {
         let path = format!("issues/{number}/comments");
-        self.request("POST", &path, json!({ "body": text }))
+        self.request(GitHubMethod::Post, &path, json!({ "body": text }))
             .await
             .map(drop)
     }
@@ -84,9 +95,13 @@ impl Writer {
     /// Have GitHub merge the base branch into the pull request, if its last commit is `head`.
     pub(crate) async fn update(&self, number: u64, head: &str) -> Result<(), Refusal> {
         let path = format!("pulls/{number}/update-branch");
-        self.request("PUT", &path, json!({ "expected_head_sha": head }))
-            .await
-            .map(drop)
+        self.request(
+            GitHubMethod::Put,
+            &path,
+            json!({ "expected_head_sha": head }),
+        )
+        .await
+        .map(drop)
     }
 
     /// Open a pull request for `branch`, and say its number.
@@ -98,7 +113,7 @@ impl Writer {
         body: &str,
     ) -> Result<u64, Refusal> {
         let with = json!({ "head": branch, "base": base, "title": title, "body": body });
-        let answer = self.request("POST", "pulls", with).await?;
+        let answer = self.request(GitHubMethod::Post, "pulls", with).await?;
         let number = answer.get("number").and_then(Value::as_u64);
         number.ok_or_else(unreadable)
     }
@@ -127,13 +142,13 @@ impl Writer {
     ) -> Result<Merging, Refusal> {
         let with = json!({ "sha": head, "merge_method": method, "bypass_rules": false });
         let path = format!("pulls/{number}/merge-async");
-        match self.request("PUT", &path, with).await {
+        match self.request(GitHubMethod::Put, &path, with).await {
             Ok(answer) => merging(&answer),
             // An enterprise server that is too old merges while it is asked.
             Err(refusal) if refusal.status == Some(404) => {
                 let path = format!("pulls/{number}/merge");
                 let with = json!({ "sha": head, "merge_method": method });
-                let answer = self.request("PUT", &path, with).await?;
+                let answer = self.request(GitHubMethod::Put, &path, with).await?;
                 let commit = answer.get("sha").and_then(Value::as_str);
                 Ok(Merging::Merged(commit.ok_or_else(unreadable)?.to_owned()))
             }
@@ -148,25 +163,53 @@ impl Writer {
             return Err(unreadable());
         }
         let path = format!("pulls/{number}/merge-async/{name}");
-        merging(&self.request("GET", &path, Value::Null).await?)
+        merging(&self.request(GitHubMethod::Get, &path, Value::Null).await?)
     }
 
     async fn mutate(&self, query: &str, variables: Value) -> Result<Value, Refusal> {
-        let body = json!({ "query": query, "variables": variables });
-        self.run(&["graphql"], body).await
+        match &self.login {
+            Login::Servo(servo) => servo.mutate(query, variables).await.map_err(Refusal::from),
+            Login::Gh { program, folder } => {
+                let body = json!({ "query": query, "variables": variables });
+                self.run(program, folder, &["graphql"], body).await
+            }
+        }
     }
 
-    async fn request(&self, method: &str, path: &str, body: Value) -> Result<Value, Refusal> {
-        let path = format!("repos/{}/{path}", self.repository);
-        self.run(&["--method", method, &path], body).await
+    async fn request(
+        &self,
+        method: GitHubMethod,
+        path: &str,
+        body: Value,
+    ) -> Result<Value, Refusal> {
+        match &self.login {
+            Login::Servo(servo) => servo.send(method, path, body).await.map_err(Refusal::from),
+            Login::Gh { program, folder } => {
+                let path = format!("repos/{}/{path}", self.repository);
+                let method = match method {
+                    GitHubMethod::Post => "POST",
+                    GitHubMethod::Put => "PUT",
+                    _ => "GET",
+                };
+                self.run(program, folder, &["--method", method, &path], body)
+                    .await
+            }
+        }
     }
 
-    async fn run(&self, args: &[&str], body: Value) -> Result<Value, Refusal> {
-        let mut command = Command::new(&self.gh);
+    /// Ask with `gh`, which is `program`.
+    async fn run(
+        &self,
+        program: &Path,
+        folder: &Path,
+        args: &[&str],
+        body: Value,
+    ) -> Result<Value, Refusal> {
+        let mut command = Command::new(program);
         command
             .args(["api", "--hostname", &self.repository.host])
             .args(args)
-            .current_dir(&self.folder)
+            .current_dir(folder)
             // Nothing sends the request somewhere else, and nothing asks or adds to what is
             // printed.
             .env_remove("GH_HOST")
@@ -248,22 +291,45 @@ fn refusal(answer: Option<&Value>, errors: &str, no_login: bool) -> Refusal {
             says: "gh is not signed in".to_owned(),
         };
     }
+    let first = errors.lines().next().map(str::trim).unwrap_or_default();
+    let first = first.strip_prefix("gh: ").unwrap_or(first);
+    Refusal {
+        status,
+        says: reason(answer, first),
+    }
+}
+
+/// The reason in an `answer` of GitHub, or `instead` when it has none, on one line.
+fn reason(answer: Option<&Value>, instead: &str) -> String {
     let of = |at: &str| answer?.pointer(at)?.as_str().map(str::to_owned);
     let mut says = of("/message")
         .or_else(|| of("/errors/0/message"))
         .or_else(|| of("/details/message"))
-        .or_else(|| {
-            let first = errors.lines().next()?.trim();
-            Some(first.strip_prefix("gh: ").unwrap_or(first).to_owned())
-        })
+        .or_else(|| Some(instead.to_owned()))
         .filter(|says| !says.is_empty())
         .unwrap_or_else(|| "GitHub refused it".to_owned());
     if let Some(more) = of("/errors/0/message").filter(|more| !says.contains(more.as_str())) {
         says = format!("{says}: {more}");
     }
-    Refusal {
-        status,
-        says: line(&says, 200),
+    line(&says, 200)
+}
+
+impl From<GitHubRefusal> for Refusal {
+    fn from(refusal: GitHubRefusal) -> Self {
+        let GitHubRefusal {
+            problem,
+            status,
+            answer,
+            ..
+        } = refusal;
+        let says = match (&problem, status) {
+            (GitHubProblem::NotSignedIn(_), _) => "Servo's sign-in to GitHub has ended".to_owned(),
+            // It answered, so the reason is there, or it has none.
+            (_, Some(_)) => reason(answer.as_ref(), ""),
+            (GitHubProblem::TimedOut, None) => "GitHub didn't answer in time".to_owned(),
+            (problem, None) => problem.to_string(),
+        };
+        Self { status, says }
     }
 }
 

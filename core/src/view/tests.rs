@@ -1368,3 +1368,92 @@ fn an_issue_that_a_message_names_is_no_file() {
         ])
     );
 }
+
+/// What a person reads of a session is written down beside its log. The terminal, which makes
+/// its lines by rules of its own, is held to the same words in `plugins/tui`, so that it and
+/// an app never tell two stories. What an app only notes, such as a mode that changed, is
+/// left out. `UPDATE_SAID=1` writes it again.
+#[test]
+fn a_session_says_what_is_written_down_of_it() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let said = fixtures.join("said");
+    let logs = std::fs::read_dir(fixtures.join("logs")).expect("the logs");
+    let logs = logs.map(|file| file.expect("a file").path());
+    let mut logs: Vec<_> = logs.chain([said.join("each_kind.jsonl")]).collect();
+    logs.retain(|path| path.extension().is_some_and(|it| it == "jsonl"));
+    for log in logs {
+        let text = std::fs::read_to_string(&log).expect("read");
+        let mut fold = Fold::default();
+        let events: Vec<Event> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("an event"))
+            .collect();
+        events.iter().for_each(|event| fold.apply(event));
+        let blocks = fold
+            .page(BlocksFrom::Newest, PAGE_MOST)
+            .made(&events)
+            .blocks;
+        let lines: String = blocks
+            .iter()
+            .flat_map(read_of)
+            .map(|it| it + "\n")
+            .collect();
+        let name = log.file_stem().expect("a name").to_string_lossy();
+        let written = said.join(format!("{name}.txt"));
+        if std::env::var_os("UPDATE_SAID").is_some() {
+            std::fs::write(&written, &lines).expect("written");
+        }
+        let written = std::fs::read_to_string(&written).unwrap_or_default();
+        assert_eq!(lines, written, "{name}");
+    }
+}
+
+/// What a person reads of `block`, line by line.
+fn read_of(block: &Block) -> Vec<String> {
+    let line = |what: &str, text: &str| format!("{what}: {}", text.trim().replace('\n', "\\n"));
+    match &block.kind {
+        BlockKind::User(it) => vec![line("user", &it.message)],
+        BlockKind::Outside(it) => vec![line(&format!("from {}", it.from), &it.message)],
+        BlockKind::Reply(it) => vec![line("reply", &it.markdown)],
+        BlockKind::Thought(it) => vec![line("thought", &it.markdown)],
+        BlockKind::Skill(it) => vec![format!("ok: skill {}", it.name)],
+        BlockKind::Agent(it) => {
+            let label = it.label.as_deref().unwrap_or(&it.agent);
+            vec![line(&format!("agent {label}"), &it.markdown)]
+        }
+        BlockKind::Command(it) | BlockKind::Shell(it) => {
+            if let Some(problem) = it
+                .problem
+                .as_ref()
+                .filter(|_| it.ran == CommandState::Refused)
+            {
+                return vec![line("failure", &problem.message)];
+            }
+            let ran = serde_json::to_value(it.ran).expect("JSON");
+            vec![line(ran.as_str().expect("a word"), &it.command)]
+        }
+        BlockKind::Failure(_) => vec![line("failure", &block.text)],
+        BlockKind::Warning(_) => vec![line("warning", &block.text)],
+        BlockKind::Hook(_) => vec![line("note", &block.text)],
+        BlockKind::Note(it) => match it.about {
+            NoteAbout::Model
+            | NoteAbout::Effort
+            | NoteAbout::Mode
+            | NoteAbout::Budget
+            | NoteAbout::Name => Vec::new(),
+            _ => vec![line("note", &block.text)],
+        },
+        BlockKind::TurnEnd(it) => {
+            let stopped = it.stopped_by.as_ref().map(|_| line("failure", &block.text));
+            let ended = serde_json::to_value(it.reason).expect("JSON");
+            let ended = line("turn", ended.as_str().expect("a word"));
+            stopped.into_iter().chain([ended]).collect()
+        }
+        // Answered in a box of the terminal's, which leaves no line of the same words.
+        BlockKind::Question(_)
+        | BlockKind::Permission(_)
+        | BlockKind::Sandbox(_)
+        | BlockKind::Grant(_) => Vec::new(),
+        other => panic!("{other:?} has no words here yet"),
+    }
+}

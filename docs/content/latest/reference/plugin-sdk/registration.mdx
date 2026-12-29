@@ -639,14 +639,14 @@ reaches it through `HostContext::github()` once registration is over:
 #[async_trait]
 pub trait GitHubReader: Send + Sync + 'static {
     async fn repository(&self) -> Option<GitHubRepository>;
-    async fn get(&self, path: &str, keep: &str) -> Result<Value, GitHubProblem>;
+    async fn get(&self, path: &str) -> Result<Value, GitHubProblem>;
     async fn query(&self, query: &str, number: Option<u64>) -> Result<Value, GitHubProblem>;
     async fn job_log(&self, job: u64, most: usize) -> Result<String, GitHubProblem>;
 }
 ```
 
-It only reads, and only the project's own repository. `get` takes a path under the repository and a `jq`
-expression for what to keep. `query` takes a GraphQL query and refuses a mutation. `job_log` gives the end of
+It only reads, and only the project's own repository. `get` takes a path under the repository and gives GitHub's
+whole answer. `query` takes a GraphQL query and refuses a mutation. `job_log` gives the end of
 the log of an Actions job.
 
 ## Related

@@ -44,6 +44,7 @@ NATIVE_CRATES = {"servo-agent-plugin-sandbox", "servo-agent-core"}
 # `test_affected.py` fails when a crate reads a file that is missing here.
 TEST_INPUTS = {
     "CHANGELOG.md": ("servo-agent",),
+    "core/tests/fixtures/": ("servo-agent-tui",),
     "docs/content/latest/": ("servo-agent",),
     "docs/content/latest/reference/configuration/": ("servo-agent-core",),
     "docs/public/config.json": ("servo-agent",),

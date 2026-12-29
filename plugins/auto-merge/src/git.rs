@@ -8,11 +8,12 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use servo_agent_sdk::{
-    FileAccess, FileRule, GitHubRepository, PathGlob, PermissionAccess, PermissionVerdict,
-    SandboxPosture, SessionCtx, Signal, SpawnSpec,
+    FileAccess, FileRule, GitHubRepository, GitHubWriter, PathGlob, PermissionAccess,
+    PermissionVerdict, SandboxPosture, SecretValue, SessionCtx, Signal, SpawnSpec,
 };
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::Command;
@@ -108,7 +109,7 @@ pub(crate) enum Compared {
 }
 
 /// The own repository of a session, and the way to GitHub from it.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Store {
     git: PathBuf,
     /// The folder of the plugin in the session.
@@ -119,7 +120,21 @@ pub(crate) struct Store {
     ways: &'static str,
     /// Whether the owner has no way of their own to start `ssh`.
     plain_ssh: bool,
+    /// Servo's own sign-in, when that is used and not the owner's way to push.
+    login: Option<Arc<dyn GitHubWriter>>,
 }
+
+/// The variable that git's helper reads the password from.
+const PASSWORD: &str = "SERVO_GITHUB_PASSWORD";
+
+/// The owner's own helpers are put aside for github.com, so that none keeps the password, and
+/// this one answers. The password is in git's environment, which the sandbox closes to the
+/// session's commands as it does the keychain.
+const HELPERS: [&str; 2] = [
+    "credential.https://github.com.helper=",
+    "credential.https://github.com.helper=!f() { test \"$1\" = get && echo \
+     username=x-access-token && echo \"password=$SERVO_GITHUB_PASSWORD\"; }; f",
+];
 
 impl Store {
     /// The repository in `home`, which is there already, for `repository` on GitHub, whose
@@ -159,6 +174,7 @@ impl Store {
             url,
             ways,
             plain_ssh: own.iter().all(|name| std::env::var_os(name).is_none()),
+            login: None,
         };
         let dir = store.dir();
         let mut there = dir.join("HEAD").is_file();
@@ -186,6 +202,16 @@ impl Store {
         let set = store.run(&["config", "--get", "core.sshCommand"], HERE);
         store.plain_ssh &= set.await.is_err();
         Ok(store)
+    }
+
+    /// The same repository, which `login` reaches GitHub from if there is one.
+    pub(crate) fn with_login(self, login: Option<Arc<dyn GitHubWriter>>) -> Self {
+        Self { login, ..self }
+    }
+
+    /// Whether its address is one for Servo's own sign-in, or for the owner's way to push.
+    pub(crate) fn is_for(&self, signed_in: bool) -> bool {
+        self.login.is_some() == signed_in
     }
 
     fn dir(&self) -> PathBuf {
@@ -532,8 +558,15 @@ impl Store {
         args: &[&str],
         limit: Duration,
     ) -> Result<(Result<(), Failed>, String, bool), Failed> {
-        let mut child = self
-            .command(args)
+        let mut command = match &self.login {
+            // What stays on this machine needs no password.
+            Some(login) if limit == AWAY => {
+                let password = login.password().await;
+                self.signed(args, &password.map_err(|problem| problem.to_string())?)
+            }
+            _ => self.command(args),
+        };
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -555,6 +588,15 @@ impl Store {
             Err(why(&String::from_utf8_lossy(&errors)))
         };
         Ok((how, printed, cut))
+    }
+
+    /// Git with `password` for github.com.
+    fn signed(&self, args: &[&str], password: &SecretValue) -> Command {
+        let settings = HELPERS.iter().flat_map(|helper| ["-c", helper]);
+        let args: Vec<&str> = settings.chain(args.iter().copied()).collect();
+        let mut command = self.command(&args);
+        command.env(PASSWORD, password.expose_secret());
+        command
     }
 
     fn command(&self, args: &[&str]) -> Command {

@@ -20,8 +20,10 @@ mod opening;
 mod passing;
 mod projecting;
 mod providing;
+mod pulling;
 mod reading;
 mod settings;
+mod signing;
 #[cfg(feature = "voice")]
 mod voicing;
 mod workspaces;
@@ -42,16 +44,17 @@ use servo_agent_sdk::protocol::connection::{
     Call, INVALID_PARAMS, INVALID_REQUEST, NOT_GREETED, PARSE_ERROR, Tell, UNKNOWN_METHOD,
 };
 use servo_agent_sdk::protocol::rpc::{
-    AddPrompt, AddProvider, ArchiveSession, Bye, CheckProvider, CloseRecords, CloseSession,
-    CreateWorkspace, DeleteAgent, DeleteSession, ExportSession, FindFiles, FindRecords,
-    ForkSession, Hello, IN_SESSION, InSession, KeepSession, ListAgents, ListChoices, ListFiles,
-    ListFolders, ListModels, ListPrompts, ListProviders, ListSessions, ListSettings,
-    ListWorkspaces, MakeProject, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
-    PresentSession, ReadAgent, ReadCard, ReadChangelog, ReadDeletion, ReadFile, ReadForkChanges,
-    ReadForkFile, ReadRecords, ReadSession, ReadStorage, ReadUsage, ReadVoice, RemoveProvider,
-    RenameSession, RunDoctor, SearchSessions, SeeSession, SetDefaultModel, SetSetting,
-    SetWorkspace, StopSession, TakeFork, TestProvider, UnsetSetting, UntakeFork, WatchFiles,
-    WatchSessions, Welcome, WriteAgent,
+    AddPrompt, AddProvider, ArchiveSession, Bye, CancelGitHubSignIn, CheckProvider, CloseRecords,
+    CloseSession, CreateWorkspace, DeleteAgent, DeleteSession, ExportSession, FindFiles,
+    FindRecords, ForkSession, Hello, IN_SESSION, InSession, KeepSession, ListAgents, ListChoices,
+    ListFiles, ListFolders, ListModels, ListPrompts, ListProviders, ListPulls, ListSessions,
+    ListSettings, ListWorkspaces, MakeProject, OpenFolder, OpenRecords, OpenSession, PROTOCOL,
+    PinSession, PresentSession, ReadAgent, ReadCard, ReadChangelog, ReadDeletion, ReadFile,
+    ReadForkChanges, ReadForkFile, ReadGitHub, ReadRecords, ReadSession, ReadStorage, ReadUsage,
+    ReadVoice, RemoveProvider, RenameSession, RunDoctor, SearchSessions, SeeSession,
+    SetDefaultModel, SetSetting, SetWorkspace, SignInToGitHub, SignOutOfGitHub, StopSession,
+    TakeFork, TestProvider, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome,
+    WriteAgent,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -71,7 +74,9 @@ use inspecting::Inspecting;
 use keeping::Searching;
 use listing::Listing;
 use passing::{Joint, Link};
+use pulling::Pulling;
 use reading::Reading;
+use signing::Signing;
 use workspaces::Places;
 
 /// The most that one message from an app may hold, as for a host.
@@ -144,6 +149,8 @@ struct App {
     projects: Projects,
     listing: Listing,
     places: Arc<Places>,
+    pulling: Pulling,
+    signing: Signing,
     watching: Watching,
     reading: Reading,
     inspecting: Inspecting,
@@ -190,6 +197,8 @@ impl App {
             library: Library::new(Arc::clone(&hosts), projects.clone()),
             listing: Listing::new(home.clone(), Arc::clone(&index)),
             places: Arc::new(Places::new(home.clone(), index, projects.clone())),
+            pulling: Pulling::default(),
+            signing: Signing::default(),
             watching: Watching::default(),
             reading: Reading::new(&home),
             inspecting: Inspecting::default(),
@@ -343,6 +352,11 @@ impl App {
             ListWorkspaces::METHOD => self.run(id, params, workspaces::list),
             SetWorkspace::METHOD => self.run(id, params, workspaces::set),
             CreateWorkspace::METHOD => self.run(id, params, workspaces::create),
+            ListPulls::METHOD => self.run(id, params, pulling::list),
+            ReadGitHub::METHOD => self.run(id, params, signing::status),
+            SignInToGitHub::METHOD => self.run(id, params, signing::sign_in),
+            CancelGitHubSignIn::METHOD => self.run(id, params, signing::cancel),
+            SignOutOfGitHub::METHOD => self.run(id, params, signing::sign_out),
             ListFolders::METHOD => self.run(id, params, workspaces::folders),
             OpenFolder::METHOD => self.run(id, params, workspaces::open),
             ListFiles::METHOD => self.run(id, params, files::list),
