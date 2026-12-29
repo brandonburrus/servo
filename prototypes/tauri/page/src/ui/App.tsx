@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Desk } from "../model/desk";
 import type { Place } from "../model/place";
 import { Problem } from "../model/server";
@@ -9,6 +9,7 @@ import { flash } from "./Parts";
 import { OpenLink } from "./Rich";
 import { Session } from "./Session";
 import { Lights, Sidebar } from "./Sidebar";
+import { places, slip } from "./slip";
 
 const light = matchMedia("(prefers-color-scheme:light)");
 const useLight = () =>
@@ -27,6 +28,15 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
   const [lights, setLights] = useState(() => localStorage.getItem("lights") ?? "monotone");
   const [quits, setQuits] = useState<{ id: string; name: string }[] | null>(null);
   const [isShut, setShut] = useState(false);
+  const before = useRef<ReturnType<typeof places> | null>(null);
+  const shut = (next: (is: boolean) => boolean) => {
+    before.current = places();
+    setShut(next);
+  };
+  useLayoutEffect(() => {
+    if (before.current) slip(before.current);
+    before.current = null;
+  }, [isShut]);
   const hasBegun = useRef(false);
 
   useEffect(() => {
@@ -49,7 +59,7 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
     const acts: Record<string, () => void> = {
       new: () => place.newHere(), folder: () => void place.chooseFolder(), back: () => place.move(-1),
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
-      stop: () => place.conversation?.stop(), sidebar: () => setShut((it) => !it),
+      stop: () => place.conversation?.stop(), sidebar: () => shut((it) => !it),
       terminal: () => desk.toggleTerminal(), active: () => desk.readSettings(),
       quit: () => {
         const { working } = desk;
@@ -103,10 +113,10 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
               {!isEmpty && (
                 <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
-                  <Sidebar desk={desk} place={place} hide={() => setShut(true)} />
+                  <Sidebar desk={desk} place={place} hide={() => shut(() => true)} />
                 </div>
               )}
-              <Main desk={desk} place={place} hasSide={hasSide} canShow={!isEmpty} show={() => setShut(false)} />
+              <Main desk={desk} place={place} hasSide={hasSide} canShow={!isEmpty} show={() => shut(() => false)} />
             </div>
           )}
         </div>

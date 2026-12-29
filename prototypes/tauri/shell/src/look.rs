@@ -45,7 +45,6 @@ impl Look {
         let blur = EffectsBuilder::new()
             .effect(Effect::UnderWindowBackground)
             .state(EffectState::FollowsWindowActiveState);
-        window.set_effects((!self.glass).then(|| blur.build()))?;
         window.liquid_glass().set_effect(
             window,
             LiquidGlassConfig {
@@ -53,6 +52,9 @@ impl Look {
                 ..Default::default()
             },
         )?;
+        // Each layer goes under all that are there, so this one is under the glass, which blurs too
+        // little by itself.
+        window.set_effects(blur.build())?;
         Ok(())
     }
 }

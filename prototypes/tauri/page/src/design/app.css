@@ -40,7 +40,10 @@ html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-be
 .page p{margin:0;max-width:420px;font-size:14px;line-height:21px;color:var(--dim)}
 .page .ch.go{height:32px;font-size:13px!important;padding:0 18px!important;margin-top:6px}
 mark{background:color-mix(in srgb,var(--need) 30%,transparent);color:inherit;border-radius:3px}
-.sv.light .load{--a:#241f2e;--b:#1b7f78}.load{--a:#ffffff;--b:#9ed3dc}
+/* As far from the background as the terminal and the native app draw it. */
+.load{--a:#ffffff;--b:#9ed3dc}.load canvas{opacity:.18}.sv.light .load{--a:#241f2e;--b:#1b7f78}.sv.light .load canvas{opacity:.31}
+/* `slip` moves what is beside the sidebar, so that the conversation is laid out once and not in each frame. */
+.slot{transition:none}
 .quit{width:380px;box-sizing:border-box;margin:auto;padding:20px;border:0;border-radius:20px;background:var(--base2);color:var(--ink);box-shadow:inset 0 0 0 .75px var(--rim),0 24px 60px rgba(0,0,0,.45);font-size:13px;line-height:20px}
 .quit::backdrop{background:rgba(0,0,0,.25)}
 .quit h2{margin:0 0 4px;font-size:15px;line-height:21px;font-weight:600}

@@ -12,7 +12,9 @@ export function Loading() {
     const isStill = matchMedia("(prefers-reduced-motion:reduce)").matches;
     const step = (SIZE * 2) / DOTS;
     const ends = ["--a", "--b"].map((name) => {
-      const hex = getComputedStyle(it).getPropertyValue(name).trim().slice(1);
+      // The build shortens colors, and the canvas gives each one back with six digits.
+      pen.fillStyle = getComputedStyle(it).getPropertyValue(name);
+      const hex = String(pen.fillStyle).slice(1);
       return [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16));
     }) as [number[], number[]];
     const colors = Array.from({ length: 2 * DOTS - 1 }, (_, n) =>
