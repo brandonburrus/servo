@@ -11,14 +11,14 @@ use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    AgentInfo, AgentLoad, BackgroundProcesses, ChildHandle, ChildSpec, CommandFilter, EndReason,
-    Error, EventStream, ModelInfo, OwnTurn, QuestionReply, QuestionRequest, ReasoningInfo, Result,
-    SessionDriver, SessionError, SessionOps, SessionRef, Spawned, StayOpen, SummarizerReply,
-    SummarizerRequest, TurnOutcome, Warning, WorkOrigin,
+    AgentInfo, AgentLoad, AutomationRun, BackgroundProcesses, ChildHandle, ChildSpec,
+    CommandFilter, EndReason, Error, EventStream, ModelInfo, OwnTurn, QuestionReply,
+    QuestionRequest, ReasoningInfo, Result, SessionDriver, SessionError, SessionOps, SessionRef,
+    Spawned, StayOpen, SummarizerReply, SummarizerRequest, TurnOutcome, Warning, WorkOrigin,
 };
 use servo_agent_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
@@ -85,11 +85,28 @@ pub struct Place {
     pub agent: Option<AskingAgent>,
     /// Whether the running turn read text that came from somewhere else than the owner.
     pub outside: Arc<AtomicBool>,
-    /// Whether an automation's run is at work in it, which is not always the one that
-    /// started the session.
-    pub(crate) automation: Arc<AtomicBool>,
+    /// The automation whose run is at work in it, which is not always the one that started
+    /// the session.
+    pub(crate) automation: Arc<Mutex<Option<AutomationRun>>>,
     /// What it does for a plugin rather than for a person or the model.
     pub(crate) own: OwnWork,
+}
+
+impl Place {
+    /// The automation whose run is at work in it.
+    pub(crate) fn automation(&self) -> Option<AutomationRun> {
+        self.running_automation().clone()
+    }
+
+    pub(crate) fn set_automation(&self, automation: Option<AutomationRun>) {
+        *self.running_automation() = automation;
+    }
+
+    fn running_automation(&self) -> MutexGuard<'_, Option<AutomationRun>> {
+        self.automation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// An agent's session to open, for the first time or again.
@@ -961,15 +978,21 @@ impl Hosting {
             WorkOrigin::Agent
         } else if self.permissions.is_nested() {
             WorkOrigin::Nested
-        } else if self.identity.automation().is_some()
-            || self.place.automation.load(Ordering::SeqCst)
-        {
+        } else if self.automation().is_some() {
             WorkOrigin::Automation
         } else if self.place.outside.load(Ordering::SeqCst) {
             WorkOrigin::Outside
         } else {
             WorkOrigin::Owner
         }
+    }
+
+    /// The automation that it works for: the one whose run is at work in it, or else the one
+    /// that started it.
+    fn automation(&self) -> Option<AutomationRun> {
+        self.place
+            .automation()
+            .or_else(|| self.identity.automation())
     }
 
     /// How deep it is: the session its frontend opened is 0.
@@ -1295,8 +1318,8 @@ impl SessionRef for CurrentSession {
         self.lineage.hosting.reasoning().get()
     }
 
-    fn automation(&self) -> Option<servo_agent_sdk::AutomationRun> {
-        self.lineage.hosting.identity.automation()
+    fn automation(&self) -> Option<AutomationRun> {
+        self.lineage.hosting.automation()
     }
 }
 

@@ -247,6 +247,16 @@ line until the owner answers. Its limits and its `on_ask` go with each message, 
 - **A run can start agents and jobs**, inside its limits, and they end with it. It cannot make,
   change, or start an automation.
 
+A run can tell the owner something itself, with `notify <text>`. Servo shows it, outside the sandbox, as it shows
+its own system notifications: `osascript` in a sandboxed command cannot. The title is `Automation <name>`, so that
+the text is never taken for Servo's. The text is redacted, made one line without hidden characters, and cut at 200
+characters. `tui.notifications.detached: "off"` turns it off too.
+
+Only a run has the command (`Command::automation_only`): the session that an automation started, and one that a run goes on in, for as long as
+the run is at work. There the prompt stays as it is, for the cache, and a message of the harness names the command. It is missing from the
+prompt, the `PATH` shims, and the dispatcher of every other session, of a run's agents, and of a run that the owner
+resumes once its host has ended.
+
 ### Permissions of a run
 
 | The owner's mode | A file without `permissions` | A file with it |
@@ -565,6 +575,7 @@ clock that the test moves.
 | A run takes its agents and jobs with it | Its limits would otherwise end before its spending |
 | An upgrade within one Homebrew package changes nothing | The owner's choice. Each upgrade would otherwise stop every check that uses Python |
 | Changed means off | What runs without the owner has to be what the owner saw |
+| `notify` is a command, and only in a run | The owner's choice. Letting `osascript` through the sandbox would open more of the system to every command, and in a session with its owner there is nothing to notify about |
 | Limits have defaults and cannot be left out | Nobody watches |
 | One service, only when needed | Checks need something that waits. [ADR-0083](../adr/0083-automations-run-from-a-small-service.md) |
 

@@ -49,6 +49,8 @@ pub(crate) enum Role {
         limited: bool,
         /// What a session that may not write to its project is told of that.
         read_only: Option<&'static str>,
+        /// Whether an automation started it.
+        automation: bool,
     },
     /// A session a plugin spawned, or a resume of one.
     Child {
@@ -115,6 +117,7 @@ impl Role {
                 owner,
                 run_as: None,
                 read_only: None,
+                automation: false,
                 ..
             } => prepared.prompt_for(workspace, *owner),
             Self::Top {
@@ -145,6 +148,17 @@ impl Role {
         }
     }
 
+    /// Whether it is a run of an automation, and not an agent of one.
+    fn automation(&self) -> bool {
+        matches!(
+            self,
+            Self::Top {
+                automation: true,
+                ..
+            }
+        )
+    }
+
     /// Whether the prompt lists the commands that only an owner answers. A copy of a
     /// session with an owner lists them and has none.
     fn lists_owner_commands(&self) -> bool {
@@ -157,9 +171,9 @@ impl Role {
     }
 
     /// The commands of `offered` this role hosts. A session with no owner gets none that
-    /// only an owner answers, and a read-only one only those that keep to that. One
-    /// whose prompt was copied gets the others as refusals, because its prompt lists
-    /// them.
+    /// only an owner answers, one that no automation started none that are only for a run,
+    /// and a read-only one only those that keep to that. One whose prompt was copied gets
+    /// the others as refusals, because its prompt lists them.
     fn commands(&self, offered: Vec<RegisteredCommand>, read_only: bool) -> Vec<RegisteredCommand> {
         // `wake` goes with what it waits for, whatever a list of commands or an older
         // record of a grant says about it.
@@ -178,6 +192,8 @@ impl Role {
             .filter_map(|registered| {
                 let why = if registered.requires_owner() && !self.owner() {
                     "refused, because nobody can answer a question here"
+                } else if registered.automation_only() && !self.automation() {
+                    "refused, because only the run of an automation itself can use it"
                 } else if read_only && !registered.command().honors_read_only() {
                     "refused, because this session has no write access to the project"
                 } else {
@@ -185,6 +201,25 @@ impl Role {
                 };
                 self.copied().then(|| Withheld::replace(&registered, why))
             })
+            .collect()
+    }
+
+    /// Those of `offered` that the session has only while an automation's run is at work in
+    /// it. One that an automation started has them anyway, and no agent has them.
+    fn run_commands(
+        &self,
+        offered: &[RegisteredCommand],
+        read_only: bool,
+    ) -> Vec<RegisteredCommand> {
+        if self.automation() || !matches!(self, Self::Top { .. }) {
+            return Vec::new();
+        }
+        offered
+            .iter()
+            .filter(|registered| registered.automation_only())
+            .filter(|registered| self.keeps(&registered.spec().name))
+            .filter(|registered| !read_only || registered.command().honors_read_only())
+            .cloned()
             .collect()
     }
 }
@@ -444,14 +479,13 @@ impl SessionPlan {
                 read_only: place.read_only,
             },
         )?;
-        let commands = role.commands(
-            prepared.hosted_commands(
-                executor.clone(),
-                Some(&open.run_dir()),
-                role.lists_owner_commands(),
-            ),
-            place.read_only,
+        let offered = prepared.hosted_commands(
+            executor.clone(),
+            Some(&open.run_dir()),
+            role.lists_owner_commands(),
         );
+        let run_commands = role.run_commands(&offered, place.read_only);
+        let commands = role.commands(offered, place.read_only);
         let hosted = names_of(&commands);
         let prompt = redaction.redact_prompt(&role.prompt(prepared, &workspace, &hosted));
         let mut warnings = Vec::new();
@@ -504,6 +538,9 @@ impl SessionPlan {
             &emitter,
             Some(handle.clone()),
         )?);
+        if let Some(dispatcher) = &dispatcher {
+            dispatcher.keep_for_runs(&run_commands);
+        }
         let extra_env = dispatcher
             .as_ref()
             .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
@@ -705,6 +742,7 @@ pub(crate) struct Wired {
     pub(crate) warnings: Vec<Warning>,
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) commands: Vec<RegisteredCommand>,
+    pub(crate) run_commands: Vec<RegisteredCommand>,
     pub(crate) dispatcher: Option<Arc<Dispatcher>>,
     pub(crate) shell: Shell,
     pub(crate) reasoning: servo_agent_core::ReasoningProfile,
@@ -767,14 +805,13 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             },
         )
         .map_err(|fail| Error::Other(fail.message()))?;
-    let commands = role.commands(
-        prepared.hosted_commands(
-            executor.clone(),
-            Some(&open.run_dir()),
-            role.lists_owner_commands(),
-        ),
-        read_only,
+    let offered = prepared.hosted_commands(
+        executor.clone(),
+        Some(&open.run_dir()),
+        role.lists_owner_commands(),
     );
+    let run_commands = role.run_commands(&offered, read_only);
+    let commands = role.commands(offered, read_only);
     let hosted = names_of(&commands);
     let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
     let mut warnings = prepared.plugins.warnings().to_vec();
@@ -795,6 +832,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             )
             .map_err(|error| Error::Other(error.to_string()))?;
             link_program(&fresh).map_err(|fail| Error::Other(fail.message()))?;
+            fresh.keep_for_runs(&run_commands);
             Some(Arc::new(fresh))
         }
     };
@@ -819,6 +857,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         warnings,
         provider,
         commands,
+        run_commands,
         dispatcher,
         shell,
         reasoning: prepared.config.reasoning_profile(&prepared.config.model),

@@ -294,6 +294,65 @@ fn what_is_due_runs_by_itself_and_its_owner_is_told() {
 }
 
 #[test]
+fn a_run_shows_its_owner_a_notification_and_another_session_cannot() {
+    let place = Place::new(Mock::start(vec![
+        runs("notify 'The build is red.'"),
+        says("Told."),
+        runs("notify hello"),
+        says("There is none."),
+    ]));
+    place.hello();
+    let id = place.servo(&["automation", "run", "hello"]);
+    place.servo(&["session", "wait", id.trim()]);
+    let told = notified(&place.work.home);
+    let wanted = "Automation hello: The build is red.";
+    assert!(told.iter().any(|told| told == wanted), "{told:?}");
+
+    place.servo(&["run", "say hello"]);
+    let requests = place.mock.requests();
+    let listed = "Show the owner a notification.";
+    assert!(requests[0].to_string().contains(listed));
+    assert!(!requests[2].to_string().contains(listed));
+    let answer = messages(&requests[3]).last().expect("a message");
+    assert!(text(answer).contains("not found"), "{}", text(answer));
+}
+
+#[test]
+fn a_run_in_a_session_of_its_owners_can_notify_them_until_it_is_over() {
+    let place = Place::new(Mock::start(vec![
+        says("Hello."),
+        runs("notify 'The build is red.'"),
+        says("Told."),
+        runs("notify hello"),
+        says("There is none."),
+    ]));
+    place.servo(&["run", "say hello"]);
+    let sessions = place.servo(&["session", "ls", "--json"]);
+    let session: Value = serde_json::from_str(sessions.lines().next().expect("one")).expect("JSON");
+    let session = session["id"].as_str().expect("an ID");
+    place.hello_with(&format!("goes_to: continue\nsession: {session}\n"));
+    assert_eq!(place.servo(&["automation", "run", "hello"]).trim(), session);
+    wait_until("it is over", || {
+        place.settle();
+        place.log().len() == 1
+    });
+    let told = notified(&place.work.home);
+    let wanted = "Automation hello: The build is red.";
+    assert!(told.iter().any(|told| told == wanted), "{told:?}");
+
+    place.servo(&["session", "send", session, "say hello again"]);
+    place.servo(&["session", "wait", session]);
+    let requests = place.mock.requests();
+    let listed = "Show the owner a notification.";
+    assert!(!requests[0].to_string().contains(listed));
+    // The prompt stays as it was, and a message says it.
+    assert_eq!(messages(&requests[0])[0], messages(&requests[1])[0]);
+    assert!(requests[1].to_string().contains(listed));
+    let answer = messages(&requests[4]).last().expect("a message");
+    assert!(text(answer).contains("not found"), "{}", text(answer));
+}
+
+#[test]
 fn its_owner_starts_one_when_they_like() {
     let place = Place::new(Mock::start(vec![says("First."), says("Second.")]));
     place.hello();
@@ -460,7 +519,7 @@ fn a_model_sends_what_was_found_to_the_session_that_knows_it() {
 #[test]
 fn one_that_continues_has_each_run_in_one_session() {
     let place = Place::new(Mock::start(vec![says("First."), says("Second.")]));
-    place.hello_with("goes_to: continue\nlimits: { cost: 1 }\n");
+    place.hello_with("goes_to: continue\nlimits: { cost: 2 }\n");
     let mut sessions = Vec::new();
     for count in 1..=2 {
         sessions.push(place.servo(&["automation", "run", "hello"]));

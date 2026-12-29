@@ -692,12 +692,14 @@ impl Registry {
         // they have to be the same answer every time they are asked for.
         let spec = command.spec();
         let requires_owner = command.requires_owner();
+        let automation_only = command.automation_only();
         self.contributions.commands.push(Registered::new(
             self.plugin.clone(),
             self.priority.get(),
             Arc::new(CommandEntry {
                 spec,
                 requires_owner,
+                automation_only,
                 command,
             }),
         ));
@@ -1430,6 +1432,7 @@ impl<T: ?Sized> fmt::Debug for Registered<T> {
 pub struct CommandEntry {
     spec: CommandSpec,
     requires_owner: bool,
+    automation_only: bool,
     command: Arc<dyn Command>,
 }
 
@@ -1444,6 +1447,7 @@ impl fmt::Debug for CommandEntry {
         f.debug_struct("CommandEntry")
             .field("spec", &self.spec)
             .field("requires_owner", &self.requires_owner)
+            .field("automation_only", &self.automation_only)
             .finish_non_exhaustive()
     }
 }
@@ -1463,12 +1467,14 @@ impl Registered<CommandEntry> {
         command: Arc<dyn Command>,
     ) -> Self {
         let requires_owner = command.requires_owner();
+        let automation_only = command.automation_only();
         Self::new(
             plugin.into(),
             priority,
             Arc::new(CommandEntry {
                 spec,
                 requires_owner,
+                automation_only,
                 command,
             }),
         )
@@ -1479,6 +1485,12 @@ impl Registered<CommandEntry> {
     #[must_use]
     pub fn requires_owner(&self) -> bool {
         self.item.requires_owner
+    }
+
+    /// Whether this command is only there in a run of an automation.
+    #[must_use]
+    pub fn automation_only(&self) -> bool {
+        self.item.automation_only
     }
 
     /// The command itself.

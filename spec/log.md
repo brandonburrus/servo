@@ -6,6 +6,8 @@
   a small model [choose one](tech/automations.md#dispatch), try a [fix that fails](tech/automations.md#when-a-fix-fails-too) twice more, and can use `auto`
   ([ADR-0104](adr/0104-an-automation-can-use-auto.md) is accepted). Dispatch asks yes or no about each session, so that a decision model can answer it, and the service
   reads the commits of a run from its checkout. The owner approved the screens.
+- A run of an automation can [show its owner a notification](tech/automations.md#when-nobody-is-there) with `notify <text>`, by owner decision, because
+  `osascript` cannot do it in the sandbox. No other session has the command (`Command::automation_only`).
 - An empty conversation has [the Servo mark](DESIGN.md#the-mark) behind it, in braille dots that sway and turn (`F211`), from a mock that the owner
   approved. It is fainter than `FAINT`, and gone with the first message. [`tui.logo`](tech/config.md) holds it still or turns it off, and is unreleased.
 - Auto-merge works in a project whose Git objects are named by SHA-256, as Servo's own are: its [own repository](tech/auto-merge.md#pushing) and the

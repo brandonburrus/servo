@@ -3,7 +3,7 @@
 //! What such a run was started with is in the log, so a session whose process died is held
 //! to it again, and so is its end, so that whoever waits for it needs nothing else.
 
-use servo_agent_sdk::{ApprovalPolicy, Event, OnAsk, RunTerms, SpendCap};
+use servo_agent_sdk::{ApprovalPolicy, CommandSpec, Event, OnAsk, RunTerms, SpendCap};
 use tokio::time::Instant;
 
 use super::owner::Waited;
@@ -203,6 +203,20 @@ pub(super) struct Run {
     others: Option<BTreeSet<String>>,
 }
 
+/// What tells the model of `lent`, the commands that its prompt doesn't name.
+fn lent_note(lent: &[CommandSpec]) -> Option<String> {
+    if lent.is_empty() {
+        return None;
+    }
+    let mut note = "While the run of an automation is at work in this session, you also have \
+                    these commands:"
+        .to_owned();
+    for spec in lent {
+        note.push_str(&format!("\n- {}: {}", spec.name, spec.one_line_summary()));
+    }
+    Some(note)
+}
+
 impl Session {
     /// Hold this session, which goes on for something else, to a run that begins with the
     /// next message.
@@ -268,8 +282,9 @@ impl Session {
         };
         self.approvals.hold_to(&run.terms);
         self.permissions.hold_run(&run.terms);
-        let automation = run.terms.automation.is_some();
-        self.place.automation.store(automation, Ordering::SeqCst);
+        self.place.set_automation(run.terms.automation.clone());
+        let lent = self.lend_for_run();
+        self.run_note = lent_note(&lent).filter(|_| begins);
         if run.terms.on_ask == Some(OnAsk::Fail) {
             self.permissions.end_run_on_ask();
         }
@@ -282,6 +297,15 @@ impl Session {
             others: None,
         });
         Ok(())
+    }
+
+    /// Have the commands that only the run of an automation has, when it is one's, and give
+    /// back those that the session is without otherwise.
+    fn lend_for_run(&self) -> Vec<CommandSpec> {
+        match (&self.settings.dispatcher, self.place.automation()) {
+            (Some(dispatcher), Some(_)) => dispatcher.lend(),
+            _ => Vec::new(),
+        }
     }
 
     /// Says whether a run is at work, for whoever has no way into the session.
@@ -444,7 +468,10 @@ impl Session {
             .filter(|_| went.reason == TurnReason::Completed)
             .map(|check| check(&self.last_reply().unwrap_or_default(), self.cut_short()));
         self.permissions.release_run();
-        self.place.automation.store(false, Ordering::SeqCst);
+        self.place.set_automation(None);
+        if let Some(dispatcher) = &self.settings.dispatcher {
+            dispatcher.end_loan();
+        }
         self.approvals.hold_to(&RunTerms::default());
         if let Some(released) = released {
             self.approvals.set_report(released());

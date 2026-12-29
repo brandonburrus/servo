@@ -590,7 +590,10 @@ async fn a_message_can_begin_a_run_in_a_session_that_goes_on() {
     let (turn, reason, why, _) = ends(&top).remove(0);
     assert_eq!(reason, TurnReason::Stopped);
     assert!(why.expect("why").contains("1 request"));
-    assert_eq!(turn, turns(&top).get(2).map(|(turn, _)| turn.clone()));
+    // The agent can end before its turn does, or have the run start another one.
+    let of_run: Vec<_> = turns(&top).split_off(2);
+    let turn = turn.expect("its last turn");
+    assert!(of_run.iter().any(|(of_run, _)| *of_run == turn));
 
     // Each run has its limits for itself, and the owner has none.
     begins(&top, "four", requests(1)).await.expect("sent");
