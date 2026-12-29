@@ -263,7 +263,7 @@ What a call did to memories is a component of the Transcript Rollup, after `load
 
 | When | Text |
 |---|---|
-| Notes wait for approval | `2 memories to approve · /memory` |
+| Notes wait for approval | `2 memories to approve, review them with /memory` |
 | Planned: a session starts, and reflection changed some since the last one | `Reflection changed 2 memories · /memory` |
 
 ### `/memory`

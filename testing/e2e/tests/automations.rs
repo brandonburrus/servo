@@ -215,7 +215,7 @@ fn what_is_due_runs_by_itself_and_its_owner_is_told() {
 
     // The next start says so, once.
     let mut terminal = Terminal::start(&place.command(&[]));
-    terminal.wait_for("1 automation ran since last time · /automation");
+    terminal.wait_for("1 automation ran since last time. See it with /automation");
     terminal.enter("thanks");
     terminal.wait_for("You are welcome.");
     assert!(!terminal.text().contains("since last time"));

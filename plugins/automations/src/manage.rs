@@ -581,7 +581,9 @@ impl Automations {
             news.push(dim(", ".to_owned()));
             news.push(BrowserCell::new(failed, Role::Warn));
         }
-        news.push(dim(" · /automation".to_owned()));
+        let see = if ran == 1 { "it" } else { "them" };
+        news.push(dim(format!(". See {see} with ")));
+        news.push(BrowserCell::new("/automation", Role::Accent));
         Ok(news)
     }
 
