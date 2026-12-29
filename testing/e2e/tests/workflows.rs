@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
-    Terminal, Workspace, messages, never, runs, says, stderr, text, to, tool_result,
+    Terminal, Workspace, after, messages, never, runs, says, stderr, text, to, tool_result,
 };
 use servo_agent_e2e::common::mock::Mock;
 
@@ -107,6 +107,27 @@ fn nobody_can_say_yes_without_a_terminal() {
     assert_eq!(mock.requests().len(), 2, "no step has run");
     let refused = tool_result(&mock.requests()[1]);
     assert!(!refused.contains("Started"), "{refused}");
+}
+
+/// The check before a start has a question too, about a step that nothing keeps from writing.
+#[test]
+fn a_run_with_nobody_there_does_not_wait_for_an_answer() {
+    let mock = Mock::start(vec![
+        runs("workflow start fix what=it; echo code $?"),
+        says("no"),
+    ]);
+    let workspace = workspace();
+    let file = workspace.home.join("workflows/fix/WORKFLOW.md");
+    let text = FIX.replace(
+        "- outputs: parts (list)",
+        "- read only\n- outputs: parts (list)",
+    );
+    std::fs::write(&file, text).expect("a workflow");
+    workspace.succeeds(&mock, &["run", "--max-time", "20s", "make it work"]);
+    assert_eq!(mock.requests().len(), 2, "no step has run");
+    let refused = tool_result(&mock.requests()[1]);
+    assert!(refused.contains("Plan should only read"), "{refused}");
+    assert!(refused.contains("code 2"), "{refused}");
 }
 
 #[test]
@@ -304,12 +325,14 @@ fn a_model_writes_a_workflow_and_starts_it() {
         write(".servo/workflows", "second"),
         "workflow start second note=$TMPDIR/note.txt".to_owned(),
     ];
+    // An end that comes before the session has read what its command printed wakes nobody, so
+    // each agent answers after that.
     let mock = Mock::start(vec![
         to("write them", runs(&own.join(" && "))),
-        to("Look at it as first.", says("first is looked at")),
+        after(3, to("Look at it as first.", says("first is looked at"))),
         to("write them", says("the first runs")),
         to("write them", runs(&project.join(" && "))),
-        to("Look at it as second.", says("second is looked at")),
+        after(6, to("Look at it as second.", says("second is looked at"))),
         to("write them", says("the second runs")),
         to("write them", says("both are done")),
     ])

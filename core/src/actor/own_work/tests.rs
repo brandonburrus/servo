@@ -152,7 +152,16 @@ async fn a_run_without_an_owner_asks_nothing() {
     let terms = RunTerms::default().with_on_ask(Some(OnAsk::Refuse));
     *world.run.lock().expect("run") = Some(crate::HeldRun::new(terms));
     let top = Top::over(world).await;
-    assert!(top.model.ask_owner(question()).await.is_err());
+    let answer = top.model.ask_owner(question()).await;
+    assert_eq!(answer.expect("no answer is no failure"), None);
+}
+
+/// The same for a run in a shell, which has no terms that say so.
+#[tokio::test]
+async fn a_headless_run_asks_nothing() {
+    let top = Top::over(Arc::new(World::default())).await;
+    let answer = top.model.ask_owner(question()).await;
+    assert_eq!(answer.expect("no answer is no failure"), None);
 }
 
 /// It reaches an owner who looks elsewhere, whatever the session does.
