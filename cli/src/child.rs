@@ -17,7 +17,8 @@ use serde_json::{Map, Value};
 use servo_agent_core::{
     AgentOpen, AgentSetup, AgentWork, ChildHost, ChildRequest, Children, DiscardEvents, Emitter,
     LOGGING_WARNING_CODE, LinePlace, Lineage, NewSession, OpenedAgent, Permissions, PluginSet,
-    ProjectConfigPolicy, RedactionBoundary, Session, SessionStore, commands_from, granted_from,
+    ProjectConfigPolicy, RedactionBoundary, Session, SessionStore, StoredConversation,
+    commands_from, granted_from,
 };
 use servo_agent_sdk::{
     AgentWorktree, ApprovalReport, ChildSpawnSpec, SharedWorktree, SpendLimits, WorktreeLeft,
@@ -205,6 +206,12 @@ impl ChildHost for ChildSessions {
     fn stored(&self, session: &SessionId) -> PluginResult<Vec<Event>> {
         self.store
             .committed(session)
+            .map_err(|error| Error::Other(error.to_string()))
+    }
+
+    fn conversation(&self, session: &SessionId) -> PluginResult<StoredConversation> {
+        self.store
+            .conversation(session)
             .map_err(|error| Error::Other(error.to_string()))
     }
 }
