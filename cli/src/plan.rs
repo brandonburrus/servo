@@ -20,13 +20,13 @@ use servo_agent_core::{
     Shell, SpendingSources, StoredLog,
 };
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, AutomationRun, CommandFilter, ContextPolicy, Error, FileRule,
-    Provider, ReasoningEffort, ReasoningInfo, RegisteredCommand, RegisteredHook,
+    ApprovalPolicy, ApprovalReport, Audience, AutomationRun, CommandFilter, ContextPolicy, Error,
+    FileRule, Provider, ReasoningEffort, ReasoningInfo, RegisteredCommand, RegisteredHook,
     Result as PluginResult, SessionId, SessionOps, SessionSource, Warning,
 };
 
 use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
-use crate::app::{self, Given};
+use crate::app::{self, Given, Reader};
 use crate::args::Fail;
 use crate::assemble::{
     CliRefresher, Installed, config_warnings, effective_approval, effective_hook_timeouts,
@@ -134,12 +134,29 @@ impl Role {
                 if let Some(note) = read_only {
                     added.about = Some((*note).to_owned());
                 }
-                prepared.child_prompt(workspace, hosted, *owner, None, &added.blocks())
+                prepared.child_prompt(
+                    workspace,
+                    hosted,
+                    Reader {
+                        owner: *owner,
+                        step: false,
+                    },
+                    None,
+                    &added.blocks(),
+                )
             }
             Self::Child { base, agent, .. } => {
                 let added = agent.as_ref().map(AgentPrompt::blocks).unwrap_or_default();
-                let prompt =
-                    prepared.child_prompt(workspace, hosted, false, base.as_deref(), &added);
+                let prompt = prepared.child_prompt(
+                    workspace,
+                    hosted,
+                    Reader {
+                        owner: false,
+                        step: self.hands_back(),
+                    },
+                    base.as_deref(),
+                    &added,
+                );
                 match agent.as_ref().and_then(|agent| agent.verbatim.as_ref()) {
                     // Already scrubbed by the session that sent it.
                     Some(text) => prompt.with_text(text),
@@ -171,6 +188,22 @@ impl Role {
         matches!(self, Self::Child { agent: Some(agent), .. } if agent.verbatim.is_some())
     }
 
+    /// Whether it is an agent that hands back what it found with a command.
+    fn hands_back(&self) -> bool {
+        matches!(self, Self::Child { agent: Some(agent), .. } if agent.closing.is_some())
+    }
+
+    /// Whether a command for `audience` by the name `name` is one for this session.
+    fn hears(&self, audience: Audience, name: &str) -> bool {
+        match audience {
+            Audience::Coordinator => match self {
+                Self::Top { .. } => self.keeps(name),
+                Self::Child { .. } => self.hands_back(),
+            },
+            _ => self.keeps(name),
+        }
+    }
+
     /// The commands of `offered` this role hosts. A session with no owner gets none that
     /// only an owner answers, one that no automation started none that are only for a run,
     /// and a read-only one only those that keep to that. One whose prompt was copied gets
@@ -188,7 +221,7 @@ impl Role {
             .into_iter()
             .filter(|registered| match registered.spec().name.as_str() {
                 "wake" => waits,
-                name => self.keeps(name),
+                name => self.hears(registered.command().audience(), name),
             })
             .filter_map(|registered| {
                 let why = if registered.requires_owner() && !self.owner() {

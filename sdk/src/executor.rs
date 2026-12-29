@@ -301,6 +301,7 @@ pub trait Executor: Send + Sync {
             egress_broker: None,
             hosted_boundary_outside_containment: info.sandboxed,
             escalation_grants: 0,
+            keeps_read_only: false,
         }
     }
 

@@ -52,6 +52,10 @@ const INSTRUCTIONS_ORDER: i32 = 2;
 /// the closing line.
 const ABOUT_ORDER: i32 = 1_000;
 
+/// Where a step is told how to hand back its results: after what it shares with the
+/// steps beside it, so that they share the provider's cache of the prompt up to there.
+const CLOSING_ORDER: i32 = 1_001;
+
 /// What an agent's prompt has that no other session's does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AgentPrompt {
@@ -61,6 +65,8 @@ pub(crate) struct AgentPrompt {
     pub(crate) instructions: Option<String>,
     /// What being an agent means for it.
     pub(crate) about: Option<String>,
+    /// How it hands back what it found, for a step of a workflow that has to.
+    pub(crate) closing: Option<String>,
     /// The whole prompt, for one that keeps its parent's byte for byte.
     pub(crate) verbatim: Option<String>,
 }
@@ -72,6 +78,7 @@ impl AgentPrompt {
             ("agent.skills", SKILLS_ORDER, &self.skills),
             ("agent.instructions", INSTRUCTIONS_ORDER, &self.instructions),
             ("agent.about", ABOUT_ORDER, &self.about),
+            ("agent.closing", CLOSING_ORDER, &self.closing),
         ]
         .into_iter()
         .filter_map(|(id, order, text)| {
@@ -139,6 +146,7 @@ impl RunAs {
                 skills,
                 instructions: spec.instructions.clone(),
                 about,
+                closing: None,
                 verbatim: None,
             },
             missing,
@@ -153,9 +161,12 @@ struct Workplace {
 }
 
 /// What an agent is told about itself. `forked` says it is reading this under its
-/// parent's conversation instead of in a prompt of its own.
-fn about(spec: &ChildSpawnSpec, dir: &Path, forked: bool) -> String {
-    let mut lines = vec![if forked {
+/// parent's conversation instead of in a prompt of its own. `hands_back` says that it ends
+/// with a command and not with what it says.
+fn about(spec: &ChildSpawnSpec, dir: &Path, forked: bool, hands_back: bool) -> String {
+    let mut lines = vec![if spec.step.is_some() {
+        "You are an agent. Your task is one step of a workflow.".to_owned()
+    } else if forked {
         "You are now an agent: a copy of this conversation that was started to do the task \
          above. The session you were copied from goes on without you."
             .to_owned()
@@ -163,11 +174,20 @@ fn about(spec: &ChildSpawnSpec, dir: &Path, forked: bool) -> String {
         "You are an agent. Another session started you to do one task.".to_owned()
     }];
     lines.push(
-        "Your last message is your answer, and the only one of your messages that session \
-         reads. Nobody can answer a question while you work: if you need a decision, end with \
-         the question, and the reply comes as your next message. Jobs and agents you leave \
-         running are stopped when you end."
-            .to_owned(),
+        if hands_back {
+            "Nobody can answer a question while you work. Jobs and agents you leave running are \
+             stopped when you end."
+        } else if spec.step.is_some() {
+            "Your last message is your answer, and the only one of your messages that later \
+             steps get. Nobody can answer a question while you work. Jobs and agents you leave \
+             running are stopped when you end."
+        } else {
+            "Your last message is your answer, and the only one of your messages that session \
+             reads. Nobody can answer a question while you work: if you need a decision, end \
+             with the question, and the reply comes as your next message. Jobs and agents you \
+             leave running are stopped when you end."
+        }
+        .to_owned(),
     );
     if let Some(worktree) = &spec.worktree {
         lines.push(format!(
@@ -209,8 +229,9 @@ fn check_read_only(prepared: &app::Prepared, allow_unenforced: bool) -> Result<b
             "sandbox.mode is {}, which cannot keep an agent from writing to the project",
             prepared.config.sandbox.mode
         ),
-        "set sandbox.mode to one that can, or set agents.allow_unenforced_read_only in your own \
-         config to only tell the agent not to",
+        "the owner can set sandbox.mode to one that can, or agents.allow_unenforced_read_only in \
+         their own config to only tell the agent not to; both protect them, so ask before you \
+         change either",
     ))
 }
 
@@ -427,8 +448,13 @@ impl ChildSessions {
                 "start a new agent in a directory that exists",
             ));
         }
+        let closing = request
+            .place
+            .assignment
+            .as_ref()
+            .and_then(|assignment| assignment.closing());
         let place = Workplace {
-            about: about(recorded, &dir, recorded.fork),
+            about: about(recorded, &dir, recorded.fork, closing.is_some()),
             dir,
         };
         let cwd = place
@@ -473,6 +499,7 @@ impl ChildSessions {
                 skills: preloaded(&prepared.plugins, &request.spec.skills).await.0,
                 instructions: request.spec.instructions.clone(),
                 about: Some(place.about.clone()),
+                closing: closing.clone(),
                 verbatim: None,
             }
         };

@@ -362,6 +362,7 @@ pub(super) fn asked_because(
                     format!("the permission mode is {mode}, and no entry covers {names}")
                 }
                 PermissionCause::Guard { reason, .. } => format!("of {reason}"),
+                PermissionCause::Start { .. } => format!("{names} starts work of its own"),
                 _ => format!("a permission rule asks about {names}"),
             }
         })

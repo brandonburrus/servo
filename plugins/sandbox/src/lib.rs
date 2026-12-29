@@ -193,7 +193,8 @@ impl ExecutorFactory for MacosExecutorFactory {
                 .then(|| "per-session loopback".to_owned()),
             true,
             0,
-        ))
+        )
+        .with_keeps_read_only(true))
     }
 }
 
@@ -449,6 +450,7 @@ impl Executor for MacosExecutor {
             true,
             self.grants.load(Ordering::Relaxed),
         )
+        .with_keeps_read_only(true)
     }
 
     fn prepare(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {

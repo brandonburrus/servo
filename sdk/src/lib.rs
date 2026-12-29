@@ -41,6 +41,8 @@ mod admin;
 #[cfg(feature = "plugin")]
 mod agents;
 #[cfg(feature = "plugin")]
+mod assignment;
+#[cfg(feature = "plugin")]
 mod attachment;
 #[cfg(feature = "protocol")]
 mod attention;
@@ -58,6 +60,8 @@ pub mod changes;
 mod command;
 #[cfg(feature = "plugin")]
 mod context;
+#[cfg(feature = "plugin")]
+mod diagram;
 #[cfg(feature = "plugin")]
 mod dictation;
 #[cfg(feature = "protocol")]
@@ -82,12 +86,18 @@ mod hooks;
 #[cfg(feature = "host")]
 pub mod host;
 #[cfg(feature = "plugin")]
+mod hosted;
+#[cfg(feature = "plugin")]
+mod inputs;
+#[cfg(feature = "plugin")]
 mod inspection;
 pub mod json;
 #[cfg(feature = "plugin")]
 pub mod kept;
 #[cfg(feature = "plugin")]
 mod library;
+#[cfg(feature = "plugin")]
+mod lines;
 #[cfg(feature = "plugin")]
 mod manager;
 #[cfg(feature = "plugin")]
@@ -141,6 +151,8 @@ mod session;
 #[cfg(feature = "plugin")]
 pub mod signals;
 #[cfg(feature = "plugin")]
+mod snippet;
+#[cfg(feature = "plugin")]
 mod spend;
 #[cfg(feature = "plugin")]
 pub mod spending;
@@ -167,6 +179,8 @@ pub mod palette;
 pub mod protocol;
 #[cfg(feature = "plugin")]
 mod warning;
+#[cfg(feature = "plugin")]
+mod workflow;
 
 #[cfg(feature = "plugin")]
 pub use futures::stream::BoxStream;
@@ -194,6 +208,8 @@ pub use agents::{
     AGENT_DEFINITION_PARENTS, AgentInfo, AgentLoad, AgentOutcome, AgentSent, ChildHandle,
     SKILL_PARENTS, read_only_mark,
 };
+#[cfg(feature = "plugin")]
+pub use assignment::{Assigner, Assignment, HandBackError};
 #[cfg(feature = "plugin")]
 pub use attachment::{
     Attachment, AttachmentError, Input, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
@@ -229,14 +245,16 @@ pub use changes::{
 };
 #[cfg(feature = "plugin")]
 pub use command::{
-    CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation, QuestionHost,
-    SubcommandSpec, TimeoutPaused,
+    Audience, CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation,
+    QuestionHost, SubcommandSpec, TimeoutPaused,
 };
 #[cfg(feature = "plugin")]
 pub use context::{
     ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy, IDENTITY_CONTEXT_POLICY_ID,
     IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
 };
+#[cfg(feature = "plugin")]
+pub use diagram::{Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramLink};
 #[cfg(feature = "plugin")]
 pub use dictation::{Dictation, DictationEvent, RecordMode, Recording};
 #[cfg(feature = "protocol")]
@@ -279,6 +297,10 @@ pub use hooks::{
     UserMessageInput, UserMessagePatch, WarnFn,
 };
 #[cfg(feature = "plugin")]
+pub use hosted::{HostedJob, HostedWork, JobNews, JobPost, JobSpent, JobStop};
+#[cfg(feature = "plugin")]
+pub use inputs::{FilledInputs, FormInput, InputForm, InputTakes};
+#[cfg(feature = "plugin")]
 pub use inspection::{
     InspectedAgent, InspectedStep, SentRequest, SentRequests, SentReview, StepKind,
 };
@@ -289,6 +311,8 @@ pub use library::{
     SessionQuery, Skipped, Stays, StoredList, UsageNews, UsageQuery, UsageReport, UsageRow,
     UsageStream,
 };
+#[cfg(feature = "plugin")]
+pub use lines::{LINE_OUTPUT_MAX, LineOutcome, LineRan, LineTap, PluginLine, StartRequest};
 #[cfg(feature = "plugin")]
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked, ListFilter,
@@ -412,6 +436,8 @@ pub use session::{
     WatchFrom, Watched, WorkOrigin, counts_as_request,
 };
 #[cfg(feature = "plugin")]
+pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};
+#[cfg(feature = "plugin")]
 pub use spend::{
     COST_UNITS_PER_USD, LimitReached, Spend, SpendCap, SpendKind, SpendLimit, Spending,
     format_count, format_usd,
@@ -439,3 +465,5 @@ pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name,
 pub use tokens::{calibration, estimate_tokens, scaled};
 #[cfg(feature = "plugin")]
 pub use update::{AutoUpdates, UpdateAdmin, UpdateCheck};
+#[cfg(feature = "plugin")]
+pub use workflow::{StepAgent, WorkflowHost, WorkflowSupport};

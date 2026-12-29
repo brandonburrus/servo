@@ -128,6 +128,7 @@ fn escape_closes_the_list_first_and_normal_has_none() {
         kind: crate::menu::Kind::Command,
         label: None,
         state: None,
+        inputs: Vec::new(),
     }];
     keys(&mut app, "/he");
     assert!(app.list().is_some());
