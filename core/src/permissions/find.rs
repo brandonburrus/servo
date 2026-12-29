@@ -114,22 +114,22 @@ pub(super) enum FindWord {
     },
 }
 
-/// Read the words after `find`. `None` when one of them could be an action nobody
-/// can see.
-pub(super) fn read_find(words: &[Word]) -> Option<Vec<FindWord>> {
+/// Read the words after `find`. When one of them could be an action nobody can see,
+/// the error is its place, which is after the last word when one is missing.
+pub(super) fn read_find(words: &[Word]) -> Result<Vec<FindWord>, usize> {
     let mut read = Vec::new();
     let mut at = 0;
     while let Some(word) = words.get(at) {
         at += 1;
         let Some(text) = word.known() else {
             if !word.is_operand() {
-                return None;
+                return Err(at - 1);
             }
             read.push(FindWord::Looks);
             continue;
         };
         if matches!(text, "-exec" | "-execdir" | "-ok" | "-okdir") {
-            let (command, together, end) = started(&words[at..])?;
+            let (command, together, end) = started(&words[at..]).map_err(|unclear| at + unclear)?;
             at += end;
             read.push(FindWord::Starts {
                 command,
@@ -139,8 +139,8 @@ pub(super) fn read_find(words: &[Word]) -> Option<Vec<FindWord>> {
         } else if VALUED.contains(&text) || is_newer(text) {
             // A file and then a format.
             for _ in 0..if text == "-fprintf" { 2 } else { 1 } {
-                if !words.get(at)?.is_one() {
-                    return None;
+                if !words.get(at).is_some_and(Word::is_one) {
+                    return Err(at);
                 }
                 at += 1;
             }
@@ -155,7 +155,7 @@ pub(super) fn read_find(words: &[Word]) -> Option<Vec<FindWord>> {
             read.push(FindWord::Acts);
         }
     }
-    Some(read)
+    Ok(read)
 }
 
 /// Whether `text` compares two times, as `-newermt` does.
@@ -164,22 +164,23 @@ fn is_newer(text: &str) -> bool {
         .is_some_and(|times| times.len() == 2 && times.bytes().all(|time| b"aBcmt".contains(&time)))
 }
 
-/// The command an action runs, up to its `;` or `+`.
-fn started(words: &[Word]) -> Option<(Vec<Word>, bool, usize)> {
+/// The command an action runs, up to its `;` or `+`, or the place of the word that
+/// leaves its end open.
+fn started(words: &[Word]) -> Result<(Vec<Word>, bool, usize), usize> {
     let mut command: Vec<Word> = Vec::new();
     for (index, word) in words.iter().enumerate() {
         match &word.text {
-            Text::Known(text) if text == ";" => return Some((command, false, index + 1)),
+            Text::Known(text) if text == ";" => return Ok((command, false, index + 1)),
             Text::Known(text)
                 if text == "+" && command.last().and_then(Word::known) == Some("{}") =>
             {
-                return Some((command, true, index + 1));
+                return Ok((command, true, index + 1));
             }
             // It could be the `;` itself.
-            Text::Many | Text::Pattern(_) => return None,
-            Text::One(lead) if lead.is_empty() => return None,
+            Text::Many | Text::Pattern(_) => return Err(index),
+            Text::One(lead) if lead.is_empty() => return Err(index),
             _ => command.push(word.clone()),
         }
     }
-    None
+    Err(words.len())
 }
