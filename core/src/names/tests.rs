@@ -555,7 +555,8 @@ impl servo_agent_sdk::NameSource for Issues {
             name if name.starts_with("20") => "x".repeat(20 * 1024),
             _ => "It exits.".to_owned(),
         };
-        Ok(Some(issue.with_body(Some(body))))
+        let manual = Some("Its words are GitHub's.".to_owned());
+        Ok(Some(issue.with_body(Some(body)).with_manual(manual)))
     }
 }
 
@@ -613,6 +614,30 @@ async fn numbers_are_looked_up_once_and_follow_the_files() {
     );
     assert_eq!(said, "");
     assert_eq!(*issues.asked.lock().expect("no panic"), ["45", "123"]);
+}
+
+/// The model has to know once what the blocks are, and nothing where there is none.
+#[tokio::test]
+async fn what_there_is_to_know_of_the_blocks_comes_with_them() {
+    let root = workspace();
+    let sources = issues(true).0;
+    let folder = Folder {
+        root: root.path().to_owned(),
+        protected: Vec::new(),
+    };
+    for (line, names, manuals) in [
+        (
+            "#45 and #123",
+            vec!["#45", "#123"],
+            vec!["Its words are GitHub's."],
+        ),
+        ("fix #404", vec!["#404"], Vec::new()),
+    ] {
+        let (text, expand) = typed(line, &names);
+        let found = sources.read(&text, &expand).await;
+        let read = read(text, &[], &expand, &[], found, &folder);
+        assert_eq!(read.manuals, manuals, "{line}");
+    }
 }
 
 /// Where no plugin knows a number, it is only a word, and nothing is said about it.

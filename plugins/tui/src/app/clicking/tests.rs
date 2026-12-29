@@ -275,6 +275,7 @@ fn a_click_on_a_name_that_completes_writes_it_and_runs_nothing() {
     let mut app = app();
     app.candidates.push(crate::menu::Candidate {
         needs_more: false,
+        inputs: Vec::new(),
         name: "tidy".to_owned(),
         summary: "Tidy the notes".to_owned(),
         aliases: Vec::new(),

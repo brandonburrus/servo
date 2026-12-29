@@ -18,6 +18,11 @@ fn run() -> Run {
         item: None,
         started: Timestamp::UNIX_EPOCH,
         session: None,
+        turn: None,
+        base: Spent::default(),
+        fix: None,
+        nth: None,
+        note: None,
         most: RUN,
         counted: Spent::default(),
         needs_you: false,
@@ -130,6 +135,7 @@ fn a_day_starts_empty() {
         date: Some(date(2026, 12, 28)),
         spent: RUN,
         runs: 3,
+        asked: 2,
     };
     assert_eq!(day.on(date(2026, 12, 28)), day);
     assert_eq!(day.on(date(2026, 12, 29)).runs, 0);

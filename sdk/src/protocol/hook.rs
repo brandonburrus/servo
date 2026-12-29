@@ -112,8 +112,15 @@ impl std::fmt::Display for HookPoint {
 /// in the same role.
 #[must_use]
 pub fn hook_words(content: &str) -> Option<(&str, &str)> {
-    let rest = content.strip_prefix("The hook ")?;
-    let (name, _) = rest.split_once(", ")?;
+    let (name, rest) = match content.strip_prefix("The hook ") {
+        Some(rest) => (rest.split_once(", ")?.0, rest),
+        // What a plugin starts a conversation with.
+        None => {
+            let rest = content.strip_prefix("What is between the lines marked ")?;
+            let (_, rest) = rest.split_once(" came from ")?;
+            (rest.split_once(". ")?.0, rest)
+        }
+    };
     let (_, framed) = rest.split_once(" begins]\n")?;
     let (words, _) = framed.rsplit_once("\n[")?;
     Some((name, words))

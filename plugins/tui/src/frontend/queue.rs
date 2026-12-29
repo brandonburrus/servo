@@ -110,11 +110,11 @@ impl Attended<'_> {
                 let ticket = self.shared.app().sent_after_all(&found);
                 self.call(Kind::Ask, |session| async move {
                     let sent = of(&*session, &found.id, session.send_unsent(&found.id)).await;
-                    Came::Queue(Answer::Sent {
+                    Came::Queue(Box::new(Answer::Sent {
                         ticket,
                         found,
                         sent,
-                    })
+                    }))
                 });
                 self.monitor.watch(Arc::clone(self.session));
             }
@@ -123,7 +123,7 @@ impl Attended<'_> {
                 self.pressed = Some(Pressed::Takes(found.clone()));
                 self.call(Kind::Ask, |session| async move {
                     let taken = of(&*session, &found.id, session.take_queued(&found.id)).await;
-                    Came::Queue(Answer::Taken { found, taken })
+                    Came::Queue(Box::new(Answer::Taken { found, taken }))
                 });
             }
             Ask::Take(_) => {}
@@ -171,7 +171,7 @@ impl Attended<'_> {
         self.pressed = Some(Pressed::Takes(found.clone()));
         self.call(Kind::Ask, |session| async move {
             let taken = of(&*session, &found.id, session.take_queued(&found.id)).await;
-            Came::Queue(Answer::Opened { found, end, taken })
+            Came::Queue(Box::new(Answer::Opened { found, end, taken }))
         });
     }
 
@@ -201,7 +201,7 @@ impl Attended<'_> {
                     Err(refusal) => refused.push(refusal),
                 }
             }
-            Came::Queue(Answer::Dropped { dropped, refused })
+            Came::Queue(Box::new(Answer::Dropped { dropped, refused }))
         });
     }
 

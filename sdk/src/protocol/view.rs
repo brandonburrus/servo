@@ -290,6 +290,7 @@ pub enum BlockKind {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct UserBlock {
+    /// Absent for the slash command that started a workflow, which the model does not read.
     pub msg_id: Option<MsgId>,
     /// What they wrote, without what the session added to it.
     pub message: String,

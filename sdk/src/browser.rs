@@ -35,6 +35,13 @@ pub struct Browser {
     /// The view the page opens on, by its place in `views`.
     #[serde(default)]
     pub view: usize,
+    /// Whether it opens with what is behind that row on the whole page. When there is no other
+    /// row, there is no list to go back to either.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
+    /// The workflow that the title of the page begins with, whose name is drawn in its color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
     /// What can be done on the page whatever row the person is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<PageAction>,
@@ -63,6 +70,8 @@ impl Browser {
             rows,
             start: 0,
             view: 0,
+            open: false,
+            workflow: None,
             actions: Vec::new(),
             empty: Vec::new(),
             facts: Vec::new(),
@@ -73,6 +82,8 @@ impl Browser {
     with_fields!(
         with_start => start: usize,
         with_view => view: usize,
+        with_open => open: bool,
+        with_workflow => workflow: Option<String>,
         with_actions => actions: Vec<PageAction>,
         with_empty => empty: Vec<PagePart>,
         with_facts => facts: Vec<BrowserCell>,
@@ -224,6 +235,13 @@ pub struct BrowserRow {
     pub kind: BrowserRowKind,
     /// What it says, on one line.
     pub text: String,
+    /// The tone of `text`, here and wherever it is a title, for a name that is known by its
+    /// color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Role>,
+    /// Whether `text` ends in a number of its own, as `Test #2` does. Its `#` is drawn dim.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub numbered: bool,
     /// What it says in a view with [`BrowserView::other`], when that is something else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub other: Option<String>,
@@ -280,6 +298,8 @@ impl BrowserRow {
             id: String::new(),
             kind: BrowserRowKind::Item,
             text: text.into(),
+            tone: None,
+            numbered: false,
             other: None,
             name: None,
             title: None,
@@ -301,6 +321,8 @@ impl BrowserRow {
     with_fields!(
         with_id => id: String,
         with_kind => kind: BrowserRowKind,
+        with_tone => tone: Option<Role>,
+        with_numbered => numbered: bool,
         with_other => other: Option<String>,
         with_name => name: Option<String>,
         with_title => title: Option<String>,

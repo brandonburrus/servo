@@ -1,0 +1,175 @@
+use std::sync::Arc;
+
+use servo_agent_sdk::protocol::WorkflowRepair;
+use servo_agent_sdk::{JobSpent, SessionRef as _, Spend, SpendCap, SpendLimit, WorkflowState};
+
+use super::*;
+use crate::testing::{Reply, Stage};
+
+fn text(limits: &str, step: &str) -> String {
+    format!("---\nname: one\ndescription: One step\n{limits}---\n\n# Do\n{step}\n")
+}
+
+async fn begun(text: &str, script: impl Fn(&str) -> Reply + Send + Sync + 'static) -> Arc<Stage> {
+    let stage = Stage::new("one", text, move |step, _| script(step));
+    let (code, said) = stage.workflow(&["start", "one"]).await;
+    assert_eq!(code, 0, "{said}");
+    stage
+}
+
+fn why(stage: &Stage) -> String {
+    let moment = of(stage).unwrap().moment();
+    let step = moment.run.record.works.len() - 1;
+    moment.run.why(step)
+}
+
+#[tokio::test]
+async fn a_run_ends_at_its_limit_of_time() {
+    let stage = begun(&text("limits: { time: 1s }\n", "\nDo it."), |_| {
+        Reply::Works
+    })
+    .await;
+    stage.stands(WorkflowState::Failed).await;
+    let moment = of(stage.as_ref()).unwrap().moment();
+    let reason = moment.run.reason().unwrap_or_default().to_owned();
+    assert_eq!(reason, "it has reached its limit of 1s");
+    let facts = stage.news()[0].facts.join(" ");
+    assert!(facts.contains("has failed after"), "{facts}");
+}
+
+#[tokio::test]
+async fn a_run_ends_with_the_agent_that_reached_its_limit() {
+    let stage = Stage::new("one", &text("", "\nDo it."), |_, _| Reply::Fails("stopped"));
+    let limit = SpendLimit::new(None, true, SpendCap::new(Some(2), None, None));
+    let reached = limit.reached(Spend::new(2, 0, 0));
+    *stage.heard.spent.lock().unwrap() = JobSpent::default().with_reached(reached);
+    stage.workflow(&["start", "one"]).await;
+    stage.stands(WorkflowState::Failed).await;
+    let moment = of(stage.as_ref()).unwrap().moment();
+    assert_eq!(
+        moment.run.reason(),
+        Some("it has reached its limit: 2 of 2 requests")
+    );
+}
+
+#[tokio::test]
+async fn a_step_ends_at_its_own_limit_of_time() {
+    let stage = begun(&text("", "- time limit: 1s\n\nDo it."), |_| Reply::Works).await;
+    stage.stands(WorkflowState::Blocked).await;
+    assert_eq!(why(&stage), "it took longer than its time limit of 1s");
+}
+
+#[tokio::test]
+async fn a_step_fails_with_its_agent() {
+    for (reply, reason) in [
+        (Reply::Fails("no model"), "its agent failed: no model"),
+        (Reply::Says("  "), "its agent said nothing"),
+    ] {
+        let stage = Stage::new("one", &text("", "\nDo it."), move |_, _| match reply {
+            Reply::Fails(why) => Reply::Fails(why),
+            _ => Reply::Says("  "),
+        });
+        stage.workflow(&["start", "one"]).await;
+        stage.stands(WorkflowState::Blocked).await;
+        assert_eq!(why(&stage), reason);
+    }
+}
+
+#[tokio::test]
+async fn a_command_fails_by_its_code_and_by_what_it_prints() {
+    for (step, reason) in [
+        ("- run: echo no >&2; exit 3", "it exited with code 3"),
+        ("- run: kill -9 $$", "it did not end by itself"),
+        (
+            "- run: echo size=big\n- outputs: size (number)",
+            "what it printed does not fit its `outputs`",
+        ),
+    ] {
+        let stage = begun(&text("", step), |_| Reply::Works).await;
+        stage.stands(WorkflowState::Blocked).await;
+        assert_eq!(why(&stage), reason);
+    }
+    let gives = "- run: echo '{\"size\": 3}'\n- outputs: size (number)";
+    let stage = begun(&text("", gives), |_| Reply::Works).await;
+    stage.stands(WorkflowState::Finished).await;
+    let said = stage.workflow(&["show", "Do"]).await.1;
+    assert!(said.contains("size: 3"), "{said}");
+}
+
+#[tokio::test]
+async fn the_owner_repairs_and_stops_and_the_session_hears_of_it() {
+    let stage = begun(&text("", "\nDo it."), |step| match step {
+        "Do" => Reply::Fails("no"),
+        _ => Reply::Works,
+    })
+    .await;
+    stage.stands(WorkflowState::Blocked).await;
+    let live = of(stage.as_ref()).unwrap();
+    live.repair("Do", WorkflowRepair::Redo).unwrap();
+    assert!(live.repair("Do", WorkflowRepair::Skip).is_err());
+    live.stop_for_owner().await;
+    stage.stands(WorkflowState::Stopped).await;
+    assert_eq!(
+        *stage.heard.notes.lock().unwrap(),
+        [
+            "The user had the step Do run again in the workflow one.",
+            "The user stopped the workflow one.",
+        ]
+    );
+    let log = stage.heard.log.lock().unwrap();
+    let (_, ended) = log.last().unwrap();
+    assert_eq!(ended["by_owner"], true, "{ended}");
+}
+
+#[tokio::test]
+async fn a_session_that_ends_stops_its_run() {
+    for (why, reason) in [
+        (JobStop::SessionEnded, "the session ended"),
+        (JobStop::Exiting, store::EXITED),
+    ] {
+        let stage = begun(&text("", "\nDo it."), |_| Reply::Works).await;
+        let work = stage.hosted_work(crate::ID).unwrap();
+        assert!(work.beside_message().unwrap().contains("Do"));
+        work.stop(why).await;
+        let moment = of(stage.as_ref()).unwrap().moment();
+        assert_eq!(moment.run.reason(), Some(reason));
+        assert!(!moment.goes_on());
+    }
+}
+
+#[tokio::test]
+async fn past_runs_can_be_shown() {
+    let stage = begun(&text("", "- run: echo first"), |_| Reply::Works).await;
+    stage.stands(WorkflowState::Finished).await;
+    stage.workflow(&["start", "one"]).await;
+    stage.stands(WorkflowState::Finished).await;
+    let (_, list) = stage.workflow(&["list"]).await;
+    let runs: Vec<&str> = list
+        .lines()
+        .skip_while(|line| !line.starts_with("RUN"))
+        .collect();
+    assert!(
+        runs[1].starts_with("2 ") && runs[2].starts_with("1 "),
+        "{list}"
+    );
+    let (code, first) = stage.workflow(&["show", "--run", "1"]).await;
+    assert_eq!(code, 0);
+    assert!(first.starts_with("one: finished"), "{first}");
+    let (code, none) = stage.workflow(&["show", "--run", "7"]).await;
+    assert_eq!(code, 2);
+    assert!(none.contains("there is no run 7"), "{none}");
+}
+
+#[test]
+fn a_long_text_keeps_its_end() {
+    let long = "é".repeat(crate::value::TEXT_MAX);
+    let short = kept(&long);
+    assert!(short.starts_with("[the start is cut off]\né"));
+    assert!(short.len() <= crate::value::TEXT_MAX);
+    assert_eq!(kept("all"), "all");
+    assert_eq!(script_line("ls -l", Path::new("/w")), "ls -l");
+    assert_eq!(
+        script_line("count.py --all", Path::new("/w")),
+        "python3 '/w/scripts/count.py' --all"
+    );
+}

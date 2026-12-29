@@ -1,4 +1,4 @@
-use servo_agent_sdk::Checked;
+use servo_agent_sdk::{Checked, GitHubProblem};
 
 use crate::check::script::{Approved, Scripts};
 use crate::desk::tests::{Office, clock, python};
@@ -108,4 +108,29 @@ async fn a_script_that_fails_says_all_that_it_said() {
         ["prices.py failed with exit code 1 after 0.0 s\n  Traceback\n    HTTP Error 503"]
     );
     assert!(trial.text.is_empty(), "{}", trial.text);
+}
+
+#[tokio::test]
+async fn a_trial_on_github_lists_what_is_there() {
+    let office = Office::new();
+    let hub = &office.host.hub;
+    let id = "9b1f02c".to_owned() + &"0".repeat(33);
+    hub.pull("ada", &id, "28 07:00", "ada", &["Lint"]);
+    let on = "github: { repo: ada/news, event: ci_failed }";
+    office.turn_on(on, "", "28 08:00");
+    let desk = office.desk.clone();
+    let trial = test(&Automations { desk }, PLAIN).await;
+    assert_eq!(
+        trial.text,
+        "1 found. The first check after it is on starts nothing.\n\nSTATE  ID       TITLE\n\
+         first  9b1f02c  #7 Fix the timer: Lint failed\n"
+    );
+    assert_eq!(office.host.count(), 0);
+    assert!(!trial.needs_login);
+
+    hub.fails(GitHubProblem::NotSignedIn("github.com".to_owned()));
+    let desk = office.desk.clone();
+    let trial = test(&Automations { desk }, PLAIN).await;
+    assert_eq!(trial.problems, ["gh is not logged in to github.com"]);
+    assert!(trial.needs_login);
 }

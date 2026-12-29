@@ -129,6 +129,63 @@ impl Place {
         }
     }
 
+    /// The pull request #7 of the owner is at `commit`, whose checks failed.
+    fn fails_at(&self, commit: &str) {
+        let hub = self.work.home.join(".hub");
+        fs::create_dir_all(&hub).expect("a folder");
+        let search = json!({"data": {
+            "viewer": {"login": "ada"},
+            "repository": {"defaultBranchRef": null},
+            "search": {"issueCount": 1, "nodes": [{
+                "number": 7, "title": "Fix the door", "url": "https://github.com/ada/news/pull/7",
+                "author": {"login": "ada"}, "headRefName": "door",
+                "headRepository": {"nameWithOwner": "ada/news"},
+                "commits": {"nodes": [{"commit": {
+                    "oid": commit, "url": "https://github.com/ada/news/commit/1",
+                    "author": {"user": {"login": "ada"}},
+                    "statusCheckRollup": {"state": "FAILURE"}
+                }}]}
+            }]}
+        }});
+        let checks = json!({"data": {"repository": {"object": {
+            "oid": commit, "statusCheckRollup": {"state": "FAILURE", "contexts": {"nodes": [
+                {"name": "Lint", "conclusion": "FAILURE", "completedAt": "2100-01-01T09:00:00Z",
+                 "detailsUrl": "https://github.com/runs/1"}
+            ]}}
+        }}}});
+        for (name, answer) in [("search", search), ("checks", checks)] {
+            fs::write(hub.join(name), answer.to_string()).expect("written");
+        }
+    }
+
+    /// The commit that is checked out.
+    fn commit(&self) -> String {
+        self.work.git(&["rev-parse", "HEAD"]).trim().to_owned()
+    }
+
+    /// Turn on an automation called `hello` for `on`, with `more` lines in its file.
+    fn turn_on(&self, on: &str, more: &str) {
+        fs::create_dir_all(self.file("")).expect("a folder");
+        let text = self.text(on, "Look at it.");
+        let text = text.replacen("---\n", &format!("---\n{more}"), 1);
+        fs::write(self.file("hello.md"), text).expect("a file");
+        let mut terminal = Terminal::start(&self.command(&["automation", "enable", "hello"]));
+        terminal.wait_for("Turn hello on? [y/N]");
+        terminal.press("y\r");
+        terminal.wait_for("hello is on.");
+        terminal.wait_to_end();
+    }
+
+    /// Look again until `count` runs are over.
+    fn until_logged(&self, count: usize) -> Vec<Value> {
+        self.much_later_for_checks();
+        wait_until("they have run", || {
+            self.settle();
+            self.log().len() == count
+        });
+        self.log()
+    }
+
     fn git(&self, args: &[&str]) {
         let git = Command::new("git")
             .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
@@ -215,7 +272,7 @@ fn what_is_due_runs_by_itself_and_its_owner_is_told() {
 
     // The next start says so, once.
     let mut terminal = Terminal::start(&place.command(&[]));
-    terminal.wait_for("1 automation ran since last time · /automation");
+    terminal.wait_for("1 automation ran since last time. See it with /automation");
     terminal.enter("thanks");
     terminal.wait_for("You are welcome.");
     assert!(!terminal.text().contains("since last time"));
@@ -253,10 +310,45 @@ fn a_run_shows_its_owner_a_notification_and_another_session_cannot() {
 
     place.servo(&["run", "say hello"]);
     let requests = place.mock.requests();
-    let listed = "Show the owner a notification.";
+    let listed = "Show the user a notification.";
     assert!(requests[0].to_string().contains(listed));
     assert!(!requests[2].to_string().contains(listed));
     let answer = messages(&requests[3]).last().expect("a message");
+    assert!(text(answer).contains("not found"), "{}", text(answer));
+}
+
+#[test]
+fn a_run_in_a_session_of_its_owners_can_notify_them_until_it_is_over() {
+    let place = Place::new(Mock::start(vec![
+        says("Hello."),
+        runs("notify 'The build is red.'"),
+        says("Told."),
+        runs("notify hello"),
+        says("There is none."),
+    ]));
+    place.servo(&["run", "say hello"]);
+    let sessions = place.servo(&["session", "ls", "--json"]);
+    let session: Value = serde_json::from_str(sessions.lines().next().expect("one")).expect("JSON");
+    let session = session["id"].as_str().expect("an ID");
+    place.hello_with(&format!("goes_to: continue\nsession: {session}\n"));
+    assert_eq!(place.servo(&["automation", "run", "hello"]).trim(), session);
+    wait_until("it is over", || {
+        place.settle();
+        place.log().len() == 1
+    });
+    let told = notified(&place.work.home);
+    let wanted = "Automation hello: The build is red.";
+    assert!(told.iter().any(|told| told == wanted), "{told:?}");
+
+    place.servo(&["session", "send", session, "say hello again"]);
+    place.servo(&["session", "wait", session]);
+    let requests = place.mock.requests();
+    let listed = "Show the user a notification.";
+    assert!(!requests[0].to_string().contains(listed));
+    // The prompt stays as it was, and a message says it.
+    assert_eq!(messages(&requests[0])[0], messages(&requests[1])[0]);
+    assert!(requests[1].to_string().contains(listed));
+    let answer = messages(&requests[4]).last().expect("a message");
     assert!(text(answer).contains("not found"), "{}", text(answer));
 }
 
@@ -328,6 +420,125 @@ fn what_a_check_finds_starts_a_run_and_what_a_run_did_does_not() {
     place.settle();
     assert_eq!(place.mock.received(), 3);
     assert_eq!(place.log().len(), 2);
+}
+
+/// The commit has the owner's login, as one of their own would, and is known as the run's.
+#[test]
+fn a_fix_that_fails_goes_back_to_the_session_that_pushed_it() {
+    const FIX: &str = "git -c user.name=Ada -c user.email=ada@example.com \
+                       commit -q --allow-empty -m 'Fix it'";
+    let place = Place::new(Mock::start(vec![
+        runs(FIX),
+        says("Fixed."),
+        says("Now it is."),
+        says("Another one."),
+    ]));
+    place.git(&["init", "-q", "-b", "main"]);
+    place.git(&["commit", "-q", "--allow-empty", "-m", "Begin"]);
+    let refused = {
+        fs::create_dir_all(place.file("")).expect("a folder");
+        let on = "github: { repo: ada/news, event: ci_failed }";
+        fs::write(place.file("hello.md"), place.text(on, "Look at it.")).expect("a file");
+        let test = place.command(&["automation", "test", "hello"]).output();
+        test.expect("it runs")
+    };
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(said.contains("gh is not logged in to github.com"), "{said}");
+    assert!(said.contains("run gh auth login"), "{said}");
+
+    place.fails_at("0000000000000000000000000000000000000001");
+    let on = "github: { repo: ada/news, event: ci_failed }";
+    place.turn_on(on, "permissions: all\n");
+    // What has failed already starts nothing.
+    place.settle();
+    assert!(place.log().is_empty());
+
+    place.fails_at(&place.commit());
+    let first = place.until_logged(1);
+    assert_eq!(first[0]["item"]["title"], "#7 Fix the door: Lint failed");
+    let session = &first[0]["session"];
+
+    place.fails_at(&place.commit());
+    let second = place.until_logged(2);
+    assert_eq!(second[1]["session"], *session, "{second:?}");
+    assert_eq!(second[1]["try"], 2);
+    assert_eq!(second[1]["outcome"], "completed");
+    let requests = place.mock.requests();
+    let said: Vec<_> = messages(&requests[2]).iter().map(text).collect();
+    let asked = said.iter().filter(|said| said.contains("Look at it."));
+    assert_eq!(asked.count(), 2, "{said:?}");
+    let found = said.iter().filter(|said| said.contains("- Lint"));
+    assert_eq!(found.count(), 2, "{said:?}");
+
+    // One that its owner made is a new beginning.
+    place.git(&["commit", "-q", "--allow-empty", "-m", "By hand"]);
+    place.fails_at(&place.commit());
+    let third = place.until_logged(3);
+    assert_ne!(third[2]["session"], *session, "{third:?}");
+    assert!(third[2]["try"].is_null(), "{third:?}");
+}
+
+#[test]
+fn a_model_sends_what_was_found_to_the_session_that_knows_it() {
+    let pick = |answers: Value, reason: &str| {
+        says(&json!({"answers": answers, "reason": reason}).to_string())
+    };
+    let place = Place::new(Mock::start(vec![
+        pick(json!({"nothing": false}), "It is new."),
+        says("It was about the door."),
+        pick(json!({"nothing": false, "1": true}), "The same door."),
+        says("The door again."),
+        pick(json!({"nothing": true, "1": false}), "Only a note."),
+    ]));
+    // Commits that no run made.
+    let commit = |nth: u32| format!("{nth:040}");
+    place.fails_at(&commit(1));
+    let on = "github: { repo: ada/news, event: ci_failed }";
+    place.turn_on(on, "goes_to: dispatch\n");
+    place.settle();
+    place.fails_at(&commit(2));
+    let first = place.until_logged(1);
+    place.fails_at(&commit(3));
+    let second = place.until_logged(2);
+    assert_eq!(second[1]["session"], first[0]["session"], "{second:?}");
+    assert_eq!(second[1]["note"], "picked: The same door.");
+    let asked = messages(&place.mock.requests()[2])
+        .iter()
+        .map(text)
+        .collect::<String>();
+    assert!(asked.contains("It was about the door."), "{asked}");
+
+    place.fails_at(&commit(4));
+    let third = place.until_logged(3);
+    assert_eq!(third[2]["outcome"], "ignored", "{third:?}");
+    assert_eq!(third[2]["why"], "passed over, Only a note.");
+    assert_eq!(place.mock.received(), 5);
+}
+
+#[test]
+fn one_that_continues_has_each_run_in_one_session() {
+    let place = Place::new(Mock::start(vec![says("First."), says("Second.")]));
+    place.hello_with("goes_to: continue\nlimits: { cost: 2 }\n");
+    let mut sessions = Vec::new();
+    for count in 1..=2 {
+        sessions.push(place.servo(&["automation", "run", "hello"]));
+        wait_until("it is over", || {
+            place.settle();
+            place.log().len() == count
+        });
+    }
+    assert_eq!(sessions[0], sessions[1]);
+    let log = place.log();
+    // What the first one cost does not count for the second.
+    let cost = |at: usize| log[at]["cost_usd"].as_f64().expect("a cost");
+    assert!(cost(1) > 0.0 && cost(1) < cost(0) * 2.0, "{log:?}");
+    let requests = place.mock.requests();
+    let said: Vec<_> = messages(&requests[1]).iter().map(text).collect();
+    assert!(said.iter().any(|said| said == "First."), "{said:?}");
+    wait_until("its owner is told of both", || {
+        notified(&place.work.home).len() == 2
+    });
 }
 
 /// A real script, from the first look at it to a run for what it found.
@@ -487,10 +698,9 @@ fn a_proposal_shows_all_of_it_and_its_owner_turns_it_on() {
         std::thread::sleep(Duration::from_millis(50));
         !terminal.text().contains("Read to the end first")
     });
-    terminal.press("\x1b[D\x1b[D");
-    // What is pressed in its first moment is not taken as an answer.
+    // What is pressed in its first moment is not taken, neither the choice nor the answer.
     wait_until("it is taken", || {
-        terminal.press("\r");
+        terminal.press("\x1b[D\x1b[D\r");
         std::thread::sleep(Duration::from_millis(100));
         place.file("stretch.md").exists()
     });
@@ -529,10 +739,9 @@ fn the_model_asks_its_owner_to_turn_on_one_that_is_saved() {
         !terminal.text().contains("Read to the end first")
     });
     assert!(state().contains("off"), "nobody said yes: {}", state());
-    terminal.press("\x1b[D");
-    // What is pressed in its first moment is not taken as an answer.
+    // What is pressed in its first moment is not taken, neither the choice nor the answer.
     wait_until("it is on", || {
-        terminal.press("\r");
+        terminal.press("\x1b[D\r");
         std::thread::sleep(Duration::from_millis(100));
         !state().contains("off")
     });

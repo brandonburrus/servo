@@ -20,13 +20,16 @@ use std::task::{Context, Poll, Waker, ready};
 use async_trait::async_trait;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use servo_agent_sdk::BackgroundEntryState;
+use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::protocol::connection::{OUTPUT_PART_MOST, OutputPart};
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent,
     BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, ConfigApplied, ContentPart,
-    Delivery, EndReason, Error, EventPayload, EventStream, FileDiff, HistoryPage, Input, ModelInfo,
-    Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver,
-    SessionError, SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing,
+    Delivery, EndReason, Error, EventPayload, EventStream, FileDiff, HistoryPage, HostedJob,
+    HostedWork, Input, JobPost, LineOutcome, ModelInfo, PluginLine, Provider, QuestionId,
+    QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, RunTerms, SessionDriver, SessionError,
+    SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing, StartRequest,
     TurnOutcome, Viewed, WakeTrigger, WatchFrom, Watched, Withdrawal, display_safe,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
@@ -440,6 +443,11 @@ impl Started {
         self.driver.idle.end_if_quiet(judged, quiet)
     }
 
+    /// Whether [`end_if_quiet`](Self::end_if_quiet) would end it now.
+    pub(crate) fn is_quiet(&self, judged: Option<&TurnId>, quiet: impl FnOnce() -> bool) -> bool {
+        self.driver.idle.state().is_quiet(judged, quiet)
+    }
+
     /// Wait for something about the session to change after `look` found it
     /// unfinished. `look` runs with the wait already armed, so a change in between
     /// is not missed.
@@ -711,6 +719,17 @@ impl fmt::Debug for Driven {
     }
 }
 
+impl Driven {
+    /// The workflow that is running in it, or that waits for a decision, when one is.
+    fn running_workflow(&self) -> Option<RunningWorkflow> {
+        let entries = self.hosted.background()?.entries();
+        let run = entries.into_iter().find(|entry| {
+            matches!(&entry.state, BackgroundEntryState::Workflow(state) if !state.is_over())
+        })?;
+        Some(RunningWorkflow::new(run.label?, run.at))
+    }
+}
+
 #[async_trait]
 impl SessionRef for Driven {
     fn id(&self) -> SessionId {
@@ -752,6 +771,10 @@ impl SessionRef for Driven {
         self.hosted.background()
     }
 
+    fn hosted_work(&self, plugin: &str) -> Option<Arc<dyn HostedWork>> {
+        self.hosted.hosted_work(plugin)
+    }
+
     fn redact_text(&self, text: &str) -> String {
         self.hosted.redact_text(text)
     }
@@ -787,6 +810,7 @@ impl SessionRef for Driven {
             )
             .with_last(state.last.clone())
             .with_surfaces(state.shown_by.as_ref().map(|now| now.borrow().surfaces))
+            .with_workflow(self.running_workflow())
     }
 
     fn standing(&self) -> Standing {
@@ -855,6 +879,12 @@ fn check_from(input: &Input) -> Result<()> {
     if let Some(id) = &input.send_id {
         check_send_id(id)?;
     }
+    for text in &input.beside {
+        check_outside_name(&text.from)?;
+    }
+    if let Some(terms) = &input.terms {
+        check_terms(input, terms)?;
+    }
     let Some(from) = &input.from else {
         return Ok(());
     };
@@ -866,6 +896,21 @@ fn check_from(input: &Input) -> Result<()> {
         "text from somewhere else names no files and no skills, and has no lines of a file"
             .to_owned(),
     ))
+}
+
+/// Refuse a run that a message cannot begin.
+fn check_terms(input: &Input, terms: &RunTerms) -> Result<()> {
+    let why = if input.from.is_some() {
+        "a run begins with a message of the user's, and not with text from somewhere else"
+    } else if input.send_id.is_some() {
+        // It would be written down as one that waits, without its terms.
+        "a message that a run begins with has no send_id"
+    } else if terms.output_schema.is_some() || terms.approve.is_some() {
+        "a run in a session that is open already has no output_schema and no approve"
+    } else {
+        return Ok(());
+    };
+    Err(Error::Invalid(why.to_owned()))
 }
 
 impl Driven {
@@ -1022,6 +1067,54 @@ impl SessionOps for Driven {
         self.hosted.start_child(spec).await
     }
 
+    async fn host_job(&self, job: HostedJob) -> Result<Arc<dyn JobPost>> {
+        self.hosted.host_job(job).await
+    }
+
+    async fn start_turn(&self, turn: servo_agent_sdk::OwnTurn) -> Result<TurnId> {
+        self.hosted.start_turn(turn).await
+    }
+
+    async fn ask_owner(
+        &self,
+        question: servo_agent_sdk::QuestionRequest,
+    ) -> Result<Option<servo_agent_sdk::QuestionReply>> {
+        self.hosted.ask_owner(question).await
+    }
+
+    fn apply_config_later(&self) -> Result<()> {
+        self.hosted.apply_config_later()
+    }
+
+    fn log_event(&self, plugin: &str, kind: &str, data: serde_json::Value) -> Result<()> {
+        self.hosted.log_event(plugin, kind, data)
+    }
+
+    async fn stop_job(&self, id: &str) -> Result<bool> {
+        self.hosted.stop_job(id).await
+    }
+
+    fn leave_note(&self, line: &str) -> Result<()> {
+        self.hosted.leave_note(line)
+    }
+
+    async fn run_line(
+        &self,
+        line: PluginLine,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<LineOutcome> {
+        self.hosted.run_line(line, cancel).await
+    }
+
+    async fn allow_start(
+        &self,
+        start: StartRequest,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        self.hosted.allow_start(start, call_id, cancel).await
+    }
+
     async fn agents(&self) -> Result<Vec<AgentInfo>> {
         self.hosted.agents().await
     }
@@ -1105,6 +1198,11 @@ impl SessionDriver for Driven {
         // the turn it joins is already holding the one that keeps the session busy.
         reached_itself(&self.hosted.id())?;
         check_from(&input)?;
+        if input.terms.is_some() {
+            return Err(Error::Invalid(
+                "a run begins with a turn of its own, so send its message instead".to_owned(),
+            ));
+        }
         let message = self.accept(input).await?;
         self.idle.begin();
         let (reply, answer) = oneshot::channel();
@@ -2111,6 +2209,14 @@ struct IdleState {
     shown_by: Option<watch::Receiver<Attendance>>,
 }
 
+impl IdleState {
+    /// Whether nothing runs, `judged` is the turn that ended last, and `quiet` agrees.
+    fn is_quiet(&self, judged: Option<&TurnId>, quiet: impl FnOnce() -> bool) -> bool {
+        let last = self.last.as_ref().map(|last| &last.turn_id);
+        self.busy == 0 && !self.ended && last == judged && quiet()
+    }
+}
+
 type LastAct = Box<dyn FnOnce() + Send>;
 
 #[derive(Default)]
@@ -2216,8 +2322,7 @@ impl Idle {
     /// at under the one lock that lets anything new in.
     fn end_if_quiet(&self, judged: Option<&TurnId>, quiet: impl FnOnce() -> bool) -> bool {
         let mut state = self.state();
-        let last = state.last.as_ref().map(|last| &last.turn_id);
-        if state.busy > 0 || state.ended || last != judged || !quiet() {
+        if !state.is_quiet(judged, quiet) {
             return false;
         }
         state.ended = true;
@@ -2665,11 +2770,16 @@ async fn run(
     let attention = &watch.attention;
     let Pending {
         turn,
-        message,
+        mut message,
         source,
         answer,
         start,
     } = pending;
+    let beside = std::mem::take(&mut message.input.beside);
+    let has_beside = !beside.is_empty();
+    for text in beside {
+        session.read_beside_first(text.from, text.text);
+    }
     if let Some(reply) = start {
         let started = turn.clone();
         session.on_turn_started(move |outcome| {
@@ -2807,6 +2917,9 @@ async fn run(
             }));
         }
     };
+    if has_beside {
+        session.forget_beside();
+    }
     let truncated = session.last_reply_truncated();
     let refused = session.last_reply_refused();
     // Input steered into this turn that it ended without reading, because it was
@@ -3076,6 +3189,9 @@ fn serve_while_running(
 fn admitted(call: Call, waits: bool, queue: &Queue, idle: &Idle) -> Option<Call> {
     let call = unrepeated(call, queue, idle)?;
     let checked = match &call {
+        Call::Send { message, .. } if waits && message.input.terms.is_some() => Err(Error::Busy(
+            "a turn runs or waits already, so no run can begin now".to_owned(),
+        )),
         Call::Send { message, .. } | Call::Steer { message, .. } => {
             queue.steering.admit(&message.input)
         }
@@ -3387,7 +3503,14 @@ async fn serve(
     idle: &Arc<Idle>,
 ) -> Served {
     match call {
-        Call::Send { message, reply } => {
+        Call::Send { mut message, reply } => {
+            if let Some(terms) = message.input.terms.take()
+                && let Err(why) = session.begin_run(*terms)
+            {
+                idle.finish(None);
+                let _ = reply.send(Err(why));
+                return Served::Continue;
+            }
             if queue.is_empty() {
                 enqueue_next(message, ids, queue, idle, reply);
             } else {

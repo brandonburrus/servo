@@ -52,7 +52,11 @@ const INTRODUCTION: &str = "You are servo, a helpful coding agent.";
 
 /// How to work. The rest of what a model does is left to the model.
 const HABITS: &str = "Keep going until the task is done, and check your work by running it. Do what was \
-asked and no more. In your last message, say what changed and name anything you could not finish or check.";
+asked and no more.";
+
+/// How a session ends, which a step of a workflow is told otherwise.
+const SUMMARY: &str =
+    " In your last message, say what changed and name anything you could not finish or check.";
 
 const INDEX_INTRODUCTION: &str = "The commands below are installed on PATH for this session. Run `<name> --help`\n\
 before first use.";
@@ -350,8 +354,9 @@ impl PromptContribution for Base {
     }
 
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
+        let summary = if env.step { "" } else { SUMMARY };
         Some(PromptBlock::new(format!(
-            "{INTRODUCTION}\n\n{HABITS}\n\nEnvironment:\n- os: {} ({})\n- cwd: {}",
+            "{INTRODUCTION}\n\n{HABITS}{summary}\n\nEnvironment:\n- os: {} ({})\n- cwd: {}",
             env.os,
             env.arch,
             clip_cwd(&env.workspace_root)

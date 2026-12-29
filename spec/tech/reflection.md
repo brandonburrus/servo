@@ -314,9 +314,9 @@ A [workflow](workflows.md) is a plan that Servo carries out with several agents.
 
 | What happened | Becomes |
 |---|---|
-| The owner asks for a judgment, then for fixes, then for a judgment again | A group with `repeat until` and `at most`, as in `evaluate-optimize` |
+| The owner asks for a judgment, then for fixes, then for a judgment again | A group with `repeat: up to N times, until ...`, as in `evaluate-optimize` |
 | Several agents get the same task for different things | `for each` |
-| The same stages follow each other, such as plan, write, and review | Steps in order, and `together` where they ran side by side |
+| The same stages follow each other, such as plan, write, and review | Steps in order, and `steps: in parallel` where they ran side by side |
 | The owner says "go ahead" at the same point each time | A step with `ask` |
 | The model wrote nearly the same workflow twice | That one, kept |
 

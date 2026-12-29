@@ -452,6 +452,7 @@ fn a_refused_command_says_why() {
         call_id: CallId::new("one"),
         plugin: "permissions".into(),
         reason: "git push needs permission".to_owned(),
+        content: None,
     };
     assert!(run.event(&event(7, vetoed)));
     run.end();

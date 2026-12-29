@@ -173,7 +173,7 @@ In every project:
 - **It is a message and not a part of the system prompt**, which
   [states nothing that changes by itself](../adr/0076-the-prompt-states-nothing-that-changes-by-itself.md). A save in one session would
   otherwise cost the next resume its whole prompt cache.
-- **It is a [`hook.context`](protocols.md#event-schema) record** with the handler `memory`, between the same two lines as any other. A handler's name has a `#`, and a plugin's does not, which is how a surface tells the two apart. Its role is `report`, so it does not speak as the owner or as Servo, and the
+- **It is a [`hook.context`](protocols.md#event-schema) record** with the handler `memory`, between two lines that say it came from memory and not from the user. A handler's name has a `#`, and a plugin's does not, which is how a surface tells the two apart. Its role is `report`, so it does not speak as the owner or as Servo, and the
   reviewer of [`auto`](auto-permissions.md) does not take it for the owner's words. No note allows a command, trusts a project, or answers a
   question.
 - **It is there once.** A resume does not repeat it, also when notes changed since. After a compaction or a drop that removed it, the next turn

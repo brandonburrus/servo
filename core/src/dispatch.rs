@@ -269,6 +269,8 @@ pub struct Dispatcher {
     warnings: Mutex<Vec<Warning>>,
     /// The commands this session hosts, as the shims name them.
     commands: Mutex<Vec<String>>,
+    /// What it hosts besides while an automation's run is at work in the session.
+    for_runs: Mutex<ForRuns>,
     /// The name [`Dispatcher::link_program`] put beside the shims.
     program: OnceLock<String>,
     /// The live command table, replaceable on reload.
@@ -306,6 +308,14 @@ impl fmt::Debug for QuestionWiring {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("QuestionWiring").finish_non_exhaustive()
     }
+}
+
+/// The commands that only a run of an automation has.
+#[derive(Default)]
+struct ForRuns {
+    table: CommandTable,
+    /// Whether they are hosted now.
+    lent: bool,
 }
 
 /// A replacement command table whose shims are installed but which is not live yet.
@@ -634,6 +644,7 @@ impl Dispatcher {
             bin,
             session_id,
             commands: Mutex::new(commands),
+            for_runs: Mutex::default(),
             program: OnceLock::new(),
             table,
             gate,
@@ -820,6 +831,15 @@ impl Dispatcher {
     pub fn apply_commands(&self, mut prepared: PreparedCommands) {
         let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
         prepared.pending = false;
+        // The shims of these were kept, so they are in the new table too.
+        let for_runs = self.for_runs();
+        if for_runs.lent {
+            for (name, command) in &for_runs.table {
+                let hosted = prepared.table.entry(name.clone());
+                hosted.or_insert_with(|| command.clone());
+            }
+        }
+        drop(for_runs);
         *self.table.lock().unwrap_or_else(PoisonError::into_inner) =
             std::mem::take(&mut prepared.table);
         *self.commands.lock().unwrap_or_else(PoisonError::into_inner) =
@@ -837,6 +857,75 @@ impl Dispatcher {
         if let Some(bin) = &self.bin {
             let _ = install_shims(bin, &prepared.old);
         }
+    }
+
+    /// Set aside the commands that the session has only while an automation's run is at work
+    /// in it. [`commands`](Self::commands) never names them, because the prompt doesn't and
+    /// an agent can't have them.
+    pub fn keep_for_runs(&self, commands: &[RegisteredCommand]) {
+        let lent = self.for_runs().lent;
+        if lent {
+            self.end_loan();
+        }
+        self.for_runs().table = command_table(commands);
+        if lent {
+            self.lend();
+        }
+    }
+
+    /// Host the commands that are for runs until [`end_loan`](Self::end_loan), and give back
+    /// those that the session did not have already.
+    pub(crate) fn lend(&self) -> Vec<CommandSpec> {
+        let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        let hosted = self.commands();
+        let lent: Vec<CommandSpec> = {
+            let mut for_runs = self.for_runs();
+            for_runs.table.retain(|name, _| !hosted.contains(name));
+            for_runs.lent = true;
+            let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+            let commands = for_runs.table.iter();
+            commands
+                .map(|(name, command)| {
+                    table.insert(name.clone(), command.clone());
+                    command.0.clone()
+                })
+                .collect()
+        };
+        if !lent.is_empty() {
+            self.shim(&hosted);
+        }
+        lent
+    }
+
+    /// Host the commands that are for runs no longer.
+    pub(crate) fn end_loan(&self) {
+        let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        let lent = {
+            let mut for_runs = self.for_runs();
+            let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+            if !std::mem::take(&mut for_runs.lent) {
+                return;
+            }
+            for name in for_runs.table.keys() {
+                table.remove(name);
+            }
+            !for_runs.table.is_empty()
+        };
+        if lent {
+            self.shim(&self.commands());
+        }
+    }
+
+    /// Have the shim directory hold what is hosted now. Without a shim a command is only not
+    /// found, so a folder that cannot be written fails nothing.
+    fn shim(&self, hosted: &[String]) {
+        if let Some(bin) = &self.bin {
+            let _ = install_shims(bin, &self.shimmed(hosted));
+        }
+    }
+
+    fn for_runs(&self) -> std::sync::MutexGuard<'_, ForRuns> {
+        self.for_runs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether this session hosts a command called `name`.
@@ -875,9 +964,13 @@ impl Dispatcher {
         self.program.get().map(String::as_str)
     }
 
-    /// What the shim directory holds: the hosted commands, and the program.
+    /// What the shim directory holds: the hosted commands, what a run has besides, and the
+    /// program.
     fn shimmed(&self, hosted: &[String]) -> Vec<String> {
-        hosted.iter().chain(self.program.get()).cloned().collect()
+        let for_runs = self.for_runs();
+        let lent = for_runs.table.keys().filter(|_| for_runs.lent);
+        let all = hosted.iter().chain(lent).chain(self.program.get());
+        all.cloned().collect()
     }
 
     /// The environment the session's shell runs with, so a command is reachable
@@ -1660,7 +1753,7 @@ impl QuestionHost for ModelQuestionHost {
         }
         if !self.live.load(std::sync::atomic::Ordering::SeqCst) || self.cancel.is_cancelled() {
             return Err(Error::Invalid(
-                "no live model call can ask the owner a question".to_owned(),
+                "no live model call can ask the user a question".to_owned(),
             ));
         }
         if self.emitter.failure().is_some() {
@@ -1743,7 +1836,7 @@ impl QuestionHost for ModelQuestionHost {
             }
             Ok(Ok(QuestionReply::Declined)) => {
                 attempt.finish(QuestionOutcome::Declined);
-                Err(Error::Invalid("the owner declined to answer".to_owned()))
+                Err(Error::Invalid("the user declined to answer".to_owned()))
             }
             Ok(Ok(QuestionReply::Unavailable)) => {
                 attempt.finish(QuestionOutcome::Declined);
@@ -1759,7 +1852,7 @@ impl QuestionHost for ModelQuestionHost {
             Ok(Ok(_)) => {
                 attempt.finish(QuestionOutcome::Declined);
                 Err(Error::Invalid(
-                    "the owner returned an unknown reply".to_owned(),
+                    "the user returned an unknown reply".to_owned(),
                 ))
             }
         }

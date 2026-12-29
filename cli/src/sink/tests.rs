@@ -959,6 +959,7 @@ fn a_command_that_was_not_run_says_so_unless_quiet() {
                 call_id: "call_1".into(),
                 plugin: plugin.to_owned(),
                 reason: "`rm` is refused".to_owned(),
+                content: None,
             },
         ));
         assert_eq!(String::from_utf8(out.out).expect("text"), said, "{plugin}");

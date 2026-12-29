@@ -775,6 +775,36 @@ fn every_skill_help_topic_is_reachable() {
     assert!(help(HelpTopic::SkillLoad, Access::Human).contains("first 200 lines"));
 }
 
+#[test]
+fn workflow_names_one_or_lists_them() {
+    let workflow = |ask, json| Command::Workflow(WorkflowArgs { ask, json });
+    let review = || "review".to_owned();
+    for (argv, command) in [
+        (&["workflow"][..], workflow(Ask::List, false)),
+        (&["workflow", "ls", "-j"][..], workflow(Ask::List, true)),
+        (
+            &["workflow", "show", "review"][..],
+            workflow(Ask::Show(review()), false),
+        ),
+        (
+            &["workflow", "check", "--json", "review"][..],
+            workflow(Ask::Check(review()), true),
+        ),
+    ] {
+        assert_eq!(parse_args(argv).unwrap(), command, "{argv:?}");
+    }
+    for argv in [
+        &["workflow", "show"][..],
+        &["workflow", "check", "a", "b"][..],
+        &["workflow", "show", "--bogus", "a"][..],
+        &["workflow", "run", "review"][..],
+    ] {
+        assert!(parse_args(argv).is_err(), "{argv:?}");
+    }
+    let topic = parse_args(&["workflow", "check", "--help"]).unwrap();
+    assert_eq!(topic, Command::Help(HelpTopic::WorkflowCheck));
+}
+
 fn usage(session: Option<&str>, since: Option<&str>, json: bool) -> Command {
     Command::Usage(UsageArgs {
         session: session.map(str::to_owned),
@@ -3011,7 +3041,7 @@ fn an_agent_bash_call_cannot_change_approve_or_log_in_to_a_server_or_read_about_
             "{argv:?}: {fail}"
         );
         assert!(
-            !fail.hint.is_empty() && fail.hint.contains("ask a person"),
+            !fail.hint.is_empty() && fail.hint.contains("ask the user"),
             "{argv:?}: {}",
             fail.hint
         );

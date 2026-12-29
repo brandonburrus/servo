@@ -42,7 +42,7 @@ const KILL_SETTLE: Duration = Duration::from_secs(2);
 const MOST_TIMERS: u32 = 50;
 
 /// What the one after those is refused with.
-pub(crate) const TOO_MANY_TIMERS: &str = "50 timed wakes fired with nothing from the owner in between, so no more are armed until they \
+pub(crate) const TOO_MANY_TIMERS: &str = "50 timed wakes fired with nothing from the user in between, so no more are armed until they \
      send a message. End your turn and say where things stand";
 
 /// How the monitor tells the session a listener is still open.

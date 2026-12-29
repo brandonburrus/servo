@@ -60,7 +60,7 @@ happened and suggest the change. It reads what an attacker may have written, tho
 ## Consequences
 
 - The owner decides about their project, and one key does it.
-- Servo does not act for anybody here. The owner starts reflection or turns it on, a model finds the lesson, and Servo checks it and keeps what the rules allow.
+- Servo does not act for anybody here, as [ADR-0146](0146-the-model-or-the-user-acts.md) asks. The owner starts reflection or turns it on, a model finds the lesson, and Servo checks it and keeps what the rules allow.
 - More suggestions are wrong than if they waited, and each wrong one costs one key once.
 - A lesson that shows only in a command's output is missed.
 - A false memory can come from true words. It is cheap to undo, and it can go unseen for a while.
