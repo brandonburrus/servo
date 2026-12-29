@@ -415,7 +415,7 @@ async fn what_waits_in_a_session_is_in_the_dock_once_it_is_open() {
     desk.host.goes_on();
     desk.ready().await;
     desk.shows("theirs").await;
-    desk.shows("Not sent · left over").await;
+    desk.shows("Not sent: left over").await;
     assert!(desk.shared.app().status.busy());
 
     // The same for one that is opened in its place.
@@ -428,7 +428,7 @@ async fn what_waits_in_a_session_is_in_the_dock_once_it_is_open() {
     desk.host.open.comes_to(Ok(()));
     desk.sends("/new");
     desk.shows("another").await;
-    desk.shows("Not sent · left there").await;
+    desk.shows("Not sent: left there").await;
     assert!(!desk.screen().contains("theirs"));
 }
 
@@ -443,7 +443,7 @@ async fn what_was_not_sent_is_no_work_to_ask_about_on_leaving() {
     *desk.host.session().queue.lock().expect("not poisoned") = Some(queue);
     desk.host.goes_on();
     desk.ready().await;
-    desk.shows("Not sent · left over").await;
+    desk.shows("Not sent: left over").await;
     assert!(!desk.shared.app().status.busy());
     desk.sends("/quit");
     assert_eq!(desk.ends().await.expect("it leaves"), 0);

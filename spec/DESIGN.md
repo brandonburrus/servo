@@ -82,7 +82,7 @@ components:
   unsent-turn:
     textColor: "{colors.prose}"
     backgroundColor: "{colors.turn-band}"
-    marker: "◆ and Not sent · in {colors.warn-amber}"
+    marker: "◆ and Not sent: in {colors.warn-amber}"
   failed-turn:
     textColor: "{colors.prose}"
     backgroundColor: "{colors.turn-band}"
@@ -569,7 +569,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   up only the arrow is drawn, because counting would lay out every row between.
 - **New rows are counted, not shown.** While frozen, rows that arrive below the
   snapshot are counted on the transcript's bottom row, which holds nothing else
-  then: `↓ 7 new rows · Ctrl+End to follow` in `DIM` with the arrow in `ACCENT`.
+  then: `↓ 7 new rows, Ctrl+End to follow` in `DIM` with the arrow in `ACCENT`.
   The counter never inserts a row or moves the view; when the terminal is too
   narrow for the key hint it keeps `↓ 7 new rows`. Reaching the bottom or
   pressing `Ctrl+End` clears it. The `⋯` marker at the top of a scrolled
@@ -673,7 +673,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   the turn commits it and is drawn in the transcript where the turn read it; a
   line its turn never read moves to the front of the queued dock when that turn ends.
 - **Not sent:** a message that still waited when the session was last closed docks
-  above both, as `◆ Not sent · the words` with the mark and the label in `WARN`, on
+  above both, as `◆ Not sent: the words` with the mark and the label in `WARN`, on
   the same band: the two oldest, then `+ N more not sent`. It has no heading, because
   a heading in this dock says what is read next and nothing reads these. The
   label comes first so that a narrow row clips the words and not the label.
@@ -693,7 +693,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   while a typed `!` turns the field into a shell line), with two [lights](#prompt-lights) on it, text in `PROSE`.
 - **A message that waits is edited in the field**, which then says so on its top edge:
   `╭─ Editing queued message ──╮` with the border in `QUEUED`, or `Editing unsent
-  message` in `WARN`, the tone the message has in the dock. ` · 2 files` follows
+  message` in `WARN`, the tone the message has in the dock. ` with 2 files` follows
   when it carries some, because they are no part of the text and stay with it. The
   message is not in the dock meanwhile. A typed `!` still turns the border `SHELL`.
 - **Files that came back to the field with a message** are counted on the same edge, as
@@ -1544,7 +1544,7 @@ at the size of the band, so the two read as one kind of object.
   (`12–34 of 120` in `FAINT`) only while there is more than the page shows. The rows
   a short body leaves are rows of the box, never the transcript showing through.
 - **The keys are on the top edge and teach what the next key does.** A table:
-  `↑↓ move · Enter open · Esc close`; text: `↑↓ scroll · PgUp/PgDn page · Esc
+  `↑↓ move   Enter open   Esc close`; text: `↑↓ scroll   PgUp/PgDn page   Esc
   close`; an opened detail: the same with `Esc back`. At 60 columns the keys give way
   before the title does. The status line names the same three, with `Esc` as `Back`
   in a detail and `Close` everywhere else.
@@ -1930,6 +1930,10 @@ One row between the field and the status line, blank as a rule, for what needs t
 - What [automations](tech/automations.md#commands) ran since the last start, in `DIM` with what did not finish in `WARN`, until a line is sent.
 - The notice of a start, and that a backup model answers in place of the main one.
 - The adornments that a plugin puts below the field.
+
+**No dot joins what these lines say**, nor what the status line, the lines that wait above the field, and a list of keys
+say. A hint is a short sentence that names its command in `ACCENT`, as in `2 memories to approve, review them with /memory`.
+Keys stand apart by a wider gap.
 
 **What is only news fades out** once it was there long enough to read: the notice, the automations, the backup model, and what was just done. That
 is 80 ms for each character, 3 s at least and 8 s at most, while the terminal is in front where it says so. What waits for the person
