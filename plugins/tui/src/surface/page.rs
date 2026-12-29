@@ -144,26 +144,6 @@ pub(super) async fn attend(
     }
 }
 
-#[cfg(not(test))]
-mod hands {
-    pub(super) use crate::clipboard::copy;
-    pub(super) use crate::opener::open;
-}
-
-/// A test leaves the clipboard and the browser of the machine alone.
-#[cfg(test)]
-mod hands {
-    use crate::clipboard::Copied;
-
-    pub(super) async fn copy(_: &str) -> Result<Copied, String> {
-        Ok(Copied::Tool("a test"))
-    }
-
-    pub(super) async fn open(_: &str) -> Result<(), String> {
-        Err("a test opens nothing".to_owned())
-    }
-}
-
 /// Whether anything can be done on `page`, beyond looking at it.
 pub(super) fn has_actions(page: &Page) -> bool {
     let PageContent::Browser { browser, .. } = &page.content else {
@@ -283,5 +263,25 @@ impl Drop for Up {
         self.attends.abort();
         self.board.app().close_page(self.id);
         self.board.ask_for_frame();
+    }
+}
+
+#[cfg(not(test))]
+mod hands {
+    pub(super) use crate::clipboard::copy;
+    pub(super) use crate::opener::open;
+}
+
+/// A test leaves the clipboard and the browser of the machine alone.
+#[cfg(test)]
+mod hands {
+    use crate::clipboard::Copied;
+
+    pub(super) async fn copy(_: &str) -> Result<Copied, String> {
+        Ok(Copied::Tool("a test"))
+    }
+
+    pub(super) async fn open(_: &str) -> Result<(), String> {
+        Err("a test opens nothing".to_owned())
     }
 }
