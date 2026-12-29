@@ -198,9 +198,9 @@ pub(crate) fn printed(
         outline.lines
     );
     if outline.shown < outline.all {
-        let _ = write!(
+        let _ = writeln!(
             out,
-            "{} of {} headings. For all: grep -n '^#' \"{name}\"\n",
+            "{} of {} headings. For all: grep -n '^#' \"{name}\"",
             outline.shown, outline.all
         );
     }

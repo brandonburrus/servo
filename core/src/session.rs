@@ -110,7 +110,7 @@ use crate::shell::{
 };
 use crate::side_request::Summarizer;
 use crate::spending::{Budget, SessionSpending};
-use crate::steer::{Accepted, Steering};
+use crate::steer::{Accepted, Next, Steering};
 use crate::store::{TurnLock, is_chat};
 use crate::title::{NameRefusal, chosen_title};
 use crate::tree::Turnstile;
@@ -4429,8 +4429,15 @@ impl Session {
     ) -> ControlFlow<Verdict, bool> {
         let mut delivered = false;
         while !cancel.is_cancelled()
-            && let Some((text, typed, names, from, queue_id)) = self.turn.steering.next()
+            && let Some(next) = self.turn.steering.next()
         {
+            let Next {
+                text,
+                typed,
+                names,
+                from,
+                queue_id,
+            } = next;
             // An interrupt while it is read leaves it as it was typed, for the turn that
             // the task driving the session makes of it.
             let Some(read) = self.read_names(text, names, cancel).await else {

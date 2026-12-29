@@ -89,12 +89,11 @@ fn addresses(text: &str) -> impl Iterator<Item = Address> + '_ {
             let ended =
                 inner.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '*', ']', '}', '…']);
             let is_open = ended.matches('(').count() >= ended.matches(')').count();
-            let closed = if is_open {
+            if is_open {
                 ended
             } else {
                 ended.trim_end_matches([')', '.', ','])
-            };
-            closed
+            }
         })
         .filter(|word| is_address(word))
         .filter_map(|word| Address::read(word).ok())

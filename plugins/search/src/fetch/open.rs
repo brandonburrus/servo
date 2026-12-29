@@ -61,8 +61,8 @@ pub(crate) enum Failure {
     },
     /// The site sent on to another one.
     Moved {
-        from: Address,
-        to: Address,
+        from: Box<Address>,
+        to: Box<Address>,
     },
     TooManyMoves,
     Unreachable(String),
@@ -225,7 +225,10 @@ impl Reach {
                 })?;
                 let to = self.address(to)?;
                 if !address.same_site(&to) {
-                    return Err(Failure::Moved { from: address, to });
+                    return Err(Failure::Moved {
+                        from: Box::new(address),
+                        to: Box::new(to),
+                    });
                 }
                 address = to;
                 continue;
