@@ -60,38 +60,34 @@ async fn a_branch_that_cannot_be_opened_is_refused_and_can_be_tried_again() {
 async fn what_is_unusual_about_a_push_is_asked_first() {
     let world = World::new();
     let track = asked(&world).await;
-    let tip = world.commit("retry", ".github/ci.yml", "on: push\n", "Add checks");
+    let tip = world.commit("retry", "key.txt", "sk-secret\n", "Add a key");
     world.answer(None);
     let refused = open(&world, &track).await;
-    assert_eq!(refused, Err("the owner did not want it pushed".to_owned()));
+    assert_eq!(
+        refused,
+        Err("the user didn't want it opened, so leave it".to_owned())
+    );
     let question = &world.questions()[0];
     assert_eq!(
         question.title.as_deref(),
         Some("Push retry and open a pull request?")
     );
-    assert!(question.question.contains("Add checks"), "{question:?}");
+    assert!(question.question.contains("Add a key"), "{question:?}");
     assert!(
         question
             .look
             .warning
             .as_deref()
-            .is_some_and(|says| says.contains(".github/ci.yml"))
+            .is_some_and(|says| says.contains("looks like a secret"))
     );
     assert!(
         open(&world, &track)
             .await
             .expect_err("no more")
-            .contains("only once")
+            .contains("once the user has run /auto-merge")
     );
     let there = git(&world.hall.bare, &["branch", "--list", "retry"]);
     assert_eq!(there, "", "{tip} is not on GitHub");
-    track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
-    assert!(
-        world
-            .heard
-            .all()
-            .contains("the turn ended without a pull request")
-    );
 }
 
 #[tokio::test]
@@ -173,55 +169,6 @@ async fn only_so_many_branches_are_kept() {
 }
 
 #[tokio::test]
-async fn one_that_failed_can_be_tried_again_once_the_owner_writes() {
-    let world = World::new();
-    let track = asked(&world).await;
-    let refused = open(&world, &track).await.expect_err("refused");
-    assert!(refused.contains("is the default branch"), "{refused}");
-    track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
-    world.commit("retry", "b.txt", "b\n", "B");
-    world.gh_says("echo '{\"number\":330}'");
-    // A turn that the owner didn't start has no say in it.
-    track.state().turn = Some(TurnId::from("wake"));
-    let refused = open(&world, &track).await.expect_err("refused");
-    assert!(refused.contains("only in the turn that"), "{refused}");
-    track.turn_ended(&TurnId::from("wake"), TurnReason::Completed);
-
-    let says = track.tell().expect("the model hears of it");
-    assert!(says.contains("`auto-merge open` works again"), "{says}");
-    track.state().turn = Some(TurnId::from("other"));
-    track.turn_ended(&TurnId::from("other"), TurnReason::Completed);
-    track.state().turn = Some(TurnId::from("wake"));
-    assert!(open(&world, &track).await.is_err(), "that turn is over");
-    track.turn_ended(&TurnId::from("wake"), TurnReason::Completed);
-
-    assert_eq!(track.tell(), None, "it is told once");
-    track.state().turn = Some(TurnId::from("mine"));
-    open(&world, &track).await.expect("opened");
-    track.turn_ended(&TurnId::from("mine"), TurnReason::Completed);
-    track.tell();
-    track.state().turn = Some(TurnId::from("later"));
-    assert!(open(&world, &track).await.is_err(), "it is open already");
-}
-
-#[tokio::test]
-async fn what_the_owner_did_not_want_is_not_tried_again() {
-    let world = World::new();
-    let track = asked(&world).await;
-    open(&world, &track)
-        .await
-        .expect_err("on the default branch");
-    world.commit("retry", ".github/ci.yml", "on: push\n", "Add checks");
-    world.answer(None);
-    let refused = open(&world, &track).await;
-    assert_eq!(refused, Err("the owner did not want it pushed".to_owned()));
-    track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
-    assert_eq!(track.tell(), None);
-    track.state().turn = Some(TurnId::from("mine"));
-    assert!(open(&world, &track).await.is_err());
-}
-
-#[tokio::test]
 async fn a_pull_request_of_a_sha256_project_is_opened() {
     let world = World::shaped(Shape {
         format: crate::git::ObjectFormat::Sha256,
@@ -232,4 +179,47 @@ async fn a_pull_request_of_a_sha256_project_is_opened() {
     world.gh_says("echo '{\"number\":330}'");
     open(&world, &track).await.expect("opened");
     assert_eq!(world.head("retry"), tip);
+}
+
+#[tokio::test]
+async fn one_can_be_opened_in_a_later_turn_and_another_only_after_a_yes() {
+    let world = World::new();
+    let track = asked(&world).await;
+    let refused = open(&world, &track).await.expect_err("refused");
+    assert!(refused.contains("is the default branch"), "{refused}");
+    track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
+    assert_eq!(
+        world.heard.take(),
+        "No pull request is open yet. Auto-Merge starts once the model opens it"
+    );
+    world.commit("retry", ".github/ci.yml", "on: push\n", "B");
+    world.gh_says("echo '{\"number\":330}'");
+    let idle = open(&world, &track).await.expect_err("refused");
+    assert!(idle.contains("only while a turn of yours runs"), "{idle}");
+    let known = |number, branch: &str| {
+        let fake = crate::testing::Fake::new(number, branch);
+        world.hall.pulls.lock().unwrap().push(fake);
+    };
+    known(330, "retry");
+    track.state().turn = Some(TurnId::from("mine"));
+    open(&world, &track).await.expect("opened");
+    assert!(world.questions().is_empty());
+    let doubts = track.state().kept.followed[&330].doubts.clone();
+    assert!(
+        doubts.iter().any(|says| says.contains(".github/ci.yml")),
+        "{doubts:?}"
+    );
+    world.rest(&track);
+
+    // The owner asked for one.
+    world.commit("other", "c.txt", "c\n", "C");
+    world.answer(Some("Don't push"));
+    let refused = open(&world, &track).await.expect_err("refused");
+    assert_eq!(refused, "the user didn't want it opened, so leave it");
+    world.answer(Some("Push and open it"));
+    known(331, "other");
+    world.gh_says("echo '{\"number\":331}'");
+    open(&world, &track).await.expect("opened");
+    assert_eq!(world.questions()[1].look.warning, None);
+    assert!(track.state().kept.followed.contains_key(&331));
 }

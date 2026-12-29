@@ -22,7 +22,8 @@ async fn what_is_new_is_told_with_its_files_and_words() {
     let says: Vec<&str> = new.commits.iter().map(|(_, says)| says.as_str()).collect();
     assert_eq!(says, ["Add x", "Add b"]);
     assert_eq!(new.files, [".github/x.yml", "b.txt"]);
-    assert_eq!(new.workflows().count(), 1);
+    let says = "It changes .github/x.yml, which decides what the checks do";
+    assert_eq!(new.changes_checks().as_deref(), Some(says));
     let adds = new.adds.as_deref().expect("not too much");
     for part in ["password", "In long", "on: push", "you@example.com"] {
         assert!(adds.contains(part), "{part}: {adds}");
@@ -63,7 +64,11 @@ async fn a_branch_behind_or_apart_is_told() {
     let apart = store
         .compare(&world.ctx(), "retry", Some(&onto), "main")
         .await;
-    assert_eq!(apart, Ok(Compared::Apart));
+    let Ok(Compared::Apart(mine)) = apart else {
+        panic!("{apart:?}");
+    };
+    assert_eq!(mine.commits.len(), 1, "{mine:?}");
+    assert_eq!(mine.commits[0].1, "Mine");
     // The project gets what it lacks, under a name of Servo's.
     let give = [("retry", "refs/servo/auto-merge/312/head")];
     store.hand_in(&world.ctx(), &give).await.expect("handed in");

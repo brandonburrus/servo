@@ -55,7 +55,7 @@ async fn the_list_says_what_each_waits_for_and_opens_one() {
 }
 
 #[tokio::test]
-async fn one_page_has_the_fixes_and_the_settings() {
+async fn one_page_has_the_pushes_and_the_settings() {
     let world = World::new();
     world.opened(312, "retry");
     world.on_github(312, |pull| {
@@ -71,7 +71,10 @@ async fn one_page_has_the_fixes_and_the_settings() {
     let screen = Screen::doing([Does::Act(HAND, "T_1"), Does::Act("close", "")]);
     show(&world, &screen, None).await.expect("shown");
     let page = drawn(&screen.pages.lock().unwrap()[1]);
-    assert!(page.contains("fixing"), "{page}");
+    assert!(
+        page.contains("the model sees to a failed check: macOS"),
+        "{page}"
+    );
     assert!(
         page.contains("❝ @eve: upload.rs, line 88  not given to the model"),
         "{page}"
@@ -85,6 +88,7 @@ async fn one_page_has_the_fixes_and_the_settings() {
     assert!(handed.contains("T_1"));
 
     let commit = world.commit("retry", "fix.txt", "x\n", "Fix the test");
+    track.push_now(None, true).await.expect("pushed");
     track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
     world.on_github(312, |pull| {
         pull.checks = vec![("macOS".to_owned(), "SUCCESS")];
@@ -95,7 +99,7 @@ async fn one_page_has_the_fixes_and_the_settings() {
     let short = crate::pull::short(&commit);
     assert!(page.contains(&format!("✓ {short} Fix the test")), "{page}");
     assert!(
-        page.contains("Fixes merge conflicts, failed checks and review comments"),
+        page.contains("Looks after failed checks, review comments and conflicts"),
         "{page}"
     );
 }
@@ -168,7 +172,7 @@ async fn it_is_printed_where_no_page_can_be_shown() {
     for part in [
         "https://github.com/you/shop/pull/312",
         "- Conflicts: none with main",
-        "0 of 5 fixes and $0.00 of $10.00 used before Servo pauses",
+        "0 of 5 pushes and $0.00 of $10.00 used before Servo pauses",
     ] {
         assert!(said.contains(part), "{part}: {said}");
     }

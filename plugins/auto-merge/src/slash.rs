@@ -17,16 +17,16 @@ use crate::words::{self, Asked};
 use crate::work::Way;
 
 const SUMMARY: &str =
-    "Take this session's pull requests to a merge: fix what is in the way, then ask you.";
+    "Have the model take this session's pull requests to a merge, and ask you before it.";
 const USAGE: &str =
     "[PR#...] [conflicts] [ci] [comments] [resolve] [reply] [all] [merge=none|ask|auto]";
-const DETAILS: &str = "Servo watches the pull request on GitHub, has the model fix what you allow, pushes the \
-     fixes, and merges once everything is ready: never, after asking you, or by itself. If there \
-     is no pull request yet, the model prepares one.\n\n\
+const DETAILS: &str = "Servo watches the pull request on GitHub and wakes the model for what is new. The model \
+     fixes it, pushes, and answers comments. Servo merges once everything is ready: never, after \
+     asking you, or by itself. If there is no pull request yet, the model opens one.\n\n\
      - `/auto-merge` starts with your defaults, which you choose the first time\n\
      - `/auto-merge 312` is about that pull request\n\
-     - `/auto-merge ci` does only what you name, so it fixes failed checks and doesn't merge\n\
-     - `/auto-merge all merge=auto` fixes everything and merges without asking";
+     - `/auto-merge ci` wakes it only for failed checks, and doesn't merge\n\
+     - `/auto-merge all merge=auto` wakes it for everything and merges without asking";
 
 pub(crate) struct AutoMergeSlash {
     pub(crate) hub: Arc<Hub>,
@@ -64,14 +64,14 @@ impl SlashCommand for AutoMergeSlash {
                 .with_usage("[PR#]")
                 .with_details(
                     "Lists this session's pull requests with what each waits for. With a number, \
-                     or with only one, it shows what is in the way of the merge, the fixes so \
+                     or with only one, it shows what is in the way of the merge, the pushes so \
                      far, and the settings, which you can change there.",
                 ),
             CommandDoc::new("stop", "Turn it off")
                 .with_usage("[PR#...]")
                 .with_details(
-                    "Turns auto-merge off for the pull requests you name, or for all. A fix that \
-                     runs is interrupted. Commits that were pushed stay.",
+                    "Turns auto-merge off for the pull requests you name, or for all. A turn \
+                     that Servo started for it is interrupted. Commits that were pushed stay.",
                 ),
             CommandDoc::new("configure", "Change your defaults").with_details(
                 "Opens the settings that a pull request starts with. Those that auto-merge is on \
@@ -219,7 +219,7 @@ impl Run<'_> {
 
     async fn stop(&self, numbers: Vec<u64>) -> Said<()> {
         let on: Vec<u64> = self.track.state().kept.followed.keys().copied().collect();
-        self.track.state().again = None;
+        self.track.state().opening = None;
         if on.is_empty() {
             return Err("Auto-Merge is not on for any pull request".to_owned());
         }
@@ -415,7 +415,7 @@ async fn agreed(services: &dyn FrontendServices, title: &str, yes: &str) -> Said
     Ok(picked.map_err(|error| error.to_string())? == Some(1))
 }
 
-/// Turn it off for `number`, and interrupt a fix of it.
+/// Turn it off for `number`, and interrupt its turn.
 pub(crate) async fn stop(track: &Arc<Track>, session: &Arc<dyn SessionHandle>, number: u64) {
     let runs = {
         let state = track.state();
@@ -423,7 +423,7 @@ pub(crate) async fn stop(track: &Arc<Track>, session: &Arc<dyn SessionHandle>, n
             .running
             .as_ref()
             .filter(|running| running.number == number);
-        fix.is_some_and(|fix| fix.ended.is_none() && state.turn.as_ref() == Some(&fix.turn))
+        fix.is_some_and(|fix| state.turn.as_ref() == Some(&fix.turn))
     };
     track.stop(number).await;
     if runs {
