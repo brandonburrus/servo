@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import type { Host, StoreFile } from "../model/host";
 import { changes } from "./scene-changes";
+import { files } from "./scene-files";
 import { COMMANDS, MODELS, ROOTS, ROWS, SCENES, SPACES, type Scene } from "./scene-data";
 
 /**
@@ -31,9 +32,13 @@ export class SceneHost implements Host {
     const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: { id?: string } };
     if (id === undefined || !method || this.scene.isSilent) return;
     queueMicrotask(() => {
-      const result = this.answer(method, params);
-      // What has to wait, such as a page that is open, is not answered.
-      if (result !== undefined) this.say({ id, result });
+      try {
+        const result = this.answer(method, params);
+        // What has to wait, such as a page that is open, is not answered.
+        if (result !== undefined) this.say({ id, result });
+      } catch (error) {
+        this.say({ id, error: { code: -32000, message: (error as Error).message } });
+      }
       if (method === "session.view.open") this.play();
     });
   }
@@ -56,7 +61,10 @@ export class SceneHost implements Host {
       case "models.list":
       case "session.session.models": return MODELS;
       case "session.permission.covers": return { covers: true };
-      default: return this.changes(method.replace(/^session\./, ""), (params as { params?: object }).params ?? params);
+      default: {
+        const asked = ((params as { params?: object }).params ?? params) as Record<string, unknown>;
+        return files(method, asked) ?? this.changes(method.replace(/^session\./, ""), asked);
+      }
     }
   }
   private asked = 0;

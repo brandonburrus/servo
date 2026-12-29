@@ -59,7 +59,7 @@ const block = <Kind extends Servo.Block["kind"]>(
   last += 1;
   return { id: `${last}.0`, order: last * 4096, state: "done", text: "", kind, ...it, ...common } as unknown as Servo.Block;
 };
-const user = (message: string) => block("user", { message });
+const user = (message: string, more: Partial<Said<"user">> = {}) => block("user", { message, ...more });
 const reply = (markdown: string) => block("reply", { markdown });
 const thought = (ms: number, markdown: string) =>
   block("thought", { markdown, took_ms: ms }, { folds: true, counts: { thought_ms: ms }, text: "Thought" });
@@ -251,6 +251,17 @@ export const SCENES: Record<string, Scene> = {
       command("Running the integration tests", "cargo test -p api --test limits", { ran: "running" }, { state: "live", folds: false, at: ago(0.7) }),
     ],
     queue: [{ id: "q1", text: "Then add it to the changelog", turn_id: "t" }],
+  },
+  files: {
+    session: "hooks", cost: 0.12e12, full: 9,
+    blocks: [
+      user("Limit each key to 100 requests a minute, as in @requests.png, and tell the caller when to try again. See @src/ratelimit.rs and #398.", {
+        attachments: [{ blob: "sha256:chart", media_type: "image/svg+xml", name: "requests.png" }],
+        files: [{ path: "src/ratelimit.rs", lines: 19 }, { path: "#398", kind: "issue", state: "open", title: "One client can take all the workers" }],
+      }),
+      reply("Each key now gets 100 requests a minute. A call over the limit is answered with `429` and says in `Retry-After` how long to wait."),
+      end(64_000),
+    ],
   },
   thinking: {
     session: "rate", cost: 1.84e12, full: 38, isWorking: true,

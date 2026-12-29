@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { Conversation } from "../src/model/conversation";
 import { Desk } from "../src/model/desk";
@@ -17,6 +17,10 @@ async function begin(world: World, text: string): Promise<{ desk: Desk; it: Conv
 }
 const ends = (it: Conversation) =>
   until("the turn ends", () => linesOf(it).at(-1)?.startsWith("end") === true);
+
+const PNG = Uint8Array.from(
+  atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (it) => it.charCodeAt(0),
+);
 
 /** The app's state against a real `servo rpc`. */
 describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
@@ -50,6 +54,78 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
           linesOf(again).slice(-3).join("|") === "user: Once more|reply: Again.|end: completed");
       },
     ));
+
+  test("sends files with a message, takes them back, and shows them once they are stored", () =>
+    inWorld(
+      [{ run: ["sleep 2"] }, { text: "Seen." }, { text: "Seen too." }],
+      async (world) => {
+        writeFileSync(`${world.project}/notes.md`, "one\ntwo\nthree\n");
+        writeFileSync(`${world.home}/shot.png`, PNG);
+        const desk = await world.desk();
+        const it = desk.newConversation(await desk.add(world.project));
+        desk.shows(it);
+        const found = await it.findNames("no");
+        expect(found.files).toEqual(["notes.md"]);
+        expect((await it.numbers()).absent).toBe(true);
+
+        it.write("Compare @notes.md:2-3 with ");
+        it.attach([{ path: `${world.home}/shot.png` }, { name: "", bytes: PNG }]);
+        // It waits for the files that are still read.
+        it.send();
+        await until("it works", () => it.isWorking);
+        expect(it.draft).toBe("");
+        it.write("And @notes.md");
+        it.send("queue");
+        it.attach([{ name: "", bytes: Uint8Array.from([...PNG, 1]) }]);
+        await until("it is attached", () => it.draft === "@pasted-1.png ");
+        it.write(`${it.draft}goes too`);
+        it.send("queue");
+        await until("both wait", () => it.queue.length === 2);
+        it.takeBack(it.queue[1]!.id);
+        await until("one is back", () => it.draft === "@pasted-1.png goes too");
+        expect(it.attached.map((one) => one.tag)).toEqual(["@pasted-1.png"]);
+        it.send("queue");
+        await until("all were sent", () => linesOf(it).filter((line) => line.startsWith("user:")).length === 3);
+        await ends(it);
+
+        const said = it.transcript.rows.flatMap((row) => (row.kind === "block" && row.block.kind === "user" ? [row.block] : []));
+        expect(said[0]!.message).toBe("Compare @notes.md:2-3 with @shot.png @pasted-1.png");
+        // The same bytes go once.
+        expect(said.map((one) => one.attachments?.length ?? 0)).toEqual([1, 0, 1]);
+        expect(said[0]!.files?.[0]).toMatchObject({ path: "notes.md", range: { first: 2, last: 3 } });
+        expect(said[1]!.files?.[0]).toMatchObject({ path: "notes.md", lines: 3 });
+        const { blob, media_type } = said[0]!.attachments![0]!;
+        expect(it.pictures.now(blob)).toBeTruthy();
+
+        desk.leaves(it);
+        const other = await world.desk("other");
+        const again = other.conversation(it.session!)!;
+        other.shows(again);
+        await until("it is read", () => again.isLoaded);
+        const url = await again.pictures.of(blob, media_type);
+        expect(new Uint8Array(await (await fetch(url!)).arrayBuffer())).toEqual(PNG);
+      },
+    ));
+
+  test("gives a message back with its files when it was not sent", () =>
+    inWorld([], async (world) => {
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      desk.shows(it);
+      it.write("see ");
+      it.attach([{ path: "gone.png" }]);
+      it.send();
+      await until("it says why", () => it.notice !== null);
+      expect(it.notice!.message).toContain("gone.png");
+      expect([it.draft, it.sentCount]).toEqual(["see ", 0]);
+
+      it.attach([{ name: "", bytes: PNG }]);
+      await until("it is attached", () => it.attachedCount === 1);
+      await it.set({ model: "nobody/nothing" });
+      it.send();
+      await until("it is back", () => it.draft === "see @pasted-1.png");
+      expect(it.attachedCount).toBe(1);
+    }));
 
   test("asks before a command, and goes on as the owner says", () =>
     inWorld(
