@@ -334,14 +334,34 @@ tasks:
       - python3 -m unittest discover -s scripts/tests
 
   spec:roadmap:
-    desc: Rewrite the tables in spec/ROADMAP.md from spec/roadmap/, and print the next free IDs
+    desc: Print the milestones, open features, and epics from spec/roadmap/, and the next free IDs
+    silent: true
     cmds:
       - python3 scripts/roadmap.py spec
 
+  spec:adrs:
+    desc: Print every decision record with its status and what it amends, and the next free number
+    silent: true
+    cmds:
+      - python3 scripts/spec-adrs.py spec
+
+  spec:log:
+    desc: Print the spec's log, newest first, from the files in spec/log/ and the old spec/log.md
+    silent: true
+    cmds:
+      - python3 scripts/spec-log.py spec
+
+  spec:log:move:
+    desc: Move the entries this branch added to spec/log.md into spec/log/ (task spec:log:move -- what-changed)
+    cmds:
+      - python3 scripts/spec-log.py spec --move {{.CLI_ARGS}}
+
   spec:lint:
-    desc: Check roadmap IDs, checkboxes, relative links, roadmap line length, and the acceptance test list
+    desc: Check roadmap IDs, checkboxes, relative links, line length, acceptance tests, ADR numbers, and log entries
     cmds:
       - python3 scripts/spec-lint.py spec
+      - python3 scripts/spec-adrs.py --check spec
+      - python3 scripts/spec-log.py --check spec
 
   spec:check:
     desc: Run every spec check, as the Spec CI job does

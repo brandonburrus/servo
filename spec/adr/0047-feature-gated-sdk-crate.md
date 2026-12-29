@@ -12,6 +12,7 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T15:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
+**Amends**: [ADR-0010](0010-publishable-crates.md)
 
 ## Context
 
