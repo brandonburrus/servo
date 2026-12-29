@@ -28,7 +28,7 @@ use servo_agent_sdk::{
     BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, ConfigApplied, ContentPart,
     Delivery, EndReason, Error, EventPayload, EventStream, FileDiff, HistoryPage, HostedJob,
     HostedWork, Input, JobPost, LineOutcome, ModelInfo, PluginLine, Provider, QuestionId,
-    QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver, SessionError,
+    QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, RunTerms, SessionDriver, SessionError,
     SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing, StartRequest,
     TurnOutcome, Viewed, WakeTrigger, WatchFrom, Watched, Withdrawal, display_safe,
 };
@@ -874,6 +874,12 @@ fn check_from(input: &Input) -> Result<()> {
     if let Some(id) = &input.send_id {
         check_send_id(id)?;
     }
+    for text in &input.beside {
+        check_outside_name(&text.from)?;
+    }
+    if let Some(terms) = &input.terms {
+        check_terms(input, terms)?;
+    }
     let Some(from) = &input.from else {
         return Ok(());
     };
@@ -885,6 +891,21 @@ fn check_from(input: &Input) -> Result<()> {
         "text from somewhere else names no files and no skills, and has no lines of a file"
             .to_owned(),
     ))
+}
+
+/// Refuse a run that a message cannot begin.
+fn check_terms(input: &Input, terms: &RunTerms) -> Result<()> {
+    let why = if input.from.is_some() {
+        "a run begins with a message of the owner's, and not with text from somewhere else"
+    } else if input.send_id.is_some() {
+        // It would be written down as one that waits, without its terms.
+        "a message that a run begins with has no send_id"
+    } else if terms.output_schema.is_some() || terms.approve.is_some() {
+        "a run in a session that is open already has no output_schema and no approve"
+    } else {
+        return Ok(());
+    };
+    Err(Error::Invalid(why.to_owned()))
 }
 
 impl Driven {
@@ -1172,6 +1193,11 @@ impl SessionDriver for Driven {
         // the turn it joins is already holding the one that keeps the session busy.
         reached_itself(&self.hosted.id())?;
         check_from(&input)?;
+        if input.terms.is_some() {
+            return Err(Error::Invalid(
+                "a run begins with a turn of its own, so send its message instead".to_owned(),
+            ));
+        }
         let message = self.accept(input).await?;
         self.idle.begin();
         let (reply, answer) = oneshot::channel();
@@ -2732,11 +2758,16 @@ async fn run(
     let attention = &watch.attention;
     let Pending {
         turn,
-        message,
+        mut message,
         source,
         answer,
         start,
     } = pending;
+    let beside = std::mem::take(&mut message.input.beside);
+    let has_beside = !beside.is_empty();
+    for text in beside {
+        session.read_beside_first(text.from, text.text);
+    }
     if let Some(reply) = start {
         let started = turn.clone();
         session.on_turn_started(move |outcome| {
@@ -2874,6 +2905,9 @@ async fn run(
             }));
         }
     };
+    if has_beside {
+        session.forget_beside();
+    }
     let truncated = session.last_reply_truncated();
     let refused = session.last_reply_refused();
     // Input steered into this turn that it ended without reading, because it was
@@ -3143,6 +3177,9 @@ fn serve_while_running(
 fn admitted(call: Call, waits: bool, queue: &Queue, idle: &Idle) -> Option<Call> {
     let call = unrepeated(call, queue, idle)?;
     let checked = match &call {
+        Call::Send { message, .. } if waits && message.input.terms.is_some() => Err(Error::Busy(
+            "a turn runs or waits already, so no run can begin now".to_owned(),
+        )),
         Call::Send { message, .. } | Call::Steer { message, .. } => {
             queue.steering.admit(&message.input)
         }
@@ -3454,7 +3491,14 @@ async fn serve(
     idle: &Arc<Idle>,
 ) -> Served {
     match call {
-        Call::Send { message, reply } => {
+        Call::Send { mut message, reply } => {
+            if let Some(terms) = message.input.terms.take()
+                && let Err(why) = session.begin_run(*terms)
+            {
+                idle.finish(None);
+                let _ = reply.send(Err(why));
+                return Served::Continue;
+            }
             if queue.is_empty() {
                 enqueue_next(message, ids, queue, idle, reply);
             } else {

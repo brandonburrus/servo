@@ -1048,7 +1048,7 @@ impl Attended<'_> {
                     self.refuse(ticket, &error, STEER_AGAIN);
                 }
             }
-            Came::Queue(answer) => self.decided(answer, shown),
+            Came::Queue(answer) => self.decided(*answer, shown),
             Came::Done {
                 done: Err(error),
                 hint,

@@ -8361,7 +8361,10 @@ fn a_question_about_a_workflow_explains_its_choices() {
     assert_eq!(frame.hue(first, y), hue(Role::Dim));
     assert_eq!(frame.find("Servo changes it").0, first);
     assert_eq!(frame.hue(first, y + 1), hue(Role::Dim));
-    frame.find("› Fix it");
+    let selected = palette().style(Role::Selected).bg;
+    let (x, y) = frame.find("Fix it");
+    assert_eq!(frame.style(x, y).bg, selected);
+    assert_ne!(frame.style(x, y - 1).bg, selected);
 }
 
 /// A multi-select question marks its choices like a Markdown task list, keeps the

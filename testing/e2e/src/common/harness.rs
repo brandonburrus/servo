@@ -238,9 +238,20 @@ const NOTIFIED: &str = "#!/bin/sh\nfor argument; do title=$line; line=$argument;
 const SERVED: &str = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/.services\"\n\
                       case $1 in print) echo 'state = running' ;; *) echo active ;; esac\n";
 
+/// Answers as `gh` does, with the files that a test put in `$HOME/.hub`. Without that folder
+/// it has no login.
+#[cfg(unix)]
+const HUB: &str = "#!/bin/sh\n\
+                   if ! test -d \"$HOME/.hub\"; then echo 'run: gh auth login' >&2; exit 4; fi\n\
+                   case \"$*\" in\n\
+                   *'object(oid:'*) cat \"$HOME/.hub/checks\" ;;\n\
+                   *graphql*) cat \"$HOME/.hub/search\" ;;\n\
+                   *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;\n\
+                   esac\n";
+
 /// A folder with the programs that show a notification of the system, which only write it
-/// down in [`notified`], and those that run services, which only write down in [`services`]
-/// what they are asked. It comes first on the `PATH` of everything a test starts, or a
+/// down in [`notified`], those that run services, which only write down in [`services`] what
+/// they are asked, and a `gh` that has the login of nobody. It comes first on the `PATH` of everything a test starts, or a
 /// session that nobody shows would put something on the screen of whoever runs the tests.
 pub fn notifiers() -> PathBuf {
     let this = std::env::current_exe().expect("this program");
@@ -252,6 +263,7 @@ pub fn notifiers() -> PathBuf {
         ("notify-send", NOTIFIED),
         ("systemctl", SERVED),
         ("launchctl", SERVED),
+        ("gh", HUB),
     ] {
         use std::os::unix::fs::PermissionsExt;
         let program = folder.join(name);

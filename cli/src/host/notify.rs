@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use servo_agent_core::host::{HostNews, NewsKind};
 use servo_agent_sdk::{
-    AttentionKind, Notifications, OwnerNotice, OwnerNotices, SessionHandle, TransientPayload,
+    AttentionKind, EventPayload, Notifications, OwnerNotice, OwnerNotices, RunTells, SessionHandle,
+    TransientPayload,
 };
 use tokio::process::Command;
 use tokio::task::JoinSet;
@@ -25,6 +26,9 @@ pub(super) struct Telling {
     by: Option<Arc<dyn Notify>>,
     /// What they want to be told of.
     of: Notifications,
+    /// Which ends of the run they want to be told of that began with a message, and whether it
+    /// still goes on. It counts until somebody says something else.
+    run: Option<(RunTells, bool)>,
     notices: OwnerNotices,
     news: Option<HostNews>,
     /// The notifications that are on their way.
@@ -36,15 +40,34 @@ impl Telling {
         Self {
             by,
             of,
+            run: None,
             notices: OwnerNotices::default(),
             news: None,
             sending: JoinSet::new(),
         }
     }
 
+    /// Take in what the log of the session has, with or without a surface that shows it.
+    pub(super) fn follow(&mut self, event: &EventPayload) {
+        match event {
+            EventPayload::RunStarted { terms } => self.run = terms.tells.map(|tells| (tells, true)),
+            EventPayload::RunEnded { .. } => {
+                if let Some((_, goes_on)) = &mut self.run {
+                    *goes_on = false;
+                }
+            }
+            EventPayload::UserMessage { .. } => self.run = self.run.filter(|(_, goes_on)| *goes_on),
+            _ => {}
+        }
+    }
+
     /// Take in something that happened in `session` while no surface showed it.
     pub(super) fn happened(&mut self, session: &dyn SessionHandle, what: &TransientPayload) {
-        let Some(notice) = self.of.notice(what) else {
+        let of = match self.run {
+            Some((tells, _)) => told_of(self.of, tells),
+            None => self.of,
+        };
+        let Some(notice) = of.notice(what) else {
             return;
         };
         let kind = match notice.kind {
@@ -90,6 +113,21 @@ impl Telling {
         self.sending
             .spawn(async move { by.notify(&title, &notice.line).await });
     }
+}
+
+/// What of `all` the owner is told of a run of which they want to hear these ends.
+pub(super) fn told_of(all: Notifications, tells: RunTells) -> Notifications {
+    let (error, finished) = match tells {
+        RunTells::Problems => (true, false),
+        RunTells::Never => (false, false),
+        _ => (true, true),
+    };
+    let mut told = all;
+    told.error &= error;
+    told.finished &= finished;
+    // The owner waits for a turn of their own, and here they asked to be told of each.
+    told.min_work_s = 0;
+    told
 }
 
 /// Shows a notification outside of any terminal.

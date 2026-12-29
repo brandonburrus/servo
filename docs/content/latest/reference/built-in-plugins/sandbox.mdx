@@ -69,6 +69,9 @@ the resolved user config file (`SERVO_CONFIG`, otherwise
 `<servo_home>/config.json`) is protected wherever it points, with the `.lock`
 file beside it. So is the shared user config, `~/.agents/servo.json`.
 
+In `automations`, `state.json`, `log`, and `checks` are protected. Commands can read the automations and their
+scripts beside them, but can't write them.
+
 `sandbox.read_deny` adds read-denied credential and history paths, defaulting to
 `~/.aws`, `~/.azure`, `~/.boto`, `~/.cargo/credentials`,
 `~/.cargo/credentials.toml`, `~/.config/doctl`, `~/.config/gcloud`,

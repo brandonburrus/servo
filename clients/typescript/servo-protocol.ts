@@ -521,6 +521,11 @@ export interface AutomationRun {
   /** The `id` of the item that started it. Absent for one that a time or a person started. */
   item?: string | null;
   name: string;
+  /**
+   * What kind of thing started it, in words that go on from "it was started by", such as
+   * `a failed check on GitHub`.
+   */
+  trigger?: string | null;
 }
 
 /** A stretch of a file. */
@@ -3048,6 +3053,8 @@ export interface EventRunStarted {
   approve?: ApprovalPolicy | null;
   /** How long a question waits before it is refused, also while somebody is there. */
   ask_timeout_ms?: number | null;
+  /** The automation whose run it is, when one started it. */
+  automation?: AutomationRun | null;
   /** What started the run, in the words of whoever did. */
   from?: string | null;
   /** What the session and everything below it may spend. */
@@ -3063,6 +3070,14 @@ export interface EventRunStarted {
   on_ask?: OnAsk | null;
   /** The JSON Schema the answer has to fit. */
   output_schema?: { [key: string]: JsonValue } | null;
+  /**
+   * The mode of the run, in a session that has one of its own: the stricter of the two
+   * holds. What the owner allowed in the session before the run does not count in it, and
+   * neither does what they said there.
+   */
+  permissions?: PermissionMode | null;
+  /** Which ends the owner is told of. Absent for what their config says. */
+  tells?: RunTells | null;
 }
 
 export interface EventRunEnded {
@@ -4914,6 +4929,16 @@ export interface OutsideBlock {
   msg_id?: MsgId | null;
   queue_id?: QueueId | null;
   steered?: boolean;
+}
+
+/**
+ * Text that goes along with a message and is not its sender's: an issue, say, or what a
+ * check found.
+ */
+export interface OutsideText {
+  /** Where it came from, as in `Input::from`. */
+  from: string;
+  text: string;
 }
 
 /**
@@ -6859,6 +6884,54 @@ export type RunState =
   | "needs_you"
   | NewerWord;
 
+/** Which ends of a run the owner is told of. */
+export type RunTells =
+  | "never"
+  /** Each of them. */
+  | "always"
+  /** The ones that did not go well. */
+  | "problems"
+  | NewerWord;
+
+/**
+ * What a run holds its session to until it ends. After that the session has what its
+ * config says again.
+ */
+export interface RunTerms {
+  /**
+   * How requests to go past the sandbox are answered, when whoever started the run
+   * said so.
+   */
+  approve?: ApprovalPolicy | null;
+  /** How long a question waits before it is refused, also while somebody is there. */
+  ask_timeout_ms?: number | null;
+  /** The automation whose run it is, when one started it. */
+  automation?: AutomationRun | null;
+  /** What started the run, in the words of whoever did. */
+  from?: string | null;
+  /** What the session and everything below it may spend. */
+  limits?: SpendLimits;
+  /**
+   * How long the run may work, without the time in which a question of it
+   * waits for the owner. After a crash it starts over with the session.
+   */
+  max_active_ms?: number | null;
+  /** How long the run may take, counted from when it began. */
+  max_time_ms?: number | null;
+  /** What becomes of a question. Absent when whoever started the run did not say. */
+  on_ask?: OnAsk | null;
+  /** The JSON Schema the answer has to fit. */
+  output_schema?: { [key: string]: JsonValue } | null;
+  /**
+   * The mode of the run, in a session that has one of its own: the stricter of the two
+   * holds. What the owner allowed in the session before the run does not count in it, and
+   * neither does what they said there.
+   */
+  permissions?: PermissionMode | null;
+  /** Which ends the owner is told of. Absent for what their config says. */
+  tells?: RunTells | null;
+}
+
 /** The work a host has under way. */
 export interface Running {
   /** How many agents work or wait for a slot. */
@@ -6973,6 +7046,11 @@ export interface SendInput {
    */
   attachments?: AttachmentId[];
   /**
+   * What is read right after it, as words that are not its sender's: see
+   * `Input::beside`.
+   */
+  beside?: OutsideText[];
+  /**
    * Lines of files that the person selected: see
    * `Input::excerpts`. An agent takes none.
    */
@@ -7001,6 +7079,11 @@ export interface SendInput {
    * same message again with the same name, and it is sent once.
    */
   send_id?: QueueId | null;
+  /**
+   * What the session is held to for a run that begins with this message: see
+   * `Input::terms`. Refused as `busy` while anything is at work.
+   */
+  terms?: RunTerms | null;
   text: string;
   /**
    * The line as the person typed it, when `text` is not that: see

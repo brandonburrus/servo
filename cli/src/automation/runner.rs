@@ -79,14 +79,7 @@ pub(super) fn find(line: &str, cwd: &Path, home: &Path, path: &OsStr) -> Result<
         }
         let name = next.filter(|name| !name.starts_with('-') && !name.contains(['=', '/']));
         let name = name.ok_or("its first line names no program after env")?;
-        let mut folders = std::env::split_paths(path).filter(|folder| folder.is_absolute());
-        let found = folders.find_map(|folder| {
-            let file = folder.join(name);
-            let runs =
-                fs::metadata(&file).is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0);
-            runs.then_some(file)
-        });
-        found.ok_or_else(|| format!("{name} is not on your PATH"))?
+        on_path(name, path).ok_or_else(|| format!("{name} is not on your PATH"))?
     } else {
         PathBuf::from(first)
     };
@@ -118,6 +111,24 @@ pub(super) fn find(line: &str, cwd: &Path, home: &Path, path: &OsStr) -> Result<
         .with_args(args)
         .with_package(package)
         .with_sha256(sha256))
+}
+
+/// The `gh` of an owner whose `PATH` is `path`, for work in `cwd`, unless a command could have
+/// put it there.
+pub(super) fn gh(cwd: &Path, home: &Path, path: &OsStr) -> Result<PathBuf, String> {
+    let gh = on_path("gh", path).ok_or("gh is not installed")?;
+    // As it is named: what it leads to has the version of a package in its path.
+    Open::new(cwd, home)?.refuse(&gh).map(|()| gh)
+}
+
+/// The first program `name` in the folders of `path`.
+fn on_path(name: &str, path: &OsStr) -> Option<PathBuf> {
+    let mut folders = std::env::split_paths(path).filter(|folder| folder.is_absolute());
+    folders.find_map(|folder| {
+        let file = folder.join(name);
+        let runs = fs::metadata(&file).is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0);
+        runs.then_some(file)
+    })
 }
 
 /// Where the program of `runner` is now, or in words why it is another one.

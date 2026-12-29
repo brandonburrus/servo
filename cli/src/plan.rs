@@ -236,6 +236,25 @@ impl Role {
             })
             .collect()
     }
+
+    /// Those of `offered` that the session has only while an automation's run is at work in
+    /// it. One that an automation started has them anyway, and no agent has them.
+    fn run_commands(
+        &self,
+        offered: &[RegisteredCommand],
+        read_only: bool,
+    ) -> Vec<RegisteredCommand> {
+        if self.automation() || !matches!(self, Self::Top { .. }) {
+            return Vec::new();
+        }
+        offered
+            .iter()
+            .filter(|registered| registered.automation_only())
+            .filter(|registered| self.keeps(&registered.spec().name))
+            .filter(|registered| !read_only || registered.command().honors_read_only())
+            .cloned()
+            .collect()
+    }
 }
 
 /// How the session's command socket is brought up.
@@ -493,14 +512,13 @@ impl SessionPlan {
                 read_only: place.read_only,
             },
         )?;
-        let commands = role.commands(
-            prepared.hosted_commands(
-                executor.clone(),
-                Some(&open.run_dir()),
-                role.lists_owner_commands(),
-            ),
-            place.read_only,
+        let offered = prepared.hosted_commands(
+            executor.clone(),
+            Some(&open.run_dir()),
+            role.lists_owner_commands(),
         );
+        let run_commands = role.run_commands(&offered, place.read_only);
+        let commands = role.commands(offered, place.read_only);
         let hosted = names_of(&commands);
         let prompt = redaction.redact_prompt(&role.prompt(prepared, &workspace, &hosted));
         let mut warnings = Vec::new();
@@ -553,6 +571,9 @@ impl SessionPlan {
             &emitter,
             Some(handle.clone()),
         )?);
+        if let Some(dispatcher) = &dispatcher {
+            dispatcher.keep_for_runs(&run_commands);
+        }
         let extra_env = dispatcher
             .as_ref()
             .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
@@ -754,6 +775,7 @@ pub(crate) struct Wired {
     pub(crate) warnings: Vec<Warning>,
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) commands: Vec<RegisteredCommand>,
+    pub(crate) run_commands: Vec<RegisteredCommand>,
     pub(crate) dispatcher: Option<Arc<Dispatcher>>,
     pub(crate) shell: Shell,
     pub(crate) reasoning: servo_agent_core::ReasoningProfile,
@@ -816,14 +838,13 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             },
         )
         .map_err(|fail| Error::Other(fail.message()))?;
-    let commands = role.commands(
-        prepared.hosted_commands(
-            executor.clone(),
-            Some(&open.run_dir()),
-            role.lists_owner_commands(),
-        ),
-        read_only,
+    let offered = prepared.hosted_commands(
+        executor.clone(),
+        Some(&open.run_dir()),
+        role.lists_owner_commands(),
     );
+    let run_commands = role.run_commands(&offered, read_only);
+    let commands = role.commands(offered, read_only);
     let hosted = names_of(&commands);
     let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
     let mut warnings = prepared.plugins.warnings().to_vec();
@@ -844,6 +865,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             )
             .map_err(|error| Error::Other(error.to_string()))?;
             link_program(&fresh).map_err(|fail| Error::Other(fail.message()))?;
+            fresh.keep_for_runs(&run_commands);
             Some(Arc::new(fresh))
         }
     };
@@ -868,6 +890,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         warnings,
         provider,
         commands,
+        run_commands,
         dispatcher,
         shell,
         reasoning: prepared.config.reasoning_profile(&prepared.config.model),

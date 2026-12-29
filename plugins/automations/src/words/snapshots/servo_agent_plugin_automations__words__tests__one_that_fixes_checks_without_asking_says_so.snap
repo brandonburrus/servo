@@ -1,0 +1,23 @@
+---
+source: plugins/automations/src/words/tests.rs
+expression: "github(\"event: ci_failed, mine: true\", more, &auto)"
+---
+When
+  Checks       When a check fails on a pull request of yours in ada/news. Looks every 5 minutes, with the login of your gh
+  Starts       One run for each commit that fails. What has failed already starts nothing
+  If it fails  After a run pushed a fix, the same session gets two more tries. Then it leaves the branch alone and tells you
+
+What it may do
+  Folder        ~/news
+  Commands      A model reviews what no rule decides, so it can push without asking you. What it flags is refused, and asked of you if the run insists. Waits up to 24 hours for your answer, then takes it as no
+  Reviewer      test/small. It counts toward the cost
+  Project       Its AGENTS.md, skills, config, and hooks apply, as they are at the time
+  What it gets  The names of the failed checks and a link, marked as not from you
+  Text from     Only people who can write to the repository
+
+Settings
+  Session    A new one for each run, in a worktree of its own
+  Tells you  About questions, and when it gives up on a branch
+
+Left at the default
+  Model  Yours: test/model
