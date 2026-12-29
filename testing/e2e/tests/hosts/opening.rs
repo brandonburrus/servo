@@ -171,7 +171,7 @@ fn a_project_is_asked_about_before_its_session_has_a_host() {
     assert!(home.hosts().is_empty());
     assert!(home.never_had_a_host());
 
-    terminal.press_until("\u{1b}[B", "\u{203a} Trust");
+    terminal.mark("\u{1b}[B", "Trust");
     terminal.type_at("\r");
     terminal.wait_until_ready();
     terminal.type_at("say something\r");
@@ -436,7 +436,7 @@ fn a_host_that_waits_for_its_session_is_the_one_that_opens_it() {
     eventually("a host waits", || terminal.hosts_it_started() == 1);
     assert!(home.hosts().is_empty(), "it has no session yet");
 
-    terminal.press_until("\u{1b}[B", "\u{203a} Trust");
+    terminal.mark("\u{1b}[B", "Trust");
     terminal.type_at("\r");
     terminal.wait_until_ready();
     eventually("its session is open", || !home.hosts().is_empty());

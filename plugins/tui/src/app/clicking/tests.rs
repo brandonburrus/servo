@@ -382,7 +382,7 @@ fn a_click_marks_a_choice_of_the_startup_question() {
         assert_eq!(clicks(&mut app, "Trust  "), None);
         assert_eq!(app.startup_pick, Some(0));
     }
-    assert_eq!(clicks(&mut app, "Confirm"), None);
+    assert_eq!(clicks(&mut app, "Choose"), None);
     let enter = crossterm::event::Event::Key(KeyEvent::from(KeyCode::Enter));
     assert_eq!(app.answer_startup(&enter), Some(true));
 }

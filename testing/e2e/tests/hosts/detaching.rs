@@ -182,7 +182,7 @@ fn a_detached_run_begins_once_the_keychain_is_unlocked() {
         BufReader::new(run.stderr.take().expect("a pipe"))
             .read_line(&mut told)
             .expect("text");
-        assert_eq!(told, "servo: Waiting for OS Keychain...\n");
+        assert_eq!(told, "servo: Waiting for you to unlock the keychain\n");
         run
     };
     let mut given_up = waiting();

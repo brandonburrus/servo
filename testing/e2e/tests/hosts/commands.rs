@@ -137,13 +137,13 @@ fn what_an_agent_asks_is_answered_in_one_of_two_terminals() {
         terminal.wait_for("1 agent needs permission");
     }
     one.press_until(CTRL_Y, "Command: touch once");
-    one.press_until(DOWN, "\u{203a} Once");
+    one.mark(DOWN, "Once");
     one.press_until_gone("\r", "Command: touch once");
     eventually("the first command ran", || has("once"));
 
     other.press_until(CTRL_Y, "Command: mkdir kept");
-    other.press_until(DOWN, "\u{203a} This session");
-    other.press_until(DOWN, "\u{203a} Always");
+    other.mark(DOWN, "This session");
+    other.mark(DOWN, "Always");
     other.press_until("\r", "in your config");
     other.press_until_gone("\r", "in your config");
     // What was allowed for good is not asked about again.

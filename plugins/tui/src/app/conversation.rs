@@ -424,7 +424,7 @@ impl Conversation {
         self.status = match (person, self.queue.owes()) {
             (false, _) => Status::Working,
             (true, false) => Status::Idle,
-            (true, true) => Status::Thinking,
+            (true, true) => Status::Working,
         };
     }
 
@@ -1624,12 +1624,12 @@ impl Conversation {
         }
         if let Some(text) = text.filter(|text| !text.is_empty()) {
             self.reply_text().push_str(&text);
-            self.set_status(Status::Working);
+            self.set_status(Status::Writing);
             changed = true;
         }
         if let Some(delta) = tool_call_delta {
             changed |= self.compose(&delta);
-            self.set_status(Status::Executing);
+            self.set_status(Status::Preparing);
         }
         changed
     }

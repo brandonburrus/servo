@@ -202,7 +202,7 @@ struct Wrapped {
 const WORKING: &str = "Working";
 
 /// How the labels of actions begin, and what the page says while one is done.
-const DOING: [(&str, &str); 31] = [
+const DOING: [(&str, &str); 33] = [
     ("Add", "Adding"),
     ("Approve", "Approving"),
     ("Bring", "Bringing"),
@@ -213,6 +213,7 @@ const DOING: [(&str, &str); 31] = [
     ("End", "Ending"),
     ("Forget", "Forgetting"),
     ("Fork", "Forking"),
+    ("Go", "Going"),
     ("Install", "Installing"),
     ("Log", "Logging"),
     ("Look", "Looking"),
@@ -234,6 +235,7 @@ const DOING: [(&str, &str); 31] = [
     ("Try", "Trying"),
     ("Turn", "Turning"),
     ("Update", "Updating"),
+    ("Use", "Using"),
 ];
 
 /// What the page says while the action `label` names is done: `Turning off` for `Turn off`.
@@ -243,7 +245,7 @@ fn doing(label: &str) -> String {
     let label = label.split(" and ").next().unwrap_or(&label);
     let (verb, rest) = label.split_at(label.find(' ').unwrap_or(label.len()));
     let known = DOING.iter().find(|(says, _)| *says == verb);
-    known.map_or_else(|| WORKING.to_owned(), |(_, does)| format!("{does}{rest}"))
+    known.map_or_else(|| label.to_owned(), |(_, does)| format!("{does}{rest}"))
 }
 
 /// A page that is open.

@@ -126,7 +126,8 @@ copy**, and `Enter` shows them. The row goes once the agent's branch is deleted.
 ## Changed lines
 
 Added lines have a green background and removed lines a red one, where the terminal
-has full color. To turn the backgrounds off, set `tui.diff_tint` in your user config:
+has full color. When a line replaced another, the words that differ have a stronger
+background. To turn the backgrounds off, set `tui.diff_tint` in your user config:
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -135,6 +136,7 @@ has full color. To turn the backgrounds off, set `tui.diff_tint` in your user co
 ```
 
 The `+` and `-` signs stay, and so does the dimmed color of removed lines.
+Without the backgrounds, the words that differ are bold and underlined.
 
 ## What it needs
 

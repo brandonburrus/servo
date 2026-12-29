@@ -1,4 +1,6 @@
-use servo_agent_sdk::{PriceTable, PromptAdornment, SlashCommandEntry, StatusContribution};
+use servo_agent_sdk::{
+    CommandActivity, PriceTable, PromptAdornment, SlashCommandEntry, StatusContribution,
+};
 
 use super::*;
 use crate::builtins;
@@ -26,6 +28,10 @@ impl SlashCommand for Rebuilt {
 
     fn summary(&self) -> &str {
         "built by the reload"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     async fn run(

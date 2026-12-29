@@ -7,9 +7,9 @@ use super::*;
 use crate::frontend::panicked;
 use crate::history::History;
 use servo_agent_sdk::{
-    Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, PageAct, PageAction, PageAnswer,
-    PageChoice, PageCode, PageField, PageKey, PagePart, PageQuestion, PageRow, SessionSurfaces,
-    Sessions, Sheet, SlashCommand, SlashCommandOptions,
+    Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, CommandActivity, PageAct,
+    PageAction, PageAnswer, PageChoice, PageCode, PageField, PageKey, PagePart, PageQuestion,
+    PageRow, SessionSurfaces, Sessions, Sheet, SlashCommand, SlashCommandOptions,
 };
 
 struct Status(Option<&'static str>);
@@ -28,12 +28,14 @@ impl StatusContribution for Status {
 fn the_first_status_with_a_label_wins_and_reads_as_one_clean_line() {
     let statuses: Vec<Arc<dyn StatusContribution>> = vec![
         Arc::new(Status(None)),
-        Arc::new(Status(Some(" \n  Waiting for OS Keychain...\nmore\n"))),
+        Arc::new(Status(Some(
+            " \n  Waiting for you to unlock the keychain\nmore\n",
+        ))),
         Arc::new(Status(Some("Later"))),
     ];
     assert_eq!(
         first_status(&statuses).as_deref(),
-        Some("Waiting for OS Keychain...")
+        Some("Waiting for you to unlock the keychain")
     );
     assert_eq!(first_status(&[]), None);
     assert_eq!(first_status(&[Arc::new(Status(Some(" \n\t ")))]), None);
@@ -273,6 +275,10 @@ impl SlashCommand for Kinded {
         "a command"
     }
 
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
+    }
+
     async fn run(
         &self,
         _args: &str,
@@ -293,6 +299,10 @@ impl SlashCommand for Long {
 
     fn summary(&self) -> &str {
         "This skill should be used when analyzing, aggregating, summarizing, or plotting data in any format at all"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     async fn run(

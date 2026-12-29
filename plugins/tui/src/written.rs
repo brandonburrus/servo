@@ -40,6 +40,11 @@ pub(crate) struct Look {
 }
 
 impl Look {
+    /// Whether it is that of words, not of code, an address or a mark.
+    pub(crate) fn is_prose(self) -> bool {
+        !matches!(self.tone, Some(Tone::Dim | Tone::Accent | Tone::Code(_)))
+    }
+
     fn style(self, chrome: &Chrome) -> Style {
         let style = match self.tone {
             Some(Tone::Dim) => chrome.dim,

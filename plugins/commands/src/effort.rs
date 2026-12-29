@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Completion, FrontendServices, NoticeKind, ReasoningInfo, Result, SessionHandle, SlashCommand,
+    CommandActivity, Completion, FrontendServices, NoticeKind, ReasoningInfo, Result,
+    SessionHandle, SlashCommand,
 };
 
 use crate::turn::running;
@@ -22,6 +23,10 @@ impl SlashCommand for Effort {
 
     fn summary(&self) -> &str {
         "Show or change the reasoning effort this session asks for"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Checking the effort").with_argument("Setting effort to {}")
     }
 
     fn usage(&self) -> &str {

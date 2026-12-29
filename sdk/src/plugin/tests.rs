@@ -516,6 +516,10 @@ impl SlashCommand for Named {
         "does nothing"
     }
 
+    fn activity(&self) -> crate::CommandActivity {
+        crate::CommandActivity::new("Testing")
+    }
+
     async fn run(
         &self,
         _: &str,
