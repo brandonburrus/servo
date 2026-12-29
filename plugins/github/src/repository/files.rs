@@ -37,8 +37,12 @@ pub(super) fn remote(folder: &Path) -> Result<Option<String>, Unclear> {
         shared if shared.exists() => own.join(line_of(&shared)?),
         _ => own.clone(),
     };
-    let config = fs::read_to_string(common.join("config")).map_err(|_| Unclear)?;
-    let remotes = Remotes::read(&config)?;
+    let mut remotes = Remotes::default();
+    remotes.read(&text_of(&common.join("config"))?)?;
+    let of_worktree = own.join("config.worktree");
+    if remotes.of_worktrees && of_worktree.exists() {
+        remotes.read(&text_of(&of_worktree)?)?;
+    }
     let head = line_of(&own.join("HEAD"))?;
     let branch = head.strip_prefix("ref: refs/heads/");
     // A branch that follows another one here has `.` for its remote.
@@ -48,8 +52,12 @@ pub(super) fn remote(folder: &Path) -> Result<Option<String>, Unclear> {
     Ok(last(&remotes.urls, followed.unwrap_or("origin")).map(str::to_owned))
 }
 
-fn line_of(path: &PathBuf) -> Result<String, Unclear> {
-    let text = fs::read_to_string(path).map_err(|_| Unclear)?;
+fn text_of(path: &Path) -> Result<String, Unclear> {
+    fs::read_to_string(path).map_err(|_| Unclear)
+}
+
+fn line_of(path: &Path) -> Result<String, Unclear> {
+    let text = text_of(path)?;
     Ok(text.trim_end_matches(['\n', '\r']).to_owned())
 }
 
@@ -66,11 +74,13 @@ struct Remotes {
     followed: Vec<(String, String)>,
     /// The address of each remote.
     urls: Vec<(String, String)>,
+    /// Whether each worktree has a config of its own beside the shared one.
+    of_worktrees: bool,
 }
 
 impl Remotes {
-    fn read(config: &str) -> Result<Self, Unclear> {
-        let mut read = Self::default();
+    /// Add what `config` says, which counts more than what is known already.
+    fn read(&mut self, config: &str) -> Result<(), Unclear> {
         let (mut section, mut name) = (String::new(), String::new());
         for line in config.lines().map(str::trim) {
             if line.is_empty() || line.starts_with(['#', ';']) {
@@ -103,10 +113,18 @@ impl Remotes {
             let (key, value) = line.split_once('=').unwrap_or((line, ""));
             let key = key.trim().to_ascii_lowercase();
             let kept = match (section.as_str(), key.as_str()) {
-                ("branch", "remote") => &mut read.followed,
-                ("remote", "url") => &mut read.urls,
-                // The config or the branch is then somewhere else as well.
-                ("extensions", "worktreeconfig" | "refstorage") => return Err(Unclear),
+                ("branch", "remote") => &mut self.followed,
+                ("remote", "url") => &mut self.urls,
+                ("extensions", "worktreeconfig") => {
+                    self.of_worktrees = match value.trim() {
+                        "true" => true,
+                        "false" => false,
+                        _ => return Err(Unclear),
+                    };
+                    continue;
+                }
+                // The branch is then somewhere else.
+                ("extensions", "refstorage") => return Err(Unclear),
                 _ => continue,
             };
             let value = value.trim();
@@ -115,7 +133,7 @@ impl Remotes {
             }
             kept.push((name.clone(), value.to_owned()));
         }
-        Ok(read)
+        Ok(())
     }
 }
 

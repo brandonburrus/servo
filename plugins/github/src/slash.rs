@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Completion, Error, FrontendServices, NoticeKind, OpenPage, Page, Result,
-    SessionHandle, SlashCommand,
+    CommandActivity, CommandDoc, Completion, Error, FrontendServices, NoticeKind, OpenPage, Page,
+    Result, SessionHandle, SlashCommand,
 };
 
 use crate::account::Account;
@@ -38,6 +38,12 @@ impl SlashCommand for GitHubSlash {
 
     fn summary(&self) -> &str {
         "Show who is signed in to GitHub, sign in, or sign out."
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Checking your GitHub sign-in")
+            .with_form("sign-in", "Signing in to GitHub")
+            .with_form("sign-out", "Signing out of GitHub")
     }
 
     fn opens(&self) -> bool {
