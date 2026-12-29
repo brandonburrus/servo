@@ -1598,6 +1598,10 @@ pub(crate) struct App {
     pub(crate) steps: crate::steps::Steps,
     /// What the attention line says that goes away by itself.
     pub(crate) passing: crate::passing::Passing,
+    /// What lights up, and since when.
+    pub(crate) flash: Option<(crate::flash::Lit, Instant)>,
+    /// Where the person was when they last went to another window.
+    pub(crate) since: Option<crate::since::Since>,
     /// The lights around the prompt.
     pub(crate) lights: crate::lights::Lights,
     /// The number of the last row there is, on the last draw.
@@ -1852,6 +1856,8 @@ impl App {
             past_end: false,
             steps: Default::default(),
             passing: Default::default(),
+            flash: None,
+            since: None,
             lights: Default::default(),
             furthest: 0,
             nudges: crate::tips::Nudges::now(),
@@ -2355,6 +2361,7 @@ impl App {
         changed |= self.paces();
         changed |= self.news_passes();
         changed |= self.lights_go();
+        changed |= self.flash_goes();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
         {
@@ -3583,6 +3590,8 @@ impl App {
     /// keeps its line off the screen is owed.
     pub(crate) fn recall(&mut self, line: &str) {
         self.history.push(line).ok();
+        // What came before this is not new any more.
+        self.since = None;
     }
 
     /// The line of a command that says something at once.

@@ -538,11 +538,11 @@ impl Attended<'_> {
                     Some(Input::FocusLost) => {
                         let mut app = self.shared.app();
                         app.dictation_focus_lost();
-                        app.passing.looks(false);
+                        app.looks_away();
                         drop(app);
                         self.dirty = true;
                     }
-                    Some(Input::FocusGained) => self.shared.app().passing.looks(true),
+                    Some(Input::FocusGained) => self.shared.app().looks_back(),
                 },
                 // The answer to a box a command floated. The turn behind it is
                 // still being read and drawn by the arms around this one.

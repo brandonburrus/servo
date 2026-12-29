@@ -46,6 +46,7 @@ use crate::aside::Aside;
 use crate::browser::Browser;
 use crate::browser::reading::ReadFirst;
 use crate::clicks::{Clicks, Press};
+use crate::flash::{Flash, Lit};
 use crate::input::Draft;
 use crate::keymap::{Key, KeyAction, Keymap};
 use crate::list;
@@ -73,6 +74,7 @@ use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, 
 pub(crate) use cache::draws;
 use cache::{Changed, Settings, range};
 pub(crate) use cache::{Moved, Rendered, Snapshot};
+pub(crate) use fade::mixed;
 use scroll::{Pos, Sheet};
 
 /// How many rows of transcript the field may never take.
@@ -117,6 +119,8 @@ pub(crate) struct View<'a> {
     pub(crate) fades: Option<Rgb>,
     /// What the attention line says that fades out in time.
     pub(crate) passing: &'a crate::passing::Passing,
+    pub(crate) flash: Option<Flash>,
+    pub(crate) since: Option<crate::since::Since>,
     /// The lights around the prompt, and which.
     pub(crate) lights: (crate::lights::Lights, PromptLights),
     /// Whether a line of a thought stays long enough to be read.
@@ -503,6 +507,8 @@ impl<'a> From<&'a App> for View<'a> {
             max_width: app.look.max_width,
             fades: app.palette.ground().filter(|_| app.look.motion),
             passing: &app.passing,
+            flash: app.flash(),
+            since: app.since,
             lights: (app.lights, app.look.lights),
             holds: app.look.motion,
             thinking: app.look.thinking,
@@ -2630,9 +2636,19 @@ fn window_rows(
                 || (sheet.start(index).is_some_and(|start| start <= aimed.block)
                     && sheet.start(index + 1).is_none_or(|next| aimed.block < next)))
         {
+            let mut style = view.palette.match_style();
+            let reached = sheet.start(index).is_some_and(|start| start <= aimed.block)
+                && sheet.start(index + 1).is_none_or(|next| aimed.block < next);
+            if let (Some(flash), Some(page), Some(Color::Rgb(r, g, b))) =
+                (view.flash, view.fades, style.fg)
+                && flash.lit == Lit::Match
+                && reached
+            {
+                style = style.bg(flash.over(Color::Reset, page, (r, g, b)));
+            }
             for line in &mut visible[shown..] {
                 let spans = std::mem::take(&mut line.spans);
-                line.spans = aimed.words.marked(spans, view.palette.match_style());
+                line.spans = aimed.words.marked(spans, style);
             }
         }
         used += to - from;
@@ -2749,6 +2765,9 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         turn_start: view.turn_start,
         hide_timers: view.hide_timers,
         thinking: view.thinking,
+        since: view
+            .since
+            .and_then(|since| since.standing(view.blocks, &layout, view.opened)),
     };
     // Read before the frame, which drops them with the rows when it starts over.
     // The anchor names a message and a row in it, so it outlives a new width or
@@ -2879,6 +2898,14 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     if let Some((stood, _)) = &stood {
         draw_cursor(frame, area, view.palette, |row| {
             hits.rows.get(row).copied().flatten() == Some(Hit::Item(stood.item))
+        });
+    }
+    if let (Some(flash), Some(page), Some(Color::Rgb(r, g, b))) =
+        (view.flash, view.fades, view.palette.style(Role::Accent).fg)
+        && let Lit::Item(item) = flash.lit
+    {
+        flash.paint(frame.buffer_mut(), area, page, (r, g, b), |row| {
+            hits.rows.get(row).copied().flatten() == Some(Hit::Item(item))
         });
     }
     if let Some(tip) = view.tip

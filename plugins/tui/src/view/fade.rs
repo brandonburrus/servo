@@ -202,7 +202,7 @@ pub(super) fn fade(cell: &mut Cell, strength: f32, page: Rgb) {
 }
 
 /// `strength` of `tone`, and the rest of `page`.
-pub(super) fn mixed(tone: Rgb, page: Rgb, strength: f32) -> Color {
+pub(crate) fn mixed(tone: Rgb, page: Rgb, strength: f32) -> Color {
     let part = |tone: u8, page: u8| {
         (f32::from(page) + (f32::from(tone) - f32::from(page)) * strength).round() as u8
     };

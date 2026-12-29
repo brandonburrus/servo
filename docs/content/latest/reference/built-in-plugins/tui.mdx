@@ -335,6 +335,13 @@ validation rules.
 | `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
 | `disabled` | `false` | Turns off the `tui` plugin. User-only. |
 
+### New since you left
+
+When something arrives while you are in another window, a line such as
+`New since 14:02` stands above the first of it. The line goes when you send
+something. It needs a terminal that reports which window is in front, as Ghostty,
+kitty, and iTerm2 do.
+
 ### Condensed turns
 
 With `transcript_verbosity` at `condensed`, one summary row stands for contiguous work, such

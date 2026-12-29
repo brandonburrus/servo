@@ -198,6 +198,8 @@ The owner chose each of these from a mock. `tui.motion` turns all of them off, a
 - **A quick command stays for 0.9 s** in the condensed transcript before it folds. Of what ran meanwhile, only the newest is shown next, and the others are
   counted. A reply, a question, or the end of the turn does not wait.
 - **News on the attention line** [fades out](#the-attention-line) over 600 ms.
+- **What was copied or jumped to lights up once**, with 34% of `ACCENT` that is gone after 450 ms. A copy lights all of the item, and
+  a jump only the words that were looked for, in the place the view went to. Typing a search lights nothing.
 
 A fade mixes a color with the page's, so a terminal without 24-bit color, or with `NO_COLOR`, shows no fades. What stays for a while stays there too.
 
@@ -330,7 +332,7 @@ lavender a held paste. The number of an issue or a pull request has GitHub's own
 
 **The Two Fill Rule.** There are two fills over the page: the turn band and the
 selected completion row. Only `/diff` has another, the tint of a changed line and of the words in it that differ, which
-[its section](#the-diff-screen) describes. The page itself is the theme's, and optional: `dark`,
+[its section](#the-diff-screen) describes. A [flash](#motion) is over before it is one. The page itself is the theme's, and optional: `dark`,
 `light` and both high-contrast themes paint one, `ansi` never does, and a user
 theme may. It is painted only where the terminal takes an exact tone, which is
 24-bit colour with colour on. With 16 colours no slot is a page, with `NO_COLOR`
@@ -532,6 +534,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   count is kept. Returning to the bottom of the frozen snapshot — by
   scrolling down, paging down, or `Ctrl+End` — follows the live transcript again
   in the same frame.
+- **What came while the person was in another window begins under a label**: `─── New since 14:02 ───`, centered, the rule in
+  `FAINT` and the words in `DIM`, with the time they left. It stands over the first message, reply, or command that came. The end
+  of a turn alone gets none, and neither does a terminal that does not report its focus. It goes when they send something, and
+  moves when they leave again.
 - **Following only moves up.** While following, the view keeps the highest top
   row the transcript has reached. A block streaming taller lifts the rows above
   it, and when it settles or folds those rows stay where they rose rather than
