@@ -50,7 +50,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S809** — Show the current run and every workflow to the owner on `/workflows`, start one with `/<name>` and `servo run --workflow`, keep past runs with their results, and print the graph as JSON.
   - [ ] **S811** — Start a workflow from an automation that names it, without a model (after `F100`).
   - [ ] **S158** — Prove the workflow is removable and does not introduce a second agent loop.
-- [ ] **F59 — Auto-merge plugin** (M14) (P3) (after `F95`) ([ADR-0122](../../adr/0122-servo-pushes-and-merges-for-the-owner.md), [spec](../../tech/auto-merge.md))
+- [ ] **F59 — Auto-merge plugin** (M14) (P3) (after `F95`) ([ADR-0147](../../adr/0147-the-model-looks-after-its-pull-request.md), [spec](../../tech/auto-merge.md))
   - [x] **S916** — Show the session's pull requests under the prompt field with their marks, and on `/auto-merge status [PR#]`, from a removable `auto_merge` plugin.
   - [x] **S159** — Ship `/auto-merge`: the settings, the form that saves the owner's defaults, the words and numbers for one time, which of the session's pull requests it follows, and the offer of one opened later.
   - [x] **S912** — Have the model prepare a pull request where there is none, and push and open it from outside the sandbox.
@@ -60,6 +60,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S914** — Fix review comments from people who can write to the repository and from installed apps, and resolve or answer them as the owner set it.
   - [x] **S917** — Merge by itself with `auto`, and ask after all where Servo resolved a person's comment.
   - [x] **S1000** — Hand over each failed check and comment while other checks still run, hold the commits until all are done, wake the model to push them, and count the checks that are done beside each pull request under the prompt field.
+  - [x] **S1002** — Tell the model to merge the base branch when the branch is out of date, along with a fix where there is one, so that one push covers both.
+  - [x] **S1003** — Have the model push, reply, resolve, and run a flaky check again with commands that work in every turn, and wake it once for each new thing, without judging its turns.
   - [ ] **S915** — Offer the same to an app over `servo rpc`, once `F157` is there.
   - [x] **S993** — Open, answer, update, merge, and push with Servo's sign-in where it reaches the repository, without `gh` or a Git login ([ADR-0144](../../adr/0144-servos-sign-in-can-write.md)).
   - [x] **S994** — Sign in and out of GitHub from the terminal and a shell, and offer it where auto-merge needs a login ([ADR-0144](../../adr/0144-servos-sign-in-can-write.md)).
