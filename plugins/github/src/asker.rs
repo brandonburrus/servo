@@ -1,0 +1,124 @@
+//! Whom to ask: GitHub itself with the owner's sign-in, or `gh` with its own login.
+
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::json;
+
+use crate::account::Account;
+use crate::api::Asked;
+use crate::gh::{Gh, Problem};
+use crate::repository::{GITHUB, Repository};
+
+/// Asks what only reads, in the owner's name.
+#[derive(Clone, Debug)]
+pub(crate) struct Asker {
+    gh: Gh,
+    account: Option<Account>,
+}
+
+impl Asker {
+    pub(crate) fn new(gh: Gh, account: Option<Account>) -> Self {
+        Self { gh, account }
+    }
+
+    /// What `path` under `repository` holds.
+    pub(crate) async fn get(
+        &self,
+        folder: &Path,
+        repository: &Repository,
+        path: &str,
+        limit: Duration,
+    ) -> Result<Vec<u8>, Problem> {
+        let Repository { owner, name, .. } = repository;
+        let whole = format!("repos/{owner}/{name}/{path}");
+        match self.signed_in(repository, Asked::Get(&whole), limit).await {
+            Some(answer) => answer,
+            None => self.gh.get(folder, repository, path, limit).await,
+        }
+    }
+
+    /// The answer to the GraphQL `query` about `repository`, which is `$owner` and `$name`
+    /// in it, and `number`, which is `$number`.
+    pub(crate) async fn query(
+        &self,
+        folder: &Path,
+        repository: &Repository,
+        query: &str,
+        number: Option<u64>,
+        limit: Duration,
+    ) -> Result<Vec<u8>, Problem> {
+        let Repository { owner, name, .. } = repository;
+        let mut variables = json!({ "owner": owner, "name": name });
+        if let Some(number) = number {
+            variables["number"] = json!(number);
+        }
+        let asked = Asked::Query(query, &variables);
+        match self.signed_in(repository, asked, limit).await {
+            Some(answer) => answer,
+            None => {
+                let gh = &self.gh;
+                gh.query(folder, repository, query, number, limit).await
+            }
+        }
+    }
+
+    /// The last `most` bytes of the log of an Actions job.
+    pub(crate) async fn job_log(
+        &self,
+        folder: &Path,
+        repository: &Repository,
+        job: u64,
+        most: usize,
+        limit: Duration,
+    ) -> Result<Vec<u8>, Problem> {
+        if let Some(account) = self.account_for(repository) {
+            match account.token(None).await {
+                Ok(Some(token)) => {
+                    let api = account.api();
+                    return api.job_log(&token, repository, job, most, limit).await;
+                }
+                Ok(None) => {}
+                Err(problem) => return Err(problem),
+            }
+        }
+        self.gh.job_log(folder, repository, job, most, limit).await
+    }
+
+    /// Whether there is a login for `host`, which makes it one of GitHub's.
+    pub(crate) async fn knows(&self, folder: &Path, host: &str, limit: Duration) -> bool {
+        host == GITHUB || self.gh.knows(folder, host, limit).await
+    }
+
+    /// Servo's sign-in is for github.com only.
+    pub(crate) fn account_for(&self, repository: &Repository) -> Option<&Account> {
+        let account = self.account.as_ref();
+        account.filter(|_| repository.host == GITHUB)
+    }
+
+    /// The answer that the owner's sign-in gets, or `None` when there is none.
+    async fn signed_in(
+        &self,
+        repository: &Repository,
+        asked: Asked<'_>,
+        limit: Duration,
+    ) -> Option<Result<Vec<u8>, Problem>> {
+        let account = self.account_for(repository)?;
+        let api = account.api();
+        let token = match account.token(None).await {
+            Ok(token) => token?,
+            Err(problem) => return Some(Err(problem)),
+        };
+        match api.ask(&token, asked, limit).await {
+            // It ended before its time, so it is renewed, or the sign-in is over.
+            Err(Problem::NotSignedIn(_)) => match account.token(Some(&token)).await {
+                Ok(token) => Some(api.ask(&token?, asked, limit).await),
+                Err(problem) => Some(Err(problem)),
+            },
+            answer => Some(answer),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

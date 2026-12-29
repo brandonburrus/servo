@@ -4,6 +4,8 @@
 
 - An Agent Plugin can be added and updated when the owner's git settings [send `https` addresses to `ssh`](tech/agent-plugins.md#installing). It is
   still fetched over `https` alone.
+- A pull request runs the macOS tests [only when it changes the sandbox or the permissions](tech/quality.md#what-a-pull-request-runs), because the owner found
+  the wait for a Mac slowed every merge and release. `main` and a release's pull request still run them all.
 
 ## 2026-12-28
 
@@ -44,7 +46,11 @@
   chat's folder is a chat too.
 - An app can set [the budget of one session](tech/rpc.md#what-the-session-connection-gains) while it runs, send
   [lines of a file](tech/terminal-attachments.md#lines-of-a-file) with a message, and read what startup warned about. A row of the listing says what
-  started the session. With this, what `F157` lacks is blocks in the terminal (`S718`). `servo --help` and shell completions leave `servo rpc` out, by owner decision.
+  started the session. `servo --help` and shell completions leave `servo rpc` out, by owner decision.
+- The terminal [does not move to blocks](tech/rpc.md#the-conversation-as-blocks) (`S718`, [ADR-0138](adr/0138-the-terminal-keeps-drawing-from-events.md)), by owner decision. A test holds it and what an app shows to the
+  same words. An app can ask for [the pull request of each branch](tech/github.md#pull-requests-by-branch) with `workspaces.pulls` (part of `S882`).
+- An app can [sign the owner in to GitHub](tech/github.md#signing-in) without `gh` (`S882`). By owner decision that app can also write, so that
+  auto-merge [needs no `gh` either](tech/auto-merge.md#logins) ([ADR-0144](adr/0144-servos-sign-in-can-write.md), `S993`). Signing in from the terminal is left (`S994`).
 - [`servo acp`](tech/editors.md) (`F73`) runs Servo in editors: sessions, replies, questions, changes, menus, and the editor's MCP servers (`S196`, `S959`, `S956`,
   `S957`). `servo rpc` has [what it needed](tech/editors.md#what-servo-rpc-gains). `session/close` became `end` in `sessions.close`, because only the host knows who else has the session open.
   The owner tried it in Zed and had two things changed: commands that an editor can't show are not offered, and neither are decision models. Trying it in a JetBrains IDE is left (`S197`).

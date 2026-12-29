@@ -15,8 +15,12 @@ use crate::sessions::{self, moving, stopping};
 pub(super) async fn make(app: Arc<App>, asked: MakeProject) -> Result<EmptyResult> {
     let id = asked.id;
     app.stored(&id).await?;
-    let chat = app.library.cwd_of(&id).await.map_err(refusal)?;
-    let chat = chat.filter(|cwd| cwd.to_str().is_some_and(|cwd| is_chat(cwd, &id)));
+    let cwd = app.library.cwd_of(&id).await.map_err(refusal)?;
+    let cwd = cwd.ok_or_else(|| {
+        let problem = "the session has no log yet: send a message, then make it a project";
+        refusal(Error::Invalid(problem.to_owned()))
+    })?;
+    let chat = Some(cwd).filter(|cwd| cwd.to_str().is_some_and(|cwd| is_chat(cwd, &id)));
     let chat = chat.ok_or_else(|| {
         let problem = format!("session {id} is no chat");
         refusal(Error::Invalid(problem))

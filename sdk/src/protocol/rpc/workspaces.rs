@@ -81,6 +81,126 @@ impl Workspace {
     );
 }
 
+/// Find the pull request of each branch of a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ListPulls {
+    /// As [`Workspace::root`] has it, or a worktree of one.
+    pub root: PathBuf,
+}
+
+impl ListPulls {
+    #[must_use]
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+}
+
+/// The pull requests of a project's branches, as they were at most 5 minutes ago.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct BranchPulls {
+    /// `owner/name`, once the project is known to have a repository on GitHub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+    /// The newest one of each branch, by the name of the branch.
+    pub pulls: Vec<BranchPull>,
+    /// Why there are none to show, when that is not because there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<NoPulls>,
+    /// What went wrong, when `why` is `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl BranchPulls {
+    #[must_use]
+    pub fn new(pulls: Vec<BranchPull>) -> Self {
+        Self {
+            pulls,
+            ..Self::default()
+        }
+    }
+
+    /// None, because of `why`.
+    #[must_use]
+    pub fn none(why: NoPulls) -> Self {
+        Self {
+            why: Some(why),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_repository => repository: Option<String>,
+        with_reason => reason: Option<String>,
+    );
+}
+
+/// A branch's pull request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct BranchPull {
+    pub branch: String,
+    pub number: u64,
+    /// On one line. Whoever opened the pull request wrote it.
+    pub title: String,
+    pub state: PullState,
+    /// The page of it at the host of the repository.
+    pub url: String,
+}
+
+impl BranchPull {
+    #[must_use]
+    pub fn new(branch: String, number: u64, title: String, state: PullState, url: String) -> Self {
+        Self {
+            branch,
+            number,
+            title,
+            state,
+            url,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PullState {
+    Draft,
+    Open,
+    Merged,
+    Closed,
+    /// One that this build does not know.
+    #[serde(other)]
+    Other,
+}
+
+/// Why a project's pull requests are not shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum NoPulls {
+    /// The `github` plugin is off there.
+    Off,
+    /// The owner has not trusted the project, whose files say which repository is asked.
+    Untrusted,
+    /// It has no repository on GitHub.
+    NoRepository,
+    /// Nobody is signed in to GitHub.
+    SignedOut,
+    /// GitHub does not show the repository to this sign-in, or it is gone.
+    NotVisible,
+    /// Something else, or a reason that this build does not know.
+    #[serde(other)]
+    Failed,
+}
+
 /// Change what a project is called and how it is shown. What is left out stays as it is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
