@@ -8,6 +8,8 @@
   `auto-merge fixed` and `leave` are gone, commits from the owner's own turns are no longer pushed by themselves, a change in `.github/` is pushed without a question, and the record `auto_merge.fix` is `auto_merge.push`.
 - The model hears that [the branch is out of date](tech/auto-merge.md#when-the-branch-is-out-of-date) and merges the base branch itself (`S1002`), in the push of a fix where there is one.
   Before, GitHub merged it after the fix, and every check ran twice.
+- A pull request runs the macOS tests [only when it changes the sandbox or the permissions](tech/quality.md#what-a-pull-request-runs), because the owner found
+  the wait for a Mac slowed every merge and release. `main` and a release's pull request still run them all.
 
 ## 2026-12-28
 
