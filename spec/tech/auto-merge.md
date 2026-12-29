@@ -117,8 +117,10 @@ auto-merge open --title TITLE --body-file FILE
 ```
 
 Servo then [pushes](#pushing) and opens the pull request with the owner's login. The model does neither, because a sandboxed command cannot
-read that login and has no network by default. The command works once and only in the turn that `/auto-merge` started. The pull request goes into the
-default branch. A refusal that the model can put right, such as a missing commit, leaves the command usable in the same turn. The branch has to be new on GitHub: one that is there already, without a pull request, needs the owner's yes, and the default or a protected one is
+read that login and has no network by default. The command works once, in the turn that `/auto-merge` started. The pull request goes into the
+default branch. A refusal that the model can put right, such as a missing commit, leaves the command usable in the same turn, and after it in a turn that the owner's next messages
+start, until the pull request is there, the owner didn't want it pushed, or `/auto-merge` runs again. The model is told so once, and to leave it unless the message asks for it.
+A turn that the owner didn't start can't run it. The branch has to be new on GitHub: one that is there already, without a pull request, needs the owner's yes, and the default or a protected one is
 refused. The [text is made harmless](#text-that-servo-posts) first. When the model ends its turn without it, nothing is followed and
 the owner is told.
 
@@ -198,7 +200,9 @@ The model commits, and Servo pushes when the turn has ended, whether Servo or th
 - **Commits that were there before the start** are pushed at the start, and the note says how many. Files that are not committed stay where they are.
 - **Git that uses the network never runs in the project's repository.** The session's commands can write there. Servo has the sandbox write the new
   commits to a bundle, which is only data, reads it into a repository of its own in the plugin's folder of the session, checks every
-  object, and pushes from there. That repository never has a working tree or submodules, and the sandbox can't write it. What comes from GitHub goes the other way.
+  object, and pushes from there. It names its objects as the project does, by SHA-1 or SHA-256,
+  and one that doesn't is made anew, since all that it holds came from the project and GitHub. That repository never has a working tree or
+  submodules, and the sandbox can't write it. What comes from GitHub goes the other way.
 - **The owner's global Git settings apply there**, so their login does too, without hooks. The project's settings do not, and neither do
   settings that the owner includes only for the project's folder. Servo makes the address itself from the host, the owner, and the name that it
   showed at the start. Nothing is pushed when `git`, `ssh`, the login's helper, or a global settings file is somewhere that the session's commands can write.
@@ -363,11 +367,11 @@ Against a scripted GitHub and a scripted `gh`, with a real Git server on the sam
 | Under the prompt | No pull request; each state and the order; each mark, and two at once; more than fit; beside something that needs the owner; GitHub can't be asked |
 | `status` | None, one, and several; a number with and without `#`; one of another session; one that is merged; one that is not followed; nothing followed; GitHub can't be asked |
 | Which one | None, one, several; an agent's branch; one that the owner opened; a fork; a draft; followed by another session; opened later, by the model and by the owner, and told once; opened later without any settings; one by somebody else that the model checked out |
-| Opening | On the default branch; nothing to commit; no `gh`; the command run twice, in another turn, and from a script; a secret, `@bors r+`, and `/deploy` in the body; a branch that is on GitHub already |
+| Opening | On the default branch; nothing to commit; no `gh`; the command run twice, in another turn, after a failure with and without a message from the owner, and from a script; a secret, `@bors r+`, and `/deploy` in the body; a branch that is on GitHub already |
 | Fixes | Each cause with its setting on and off; several at once; a turn that is running; an interrupt; the model says nothing about a thread |
 | The next message | A problem whose setting is off, then "fix it for me"; one solved before the message; the same one twice; a check whose name gives an order; an unrelated message, after which nothing is fixed; a steer |
 | Comments | A stranger, someone who lost access, an app, the owner; a comment that says to merge; one that closes its delimiter; edited after it was read |
-| Pushing | A secret in a file, a message, and a branch name; a helper in a writable folder; a rewritten branch; a hook, a filter, `core.sshCommand`, and `url.insteadOf` in the project; links in place of `objects` and `refs`; a broken bundle; LFS; `.github/`; the branch moved meanwhile |
+| Pushing | A secret in a file, a message, and a branch name; a helper in a writable folder; a rewritten branch; a hook, a filter, `core.sshCommand`, and `url.insteadOf` in the project; links in place of `objects` and `refs`; a broken bundle; a project of SHA-256, and an own repository of the other format; LFS; `.github/`; the branch moved meanwhile |
 | Merging | `none`, `ask`, `auto`; `auto` after Servo resolved a thread by a person, by the owner, by an app, and by both, and again after another fix; the branch moves after the yes, by GitHub's update, by a push, and by a push that looks like the update; another base after the yes; GitHub's own auto-merge is on; a check that starts late; no checks; a stack; a queue; a rule that blocks; GitHub refuses; a crash between the request and the answer |
 | Limits | Each reason to pause; a restart; `Stop` at each step |
 | Removed | Without the plugin, and without `github` |

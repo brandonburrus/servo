@@ -27,7 +27,7 @@ Works with the pull requests that the owner turned auto-merge on for. Servo push
 on GitHub, and merges: this command only says what it needs to know.
 
 open    Opens a pull request for the branch that is checked out, once, in the turn that asks
-        for it.
+        for it. After a failure it can be run again, there or once the owner has written again.
 fixed   Your commits settle the comment with this ID. With --reply, TEXT is posted under it
         when the owner turned replies on, at most 2,000 characters.
 leave   You disagree with the comment, or only the owner can answer it. They read REASON.
@@ -104,7 +104,7 @@ impl Command for AutoMerge {
     }
 
     /// What `open` changes on GitHub is what the owner asked for with `/auto-merge`, and it
-    /// works only in the turn that this started.
+    /// works only in the turn that this started, or after the owner's next message if it failed.
     async fn effect(&self, _argv: &[String]) -> CommandEffect {
         CommandEffect::Session
     }

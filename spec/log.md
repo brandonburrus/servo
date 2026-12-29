@@ -6,6 +6,8 @@
   a small model [choose one](tech/automations.md#dispatch), try a [fix that fails](tech/automations.md#when-a-fix-fails-too) twice more, and can use `auto`
   ([ADR-0104](adr/0104-an-automation-can-use-auto.md) is accepted). Dispatch asks yes or no about each session, so that a decision model can answer it, and the service
   reads the commits of a run from its checkout. The owner approved the screens.
+- Auto-merge works in a project whose Git objects are named by SHA-256, as Servo's own are: its [own repository](tech/auto-merge.md#pushing) and the
+  bundles are of the project's format. A pull request that [could not be opened](tech/auto-merge.md#opening-one) can be tried again once the owner writes.
 - A session [keeps its system prompt](tech/agent-loop.md#a-prompt-that-changes) when a skill, an agent, a command, or a context file changes (`F210`,
   [ADR-0142](adr/0142-a-session-keeps-its-prompt-and-is-told-what-changed.md)), and its model is told the difference in one message. Before, every session
   that was reloaded or resumed paid for its whole conversation again, and lost its earlier thinking on Claude. By owner decision the person sees this
