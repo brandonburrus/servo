@@ -162,12 +162,16 @@ tasks:
   test:doctests:
     desc: Run doctests, when the workspace has any
     cmds:
-      # `cargo test --doc` builds a rustdoc harness for every crate, which is
-      # about a minute of compilation with nothing to run when no crate has a
-      # doctest. The gate stays: it runs the whole set as soon as one appears.
+      # Only the crates that have a doctest, because `--workspace` compiles every crate
+      # to run the few there are.
       - cmd: |
-          if grep -rqE '^\s*///.*```' --include='*.rs' core sdk cli plugins testing; then
-            cargo test --workspace --doc --locked
+          packages=$(
+            grep -rlE '^\s*///.*```' --include='*.rs' core sdk cli plugins testing |
+              sed -E 's#^((plugins|testing)/[^/]+|[^/]+)/.*#\1/Cargo.toml#' | sort -u |
+              xargs sed -nE 's/^name = "(servo-agent[^"]*)"$/-p \1/p' | sort -u
+          )
+          if [ -n "$packages" ]; then
+            cargo test $packages --doc --locked
           else
             echo "no doctests in the workspace; nothing to run"
           fi

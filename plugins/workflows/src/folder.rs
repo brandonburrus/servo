@@ -11,7 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use nix::dir::{Dir, Type};
 use nix::fcntl::{OFlag, open, openat};
 use nix::sys::stat::Mode;
-use servo_agent_sdk::HostContext;
+use servo_agent_sdk::{HostContext, SESSION_TMP_DIR, SessionRef};
 
 use crate::file::{Kind, Problem, Step, Workflow, parse};
 use crate::task::links;
@@ -147,6 +147,13 @@ impl Shelves {
             !name.as_encoded_bytes().starts_with(b".") && entry.path().is_dir()
         });
         folders.count()
+    }
+
+    /// Whether `name` is left out for the same reason.
+    pub(crate) fn holds_back(&self, name: &str) -> bool {
+        let shelf = self.untrusted.as_ref().map(|root| root.join(PROJECT));
+        let is_name = Path::new(name).file_name() == Some(OsStr::new(name));
+        is_name && shelf.is_some_and(|shelf| shelf.join(name).is_dir())
     }
 
     /// Every workflow, the project's before the owner's of the same name.
@@ -355,15 +362,49 @@ fn told(error: nix::Error, name: &OsStr) -> io::Error {
     }
 }
 
-/// Copy the workflow at `from` to `to`, which does not exist yet. A file that is one of
-/// `denied`, or in one, is not copied, because the commands of the session may not read it.
+/// What the commands of a session may not read, although Servo itself can.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Closed {
+    paths: Vec<PathBuf>,
+    /// The temporary folder of the session. It is in Servo's home, whose sessions are closed,
+    /// and open to its own.
+    own: Option<PathBuf>,
+}
+
+impl Closed {
+    pub(crate) fn of(session: &(impl SessionRef + ?Sized)) -> Self {
+        let own = session.dir().map(|dir| dir.join(SESSION_TMP_DIR));
+        Self::new(session.read_denied().unwrap_or_default(), own.as_deref())
+    }
+
+    pub(crate) fn new(denied: Vec<PathBuf>, own: Option<&Path>) -> Self {
+        // Both ways to write one, because a file is looked for by its real path.
+        let real = denied.iter().filter_map(|path| fs::canonicalize(path).ok());
+        let mut paths: Vec<PathBuf> = real.collect();
+        paths.extend(denied);
+        Self {
+            paths,
+            own: own.and_then(|own| fs::canonicalize(own).ok()),
+        }
+    }
+
+    /// Whether the file or folder at the real path `path` is closed.
+    pub(crate) fn has(&self, path: &Path) -> bool {
+        let own = self.own.as_ref().filter(|own| path.starts_with(own));
+        let mut closed = self.paths.iter().filter(|closed| path.starts_with(closed));
+        closed.any(|closed| own.is_none_or(|own| !own.starts_with(closed)))
+    }
+}
+
+/// Copy the workflow at `from` to `to`, which does not exist yet. Nothing that is `closed` is
+/// copied.
 ///
 /// # Errors
 ///
 /// Says what cannot be copied, as a sentence.
-pub(crate) fn copy(from: &Place, to: &Path, denied: &[PathBuf]) -> Result<(), String> {
+pub(crate) fn copy(from: &Place, to: &Path, closed: &Closed) -> Result<(), String> {
     let mut copy = Copy {
-        denied,
+        closed,
         bytes: 0,
         files: 0,
     };
@@ -374,7 +415,7 @@ pub(crate) fn copy(from: &Place, to: &Path, denied: &[PathBuf]) -> Result<(), St
 }
 
 struct Copy<'a> {
-    denied: &'a [PathBuf],
+    closed: &'a Closed,
     bytes: u64,
     files: usize,
 }
@@ -390,7 +431,7 @@ impl Copy<'_> {
                 )));
             }
             let (from, to) = (shown.join(&name), to.join(&name));
-            if self.denied.iter().any(|denied| from.starts_with(denied)) {
+            if self.closed.has(&from) {
                 return Err(io::Error::other(format!(
                     "this session's commands may not read {}",
                     from.display()
