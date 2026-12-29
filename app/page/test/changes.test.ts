@@ -154,7 +154,11 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
   const inRepository = (replies: Reply[], run: (world: World) => Promise<void>) =>
     World.with(replies, "all", async (world) => {
       const git = (...args: string[]) =>
-        execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: world.project, stdio: "ignore" });
+        execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+          cwd: world.project, stdio: "ignore",
+          // Without the settings of whoever runs it, who may sign each commit.
+          env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+        });
       git("init", "-b", "main");
       writeFileSync(join(world.project, "kept.txt"), "one\ntwo\nthree\n");
       git("add", ".");
