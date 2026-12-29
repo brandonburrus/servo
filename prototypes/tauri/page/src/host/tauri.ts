@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Host, StoreFile } from "../model/host";
+import type { BrowserHost, Host, Opening, Seen, StoreFile } from "../model/host";
 import { Problem } from "../model/server";
 
 type Said = { lines: string[] } | { over: string };
@@ -59,4 +59,13 @@ export class TauriHost implements Host {
   quit() {
     void invoke("quit");
   }
+  readonly browser: BrowserHost = {
+    async open(address: string, seen: (page: Seen) => void) {
+      const channel = new Channel<Seen>();
+      channel.onmessage = seen;
+      await invoke("browser_open", { address, seen: channel });
+    },
+    place: (place: Opening) => void invoke("browser_place", { place }),
+    step: (step) => void invoke("browser_step", { step }),
+  };
 }

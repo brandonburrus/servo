@@ -13,6 +13,9 @@ fn main() {
             "reveal",
             "look",
             "quit",
+            "browser_open",
+            "browser_place",
+            "browser_step",
         ]),
     ))
     .expect("the app can be built");

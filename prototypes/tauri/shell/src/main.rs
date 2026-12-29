@@ -1,6 +1,7 @@
 //! The window around the page. It runs `servo rpc`, keeps two small files, and shows the menus. What
 //! the page may ask of it is all in `commands`.
 
+mod browser;
 mod commands;
 mod look;
 mod menu;
@@ -26,6 +27,9 @@ fn main() {
             commands::reveal,
             commands::look,
             commands::quit,
+            browser::browser_open,
+            browser::browser_place,
+            browser::browser_step,
         ])
         .setup(|app| {
             let look = look::Look::load(app.handle());
@@ -44,12 +48,14 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("the app starts")
-        .run(|app, event| {
-            if let RunEvent::Reopen { .. } = event
-                && let Some(window) = app.get_webview_window("main")
-            {
-                let _ = window.show();
-                let _ = window.set_focus();
+        .run(|app, event| match event {
+            RunEvent::Reopen { .. } => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
             }
+            RunEvent::Exit => servo_agent_tauri_browser::end(),
+            _ => {}
         });
 }
