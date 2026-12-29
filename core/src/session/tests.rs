@@ -15881,3 +15881,53 @@ async fn a_session_whose_log_failed_saves_no_usage() {
 
     assert!(!servo_agent_sdk::usage_file::path(&session_dir).exists());
 }
+
+#[tokio::test]
+async fn a_close_before_a_turn_saves_the_usage_of_the_log_it_was_resumed_from() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let session_dir = dir.path().join("sess_1");
+    std::fs::create_dir_all(&session_dir).expect("a session directory");
+    let log = session_dir.join(servo_agent_sdk::EVENTS_FILE);
+    std::fs::write(&log, concat!(
+        r#"{"seq":1,"ts":"2026-12-18T10:00:00.000Z","type":"session.created","schema_version":12,"session_id":"sess_1","depth":0,"cwd":"/work","model":"scenario","provider":"mock","api":"chat_completions","executor":"none","servo_version":"0.0.0","plugins":[],"system_prompt_sha256":"abc","system_prompt_blob":"sha256:abc"}"#, "\n",
+        r#"{"seq":2,"ts":"2026-12-18T10:00:01.000Z","type":"turn.started","turn_id":"turn_1"}"#, "\n",
+        r#"{"seq":3,"ts":"2026-12-18T10:00:02.000Z","type":"model.request","turn_id":"turn_1","req_id":"req_1","attempt":1,"provider":"mock","api":"chat_completions","encoder_version":1,"model":"scenario","message_ids":[],"params":{},"system_prompt_sha256":"abc","body_sha256":"def","body_len":10}"#, "\n",
+        r#"{"seq":4,"ts":"2026-12-18T10:00:03.000Z","type":"model.response","req_id":"req_1","msg_id":"msg_2","text":"ok","tool_calls":[],"finish_reason":"stop","usage":{"input_tokens":10,"output_tokens":2},"latency_ms":1,"reply_blob":"sha256:abc","interrupted":false}"#, "\n",
+        r#"{"seq":5,"ts":"2026-12-18T10:00:04.000Z","type":"turn.finished","turn_id":"turn_1","reason":"completed"}"#, "\n"
+    ))
+    .expect("a log");
+    crate::store::save_usage(&session_dir).expect("the original summary");
+    // A resume appends its record before anything else, and then the owner leaves.
+    let mut text = std::fs::read_to_string(&log).expect("the log");
+    text.push_str("{\"seq\":6,\"ts\":\"2026-12-19T10:00:00.000Z\",\"type\":\"session.resumed\",\"schema_version\":12,\"recovered_events\":5,\"dropped_bytes\":0,\"servo_version\":\"0.0.0\",\"system_prompt_sha256\":\"abc\",\"system_prompt_blob\":\"sha256:abc\"}\n");
+    std::fs::write(&log, text).expect("the resumed log");
+    assert!(
+        servo_agent_sdk::usage_file::read_for(&session_dir, &log).is_none(),
+        "the old summary no longer describes the resumed log"
+    );
+
+    let cwd = std::env::temp_dir();
+    let mut set = settings(&cwd);
+    set.session_dir = Some(session_dir.clone());
+    let mut session = Session::start(
+        set,
+        crate::prompt::render(
+            &PromptEnv::new("linux", "x86_64", "."),
+            &servo_agent_sdk::Contributions::default(),
+            &[],
+            SYSTEM_PROMPT_WARN_LIMIT,
+        )
+        .await,
+        Arc::new(UnusedProvider),
+        Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+        Emitter::new(Arc::new(DiscardEvents)),
+    );
+    session
+        .end(EndReason::Completed)
+        .await
+        .expect("the session closes");
+
+    let saved = servo_agent_sdk::usage_file::read_for(&session_dir, &log)
+        .expect("the resumed log has a summary again");
+    assert_eq!(saved.requests.len(), 1);
+}

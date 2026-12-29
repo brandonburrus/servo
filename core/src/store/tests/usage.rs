@@ -81,7 +81,7 @@ fn a_session_that_closed_saves_its_requests_beside_its_log() {
 }
 
 #[test]
-fn opening_a_session_discards_its_saved_usage() {
+fn opening_a_session_keeps_its_saved_usage_while_the_log_still_matches() {
     let (_home, store) = store();
     write_log(&store, "01AAA", &log_of("01AAA"));
     store.save_usage(&SessionId::from("01AAA")).expect("saved");
@@ -89,8 +89,32 @@ fn opening_a_session_discards_its_saved_usage() {
     assert!(usage_file::read(&dir).is_some());
 
     let open = store.open(&SessionId::from("01AAA")).expect("opens");
-    assert!(!usage_file::path(&dir).exists());
+    assert!(usage_file::read(&dir).is_some());
+    assert!(usage_file::read_for(&dir, &dir.join(EVENTS_FILE)).is_some());
     drop(open);
+}
+
+#[test]
+fn renaming_or_moving_a_session_keeps_its_saved_usage_up_to_date() {
+    let (_home, store) = store();
+    write_log(&store, "01AAA", &log_of("01AAA"));
+    let id = SessionId::from("01AAA");
+    let dir = store.root().join("01AAA");
+    let log = dir.join(EVENTS_FILE);
+    store.save_usage(&id).expect("saved");
+    let before = usage_file::read_for(&dir, &log)
+        .expect("saved")
+        .requests
+        .len();
+
+    store.rename(&id, "a new name").expect("renamed");
+    let saved = usage_file::read_for(&dir, &log).expect("saved after rename");
+    assert_eq!(saved.requests.len(), before);
+
+    let open = store.open(&id).expect("opens to move");
+    store.record_move(open, "/moved").expect("moved");
+    let saved = usage_file::read_for(&dir, &log).expect("saved after move");
+    assert_eq!(saved.requests.len(), before);
 }
 
 #[test]
@@ -144,5 +168,33 @@ fn a_log_that_does_not_read_keeps_no_saved_usage() {
 
     let error = store.save_usage(&SessionId::from("01AAA"));
     assert!(error.is_err());
+    assert!(!usage_file::path(&dir).exists());
+}
+
+#[test]
+fn saving_after_a_report_writes_only_for_a_free_session() {
+    let (_home, store) = store();
+    write_log(&store, "01AAA", &log_of("01AAA"));
+    let id = SessionId::from("01AAA");
+    let dir = store.root().join("01AAA");
+
+    let held = store.lock_only(&id).expect("the lock");
+    assert!(store.save_usage_if_closed(&id).is_err());
+    assert!(!usage_file::path(&dir).exists());
+    drop(held);
+
+    store.save_usage_if_closed(&id).expect("saved");
+    assert!(usage_file::read_for(&dir, &dir.join(EVENTS_FILE)).is_some());
+}
+
+#[test]
+fn saving_after_a_report_ignores_a_log_that_does_not_read() {
+    let (_home, store) = store();
+    write_log(&store, "01AAA", &log_of("01AAA"));
+    let id = SessionId::from("01AAA");
+    let dir = store.root().join("01AAA");
+    fs::write(dir.join(EVENTS_FILE), "not json\n").unwrap();
+
+    assert!(store.save_usage_if_closed(&id).is_err());
     assert!(!usage_file::path(&dir).exists());
 }

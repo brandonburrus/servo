@@ -1,4 +1,4 @@
-//! What a closed session used, saved beside its log so a report need not read it whole.
+//! What a session used, saved beside its log so a report need not read it whole.
 //!
 //! The log stays the authority. The file is a cache of the requests a session's log
 //! holds, with the log's length beside them: a log that has changed, a session that is
@@ -21,7 +21,7 @@ pub const USAGE_FILE_VERSION: u32 = 1;
 /// The largest file this reader will load into memory.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
-/// What a session used, written when it closed.
+/// What a session used, written when its log was let go or first read whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SessionUsage {

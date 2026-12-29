@@ -188,10 +188,6 @@ impl LockedDir {
     /// The lock carries over, so the session cannot be opened by another process
     /// between the reconciliation this handle exists for and this read.
     pub fn into_session(self) -> Result<OpenSession, StoreError> {
-        // The session is open now, and its log may grow before it closes. A saved
-        // summary from an earlier close must not be read while it can still change,
-        // and a crash before the next close falls back to reading the log.
-        let _ = fs::remove_file(servo_agent_sdk::usage_file::path(&self.dir));
         match read_meta(&self.dir) {
             Ok(meta) if meta.id == self.id => Ok(OpenSession {
                 dir: self.dir,

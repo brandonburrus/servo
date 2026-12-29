@@ -120,6 +120,8 @@ pub struct Unreadable {
 pub struct Outcome {
     pub report: Report,
     pub unreadable: Vec<Unreadable>,
+    /// Sessions whose full log was read because no saved usage described it.
+    pub from_log: Vec<String>,
 }
 
 /// What one row, or the total, counts.
@@ -829,17 +831,22 @@ impl Sums {
     }
 }
 
-/// The requests of `source`: what it saved when it closed, when that still describes
-/// its log, else every request read from the log.
-fn read_source(source: &SessionSource) -> Result<Vec<ledger::RequestRecord>, ledger::LedgerError> {
+/// The requests of `source`: what it saved with its log, when that still describes it,
+/// else every request read from the log.
+fn read_source(
+    source: &SessionSource,
+) -> Result<(Vec<ledger::RequestRecord>, bool), ledger::LedgerError> {
     let dir = source
         .log
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."));
     if let Some(saved) = usage_file::read_for(dir, &source.log) {
-        return Ok(saved.requests.iter().map(ledger::from_kept).collect());
+        return Ok((
+            saved.requests.iter().map(ledger::from_kept).collect(),
+            false,
+        ));
     }
-    ledger::read(&source.log).map(|ledger| ledger.requests)
+    ledger::read(&source.log).map(|ledger| (ledger.requests, true))
 }
 
 /// Report on `query`, pricing every request at `prices`.
@@ -875,6 +882,7 @@ pub fn report_while(
     let mut sums = Sums::default();
     let mut sessions = 0;
     let mut unreadable = Vec::new();
+    let mut from_log = Vec::new();
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         // Room for as many as there are readers, so what is read is soon added up.
@@ -906,8 +914,11 @@ pub fn report_while(
                 break;
             };
             match records {
-                Ok(records) => {
+                Ok((records, read_log)) => {
                     sessions += 1;
+                    if read_log {
+                        from_log.push((index, sources[index].id.clone()));
+                    }
                     for record in records {
                         sums.add(query, prices, index, record);
                     }
@@ -931,7 +942,10 @@ pub fn report_while(
     }
     let Sums { rows, total } = sums;
 
+    from_log.sort_by_key(|(index, _)| *index);
+    let from_log = from_log.into_iter().map(|(_, id)| id).collect();
     Outcome {
+        from_log,
         report: Report {
             heading,
             since: query.since.clone(),

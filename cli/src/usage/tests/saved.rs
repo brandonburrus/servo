@@ -257,18 +257,15 @@ fn every_figure_is_the_same_from_saved_usage_as_from_the_log() {
     let from_saved = outputs(&store);
     assert_eq!(from_saved, log_only);
 
-    // A session in the middle of reopening discards its saved usage, so the next
-    // report reads its log again and still agrees.
+    // Opening a session whose log has not changed keeps its summary, and the report
+    // still agrees.
     store
         .open(&servo_agent_sdk::SessionId::from("01EVERY"))
         .unwrap();
+    let dir = store.root().join("01EVERY");
     assert!(
-        !store
-            .root()
-            .join("01EVERY")
-            .join(servo_agent_sdk::SESSION_USAGE_FILE)
-            .exists(),
-        "opening a session discards what it saved"
+        servo_agent_sdk::usage_file::read_for(&dir, &dir.join(EVENTS_FILE)).is_some(),
+        "opening a session keeps the summary that describes its log"
     );
     assert_eq!(outputs(&store)[0], log_only[0]);
 }
@@ -388,4 +385,66 @@ fn usage_stays_the_same_after_a_session_is_deleted() {
         after["scope"] = before["scope"].clone();
         assert_eq!(&after, before);
     }
+}
+
+#[test]
+fn the_first_report_leaves_saved_usage_for_the_next() {
+    let (_home, store) = store_with(&[]);
+    fixtures(&store);
+    assert_eq!(saved_count(&store), 0);
+
+    let first = outputs(&store);
+    assert_eq!(
+        saved_count(&store),
+        4,
+        "the first report saved each session"
+    );
+
+    let second = outputs(&store);
+    assert_eq!(second, first);
+    assert_eq!(saved_count(&store), 4);
+}
+
+#[test]
+fn a_report_leaves_no_summary_for_an_open_session_until_it_closes() {
+    let (_home, store) = store_with(&[]);
+    fixtures(&store);
+    let id = servo_agent_sdk::SessionId::from("01EVERY");
+    let held = store.lock_only(&id).unwrap();
+
+    let first = said(&store, &priced(), None, None, true).stdout;
+    let dir = store.root().join("01EVERY");
+    assert!(!dir.join(servo_agent_sdk::SESSION_USAGE_FILE).exists());
+    drop(held);
+
+    let second = said(&store, &priced(), None, None, true).stdout;
+    assert_eq!(second, first);
+    assert!(servo_agent_sdk::usage_file::read_for(&dir, &dir.join(EVENTS_FILE)).is_some());
+}
+
+#[test]
+fn a_report_still_prints_when_the_summary_cannot_be_written() {
+    let (_home, store) = store_with(&[]);
+    stored(&store, "01EVERY", "/work", None, &rich());
+    // A directory in place of the lock makes taking it fail.
+    fs::create_dir(
+        store
+            .root()
+            .join("01EVERY")
+            .join(servo_agent_sdk::LOCK_FILE),
+    )
+    .unwrap();
+
+    let said = said(&store, &priced_with_cache_rates(), None, None, true);
+
+    assert!(said.warnings.is_empty(), "{:?}", said.warnings);
+    let report: Value = serde_json::from_str(&said.stdout).unwrap();
+    assert!(report["total"]["requests"].as_u64().unwrap() > 0);
+    assert!(
+        !store
+            .root()
+            .join("01EVERY")
+            .join(servo_agent_sdk::SESSION_USAGE_FILE)
+            .exists()
+    );
 }

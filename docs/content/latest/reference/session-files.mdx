@@ -19,7 +19,7 @@ Each session is a directory under `$SERVO_HOME/sessions/<ulid>/`. The id is a
 sessions/<ulid>/
   meta.json              # index cache: what `session ls` reads
   events.jsonl           # append-only event log, the source of truth
-  usage.json             # requests the closed session made, for `servo usage` to read
+  usage.json             # requests the session made, for `servo usage` to read while it describes the log
   lock                   # flock held by the one process allowed to write: its host, or servo run
   turn.lock              # flock held while a turn runs, or while a fork's changes are taken
   dropped                # torn-tail bytes a resume accounted for

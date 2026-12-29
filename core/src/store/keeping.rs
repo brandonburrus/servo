@@ -28,6 +28,32 @@ impl SessionStore {
     pub fn save_usage(&self, id: &SessionId) -> Result<(), StoreError> {
         save_usage(&self.dir(id)?)
     }
+
+    /// Save what the session `id` used beside its log when no process holds it.
+    ///
+    /// Takes the lock without waiting. An open session, a log that cannot be read, or a
+    /// summary that cannot be written leaves the store as it was.
+    pub fn save_usage_if_closed(&self, id: &SessionId) -> Result<(), StoreError> {
+        let dir = self.dir(id)?;
+        if !dir.is_dir() {
+            return Err(StoreError::NotFound(id.clone()));
+        }
+        let lock = self.try_lock(id, &dir)?;
+        if crate::storage::going(self).contains(id) {
+            return Err(StoreError::NotFound(id.clone()));
+        }
+        let saved = save_usage(&dir);
+        drop(lock);
+        saved
+    }
+}
+
+impl OpenSession {
+    /// Save what this session used beside its log, while this handle still holds its
+    /// lock, so a report can read the summary instead of the whole log.
+    pub fn save_usage(&self) -> Result<(), StoreError> {
+        save_usage(&self.dir)
+    }
 }
 
 /// Write what the session in `dir` used beside its log.
@@ -54,7 +80,7 @@ pub(crate) fn save_usage(dir: &Path) -> Result<(), StoreError> {
         path: path.clone(),
         reason: error.to_string(),
     })?;
-    durable::atomic_write(&path, &bytes).map_err(|error| StoreError::io(&path, error))
+    durable::atomic_write_unsynced(&path, &bytes).map_err(|error| StoreError::io(&path, error))
 }
 
 /// Forget the saved usage beside the log of the session in `dir`, so a report reads

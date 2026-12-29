@@ -1108,6 +1108,19 @@ impl fmt::Debug for Session {
     }
 }
 
+/// Save what the session used beside its log, while it still holds the lock, or
+/// discard an old summary when the log failed.
+fn save_session_usage(emitter: &Emitter, dir: Option<&std::path::Path>) {
+    let Some(dir) = dir else {
+        return;
+    };
+    if emitter.failure().is_some() {
+        crate::store::discard_usage(dir);
+    } else {
+        let _ = crate::store::save_usage(dir);
+    }
+}
+
 impl Session {
     /// Hand background reconciliation done before this session was rebuilt to the
     /// session that will adopt it.
@@ -3766,10 +3779,12 @@ impl Session {
             // that turn ran would reach a shim that cannot connect. It is stopped by
             // the close that follows the first turn, and its socket is unlinked when
             // it is dropped.
-            return match self.shell.background() {
+            let stopped = match self.shell.background() {
                 Some(background) => background.stop_all().await,
                 None => Ok(()),
             };
+            save_session_usage(&self.emitter, self.settings.session_dir.as_deref());
+            return stopped;
         }
         if !self.phase.end() {
             return Ok(());
@@ -3823,16 +3838,7 @@ impl Session {
         let emitter = &self.emitter;
         emitter.release_after_with(
             answer.map(|result| CommittedPayload::RunResult { result }),
-            || {
-                let Some(dir) = &session_dir else {
-                    return;
-                };
-                if emitter.failure().is_some() {
-                    crate::store::discard_usage(dir);
-                } else {
-                    let _ = crate::store::save_usage(dir);
-                }
-            },
+            || save_session_usage(emitter, session_dir.as_deref()),
         );
         forget_adopted_background(&self.settings.session_id);
         match (stopped, swept) {

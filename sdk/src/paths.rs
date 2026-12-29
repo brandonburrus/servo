@@ -95,7 +95,7 @@ pub const SESSION_TMP_DIR: &str = "tmp";
 pub const META_FILE: &str = "meta.json";
 /// Session event log.
 pub const EVENTS_FILE: &str = "events.jsonl";
-/// What a closed session used, saved beside its log so a report need not read the whole log.
+/// What a session used, saved beside its log so a report need not read the whole log.
 pub const SESSION_USAGE_FILE: &str = "usage.json";
 /// Session writer lock.
 pub const LOCK_FILE: &str = "lock";
