@@ -2255,6 +2255,33 @@
       ],
       "type": "object"
     },
+    "CommandActivity": {
+      "description": "What a [`SlashCommand`] does, in the words a surface shows while it runs.\n\nIt is data rather than a function, so that a surface in another process has the words\nbefore the command begins. Each begins with a verb in its `-ing` form and names the thing:\n\n```\n# use servo_agent_sdk::CommandActivity;\nlet jobs = CommandActivity::new(\"Opening background jobs\")\n    .with_form(\"logs\", \"Reading the log\")\n    .with_form(\"kill\", \"Stopping {}\");\nassert_eq!(jobs.of(\"\"), \"Opening background jobs\");\nassert_eq!(jobs.of(\"logs dev --tail 5\"), \"Reading the log\");\nassert_eq!(jobs.of(\"kill dev\"), \"Stopping dev\");\n```",
+      "properties": {
+        "argument": {
+          "description": "What it does with words after its name that begin no form. `{}` stands for them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "forms": {
+          "description": "What each of its forms does.",
+          "items": {
+            "$ref": "#/$defs/FormActivity"
+          },
+          "type": "array"
+        },
+        "text": {
+          "description": "What it does with nothing after its name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
     "CommandBlock": {
       "description": "A [`BlockKind::Command`] or a [`BlockKind::Shell`].",
       "properties": {
@@ -6912,6 +6939,24 @@
       ],
       "type": "object"
     },
+    "FormActivity": {
+      "description": "What one form of a slash command does. See [`CommandActivity`].",
+      "properties": {
+        "form": {
+          "description": "The first word of its arguments: `kill`.",
+          "type": "string"
+        },
+        "text": {
+          "description": "What it does. `{}` stands for the words after the form.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "form",
+        "text"
+      ],
+      "type": "object"
+    },
     "FormField": {
       "description": "One of several lines to type in.",
       "properties": {
@@ -10611,6 +10656,11 @@
             "null"
           ]
         },
+        "motion": {
+          "default": true,
+          "description": "Whether new text fades in, and what is only news fades out.",
+          "type": "boolean"
+        },
         "notifications": {
           "$ref": "#/$defs/Notifications",
           "default": {
@@ -10622,9 +10672,24 @@
           },
           "description": "What the person is told while they look elsewhere, and how. A host from before it\nhad this says nothing of it."
         },
+        "prompt_lights": {
+          "$ref": "#/$defs/PromptLights",
+          "default": "monotone",
+          "description": "The lights around the prompt."
+        },
+        "spelling": {
+          "default": true,
+          "description": "Whether misspelled words of a message are marked.",
+          "type": "boolean"
+        },
         "submit_while_running": {
           "$ref": "#/$defs/SubmitWhileRunning",
           "description": "What a line sent while a turn runs does by default."
+        },
+        "tab_status": {
+          "default": true,
+          "description": "Whether the terminal's tab says how the session stands.",
+          "type": "boolean"
         },
         "thinking": {
           "$ref": "#/$defs/ThinkingVerbosity",
@@ -10824,6 +10889,26 @@
         "parts"
       ],
       "type": "object"
+    },
+    "PromptLights": {
+      "description": "The lights that go around the border of the terminal's prompt.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "A plain border.",
+          "type": "string"
+        },
+        {
+          "const": "monotone",
+          "description": "Two lights of one color, with a trail of the same while a turn runs.",
+          "type": "string"
+        },
+        {
+          "const": "rainbow",
+          "description": "The same lights, with a trail in the colors of the rainbow.",
+          "type": "string"
+        }
+      ]
     },
     "PromptPart": {
       "description": "One thing a system prompt says, by the hash of how it says it.",
@@ -13059,6 +13144,13 @@
     "SlashState": {
       "description": "One slash command, with what a surface needs before it runs it.",
       "properties": {
+        "activity": {
+          "$ref": "#/$defs/CommandActivity",
+          "default": {
+            "text": ""
+          },
+          "description": "What it does, for the line that says so while it runs. A host from before there was\none says nothing."
+        },
         "aliases": {
           "description": "The other spellings it answers to.",
           "items": {

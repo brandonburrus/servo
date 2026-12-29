@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Error, FrontendServices, NoticeKind, PickItem, Result, SessionHandle, SlashCommand, Warning,
+    CommandActivity, Error, FrontendServices, NoticeKind, PickItem, Result, SessionHandle,
+    SlashCommand, Warning,
 };
 
 use crate::download::FetchError;
@@ -20,6 +21,10 @@ impl SlashCommand for VoiceCommand {
 
     fn summary(&self) -> &'static str {
         "Speak into the prompt field, or stop"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Starting the microphone")
     }
 
     fn opens(&self) -> bool {

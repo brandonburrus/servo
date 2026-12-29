@@ -1,4 +1,10 @@
-use super::{cells, fit, fit_at_word, mid};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::text::Span;
+use servo_agent_sdk::palette::{Palette, Role, Theme};
+
+use super::{cells, fit, fit_at_word, mid, row, select};
+use crate::palette_style::PaletteStyle;
 
 /// The room a row has is in cells, and a wide label spends two of them per
 /// character: a cut counted in characters pushed the row's right edge off the
@@ -60,4 +66,28 @@ fn a_single_long_word_is_cut_where_it_is() {
         format!("a {}…", "b".repeat(17)),
         "a short first word is not all that is kept"
     );
+}
+
+/// A line is drawn in the middle of its cell, so a filled edge would stand out of the box.
+#[test]
+fn the_fill_of_a_selected_row_stays_inside_its_edges() {
+    let palette = Palette::new(Theme::dark(), true, false);
+    let fill = palette.style(Role::Selected).bg;
+    assert!(fill.is_some());
+    let area = Rect::new(0, 0, 12, 3);
+
+    let mut from_row = Buffer::empty(area);
+    let drawn = row(12, vec![Span::raw("Deny")], Vec::new(), true, &palette);
+    from_row.set_line(0, 1, &drawn, 12);
+    let mut from_select = Buffer::empty(area);
+    let drawn = row(12, vec![Span::raw("Deny")], Vec::new(), false, &palette);
+    from_select.set_line(0, 1, &drawn, 12);
+    select(&mut from_select, area, 0..1, &palette);
+
+    for buffer in [from_row, from_select] {
+        let filled: Vec<bool> = (0..12).map(|x| Some(buffer[(x, 1)].bg) == fill).collect();
+        let inside: Vec<bool> = (0..12).map(|x| (1..11).contains(&x)).collect();
+        assert_eq!(filled, inside);
+        assert_eq!(Some(buffer[(0, 1)].fg), palette.style(Role::Prose).fg);
+    }
 }

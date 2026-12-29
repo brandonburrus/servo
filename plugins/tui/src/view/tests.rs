@@ -87,6 +87,11 @@ impl Probe {
             .unwrap_or(Color::Reset)
     }
 
+    /// All that a cell is given.
+    fn style(&self, x: usize, y: usize) -> Style {
+        self.styles[y * self.width + x]
+    }
+
     /// Only the hue: the frame's reset background is not the assertion.
     fn hue(&self, x: usize, y: usize) -> Color {
         self.styles
@@ -175,6 +180,14 @@ fn view<'a>(blocks: &'a [Block], status: &'a Status) -> View<'a> {
 
 fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]) -> View<'a> {
     View {
+        doubts: crate::proof::Doubts::default(),
+        fades: None,
+        passing: Box::leak(Box::default()),
+        flash: None,
+        hover: None,
+        since: None,
+        lights: (Default::default(), servo_agent_sdk::PromptLights::None),
+        holds: false,
         written: crate::written::Looks::default(),
         blocks: blocks.into(),
         prompt: "run the tests",
@@ -3280,7 +3293,7 @@ fn the_status_row_names_the_approval_over_the_box_and_answer_waiting_behind_it()
     let row = drawn.lines().last().unwrap_or_default();
 
     assert!(row.contains("Choose"), "{row}");
-    assert!(row.ends_with("Esc Deny"), "{row}");
+    assert!(row.ends_with("Esc Decline"), "{row}");
     assert!(!row.contains("Close"), "{row}");
 }
 
@@ -3466,7 +3479,7 @@ fn a_page_teaches_the_keys_it_answers_to() {
     };
     let mut open = inspected();
     let row = status_row(&open);
-    for key in ["j+k Move", "Enter Open", "Esc Close"] {
+    for key in ["↑↓ Move", "Enter Open", "Esc Close"] {
         assert!(row.contains(key), "{key:?} is off the row: {row}");
     }
     assert!(
@@ -3476,13 +3489,13 @@ fn a_page_teaches_the_keys_it_answers_to() {
 
     open_row(&mut open);
     let row = status_row(&open);
-    for key in ["j+k Scroll", "PgUp/PgDn Page", "Esc Back"] {
+    for key in ["↑↓ Scroll", "PgUp/PgDn Page", "Esc Back"] {
         assert!(row.contains(key), "{key:?} is off the row: {row}");
     }
 
     let text = Pager::new(Page::text("System prompt", "one"), 24);
     let row = status_row(&text);
-    for key in ["j+k Scroll", "Esc Close"] {
+    for key in ["↑↓ Scroll", "Esc Close"] {
         assert!(row.contains(key), "{key:?} is off the row: {row}");
     }
 }
@@ -5490,14 +5503,14 @@ fn the_startup_question_replaces_the_prompt_field() {
         "{drawn}"
     );
     assert!(drawn.contains("Trust this project?"), "{drawn}");
-    assert!(drawn.contains("› Decline"), "{drawn}");
+    assert!(drawn.contains("│ Decline"), "{drawn}");
     assert!(drawn.contains('╭') && drawn.contains('╰'), "{drawn}");
     assert!(!drawn.contains('→'), "no prompt is drawn: {drawn}");
     assert!(
         !drawn.contains("Shift+Enter"),
         "the prompt's hints are gone: {drawn}"
     );
-    assert!(drawn.contains("Enter Confirm"), "{drawn}");
+    assert!(drawn.contains("Enter Choose"), "{drawn}");
     assert!(drawn.contains("Esc Decline"), "{drawn}");
 }
 
@@ -5520,11 +5533,11 @@ fn a_long_detail_gives_up_rows_before_the_question_and_choices_do() {
     view.startup_pick = Some(0);
     let drawn = drawn_at(&view, 80, 24);
     assert!(drawn.contains("Run the whole command again?"), "{drawn}");
-    for choice in ["› Deny", "Allow once", "Unsandboxed"] {
+    for choice in ["│ Deny", "Allow once", "Unsandboxed"] {
         assert!(drawn.contains(choice), "{choice}: {drawn}");
     }
-    assert!(drawn.contains("↑/↓ Move"), "{drawn}");
-    assert!(drawn.contains("Esc Deny"), "{drawn}");
+    assert!(drawn.contains("↑↓ Move"), "{drawn}");
+    assert!(drawn.contains("Esc Decline"), "{drawn}");
 }
 
 /// Rows the box gives up are said to be: nobody must take what is left for the whole.
@@ -5543,19 +5556,19 @@ fn a_detail_that_gives_up_rows_says_so() {
         let rows: Vec<&str> = drawn.lines().collect();
         let asked = rows
             .iter()
-            .position(|row| row.contains("Trust this project?"))
-            .expect("the question");
+            .position(|row| row.contains("Press"))
+            .expect("how to choose");
         rows[asked - 1].trim_matches(['│', ' ']).to_owned()
     };
     for height in [24, 12] {
         let drawn = drawn_at(&view, 80, height);
         assert!(row_above(&drawn).ends_with('\u{2026}'), "{drawn}");
-        assert!(drawn.contains("  Decline"), "{drawn}");
+        assert!(drawn.contains("│ Decline"), "{drawn}");
     }
-    // No row of the detail is left to say it, so the question does.
-    let drawn = drawn_at(&view, 80, 10);
+    // No row of the detail is left to say it, so the title does.
+    let drawn = drawn_at(&view, 80, 9);
     assert!(drawn.contains("\u{2026} Trust this project?"), "{drawn}");
-    assert!(drawn.contains("  Decline"), "{drawn}");
+    assert!(drawn.contains("│ Decline"), "{drawn}");
 
     let whole = StartupQuestion::new("Its config sets x.", "Trust this project?", Vec::new());
     view.startup = Some(&whole);
@@ -5601,7 +5614,7 @@ fn the_box_says_how_many_choices_it_could_draw() {
             "Unsandboxed".to_owned(),
         ],
     );
-    for (rows, wanted) in [(24, 3), (6, 0)] {
+    for (rows, wanted) in [(24, 3), (6, 1)] {
         let shown = std::cell::Cell::new(0);
         let mut view = view(&blocks, &status);
         view.startup = Some(&question);
@@ -5645,8 +5658,8 @@ fn a_short_terminal_still_shows_the_startup_question() {
     view.startup = Some(&question);
     let drawn = drawn_at(&view, 64, 12);
     assert!(drawn.contains("Trust this project?"), "{drawn}");
-    assert!(drawn.contains("  Trust"), "{drawn}");
-    assert!(drawn.contains("  Decline"), "{drawn}");
+    assert!(drawn.contains("│ Trust"), "{drawn}");
+    assert!(drawn.contains("│ Decline"), "{drawn}");
 }
 
 /// The surface with the project trust question up, and `pick` marked.
@@ -5676,15 +5689,15 @@ fn the_startup_question_says_how_to_answer_it_at_every_width() {
     for (width, height) in [(120, 24), (80, 24), (60, 20), (50, 20), (40, 16)] {
         let drawn = drawn_at(&View::from(&trusting(None)), width, height);
         assert!(drawn.contains(HOW), "{width}:\n{drawn}");
-        assert!(!drawn.contains("Confirm"), "{width}:\n{drawn}");
+        assert!(!drawn.contains("Enter Choose"), "{width}:\n{drawn}");
         let row = drawn.lines().last().expect("the status row");
-        assert!(row.ends_with("  ↑/↓ Choose  Esc Decline"), "{width}: {row}");
+        assert!(row.ends_with("  ↑↓ Move  Esc Decline"), "{width}: {row}");
 
         let marked = drawn_at(&View::from(&trusting(Some(0))), width, height);
         assert!(!marked.contains("Press"), "{width}:\n{marked}");
         let row = marked.lines().last().expect("the status row");
         assert!(row.ends_with("  Esc Decline"), "{width}: {row}");
-        assert!(row.contains("Enter Confirm"), "{width}: {row}");
+        assert!(row.contains("Enter Choose"), "{width}: {row}");
     }
 }
 
@@ -5722,10 +5735,10 @@ fn the_startup_question_names_the_keys_that_were_moved() {
 /// what the question is about, and the choices longer than that.
 #[test]
 fn a_short_terminal_keeps_how_to_answer_the_startup_question() {
-    let drawn = drawn_at(&View::from(&trusting(None)), 80, 10);
+    let drawn = drawn_at(&View::from(&trusting(None)), 80, 9);
     assert!(!drawn.contains("not trusted"), "{drawn}");
     assert!(drawn.contains(HOW), "{drawn}");
-    let drawn = drawn_at(&View::from(&trusting(None)), 80, 9);
+    let drawn = drawn_at(&View::from(&trusting(None)), 80, 8);
     assert!(drawn.contains("Decline and quit"), "{drawn}");
 }
 
@@ -5737,7 +5750,7 @@ fn the_startup_choices_are_dim_until_they_can_be_marked() {
     app.palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
     let tones = |app: &App| {
         let frame = probe_at(&View::from(app), 80, 24);
-        ["  Trust ", "  Decline and quit"].map(|choice| {
+        ["│ Trust ", "│ Decline and quit"].map(|choice| {
             let (x, y) = frame.find(choice);
             frame.hue(x + 2, y)
         })
@@ -5827,8 +5840,8 @@ fn only_the_startup_question_says_that_a_line_is_kept() {
     assert!(!drawn.contains("is kept"), "{drawn}");
 }
 
-/// Which row is marked is said with a glyph and not only a colour, in a column the
-/// question keeps clear until then, so nothing moves under the reader's eye.
+/// The marked row has the fill, which is a reversed row where there are no exact colours, and
+/// nothing moves under the reader's eye.
 #[test]
 fn marking_a_startup_choice_adds_its_mark_and_moves_nothing() {
     for (width, height) in [(80, 24), (40, 16)] {
@@ -5839,12 +5852,21 @@ fn marking_a_startup_choice_adds_its_mark_and_moves_nothing() {
         };
         // The row that says how to mark one is clear once one is marked.
         let unmarked = boxed(None).replace(HOW, &" ".repeat(HOW.chars().count()));
-        assert!(!unmarked.contains('›'), "{unmarked}");
-        for (pick, choice) in [(0, "Trust"), (1, "Decline and quit")] {
-            let mark = format!("› {choice}");
-            let marked = boxed(Some(pick));
-            assert!(marked.contains(&mark), "{marked}");
-            assert_eq!(marked.replace(&mark, &format!("  {choice}")), unmarked);
+        for (pick, choice) in [(0, "│ Trust"), (1, "│ Decline and quit")] {
+            assert_eq!(boxed(Some(pick)), unmarked);
+            for palette in [
+                palette().clone(),
+                Palette::new(palette().theme().clone(), true, true),
+            ] {
+                let mut app = trusting(Some(pick));
+                app.palette = palette;
+                let fill = app.palette.style(Role::Selected);
+                let frame = probe_at(&View::from(&app), width, height);
+                let (x, y) = frame.find(choice);
+                let filled = |y: usize| frame.style(x + 2, y).patch(fill) == frame.style(x + 2, y);
+                assert!(filled(y), "{choice}");
+                assert!(!filled(y + 1 - 2 * pick), "{choice}");
+            }
         }
     }
 }
@@ -6583,7 +6605,7 @@ fn a_picker_teaches_the_keys_it_answers_to() {
     view.picker = Some(&open);
     let drawn = drawn_at(&view, 80, 10);
     let row = drawn.lines().last().unwrap_or_default();
-    for key in ["j+k Move", "Enter Choose", "Esc Close"] {
+    for key in ["↑↓ Move", "Enter Choose", "Esc Close"] {
         assert!(row.contains(key), "{key:?} is off the row: {row}");
     }
     assert!(
@@ -6622,9 +6644,12 @@ fn the_view_of_an_app_is_the_state_the_app_is_in() {
     );
     app.input.insert("run the tests");
     app.status = Status::Stopping;
-    app.plugin_status = Some("Waiting for OS Keychain...".to_owned());
+    app.plugin_status = Some("Waiting for you to unlock the keychain".to_owned());
     let view = View::from(&app);
-    assert_eq!(view.plugin_status, Some("Waiting for OS Keychain..."));
+    assert_eq!(
+        view.plugin_status,
+        Some("Waiting for you to unlock the keychain")
+    );
     assert!(
         view.hide_timers,
         "the view withholds clocks while the keychain waits"
@@ -6732,9 +6757,12 @@ fn a_retry_that_was_sent_or_has_no_known_time_counts_nothing() {
 fn a_reason_is_not_said_after_another_label() {
     let status = retrying(Some(6), None, Some("slow down, too many requests"));
     let mut view = view(&[], &status);
-    view.plugin_status = Some("Waiting for OS Keychain...");
+    view.plugin_status = Some("Waiting for you to unlock the keychain");
     let drawn = drawn_at(&view, 100, 14);
-    assert!(drawn.contains("Waiting for OS Keychain..."), "{drawn:?}");
+    assert!(
+        drawn.contains("Waiting for you to unlock the keychain"),
+        "{drawn:?}"
+    );
     assert!(!drawn.contains("slow down"), "{drawn:?}");
 }
 
@@ -7885,7 +7913,7 @@ fn a_narrowed_screen_lists_only_what_matches_and_counts_it() {
         keybinds: Some(&nothing),
         ..view(&blocks, &status)
     };
-    assert!(drawn_at(&view, 80, 24).contains("No binding matches that"));
+    assert!(drawn_at(&view, 80, 24).contains("Nothing matches"));
 }
 
 /// The floated answer's keys are on the screen like every other binding: each
@@ -8151,12 +8179,12 @@ fn an_owner_question_says_it_is_waiting_for_input_above_the_field() {
             .expect("the field has a top border");
         let readout = frame.row(prompt - 1);
         assert!(
-            readout.contains("Waiting for user input...") && readout.contains('◜'),
+            readout.contains("Waiting for your answer") && readout.contains('◜'),
             "the waiting message sits above the field: {readout:?}"
         );
         assert!(!readout.contains("Executing"), "{readout:?}");
         assert!(
-            !(0..24).any(|y| frame.row(y).contains("Waiting for user input...") && y != prompt - 1),
+            !(0..24).any(|y| frame.row(y).contains("Waiting for your answer") && y != prompt - 1),
             "the transcript does not carry the waiting row"
         );
     }
@@ -8170,7 +8198,7 @@ fn a_keychain_wait_is_announced_above_the_field_and_outranks_a_question() {
     let status = Status::Idle;
     let q = owner_question("Which target", None, &["Staging"], false);
     let mut screen = view(&blocks, &status);
-    screen.plugin_status = Some("Waiting for OS Keychain...");
+    screen.plugin_status = Some("Waiting for you to unlock the keychain");
     screen.hide_timers = true;
     let frame = probe_at(&screen, 80, 24);
     let prompt = (0..24)
@@ -8178,10 +8206,10 @@ fn a_keychain_wait_is_announced_above_the_field_and_outranks_a_question() {
         .expect("the field has a top border");
     let readout = frame.row(prompt - 1);
     assert!(
-        readout.contains("Waiting for OS Keychain...") && readout.contains('◜'),
+        readout.contains("Waiting for you to unlock the keychain") && readout.contains('◜'),
         "the keychain wait sits above the field: {readout:?}"
     );
-    let (x, y) = frame.find("Waiting for OS Keychain...");
+    let (x, y) = frame.find("Waiting for you to unlock the keychain");
     assert_eq!(
         frame.hue(x - 2, y),
         hue(Role::Accent),
@@ -8191,18 +8219,20 @@ fn a_keychain_wait_is_announced_above_the_field_and_outranks_a_question() {
     screen.question = Some(&q);
     let frame = probe_at(&screen, 80, 24);
     assert!(
-        (0..24).any(|y| frame.row(y).contains("Waiting for OS Keychain...")),
+        (0..24).any(|y| frame
+            .row(y)
+            .contains("Waiting for you to unlock the keychain")),
         "the keychain wait keeps its row while the question is up"
     );
     assert!(
-        !(0..24).any(|y| frame.row(y).contains("Waiting for user input...")),
+        !(0..24).any(|y| frame.row(y).contains("Waiting for your answer")),
         "the owner question does not replace the keychain wait"
     );
 
     screen.plugin_status = None;
     let frame = probe_at(&screen, 80, 24);
     assert!(
-        (0..24).any(|y| frame.row(y).contains("Waiting for user input...")),
+        (0..24).any(|y| frame.row(y).contains("Waiting for your answer")),
         "resolving the keychain wait hands the row back to the question"
     );
     screen.question = None;
@@ -8226,10 +8256,13 @@ fn a_keychain_wait_withholds_every_elapsed_readout() {
     let status = Status::Working;
     let mut screen = view(&blocks, &status);
     screen.turn_ms = Some(65_000);
-    screen.plugin_status = Some("Waiting for OS Keychain...");
+    screen.plugin_status = Some("Waiting for you to unlock the keychain");
     screen.hide_timers = true;
     let hidden = drawn_at(&screen, 100, 30);
-    assert!(hidden.contains("Waiting for OS Keychain..."), "{hidden}");
+    assert!(
+        hidden.contains("Waiting for you to unlock the keychain"),
+        "{hidden}"
+    );
     assert!(!hidden.contains("1m 05s"), "{hidden}");
     assert!(!hidden.contains("1.2s"), "{hidden}");
     assert!(!hidden.contains("2.0s"), "{hidden}");
@@ -8256,18 +8289,19 @@ fn a_single_choice_question_draws_its_pick_and_teaches_choose() {
     screen.hide_timers = true;
     let frame = probe_at(&screen, 80, 24);
     let drawn = drawn_at(&screen, 80, 24);
-    assert!(drawn.contains("› Production"), "{drawn}");
     assert!(drawn.contains("Staging"), "{drawn}");
     assert!(
         !drawn.contains(['✓', '○']),
         "a single choice has no mark: {drawn}"
     );
-    let (x, y) = frame.find("› Production");
-    assert_eq!(frame.hue(x, y), hue(Role::Accent));
-    let (x, y) = frame.find("Staging");
-    assert_eq!(frame.hue(x, y), hue(Role::Prose));
+    for (choice, fill) in [("Production", true), ("Staging", false)] {
+        let (x, y) = frame.find(choice);
+        assert_eq!(frame.hue(x, y), hue(Role::Prose));
+        let selected = palette().style(Role::Selected).bg;
+        assert_eq!(frame.style(x, y).bg == selected, fill, "{choice}");
+    }
     let hints = frame.row(23);
-    assert!(hints.contains("j+k Move"), "{hints}");
+    assert!(hints.contains("↑↓ Move"), "{hints}");
     assert!(hints.contains("Tab Context"), "{hints}");
     assert!(hints.contains("Enter Choose"), "{hints}");
     assert!(hints.contains("Esc Decline"), "{hints}");
@@ -8311,9 +8345,9 @@ fn a_multi_select_question_draws_checks_and_its_empty_alert() {
     screen.hide_timers = true;
     let frame = probe_at(&screen, 80, 24);
     let drawn = drawn_at(&screen, 80, 24);
-    assert!(drawn.contains("› ✓ Lint"), "{drawn}");
-    assert!(drawn.contains("  ○ Docs"), "{drawn}");
-    assert!(drawn.contains("  ✓ Format"), "{drawn}");
+    assert!(drawn.contains("│ ✓ Lint"), "{drawn}");
+    assert!(drawn.contains("│ ○ Docs"), "{drawn}");
+    assert!(drawn.contains("│ ✓ Format"), "{drawn}");
     assert!(drawn.contains("Select at least one choice."), "{drawn}");
     let (x, y) = frame.find("✓ Lint");
     assert_eq!(frame.hue(x, y), hue(Role::Accent));
@@ -8328,7 +8362,7 @@ fn a_multi_select_question_draws_checks_and_its_empty_alert() {
     let alert_x = frame.row(alert_row).find("Select").unwrap_or_default();
     assert_eq!(frame.hue(alert_x, alert_row), hue(Role::Alert));
     let hints = frame.row(23);
-    assert!(hints.contains("j+k Move"), "{hints}");
+    assert!(hints.contains("↑↓ Move"), "{hints}");
     assert!(hints.contains("Space Toggle"), "{hints}");
     assert!(hints.contains("Tab Context"), "{hints}");
     assert!(hints.contains("Enter Submit"), "{hints}");
@@ -8355,7 +8389,7 @@ fn a_choice_question_offers_optional_context_and_focus_hints() {
     assert!(!drawn.contains("Additional context"), "{drawn}");
     let (x, y) = frame.find("Tab to add additional context.");
     assert_eq!(frame.hue(x, y), hue(Role::Dim));
-    let (_, last_choice) = frame.find("› Production");
+    let (_, last_choice) = frame.find("│ Production");
     assert_eq!(
         y,
         last_choice + 2,
@@ -8369,7 +8403,7 @@ fn a_choice_question_offers_optional_context_and_focus_hints() {
         "the row above the context hint is blank: {spacer:?}"
     );
     let hints = frame.row(23);
-    assert!(hints.contains("j+k Move"), "{hints}");
+    assert!(hints.contains("↑↓ Move"), "{hints}");
     assert!(hints.contains("Tab Context"), "{hints}");
     assert!(hints.contains("Enter Choose"), "{hints}");
     assert!(hints.contains("Esc Decline"), "{hints}");
@@ -8383,7 +8417,6 @@ fn a_choice_question_offers_optional_context_and_focus_hints() {
     screen.hide_timers = true;
     let frame = probe_at(&screen, 80, 24);
     let drawn = drawn_at(&screen, 80, 24);
-    assert!(drawn.contains("› Production"), "{drawn}");
     assert!(drawn.contains("before release"), "{drawn}");
     assert!(drawn.contains("needs sign-off"), "{drawn}");
     assert!(!drawn.contains("Tab to add additional context."), "{drawn}");
@@ -8393,7 +8426,7 @@ fn a_choice_question_offers_optional_context_and_focus_hints() {
     assert!(hints.contains("Tab Choices"), "{hints}");
     assert!(hints.contains("Enter Submit"), "{hints}");
     assert!(hints.contains("Esc Decline"), "{hints}");
-    assert!(!hints.contains("j+k Move"), "{hints}");
+    assert!(!hints.contains("↑↓ Move"), "{hints}");
 }
 
 /// The empty-selection alert needs room for itself beside a choice; a tiny
@@ -9353,11 +9386,11 @@ fn a_plugin_status_is_said_over_the_surfaces_own_wait() {
     let status = Status::Idle;
     let both = View {
         activity: Some("Running /worktree"),
-        plugin_status: Some("Creating new worktree"),
+        plugin_status: Some("Creating a worktree"),
         ..view(&blocks, &status)
     };
     let drawn = drawn(&both, 12);
-    assert!(drawn.contains("Creating new worktree"), "{drawn}");
+    assert!(drawn.contains("Creating a worktree"), "{drawn}");
     assert!(!drawn.contains("Running /worktree"), "{drawn}");
 }
 

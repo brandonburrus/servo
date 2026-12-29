@@ -7,6 +7,7 @@
 //! on a screen nobody can read. A panic that is caught upstream and survived leaves
 //! the screen to be taken back, which is what `Screen::reclaim` is for.
 
+use std::future::poll_fn;
 use std::io::{self, stdout};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -25,6 +26,8 @@ use crossterm::terminal::{
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use tokio::sync::oneshot;
+
+use crate::daylight::Daylight;
 
 /// Whether this process pushed the keyboard flags, so the panic hook knows to pop
 /// them. The hook outlives the screen it was installed for.
@@ -55,6 +58,9 @@ static RESTORED: AtomicU64 = AtomicU64::new(0);
 /// Whether this process gave the caret a shape of its own, so that whoever gives the
 /// terminal back knows to undo it.
 static SHAPED: AtomicBool = AtomicBool::new(false);
+
+/// Whether this process gave the mouse a shape of its own.
+static HANDED: AtomicBool = AtomicBool::new(false);
 
 /// How the caret is drawn, which says the mode of vim editing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +94,8 @@ pub(crate) struct Screen {
     reports_keys: bool,
     /// The caret as it was last asked for, since the terminal was taken.
     caret: Caret,
+    /// Whether the mouse is a hand.
+    hand: bool,
 }
 
 impl Screen {
@@ -108,6 +116,7 @@ impl Screen {
             epoch: RESTORED.load(Ordering::SeqCst),
             reports_keys: false,
             caret: Caret::Own,
+            hand: false,
         };
         match screen.take() {
             Ok(()) => {
@@ -130,11 +139,13 @@ impl Screen {
             epoch: RESTORED.load(Ordering::SeqCst),
             reports_keys: false,
             caret: Caret::Own,
+            hand: false,
         }
     }
 
     fn take(&mut self) -> io::Result<()> {
         self.caret = Caret::Own;
+        self.hand = false;
         // Read before anything is taken: a restore that lands while this runs has
         // to leave the count ahead of the epoch, so the surface takes the terminal
         // back again rather than recording a restore that undid its own take.
@@ -161,13 +172,11 @@ impl Screen {
         // still changed the terminal, and `?` here would leave the guard thinking
         // nothing past raw mode needs giving back.
         self.taken = Taken::Screen;
-        // The wheel is the one pointer report the surface wants: the terminal's own
-        // scrollback is hidden behind the alternate screen, so without capturing
-        // mouse reports a transcript longer than the screen could not be moved at
-        // all. Only normal tracking (`?1000h`) with SGR coordinates (`?1006h`) is
-        // asked for, not `?1003h` any-motion: every pointer move over the screen
-        // would otherwise be an event the loop has to wake for and drop. Clicks are
-        // still reported and dropped on arrival.
+        // The terminal's own scrollback is hidden behind the alternate screen, so without
+        // mouse reports a transcript longer than the screen could not be moved at all.
+        // Presses and the wheel (`?1000h`) come with SGR coordinates (`?1006h`). Any-motion
+        // (`?1003h`) says what the mouse is over: such a report only notes a cell, and a
+        // frame is drawn when that is over something else that takes a click.
         execute!(
             stdout(),
             EnterAlternateScreen,
@@ -176,7 +185,7 @@ impl Screen {
             // Who is in another window is told what they would miss. A key held to record
             // may also be let go there, which nobody reports.
             EnableFocusChange,
-            Print("\x1b[?1000h\x1b[?1006h"),
+            Print("\x1b[?1000h\x1b[?1003h\x1b[?1006h"),
             Hide,
             // The screen that was just cleared had them.
             Print(crate::pictures::cleared())
@@ -204,9 +213,27 @@ impl Screen {
         }
     }
 
+    /// Show the mouse as a hand, over what takes a click, or as the arrow it is.
+    pub(crate) fn hand(&mut self, hand: bool) {
+        if self.taken != Taken::Screen || self.hand == hand {
+            return;
+        }
+        // Marked first, as the caret is.
+        HANDED.store(true, Ordering::Relaxed);
+        let shape = if hand { "pointer" } else { "default" };
+        if execute!(stdout(), Print(format!("\x1b]22;{shape}\x1b\\"))).is_ok() {
+            self.hand = hand;
+        }
+    }
+
+    /// Whether the terminal is this surface's.
+    pub(crate) fn is_taken(&self) -> bool {
+        self.taken == Taken::Screen && self.epoch == RESTORED.load(Ordering::SeqCst)
+    }
+
     /// Write `sequence`, which draws nothing, while the terminal is this surface's.
     pub(crate) fn tell(&self, sequence: &str) {
-        if self.taken == Taken::Screen && self.epoch == RESTORED.load(Ordering::SeqCst) {
+        if !sequence.is_empty() && self.is_taken() {
             // One that is lost is no reason to end the surface.
             let _ = execute!(stdout(), Print(sequence));
         }
@@ -219,7 +246,7 @@ impl Screen {
     /// take is what tells it.
     pub(crate) fn hear_keyboard(&mut self, reports_keys: bool) {
         self.reports_keys = reports_keys;
-        if self.taken == Taken::Screen && self.epoch == RESTORED.load(Ordering::SeqCst) {
+        if self.is_taken() {
             self.push_keyboard_flags();
         }
     }
@@ -298,7 +325,7 @@ impl Screen {
         if taken == Taken::Screen {
             let _ = execute!(
                 stdout(),
-                Print("\x1b[?1000l\x1b[?1006l"),
+                Print("\x1b[?1003l\x1b[?1000l\x1b[?1006l"),
                 DisableFocusChange,
                 DisableBracketedPaste,
                 LeaveAlternateScreen,
@@ -333,6 +360,8 @@ pub(crate) struct Keyboard {
     /// answer through the reader the stream takes, and opening one meanwhile would block.
     /// What is typed while it waits is kept there for the stream.
     events: Option<Events>,
+    /// Picks out what the terminal says of its page.
+    pub(crate) daylight: Daylight,
 }
 
 impl Keyboard {
@@ -341,6 +370,7 @@ impl Keyboard {
         Self {
             asked: None,
             events,
+            daylight: Daylight::default(),
         }
     }
 
@@ -350,6 +380,7 @@ impl Keyboard {
         Self {
             asked: Some(asked),
             events: Some(events),
+            daylight: Daylight::default(),
         }
     }
 
@@ -384,7 +415,13 @@ impl Keyboard {
         let events = self
             .events
             .get_or_insert_with(|| EventStream::new().boxed());
-        events.next().await?.ok()
+        poll_fn(|cx| self.daylight.poll(events, cx)).await
+    }
+
+    /// Read until the terminal has said what it was asked of its page, for whoever gives it
+    /// away: another reader would take the answer for what somebody typed.
+    pub(crate) async fn hear_page(&mut self) {
+        while self.daylight.is_out() && self.next().await.is_some() {}
     }
 }
 
@@ -398,7 +435,7 @@ fn install_hook() {
         let _ = disable_raw_mode();
         let _ = execute!(
             stdout(),
-            Print("\x1b[?1000l\x1b[?1006l"),
+            Print("\x1b[?1003l\x1b[?1000l\x1b[?1006l"),
             DisableFocusChange,
             DisableBracketedPaste,
             LeaveAlternateScreen,
@@ -418,11 +455,17 @@ fn give_caret_back() {
     if SHAPED.swap(false, Ordering::Relaxed) {
         let _ = execute!(stdout(), SetCursorStyle::DefaultUserShape);
     }
+    // Nothing named is what kitty takes for its own shape. Ghostty goes back to its own
+    // when the mouse reports end.
+    if HANDED.swap(false, Ordering::Relaxed) {
+        let _ = execute!(stdout(), Print("\x1b]22;\x1b\\"));
+    }
 }
 
-/// Have the terminal free the pictures it was sent, while the screen they are on is up.
+/// Have the terminal free the pictures it was sent, while the screen they are on is up, and
+/// give its tab the name it had.
 fn give_pictures_back() {
-    let sequence = crate::pictures::given_back();
+    let sequence = crate::pictures::given_back() + &crate::tab::given_back();
     if !sequence.is_empty() {
         let _ = execute!(stdout(), Print(sequence));
     }

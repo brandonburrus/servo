@@ -156,7 +156,7 @@ fn a_terminal_whose_host_hangs_can_be_left() {
     terminal.wait_for("Still running");
     let asked = Instant::now();
     // Stop, which the host would have to do.
-    terminal.press_until(DOWN, "\u{203a} Stop");
+    terminal.mark(DOWN, "Stop");
     assert_eq!(
         exits_at(&mut terminal, "\r"),
         3,

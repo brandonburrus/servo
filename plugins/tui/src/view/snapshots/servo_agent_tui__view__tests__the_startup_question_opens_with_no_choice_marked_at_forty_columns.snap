@@ -8,13 +8,13 @@ expression: "drawn_at(&View::from(&trusting(None)), 40, 16)"
 
 
 
- ╭────────────────────────────────────╮
+
+ ╭─ Trust this project? ──────────────╮
  │ Project /Users/ada/src/servo is    │
  │ not trusted.                       │
- │ Trust this project?                │
  │ Press ↑ or ↓ to choose, then Enter │
- │   Trust                            │
- │   Decline and quit                 │
+ │ Trust                              │
+ │ Decline and quit                   │
  ╰────────────────────────────────────╯
 
-                ↑/↓ Choose  Esc Decline
+ claude-sonnet-5   ↑↓ Move  Esc Decline

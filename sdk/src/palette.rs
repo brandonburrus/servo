@@ -15,6 +15,9 @@ pub use crate::theme::{
 /// How much of a [tint](Palette::tint) is the role's tone, in percent.
 const TINT: u16 = 15;
 
+/// The same for the part of a tinted row that is [marked](Palette::tint_marked).
+const TINT_MARKED: u16 = 34;
+
 /// Whether `NO_COLOR`, as the environment holds it, turns colour off.
 fn asks_for_no_colour(value: Option<&OsStr>) -> bool {
     value.is_some_and(|value| !value.is_empty())
@@ -42,6 +45,21 @@ impl Palette {
             .is_ok_and(|value| matches!(value.as_str(), "truecolor" | "24bit"));
         let plain = asks_for_no_colour(env::var_os("NO_COLOR").as_deref());
         Self::new(theme, truecolor, plain)
+    }
+
+    /// What tones can be mixed with where nothing is filled, or `None` where they are not
+    /// exact colors: on a terminal without 24-bit color, or with none at all.
+    #[must_use]
+    pub fn ground(&self) -> Option<Rgb> {
+        (!self.plain && !self.slots).then(|| self.page())
+    }
+
+    /// The page of the theme. One without a page of its own was still made for one of these.
+    fn page(&self) -> Rgb {
+        self.theme.page().unwrap_or(match self.theme.ground() {
+            Ground::Dark => (0x17, 0x15, 0x1c),
+            Ground::Paper => (0xff, 0xff, 0xff),
+        })
     }
 
     /// The palette `theme` gets on a terminal that answers both questions.
@@ -148,6 +166,17 @@ impl Palette {
     /// drown the text.
     #[must_use]
     pub fn tint(&self, role: Role) -> Paint {
+        self.mixed(role, TINT)
+    }
+
+    /// The stronger [tint](Self::tint) of the words in such a row that make the difference.
+    #[must_use]
+    pub fn tint_marked(&self, role: Role) -> Paint {
+        self.mixed(role, TINT_MARKED)
+    }
+
+    /// The page with `share` percent of the role's tone in it.
+    fn mixed(&self, role: Role, share: u16) -> Paint {
         let tone = match role {
             Role::Page | Role::Band | Role::Selected => None,
             role => self.theme.role(role),
@@ -155,13 +184,9 @@ impl Palette {
         let Some(tone) = tone.filter(|_| !self.plain && !self.slots) else {
             return Paint::Plain;
         };
-        // Without a page of its own the theme was still made for one of these.
-        let page = self.theme.page().unwrap_or(match self.theme.ground() {
-            Ground::Dark => (0x17, 0x15, 0x1c),
-            Ground::Paper => (0xff, 0xff, 0xff),
-        });
+        let page = self.page();
         let mixed = |page: u8, tone: u8| {
-            ((u16::from(page) * (100 - TINT) + u16::from(tone) * TINT) / 100) as u8
+            ((u16::from(page) * (100 - share) + u16::from(tone) * share) / 100) as u8
         };
         Paint::Background(Tone::Rgb(
             mixed(page.0, tone.0),

@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, ConfigChange, ConfigEntry, Error, FrontendServices, NoticeKind, Result,
-    SessionHandle, SlashCommand,
+    CommandActivity, CommandDoc, ConfigChange, ConfigEntry, Error, FrontendServices, NoticeKind,
+    Result, SessionHandle, SlashCommand,
 };
 
 use crate::text::{cell, first_word};
@@ -30,6 +30,13 @@ impl SlashCommand for Config {
 
     fn summary(&self) -> &str {
         "Find any setting, and change it"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening settings")
+            .with_form("get", "Reading the setting")
+            .with_form("set", "Saving the setting")
+            .with_form("unset", "Removing the setting")
     }
 
     fn opens(&self) -> bool {

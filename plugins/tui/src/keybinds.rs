@@ -863,7 +863,7 @@ pub(crate) fn draw(
     if all.is_empty() {
         lines.push(list::row(
             width,
-            vec![Span::styled("No binding matches that", faint)],
+            vec![Span::styled("Nothing matches", faint)],
             Vec::new(),
             false,
             palette,

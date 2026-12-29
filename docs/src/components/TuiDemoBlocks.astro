@@ -36,7 +36,9 @@ const { turns } = Astro.props;
       <span class="tui-thought-mark" aria-hidden="true">◌</span>
       <div class="tui-thought-row">
         <span class="tui-thought-title">Thinking…</span>
-        <span data-demo-reasoning>{turn.reasoning}</span>
+        <span data-demo-reasoning data-lines={JSON.stringify(turn.reasoning)}
+          >{turn.reasoning.at(-1)}</span
+        >
       </div>
     </div>
 

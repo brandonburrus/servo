@@ -49,7 +49,11 @@ impl Attended<'_> {
             return;
         }
         let line = format!("/sessions {}", chosen.id);
-        self.begins(Job::command(line, "sessions".to_owned(), false), None);
+        let doing = format!("Opening {}", chosen.title);
+        self.begins(
+            Job::command(line, "sessions".to_owned(), doing, false),
+            None,
+        );
         self.on_a_thread(Ran::died, move |shared, _| async move {
             let ((), saw) = seen::watch(go_to(&shared, chosen)).await;
             Ran::Finished {
