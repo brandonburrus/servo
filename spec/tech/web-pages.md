@@ -80,7 +80,7 @@ No second model reads or shortens a page. That would cost a request, and lose th
   Behind a proxy only the name can be checked, because the proxy looks it up. A machine of the owner's with a public address counts
   as public, and needs a certificate for its name like any site.
 - **What the session's [network policy](executors.md) forbids.** `off` turns `fetch` off, `allowlist` leaves only the hosts that are listed, and a
-  deny rule wins. In a session without a sandbox nothing is limited, as for its commands.
+  deny rule wins. It is also `off` in [a run that strangers have a say in](automations.md#security). In a session without a sandbox nothing is limited, as for its commands.
 - **An address with a secret in it** that Servo knows, as it is written or with its `%` escapes read, or with a user name or
   password. A secret in another form, such as Base64, is not found.
 - **A move to another site.** The model gets the new address, and running `fetch` with it is a new command with its own

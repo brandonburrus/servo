@@ -235,8 +235,8 @@ sandbox and your OS keychain's access controls.
 
 <Callout type="warning" label="Containment depends on the platform">
 On macOS, `sandbox.mode` defaults to `macos`, so commands run under the macOS
-sandbox with credential paths protected and network access off unless
-configured. On other platforms the default is `none`, and every command runs
+sandbox with credential paths protected and writes held to the project.
+The network is open unless you configure it. On other platforms the default is `none`, and every command runs
 with your user permissions.
 
 A project can narrow the sandbox but never widen or

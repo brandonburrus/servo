@@ -218,8 +218,8 @@ extension Servo {
         }
     }
 
-    /// The session of an agent this client has open closed, and no more of its events
-    /// follow. An agent that is put back to work is opened again.
+    /// The session of an agent this client has open closed, and no more of its events or of the
+    /// changes to its blocks follow. An agent that is put back to work is opened again.
     public struct AgentClosed: Codable, Hashable, Sendable {
         public var agent: Swift.String
 
@@ -498,6 +498,28 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case delivery
+        }
+    }
+
+    /// A change to the blocks of an agent that this client has [open](ViewOpen).
+    ///
+    /// It is not `ForAgent`: a block can say something of another agent itself.
+    public struct AgentViewed: Codable, Hashable, Sendable {
+        /// As the session names it, which is `AgentInfo::id`.
+        public var agent: Swift.String
+        public var change: Servo.ViewChange
+
+        public init(
+            agent: Swift.String,
+            change: Servo.ViewChange
+        ) {
+            self.agent = agent
+            self.change = change
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case agent
+            case change
         }
     }
 
@@ -8959,6 +8981,9 @@ extension Servo {
                 public var maxActiveMs: Swift.UInt64?
                 /// How long the run may take, counted from when it began.
                 public var maxTimeMs: Swift.UInt64?
+                /// Whether its commands get no network, whatever the config allows. A sandbox has to be
+                /// there to hold them to it.
+                public var offline: Swift.Bool
                 /// What becomes of a question. Absent when whoever started the run did not say.
                 public var onAsk: Servo.OnAsk?
                 /// The JSON Schema the answer has to fit.
@@ -8978,6 +9003,7 @@ extension Servo {
                     limits: Servo.SpendLimits? = nil,
                     maxActiveMs: Swift.UInt64? = nil,
                     maxTimeMs: Swift.UInt64? = nil,
+                    offline: Swift.Bool = false,
                     onAsk: Servo.OnAsk? = nil,
                     outputSchema: [Swift.String: JSONValue]? = nil,
                     permissions: Servo.PermissionMode? = nil,
@@ -8990,6 +9016,7 @@ extension Servo {
                     self.limits = limits
                     self.maxActiveMs = maxActiveMs
                     self.maxTimeMs = maxTimeMs
+                    self.offline = offline
                     self.onAsk = onAsk
                     self.outputSchema = outputSchema
                     self.permissions = permissions
@@ -9004,10 +9031,43 @@ extension Servo {
                     case limits
                     case maxActiveMs = "max_active_ms"
                     case maxTimeMs = "max_time_ms"
+                    case offline
                     case onAsk = "on_ask"
                     case outputSchema = "output_schema"
                     case permissions
                     case tells
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    let box = try decoder.container(keyedBy: CodingKeys.self)
+                    approve = try box.decodeIfPresent(Servo.ApprovalPolicy.self, forKey: .approve)
+                    askTimeoutMs = try box.decodeIfPresent(Swift.UInt64.self, forKey: .askTimeoutMs)
+                    automation = try box.decodeIfPresent(Servo.AutomationRun.self, forKey: .automation)
+                    from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
+                    limits = try box.decodeIfPresent(Servo.SpendLimits.self, forKey: .limits)
+                    maxActiveMs = try box.decodeIfPresent(Swift.UInt64.self, forKey: .maxActiveMs)
+                    maxTimeMs = try box.decodeIfPresent(Swift.UInt64.self, forKey: .maxTimeMs)
+                    offline = try box.decodeIfPresent(Swift.Bool.self, forKey: .offline) ?? false
+                    onAsk = try box.decodeIfPresent(Servo.OnAsk.self, forKey: .onAsk)
+                    outputSchema = try box.decodeIfPresent([Swift.String: JSONValue].self, forKey: .outputSchema)
+                    permissions = try box.decodeIfPresent(Servo.PermissionMode.self, forKey: .permissions)
+                    tells = try box.decodeIfPresent(Servo.RunTells.self, forKey: .tells)
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encodeIfPresent(approve, forKey: .approve)
+                    try box.encodeIfPresent(askTimeoutMs, forKey: .askTimeoutMs)
+                    try box.encodeIfPresent(automation, forKey: .automation)
+                    try box.encodeIfPresent(from, forKey: .from)
+                    try box.encodeIfPresent(limits, forKey: .limits)
+                    try box.encodeIfPresent(maxActiveMs, forKey: .maxActiveMs)
+                    try box.encodeIfPresent(maxTimeMs, forKey: .maxTimeMs)
+                    if offline != false { try box.encode(offline, forKey: .offline) }
+                    try box.encodeIfPresent(onAsk, forKey: .onAsk)
+                    try box.encodeIfPresent(outputSchema, forKey: .outputSchema)
+                    try box.encodeIfPresent(permissions, forKey: .permissions)
+                    try box.encodeIfPresent(tells, forKey: .tells)
                 }
             }
 
@@ -22174,6 +22234,9 @@ extension Servo {
         public var maxActiveMs: Swift.UInt64?
         /// How long the run may take, counted from when it began.
         public var maxTimeMs: Swift.UInt64?
+        /// Whether its commands get no network, whatever the config allows. A sandbox has to be
+        /// there to hold them to it.
+        public var offline: Swift.Bool
         /// What becomes of a question. Absent when whoever started the run did not say.
         public var onAsk: Servo.OnAsk?
         /// The JSON Schema the answer has to fit.
@@ -22193,6 +22256,7 @@ extension Servo {
             limits: Servo.SpendLimits? = nil,
             maxActiveMs: Swift.UInt64? = nil,
             maxTimeMs: Swift.UInt64? = nil,
+            offline: Swift.Bool = false,
             onAsk: Servo.OnAsk? = nil,
             outputSchema: [Swift.String: JSONValue]? = nil,
             permissions: Servo.PermissionMode? = nil,
@@ -22205,6 +22269,7 @@ extension Servo {
             self.limits = limits
             self.maxActiveMs = maxActiveMs
             self.maxTimeMs = maxTimeMs
+            self.offline = offline
             self.onAsk = onAsk
             self.outputSchema = outputSchema
             self.permissions = permissions
@@ -22219,10 +22284,43 @@ extension Servo {
             case limits
             case maxActiveMs = "max_active_ms"
             case maxTimeMs = "max_time_ms"
+            case offline
             case onAsk = "on_ask"
             case outputSchema = "output_schema"
             case permissions
             case tells
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            approve = try box.decodeIfPresent(Servo.ApprovalPolicy.self, forKey: .approve)
+            askTimeoutMs = try box.decodeIfPresent(Swift.UInt64.self, forKey: .askTimeoutMs)
+            automation = try box.decodeIfPresent(Servo.AutomationRun.self, forKey: .automation)
+            from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
+            limits = try box.decodeIfPresent(Servo.SpendLimits.self, forKey: .limits)
+            maxActiveMs = try box.decodeIfPresent(Swift.UInt64.self, forKey: .maxActiveMs)
+            maxTimeMs = try box.decodeIfPresent(Swift.UInt64.self, forKey: .maxTimeMs)
+            offline = try box.decodeIfPresent(Swift.Bool.self, forKey: .offline) ?? false
+            onAsk = try box.decodeIfPresent(Servo.OnAsk.self, forKey: .onAsk)
+            outputSchema = try box.decodeIfPresent([Swift.String: JSONValue].self, forKey: .outputSchema)
+            permissions = try box.decodeIfPresent(Servo.PermissionMode.self, forKey: .permissions)
+            tells = try box.decodeIfPresent(Servo.RunTells.self, forKey: .tells)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(approve, forKey: .approve)
+            try box.encodeIfPresent(askTimeoutMs, forKey: .askTimeoutMs)
+            try box.encodeIfPresent(automation, forKey: .automation)
+            try box.encodeIfPresent(from, forKey: .from)
+            try box.encodeIfPresent(limits, forKey: .limits)
+            try box.encodeIfPresent(maxActiveMs, forKey: .maxActiveMs)
+            try box.encodeIfPresent(maxTimeMs, forKey: .maxTimeMs)
+            if offline != false { try box.encode(offline, forKey: .offline) }
+            try box.encodeIfPresent(onAsk, forKey: .onAsk)
+            try box.encodeIfPresent(outputSchema, forKey: .outputSchema)
+            try box.encodeIfPresent(permissions, forKey: .permissions)
+            try box.encodeIfPresent(tells, forKey: .tells)
         }
     }
 
@@ -26628,6 +26726,66 @@ extension Servo {
         }
     }
 
+    /// What changes in a conversation.
+    public enum ViewChange: Codable, Hashable, Sendable {
+        /// This block is new, or takes the place of the one with its ID.
+        case block(Servo.Block)
+        case text(Servo.ViewText)
+        case removed(Servo.ViewRemoved)
+        /// The messages that wait are these now.
+        case queue(Servo.ViewQueue)
+        /// A form that is newer than this app, as it was sent.
+        case newer(JSONValue)
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case block
+            case text
+            case removed
+            case queue
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            if box.contains(.block) {
+                self = .block(try box.decode(Servo.Block.self, forKey: .block))
+            } else if box.contains(.text) {
+                self = .text(try box.decode(Servo.ViewText.self, forKey: .text))
+            } else if box.contains(.removed) {
+                self = .removed(try box.decode(Servo.ViewRemoved.self, forKey: .removed))
+            } else if box.contains(.queue) {
+                self = .queue(try box.decode(Servo.ViewQueue.self, forKey: .queue))
+            } else {
+                self = .newer(try JSONValue(from: decoder))
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .block(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .block)
+            case .text(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .text)
+            case .removed(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .removed)
+            case .queue(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .queue)
+            case .newer(let it):
+                try it.encode(to: encoder)
+            }
+        }
+    }
+
+    /// Stop the changes that follow `ViewOpen`, and forget its blocks. Nothing happens when it is
+    /// not open.
+    public struct ViewClose: Codable, Hashable, Sendable {
+
+        public init() {}
+    }
+
     /// The conversation at one moment.
     public struct ViewMoment: Codable, Hashable, Sendable {
         public var blocks: [Servo.Block]
@@ -27483,6 +27641,7 @@ extension Servo {
         case uiProgress(Servo.Progress)
         case uiSubmit(Servo.SubmitParams)
         case uiWarn(Servo.WarnParams)
+        case viewAgent(Servo.AgentViewed)
         case viewBlock(Servo.Block)
         case viewQueue(Servo.ViewQueue)
         case viewRemoved(Servo.ViewRemoved)
@@ -27506,6 +27665,7 @@ extension Servo {
             case "ui.progress": self = .uiProgress(try Servo.Progress(from: params))
             case "ui.submit": self = .uiSubmit(try Servo.SubmitParams(from: params))
             case "ui.warn": self = .uiWarn(try Servo.WarnParams(from: params))
+            case "view.agent": self = .viewAgent(try Servo.AgentViewed(from: params))
             case "view.block": self = .viewBlock(try Servo.Block(from: params))
             case "view.queue": self = .viewQueue(try Servo.ViewQueue(from: params))
             case "view.removed": self = .viewRemoved(try Servo.ViewRemoved(from: params))
@@ -28265,14 +28425,22 @@ extension Servo.RetryTurn: SessionCall {
     public typealias Reply = Servo.Sent
 }
 
-extension Servo.ReadBlocks: SessionCall {
-    public static let method = "view.history"
-    public typealias Reply = Servo.BlockPage
+extension Servo.ViewClose: SessionCall, AgentCall {
+    public static let method = "view.close"
+    public typealias Reply = Servo.EmptyResult
+    public typealias AgentReply = Servo.EmptyResult
 }
 
-extension Servo.ViewOpen: SessionCall {
+extension Servo.ReadBlocks: SessionCall, AgentCall {
+    public static let method = "view.history"
+    public typealias Reply = Servo.BlockPage
+    public typealias AgentReply = Servo.BlockPage
+}
+
+extension Servo.ViewOpen: SessionCall, AgentCall {
     public static let method = "view.open"
     public typealias Reply = Servo.ViewMoment
+    public typealias AgentReply = Servo.ViewMoment
 }
 
 extension Servo.ShowAgent: SessionAsk {

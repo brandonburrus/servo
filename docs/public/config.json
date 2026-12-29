@@ -1921,8 +1921,8 @@
               "type": "array"
             },
             "mode": {
-              "default": "off",
-              "description": "How much outbound network commands may use. `\"deny\"` is an accepted alias for `\"off\"`. `\"open\"` cannot be combined with a non-empty `network.deny`.",
+              "default": "open",
+              "description": "How much outbound network commands may use. When it is not set and `network.allow` or `network.deny` has a rule, it is `\"allowlist\"`. `\"deny\"` is an accepted alias for `\"off\"`. `\"open\"` cannot be combined with a non-empty `network.deny`.",
               "enum": [
                 "off",
                 "allowlist",
@@ -2605,6 +2605,11 @@
           "default": 120,
           "description": "The most columns the conversation takes, 60 or more. In a wider terminal it sits in the middle. `\"full\"` takes the whole width. A screen that a command opens, such as `/diff`, always takes the whole width."
         },
+        "motion": {
+          "default": true,
+          "description": "Whether the terminal fades new text in and old news out, and keeps a short step on screen long enough to read. A terminal without 24-bit color never fades.",
+          "type": "boolean"
+        },
         "notifications": {
           "additionalProperties": false,
           "description": "How you are told that a session wants you while you look elsewhere.",
@@ -2654,6 +2659,21 @@
           },
           "type": "object"
         },
+        "prompt_lights": {
+          "default": "monotone",
+          "description": "The two lights that go around the border of the prompt. `monotone` gives them a trail of their own color while Servo works, `rainbow` one of many colors, and `none` leaves the border plain. They need 24-bit color.",
+          "enum": [
+            "none",
+            "monotone",
+            "rainbow"
+          ],
+          "type": "string"
+        },
+        "spelling": {
+          "default": true,
+          "description": "Whether misspelled English words in a message are underlined while you write it. The check runs on your computer, and leaves out what looks like code.",
+          "type": "boolean"
+        },
         "start": {
           "default": "new",
           "description": "What `servo` with nothing after it opens: `new` starts a session, and `sessions` shows the list of sessions, where `Ctrl+N` starts one. It opens a new session when an option or a prompt comes with it.",
@@ -2671,6 +2691,11 @@
             "queue"
           ],
           "type": "string"
+        },
+        "tab_status": {
+          "default": true,
+          "description": "Whether the terminal's tab shows the session's name and whether Servo works (`●`), needs you (`?`) or is done (`✓`), with the terminal's own progress bar where it has one.",
+          "type": "boolean"
         },
         "thinking_verbosity": {
           "default": "line",

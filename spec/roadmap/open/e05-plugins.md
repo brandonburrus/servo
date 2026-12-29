@@ -23,11 +23,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S210** — Verify version negotiation and explicit refusal of incompatible external clients.
 - [ ] **F56 — Web search and fetch** (M20) (P3) (after `F38`) ([ADR-0129](../../adr/0129-search-starts-as-a-trial-and-halts-at-its-limit.md), [spec](../../tech/web-search.md))
   - [ ] **S150** — Return a bounded set of search results with source URLs through `search`, with keyless Exa as a trial that the owner agrees to before the first query is sent.
-  - [x] **S1010** — Return a bounded set of results through `search` from Tavily, whose key the first search asks for in a masked field, checks, and keeps in the keychain. The owner can say no, which stops search for the session.
+  - [x] **S1018** — Return a bounded set of results through `search` from Tavily, whose key the first search asks for in a masked field, checks, and keeps in the keychain. The owner can say no, which stops search for the session.
   - [x] **S151** — Hold `search` to its network and credential boundary: one host, no redirects, no query with a known secret, a user-only config, and results marked as data.
-  - [ ] **S950** — Halt the session when the trial's limit is reached, until the owner sets up a service or continues without search, which the model is told as an error (after `S150`, `S1010`).
-  - [x] **S951** — Search through `exa` and `firecrawl` with the owner's key (after `S1010`).
-  - [x] **S952** — Search through the owner's own server with `searxng` (after `S1010`).
+  - [ ] **S950** — Halt the session when the trial's limit is reached, until the owner sets up a service or continues without search, which the model is told as an error (after `S150`, `S1018`).
+  - [x] **S951** — Search through `exa` and `firecrawl` with the owner's key (after `S1018`).
+  - [x] **S952** — Search through the owner's own server with `searxng` (after `S1018`).
   - [ ] **S953** — Ask Exa for its keyless limit and for written permission, repeat the limit's test from a second network, and settle whether the trial takes filters (before `S150`).
   - [ ] **S954** — Halt an agent whose search reaches the limit, and ask through the top session, with one answer for all of its agents (after `S950`).
   - [x] **S152** — Read one public page with [`fetch`](../../tech/web-pages.md) as bounded Markdown, without a key. An address that the owner typed or a search found needs no permission check ([ADR-0152](../../adr/0152-an-address-the-owner-gave-is-opened-without-a-check.md)), and a page that needs a browser comes through the owner's search service.

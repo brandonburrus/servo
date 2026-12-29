@@ -1,8 +1,8 @@
 //! Moving commits between the project and GitHub.
 //!
 //! The session's commands can write in the project's repository, and git runs what is written
-//! there: hooks, filters, helpers. So git runs in it only inside the sandbox, which has no
-//! network, and git with the network only in a repository of Servo's own, which the sandbox
+//! there: hooks, filters, helpers. So git runs in it only inside the sandbox and without a
+//! login, and git with the owner's login only in a repository of Servo's own, which the sandbox
 //! can't write. Commits cross over as bundles, which are data.
 
 use std::io;

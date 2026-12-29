@@ -391,6 +391,7 @@ fn one_line(text: &str) -> String {
 }
 
 /// The newest state: the commit `refs/servo/head` names and its tree.
+#[derive(Debug, Clone)]
 struct Head {
     commit: String,
     tree: String,
@@ -634,6 +635,73 @@ pub(crate) struct Shadow {
     /// The configured patterns written after the checkout's own ignore rules.
     exclude: Vec<String>,
     lock: Arc<Mutex<()>>,
+    /// What this handle last found, so that a look at files that have not changed since is
+    /// one look and not a capture.
+    last: Mutex<Last>,
+}
+
+/// What a handle remembers. Each part names what on disk it holds for, since another handle
+/// to the same repository can move it on.
+#[derive(Debug, Default)]
+struct Last {
+    captured: Option<CapturedIndex>,
+    head: Option<Head>,
+}
+
+/// The tree that the index held when it was last captured.
+#[derive(Debug)]
+struct CapturedIndex {
+    index: Stamp,
+    tree: String,
+    /// The nested repositories, which git keeps finding because no capture has them.
+    nested: BTreeSet<Vec<u8>>,
+}
+
+/// Which version of a file this is.
+#[derive(Debug, PartialEq, Eq)]
+struct Stamp {
+    inode: u64,
+    size: u64,
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = fs::metadata(path).ok()?;
+        Some(Self {
+            inode: meta.ino(),
+            size: meta.size(),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+}
+
+/// How the work tree differs from the index, as paths that each end in a zero byte.
+struct Found {
+    /// Files of the index that were changed or removed, and ones that were only touched.
+    changed: Vec<u8>,
+    /// What the index does not have and no rule skips.
+    others: Vec<u8>,
+    /// What the index has though a rule skips it now.
+    ignored: Vec<u8>,
+}
+
+fn paths(listed: &[u8]) -> impl Iterator<Item = &[u8]> {
+    listed
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+}
+
+/// The most changed files that are captured one by one. Beyond it git looks at every file.
+const FEW: usize = 1_000;
+
+/// The work tree, ready to be captured.
+struct Synced {
+    /// How it differs from the index, unless the rules changed after that was asked.
+    found: Option<Found>,
+    /// The files that are too large, by path.
+    too_large: Vec<String>,
 }
 
 impl Shadow {
@@ -736,6 +804,7 @@ impl Shadow {
             max_file_size: settings.max_file_size,
             exclude: settings.exclude,
             lock,
+            last: Mutex::default(),
         };
         {
             let _guard = shadow.guard();
@@ -782,10 +851,45 @@ impl Shadow {
     }
 
     /// Bring the ignore rules up to date before a capture, with what is too large for
-    /// one. The files that are too large, by path. The caller holds the lock.
-    fn sync(&self) -> Result<Vec<String>, Refusal> {
+    /// one. The caller holds the lock.
+    fn sync(&self) -> Result<Synced, Refusal> {
         self.sync_rules()?;
-        self.leave_out_too_large()
+        let found = self.look()?;
+        self.leave_out_too_large(found)
+    }
+
+    /// Compare the work tree with the index. A command waits for this, so git is asked for
+    /// everything at once.
+    fn look(&self) -> Result<Found, Refusal> {
+        let ask = |args: &[&str]| self.repo.output(args, b"")?.bytes();
+        let (changed, others, ignored) = std::thread::scope(|scope| {
+            // Unlike `ls-files --modified` it looks at the files on several threads. What
+            // changed inside a submodule is not captured, so nobody has to look there.
+            let args = [
+                "diff-files",
+                "--name-only",
+                "--ignore-submodules=dirty",
+                "-z",
+            ];
+            let changed = scope.spawn(move || ask(&args));
+            let ignored = scope.spawn(|| {
+                ask(&[
+                    "ls-files",
+                    "--cached",
+                    "--ignored",
+                    "--exclude-standard",
+                    "-z",
+                ])
+            });
+            let others = ask(&["ls-files", "--others", "--exclude-standard", "-z"]);
+            (changed.join(), others, ignored.join())
+        });
+        let broken = |_| Refusal::new("asking git broke down");
+        Ok(Found {
+            changed: changed.map_err(broken)??,
+            others: others?,
+            ignored: ignored.map_err(broken)??,
+        })
     }
 
     /// Leave out what has grown past the size a checkpoint captures, and answer which
@@ -796,7 +900,7 @@ impl Shadow {
     /// that name another one.
     ///
     /// A `!` rule in a `.gitignore` that names such a file still has it captured.
-    fn leave_out_too_large(&self) -> Result<Vec<String>, Refusal> {
+    fn leave_out_too_large(&self, found: Found) -> Result<Synced, Refusal> {
         let meta_of = |path: &[u8]| {
             let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path);
             fs::symlink_metadata(self.root.join(path)).ok()
@@ -808,20 +912,7 @@ impl Shadow {
         let mut listed = before.clone();
         listed.retain(|path| meta_of(path).is_some());
         // Exactly what a capture would read and store.
-        let candidates = self
-            .repo
-            .output(
-                &[
-                    "ls-files",
-                    "--others",
-                    "--modified",
-                    "--exclude-standard",
-                    "-z",
-                ],
-                b"",
-            )?
-            .bytes()?;
-        for path in candidates.split(|byte| *byte == 0) {
+        for path in paths(&found.changed).chain(paths(&found.others)) {
             // A rule is one line, so a name with a line break in it cannot have one.
             if is_large(path)
                 && !path.contains(&b'\n')
@@ -830,18 +921,21 @@ impl Shadow {
                 listed.push(path.to_vec());
             }
         }
-        if listed != before {
+        let same = listed == before;
+        if !same {
             let mut text = listed.join(&0);
             text.push(0);
             let file = self.plugin_dir.join("repo").join(TOO_LARGE_FILE);
             fs::write(&file, text).map_err(|error| io_refusal("write", &file, &error))?;
             self.sync_rules()?;
         }
-        Ok(listed
-            .iter()
-            .filter(|path| is_large(path))
-            .map(|path| String::from_utf8_lossy(path).into_owned())
-            .collect())
+        let too_large = listed.iter().filter(|path| is_large(path));
+        Ok(Synced {
+            too_large: too_large
+                .map(|path| String::from_utf8_lossy(path).into_owned())
+                .collect(),
+            found: same.then_some(found),
+        })
     }
 
     /// Move the newest state past what the ignore rules now skip, without a row:
@@ -1194,8 +1288,8 @@ impl Shadow {
     /// Record the work tree's state as a row when it differs from the newest
     /// state. The caller holds the lock.
     fn snapshot_locked(&self, spec: &RowSpec<'_>) -> Result<Captured, Refusal> {
-        let too_large = self.sync()?;
-        let tree = self.capture()?;
+        let Synced { found, too_large } = self.sync()?;
+        let tree = self.capture(found)?;
         let Some(head) = self.head()? else {
             let baseline = self.commit(&tree, None, "baseline", unix_now())?;
             self.update_refs(&format!("create {HEAD_REF} {baseline}\n"))?;
@@ -1221,24 +1315,89 @@ impl Shadow {
         })
     }
 
-    /// The tree of everything in the work tree that is not ignored.
-    fn capture(&self) -> Result<String, Refusal> {
+    /// The tree of everything in the work tree that is not ignored, `found` being how it
+    /// differs from the index where that is known.
+    ///
+    /// Most commands change nothing, and the index still holds what was captured last. A few
+    /// files are put in it one by one, and only what is left has git look at them all.
+    fn capture(&self, found: Option<Found>) -> Result<String, Refusal> {
+        let index = self.plugin_dir.join("index");
+        let last = self.last().captured.take();
+        let last = last.filter(|last| Stamp::of(&index).as_ref() == Some(&last.index));
+        let (tree, nested) = match (found, last) {
+            (Some(found), Some(last)) if found.ignored.is_empty() => {
+                let mut files = found.changed;
+                let mut nested = BTreeSet::new();
+                for path in paths(&found.others) {
+                    // Files are listed one by one, so a folder is a nested repository.
+                    if path.ends_with(b"/") {
+                        nested.insert(path.to_vec());
+                    } else {
+                        files.extend_from_slice(path);
+                        files.push(0);
+                    }
+                }
+                let known = nested.is_subset(&last.nested);
+                if known && files.is_empty() {
+                    (last.tree, nested)
+                } else if known && paths(&files).count() <= FEW && self.put_in(&files)? {
+                    (self.write_tree()?, nested)
+                } else {
+                    (self.capture_all(None)?, nested)
+                }
+            }
+            (Some(found), _) => {
+                let nested = paths(&found.others).filter(|path| path.ends_with(b"/"));
+                let nested = nested.map(<[u8]>::to_vec).collect();
+                (self.capture_all(Some(found.ignored))?, nested)
+            }
+            (None, _) => (self.capture_all(None)?, BTreeSet::new()),
+        };
+        self.last().captured = Stamp::of(&index).map(|index| CapturedIndex {
+            index,
+            tree: tree.clone(),
+            nested,
+        });
+        Ok(tree)
+    }
+
+    /// Bring `files` of the index up to date with the work tree. Whether git could: it stops
+    /// at a file it cannot read.
+    fn put_in(&self, files: &[u8]) -> Result<bool, Refusal> {
+        let args = [
+            "update-index",
+            "--add",
+            "--remove",
+            "--replace",
+            "-z",
+            "--stdin",
+        ];
+        Ok(self.repo.output(&args, files)?.success)
+    }
+
+    fn write_tree(&self) -> Result<String, Refusal> {
+        Ok(self.repo.run(&["write-tree"])?.trim().to_owned())
+    }
+
+    /// The same by a look at every file, `ignored` being what a rule skips now of what the
+    /// index has, where that is known.
+    fn capture_all(&self, ignored: Option<Vec<u8>>) -> Result<String, Refusal> {
         // `add -A` keeps what the index already holds, so a file captured before
         // a rule began to ignore it would stay captured, keep producing rows, and
         // be restored over. Whatever is ignored now leaves the index first.
-        let ignored = self
-            .repo
-            .output(
-                &[
+        let ignored = match ignored {
+            Some(ignored) => ignored,
+            None => {
+                let args = [
                     "ls-files",
                     "--cached",
                     "--ignored",
                     "--exclude-standard",
                     "-z",
-                ],
-                b"",
-            )?
-            .bytes()?;
+                ];
+                self.repo.output(&args, b"")?.bytes()?
+            }
+        };
         if !ignored.is_empty() {
             self.repo
                 .output(
@@ -1276,7 +1435,7 @@ impl Shadow {
                 )?
                 .bytes()?;
         }
-        Ok(self.repo.run(&["write-tree"])?.trim().to_owned())
+        self.write_tree()
     }
 
     /// Whether the newest state holds each of `paths` as it is now, and the next one
@@ -1358,13 +1517,27 @@ impl Shadow {
     }
 
     fn head(&self) -> Result<Option<Head>, Refusal> {
+        // A commit never has another tree, so git is asked only once the ref names another
+        // one. A ref that git packed has no file.
+        if let Ok(named) = fs::read_to_string(self.plugin_dir.join("repo").join(HEAD_REF))
+            && let Some(head) = &self.last().head
+            && head.commit == named.trim_end()
+        {
+            return Ok(Some(head.clone()));
+        }
         let line = self
             .repo
             .run(&["for-each-ref", "--format=%(objectname) %(tree)", HEAD_REF])?;
-        Ok(line.trim().split_once(' ').map(|(commit, tree)| Head {
+        let head = line.trim().split_once(' ').map(|(commit, tree)| Head {
             commit: commit.to_owned(),
             tree: tree.to_owned(),
-        }))
+        });
+        self.last().head.clone_from(&head);
+        Ok(head)
+    }
+
+    fn last(&self) -> MutexGuard<'_, Last> {
+        self.last.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The row refs, oldest first, as sequence number and the commit each names.

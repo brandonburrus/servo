@@ -64,6 +64,21 @@ async fn a_remote_session_has_the_agents_that_its_host_has() {
     }
 }
 
+/// Opening a session waits for that, so it may not take until the host looks again, which it
+/// does every 100 ms.
+#[tokio::test]
+async fn the_agents_are_listed_as_soon_as_a_client_is_there() {
+    let mut quickest = Duration::MAX;
+    for _ in 0..5 {
+        let tree = Tree::new();
+        let (session, _left) = joined(&tree.host).await;
+        let asked = std::time::Instant::now();
+        soon("they are listed", session.agents()).await.unwrap();
+        quickest = quickest.min(asked.elapsed());
+    }
+    assert!(quickest < Duration::from_millis(50), "{quickest:?}");
+}
+
 /// `/diff` asks for the views first, and then once for the agents that have a copy.
 #[tokio::test]
 async fn an_agent_that_just_started_is_listed_once_the_views_of_the_changes_are_read() {

@@ -510,7 +510,8 @@ impl Project {
         said
     }
 
-    /// Wait until the files are kept as they were when the turn started or ended.
+    /// Wait until the files are kept as they were when the turn started, or the last call
+    /// ended.
     pub(crate) async fn settled(&self) {
         hooks::started(&self.ctx()).await;
     }
@@ -627,6 +628,7 @@ impl Project {
                 output.set_text(patch.text);
             }
         }
+        self.settled().await;
         id
     }
 

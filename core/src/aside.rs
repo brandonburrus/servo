@@ -24,6 +24,7 @@ use crate::metering::Meter;
 use crate::plugins::RedactionBoundary;
 use crate::prompt::Prompt;
 use crate::recover::StoredLog;
+use crate::sealed::Sealed;
 use crate::session::{BlobStore, ResumeFindings, Session, SessionSettings, blob_ref};
 use crate::shell::{Shell, ShellSettings};
 
@@ -34,7 +35,7 @@ use crate::shell::{Shell, ShellSettings};
 /// built from here whenever that changes, the way it does for the model and the
 /// reasoning effort, and the handle reads it.
 #[derive(Clone, Default)]
-pub(crate) struct AsideSeed(Arc<Mutex<Option<Seed>>>);
+pub(crate) struct AsideSeed(Sealed<Mutex<Option<Seed>>>);
 
 /// The parts of a session a copy of it asks the model with.
 #[derive(Clone)]

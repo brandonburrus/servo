@@ -46,8 +46,8 @@ env:
 # - `main`, a release branch, and a run started by hand test everything, so a
 #   selection that missed something shows before a release. To do that for a pull
 #   request, start this workflow by hand on its branch.
-# - `Test`, `End-to-end`, and `macOS` are what the ruleset on `main` requires. They run
-#   whatever became of the parts, since a skipped check counts as a passed one.
+# - `Lint`, `Test`, `End-to-end`, and `macOS` are what the ruleset on `main` requires.
+#   They run whatever became of the parts, since a skipped check counts as a passed one.
 
 jobs:
   plan:
@@ -101,14 +101,19 @@ jobs:
         run: task fmt:check
 
   # Clippy owns a runner so it never waits on the test build for the target
-  # directory lock the way it does locally. It has nothing to say about a change to the
-  # spec or the docs alone, and a skipped job satisfies the ruleset.
-  lint:
-    name: Lint
+  # directory lock the way it does locally. The invariants own another, because they
+  # compile with features of their own and share next to nothing with it. Neither has
+  # anything to say about a change to the spec or the docs alone.
+  lint-part:
+    name: Lint (${{ matrix.part }})
     needs: plan
     if: needs.plan.outputs.lint == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [clippy, invariants]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -122,19 +127,38 @@ jobs:
         with:
           build-warnings: ""
           cache-on-failure: false
+          cache-key: ${{ matrix.part }}
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install uv
+        if: matrix.part == 'invariants'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.14.0"
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Lint
+        if: matrix.part == 'clippy'
         run: task lint
       - name: Check invariants
+        if: matrix.part == 'invariants'
         run: task invariants
 
+  # Required on `main`.
+  lint:
+    name: Lint
+    needs: [plan, lint-part]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check that every part passed
+        env:
+          PLAN: ${{ needs.plan.result }}
+          WANTED: ${{ needs.plan.outputs.lint }}
+          RESULT: ${{ needs.lint-part.result }}
+        run: test "$PLAN" = success && { test "$WANTED" = false || test "$RESULT" = success; }
+
   # The types that apps read `servo rpc` with, compiled and tried in both languages. That
-  # they fit the schema is an invariant, which `Lint` checks. The runner has Swift and Node.
+  # they fit the schema is an invariant, which `Lint (invariants)` checks. The runner has Swift and Node.
   app-types:
     name: App types
     needs: plan
@@ -229,7 +253,7 @@ jobs:
         with:
           version: "0.14.0"
           # The cache key does not name the job, so saving this small one could
-          # take the entry `Lint` needs.
+          # take the entry `Lint (invariants)` needs.
           enable-cache: false
       - name: Check the spec
         run: task spec:check
@@ -423,14 +447,14 @@ jobs:
 
   # Compiles nothing, so it needs no toolchain and no cache.
   e2e:
-    name: End-to-end (${{ matrix.part }} of 3)
+    name: End-to-end (${{ matrix.part }} of 5)
     needs: e2e-build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -457,7 +481,7 @@ jobs:
         run: |
           # An uploaded file loses its mode.
           chmod +x target/debug/servo
-          task test:e2e:archived -- --no-fail-fast --partition slice:${{ matrix.part }}/3
+          task test:e2e:archived -- --no-fail-fast --partition slice:${{ matrix.part }}/5
 
   # Required on `main`.
   e2e-passed:

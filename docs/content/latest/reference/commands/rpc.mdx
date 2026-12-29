@@ -78,10 +78,15 @@ a reply, a command with its output, or a question:
 |---|---|
 | `session.view.open` | Gives the newest 200 blocks of an open session, then reports each change |
 | `session.view.history` | Gives the blocks before, after, or around one of them |
+| `session.view.close` | Ends the changes |
 | `sessions.read` | Gives the same blocks from the log of a stored session |
 
 A block has the same ID each time it is read. It also has a plain line of text, which an
 app shows for a kind of block it does not know.
+
+The three `session.view` calls also take an `agent`, such as `2`, for the conversation of an
+agent that the session started. This works while the agent runs and after it ended. Its changes
+arrive as `session.view.agent`.
 
 ## Providers and models
 

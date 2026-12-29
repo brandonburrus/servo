@@ -666,42 +666,51 @@ impl SessionStore {
             Err(error) => return Err(StoreError::io(&self.root, error)),
         };
 
-        let mut listed = Listed::default();
-        let (mut found, mut unsaved_found) = (Vec::new(), Vec::new());
-        let mut before = known.as_deref_mut().map(std::mem::take);
         let going = crate::storage::going(self);
+        let mut stored = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|error| StoreError::io(&self.root, error))?;
-            let dir = entry.path();
             if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 continue;
             }
             let id = SessionId::from(entry.file_name().to_string_lossy().into_owned());
-            if going.contains(&id) {
-                continue;
+            if !going.contains(&id) {
+                stored.push((id, entry.path()));
             }
-            let unsaved = is_unsaved(&dir);
+        }
+
+        let before = known.as_deref_mut().map(std::mem::take);
+        let looked = crate::parallel::each(&stored, |(id, dir)| {
             // Taken before the files are read, so a write meanwhile shows the next time.
-            let from = before.as_ref().and_then(|_| Stamps::of(&dir));
-            let same = before.as_mut().and_then(|before| before.remove(&id));
+            let from = before.as_ref().and_then(|_| Stamps::of(dir));
+            let same = before.as_ref().and_then(|before| before.get(id));
             let same = same.filter(|dated| from.is_some() && dated.from == from);
             let read = match same {
-                Some(dated) => Ok(Some(dated)),
-                None => listed_meta(&dir, &id).map(|meta| {
-                    let meta = meta.filter(|meta| wanted(&meta.cwd))?;
-                    Some(dated(&dir, meta, from))
-                }),
+                Some(dated) => Ok(Some(Read::Before(dated.clone()))),
+                None => listed_meta(dir, id).map(|meta| meta.map(|meta| Read::Now(meta, from))),
             };
-            let dated = match read {
-                Ok(Some(dated)) => dated,
-                Ok(None) => continue,
+            (is_unsaved(dir), read)
+        });
+
+        let mut listed = Listed::default();
+        let mut kept = Vec::new();
+        for ((id, dir), (unsaved, read)) in stored.into_iter().zip(looked) {
+            match read {
+                Ok(Some(Read::Now(meta, _))) if !wanted(&meta.cwd) => {}
+                Ok(Some(read)) => kept.push((id, dir, unsaved, read)),
+                Ok(None) => {}
                 // Nobody is owed word of a session no list shows.
-                Err(_) if unsaved => continue,
-                Err(error) => {
-                    listed.skipped.push(Skipped { id, error });
-                    continue;
-                }
-            };
+                Err(_) if unsaved => {}
+                Err(error) => listed.skipped.push(Skipped { id, error }),
+            }
+        }
+        let dates = crate::parallel::each(&kept, |(_, dir, _, read)| match read {
+            Read::Before(dated) => dated.clone(),
+            Read::Now(meta, from) => dated(dir, meta.clone(), *from),
+        });
+
+        let (mut found, mut unsaved_found) = (Vec::new(), Vec::new());
+        for ((id, _, unsaved, _), dated) in kept.into_iter().zip(dates) {
             if let Some(known) = known.as_deref_mut() {
                 known.insert(id, dated.clone());
             }
@@ -734,8 +743,10 @@ impl SessionStore {
         }
         // The session directory and the folders inside it are entries whose
         // survival a later blob or log depends on.
-        sync_dir(dir)?;
-        sync_dir(&self.root)
+        for made in [dir, self.root.as_path()] {
+            durable::sync_dir_before_log(made).map_err(|error| StoreError::io(made, error))?;
+        }
+        Ok(())
     }
 
     /// Take the exclusive lock, or say who has it.
@@ -801,6 +812,13 @@ impl SessionStore {
         };
         claim(id, &path, file)
     }
+}
+
+/// How a listing came by a session's entry.
+enum Read {
+    /// It has not changed since the last listing.
+    Before(Dated),
+    Now(SessionMeta, Option<Stamps>),
 }
 
 /// `meta`, read from `from`, with when something last happened in the session in `dir`.

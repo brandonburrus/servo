@@ -657,7 +657,10 @@ impl World {
         );
         std::fs::create_dir(root.join("answers")).expect("a folder");
         let git = crate::write::program("git");
-        let hub = Arc::new(Hub::new(shape.gh.then_some(gh), git));
+        let hub = Arc::new(Hub::new(crate::write::Programs::known(
+            shape.gh.then_some(gh),
+            git,
+        )));
         let handle = GitHubHandle::default();
         let reader = shape.github.then(|| hall.clone() as Arc<dyn GitHubReader>);
         handle.provide(reader);
