@@ -30,8 +30,9 @@ wakes the model for what is new, keeps the guardrails, and merges never, after a
 - **The loop is fixed.** A wake is an ordinary turn of the session, under its own permissions and sandbox.
 - **It is removable.** Without the plugin there is no `/auto-merge`, no command, and no prompt text.
 - **It needs the [`github` plugin](github.md)**, a trusted project, and a repository on GitHub. Without one of them `/auto-merge` says which.
-- **The sandbox is what keeps the model from GitHub.** Where there is [none](executors.md), or its network is open, the model's own commands can use
-  whatever logins they can read, as in any session. `/auto-merge` works there too, and says this when it starts.
+- **The sandbox is what keeps the model from GitHub.** Where there is [none](executors.md), the model's own commands can use
+  whatever logins they can read, as in any session, and `/auto-merge` says this when it starts. In the sandbox the network is open by default, and
+  the logins of `git` and `gh` are closed.
 - **Only a session with an owner has it**: not `servo run`, and not an agent's.
 
 ## Settings
@@ -118,7 +119,7 @@ auto-merge open --title TITLE --body-file FILE
 ```
 
 Servo then [pushes](#pushing) and opens the pull request with the owner's login. The model can't, because a sandboxed command cannot
-read that login and has no network by default. The pull request goes into the default branch.
+read that login. The pull request goes into the default branch.
 
 - **It works in every turn from then on**, until the pull request is there, so the model can put right what was refused, or ask the owner first. When its turn ends without
   one, the owner is told that auto-merge starts once it is open.

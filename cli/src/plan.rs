@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -510,6 +511,7 @@ impl SessionPlan {
                 file_rules: permissions.file_rules(&workspace)?,
                 in_force: permissions.in_force(&workspace),
                 read_only: place.read_only,
+                offline: Arc::clone(&place.offline),
             },
         )?;
         let offered = prepared.hosted_commands(
@@ -753,6 +755,7 @@ impl SessionPlan {
             permissions: self.permissions.clone(),
             sandbox: Arc::clone(&self.sandbox),
             read_only: self.place.read_only,
+            offline: Arc::clone(&self.place.offline),
             enforced: self.enforced,
         }));
         let permissions = Arc::clone(&self.permissions.held);
@@ -797,6 +800,7 @@ pub(crate) struct WireInput<'a> {
     pub(crate) headless: &'a HeadlessPolicy,
     pub(crate) permissions: &'a SharedPermissions,
     pub(crate) read_only: bool,
+    pub(crate) offline: Arc<AtomicBool>,
 }
 
 /// Recompute what a session with `role` would be wired with from `prepared`.
@@ -814,6 +818,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         headless,
         permissions,
         read_only,
+        offline,
     } = input;
     let providers = prepared.providers().for_session(open.meta().id.as_str());
     let redaction = providers.redaction();
@@ -835,6 +840,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
                 file_rules,
                 in_force: permissions.in_force(workspace),
                 read_only,
+                offline,
             },
         )
         .map_err(|fail| Error::Other(fail.message()))?;

@@ -10,7 +10,7 @@ use servo_agent_sdk::{
 
 use super::*;
 use crate::layout::regex_escape;
-use crate::profile::CLOSED_SYSTEM;
+use crate::profile::{CLOSED_SYSTEM, Own};
 
 const TAG: &str = "servo-t-0";
 
@@ -80,6 +80,10 @@ impl Tree {
                 out = out.replace(&rule, "");
             }
         }
+        self.root_named(&out)
+    }
+
+    fn root_named(&self, out: &str) -> String {
         let root = self.root.to_str().expect("utf-8");
         // A pattern carries the path regex-escaped, and then quoted.
         let in_pattern = regex_escape(root).replace('\\', "\\\\");
@@ -98,7 +102,7 @@ fn render(
         policy: context.policy.clone(),
         broker_port,
     }
-    .render(socket, TAG, grant, None, &[])
+    .render(socket, TAG, grant, Own::default())
 }
 
 #[test]
@@ -111,6 +115,52 @@ fn the_default_profile_of_a_checkout_matches_its_snapshot() {
     let profile = render(&context, None, Some("/tmp/zz-servo-snapshot/s.sock"), None);
 
     insta::assert_snapshot!("default_checkout", tree.portable(&profile));
+}
+
+/// The profile of a session as it is by default, and of a spawn in it that gets no network.
+fn with_the_network(tree: &Tree, offline: bool) -> String {
+    tree.write("work/.git/HEAD", "ref: refs/heads/main\n");
+    tree.write("home/.cargo/config.toml", "");
+    let open = NetworkPolicy::default().with_mode(NetworkMode::Open);
+    let context = tree.context("work", open);
+    let mut grant = Capabilities::default();
+    grant.network = Some(servo_agent_sdk::NetworkGrant::Open);
+    Profile {
+        layout: Layout::from_context(&context),
+        policy: context.policy.clone(),
+        broker_port: None,
+    }
+    .render(
+        None,
+        TAG,
+        offline.then_some(&grant),
+        Own {
+            offline,
+            ..Own::default()
+        },
+    )
+}
+
+#[test]
+fn the_profile_with_the_network_matches_its_snapshot() {
+    let tree = Tree::new();
+    let profile = with_the_network(&tree, false);
+    insta::assert_snapshot!("open_network", tree.portable(&profile));
+}
+
+/// Whatever the policy or a grant says.
+#[test]
+fn a_spawn_that_is_offline_has_no_network_and_no_cache() {
+    let tree = Tree::new();
+    let open = with_the_network(&tree, false);
+    let offline = with_the_network(&tree, true);
+    let gone: Vec<_> = open
+        .lines()
+        .filter(|line| !offline.contains(line))
+        .collect();
+    assert!(offline.lines().all(|line| open.contains(line)));
+    assert!(!offline.contains("(allow network"), "{offline}");
+    insta::assert_snapshot!("lost_offline", tree.root_named(&gone.join("\n")));
 }
 
 #[test]

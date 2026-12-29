@@ -30,9 +30,9 @@ to your home folder is refused like a command that says so openly.
 
 That is why neither replaces the other:
 
-- A push to a host you allowed is fine by the sandbox. Only a permission rule can stop
+- A request to any host is fine by the sandbox while the network is open. Only a permission rule can stop
   it or ask you first.
-- A script that quietly reads `~/.ssh` is invisible to permission. Only the sandbox can
+- A script that quietly reads the keys in `~/.ssh` is invisible to permission. Only the sandbox can
   stop it.
 
 It is also why allowing a command never widens what it can reach. Your yes to `make`
@@ -71,16 +71,24 @@ The limits follow from what a command could do later, as well as what it could d
 - **Git hooks, `.servo.json`, `.mcp.json`, and `.zed/settings.json`** cannot be written, even
   in your project. You, Servo, or your editor would run what they say afterwards, outside the
   sandbox.
-- **The network** is off by default, because a command that can read your code and
-  reach any address can send it there.
+- **Servo's own config, sessions, and memory** can be read and not written, because Servo
+  acts on them outside the sandbox.
 
-Reads are otherwise allowed broadly, so the sandbox does not keep the rest of your home
-folder private.
+### What stays open
+
+Commands can read the rest of your files and reach any address, so that builds,
+downloads, and lookups work without a question. The price is that a command can send
+what it reads. A model that a web page misled could do that with any file the sandbox
+leaves open.
+
+You can move that line. `sandbox.read_deny` closes the folders you name, and
+`sandbox.network.mode` limits the network to a list of hosts or turns it off. A project can
+do the same for itself.
 [Confinement](/reference/built-in-plugins/sandbox/#confinement) lists every path.
 
 ### Why a refusal can become a question
 
-Some refused commands are legitimate, such as a tool that writes a cache in your home
+Some refused commands are legitimate, such as a tool that writes its settings in your home
 folder. The model sees the failure like any other, and Servo can ask you to run the
 command once more with more access.
 

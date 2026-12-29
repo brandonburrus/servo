@@ -177,7 +177,8 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 - **Sandbox.** `sandbox.mode` names the executor: `macos` (default on macOS,
   available when `/usr/bin/sandbox-exec` exists) or `none` (default elsewhere).
   `sandbox.network` is `{ mode, allow, deny }`: `mode` is `off` (alias `deny`),
-  `allowlist`, or `open`, defaulting to `off`; `allow` and `deny` are host rules
+  `allowlist`, or `open`. Without one it is `open`, or `allowlist` when `allow` or
+  `deny` has a rule; `allow` and `deny` are host rules
   (`host`, `host:port`, `[ipv6]:port`, with a leading `*.` matching strict
   subdomains and an omitted port matching every port), and `deny` always beats
   `allow`. `open` with a non-empty `deny` is rejected as a configuration error
@@ -193,15 +194,35 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   `sandbox.read_deny` is an array of paths the confined executor denies reads
   to. Each entry is `~`, `~/...`, or an absolute path, non-empty, with no control
   character or `..` component. Setting it replaces the defaults, which are
-  `~/.aws`, `~/.azure`, `~/.boto`, `~/.cargo/credentials`,
-  `~/.cargo/credentials.toml`, `~/.config/doctl`, `~/.config/gcloud`,
-  `~/.config/gh`, `~/.config/heroku`, `~/.config/hub`, `~/.config/op`,
-  `~/.config/pip/pip.conf`, `~/.docker/config.json`, `~/.git-credentials`,
-  `~/.kube`, `~/.my.cnf`, `~/.netrc`, `~/.npmrc`, `~/.pgpass`, `~/.pypirc`,
-  `~/.s3cfg`, `~/.bash_history`, `~/.zsh_history`, `~/.sh_history`, and
-  `~/.local/share/fish/fish_history`. Host-protected paths (`~/.ssh`, `~/.gnupg`,
-  `~/Library/Keychains`, the user config file, and host state under
-  `SERVO_HOME`) are always read-denied regardless of this list. A project layer
+  `~/.aws`, `~/.azure`, `~/.boto`, `~/.cache/huggingface/token`,
+  `~/.cargo/credentials`, `~/.cargo/credentials.toml`, `~/.claude.json`,
+  `~/.claude/.credentials.json`, `~/.codex/auth.json`,
+  `~/.config/containers/auth.json`, `~/.config/doctl`, `~/.config/gcloud`,
+  `~/.config/gh`, `~/.config/github-copilot`, `~/.config/glab-cli`,
+  `~/.config/heroku`, `~/.config/hub`, `~/.config/op`, `~/.config/pip/pip.conf`,
+  `~/.config/rclone`, `~/.config/sops`, `~/.config/stripe`, `~/.databrickscfg`,
+  `~/.docker/config.json`, `~/.fly/config.yml`, `~/.gem/credentials`,
+  `~/.gemini/oauth_creds.json`, `~/.git-credentials`, `~/.kaggle`, `~/.kube`,
+  `~/.local/share/opencode/auth.json`, `~/.my.cnf`, `~/.netrc`, `~/.npmrc`,
+  `~/.pgpass`, `~/.pypirc`, `~/.s3cfg`, `~/.terraform.d/credentials.tfrc.json`,
+  `~/.vault-token`, `~/.bash_history`, `~/.zsh_history`, `~/.sh_history`,
+  `~/.local/share/fish/fish_history`, `~/.irb_history`, `~/.mysql_history`,
+  `~/.node_repl_history`, `~/.psql_history`, `~/.python_history`,
+  `~/.rediscli_history`, `~/.sqlite_history`, `~/Library/Application Support/Arc`,
+  `~/Library/Application Support/BraveSoftware`,
+  `~/Library/Application Support/Chromium`,
+  `~/Library/Application Support/Firefox`,
+  `~/Library/Application Support/Google/Chrome`,
+  `~/Library/Application Support/Microsoft Edge`,
+  `~/Library/Application Support/Vivaldi`,
+  `~/Library/Application Support/com.operasoftware.Opera`, `~/Library/Cookies`,
+  and `~/Library/Safari`.
+  Files that a build fails without when it can see and not read them are left out, such as `~/.yarnrc.yml`.
+  Host-protected paths (the keys in `~/.ssh`, `~/.gnupg`,
+  `~/Library/Keychains`, and what holds secrets or reaches a running session under
+  `SERVO_HOME`) are always read-denied regardless of this list
+  ([executors](executors.md#macos-containment)). An entry can also close what is readable
+  there, such as the user config file or `~/.servo/sessions`. A project layer
   may only append read-deny entries to the effective base list; it cannot remove
   one or replace the list.
 
@@ -792,7 +813,7 @@ place.
   // F35/S303 — deny beats allow; `deny` is an alias for `off`.
   "sandbox": {
     "mode": "macos",
-    "network": { "mode": "off", "allow": [], "deny": [] }
+    "network": { "mode": "open", "allow": [], "deny": [] }
   },
 
   // User-only. storage.md has every key and default.

@@ -75,6 +75,10 @@ pub struct RunTerms {
     /// Which ends the owner is told of. Absent for what their config says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tells: Option<RunTells>,
+    /// Whether its commands get no network, whatever the config allows. A sandbox has to be
+    /// there to hold them to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub offline: bool,
 }
 
 impl RunTerms {
@@ -90,6 +94,7 @@ impl RunTerms {
         with_permissions => permissions: Option<PermissionMode>,
         with_automation => automation: Option<AutomationRun>,
         with_tells => tells: Option<RunTells>,
+        with_offline => offline: bool,
     );
 }
 
