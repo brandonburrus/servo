@@ -147,10 +147,18 @@ import XCTest
         }
     }
 
-    func testEachIconIsThere() {
+    func testEachIconIsThere() throws {
         for kind in Words.Kind.allCases {
             XCTAssertEqual(Icons.image(of: kind)?.size, CGSize(width: 24, height: 24), "\(kind)")
         }
+        // AppKit leaves out the rest of a path that it cannot read, which goes to the bottom here.
+        let image = try XCTUnwrap(Icons.image(of: .mcp)?.tiffRepresentation)
+        let drawn = try XCTUnwrap(NSBitmapImageRep(data: image))
+        let bottom = drawn.pixelsHigh * 22 / 24
+        let isThere = (0..<drawn.pixelsWide).contains {
+            drawn.colorAt(x: $0, y: bottom)!.alphaComponent > 0.5
+        }
+        XCTAssertTrue(isThere)
     }
 
     /// A long thought has a room of its own, and what is out of it is not there for the pointer.
@@ -256,6 +264,12 @@ import XCTest
     }
 
     /// `SERVO_PICTURES` names a folder to look at what is drawn.
+    private func keep(_ image: NSBitmapImageRep, _ name: String) throws {
+        guard let folder = ProcessInfo.processInfo.environment["SERVO_PICTURES"] else { return }
+        try image.representation(using: .png, properties: [:])!
+            .write(to: URL(filePath: folder).appending(path: "\(name).png"))
+    }
+
     func testEveryKindOfRowIsDrawn() async throws {
         let rows = rows()
         XCTAssertGreaterThan(rows.count, 7)
@@ -274,10 +288,7 @@ import XCTest
                 }
             }
             XCTAssertGreaterThan(colors.count, 40, name)
-            if let folder = ProcessInfo.processInfo.environment["SERVO_PICTURES"] {
-                try image.representation(using: .png, properties: [:])!
-                    .write(to: URL(filePath: folder).appending(path: "rows-\(name).png"))
-            }
+            try keep(image, "rows-\(name)")
         }
     }
 
@@ -319,10 +330,7 @@ import XCTest
         ] {
             let image = await picture(
                 transcript.rows, width: width, dark: dark, remedies: [.compact])
-            if let folder = ProcessInfo.processInfo.environment["SERVO_PICTURES"] {
-                try image.representation(using: .png, properties: [:])!
-                    .write(to: URL(filePath: folder).appending(path: "failed-\(name).png"))
-            }
+            try keep(image, "failed-\(name)")
         }
         for width in [704.0, 324] {
             let layout = Composer(width: width)
