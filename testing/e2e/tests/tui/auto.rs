@@ -376,3 +376,38 @@ fn another_reviewer_is_chosen_on_the_permissions_page() {
     assert_eq!(world.mock.reviewed(), ["touch made"]);
     world.leave(surface);
 }
+
+/// Nobody chose a mode, so a model that cannot check commands is a warning, and the owner
+/// is asked instead.
+#[test]
+fn an_owner_who_set_no_mode_is_asked_when_no_model_can_check() {
+    let more = json!({"permissions": {}, "model": {"permissions": "jev/jev-1.13"}, "providers": {
+        "jev": {"api": "systemone", "base_url": "http://127.0.0.1:9", "api_key_env": "NOT_SET"},
+    }});
+    let world = World::new(&more, vec![runs("touch made"), says("all done")], []);
+    let mut surface = world.open();
+    surface.wait_for("no model can check commands");
+    surface.type_at("go\r");
+    surface.wait_for(ASKED);
+    assert!(!world.has("made"));
+    surface.mark(DOWN, "Once");
+    surface.press_until_gone("\r", ASKED);
+    surface.wait_for("all done");
+    assert!(world.has("made"));
+    world.leave(surface);
+}
+
+/// The line about the new default comes once for each home.
+#[test]
+fn an_owner_who_set_no_mode_is_told_once_who_checks() {
+    let world = World::new(&json!({"permissions": {}}), Vec::new(), []);
+    let line = "now checks commands before they run";
+    let mut surface = world.open();
+    surface.wait_for(line);
+    world.leave(surface);
+    let mut surface = world.open();
+    surface.settle(Duration::from_secs(1));
+    let screen = surface.screen.text();
+    assert!(!screen.contains(line), "{screen}");
+    world.leave(surface);
+}

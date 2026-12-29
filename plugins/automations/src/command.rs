@@ -79,7 +79,8 @@ Settings:
   model        provider/model; the owner's by default
   effort       the model's reasoning effort
   agent        the agent definition it runs as
-  permissions  manual or all; the owner's by default
+  permissions  manual or all; the owner's by default, or manual where that is auto.
+               Without a word from the owner it is manual, which asks about commands
   limits       cost (2) and day_cost (10) in US dollars, day_runs (20), time (1h), and
                for a model without a known price tokens and day_tokens
   missed       once (default) or skip, for times when the computer was off

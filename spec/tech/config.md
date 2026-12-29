@@ -243,7 +243,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   default to empty. `permissions.approval` is user-only. See
   [executors](executors.md#escalation-on-denial).
 
-  `permissions.mode` (`all` by default, or `manual`), `permissions.commands` (a map from a
+  `permissions.mode` (`auto` by default, `manual`, or `all`), `permissions.commands` (a map from a
   command glob to `allow`, `ask`, or `deny`), `permissions.files` (a map from a path glob to one of
   those, which covers writing, or to `{read, write}`), and `permissions.read_only_commands`
   (default `true`) decide whether a command may run ([permissions](permissions.md)). The user file

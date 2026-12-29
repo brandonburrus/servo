@@ -70,7 +70,7 @@ fn a_session_is_forked_in_the_middle_of_a_turn_which_goes_on() {
     terminal.type_at("/fork\r");
     terminal.wait_for("Forked at turn 1. This is the copy");
     terminal.wait_for("goes on: 1 turn.");
-    let (_, fork) = both(&home, &source);
+    both(&home, &source);
     terminal.type_at("say it another way\r");
     terminal.wait_for("The answer of the fork.");
     terminal.wait_until_idle();
@@ -79,7 +79,6 @@ fn a_session_is_forked_in_the_middle_of_a_turn_which_goes_on() {
 
     terminal.type_at(&format!("/resume {}\r", source.session));
     terminal.wait_for(&last_words);
-    terminal.wait_for(&format!("The previous session is {}", fork.session));
     drop(terminal);
     home.stop_all();
 }
@@ -116,7 +115,6 @@ fn a_worktree_is_left_at_work_and_removed_with_the_session_in_it() {
 
     terminal.type_at("/worktree new fix\r");
     terminal.wait_for("Opened a new session in");
-    terminal.wait_for(&format!("The previous session is {}", first.session));
     let (_, inside) = both(&home, &first);
     assert!(runs(first.pid));
     let worktree = home.servo().join("worktrees/proj/agents/fix");

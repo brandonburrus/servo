@@ -46,6 +46,10 @@ pub struct Preset {
     /// What it calls each version of TypeSafe's Jev it serves over `systemone`, which
     /// all cost [`JEV_PRICE`]. Empty where Jev is not served that way.
     pub(crate) jev: &'static [&'static str],
+    /// Its small models, which review commands when the config names no reviewer. Each
+    /// stands beside what the ids of the larger ones it is for begin with, so that a
+    /// gateway sends nothing to a maker who does not get the conversation already.
+    pub(crate) small: &'static [(&'static str, &'static str)],
 }
 
 /// What a million tokens of input and of output cost with Jev, in dollars: the same
@@ -77,8 +81,21 @@ const fn hosted(
         signs_in: false,
         model_titles: &[],
         jev: &[],
+        small: &[],
     }
 }
+
+/// The same provider with `small` for all of its models.
+const fn with_small(preset: Preset, small: &'static [(&'static str, &'static str)]) -> Preset {
+    Preset { small, ..preset }
+}
+
+/// The small models of the gateways of OpenCode.
+const OPENCODE_SMALL: &[(&str, &str)] = &[
+    ("claude-", "claude-haiku-5-5"),
+    ("gpt-", "gpt-6-luna"),
+    ("glm-", "glm-5.3-flash"),
+];
 
 /// A server on this machine.
 const fn local(name: &'static str, title: &'static str, base_url: &'static str) -> Preset {
@@ -90,26 +107,35 @@ const fn local(name: &'static str, title: &'static str, base_url: &'static str) 
 
 /// Every preset, in the order they are offered.
 pub static PRESETS: &[Preset] = &[
-    hosted(
-        "anthropic",
-        "Anthropic",
-        MESSAGES_API,
-        "https://api.anthropic.com/v1",
-        &["ANTHROPIC_API_KEY"],
+    with_small(
+        hosted(
+            "anthropic",
+            "Anthropic",
+            MESSAGES_API,
+            "https://api.anthropic.com/v1",
+            &["ANTHROPIC_API_KEY"],
+        ),
+        &[("", "claude-haiku-5-5")],
     ),
-    hosted(
-        "openai",
-        "OpenAI",
-        RESPONSES_API,
-        "https://api.openai.com/v1",
-        &["OPENAI_API_KEY"],
+    with_small(
+        hosted(
+            "openai",
+            "OpenAI",
+            RESPONSES_API,
+            "https://api.openai.com/v1",
+            &["OPENAI_API_KEY"],
+        ),
+        &[("", "gpt-6-luna")],
     ),
-    hosted(
-        "google",
-        "Google",
-        INTERACTIONS_API,
-        "https://generativelanguage.googleapis.com/v1",
-        &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+    with_small(
+        hosted(
+            "google",
+            "Google",
+            INTERACTIONS_API,
+            "https://generativelanguage.googleapis.com/v1",
+            &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+        ),
+        &[("", "gemini-3.5-flash-lite")],
     ),
     hosted(
         "xai",
@@ -118,15 +144,19 @@ pub static PRESETS: &[Preset] = &[
         "https://api.x.ai/v1",
         &["XAI_API_KEY"],
     ),
-    hosted(
-        "deepseek",
-        "DeepSeek",
-        DEFAULT_API,
-        "https://api.deepseek.com",
-        &["DEEPSEEK_API_KEY"],
+    with_small(
+        hosted(
+            "deepseek",
+            "DeepSeek",
+            DEFAULT_API,
+            "https://api.deepseek.com",
+            &["DEEPSEEK_API_KEY"],
+        ),
+        &[("", "deepseek-v4-flash")],
     ),
     Preset {
         chat_cache_key: true,
+        small: &[("", "mistral-5-flash")],
         ..hosted(
             "mistral",
             "Mistral",
@@ -137,6 +167,7 @@ pub static PRESETS: &[Preset] = &[
     },
     Preset {
         catalog: Some("moonshotai"),
+        small: &[("", "kimi-k3.2-flash")],
         ..hosted(
             "moonshot",
             "Moonshot AI",
@@ -145,15 +176,19 @@ pub static PRESETS: &[Preset] = &[
             &["MOONSHOT_API_KEY"],
         )
     },
-    hosted(
-        "zai",
-        "Z.ai",
-        DEFAULT_API,
-        "https://api.z.ai/api/paas/v4",
-        &["ZHIPU_API_KEY"],
+    with_small(
+        hosted(
+            "zai",
+            "Z.ai",
+            DEFAULT_API,
+            "https://api.z.ai/api/paas/v4",
+            &["ZHIPU_API_KEY"],
+        ),
+        &[("", "glm-5.3-flash")],
     ),
     Preset {
         catalog: Some("zai-coding-plan"),
+        small: &[("", "glm-5.3-flash")],
         ..hosted(
             "zai-coding",
             "Z.ai Coding Plan",
@@ -162,12 +197,15 @@ pub static PRESETS: &[Preset] = &[
             &["ZHIPU_API_KEY"],
         )
     },
-    hosted(
-        "minimax",
-        "MiniMax",
-        MESSAGES_API,
-        "https://api.minimax.io/anthropic/v1",
-        &["MINIMAX_API_KEY"],
+    with_small(
+        hosted(
+            "minimax",
+            "MiniMax",
+            MESSAGES_API,
+            "https://api.minimax.io/anthropic/v1",
+            &["MINIMAX_API_KEY"],
+        ),
+        &[("", "MiniMax-M3.1-Flash")],
     ),
     hosted(
         "groq",
@@ -194,6 +232,13 @@ pub static PRESETS: &[Preset] = &[
             "typesafe/jev-1.16",
             "~typesafe/jev-latest",
         ],
+        small: &[
+            ("anthropic/", "anthropic/claude-haiku-5.5"),
+            ("openai/", "openai/gpt-6-luna"),
+            ("google/", "google/gemini-3.5-flash-lite"),
+            ("mistralai/", "mistralai/mistral-5-flash"),
+            ("z-ai/", "z-ai/glm-5.3-flash"),
+        ],
         ..hosted(
             "openrouter",
             "OpenRouter",
@@ -204,6 +249,13 @@ pub static PRESETS: &[Preset] = &[
     },
     Preset {
         by_maker: true,
+        small: &[
+            ("anthropic/", "anthropic/claude-haiku-5.5"),
+            ("openai/", "openai/gpt-6-luna"),
+            ("google/", "google/gemini-3.5-flash-lite"),
+            ("mistral/", "mistral/mistral-5-flash"),
+            ("zai/", "zai/glm-5.3-flash"),
+        ],
         ..hosted(
             "vercel",
             "Vercel AI Gateway",
@@ -223,6 +275,7 @@ pub static PRESETS: &[Preset] = &[
             (SYSTEMONE_API, "https://opencode.ai/inference/systemone/v1"),
         ],
         jev: OPENCODE_JEV,
+        small: OPENCODE_SMALL,
         ..hosted(
             "opencode",
             "OpenCode",
@@ -249,6 +302,7 @@ pub static PRESETS: &[Preset] = &[
             ),
         ],
         jev: OPENCODE_JEV,
+        small: OPENCODE_SMALL,
         session_header: Some("x-opencode-session"),
         ..hosted(
             "opencode-go",
@@ -330,6 +384,16 @@ impl Preset {
     pub fn newest_jev(&self) -> Option<&'static str> {
         let pinned = |id: &&&str| !id.ends_with("latest") && !id.ends_with("preview");
         self.jev.iter().rfind(pinned).copied()
+    }
+
+    /// The small model that reviews commands beside `model` when the config names no
+    /// reviewer. `None` when there is none, or `model` is it.
+    #[must_use]
+    pub fn small_for(&self, model: &str) -> Option<&'static str> {
+        // Whoever serves these open weights is not their maker.
+        let open = maker_and_name(model).1.starts_with("gpt-oss");
+        let (_, small) = self.small.iter().find(|(of, _)| model.starts_with(of))?;
+        (!open && *small != model).then_some(*small)
     }
 
     /// What a million tokens of input and of output cost with Jev, in millionths of a

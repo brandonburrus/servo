@@ -154,7 +154,8 @@ The policy, the context level, and the model are set under
 [`model.permissions`](/reference/configuration/models/#the-reviewer).
 
 Setting `reviewer.disabled` to `true` leaves `auto` without a reviewer. Starting in
-`auto` or switching to it is then an error.
+`auto` or switching to it is then an error. With no `permissions.mode` set, sessions start in
+`all`.
 
 ## Related
 

@@ -213,6 +213,7 @@ fn config(mode: PermissionMode, entries: &[(&str, PermissionVerdict)]) -> Permis
                 glob: CommandGlob::parse(glob).expect("a glob"),
                 verdict: *verdict,
                 source: None,
+                from_project: false,
             })
             .collect(),
         ..PermissionsConfig::default()
