@@ -187,7 +187,7 @@ function Live({ row, at }: { row: Blocked; at: Conversation }) {
   );
 }
 
-function Message({ text, files }: { text: string; files: string[] }) {
+export function Message({ text, files }: { text: string; files: string[] }) {
   const [isDone, copy] = useCopy(() => text);
   return (
     <div className="mew">

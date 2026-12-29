@@ -142,6 +142,48 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
       },
     ));
 
+  test("shows a message as soon as it is sent, and once", () =>
+    inWorld([{ text: "One." }, { text: "word ".repeat(60), pause: 0.03 }, { text: "Three." }], async (world) => {
+      const { it } = await begin(world, "First");
+      const shown = () => [
+        ...linesOf(it).filter((line) => line.startsWith("user")),
+        ...it.queue.map((one) => `wait: ${one.text}`),
+        ...it.sending.map((one) => `${one.waits ?? "user"}: ${one.text}`),
+      ];
+      const seen: string[][] = [];
+      it.transcript.subscribe(() => seen.push(shown()));
+      it.subscribe(() => seen.push(shown()));
+      expect([it.isNew, shown()]).toEqual([false, ["user: First"]]);
+      await until("the first turn ends", () => linesOf(it).at(-1) === "end: completed" && !it.isWorking);
+      expect(it.sending).toEqual([]);
+      expect(seen.filter((one) => one.length !== 1)).toEqual([]);
+
+      it.write("Second");
+      it.send();
+      expect(shown()).toEqual(["user: First", "user: Second"]);
+      await until("it answers", () => linesOf(it).at(-1)?.startsWith("reply") === true && it.isWorking);
+      it.write("Third");
+      it.send("queue");
+      expect(it.sending.map((one) => [one.text, one.waits])).toEqual([["Third", "Next"]]);
+      await until("Servo has it", () => it.queue.length === 1);
+      expect(it.sending).toEqual([]);
+      await until("it was answered", () => linesOf(it).includes("reply: Three."));
+      expect(shown()).toEqual(["user: First", "user: Second", "user: Third"]);
+    }));
+
+  test("takes back what it showed when the message can't be sent", () =>
+    inWorld([{ text: "One." }], async (world) => {
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      void it.set({ model: "nobody/nothing" });
+      it.write("Hello");
+      it.send();
+      expect(it.sending.map((one) => one.text)).toEqual(["Hello"]);
+      await until("it is refused", () => it.notice !== null || it.stage.is === "needs");
+      if (it.stage.is === "needs") it.dismissNeed();
+      expect([it.draft, it.sending]).toEqual(["Hello", []]);
+    }));
+
   test("sends what was on its way when servo rpc ended, once", () =>
     inWorld([{ text: "One." }, { text: "Two." }], async (world) => {
       const { it } = await begin(world, "First");

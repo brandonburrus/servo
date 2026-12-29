@@ -30,6 +30,13 @@ interface Letter {
   way: Way;
 }
 
+/** A message that is on its way. `waits` is what it waits for during a turn, and null when it begins one. */
+export interface Sending {
+  id: string;
+  text: string;
+  waits: "Now" | "Next" | null;
+}
+
 interface Chosen {
   model?: string | undefined;
   effort?: string | undefined;
@@ -71,6 +78,8 @@ export class Conversation extends Store {
   private storedModel: string | null = null;
   private opening: Promise<string> | null = null;
   private outbox: Letter[] = [];
+  /** What the owner sent and Servo has not shown yet, the oldest first. */
+  sending: Sending[] = [];
   private isPumping = false;
   private hasView = false;
   /** How many messages the owner sent from here. */
@@ -156,6 +165,7 @@ export class Conversation extends Store {
   }
 
   private show(blocks: Servo.Block[], older: boolean) {
+    blocks.forEach(this.arrives);
     this.transcript.show(blocks, older);
     this.isLoaded = true;
     this.read();
@@ -293,6 +303,7 @@ export class Conversation extends Store {
           this.hasView = true;
           this.queue = it.queue ?? [];
           this.unsent = it.unsent ?? [];
+          this.shown(this.queue.map((one) => one.id));
           this.show(it.blocks, !!it.older);
           this.refresh();
         }
@@ -366,6 +377,7 @@ export class Conversation extends Store {
     this.activity = null;
     this.asks = [];
     this.queue = [];
+    this.keepUnsent();
   }
 
   /** Close it when nobody looks and nothing goes on. What it said stays. */
@@ -384,6 +396,7 @@ export class Conversation extends Store {
     switch (method) {
       case "view.block": {
         const block = params as Servo.Block;
+        this.arrives(block);
         this.transcript.put(block);
         this.read();
         if (block.state === "done" && ASKS_AFTER.has(block.kind)) this.refresh();
@@ -397,6 +410,7 @@ export class Conversation extends Store {
         const waiting = params as Servo.ViewQueue;
         this.queue = waiting.queue ?? [];
         this.unsent = waiting.unsent ?? [];
+        this.shown(this.queue.map((it) => it.id));
         return this.changed();
       }
       case "state": return this.standsAs(params as Servo.State);
@@ -423,6 +437,7 @@ export class Conversation extends Store {
       this.activity = state.activity;
       if (was !== this.isWorking) this.read();
       if (was && !this.isWorking) {
+        this.keepUnsent();
         this.refresh();
         this.closeIfIdle();
       }
@@ -466,8 +481,28 @@ export class Conversation extends Store {
     if (this.session) this.desk.takes(this.session);
     // Servo takes a message with an ID it has seen as the same one, so a message that is sent again
     // after a crash is not there twice.
-    this.outbox.push({ id: `tauri-${crypto.randomUUID()}`, text, way });
+    const letter = { id: `tauri-${crypto.randomUUID()}`, text, way };
+    this.outbox.push(letter);
+    const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
+    this.sending = [...this.sending, { id: letter.id, text, waits }];
+    this.changed();
     void this.pump();
+  }
+
+  /** A message has the ID that it was sent with as its `queue_id`. */
+  private arrives = (block: Servo.Block) => {
+    if (block.kind === "user" && block.queue_id) this.shown([block.queue_id]);
+  };
+
+  /** Servo shows these itself now. */
+  private shown(ids: string[]) {
+    if (this.sending.some((it) => ids.includes(it.id)))
+      this.sending = this.sending.filter((it) => !ids.includes(it.id));
+  }
+
+  /** What Servo took but never showed, such as when a hook refused it, does not stay here. */
+  private keepUnsent() {
+    this.sending = this.sending.filter((it) => this.outbox.some((letter) => letter.id === it.id));
   }
 
   /** Whether something the owner sent has not reached Servo. */
@@ -502,6 +537,7 @@ export class Conversation extends Store {
   private giveBack() {
     const texts = [...this.outbox.map((it) => it.text), this.draft].filter(Boolean);
     this.outbox = [];
+    this.sending = [];
     this.write(texts.join("\n\n"));
   }
 

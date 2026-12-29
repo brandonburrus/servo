@@ -12,7 +12,7 @@ import { Field, type FieldHandle } from "./Field";
 import { Icon } from "./icons";
 import { Grow } from "./Parts";
 import { type Reader, reader } from "./reader";
-import { RowView, wholes } from "./Rows";
+import { Message, RowView, wholes } from "./Rows";
 import { Under } from "./Under";
 
 const NONE: never[] = [];
@@ -56,9 +56,12 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
           {crash && <Notice problem={crash} act="Open again" press={() => at.again()} />}
           {at.notice && <Notice problem={at.notice} act="Close" press={() => at.say(null)} />}
           {at.unsent.map((it) => <Waiting key={it.id} what="Not sent" text={it.text} act="Send" press={() => at.sendUnsent(it.id)} />)}
-          {at.queue.map((it) => (
-            <Waiting key={it.id} what={it.steering ? "Now" : "Next"} text={it.text} act="Take back" press={() => at.takeBack(it.id)} />
-          ))}
+          {[
+            ...at.queue.map((it) => (
+              <Waiting key={it.id} what={it.steering ? "Now" : "Next"} text={it.text} act="Take back" press={() => at.takeBack(it.id)} />
+            )),
+            ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} what={it.waits} text={it.text} />] : [])),
+          ]}
           {at.isNew && (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16, paddingBottom: 26 }}>
               <h2 style={{ margin: 0, fontSize: 24, lineHeight: "32px", fontWeight: 650, textAlign: "center", textWrap: "balance" }}>
@@ -85,11 +88,11 @@ const Notice = ({ problem, act, press }: { problem: Problem; act: string; press:
   </div>
 );
 
-const Waiting = ({ what, text, act, press }: { what: string; text: string; act: string; press: () => void }) => (
+const Waiting = ({ what, text, act, press }: { what: string; text: string; act?: string; press?: () => void }) => (
   <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "0 6px 8px 16px", fontSize: 13, lineHeight: "26px" }}>
     <span style={{ color: "var(--need)", fontWeight: 600 }}>{what}</span>
     <span className="cut" style={{ flex: 1 }} title={text}>{text}</span>
-    <button type="button" className="tx" onClick={press}>{act}</button>
+    {act && <button type="button" className="tx" onClick={press}>{act}</button>}
   </div>
 );
 
@@ -122,7 +125,8 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
     };
   }, [at, dock]);
   const all = useMemo(() => wholes(transcript.rows), [transcript.rows]);
-  useLayoutEffect(() => read.current?.fit(), [all, foot]);
+  const begins = at.sending.filter((it) => !it.waits);
+  useLayoutEffect(() => read.current?.fit(), [all, foot, begins.length]);
   // A short first page may not fill the window, so nothing would scroll to ask for more.
   useEffect(() => {
     if (transcript.hasOlder && box.current!.scrollTop < 1200) at.loadOlder();
@@ -161,6 +165,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
               ? [<div key="since" className="since" role="separator"><span>New since {since!.time}</span></div>, view]
               : [view];
           })}
+          {begins.map((it) => <Message key={it.id} text={it.text} files={NONE} />)}
         </div>
         <div className="past" aria-hidden />
       </div>
@@ -210,7 +215,7 @@ function Box({ at, place, isAsking, isAway, read }: {
   const question = at.asks[0]?.question;
   const answers = question?.takesWords ? question : null;
   // Waiting for the owner is not work.
-  const mode = isWorking && !isAsking ? "working" : null;
+  const mode = (isWorking || (at.sending.length > 0 && at.stage.is !== "crashed")) && !isAsking ? "working" : null;
   const now = useRef({ mode, isEmpty });
   now.current = { mode, isEmpty };
 
