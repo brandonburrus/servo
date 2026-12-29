@@ -88,7 +88,7 @@ impl Moving {
     fn trusted(&self, mock: &Mock) -> (Terminal, HostRecord) {
         let mut terminal = self.open(mock, &[]);
         terminal.wait_for("Trust this project");
-        terminal.press_until("\u{1b}[B", "\u{203a} Trust");
+        terminal.mark("\u{1b}[B", "Trust");
         terminal.type_at("\r");
         terminal.wait_until_ready();
         eventually("its session is open", || self.home.hosts().len() == 1);

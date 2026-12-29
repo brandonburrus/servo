@@ -2305,7 +2305,7 @@ fn a_line_typed_over_a_running_turn_steers_it_by_default() {
     surface.type_at("use the v2 api");
     surface.wait_for("use the v2 api");
     assert!(
-        !surface.screen.text().contains("Steer \u{2192}"),
+        !surface.screen.text().contains("Steer \u{276f}"),
         "a terminal that cannot report a held modifier gets the arrow alone"
     );
     surface.type_at("\r");
@@ -2360,7 +2360,7 @@ fn a_line_typed_over_a_running_turn_queues_when_the_config_says_to() {
     surface.type_at("then update the docs");
     surface.wait_for("then update the docs");
     assert!(
-        !surface.screen.text().contains("Queue \u{2192}"),
+        !surface.screen.text().contains("Queue \u{276f}"),
         "a terminal that cannot report a held modifier gets the arrow alone"
     );
     surface.type_at("\r");
@@ -2829,20 +2829,20 @@ fn the_arrow_follows_the_held_modifier_where_the_terminal_reports_it() {
     surface.type_at("start the build\r");
     surface.wait_for("Executing");
     surface.type_at("then update the docs");
-    surface.wait_for("Steer \u{2192}");
+    surface.wait_for("Steer \u{276f}");
     surface.wait_for("Ctrl+Enter Queue");
 
     // The left Alt key down (modifiers 3: alt) and up (modifiers 1, event type 3).
     surface.type_at("\u{1b}[57443;3u");
-    surface.wait_for("Queue \u{2192}");
+    surface.wait_for("Queue \u{276f}");
     surface.type_at("\u{1b}[57443;1:3u");
-    surface.wait_until_gone("Queue \u{2192}");
-    surface.wait_for("Steer \u{2192}");
+    surface.wait_until_gone("Queue \u{276f}");
+    surface.wait_for("Steer \u{276f}");
 
     // The left Ctrl key down, and then Enter with it held: Ctrl+Enter is a key of its
     // own in this terminal, and it queues.
     surface.type_at("\u{1b}[57442;5u");
-    surface.wait_for("Queue \u{2192}");
+    surface.wait_for("Queue \u{276f}");
     surface.type_at("\u{1b}[13;5u");
     surface.wait_for("Queued Messages");
     surface.type_at("\u{1b}[57442;1:3u");
@@ -4092,10 +4092,10 @@ fn the_wheel_moves_a_page_and_a_picker() {
     surface.type_at("\u{1b}");
     surface.wait_until_gone("Changelog › 0.1.0");
 
-    // The list opens on the theme in use, `dark`, and one notch is one row.
+    // The list opens on the theme in use, `auto`, and one notch is one row.
     surface.type_at("/theme\r");
     surface.wait_for("Enter Choose");
-    surface.type_at(NOTCH_DOWN);
+    surface.type_at(&NOTCH_DOWN.repeat(2));
     surface.take_the_row("The theme is now light");
     let config = std::fs::read_to_string(scratch.path().join(".servo/config.json"))
         .expect("the theme was saved");
@@ -7444,14 +7444,14 @@ fn a_session_closes_behind_the_one_that_took_its_place() {
     let first = only_session(scratch.path());
 
     surface.type_at("/clear\r");
-    surface.wait_for("Closing the previous session");
+    surface.wait_for("Closing first question");
     surface.type_at("second question\r");
     surface.wait_for("the second answer");
     finished(&mut surface);
     assert_eq!(count(), 0, "the first session is still being closed");
 
     surface.type_at(&format!("/resume {first}\r"));
-    surface.wait_for("Closing the previous session");
+    surface.wait_for("Closing first question");
     std::fs::write(&go, "").expect("the hook goes on");
     surface.wait_for("the first answer");
     let deadline = Instant::now() + PATIENCE;
@@ -8788,7 +8788,8 @@ fn the_theme_list_previews_a_row_and_backing_out_restores_the_page() {
     surface.type_at("/theme\r");
     surface.wait_for("Enter Choose");
 
-    surface.type_at("j");
+    // From `auto`, the theme in use, over `dark` to `light`.
+    surface.type_at("jj");
     surface.wait_for_paint("48;2;253;246;227");
 
     surface.raw.clear();
@@ -8812,7 +8813,7 @@ fn a_theme_taken_from_the_list_is_the_one_the_next_start_opens_in() {
     surface.wait_until_ready();
     surface.type_at("/theme\r");
     surface.wait_for("Enter Choose");
-    surface.type_at("j");
+    surface.type_at("jj");
     surface.take_the_row("The theme is now light");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
