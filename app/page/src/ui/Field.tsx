@@ -1,0 +1,184 @@
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
+import { partsOf } from "../model/typed";
+
+const CLASSES = {
+  mark: "mk2", strong: "mb", emphasized: "mi", struck: "ms", code: "mc", heading: "mh", quote: "mq", item: "ml",
+} as const;
+
+export interface FieldHandle {
+  focus(): void;
+}
+
+/** What is typed, without the break that only gives an empty last line its room. */
+function textOf(root: Node): string {
+  let text = "";
+  for (const it of root.childNodes) {
+    if (it.nodeType === Node.TEXT_NODE) text += (it as Text).data;
+    else if (it instanceof HTMLBRElement) text += it.dataset.end === undefined ? "\n" : "";
+    else text += textOf(it);
+  }
+  return text;
+}
+
+/** Draw `text` with its Markdown. Its marks stay, so what is seen is what is sent. */
+function draw(root: HTMLElement, text: string) {
+  const parts = partsOf(text);
+  const cuts = [...new Set([0, text.length, ...parts.flatMap((it) => [it.from, it.to])])].sort((a, b) => a - b);
+  const nodes: Node[] = [];
+  for (let at = 0; at + 1 < cuts.length; at += 1) {
+    const [from, to] = [cuts[at]!, cuts[at + 1]!];
+    const own = parts.filter((it) => it.from <= from && it.to >= to);
+    const said = document.createTextNode(text.slice(from, to));
+    if (!own.length) nodes.push(said);
+    else {
+      const span = document.createElement("span");
+      span.className = own.map((it) => (it.level ? `mh h${it.level}` : CLASSES[it.kind])).join(" ");
+      span.append(said);
+      nodes.push(span);
+    }
+  }
+  if (text.endsWith("\n")) {
+    const end = document.createElement("br");
+    end.dataset.end = "";
+    nodes.push(end);
+  }
+  root.replaceChildren(...nodes);
+}
+
+function selection(root: HTMLElement): [number, number] | null {
+  const now = getSelection();
+  if (!now?.rangeCount || !root.contains(now.anchorNode)) return null;
+  const range = now.getRangeAt(0);
+  const before = (node: Node, offset: number) => {
+    const up = document.createRange();
+    up.selectNodeContents(root);
+    up.setEnd(node, offset);
+    return textOf(up.cloneContents()).length;
+  };
+  return [before(range.startContainer, range.startOffset), before(range.endContainer, range.endOffset)];
+}
+
+function select(root: HTMLElement, from: number, to: number) {
+  const place = (at: number): [Node, number] => {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let left = at;
+    for (let it = walk.nextNode() as Text | null; it; it = walk.nextNode() as Text | null) {
+      if (left < it.length || (left === it.length && !it.data.endsWith("\n"))) return [it, left];
+      left -= it.length;
+    }
+    const last = root.lastChild;
+    return [root, last instanceof HTMLBRElement ? root.childNodes.length - 1 : root.childNodes.length];
+  };
+  const range = document.createRange();
+  range.setStart(...place(from));
+  range.setEnd(...place(to));
+  const now = getSelection()!;
+  now.removeAllRanges();
+  now.addRange(range);
+}
+
+interface Step {
+  text: string;
+  at: [number, number];
+}
+
+export function Field({ text, hint, change, press, handle }: {
+  text: string; hint: string; change: (text: string) => void;
+  /** Whether the key was taken. */
+  press: (event: React.KeyboardEvent) => boolean;
+  handle: Ref<FieldHandle>;
+}) {
+  const own = useRef<HTMLDivElement>(null);
+  const shown = useRef<string | null>(null);
+  const isComposing = useRef(false);
+  // Drawing it anew takes away what WebKit could undo, so the steps are kept here.
+  const past = useRef<Step[]>([]);
+  const next = useRef<Step[]>([]);
+  const lastTyped = useRef(0);
+
+  useImperativeHandle(handle, () => ({
+    focus() {
+      own.current!.focus();
+      const end = shown.current?.length ?? 0;
+      if (!selection(own.current!)?.[1]) select(own.current!, end, end);
+    },
+  }));
+  useLayoutEffect(() => {
+    if (text === shown.current) return;
+    draw(own.current!, text);
+    const isActive = document.activeElement === own.current;
+    shown.current = text;
+    if (isActive) select(own.current!, text.length, text.length);
+  }, [text]);
+  useEffect(() => {
+    past.current = [];
+    next.current = [];
+  }, []);
+
+  const show = (now: string, at: [number, number]) => {
+    draw(own.current!, now);
+    select(own.current!, ...at);
+    shown.current = now;
+    change(now);
+  };
+  const edit = (now: string, at: [number, number]) => {
+    const root = own.current!;
+    const was = shown.current ?? "";
+    if (now === was) return;
+    // Quick typing is one step.
+    if (performance.now() - lastTyped.current > 700 || !past.current.length)
+      past.current.push({ text: was, at: [Math.min(at[0], was.length), Math.min(at[0], was.length)] });
+    lastTyped.current = performance.now();
+    next.current = [];
+    show(now, at);
+    const caret = getSelection()?.getRangeAt(0).getBoundingClientRect();
+    const box = root.getBoundingClientRect();
+    if (caret?.height && caret.bottom > box.bottom) root.scrollTop += caret.bottom - box.bottom + 6;
+  };
+  const typed = () => {
+    if (isComposing.current) return;
+    const now = textOf(own.current!);
+    edit(now, selection(own.current!) ?? [now.length, now.length]);
+  };
+  // WebKit's own way of adding a line leaves a second break and the caret before it.
+  const insert = (what: string) => {
+    const was = shown.current ?? "";
+    const [from, to] = selection(own.current!) ?? [was.length, was.length];
+    edit(was.slice(0, from) + what + was.slice(to), [from + what.length, from + what.length]);
+  };
+  const go = (from: Step[], to: Step[]) => {
+    const step = from.pop();
+    if (!step) return;
+    to.push({ text: shown.current ?? "", at: selection(own.current!) ?? [0, 0] });
+    lastTyped.current = 0;
+    show(step.text, step.at);
+  };
+
+  return (
+    <div
+      ref={own} className="mdin" contentEditable="plaintext-only" suppressContentEditableWarning role="textbox"
+      aria-multiline aria-label="Message" aria-placeholder={hint} data-ph={hint} spellCheck={false}
+      style={{ userSelect: "text", WebkitUserSelect: "text" }}
+      onInput={typed}
+      onCompositionStart={() => { isComposing.current = true; }}
+      onCompositionEnd={() => { isComposing.current = false; typed(); }}
+      onKeyDown={(event) => {
+        // The key that ends a composition is not one for the app.
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (event.metaKey && event.key.toLowerCase() === "z") {
+          event.preventDefault();
+          if (event.shiftKey) go(next.current, past.current);
+          else go(past.current, next.current);
+        } else if (press(event)) event.preventDefault();
+        else if (event.key === "Enter") {
+          event.preventDefault();
+          insert("\n");
+        }
+      }}
+      onPaste={(event) => {
+        event.preventDefault();
+        insert(event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n"));
+      }}
+    />
+  );
+}

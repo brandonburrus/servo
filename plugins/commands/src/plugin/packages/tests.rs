@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use servo_agent_sdk::packages::{
     ListedPackage, PackageAdmin, PackageAnswers, PackageDifference, PackageFound, PackageInside,
-    PackageNews, PackageOffer, PackageSetting, PackageShelf, PackageUpdate,
+    PackageNews, PackageOffer, PackageSetting, PackageShelf, PackageSkipped, PackageUpdate,
 };
 use servo_agent_sdk::packages::{PackageFile, PackageRun};
 use servo_agent_sdk::{
@@ -84,7 +84,7 @@ fn offered() -> PackageAbout {
         .with_programs(vec!["dbq".to_owned()])
         .with_variables(vec![set, PackageVariable::new("OTHER", None)])
         .with_npm(vec!["pg".to_owned(), "zod".to_owned()])
-        .with_skipped(vec![("a theme".to_owned(), "Servo has none".to_owned())])
+        .with_skipped(vec![PackageSkipped::new("a theme", "Servo has none")])
 }
 
 fn tools() -> PackageAbout {
@@ -461,8 +461,8 @@ async fn each_setting_is_changed_on_a_page_of_its_own() {
         [
             "change tools: UpdatesByItself(true)",
             "change tools: WaitDays(3)",
-            "change tools: Variable(\"TOKEN\", Some(Environment(\"TOKEN\")))",
-            "change tools: Variable(\"TOKEN\", Some(Secret(\"tracker\")))",
+            "change tools: Variable { name: \"TOKEN\", from: Some(Environment(\"TOKEN\")) }",
+            "change tools: Variable { name: \"TOKEN\", from: Some(Secret(\"tracker\")) }",
         ]
     );
     let error = surface.asked()[1].error.clone();

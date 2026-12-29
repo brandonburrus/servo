@@ -287,10 +287,16 @@ fn a_project_without_pull_requests_says_why() {
             let said = other.call("workspaces.pulls", asked.clone()).await;
             let none = json!({"pulls": [], "why": "no_repository"});
             assert_eq!(said["result"], none, "{said}");
-            let said = other
-                .call("workspaces.pulls", json!({"root": other_project}))
-                .await;
-            assert_eq!(said["result"]["why"], "untrusted", "{said}");
+            let said = other.call("pulls.list", asked.clone()).await;
+            assert_eq!(said["result"], none, "{said}");
+            let one = json!({"root": project, "number": 7});
+            let said = other.call("pulls.read", one).await;
+            assert_eq!(said["result"], json!({"why": "no_repository"}), "{said}");
+            for method in ["workspaces.pulls", "pulls.list", "pulls.read"] {
+                let asked = json!({"root": other_project, "number": 7});
+                let said = other.call(method, asked).await;
+                assert_eq!(said["result"]["why"], "untrusted", "{said}");
+            }
             let said = other.call("workspaces.pulls", json!({"root": root})).await;
             assert_eq!(code(&said), "not_found");
 

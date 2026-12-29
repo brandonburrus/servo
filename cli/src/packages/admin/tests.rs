@@ -53,8 +53,14 @@ async fn a_package_is_shown_installed_changed_and_removed() {
         PackageSetting::Enabled(false),
         PackageSetting::UpdatesByItself(true),
         PackageSetting::WaitDays(3),
-        PackageSetting::Variable("TOKEN".to_owned(), None),
-        PackageSetting::Variable("GONE".to_owned(), Some(secret)),
+        PackageSetting::Variable {
+            name: "TOKEN".to_owned(),
+            from: None,
+        },
+        PackageSetting::Variable {
+            name: "GONE".to_owned(),
+            from: Some(secret),
+        },
     ] {
         owned.change_package("demo", setting).await.unwrap();
     }

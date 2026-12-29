@@ -1,0 +1,80 @@
+/** The Markdown in a message while it is typed. Its marks stay, and it is sent as it is. */
+export interface Typed {
+  from: number;
+  to: number;
+  kind: "mark" | "strong" | "emphasized" | "struck" | "code" | "heading" | "quote" | "item";
+  /** Of a heading, 1 to 6. */
+  level?: number;
+}
+
+/** A longer text stays plain, because every key reads it again. */
+const MOST = 20_000;
+
+const W = "[\\p{L}\\p{N}_]";
+const HEADING = /^ {0,3}(#{1,6}) +\S.*$/;
+const QUOTE = /^ {0,3}(>+).*$/;
+const ITEM = /^ *([-*+]|\d{1,9}[.)]) +/;
+const SPANS: [RegExp, Typed["kind"]][] = [
+  [/(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)/gu, "code"],
+  [new RegExp(`(?<!${W}|\\\\)(\\*\\*|__)(?=\\S).+?(?<=\\S)\\1(?!${W})`, "gu"), "strong"],
+  [
+    new RegExp(`(?<!${W}|[\\\\*])([*_])(?=[^\\s*_])[^*_\\n]*?(?<=\\S)\\1(?!${W}|\\*)`, "gu"),
+    "emphasized",
+  ],
+  [/(?<!~)(~~)(?=[^\s~]).+?(?<=\S)\1(?!~)/gu, "struck"],
+];
+
+export function partsOf(text: string): Typed[] {
+  if (text.length > MOST) return [];
+  const parts: Typed[] = [];
+  let fence: string | null = null;
+  let at = 0;
+  for (const line of text.split(/(?<=\n)/)) {
+    const from = at;
+    at += line.length;
+    const words = line.trimStart();
+    if (fence !== null) {
+      const closes = words.startsWith(fence);
+      parts.push({ from, to: at, kind: closes ? "mark" : "code" });
+      if (closes) fence = null;
+    } else if (words.startsWith("```") || words.startsWith("~~~")) {
+      fence = words.slice(0, 3);
+      parts.push({ from, to: at, kind: "mark" });
+    } else {
+      parts.push(...startOf(line.replace(/\n$/, ""), from), ...spansOf(line, from));
+    }
+  }
+  return parts;
+}
+
+function startOf(line: string, from: number): Typed[] {
+  for (const [pattern, kind] of [[HEADING, "heading"], [QUOTE, "quote"], [ITEM, "item"]] as const) {
+    const found = pattern.exec(line);
+    if (!found) continue;
+    const mark = found[1]!;
+    const start = from + line.indexOf(mark);
+    const own = { from: start, to: start + mark.length };
+    if (kind === "item") return [{ ...own, kind }];
+    const whole: Typed = { from, to: from + line.length, kind };
+    return [kind === "heading" ? { ...whole, level: mark.length } : whole, { ...own, kind: "mark" }];
+  }
+  return [];
+}
+
+function spansOf(line: string, from: number): Typed[] {
+  const parts: Typed[] = [];
+  for (const [pattern, kind] of SPANS) {
+    for (const found of line.matchAll(pattern)) {
+      const start = from + found.index;
+      const end = start + found[0].length;
+      const mark = found[1]!.length;
+      // In code nothing is a mark.
+      if (parts.some((it) => it.kind === "code" && it.from <= start && it.to >= end)) continue;
+      parts.push(
+        { from: start, to: end, kind }, { from: start, to: start + mark, kind: "mark" },
+        { from: end - mark, to: end, kind: "mark" },
+      );
+    }
+  }
+  return parts;
+}

@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0005](0005-process-per-session.md) · [ADR-0050](0050-accepted-review-risks.md) · [ADR-0081](0081-release-binaries-built-in-ci.md)
-**Amended by**: [ADR-0138](0138-the-terminal-keeps-drawing-from-events.md)
+**Amended by**: [ADR-0138](0138-the-terminal-keeps-drawing-from-events.md) · [ADR-0150](0150-the-mac-app-is-a-tauri-app.md)
 
 ## Context
 

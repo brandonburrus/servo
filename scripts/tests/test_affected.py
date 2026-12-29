@@ -51,6 +51,7 @@ class SelectTest(unittest.TestCase):
             "e2e": json.loads(planned["e2e"]),
             "macos": json.loads(planned["macos"]),
             "lint": json.loads(planned["lint"]),
+            "app": json.loads(planned["app"]),
             "floors": planned["floors"],
         }
 
@@ -82,6 +83,16 @@ class SelectTest(unittest.TestCase):
         self.assertEqual(self.plan("Cargo.lock")["macos"], [])
         self.assertEqual(self.plan("Taskfile.yml")["macos"], ["unit", "cli", "e2e"])
 
+    def test_the_mac_app_runs_for_itself_and_its_types(self) -> None:
+        planned = self.plan("app/page/src/main.tsx")
+        self.assertEqual((planned["unit"], planned["e2e"], planned["macos"]), ([], False, []))
+        self.assertTrue(planned["app"])
+        self.assertTrue(self.plan("clients/typescript/servo-protocol.ts")["app"])
+        self.assertTrue(self.plan("Taskfile.yml")["app"])
+        for path in ("Cargo.lock", "core/src/lib.rs", "clients/swift/Package.swift"):
+            with self.subTest(path=path):
+                self.assertFalse(self.plan(path)["app"])
+
     def test_macos_runs_whole_on_main_and_for_a_release(self) -> None:
         planned = affected.outputs(affected.full(self.crates, "a test"), self.crates)
         self.assertEqual(json.loads(planned["macos"]), ["unit", "cli", "e2e"])
@@ -98,13 +109,13 @@ class SelectTest(unittest.TestCase):
     def test_the_spec_needs_neither_a_test_nor_lint(self) -> None:
         self.assertEqual(
             self.plan("spec/log.md"),
-            {"unit": [], "e2e": False, "macos": [], "lint": False, "floors": ""},
+            {"unit": [], "e2e": False, "macos": [], "lint": False, "app": False, "floors": ""},
         )
 
     def test_a_docs_page_runs_only_the_tests_of_what_reads_it(self) -> None:
         self.assertEqual(
             self.plan("docs/content/latest/use/sessions.mdx"),
-            {"unit": ["cli"], "e2e": False, "macos": [], "lint": False, "floors": ""},
+            {"unit": ["cli"], "e2e": False, "macos": [], "lint": False, "app": False, "floors": ""},
         )
         for page in ("config-json", "models", "terminal"):
             with self.subTest(page=page):

@@ -1,0 +1,235 @@
+import { existsSync } from "node:fs";
+import { describe, expect, test } from "vitest";
+import type { Conversation } from "../src/model/conversation";
+import { Desk } from "../src/model/desk";
+import { NodeHost, type Reply, SERVO, World, linesOf, until } from "./world";
+
+const inWorld = (replies: Reply[], run: (world: World) => Promise<void>, mode = "all") =>
+  World.with(replies, mode, run);
+
+async function begin(world: World, text: string): Promise<{ desk: Desk; it: Conversation }> {
+  const desk = await world.desk();
+  const it = desk.newConversation(await desk.add(world.project));
+  desk.shows(it);
+  it.write(text);
+  it.send();
+  return { desk, it };
+}
+const ends = (it: Conversation) =>
+  until("the turn ends", () => linesOf(it).at(-1)?.startsWith("end") === true);
+
+/** The app's state against a real `servo rpc`. */
+describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
+  test("starts, works, is left, and is read again", () =>
+    inWorld(
+      [
+        { thought: "Let me see.", run: ["echo hello", "false"] }, { text: "It says **hello**." },
+        { text: "Again." },
+      ],
+      async (world) => {
+        const { desk, it } = await begin(world, "Say hello");
+        expect(it.draft).toBe("");
+        await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
+        await until("it is listed", () => desk.lists.groups[0]?.items[0]?.name === "The title");
+        await until("it is idle", () => !it.isWorking);
+        await until("its context is known", () => it.context?.used != null);
+        const lines = linesOf(it);
+        // Nobody looks, so nothing keeps it open.
+        desk.leaves(it);
+        expect(it.stage.is).toBe("stored");
+        await desk.leave();
+
+        const other = await world.desk();
+        const again = other.conversation(it.session!)!;
+        other.shows(again);
+        await until("it is read", () => again.isLoaded);
+        expect(linesOf(again)).toEqual(lines);
+        again.write("Once more");
+        again.send();
+        await until("the second turn ends", () =>
+          linesOf(again).slice(-3).join("|") === "user: Once more|reply: Again.|end: completed");
+      },
+    ));
+
+  test("asks before a command, and goes on as the owner says", () =>
+    inWorld(
+      [{ run: ["touch made.txt"] }, { run: ["touch other.txt"] }, { text: "Fine." }],
+      async (world) => {
+        const { desk, it } = await begin(world, "Make a file");
+        await until("it asks", () => it.asks.length > 0);
+        const ask = it.asks[0]!;
+        expect([ask.command, ask.title]).toEqual(["touch made.txt", "Step 1"]);
+        expect(ask.choices.map((one) => one.kind)).toEqual(["no", "always", "session", "once"]);
+        await until("the sidebar says so", () => desk.lists.waiting[0]?.mark === "needsYou");
+        it.answer(ask, ask.choices.at(-1)!);
+        await until("it asks again", () => it.asks[0] !== undefined && it.asks[0].order !== ask.order);
+        it.answer(it.asks[0]!, it.asks[0]!.choices[0]!);
+        await ends(it);
+        expect(existsSync(`${world.project}/made.txt`)).toBe(true);
+        expect(existsSync(`${world.project}/other.txt`)).toBe(false);
+      },
+      "manual",
+    ));
+
+  test("keeps a rule as the owner changed it", () =>
+    inWorld(
+      [
+        { run: ["touch made.txt"] }, { run: ["touch made-too.txt"] }, { run: ["touch other.txt"] },
+        { text: "Fine." },
+      ],
+      async (world) => {
+        const { it } = await begin(world, "Make files");
+        await until("it asks", () => it.asks.length > 0);
+        const ask = it.asks[0]!;
+        const rule = ask.rules[0]!;
+        for (const [glob, isGood] of [
+          ["touch", true], [" touch made* ", true], ["touch other*", false], ["", false],
+          ["git", false], ["touch\u202e", false],
+        ] as const)
+          expect((await it.objection(glob, rule)) === null, glob).toBe(isGood);
+        it.answer(ask, ask.choices.find((one) => one.kind === "session")!, [" touch made* "]);
+        await until("it asks about another", () => it.asks[0]?.command === "touch other.txt");
+        it.answer(it.asks[0]!, it.asks[0]!.choices[0]!);
+        await ends(it);
+        expect(existsSync(`${world.project}/made-too.txt`)).toBe(true);
+      },
+      "manual",
+    ));
+
+  test("tries a failed turn again", () =>
+    inWorld([{ refuse: 401 }, { refuse: 401 }, { text: "Now." }], async (world) => {
+      const { it } = await begin(world, "Begin");
+      await until("it fails", () => it.failed !== null);
+      expect(it.failed!.remedies).toEqual(["tryAgain"]);
+      const first = it.failed!.order;
+      void it.take("tryAgain");
+      expect(it.failed).toBeNull();
+      await until("it fails again", () => it.failed !== null && it.failed.order !== first);
+      void it.take("tryAgain");
+      await until("it answers", () => linesOf(it).at(-1) === "end: completed");
+      expect([it.failed, it.notice]).toEqual([null, null]);
+      expect(linesOf(it).filter((one) => one.startsWith("user"))).toEqual(["user: Begin"]);
+    }));
+
+  test("takes the owner's own words for an answer", () =>
+    inWorld(
+      [{ run: ["ask-user -c 'The same' -c 'No limit' -- Which limit?"] }, { text: "Good." }],
+      async (world) => {
+        const { it } = await begin(world, "Begin");
+        await until("it asks", () => it.asks[0]?.question !== undefined);
+        const question = it.asks[0]!.question!;
+        expect([question.choices, question.takesWords]).toEqual([["The same", "No limit"], true]);
+        it.replyWith(question, "Ten times more");
+        await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
+        expect([it.notice, it.draft]).toEqual([null, ""]);
+      },
+    ));
+
+  test("keeps messages waiting, and gives them back", () =>
+    inWorld(
+      [{ text: "word ".repeat(60), pause: 0.03 }, { text: "Second." }, { text: "Third." }],
+      async (world) => {
+        const { it } = await begin(world, "Begin");
+        await until("it answers", () => linesOf(it).at(-1)?.startsWith("reply") === true);
+        for (const text of ["Next", "Later"]) {
+          it.write(text);
+          it.send("queue");
+        }
+        await until("both wait", () => it.queue.map((one) => one.text).join() === "Next,Later");
+        it.takeBack(it.queue[1]!.id);
+        await until("one is back", () => it.draft === "Later" && it.queue.length === 1);
+        await until("the other was answered", () => linesOf(it).includes("reply: Second."));
+      },
+    ));
+
+  test("shows a message as soon as it is sent, and once", () =>
+    inWorld([{ text: "One." }, { text: "word ".repeat(60), pause: 0.03 }, { text: "Three." }], async (world) => {
+      const { it } = await begin(world, "First");
+      const shown = () => [
+        ...linesOf(it).filter((line) => line.startsWith("user")),
+        ...it.queue.map((one) => `wait: ${one.text}`),
+        ...it.sending.map((one) => `${one.waits ?? "user"}: ${one.text}`),
+      ];
+      const seen: string[][] = [];
+      it.transcript.subscribe(() => seen.push(shown()));
+      it.subscribe(() => seen.push(shown()));
+      expect([it.isNew, shown()]).toEqual([false, ["user: First"]]);
+      await until("the first turn ends", () => linesOf(it).at(-1) === "end: completed" && !it.isWorking);
+      expect(it.sending).toEqual([]);
+      expect(seen.filter((one) => one.length !== 1)).toEqual([]);
+
+      it.write("Second");
+      it.send();
+      expect(shown()).toEqual(["user: First", "user: Second"]);
+      await until("it answers", () => linesOf(it).at(-1)?.startsWith("reply") === true && it.isWorking);
+      it.write("Third");
+      it.send("queue");
+      expect(it.sending.map((one) => [one.text, one.waits])).toEqual([["Third", "Next"]]);
+      await until("Servo has it", () => it.queue.length === 1);
+      expect(it.sending).toEqual([]);
+      await until("it was answered", () => linesOf(it).includes("reply: Three."));
+      expect(shown()).toEqual(["user: First", "user: Second", "user: Third"]);
+    }));
+
+  test("takes back what it showed when the message can't be sent", () =>
+    inWorld([{ text: "One." }], async (world) => {
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      void it.set({ model: "nobody/nothing" });
+      it.write("Hello");
+      it.send();
+      expect(it.sending.map((one) => one.text)).toEqual(["Hello"]);
+      await until("it is refused", () => it.notice !== null || it.stage.is === "needs");
+      if (it.stage.is === "needs") it.dismissNeed();
+      expect([it.draft, it.sending]).toEqual(["Hello", []]);
+    }));
+
+  test("sends what was on its way when servo rpc ended, once", () =>
+    inWorld([{ text: "One." }, { text: "Two." }], async (world) => {
+      const { it } = await begin(world, "First");
+      await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
+      world.desks[0]!.host.kill();
+      it.write("Second");
+      it.send();
+      await until("it goes on", () =>
+        linesOf(it).slice(-3).join("|") === "user: Second|reply: Two.|end: completed");
+      expect(it.notice).toBeNull();
+    }));
+
+  test("stops", () =>
+    inWorld([{ text: "word ".repeat(400), pause: 0.02 }], async (world) => {
+      const { it } = await begin(world, "Talk");
+      await until("it answers", () => linesOf(it).at(-1)?.startsWith("reply") === true);
+      await until("it works", () => it.isWorking && it.turnBegan !== null);
+      it.stop();
+      await until("it stops", () => linesOf(it).at(-1) === "end: interrupted");
+    }));
+
+  test("has the mode that was chosen, and keeps a line that it can't run", () =>
+    inWorld([{ text: "One." }], async (world) => {
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      expect((await it.offers()).current).toBe("mock/scenario");
+      void it.set({ mode: "manual" });
+      it.write("/help");
+      it.send();
+      expect([it.draft, it.notice === null]).toEqual(["/help", false]);
+      it.write("Hello");
+      desk.shows(it);
+      it.send();
+      await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
+      expect(it.mode).toBe("manual");
+      void it.set({ mode: "all" });
+      await until("the mode is another", () => it.mode === "all");
+    }));
+});
+
+test("a program that keeps ending is given up", async () => {
+  // `sh rpc` finds no such script, and says so.
+  const desk = new Desk(new NodeHost("/bin/sh", {}, "/tmp"));
+  await desk.server.start();
+  await until("it is given up", () => desk.server.state.is === "failed");
+  const { state } = desk.server;
+  expect(state.is === "failed" && state.problem.message).toBe("Servo keeps stopping");
+  expect(state.is === "failed" && state.problem.hint).toContain("rpc");
+});

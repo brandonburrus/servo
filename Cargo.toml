@@ -39,7 +39,7 @@ members = [
 ]
 # Fuzz targets are a separate nightly-only workspace (see fuzz/Cargo.toml);
 # excluding them keeps workspace builds and publishes independent of libFuzzer.
-exclude = ["fuzz"]
+exclude = ["app/shell", "fuzz"]
 
 [workspace.package]
 version = "0.24.1"

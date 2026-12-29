@@ -937,6 +937,18 @@ impl Default for TuiConfig {
     }
 }
 
+/// How much of a conversation an app shows, which its owner alone says.
+///
+/// Each is as the setting of the same name in `tui` is for the terminal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AppConfig {
+    /// `description`, `command`, or `output`.
+    pub bash_verbosity: CommandLevel,
+    /// `full` or `condensed`.
+    pub transcript_verbosity: TranscriptVerbosity,
+}
+
 /// `tui.start`: what `servo` with nothing after it opens.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TuiStart {
@@ -2405,12 +2417,13 @@ impl Sources {
         }
     }
 
-    /// Read these for the first session of a terminal, which may look for the project's trust
-    /// files where an earlier start found them ([ADR-0134]). The review a read leaves held can
-    /// then have a [`PendingSearch`], which is to be finished once the session is ready.
+    /// Read these for the first session of a terminal or for one that an app opens, which may
+    /// look for the project's trust files where an earlier start found them ([ADR-0134]). The
+    /// review a read leaves held can then have a [`PendingSearch`], which is to be finished once
+    /// the session is ready.
     ///
-    /// It counts for one review, and not when a config has a plugin look in other directories
-    /// of the project.
+    /// It counts for one review, and not when a config has a plugin look in directories of the
+    /// project that it does not look in by default.
     ///
     /// [ADR-0134]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0134-a-start-checks-the-files-it-knows-first.md
     #[must_use]

@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: servo rpc
-description: "The servo rpc command, partly built: one process that an app in any language starts and talks to, for every session, the conversation as finished blocks, and what an app would otherwise read from Servo's files."
+description: "The servo rpc command: one process that an app in any language starts and talks to, for every session, the conversation as finished blocks, and what an app would otherwise read from Servo's files."
 tags: [spec, tech, protocol, surfaces]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # servo rpc
 
-**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-27. Partly built, as [below](#what-is-built) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-27. Built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F157`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 The [session connection](protocols.md#session-connection) lets another process drive one session. An
@@ -28,8 +28,7 @@ The owner approved the command, its methods, and the form of a block, as below. 
 
 ## What is built
 
-`hello`, `bye`, `sessions.list`, `sessions.watch`, `sessions.read`, `sessions.open`, `sessions.close`, `sessions.stop`, search, names, marks, deletion, exports, and forks of [stored sessions](#about-sessions), every `session.*`
-call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, the three `sessions.*` notifications, everything [about Servo](#about-servo) and [agents](#about-agents), [workspaces](#about-workspaces) and [files](#about-files) except for `pulls.list` and `pulls.read`, [the records of a session](#about-a-sessions-records), [signing in to GitHub](#about-github), and [voice](#voice). The rest of this page is planned. Swift and TypeScript types exist for what is built. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
+All of this page, unless a line says otherwise. Swift and TypeScript types are generated from it. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
 `sdk/src/protocol/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`.
 
 ## The process
@@ -199,11 +198,11 @@ A workspace is such a `root` with what the owner calls it.
   `state` (`draft`, `open`, `merged`, or `closed`), and `url`. The [`github` plugin](github.md#pull-requests-by-branch) looks them up. It is empty when
   the plugin is inactive there. The answer also has `repository`, as `owner/name`, and with no pull requests `why`: `off`, `untrusted`,
   `no_repository`, `signed_out`, `not_visible` for one that GitHub does not show to this sign-in, or `failed` with the `reason`.
-- **`pulls.list`** takes `root` and answers `pulls`, the open ones, at most 100, the one that changed last first. Each has `number`, `title`, `state`, `url`, `branch`,
-  `base`, `author`, `updated_at`, `comments`, `checks` (how many `passed`, `failed`, and `running`, with the `name` and start of each that failed or runs), and `asks_me`, whether it waits for this login's review. `more` says that there are others,
+- **`pulls.list`** takes `root` and answers `pulls`, the open ones, at most 100, the one that changed last first. Each has `number`, `title`, `state`, `url`, `branch`, `fork` for one from another repository,
+  `base`, `author`, `updated_at`, `comments`, `checks` (how many `passed`, `failed`, and `running`, with the `name` and start of each that failed or runs), and `asks_me`, whether it waits for a review of this login by its name. A request to a team does not count. `more` says that there are others,
   and `repository`, `why`, and `reason` are those of `workspaces.pulls`.
 - **`pulls.read`** takes `root` and `number` and answers one of them, whatever its state, [with the rest](github.md#one-pull-request): its text, commits, checks, reviews, comments, and files.
-  Neither call changes anything at GitHub.
+  Neither call changes anything at GitHub. Both keep an answer for 1 minute, and ask again before that with `refresh`.
 - **They are kept in `~/.servo/workspaces.json`**, by root, with the fields of a later version kept. `icon` and `color` are
   names that only the app knows, of at most 40 letters, digits, dots, and dashes. It shows the default for one that it doesn't know.
 - **The file is one of the [protected paths](executors.md)**, so that no sandboxed command can give a folder
@@ -312,22 +311,29 @@ The [definitions](subagents.md#definition-files) of the owner and of a project, 
 
 ### About Agent Plugins and MCP servers
 
-**Not built** (`S981`). For the settings of an app, over the functions that [`servo plugin`](agent-plugins.md) and [`servo mcp`](mcp.md) use. It
-follows their rules, and only names what the terminal can do already.
+For the settings of an app, over the functions that [`servo plugin`](agent-plugins.md) and [`servo mcp`](mcp.md) use. It
+follows their rules, and only names what the terminal can do already. A session that runs has a change after `/reload`.
 
 | Method | Params | Answer |
 |---|---|---|
 | `packages.list` | none | Each Agent Plugin: name, version, source, commit, whether it is on, what it brings, what was left out and why, the variables it may see, and what waits for the owner: an update, or files that changed |
-| `packages.find` | `source` and `name?`, or the name of an installed one as `update` with `latest?` | What the owner would approve, and `seen`, a token for exactly that. It fetches and runs nothing |
-| `packages.approve` | `seen`, and `install_packages`, whether npm and Bun may be used | `{}`. Refused with `changed` when it would install anything else |
-| `packages.set`, `packages.remove` | `name`, and one setting of it, or `saved`, whether what its programs saved goes too | `{}` |
-| `mcp.list` | `cwd?` | Each server: name, scope, whether it is on, approved, and signed in, its definition without the value of a secret, its state with what went wrong, and its tools and prompts as last seen. It starts none |
-| `mcp.check` | A definition, or the `name` of a server | What it offers, or why it cannot be reached. Saves nothing |
-| `mcp.save`, `mcp.remove` | `name`, `scope` as in [`config.set`](#about-servo), and a definition, whose secrets are a reference or `{"given": value}` | `{}`. A given one goes to the keychain, and is in no log and no answer |
-| `mcp.sign_in`, `mcp.cancel`, `mcp.sign_out` | `name` | `url` for signing in, which the app opens. `mcp.signed_in` follows, or says why not |
+| `packages.find` | `source`, `name?` of one in a list, and `cwd?` for a folder | `one`, with what the owner would approve and `seen`, a token for exactly that, or `several`, a list to look through. It fetches and runs nothing |
+| `packages.find_update` | `name`, `latest?` | `current`, `held`, `too_young`, or `ready`, with `seen` and what differs from the installed version |
+| `packages.approve` | `seen`, `variables?` that it may read, and `install_packages?`, whether npm and Bun may be used | `{}`. A token is good once, for the last 8 that were found, and in the same process. Any other is refused with `changed` |
+| `packages.set`, `packages.remove` | `name`, and one `setting` of it, or `saved`, whether what its programs saved goes too | `{}` |
+| `mcp.list` | `cwd?` | Each server: name, scope, file, whether it is on, waits for approval, or is overridden, whether a sign-in is kept, its definition, and its prompts and resources as last seen. It starts none and reads no secret. Tools are not kept, so they come from `mcp.check` |
+| `mcp.check` | The `name` of a server, `definition?` for one that is not saved, `cwd?` | `ready` with its tools, prompts, and resources, or `needs_sign_in`, `needs_approval`, or `failed`, with the problem. It takes 10 seconds at most and saves nothing |
+| `mcp.save` | `name`, `definition`, `replace?`, and `scope` with `cwd` as in [`config.set`](#about-servo) | As for `config.set`. One that is there is refused without `replace` |
+| `mcp.remove` | `name`, `scope`, `cwd?` | `warning?`, when something of it stays in the keychain |
+| `mcp.sign_in`, `mcp.cancel`, `mcp.sign_out` | `name`, `cwd?` | `url` for signing in, which the app opens on this machine. `mcp.signed_in` follows, or says why not |
 
 - **`packages.approve`, `mcp.check`, and `mcp.save` let a program run outside the sandbox**, so an app calls them only for what the person has just seen and clicked.
-- **A project's server is only written while the project is trusted**, and stays approved for exactly that change.
+- **A definition** is an entry of `mcp.servers` in the config. Under `env`, `headers`, and `oauth.client_secret` it also takes `{"given": value}`. The value goes to the
+  keychain as `mcp-servers/<name>/<kind>/<key>`, never over another one, and the config gets the reference. It is in no log and no answer, a refusal of malformed parameters included.
+  `mcp.check` gives it to the server and does not keep it.
+- **What looks like a secret in a definition is hidden** in `mcp.list`. Sent back in the same place, it stays what it was. In another place it is refused.
+- **Removing or replacing a server of the owner deletes the values that were given for it.** Those of a project's server stay, since another checkout can use them.
+- **A project's server is only written while the project is trusted**, and stays approved for exactly that change. Saving one that waited for approval approves it.
 
 ### About Servo
 
@@ -336,6 +342,7 @@ Each takes `cwd` where the answer depends on the project.
 | Method | What it does |
 |---|---|
 | `config.list` | Every setting as `/config` has it: `about`, `kind`, `default`, what the owner's config has `set`, what it is `overridden` by, and when a change applies. A config of the project at `cwd` that cannot be read is in `warnings`, and one that is not trusted is left out |
+| `config.app` | How much of a conversation the owner wants apps to show: `bash_verbosity` and `transcript_verbosity` |
 | `config.set`, `config.unset` | Take a `key`, and a JSON `value` to set. Nothing is written that Servo would refuse to read |
 | `providers.list`, `providers.presets`, `providers.check`, `providers.add`, `providers.remove`, `providers.test` | As [provider setup](provider-setup.md). `check` tries a provider and saves nothing. The key is `"none"`, `{"env": name}`, or `{"given": key}`. A given key goes to the keychain, and is in no log and no answer, a refusal of malformed parameters included |
 | `models.list`, `models.set_default` | Each provider's models, asked for again with `refresh`, and the model of new sessions, saved as `provider/model` with its effort. A provider that is not configured is refused |
@@ -419,7 +426,7 @@ shows the same conversation.
   before the oldest it has. The block arrives as it is then when the client pages back.
 - **Folding is the surface's.** Neighbors that say `folds` become one line, made from their
   `counts`. When one fails, its `folds` turns false and the fold closes up around it. A surface that
-  shows everything ignores both fields, and `tui.transcript_verbosity` stays the terminal's setting.
+  shows everything ignores both fields. `tui.transcript_verbosity` is the terminal's setting, and `app.transcript_verbosity` the apps'.
 - **Blocks carry meaning and no layout**: Markdown as written, never colors, widths, or marks. Each
   surface draws them its own way. [DESIGN](../DESIGN.md) stays the terminal's.
 - **What a slash command shows is not a block.** The line and what `ui.print` gave belong to the

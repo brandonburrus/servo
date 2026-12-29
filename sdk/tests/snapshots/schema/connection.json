@@ -977,6 +977,222 @@
       "description": "Names a file a client uploaded and has not sent yet.",
       "type": "string"
     },
+    "AutoMergeOn": {
+      "description": "What auto-merge does for a pull request, and has done.",
+      "properties": {
+        "cost_micros": {
+          "description": "What its turns have cost since then, in millionths of a US dollar, and what they may.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cost_micros_most": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "merging": {
+          "description": "Whether GitHub has it to merge.",
+          "type": "boolean"
+        },
+        "paused": {
+          "description": "Why it waits for the owner to have it go on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pushes": {
+          "description": "How many pushes came of it since the owner last looked, and how many may.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pushes_most": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "settings": {
+          "$ref": "#/$defs/AutoMergeSettings"
+        },
+        "working": {
+          "description": "Whether a turn runs that Servo started for it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "settings",
+        "pushes",
+        "pushes_most",
+        "cost_micros",
+        "cost_micros_most"
+      ],
+      "type": "object"
+    },
+    "AutoMergePull": {
+      "description": "A pull request whose branch the session worked on.",
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "checks": {
+          "$ref": "#/$defs/PullChecks"
+        },
+        "comments": {
+          "description": "How many threads of review comments are open.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "head": {
+          "description": "Its newest commit, for [`MergePull::head`].",
+          "type": "string"
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutoMergeOn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What there is to it when auto-merge is on."
+        },
+        "ready": {
+          "description": "Whether nothing is in the way of a merge.",
+          "type": "boolean"
+        },
+        "says": {
+          "description": "What it waits for, or what Servo does about it, in a few words.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/PullState"
+        },
+        "title": {
+          "description": "On one line. Whoever opened the pull request wrote it.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The page of it at the host of the repository.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "number",
+        "title",
+        "state",
+        "branch",
+        "base",
+        "head",
+        "checks",
+        "comments",
+        "ready",
+        "says"
+      ],
+      "type": "object"
+    },
+    "AutoMergeSettings": {
+      "description": "What auto-merge does about a pull request.",
+      "properties": {
+        "ci": {
+          "description": "Whether it is woken for failed checks.",
+          "type": "boolean"
+        },
+        "comments": {
+          "description": "Whether it is woken for review comments.",
+          "type": "boolean"
+        },
+        "conflicts": {
+          "description": "Whether the model is woken for conflicts, and for a branch that is out of date.",
+          "type": "boolean"
+        },
+        "merge": {
+          "$ref": "#/$defs/WhoMerges"
+        },
+        "reply": {
+          "description": "Whether it may answer them there, under the owner's name.",
+          "type": "boolean"
+        },
+        "resolve": {
+          "description": "Whether it may resolve those, in a turn that Servo started.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "conflicts",
+        "ci",
+        "comments",
+        "resolve",
+        "reply",
+        "merge"
+      ],
+      "type": "object"
+    },
+    "AutoMergeStarted": {
+      "description": "Whether auto-merge is on now.",
+      "properties": {
+        "asks": {
+          "description": "What the owner has to agree to first, one sentence each. When there are some, nothing was\nturned on.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "AutoMergeStatus": {
+      "description": "How the session's pull requests stand.",
+      "properties": {
+        "defaults": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutoMergeSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a pull request starts with, once the owner has chosen it."
+        },
+        "opening": {
+          "description": "Whether the model is opening a pull request, which auto-merge is on for then.",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "Why GitHub can't be asked now. The rest is as it was before.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pulls": {
+          "description": "Drafts, then other open ones, then those that are merged or closed.",
+          "items": {
+            "$ref": "#/$defs/AutoMergePull"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pulls"
+      ],
+      "type": "object"
+    },
     "AutomationRun": {
       "description": "What a session is a run of, when an automation started it.",
       "properties": {
@@ -2126,6 +2342,31 @@
       ],
       "type": "object"
     },
+    "CheckState": {
+      "oneOf": [
+        {
+          "enum": [
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "passed",
+          "description": "Also one that was skipped, or that does not say either way.",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "It runs, or has yet to begin.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
     "ChildKind": {
       "description": "How a child session came to exist.",
       "oneOf": [
@@ -3030,6 +3271,20 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ContinueAutoMerge": {
+      "description": "Go on with a pull request that is paused, and count its pushes and its cost anew.",
+      "properties": {
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "number"
+      ],
       "type": "object"
     },
     "Counts": {
@@ -8546,6 +8801,25 @@
       ],
       "type": "string"
     },
+    "MergePull": {
+      "description": "Merge a pull request that is ready, whatever its settings say of who merges it.",
+      "properties": {
+        "head": {
+          "description": "The commit that the owner saw, which is [`AutoMergePull::head`]. With another one there\nnow, nothing is merged.",
+          "type": "string"
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "number",
+        "head"
+      ],
+      "type": "object"
+    },
     "ModelChangeReason": {
       "description": "Why a session asks another model than before.",
       "oneOf": [
@@ -11739,6 +12013,92 @@
     "ProviderOpaque": {
       "description": "Provider-owned metadata attached to one message block.\n\nThe harness never interprets it: a provider stores whatever its dialect\nneeds to carry a block back on a later request, such as a thinking\nsignature or an encrypted reasoning item, and returns it unchanged. It is\npart of the log because a resumed session must be able to replay the same\nbytes the live one sent."
     },
+    "PullCheck": {
+      "description": "A check, or a commit status.",
+      "properties": {
+        "ended_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/CheckState"
+        },
+        "url": {
+          "description": "The page that tells more. Whoever runs the check chose it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "state"
+      ],
+      "type": "object"
+    },
+    "PullChecks": {
+      "description": "How the checks of a pull request's newest commit stand.",
+      "properties": {
+        "failed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "open": {
+          "description": "Those that failed, and then those that run.",
+          "items": {
+            "$ref": "#/$defs/PullCheck"
+          },
+          "type": "array"
+        },
+        "passed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "running": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "passed",
+        "failed",
+        "running"
+      ],
+      "type": "object"
+    },
+    "PullState": {
+      "oneOf": [
+        {
+          "enum": [
+            "draft",
+            "open",
+            "merged",
+            "closed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
     "QuestionBlock": {
       "description": "What a [`BlockKind::Question`] asks the owner. What they answered is not in the log.",
       "properties": {
@@ -12186,6 +12546,16 @@
         "start",
         "end"
       ],
+      "type": "object"
+    },
+    "ReadAutoMerge": {
+      "description": "Read how the session's pull requests stand. [`AutoMergeStatus`] is told from then on,\nwhenever it is another.",
+      "properties": {
+        "refresh": {
+          "description": "Ask GitHub before it is answered. Servo asks by itself for as long as a surface shows the\nsession.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "ReadBlob": {
@@ -13675,6 +14045,24 @@
         }
       ]
     },
+    "SetAutoMerge": {
+      "description": "Change what auto-merge does for a pull request that it is on for.",
+      "properties": {
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "settings": {
+          "$ref": "#/$defs/AutoMergeSettings"
+        }
+      },
+      "required": [
+        "number",
+        "settings"
+      ],
+      "type": "object"
+    },
     "SetBudget": {
       "description": "Set what this session and its agents may cost in all, in place of\n`budgeting.limits.cost`. The log keeps it for a resume, and [`ReadSpendingTotals`] says\nwhat it is.",
       "properties": {
@@ -14491,6 +14879,39 @@
       },
       "type": "object"
     },
+    "StartAutoMerge": {
+      "description": "Turn auto-merge on.",
+      "properties": {
+        "agreed": {
+          "description": "What the owner said yes to, each as [`AutoMergeStarted::asks`] had it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "description": "Which pull request of the session. Without it the model opens one, in a turn of its own.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "settings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutoMergeSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it does. Without them it is the owner's defaults, which are the `auto_merge`\nsettings of the config."
+        }
+      },
+      "type": "object"
+    },
     "State": {
       "description": "What a surface shows around the conversation.\n\nThe first one holds every group but `agents`, which follows as soon as they were\nread. After that a group is sent whole when anything in it changed, and a group that\nis absent has not changed.",
       "properties": {
@@ -14683,6 +15104,21 @@
     },
     "Stop": {
       "description": "Stop everything and end the session's host. The session stays stored.",
+      "type": "object"
+    },
+    "StopAutoMerge": {
+      "description": "Turn auto-merge off. The turn that Servo started for it ends, and what was pushed stays.",
+      "properties": {
+        "number": {
+          "description": "Which pull request. Without it that is all of them, and one that the model opens.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "StopKind": {
@@ -15689,6 +16125,26 @@
       ],
       "type": "object"
     },
+    "WhoMerges": {
+      "description": "Who merges a pull request once nothing is in the way.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "The owner, by themselves.",
+          "type": "string"
+        },
+        {
+          "const": "ask",
+          "description": "Servo, once it has asked the owner.",
+          "type": "string"
+        },
+        {
+          "const": "auto",
+          "description": "Servo.",
+          "type": "string"
+        }
+      ]
+    },
     "Withdrawal": {
       "description": "Why a queued message was not sent.",
       "oneOf": [
@@ -15810,6 +16266,66 @@
       "from": "client",
       "params": {
         "$ref": "#/$defs/ReleaseAttachment"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "auto_merge.changed": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/AutoMergeStatus"
+      }
+    },
+    "auto_merge.continue": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ContinueAutoMerge"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "auto_merge.merge": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/MergePull"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "auto_merge.set": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/SetAutoMerge"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "auto_merge.start": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/StartAutoMerge"
+      },
+      "reply": {
+        "$ref": "#/$defs/AutoMergeStarted"
+      }
+    },
+    "auto_merge.status": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadAutoMerge"
+      },
+      "reply": {
+        "$ref": "#/$defs/AutoMergeStatus"
+      }
+    },
+    "auto_merge.stop": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/StopAutoMerge"
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
