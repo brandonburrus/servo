@@ -130,7 +130,7 @@ the end of the text.
 │ I've finished the export and all 41 tests pass. The branch is ready to   │
 │ push.                                                                    │
 │                                                                          │
-│ ◜ Waiting for permission...                                              │
+│ ◜ Waiting for you to allow a command                                              │
 ├─ Run this command? ──────────────────────────────────────────────────────┤
 │ Command: git push origin main                                            │
 │                                                                          │

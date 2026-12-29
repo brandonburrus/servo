@@ -3870,7 +3870,7 @@ fn start_locked(home: &Path, mock: &Mock, backend: &Path) -> Surface {
     })
 }
 
-const KEYCHAIN_WAIT: &str = "Waiting for OS Keychain...";
+const KEYCHAIN_WAIT: &str = "Waiting for you to unlock the keychain";
 
 /// A turn whose key is behind a locked keychain says so above the field, and goes on
 /// once the keychain answers.
@@ -4359,7 +4359,7 @@ fn help_lists_the_commands_this_build_has_and_writes_the_one_chosen() {
     surface.type_at("\r");
     surface.wait_until_gone("Check it twice.");
     surface.wait_for("/agents start --agent checker");
-    surface.wait_until_gone("Running /help");
+    surface.wait_until_gone("Opening help");
     assert_eq!(mock.received(), 0, "help is answered by the surface");
 
     // The first takes the line away, and the second leaves.
@@ -5837,7 +5837,7 @@ fn a_command_that_cannot_be_cancelled_runs_to_the_end_whatever_is_typed() {
     surface.type_at("\u{1b}");
     surface.wait_for("the slow fixture command finished");
     // Until the escape is read, a key sent after it is one with Alt held.
-    surface.wait_until_gone("Running /fixture-slow");
+    surface.wait_until_gone("Running the slow fixture");
     assert!(
         !surface.screen.text().contains("was cancelled"),
         "nothing was cancelled"
@@ -7667,7 +7667,7 @@ fn leaving_while_the_session_opens_says_so_and_ends_at_a_second_signal() {
         assert!(made.success());
         let mock = Mock::start(Vec::new());
         let mut surface = Surface::start(scratch.path(), &mock);
-        surface.wait_for("Opening the session");
+        surface.wait_for("Starting a new session");
         leave_with_work_under_way(&mut surface);
         surface.wait_for("servo is still closing the session you left");
         surface.wait_for("press Ctrl+C to stop waiting");
@@ -9109,7 +9109,7 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
     surface.wait_for("╭─ Question");
     surface.wait_for("Which target?");
     surface.wait_for_selected("Staging");
-    surface.wait_for("Waiting for user input...");
+    surface.wait_for("Waiting for your answer");
     surface.wait_for("↑↓ Move");
     surface.wait_for("Tab Context");
     assert!(

@@ -26,6 +26,7 @@ pub trait SlashCommand: Send + Sync + 'static {
     fn name(&self) -> &str;
     fn aliases(&self) -> Vec<&str> { Vec::new() }
     fn summary(&self) -> &str;
+    fn activity(&self) -> CommandActivity;
     fn usage(&self) -> &str { "" }
     fn details(&self) -> &str { "" }
     fn subcommands(&self) -> Vec<CommandDoc> { Vec::new() }
@@ -39,6 +40,21 @@ pub trait SlashCommand: Send + Sync + 'static {
                  session: Arc<dyn SessionHandle>) -> Result<()>;
 }
 ```
+
+`activity` says what the command does, for the line above the prompt while a person
+waits for it. Every command has to have one. Begin with a verb and name the thing, and
+leave out the command's name and the full stop. A build refuses a plugin whose words do
+not follow this.
+
+```rust
+CommandActivity::new("Opening background jobs")
+    .with_form("logs", "Reading the log")
+    .with_form("kill", "Stopping {}")
+```
+
+`with_form` is for arguments that begin with a certain word, and `with_argument` for
+any others. `{}` stands for what is typed there, up to the first option: `/jobs kill dev`
+shows `Stopping dev`.
 
 `echoed` says whether the line that ran the command is shown in the
 conversation, where a typed line goes. A command whose answer is kept out of the
@@ -1503,7 +1519,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    FrontendServices, Result, SessionHandle, SlashCommand,
+    CommandActivity, FrontendServices, Result, SessionHandle, SlashCommand,
 };
 
 struct SessionIdCommand;
@@ -1516,6 +1532,10 @@ impl SlashCommand for SessionIdCommand {
 
     fn summary(&self) -> &str {
         "Show the current session ID"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Reading the session ID")
     }
 
     async fn run(

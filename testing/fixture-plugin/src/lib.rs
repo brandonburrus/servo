@@ -16,12 +16,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::PromptEnv;
 use servo_agent_sdk::{
-    ChildSpec, Command, CommandIo, CommandSpec, ContentPart, ContextPolicy, Error, Executor,
-    ExecutorContext, ExecutorFactory, ExecutorInfo, FrontendServices, Invocation, Manifest,
-    Message, ModelDelta, ModelRequest, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
-    Plugin, PluginConfig, PromptBlock, PromptContribution, Provider, ProviderEndpoint,
-    ProviderFactory, Registry, Result, SessionCtx, SessionHandle, SessionSnapshot, SlashCommand,
-    StopKind, WireRequest,
+    ChildSpec, Command, CommandActivity, CommandIo, CommandSpec, ContentPart, ContextPolicy, Error,
+    Executor, ExecutorContext, ExecutorFactory, ExecutorInfo, FrontendServices, Invocation,
+    Manifest, Message, ModelDelta, ModelRequest, ModelRequestAnswer, ModelRequestHook,
+    ModelRequestInput, Plugin, PluginConfig, PromptBlock, PromptContribution, Provider,
+    ProviderEndpoint, ProviderFactory, Registry, Result, SessionCtx, SessionHandle,
+    SessionSnapshot, SlashCommand, StopKind, WireRequest,
 };
 use tokio::io::AsyncWriteExt;
 
@@ -325,6 +325,10 @@ impl SlashCommand for Thing {
         "Prove a plugin's slash command runs in the surface"
     }
 
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
+    }
+
     async fn run(
         &self,
         args: &str,
@@ -354,6 +358,10 @@ impl SlashCommand for Slow {
 
     fn summary(&self) -> &str {
         "Prove a slash command that cannot be cancelled runs to the end"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Running the slow fixture")
     }
 
     async fn run(

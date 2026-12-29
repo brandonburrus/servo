@@ -940,21 +940,21 @@ pub(crate) fn unit_expandable(
 
 /// What the session is doing, in one phrase.
 ///
-/// The words are the three things that actually take time, and each is said only
-/// while it is true. A turn that has streamed nothing is `Working`: something was
-/// asked for and nothing has come back, and a word for that is all the surface
-/// can honestly claim. `Thinking` is reasoning and nothing else, and `Executing`
-/// is a call being written or a command being run — the label used to cover all
-/// of it with `Thinking`, so a round that was waiting on a command said the one
-/// thing that was not happening.
+/// Each word is said only while it is true, and no two things share one. A turn that has
+/// streamed nothing is `Working`: something was asked for and nothing has come back, and a
+/// word for that is all the surface can honestly claim. `Thinking` is reasoning and nothing
+/// else, `Writing` is the reply, `Preparing` is a call being written, and `Executing` is a
+/// command that runs.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Status {
     Idle,
     Working,
     Thinking,
-    /// A call is being composed or a command it asked for is running. Which one
-    /// is the transcript's business: the block is on the screen, and a row that
-    /// named it too would spend the cells the keys need on the same word twice.
+    Writing,
+    Preparing,
+    /// A command is running. Which one is the transcript's business: the block is on the
+    /// screen, and a row that named it too would spend the cells the keys need on the same
+    /// words twice.
     Executing,
     Retrying(Retry),
     Stopping,
@@ -1006,6 +1006,8 @@ impl Status {
             Status::Idle => None,
             Status::Working => Some("Working".to_owned()),
             Status::Thinking => Some("Thinking".to_owned()),
+            Status::Writing => Some("Writing".to_owned()),
+            Status::Preparing => Some("Preparing".to_owned()),
             Status::Executing => Some("Executing".to_owned()),
             Status::Retrying(retry) => Some(retry.doing(Instant::now())),
             Status::Stopping => Some("Stopping".to_owned()),
@@ -3169,7 +3171,7 @@ impl App {
     /// the turn.
     fn awaits_a_turn(&mut self) {
         if !self.status.busy() {
-            self.status = Status::Thinking;
+            self.status = Status::Working;
         }
     }
 

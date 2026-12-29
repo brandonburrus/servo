@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Error, FrontendServices, ModelPick, NoticeKind, Result, SessionHandle, SlashCommand,
+    CommandActivity, Error, FrontendServices, ModelPick, NoticeKind, Result, SessionHandle,
+    SlashCommand,
 };
 
 use crate::names;
@@ -22,6 +23,10 @@ impl SlashCommand for Model {
 
     fn summary(&self) -> &str {
         "Choose the model this session runs"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Loading models").with_argument("Switching to {}")
     }
 
     fn opens(&self) -> bool {

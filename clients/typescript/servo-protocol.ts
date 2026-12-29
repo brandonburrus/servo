@@ -1141,6 +1141,31 @@ export interface CloseSession {
   handle: string;
 }
 
+/**
+ * What a `SlashCommand` does, in the words a surface shows while it runs.
+ *
+ * It is data rather than a function, so that a surface in another process has the words
+ * before the command begins. Each begins with a verb in its `-ing` form and names the thing:
+ *
+ * ```
+ * # use servo_agent_sdk::CommandActivity;
+ * let jobs = CommandActivity::new("Opening background jobs")
+ *     .with_form("logs", "Reading the log")
+ *     .with_form("kill", "Stopping {}");
+ * assert_eq!(jobs.of(""), "Opening background jobs");
+ * assert_eq!(jobs.of("logs dev --tail 5"), "Reading the log");
+ * assert_eq!(jobs.of("kill dev"), "Stopping dev");
+ * ```
+ */
+export interface CommandActivity {
+  /** What it does with words after its name that begin no form. `{}` stands for them. */
+  argument?: string | null;
+  /** What each of its forms does. */
+  forms?: FormActivity[];
+  /** What it does with nothing after its name. */
+  text: string;
+}
+
 /** A `BlockKind::Command` or a `BlockKind::Shell`. */
 export interface CommandBlock {
   /** Its call, once the model has named it. */
@@ -3408,6 +3433,14 @@ export interface ForkedFrom {
   workspace?: ForkWorkspace | null;
 }
 
+/** What one form of a slash command does. See `CommandActivity`. */
+export interface FormActivity {
+  /** The first word of its arguments: `kill`. */
+  form: string;
+  /** What it does. `{}` stands for the words after the form. */
+  text: string;
+}
+
 /** One of several lines to type in. */
 export interface FormField {
   /** What could be typed, shown while it is empty. */
@@ -5342,6 +5375,8 @@ export interface Presentation {
   prompt_lights?: PromptLights;
   /** What a line sent while a turn runs does by default. */
   submit_while_running: SubmitWhileRunning;
+  /** Whether the terminal's tab says how the session stands. */
+  tab_status?: boolean;
   /** How much of a thought the surface shows while the model has it. */
   thinking?: ThinkingVerbosity;
   /** Whether an empty conversation shows a tip. */
@@ -6980,6 +7015,11 @@ export type SlashOutcome =
 
 /** One slash command, with what a surface needs before it runs it. */
 export interface SlashState {
+  /**
+   * What it does, for the line that says so while it runs. A host from before there was
+   * one says nothing.
+   */
+  activity?: CommandActivity;
   /** The other spellings it answers to. */
   aliases?: string[];
   /** Whether `CancelSlash` stops it. */

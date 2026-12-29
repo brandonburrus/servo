@@ -64,7 +64,7 @@ can be turned off with `tui.disabled`.
   for a command that an entry, the `manual` mode, or the reviewer of the `auto` mode
   raises. It shows the whole line
   with control characters spelled out and marks the part that raised it. While it
-  is up, the activity line says `Waiting for permission...`. Questions wait in
+  is up, the activity line says `Waiting for you to allow a command`. Questions wait in
   order, oldest first, and one can come from a background job while no turn runs.
 - The permission questions of [agents](/reference/built-in-plugins/agents/#permission),
   in the same box with an `Agent:` row. The line above the status line counts the agents that wait.
@@ -90,19 +90,19 @@ can be turned off with `tui.disabled`.
   cancels the question.
 
   While the box is visible, the activity line above it says
-  `Waiting for user input...` and the turn and total duration timers are hidden.
+  `Waiting for your answer` and the turn and total duration timers are hidden.
   An approval, permission, or startup question takes precedence and hides the box while
   keeping the draft, chosen options, and context; replay never reopens a
   resolved or canceled question.
 
 - A plugin's live status takes the activity line above the prompt: the first
   non-empty status in plugin-priority then registration order is drawn as an
-  accent spinner and dim single-line label, ahead of `Waiting for user input...`
+  accent spinner and dim single-line label, ahead of `Waiting for your answer`
   and the turn's ordinary status.
 
   The turn and total duration timers are hidden while it is shown, the spinner
   keeps ticking on an idle surface, and the line clears when no plugin reports a
-  status. The `secrets` plugin contributes `Waiting for OS Keychain...` while an
+  status. The `secrets` plugin contributes `Waiting for you to unlock the keychain` while an
   operation waits for the OS keychain to be unlocked or approved.
 
 - A title line and a status line that

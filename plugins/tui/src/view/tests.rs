@@ -6639,9 +6639,12 @@ fn the_view_of_an_app_is_the_state_the_app_is_in() {
     );
     app.input.insert("run the tests");
     app.status = Status::Stopping;
-    app.plugin_status = Some("Waiting for OS Keychain...".to_owned());
+    app.plugin_status = Some("Waiting for you to unlock the keychain".to_owned());
     let view = View::from(&app);
-    assert_eq!(view.plugin_status, Some("Waiting for OS Keychain..."));
+    assert_eq!(
+        view.plugin_status,
+        Some("Waiting for you to unlock the keychain")
+    );
     assert!(
         view.hide_timers,
         "the view withholds clocks while the keychain waits"
@@ -6749,9 +6752,12 @@ fn a_retry_that_was_sent_or_has_no_known_time_counts_nothing() {
 fn a_reason_is_not_said_after_another_label() {
     let status = retrying(Some(6), None, Some("slow down, too many requests"));
     let mut view = view(&[], &status);
-    view.plugin_status = Some("Waiting for OS Keychain...");
+    view.plugin_status = Some("Waiting for you to unlock the keychain");
     let drawn = drawn_at(&view, 100, 14);
-    assert!(drawn.contains("Waiting for OS Keychain..."), "{drawn:?}");
+    assert!(
+        drawn.contains("Waiting for you to unlock the keychain"),
+        "{drawn:?}"
+    );
     assert!(!drawn.contains("slow down"), "{drawn:?}");
 }
 
@@ -8168,12 +8174,12 @@ fn an_owner_question_says_it_is_waiting_for_input_above_the_field() {
             .expect("the field has a top border");
         let readout = frame.row(prompt - 1);
         assert!(
-            readout.contains("Waiting for user input...") && readout.contains('◜'),
+            readout.contains("Waiting for your answer") && readout.contains('◜'),
             "the waiting message sits above the field: {readout:?}"
         );
         assert!(!readout.contains("Executing"), "{readout:?}");
         assert!(
-            !(0..24).any(|y| frame.row(y).contains("Waiting for user input...") && y != prompt - 1),
+            !(0..24).any(|y| frame.row(y).contains("Waiting for your answer") && y != prompt - 1),
             "the transcript does not carry the waiting row"
         );
     }
@@ -8187,7 +8193,7 @@ fn a_keychain_wait_is_announced_above_the_field_and_outranks_a_question() {
     let status = Status::Idle;
     let q = owner_question("Which target", None, &["Staging"], false);
     let mut screen = view(&blocks, &status);
-    screen.plugin_status = Some("Waiting for OS Keychain...");
+    screen.plugin_status = Some("Waiting for you to unlock the keychain");
     screen.hide_timers = true;
     let frame = probe_at(&screen, 80, 24);
     let prompt = (0..24)
@@ -8195,10 +8201,10 @@ fn a_keychain_wait_is_announced_above_the_field_and_outranks_a_question() {
         .expect("the field has a top border");
     let readout = frame.row(prompt - 1);
     assert!(
-        readout.contains("Waiting for OS Keychain...") && readout.contains('◜'),
+        readout.contains("Waiting for you to unlock the keychain") && readout.contains('◜'),
         "the keychain wait sits above the field: {readout:?}"
     );
-    let (x, y) = frame.find("Waiting for OS Keychain...");
+    let (x, y) = frame.find("Waiting for you to unlock the keychain");
     assert_eq!(
         frame.hue(x - 2, y),
         hue(Role::Accent),
@@ -8208,18 +8214,20 @@ fn a_keychain_wait_is_announced_above_the_field_and_outranks_a_question() {
     screen.question = Some(&q);
     let frame = probe_at(&screen, 80, 24);
     assert!(
-        (0..24).any(|y| frame.row(y).contains("Waiting for OS Keychain...")),
+        (0..24).any(|y| frame
+            .row(y)
+            .contains("Waiting for you to unlock the keychain")),
         "the keychain wait keeps its row while the question is up"
     );
     assert!(
-        !(0..24).any(|y| frame.row(y).contains("Waiting for user input...")),
+        !(0..24).any(|y| frame.row(y).contains("Waiting for your answer")),
         "the owner question does not replace the keychain wait"
     );
 
     screen.plugin_status = None;
     let frame = probe_at(&screen, 80, 24);
     assert!(
-        (0..24).any(|y| frame.row(y).contains("Waiting for user input...")),
+        (0..24).any(|y| frame.row(y).contains("Waiting for your answer")),
         "resolving the keychain wait hands the row back to the question"
     );
     screen.question = None;
@@ -8243,10 +8251,13 @@ fn a_keychain_wait_withholds_every_elapsed_readout() {
     let status = Status::Working;
     let mut screen = view(&blocks, &status);
     screen.turn_ms = Some(65_000);
-    screen.plugin_status = Some("Waiting for OS Keychain...");
+    screen.plugin_status = Some("Waiting for you to unlock the keychain");
     screen.hide_timers = true;
     let hidden = drawn_at(&screen, 100, 30);
-    assert!(hidden.contains("Waiting for OS Keychain..."), "{hidden}");
+    assert!(
+        hidden.contains("Waiting for you to unlock the keychain"),
+        "{hidden}"
+    );
     assert!(!hidden.contains("1m 05s"), "{hidden}");
     assert!(!hidden.contains("1.2s"), "{hidden}");
     assert!(!hidden.contains("2.0s"), "{hidden}");
@@ -9370,11 +9381,11 @@ fn a_plugin_status_is_said_over_the_surfaces_own_wait() {
     let status = Status::Idle;
     let both = View {
         activity: Some("Running /worktree"),
-        plugin_status: Some("Creating new worktree"),
+        plugin_status: Some("Creating a worktree"),
         ..view(&blocks, &status)
     };
     let drawn = drawn(&both, 12);
-    assert!(drawn.contains("Creating new worktree"), "{drawn}");
+    assert!(drawn.contains("Creating a worktree"), "{drawn}");
     assert!(!drawn.contains("Running /worktree"), "{drawn}");
 }
 

@@ -36,7 +36,7 @@ fn waiting(home: &Home, mock: &Mock) -> Terminal {
     });
     terminal.wait_until_ready();
     terminal.type_at("hello\r");
-    terminal.wait_for("Waiting for OS Keychain...");
+    terminal.wait_for("Waiting for you to unlock the keychain");
     terminal
 }
 

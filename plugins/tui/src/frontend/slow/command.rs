@@ -5,9 +5,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::{
-    Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, Completion, FrontendServices,
-    Page, PagePart, PageRow, Result, SessionHandle, Sheet, SlashCommand, SlashCommandEntry,
-    SlashCommandOptions,
+    Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, CommandActivity, Completion,
+    FrontendServices, Page, PagePart, PageRow, Result, SessionHandle, Sheet, SlashCommand,
+    SlashCommandEntry, SlashCommandOptions,
 };
 
 use super::desk::TYPED;
@@ -82,6 +82,10 @@ impl SlashCommand for Works {
 
     fn summary(&self) -> &str {
         "works until the test lets it stop"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     fn cancellable(&self) -> bool {
@@ -175,6 +179,10 @@ impl SlashCommand for Says {
 
     fn summary(&self) -> &str {
         "says one thing"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     async fn run(

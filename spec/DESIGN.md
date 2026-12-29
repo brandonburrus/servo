@@ -1151,9 +1151,9 @@ title sits in the prose tone on the top edge when the width fits it, otherwise t
 top edge is a plain border. It is a distinct surface from the approval box: it
 never carries the `?` mark, the disclaimer, the approval choices, the send arrow,
 or a tone that reads as consent. While the box is visible, the activity line
-directly above it shows a spinner and dim `Waiting for user input...` in place of
+directly above it shows a spinner and dim `Waiting for your answer` in place of
 the turn's ordinary status, unless an OS keychain wait takes the row with
-`Waiting for OS Keychain...`.
+`Waiting for you to unlock the keychain`.
 
 - **The question shares the box with its answer or choices.** The question is
   drawn in the prose tone after terminal instructions are stripped and is wrapped
@@ -1907,12 +1907,12 @@ What the person has to act on comes first. It stands under a screen too, without
 
 - **The readout is a sticky row directly above the field.** What the surface is
   doing sits in its own fixed row above the completion list and field, at
-  `ACCENT` for the spinner and `DIM` for the word: `Thinking`, `Working`,
-  `Executing`, `Stopping`, with `Retrying in 43s, attempt 2 of 6: <reason>` in
+  `ACCENT` for the spinner and `DIM` for the word: `Working`, `Thinking`,
+  `Writing`, `Preparing`, `Executing`, `Compacting`, `Stopping`, with `Retrying in 43s, attempt 2 of 6: <reason>` in
   `WARN`, where the reason is the first thing a narrow row cuts. The word names
-  what the model is doing rather than who is waiting: `Thinking` while it reasons,
-  `Working` while it writes, `Executing` while a command it called is out, so a
-  long thought and a long command are different sentences on the same row.
+  what the model is doing rather than who is waiting, and no two things share one: `Working` while
+  nothing has come back yet, `Thinking` while it reasons, `Writing` while it writes its reply,
+  `Preparing` while it writes a command, `Executing` while the command is out.
   Against the row's right end, at `DIM`, the turn's own measured duration
   (`4m 12s`): one number for the turn rather than one per phase, because a turn
   that spent four minutes across six commands was four minutes long however it
@@ -1927,20 +1927,25 @@ What the person has to act on comes first. It stands under a screen too, without
   commands, and folded summaries keep their words without a time — and return when
   the box closes.
   When an operation blocks on the OS keychain waiting for the person to unlock it,
-  the row shows the `ACCENT` spinner and `DIM` `Waiting for OS Keychain...` in place
-  of the turn's ordinary status and ahead of `Waiting for user input...` when an
+  the row shows the `ACCENT` spinner and `DIM` `Waiting for you to unlock the keychain` in place
+  of the turn's ordinary status and ahead of `Waiting for your answer` when an
   owner question is also open. The duration timers stay suppressed, the spinner
   turns even on an idle surface, and the row returns to the ordinary status when
   the keychain answers.
   A wait of the surface's own takes the same row while the session is idle, so
   nothing that takes a moment looks like nothing happening: `Checking project trust`
-  and then `Opening the session` when `servo` starts, `Running /<name>` for
-  a command, `Preparing the session` before a first prompt is sent, and `Closing
-  the previous session` after a switch, each once it has lasted 200 ms, so a
+  and then `Starting a new session` or `Opening the session` when `servo` starts, what a
+  command does in its own words (`Opening Session Inspector`, `Switching to fix-login`),
+  `Preparing the session` before a first prompt is sent, and `Closing <title>` after a
+  switch, each once it has lasted 200 ms, so a
   command that answers at once never flashes the row, and neither does a small
   project. A plugin's word, such as
-  `Creating new worktree`, is shown over it, and a list or a page on screen hides
+  `Creating a worktree`, is shown over it, and a list or a page on screen hides
   it, because then the person is what the surface is waiting on.
+  **The words of a wait** begin with a verb that fits, name the thing, and never name the command:
+  every command has to bring its own (`SlashCommand::activity`), so there is no `Running /name` to
+  fall back on. `Running` is for programs. When it is the person's turn the line begins with
+  `Waiting for you`. There are no dots at the end, because the spinner says that it goes on.
   **The spinner is the point.** A word is a label that happens to be there; a
   word that is also turning is a surface at work, and it is the only thing that
   tells a person watching a turn which has produced nothing yet that nothing is

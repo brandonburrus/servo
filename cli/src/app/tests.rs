@@ -122,7 +122,7 @@ fn the_theme_comes_from_the_user_config_and_a_bad_one_leaves_the_default() {
     assert_eq!(tui_of(&sources).theme.name(), "light-high-contrast");
 
     let quiet = tree(&[]);
-    assert_eq!(tui_of(&Sources::new(quiet.path())).theme.name(), "dark");
+    assert_eq!(tui_of(&Sources::new(quiet.path())).theme.name(), "auto");
 
     let unknown = tree(&[("home/config.json", r#"{"theme": "solarized"}"#)]);
     let sources =

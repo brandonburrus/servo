@@ -3180,11 +3180,11 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let waiting = if plugin.is_some() {
         None
     } else if view.permission.is_some() {
-        Some("Waiting for permission...")
+        Some("Waiting for you to allow a command")
     } else if view.reviewing && view.question.is_none() {
-        Some("Waiting for the permission reviewer...")
+        Some("Reviewing the command")
     } else {
-        view.question.map(|_| "Waiting for user input...")
+        view.question.map(|_| "Waiting for your answer")
     };
     // A list or a page on screen is waiting on the person, so the command behind
     // it is not something to report as busy.

@@ -1,7 +1,7 @@
 //! The names a person typed in a message, read by the host for a client that only says
 //! where they are.
 
-use servo_agent_sdk::{ContentPart, Excerpt, SlashCommandOptions, mention_block};
+use servo_agent_sdk::{CommandActivity, ContentPart, Excerpt, SlashCommandOptions, mention_block};
 
 use super::*;
 
@@ -56,6 +56,10 @@ impl SlashCommand for Review {
 
     fn summary(&self) -> &str {
         "Reviews"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     async fn run(

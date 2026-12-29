@@ -88,7 +88,10 @@ fn the_whole_line_is_shown_with_the_part_that_raised_it_marked() {
     ));
     assert_eq!(underlined(&app), "git push origin main");
     let screen = drawn(&mut app, 80, 24);
-    assert!(screen.contains("Waiting for permission..."), "{screen}");
+    assert!(
+        screen.contains("Waiting for you to allow a command"),
+        "{screen}"
+    );
     assert!(
         screen.contains("↑↓ Move  Enter Choose  Tab Reason  Esc Decline"),
         "{screen}"

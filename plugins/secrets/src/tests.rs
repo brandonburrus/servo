@@ -134,7 +134,7 @@ fn the_keychain_status_reports_only_while_a_read_waits_for_the_user() {
     let waiting = waits.begin();
     assert_eq!(
         status.status().as_deref(),
-        Some("Waiting for OS Keychain...")
+        Some("Waiting for you to unlock the keychain")
     );
     drop(waiting);
     assert_eq!(

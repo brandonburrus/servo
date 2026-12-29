@@ -3006,6 +3006,59 @@ extension Servo {
         }
     }
 
+    /// What a `SlashCommand` does, in the words a surface shows while it runs.
+    ///
+    /// It is data rather than a function, so that a surface in another process has the words
+    /// before the command begins. Each begins with a verb in its `-ing` form and names the thing:
+    ///
+    /// ```
+    /// # use servo_agent_sdk::CommandActivity;
+    /// let jobs = CommandActivity::new("Opening background jobs")
+    ///     .with_form("logs", "Reading the log")
+    ///     .with_form("kill", "Stopping {}");
+    /// assert_eq!(jobs.of(""), "Opening background jobs");
+    /// assert_eq!(jobs.of("logs dev --tail 5"), "Reading the log");
+    /// assert_eq!(jobs.of("kill dev"), "Stopping dev");
+    /// ```
+    public struct CommandActivity: Codable, Hashable, Sendable {
+        /// What it does with words after its name that begin no form. `{}` stands for them.
+        public var argument: Swift.String?
+        /// What each of its forms does.
+        public var forms: [Servo.FormActivity]
+        /// What it does with nothing after its name.
+        public var text: Swift.String
+
+        public init(
+            argument: Swift.String? = nil,
+            forms: [Servo.FormActivity] = [],
+            text: Swift.String
+        ) {
+            self.argument = argument
+            self.forms = forms
+            self.text = text
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case argument
+            case forms
+            case text
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            argument = try box.decodeIfPresent(Swift.String.self, forKey: .argument)
+            forms = try box.decodeIfPresent([Servo.FormActivity].self, forKey: .forms) ?? []
+            text = try box.decode(Swift.String.self, forKey: .text)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(argument, forKey: .argument)
+            if forms != [] { try box.encode(forms, forKey: .forms) }
+            try box.encode(text, forKey: .text)
+        }
+    }
+
     /// A `BlockKind::Command` or a `BlockKind::Shell`.
     public struct CommandBlock: Codable, Hashable, Sendable {
         /// Its call, once the model has named it.
@@ -9541,6 +9594,27 @@ extension Servo {
         }
     }
 
+    /// What one form of a slash command does. See `CommandActivity`.
+    public struct FormActivity: Codable, Hashable, Sendable {
+        /// The first word of its arguments: `kill`.
+        public var form: Swift.String
+        /// What it does. `{}` stands for the words after the form.
+        public var text: Swift.String
+
+        public init(
+            form: Swift.String,
+            text: Swift.String
+        ) {
+            self.form = form
+            self.text = text
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case form
+            case text
+        }
+    }
+
     /// One of several lines to type in.
     public struct FormField: Codable, Hashable, Sendable {
         /// What could be typed, shown while it is empty.
@@ -15237,6 +15311,8 @@ extension Servo {
         public var promptLights: Servo.PromptLights
         /// What a line sent while a turn runs does by default.
         public var submitWhileRunning: Servo.SubmitWhileRunning
+        /// Whether the terminal's tab says how the session stands.
+        public var tabStatus: Swift.Bool
         /// How much of a thought the surface shows while the model has it.
         public var thinking: Servo.ThinkingVerbosity
         /// Whether an empty conversation shows a tip.
@@ -15255,6 +15331,7 @@ extension Servo {
             notifications: Servo.Notifications? = nil,
             promptLights: Servo.PromptLights = Servo.PromptLights.monotone,
             submitWhileRunning: Servo.SubmitWhileRunning,
+            tabStatus: Swift.Bool = true,
             thinking: Servo.ThinkingVerbosity = Servo.ThinkingVerbosity.line,
             tips: Swift.Bool = true,
             transcript: Servo.TranscriptVerbosity
@@ -15269,6 +15346,7 @@ extension Servo {
             self.notifications = notifications
             self.promptLights = promptLights
             self.submitWhileRunning = submitWhileRunning
+            self.tabStatus = tabStatus
             self.thinking = thinking
             self.tips = tips
             self.transcript = transcript
@@ -15285,6 +15363,7 @@ extension Servo {
             case notifications
             case promptLights = "prompt_lights"
             case submitWhileRunning = "submit_while_running"
+            case tabStatus = "tab_status"
             case thinking
             case tips
             case transcript
@@ -15302,6 +15381,7 @@ extension Servo {
             notifications = try box.decodeIfPresent(Servo.Notifications.self, forKey: .notifications)
             promptLights = try box.decodeIfPresent(Servo.PromptLights.self, forKey: .promptLights) ?? Servo.PromptLights.monotone
             submitWhileRunning = try box.decode(Servo.SubmitWhileRunning.self, forKey: .submitWhileRunning)
+            tabStatus = try box.decodeIfPresent(Swift.Bool.self, forKey: .tabStatus) ?? true
             thinking = try box.decodeIfPresent(Servo.ThinkingVerbosity.self, forKey: .thinking) ?? Servo.ThinkingVerbosity.line
             tips = try box.decodeIfPresent(Swift.Bool.self, forKey: .tips) ?? true
             transcript = try box.decode(Servo.TranscriptVerbosity.self, forKey: .transcript)
@@ -15319,6 +15399,7 @@ extension Servo {
             try box.encodeIfPresent(notifications, forKey: .notifications)
             if promptLights != Servo.PromptLights.monotone { try box.encode(promptLights, forKey: .promptLights) }
             try box.encode(submitWhileRunning, forKey: .submitWhileRunning)
+            if tabStatus != true { try box.encode(tabStatus, forKey: .tabStatus) }
             if thinking != Servo.ThinkingVerbosity.line { try box.encode(thinking, forKey: .thinking) }
             if tips != true { try box.encode(tips, forKey: .tips) }
             try box.encode(transcript, forKey: .transcript)
@@ -19701,6 +19782,9 @@ extension Servo {
 
     /// One slash command, with what a surface needs before it runs it.
     public struct SlashState: Codable, Hashable, Sendable {
+        /// What it does, for the line that says so while it runs. A host from before there was
+        /// one says nothing.
+        public var activity: Servo.CommandActivity?
         /// The other spellings it answers to.
         public var aliases: [Swift.String]
         /// Whether `CancelSlash` stops it.
@@ -19728,6 +19812,7 @@ extension Servo {
         public var usage: Swift.String
 
         public init(
+            activity: Servo.CommandActivity? = nil,
             aliases: [Swift.String] = [],
             cancellable: Swift.Bool,
             details: Swift.String = "",
@@ -19741,6 +19826,7 @@ extension Servo {
             topic: Servo.HelpTopic? = nil,
             usage: Swift.String = ""
         ) {
+            self.activity = activity
             self.aliases = aliases
             self.cancellable = cancellable
             self.details = details
@@ -19756,6 +19842,7 @@ extension Servo {
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case activity
             case aliases
             case cancellable
             case details
@@ -19772,6 +19859,7 @@ extension Servo {
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
+            activity = try box.decodeIfPresent(Servo.CommandActivity.self, forKey: .activity)
             aliases = try box.decodeIfPresent([Swift.String].self, forKey: .aliases) ?? []
             cancellable = try box.decode(Swift.Bool.self, forKey: .cancellable)
             details = try box.decodeIfPresent(Swift.String.self, forKey: .details) ?? ""
@@ -19788,6 +19876,7 @@ extension Servo {
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(activity, forKey: .activity)
             if aliases != [] { try box.encode(aliases, forKey: .aliases) }
             try box.encode(cancellable, forKey: .cancellable)
             if details != "" { try box.encode(details, forKey: .details) }

@@ -13,6 +13,8 @@
 - The [terminal's tab](DESIGN.md#the-tab) shows the session's title and whether Servo works, waits or is done, and the theme
   [follows the terminal](DESIGN.md#themes) between light and dark by default, as the owner chose from a mock, who asked for no word about it on the attention line.
   `tui.tab_status` turns the tab off, under `experimental` until release.
+- What Servo is doing is said [in words for a person](DESIGN.md#the-readout), as the owner approved: `Opening Session Inspector` in place of `Running /inspect`.
+  `SlashCommand::activity` is required, which breaks plugins without it, and each kind of the model's work has one word of its own.
 - What stands at the end of a list row is cut before it covers the row's name or runs into the pane beside the list, which the owner saw on `/auto-merge`.
 - A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and
   changing the config [searches the project once at most](tech/config.md) ([ADR-0139](adr/0139-menus-look-where-the-last-search-found-the-files.md)): turning
