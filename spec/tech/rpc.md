@@ -463,9 +463,10 @@ shows the same conversation.
 | `excerpts?` in `send` and `steer` | [Lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
 | `servers.give` | `servers`, the MCP servers of this client, in place of the ones given before. The answer has `waits` when a turn has to end first, and what came of each: its `command`, or why it is left out |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
+| `jobs.list`, `jobs.log`, `jobs.stop` | The commands that run in the background, the end of what one printed, and an end to it. The terminal has `/jobs` for the same, which is a page and shows a job and its log apart |
 | `warnings` in the answer to `open` | What startup had to say. `sessions.open` gives the same ones for a session that it starts, so an app shows them once |
 
-`output.read`, `blob.read`, `present`, `send_id`, `servers.give`, `turn.retry`, `permission.covers`, answers in the owner's own words, `excerpts`, `budget.set`, and `warnings` are built. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
+`output.read`, `blob.read`, `present`, `send_id`, `servers.give`, `turn.retry`, `permission.covers`, answers in the owner's own words, `excerpts`, `budget.set`, `jobs.*`, and `warnings` are built. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
 what changed and what it cost, and `ui.progress` says how far something is.
 
 A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`,

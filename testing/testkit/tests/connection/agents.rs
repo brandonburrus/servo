@@ -230,6 +230,7 @@ impl Tree {
             adornments: Vec::new(),
             statuses: Vec::new(),
             auto_merge: None,
+            known_jobs: None,
         });
         let mut frontend = FrontendHost::new(Arc::clone(&owner) as Arc<dyn Sessions>);
         if let Some(config) = config {

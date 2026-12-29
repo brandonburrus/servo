@@ -12343,6 +12343,149 @@ extension Servo {
         }
     }
 
+    /// One background job. Its texts are redacted.
+    public struct JobInfo: Codable, Hashable, Sendable {
+        public var command: Swift.String
+        /// In milliseconds since the Unix epoch.
+        public var endedAtMs: Swift.UInt64?
+        public var exitCode: Swift.Int?
+        public var id: Swift.String
+        /// What it was called when it was started.
+        public var name: Swift.String?
+        /// Why Servo ended it, or why it is not known how it stands.
+        public var reason: Swift.String?
+        public var signal: Swift.Int?
+        /// In milliseconds since the Unix epoch.
+        public var startedAtMs: Swift.UInt64
+        public var state: Servo.JobState
+
+        public init(
+            command: Swift.String,
+            endedAtMs: Swift.UInt64? = nil,
+            exitCode: Swift.Int? = nil,
+            id: Swift.String,
+            name: Swift.String? = nil,
+            reason: Swift.String? = nil,
+            signal: Swift.Int? = nil,
+            startedAtMs: Swift.UInt64,
+            state: Servo.JobState
+        ) {
+            self.command = command
+            self.endedAtMs = endedAtMs
+            self.exitCode = exitCode
+            self.id = id
+            self.name = name
+            self.reason = reason
+            self.signal = signal
+            self.startedAtMs = startedAtMs
+            self.state = state
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case command
+            case endedAtMs = "ended_at_ms"
+            case exitCode = "exit_code"
+            case id
+            case name
+            case reason
+            case signal
+            case startedAtMs = "started_at_ms"
+            case state
+        }
+    }
+
+    /// The background jobs of a session, ended ones too.
+    public struct JobList: Codable, Hashable, Sendable {
+        /// Those that run come first, and the newest first among each.
+        public var jobs: [Servo.JobInfo]
+
+        public init(
+            jobs: [Servo.JobInfo]
+        ) {
+            self.jobs = jobs
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case jobs
+        }
+    }
+
+    /// The end of what a background job printed.
+    public struct JobLog: Codable, Hashable, Sendable {
+        /// Whether it printed more before this.
+        public var more: Swift.Bool
+        /// Redacted, and without the codes that color a terminal.
+        public var text: Swift.String
+        /// Whether the log reached its size limit, so that what came later was not kept.
+        public var truncated: Swift.Bool
+
+        public init(
+            more: Swift.Bool = false,
+            text: Swift.String,
+            truncated: Swift.Bool = false
+        ) {
+            self.more = more
+            self.text = text
+            self.truncated = truncated
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case more
+            case text
+            case truncated
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            more = try box.decodeIfPresent(Swift.Bool.self, forKey: .more) ?? false
+            text = try box.decode(Swift.String.self, forKey: .text)
+            truncated = try box.decodeIfPresent(Swift.Bool.self, forKey: .truncated) ?? false
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if more != false { try box.encode(more, forKey: .more) }
+            try box.encode(text, forKey: .text)
+            if truncated != false { try box.encode(truncated, forKey: .truncated) }
+        }
+    }
+
+    /// How a background job stands.
+    public enum JobState: RawRepresentable, Codable, Hashable, Sendable {
+        case running
+        case failed
+        /// It ended by itself, without a problem.
+        case finished
+        /// Somebody stopped it.
+        case stopped
+        /// It was started before Servo was opened again, and whether it still runs could not be found out.
+        case unknown
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "running": self = .running
+            case "failed": self = .failed
+            case "finished": self = .finished
+            case "stopped": self = .stopped
+            case "unknown": self = .unknown
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .running: "running"
+            case .failed: "failed"
+            case .finished: "finished"
+            case .stopped: "stopped"
+            case .unknown: "unknown"
+            case .newer(let word): word
+            }
+        }
+    }
+
     /// Keep the files of a session and its agents from every cleanup, or stop that.
     public struct KeepSession: Codable, Hashable, Sendable {
         public var id: Servo.SessionId
@@ -20854,6 +20997,33 @@ extension Servo {
         public init() {}
     }
 
+    /// Read the end of what a background job printed.
+    public struct ReadJobLog: Codable, Hashable, Sendable {
+        public var id: Swift.String
+        /// How many of the last lines, or 2,000, which is also the most.
+        public var lines: Swift.Int?
+
+        public init(
+            id: Swift.String,
+            lines: Swift.Int? = nil
+        ) {
+            self.id = id
+            self.lines = lines
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case id
+            case lines
+        }
+    }
+
+    /// Read the background jobs of the session. The ids of those that run are in its state, so a
+    /// surface asks again when these change.
+    public struct ReadJobs: Codable, Hashable, Sendable {
+
+        public init() {}
+    }
+
     /// Read the models the session could ask, as
     /// `SessionDriver::models` does.
     public struct ReadModels: Codable, Hashable, Sendable {
@@ -25094,6 +25264,21 @@ extension Servo {
         }
     }
 
+    /// Stop a background job. It is answered once the job has ended.
+    public struct StopJob: Codable, Hashable, Sendable {
+        public var id: Swift.String
+
+        public init(
+            id: Swift.String
+        ) {
+            self.id = id
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case id
+        }
+    }
+
     /// What a stop was for, which is what a host decides by: `servo run` maps it to an
     /// exit code. An open string like `ErrorKind`, so a new kind does not break a
     /// stored log or a host that has not heard of it.
@@ -28189,6 +28374,21 @@ extension Servo.Interrupt: SessionCall, AgentCall {
     public static let method = "interrupt"
     public typealias Reply = Servo.EmptyResult
     public typealias AgentReply = Servo.AgentInfo
+}
+
+extension Servo.ReadJobs: SessionCall {
+    public static let method = "jobs.list"
+    public typealias Reply = Servo.JobList
+}
+
+extension Servo.ReadJobLog: SessionCall {
+    public static let method = "jobs.log"
+    public typealias Reply = Servo.JobLog
+}
+
+extension Servo.StopJob: SessionCall {
+    public static let method = "jobs.stop"
+    public typealias Reply = Servo.EmptyResult
 }
 
 extension Servo.Open: SessionCall, AgentCall {
