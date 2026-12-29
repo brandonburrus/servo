@@ -266,6 +266,50 @@ fn a_harmful_command_is_refused_with_nothing_set_until_the_owner_names_it() {
     assert!(world.has("first"), "the line ran");
 }
 
+/// Only a real session shows that the check knows whose home `~` is: the tests of the
+/// check itself are given one.
+#[test]
+fn the_home_folder_is_guarded_however_a_line_names_it() {
+    // Harmless in this home, should one get through.
+    let lines = [
+        "touch first && chmod -R u+r ~",
+        "chmod -R u+r \"$HOME\"",
+        "cd ~ && chmod -R u+r .",
+    ];
+    let world = World::new(&unconfined(json!({})), &lines);
+    world.servo(&["run", "go"]);
+    assert!(!world.has("first"), "nothing on the line ran");
+    let results = world.results();
+    assert_eq!(results.len(), lines.len());
+    for result in &results {
+        assert!(result.contains("the home folder"), "{result}");
+    }
+}
+
+#[test]
+fn a_file_entry_under_the_home_folder_holds_however_a_line_names_it() {
+    let world = World::new(
+        &unconfined(json!({"files": {"~/private/**": {"read": "deny"}}})),
+        &[
+            "cat ~/private/x",
+            "cat $HOME/private/x",
+            "cat ../home/private/x",
+            "cat ~/open",
+        ],
+    );
+    world.write("../home/private/x", "secret\n");
+    world.write("../home/open", "plain\n");
+    world.servo(&["run", "go"]);
+    let results = world.results();
+    for result in &results[..3] {
+        assert!(
+            result.contains("refused by the entry \"~/private/**\"") && !result.contains("secret"),
+            "{result}"
+        );
+    }
+    assert!(results[3].contains("plain"), "{}", results[3]);
+}
+
 #[test]
 fn a_line_nobody_can_read_runs_when_no_entry_could_be_broken() {
     each_comes_to(
@@ -853,6 +897,33 @@ fn a_child_session_is_held_to_its_parents_permissions() {
     assert_eq!(refusals.len(), 2, "{refusals:?}");
     assert!(refusals[0].contains("refused by the entry \"rm\""));
     assert!(refusals[1].contains("nobody can give it"));
+}
+
+/// The sandbox guards the home folder by itself, whatever the check made of the line.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_command_cannot_harm_the_home_folder_from_a_script() {
+    let world = World::new(
+        &json!({"permissions": {
+            "mode": "all",
+            "files": {"~/private/**": {"read": "deny"}},
+        }}),
+        &["sh ./harm.sh; true"],
+    );
+    world.write("../home/keep/x", "kept\n");
+    world.write("../home/private/x", "secret\n");
+    world.write(
+        "harm.sh",
+        "rm -rf ~/keep; echo gone > ~/keep/x; cat ~/private/x; cat ~/keep/x; echo ran\n",
+    );
+
+    world.servo(&["run", "go"]);
+
+    let kept = std::fs::read_to_string(world.home.join("keep/x")).expect("it is there");
+    assert_eq!(kept, "kept\n");
+    let result = &world.results()[0];
+    assert!(result.contains("ran"), "{result}");
+    assert!(!result.contains("secret"), "{result}");
 }
 
 /// The sandbox holds a file entry for what no line shows.
