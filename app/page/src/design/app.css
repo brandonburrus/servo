@@ -73,3 +73,5 @@ header>.narrow{display:none!important}
 .md :is(ul,ol){margin:0;padding-left:24px}.md dl{margin:0}.md dt{font-weight:600}.md dd{margin:0 0 .4em 22px}
 .md :is(td,th).center{text-align:center}.md caption{padding:6px;color:var(--dim)}
 .fnotes{display:flex;flex-direction:column;gap:4px;margin-top:18px;padding-top:12px;border-top:1px solid var(--hair);font-size:.84em;line-height:1.55;color:var(--dim)}.fnotes .mdin2{flex:0 1 auto}
+/* A few icons of files can't be seen on a light ground, and have another one there. */
+.sv.light .in-dark,.sv:not(.light) .in-light{display:none}
