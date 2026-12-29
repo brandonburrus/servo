@@ -7958,6 +7958,29 @@ fn a_question_submits_on_enter_and_takes_newlines_from_shift_enter() {
     assert!(app.question.is_none());
 }
 
+/// A key is pasted with the line break behind it, and is no answer that anything keeps.
+#[test]
+fn a_question_for_a_secret_takes_one_line_and_sends_it_as_one() {
+    let mut app = app();
+    let mut asked = owner_question("q1", "Key?");
+    if let StreamItem::Event { event, .. } = &mut asked
+        && let EventPayload::QuestionRequested { look, .. } = &mut event.payload
+    {
+        look.secret = true;
+        look.one_line = true;
+    }
+    ask(&mut app, asked);
+    app.paste(" key-1\n");
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+    app.key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+    assert_eq!(question_answer(&app), " key-1 2");
+    let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let secret = QuestionReply::Secret(SecretAnswer::new("key-1 2"));
+    let id = QuestionId::from("q1".to_owned());
+    assert_eq!(action, Action::ResolveQuestion(id, secret));
+    assert!(!app.input.text().contains("key-1"));
+}
+
 /// A single-select question moves its pointer, ignores editing keys and
 /// submits exactly the offered choice.
 #[test]

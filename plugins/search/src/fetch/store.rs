@@ -20,13 +20,14 @@ const FRESH: Duration = Duration::from_secs(15 * 60);
 /// The most pages of a session. The oldest makes way for the next.
 const PAGES: usize = 50;
 const INDEX: &str = "index.json";
+/// Two pages that are read at once must not get the same number, and each call has a store of
+/// its own. One session is open in one process, and what is done under it takes no time.
+static TURN: Mutex<()> = Mutex::new(());
 
 /// The files of a session's pages.
 #[derive(Debug)]
 pub(crate) struct Store {
     folder: PathBuf,
-    /// Two pages that are read at once must not get the same number.
-    turn: Mutex<()>,
 }
 
 /// A page that is kept.
@@ -53,19 +54,15 @@ struct Entry {
 
 impl Store {
     pub(crate) fn new(folder: PathBuf) -> Self {
-        Self {
-            folder,
-            turn: Mutex::new(()),
-        }
+        Self { folder }
     }
 
     /// The page at `address`, when it was read less than fifteen minutes before `now`.
     pub(crate) fn find(&self, address: &Address, now: SystemTime) -> Option<Kept> {
-        let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let entries = self.entries();
-        let is_it = |entry: &&Entry| {
-            entry.asked == address.as_str() || entry.from == address.as_str()
-        };
+        let is_it =
+            |entry: &&Entry| entry.asked == address.as_str() || entry.from == address.as_str();
         let entry = entries.iter().rev().find(is_it)?;
         let at = UNIX_EPOCH + Duration::from_secs(entry.at);
         // A clock that was set back says nothing about the age of a page.
@@ -86,8 +83,13 @@ impl Store {
     }
 
     /// Keep `page`, which came for `address` at `now`, and say in which file it is.
-    pub(crate) fn keep(&self, address: &Address, page: &Page, now: SystemTime) -> io::Result<PathBuf> {
-        let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+    pub(crate) fn keep(
+        &self,
+        address: &Address,
+        page: &Page,
+        now: SystemTime,
+    ) -> io::Result<PathBuf> {
+        let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)

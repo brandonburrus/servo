@@ -33,9 +33,9 @@ pub(crate) enum Refused {
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unreadable => f.write_str(
-                "that is not a web address. Give one such as https://example.com/page.",
-            ),
+            Self::Unreadable => {
+                f.write_str("that is not a web address. Give one such as https://example.com/page.")
+            }
             Self::TooLong => write!(f, "the address is longer than {LONGEST} characters."),
             Self::Scheme(scheme) => {
                 write!(f, "fetch opens web pages only, not `{scheme}` addresses.")
@@ -122,6 +122,21 @@ impl Address {
             .unwrap_or(host)
     }
 
+    /// It as a site that chose it may have it said: without the characters that a shell acts
+    /// on inside double quotes.
+    pub(crate) fn quotable(&self) -> String {
+        let mut out = String::with_capacity(self.as_str().len());
+        for c in self.as_str().chars() {
+            match c {
+                '$' | '`' | '\\' | '"' | '\'' | '!' => {
+                    out.push_str(&format!("%{:02X}", u32::from(c)));
+                }
+                c => out.push(c),
+            }
+        }
+        out
+    }
+
     pub(crate) fn port(&self) -> u16 {
         self.0.port_or_known_default().unwrap_or(443)
     }
@@ -196,24 +211,36 @@ fn is_local_v4(address: Ipv4Addr) -> bool {
         || a >= 240
         || (a == 100 && (64..128).contains(&b))
         || (a == 192 && b == 0 && c == 0)
+        || (a == 192 && b == 88 && c == 99)
         || (a == 198 && (18..20).contains(&b))
+}
+
+/// The IPv4 address that an IPv6 one leads to, for the ways to write one in it.
+pub(crate) fn inner_v4(address: IpAddr) -> Option<Ipv4Addr> {
+    let IpAddr::V6(address) = address else {
+        return None;
+    };
+    let segments = address.segments();
+    let of = |high: u16, low: u16| Ipv4Addr::from((u32::from(high) << 16) | u32::from(low));
+    if segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+        return Some(of(segments[6], segments[7]));
+    }
+    if segments[0] == 0x2002 {
+        return Some(of(segments[1], segments[2]));
+    }
+    address.to_ipv4_mapped()
 }
 
 fn is_local_v6(address: Ipv6Addr) -> bool {
     let segments = address.segments();
-    // The ways to write an IPv4 address in an IPv6 one lead to that address.
-    let last = Ipv4Addr::from((u32::from(segments[6]) << 16) | u32::from(segments[7]));
-    if address.to_ipv4_mapped().is_some() || segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
-        return is_local_v4(last);
-    }
-    if segments[0] == 0x2002 {
-        let inner = (u32::from(segments[1]) << 16) | u32::from(segments[2]);
-        return is_local_v4(Ipv4Addr::from(inner));
+    if let Some(inner) = inner_v4(IpAddr::V6(address)) {
+        return is_local_v4(inner);
     }
     // Only 2000::/3 is given out to anybody.
     (segments[0] & 0xe000) != 0x2000
-        // Teredo, and the addresses of documents.
-        || (segments[0] == 0x2001 && (segments[1] == 0 || segments[1] == 0xdb8))
+        // Teredo, tests, and names that are no places, and the addresses of documents.
+        || (segments[0] == 0x2001 && (segments[1] < 0x200 || segments[1] == 0xdb8))
+        || (segments[0] == 0x3fff && segments[1] < 0x1000)
 }
 
 #[cfg(test)]

@@ -1,137 +1,149 @@
-//! Whether HTML can be parsed at a sensible price.
+//! Whether HTML can be read at a sensible price.
 //!
-//! A few megabytes of elements that are never closed keep a parser busy for hours, and a few
-//! hundred unclosed `<b>`s are written out again in every paragraph after them, which fills
-//! the memory. Real pages come nowhere near either limit.
+//! A few megabytes of elements that are never closed keep a parser busy for hours, a few
+//! hundred unclosed `<b>`s are written out again in every paragraph after them, and each level
+//! of a quotation is a mark in front of every line in it. Real pages come nowhere near a limit.
+//!
+//! What a parser makes of broken HTML follows rules that fill a book, so nothing here guesses:
+//! the same parser reads the page once without keeping it, and is stopped when it is too much.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
-/// The elements that a parser opens again in each block after them.
-const FORMATTING: &[&str] = &[
-    "a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u",
-];
-/// The elements that are closed as soon as they are opened, or by the next one like them.
-const SHORT: &[&str] = &[
-    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
-    "track", "wbr", "p", "li", "dt", "dd", "tr", "td", "th", "option", "html", "head", "body",
-];
-/// The elements whose content is text and not HTML.
-const RAW: &[&str] = &["script", "style", "textarea", "title", "noscript", "iframe"];
+use htmd::node::Node;
+use html5ever::interface::{ElementFlags, ExpandedName, NodeOrText, QuirksMode, TreeSink};
+use html5ever::tendril::{StrTendril, TendrilSink as _};
+use html5ever::{Attribute, ParseOpts, QualName, parse_document};
 
-/// The most open elements that are looked through, summed over all elements that are opened.
-const MOST_STEPS: u64 = 200_000_000;
-/// The most elements that are made again, counted the same way.
-const MOST_AGAIN: u64 = 2_000_000;
+/// The most elements and attributes that are made, with those that are made again.
+const MOST_MADE: usize = 1_000_000;
+/// How long the parser may take. It is asked after each piece.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// How much of the page the parser gets at once, in bytes.
+const PIECE: usize = 2_048;
+/// The most marks in front of lines, over all lines.
+const MOST_MARKS: usize = 2_000_000;
 
 /// Whether `html` costs no more to parse than a real page does.
 pub(super) fn is_affordable(html: &str) -> bool {
-    let bytes = html.as_bytes();
-    let mut open: HashMap<String, u64> = HashMap::new();
-    let (mut deep, mut formatting) = (0_u64, 0_u64);
-    let (mut steps, mut again) = (0_u64, 0_u64);
-    let mut at = 0;
-    while let Some(start) = find(bytes, at, b"<") {
-        at = start + 1;
-        let is_end = bytes.get(at) == Some(&b'/');
-        let from = at + usize::from(is_end);
-        if bytes[at..].starts_with(b"!--") {
-            at = comment_end(bytes, at + 3);
-            continue;
-        }
-        if !bytes.get(from).is_some_and(u8::is_ascii_alphabetic) {
-            continue;
-        }
-        let length = bytes[from..]
-            .iter()
-            .take_while(|&&byte| !byte.is_ascii_whitespace() && byte != b'/' && byte != b'>')
-            .count();
-        let name = String::from_utf8_lossy(&bytes[from..from + length]).to_ascii_lowercase();
-        at = tag_end(bytes, from + length);
-        let is_formatting = FORMATTING.contains(&name.as_str());
-        if is_end {
-            if let Some(count) = open.get_mut(&name).filter(|count| **count > 0) {
-                *count -= 1;
-                deep -= 1;
-                formatting -= u64::from(is_formatting);
-            }
-            continue;
-        }
-        steps += deep;
-        again += formatting;
-        if steps > MOST_STEPS || again > MOST_AGAIN {
+    let since = Instant::now();
+    let made = Rc::new(Cell::new(0));
+    let counter = Counter {
+        document: Made::new(None, None),
+        made: Rc::clone(&made),
+    };
+    let mut parser = parse_document(counter, ParseOpts::default());
+    let mut rest = html;
+    while !rest.is_empty() {
+        let (piece, after) = rest.split_at(rest.floor_char_boundary(PIECE.min(rest.len())));
+        parser.process(StrTendril::from_slice(piece));
+        if made.get() > MOST_MADE || since.elapsed() > PATIENCE {
             return false;
         }
-        let is_foreign = ["svg", "math"]
-            .iter()
-            .any(|name| open.get(*name).is_some_and(|count| *count > 0));
-        if RAW.contains(&name.as_str()) && !is_foreign {
-            at = raw_end(bytes, at, name.as_bytes());
-        } else if !SHORT.contains(&name.as_str()) {
-            *open.entry(name).or_default() += 1;
-            deep += 1;
-            formatting += u64::from(is_formatting);
+        rest = after;
+    }
+    true
+}
+
+/// Whether the lines under `root` stay a sensible length with the marks that lists and
+/// quotations put in front of them.
+pub(super) fn is_flat(root: &Node<'_>, deepest: usize) -> bool {
+    let mut marks = 0;
+    let mut open = vec![(root.clone(), 0, 0)];
+    while let Some((node, depth, inset)) = open.pop() {
+        if depth > deepest {
+            continue;
+        }
+        let breaks = node.text().map_or(0, |text| text.matches('\n').count());
+        marks += (breaks + 1) * inset;
+        if marks > MOST_MARKS {
+            return false;
+        }
+        let is_inset = matches!(
+            node.tag_name(),
+            Some("blockquote" | "li" | "ul" | "ol" | "dd")
+        );
+        let inset = inset + usize::from(is_inset);
+        let mut next = node.first_child();
+        while let Some(child) = next {
+            next = child.next_sibling();
+            open.push((child, depth + 1, inset));
         }
     }
     true
 }
 
-fn find(bytes: &[u8], from: usize, what: &[u8]) -> Option<usize> {
-    let rest = bytes.get(from..)?;
-    let found = match what {
-        [one] => rest.iter().position(|byte| byte == one),
-        _ => rest.windows(what.len()).position(|window| window == what),
-    };
-    found.map(|index| from + index)
+/// An element, as much of it as the parser asks about.
+struct Made {
+    name: QualName,
+    contents: Option<Rc<Made>>,
+    is_integration_point: bool,
 }
 
-/// Where a comment that starts at `from` is over.
-fn comment_end(bytes: &[u8], from: usize) -> usize {
-    let rest = &bytes[from.min(bytes.len())..];
-    if rest.starts_with(b">") {
-        return from + 1;
+impl Made {
+    fn new(name: Option<QualName>, flags: Option<ElementFlags>) -> Rc<Self> {
+        let is_template = flags.as_ref().is_some_and(|flags| flags.template);
+        Rc::new(Self {
+            name: name.unwrap_or_else(|| QualName::new(None, "".into(), "".into())),
+            contents: is_template.then(|| Self::new(None, None)),
+            is_integration_point: flags
+                .is_some_and(|flags| flags.mathml_annotation_xml_integration_point),
+        })
     }
-    if rest.starts_with(b"->") {
-        return from + 2;
-    }
-    let mut at = from;
-    while let Some(found) = find(bytes, at, b"--") {
-        match &bytes[found + 2..] {
-            [b'>', ..] => return found + 3,
-            [b'!', b'>', ..] => return found + 4,
-            _ => at = found + 1,
-        }
-    }
-    bytes.len()
 }
 
-/// Where a tag is over whose name ends at `from`. A `>` in a quoted value does not end it.
-fn tag_end(bytes: &[u8], from: usize) -> usize {
-    let mut quote = None;
-    let mut before = b' ';
-    for (index, &byte) in bytes.iter().enumerate().skip(from) {
-        match quote {
-            Some(open) if byte == open => quote = None,
-            Some(_) => {}
-            None if byte == b'>' => return index + 1,
-            None if matches!(byte, b'"' | b'\'') && before == b'=' => quote = Some(byte),
-            None => {}
-        }
-        if !byte.is_ascii_whitespace() {
-            before = byte;
-        }
-    }
-    bytes.len()
+/// Counts what a parser makes, and forgets it.
+struct Counter {
+    document: Rc<Made>,
+    made: Rc<Cell<usize>>,
 }
 
-/// Where the text of a raw element ends that starts at `from`.
-fn raw_end(bytes: &[u8], from: usize, name: &[u8]) -> usize {
-    let mut at = from;
-    while let Some(found) = find(bytes, at, b"</") {
-        let rest = &bytes[found + 2..];
-        if rest.len() >= name.len() && rest[..name.len()].eq_ignore_ascii_case(name) {
-            return found;
-        }
-        at = found + 2;
+impl TreeSink for Counter {
+    type Handle = Rc<Made>;
+    type Output = ();
+    type ElemName<'a> = ExpandedName<'a>;
+
+    fn finish(self) {}
+    fn parse_error(&self, _: Cow<'static, str>) {}
+    fn get_document(&self) -> Rc<Made> {
+        Rc::clone(&self.document)
     }
-    bytes.len()
+    fn elem_name<'a>(&'a self, target: &'a Rc<Made>) -> ExpandedName<'a> {
+        target.name.expanded()
+    }
+    fn create_element(
+        &self,
+        name: QualName,
+        attributes: Vec<Attribute>,
+        flags: ElementFlags,
+    ) -> Rc<Made> {
+        self.made.set(self.made.get() + 1 + attributes.len());
+        Made::new(Some(name), Some(flags))
+    }
+    fn create_comment(&self, _: StrTendril) -> Rc<Made> {
+        self.made.set(self.made.get() + 1);
+        Made::new(None, None)
+    }
+    fn create_pi(&self, _: StrTendril, _: StrTendril) -> Rc<Made> {
+        Made::new(None, None)
+    }
+    fn append(&self, _: &Rc<Made>, _: NodeOrText<Rc<Made>>) {}
+    fn append_based_on_parent_node(&self, _: &Rc<Made>, _: &Rc<Made>, _: NodeOrText<Rc<Made>>) {}
+    fn append_doctype_to_document(&self, _: StrTendril, _: StrTendril, _: StrTendril) {}
+    fn get_template_contents(&self, target: &Rc<Made>) -> Rc<Made> {
+        Rc::clone(target.contents.as_ref().unwrap_or(target))
+    }
+    fn same_node(&self, one: &Rc<Made>, other: &Rc<Made>) -> bool {
+        Rc::ptr_eq(one, other)
+    }
+    fn set_quirks_mode(&self, _: QuirksMode) {}
+    fn append_before_sibling(&self, _: &Rc<Made>, _: NodeOrText<Rc<Made>>) {}
+    fn add_attrs_if_missing(&self, _: &Rc<Made>, _: Vec<Attribute>) {}
+    fn remove_from_parent(&self, _: &Rc<Made>) {}
+    fn reparent_children(&self, _: &Rc<Made>, _: &Rc<Made>) {}
+    fn is_mathml_annotation_xml_integration_point(&self, target: &Rc<Made>) -> bool {
+        target.is_integration_point
+    }
 }

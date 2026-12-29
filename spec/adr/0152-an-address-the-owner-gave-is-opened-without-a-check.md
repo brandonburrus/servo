@@ -23,11 +23,12 @@ In `manual` mode every `curl` is a question, also for the page that the owner ju
 
 1. **`fetch` is a command of the `search` plugin** that turns one public page into Markdown. A long one is a file and a list of its
    headings.
-2. **It runs in Servo's process, outside the sandbox**, so it keeps the limits itself: the session's network policy, no address on
-   the owner's computer or network, and one `GET` without a sign-in.
-3. **An address that the owner typed, or that a search found, needs no permission check.** Neither was made up by the model or by a
-   page, so neither can carry anything away. The whole address has to match.
+2. **It runs in Servo's process, outside the sandbox**, so it keeps the limits itself: the session's network policy, only public
+   addresses, and one `GET` without a sign-in.
+3. **An address that the owner typed, or that a search found, needs no permission check.** The model did not make either up, so what
+   it knows is not in them. The whole address has to match, and only typed text counts, not a file that a message mentions.
 4. **Every other address is a command that acts**, checked by the mode in force. A move to another site is a new address.
+   An owner who allows more than one call allows one site.
 5. **A page that needs a browser may come through the owner's own search service**, with a line that says so.
 
 ## Alternatives considered
@@ -35,7 +36,8 @@ In `manual` mode every `curl` is a question, also for the page that the owner ju
 ### Ask once for each site
 - **Pros**: a familiar question, with fewer of them.
 - **Cons**: a site that takes data in its address takes it from any of its pages, and one yes would cover them all.
-- **Why rejected**: it asks about pages that can do no harm, and is silent about those that can.
+- **Why rejected** as the rule: it asks about pages that can do no harm, and is silent about those that can. It stays as an answer that
+  the owner can give.
 
 ### A second model that reads the page and answers a question about it
 - **Pros**: few tokens in the conversation, and the page's orders reach another model.
@@ -50,8 +52,9 @@ In `manual` mode every `curl` is a question, also for the page that the owner ju
 
 - **Easier**: a page that the owner names is read at once, in every mode.
 - **Harder**: a new way out of Servo's process, whose limits are Servo's own code and not the sandbox's.
-- An address that the owner pastes from somewhere else is opened too. It can say that the page was read, and nothing more.
-- The outside crate `htmd` and its parser are new in the build.
+- An address that the owner pastes from somewhere else is opened too. Opening it says that it was read, and nothing more. With several of them, the order
+  can say a little.
+- The outside crate `htmd` and its parser, `html5ever`, are new in the build.
 
 ## Related
 

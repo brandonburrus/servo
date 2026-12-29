@@ -44,7 +44,10 @@ fn only_the_whole_address_is_known() {
 #[test]
 fn what_a_search_found_is_known() {
     let known = Known::default();
-    known.found(["https://a.com/x#y", "not an address", "http://localhost/"], None);
+    known.found(
+        ["https://a.com/x#y", "not an address", "http://localhost/"],
+        None,
+    );
     assert!(has(&known, "https://a.com/x"));
     assert_eq!(known.0.read().expect("the addresses").addresses.len(), 1);
 }

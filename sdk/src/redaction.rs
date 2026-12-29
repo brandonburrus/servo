@@ -247,6 +247,9 @@ fn compiled_rules() -> &'static [Rule] {
             Rule::new(r"\bAIza[0-9A-Za-z_-]{30,}\b", None),
             Rule::new(r"\bglpat-[A-Za-z0-9_-]{16,}\b", None),
             Rule::new(r"\bnpm_[A-Za-z0-9]{20,}\b", None),
+            // The search services Tavily and Firecrawl.
+            Rule::new(r"\btvly-[A-Za-z0-9_-]{16,}\b", None),
+            Rule::new(r"\bfc-[0-9a-fA-F]{32}\b", None),
             Rule::new(r"\bpypi-[A-Za-z0-9_-]{20,}\b", None),
             Rule::new(r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b", None),
             // Authorization headers and bare bearer/basic tokens.
@@ -846,6 +849,10 @@ fn could_be_secret_token(suffix: &str) -> bool {
             ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
         }),
         ("npm_", |ch| ch.is_ascii_alphanumeric()),
+        ("tvly-", |ch| {
+            ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
+        }),
+        ("fc-", |ch| ch.is_ascii_hexdigit()),
         ("pypi-", is_auth_token_char),
         ("SG.", |ch| {
             ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')

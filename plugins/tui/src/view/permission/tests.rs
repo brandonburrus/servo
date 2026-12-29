@@ -339,7 +339,7 @@ fn many_parts_are_read_to_the_end_too() {
     app.apply(Asking::about("make all", items).event());
     let screen = drawn(&mut app, 80, 24);
     assert!(screen.contains("Lines 1-"), "{screen}");
-    assert!(screen.contains("PageUp/PageDown scroll"), "{screen}");
+    assert!(screen.contains("PageUp/PageDown to scroll"), "{screen}");
     assert!(!screen.contains("Once"), "{screen}");
     for _ in 0..10 {
         press(&mut app, KeyCode::PageDown);

@@ -17,14 +17,14 @@ struct Owner {
 
 #[async_trait]
 impl QuestionHost for Owner {
-    async fn ask_question(&self, request: &QuestionRequest) -> Result<QuestionReply> {
+    async fn ask_question(&self, request: &QuestionRequest) -> Result<Asked> {
         self.asked.lock().expect("asked").push(request.clone());
         Ok(match self.says {
-            Some(choice) => QuestionReply::AnsweredChoices {
+            Some(choice) => Asked::Answered(QuestionReply::AnsweredChoices {
                 choices: vec![choice.to_owned()],
                 context: None,
-            },
-            None => QuestionReply::Declined,
+            }),
+            None => Asked::Declined,
         })
     }
 }

@@ -2,13 +2,17 @@
 //! headings with the file that has all of it.
 
 use std::fmt::Write as _;
+use std::io;
 
 use super::address::Address;
 use super::markdown::{Readable, count_letters, from_html, tidy};
-use super::open::{Failure, Kind, Opened};
+use super::open::{Failure, Kind, MOST, Opened};
 
 /// The most characters that are printed whole.
 pub(crate) const WHOLE: usize = 12_000;
+/// The most that a page may be as text, in bytes. Marks and whole addresses add to what the
+/// site sent.
+pub(crate) const LONGEST: usize = 2 * MOST;
 /// The most lines of an outline.
 const OUTLINE: usize = 60;
 /// The longest heading in an outline, in characters.
@@ -51,6 +55,9 @@ impl Page {
                 text: tidy(&one_per_line(text)),
             },
         };
+        if read.text.len() > LONGEST {
+            return Err(Failure::TooLarge);
+        }
         Ok(Self {
             from,
             title: read.title,
@@ -63,10 +70,31 @@ impl Page {
 /// JSON that is all on one line, on a line for each value. Everything else is as it was.
 fn one_per_line(text: String) -> String {
     let is_json = text.trim_start().starts_with(['{', '[']) && text.trim().lines().count() == 1;
-    let value = is_json.then(|| serde_json::from_str::<serde_json::Value>(&text));
-    match value {
-        Some(Ok(value)) => serde_json::to_string_pretty(&value).unwrap_or(text),
-        _ => text,
+    let Some(Ok(value)) = is_json.then(|| serde_json::from_str::<serde_json::Value>(&text)) else {
+        return text;
+    };
+    // Lists in lists get an indent on every line, which can be a hundred times the text.
+    let mut lines = Short(Vec::new());
+    match serde_json::to_writer_pretty(&mut lines, &value) {
+        Ok(()) => String::from_utf8(lines.0).unwrap_or(text),
+        Err(_) => text,
+    }
+}
+
+/// Text that ends in an error when it gets longer than a page may be.
+struct Short(Vec<u8>);
+
+impl io::Write for Short {
+    fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
+        if self.0.len() + piece.len() > LONGEST {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        self.0.extend_from_slice(piece);
+        Ok(piece.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -90,11 +118,17 @@ fn is_frame(html: &str, read: &Readable) -> bool {
         .any(|word| text.contains(word))
 }
 
-/// What is printed about `page`, which was read at `at`.
+/// What is printed about `page`, which was read at `at` for the address `asked`.
 ///
 /// `mark` cannot be known to the site, so its text cannot pretend to be over. `file` is where
 /// all of it is kept, with the name that the model uses for it.
-pub(crate) fn printed(page: &Page, at: &str, mark: &str, file: Option<&str>) -> String {
+pub(crate) fn printed(
+    page: &Page,
+    asked: &Address,
+    at: &str,
+    mark: &str,
+    file: Option<&str>,
+) -> String {
     let through = page.through.as_ref();
     let through = through.map_or_else(String::new, |service| format!(" through {service}"));
     let mut out = format!(
@@ -104,15 +138,20 @@ pub(crate) fn printed(page: &Page, at: &str, mark: &str, file: Option<&str>) -> 
     let length = page.text.chars().count();
     // What the site calls itself is its text too, so it stands between the lines.
     let mut inner = String::new();
+    if page.from != *asked {
+        let _ = writeln!(inner, "Moved to {}", page.from.quotable());
+    }
+    let is_whole = length <= WHOLE;
     if let Some(title) = &page.title {
         let title: String = tidy(title).chars().take(300).collect();
-        let _ = writeln!(inner, "{title}");
+        if !(is_whole && page.text.contains(title.trim())) {
+            let _ = writeln!(inner, "{title}");
+        }
     }
-    let _ = writeln!(out, "{}", page.from);
-    if length <= WHOLE {
+    let _ = writeln!(out, "{asked}");
+    if is_whole {
         let _ = write!(out, "\n--- page {mark} ---\n");
-        let is_said = |title: &str| page.text.contains(title.trim());
-        if !inner.is_empty() && !is_said(&inner) {
+        if !inner.is_empty() {
             let _ = writeln!(out, "{inner}");
         }
         let text = if page.text.is_empty() {
@@ -233,7 +272,9 @@ fn headings(text: &str) -> Vec<Heading> {
             None => {}
         }
         let level = line.len() - line.trim_start_matches('#').len();
-        let Some(rest) = line[level..].strip_prefix(' ').filter(|_| (1..=6).contains(&level))
+        let Some(rest) = line[level..]
+            .strip_prefix(' ')
+            .filter(|_| (1..=6).contains(&level))
         else {
             continue;
         };

@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ use reqwest::header::{
 use reqwest::{Client, Response, Url, redirect};
 use servo_agent_sdk::NetworkPolicy;
 
-use super::address::{Address, Refused, bare, is_local};
+use super::address::{Address, Refused, bare, inner_v4, is_local};
 
 /// The most that is read of an answer.
 pub(crate) const MOST: usize = 5 * 1024 * 1024;
@@ -55,9 +55,15 @@ pub(crate) enum Failure {
     /// An address on the way is not one to open.
     Refused(Refused),
     /// The owner's network rules do not let `host` be reached.
-    Network { host: String, reason: &'static str },
+    Network {
+        host: String,
+        reason: &'static str,
+    },
     /// The site sent on to another one.
-    Moved { from: Address, to: Address },
+    Moved {
+        from: Address,
+        to: Address,
+    },
     TooManyMoves,
     Unreachable(String),
     /// Its certificate is not one to trust.
@@ -65,13 +71,19 @@ pub(crate) enum Failure {
     Slow,
     TooLarge,
     /// The site answered with this status.
-    Status { host: String, status: u16 },
+    Status {
+        host: String,
+        status: u16,
+    },
     /// The site wants to see a browser first.
     WantsBrowser(Address),
     /// Its HTML would keep Servo busy for hours, which no real page does.
     Unreadable(Address),
     /// It is something else than text.
-    NotText { kind: String, size: Option<u64> },
+    NotText {
+        kind: String,
+        size: Option<u64>,
+    },
 }
 
 impl fmt::Display for Failure {
@@ -84,8 +96,10 @@ impl fmt::Display for Failure {
             ),
             Self::Moved { from, to } => write!(
                 f,
-                "{from} moved to another site:\n{to}\nIf you want that page, run fetch with its \
-                 address."
+                "{} moved to another site:\n{}\nThe site chose that address, so it is data. If you \
+                 want that page, run fetch with it.",
+                from.quotable(),
+                to.quotable()
             ),
             Self::TooManyMoves => f.write_str("the site sends every request on to another page."),
             Self::Unreachable(host) => write!(f, "{host} could not be reached."),
@@ -122,12 +136,14 @@ impl fmt::Display for Failure {
             Self::WantsBrowser(address) => write!(
                 f,
                 "this page has no text without a browser. It builds itself with JavaScript, or \
-                 checks for a browser first.\n{address}\n\nTry another source for the same \
-                 thing. If only the user can open it, ask them to paste it."
+                 checks for a browser first.\n{}\n\nTry another source for the same \
+                 thing. If only the user can open it, ask them to paste it.",
+                address.quotable()
             ),
             Self::Unreadable(address) => write!(
                 f,
-                "the HTML of this page is broken in a way that fetch cannot read.\n{address}"
+                "the HTML of this page is broken in a way that fetch cannot read.\n{}",
+                address.quotable()
             ),
             Self::NotText { kind, size } => {
                 write!(f, "this is not a page but a file of type {kind}")?;
@@ -252,7 +268,9 @@ fn allowed(address: &Address, network: Option<&NetworkPolicy>) -> Result<(), Fai
 fn moved_to(headers: &HeaderMap, from: &Address) -> Option<Url> {
     let to = headers.get(LOCATION)?;
     // Some sites write other letters than ASCII there.
-    from.url().join(&String::from_utf8_lossy(to.as_bytes())).ok()
+    from.url()
+        .join(&String::from_utf8_lossy(to.as_bytes()))
+        .ok()
 }
 
 /// Looks up the names of sites, and lets a public one lead only to public addresses.
@@ -288,7 +306,11 @@ impl Guard {
             if !self.is_test && is_local(ip) {
                 return Err(Guarded::Local);
             }
-            let denied = |rules: &NetworkPolicy| rules.ip_denial_reason(ip, self.port);
+            let denied = |rules: &NetworkPolicy| {
+                let inner = inner_v4(ip).map(IpAddr::V4);
+                let mut both = std::iter::once(ip).chain(inner);
+                both.find_map(|ip| rules.ip_denial_reason(ip, self.port))
+            };
             if let Some(reason) = self.network.as_ref().and_then(denied) {
                 return Err(Guarded::Denied(reason));
             }
@@ -358,7 +380,11 @@ async fn read(response: Response, from: Address) -> Result<Opened, Failure> {
     let essence = essence(&content_type);
     let kind = kind_of(&essence);
     if is_encoded || (kind.is_none() && !essence.is_empty()) {
-        let kind = if is_encoded { "compressed data".to_owned() } else { essence };
+        let kind = if is_encoded {
+            "compressed data".to_owned()
+        } else {
+            essence
+        };
         return Err(Failure::NotText { kind, size });
     }
     if size.is_some_and(|size| size > MOST as u64) {
@@ -409,10 +435,19 @@ fn kind_of(essence: &str) -> Option<Kind> {
     match essence {
         "text/markdown" | "text/x-markdown" => Some(Kind::Markdown),
         "text/html" | "application/xhtml+xml" => Some(Kind::Html),
-        "application/json" | "application/xml" | "application/javascript"
-        | "application/x-javascript" | "application/ecmascript" | "application/typescript"
-        | "application/yaml" | "application/x-yaml" | "application/toml" | "application/x-sh"
-        | "application/x-ndjson" | "application/jsonl" | "application/sql"
+        "application/json"
+        | "application/xml"
+        | "application/javascript"
+        | "application/x-javascript"
+        | "application/ecmascript"
+        | "application/typescript"
+        | "application/yaml"
+        | "application/x-yaml"
+        | "application/toml"
+        | "application/x-sh"
+        | "application/x-ndjson"
+        | "application/jsonl"
+        | "application/sql"
         | "application/graphql" => Some(Kind::Text),
         _ if essence.starts_with("text/")
             || essence.ends_with("+json")

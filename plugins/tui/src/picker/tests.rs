@@ -38,7 +38,7 @@ fn sessions(count: usize) -> Vec<PickItem> {
         .collect()
 }
 
-const DEFAULT_KEYS: &str = "\u{2191}\u{2193} choose \u{b7} Enter select \u{b7} Esc cancel";
+const DEFAULT_KEYS: &str = "\u{2191}\u{2193} choose   Enter select   Esc cancel";
 
 /// The edge teaches the keys the box answers to, so it reads the keymap: the
 /// defaults are the line it has always carried, and a moved key is named.
@@ -51,7 +51,7 @@ fn the_edge_names_the_keys_the_box_answers_to() {
     keys[KeyAction::PickerPrevious as usize] = vec![crate::keymap::Key::parse("ctrl+p").unwrap()];
     assert_eq!(
         keys_line(&Keymap::from_keys(keys), false),
-        "Ctrl+P/Ctrl+N choose \u{b7} Enter select \u{b7} Esc cancel",
+        "Ctrl+P/Ctrl+N choose   Enter select   Esc cancel",
         "no arrow is bound, so the keys are named"
     );
 }

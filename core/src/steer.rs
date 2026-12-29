@@ -244,14 +244,17 @@ impl Steering {
         Ok(turn)
     }
 
-    /// The words of the oldest input still waiting with what they name, where they came
+    /// The words of the oldest input still waiting with what was typed for them, what they name, where they came
     /// from, and what it is listed as. It goes on waiting until it is [`read`](Self::read).
-    pub(crate) fn next(&self) -> Option<(String, Names, Option<String>, Option<QueueId>)> {
+    pub(crate) fn next(&self) -> Option<(String, String, Names, Option<String>, Option<QueueId>)> {
         let inbox = self.inbox();
         let waits = inbox.pending.front()?;
-        let Input { text, from, .. } = &waits.input;
+        let Input {
+            text, from, typed, ..
+        } = &waits.input;
+        let typed = typed.as_ref().unwrap_or(text).clone();
         let listed = waits.queue_id.clone();
-        Some((text.clone(), waits.names(), from.clone(), listed))
+        Some((text.clone(), typed, waits.names(), from.clone(), listed))
     }
 
     /// Take the oldest input for the turn, if it is still the one listed as `id`: a

@@ -6427,7 +6427,18 @@
           },
           "type": "array"
         },
+        "decline": {
+          "description": "What the key that refuses does, such as `Back`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "multiple": {
+          "type": "boolean"
+        },
+        "one_line": {
+          "description": "Whether a free-form answer is one line.",
           "type": "boolean"
         },
         "only_choices": {
@@ -6465,6 +6476,21 @@
         },
         "question_id": {
           "$ref": "#/$defs/QuestionId"
+        },
+        "refused": {
+          "description": "Whether the warning says what was wrong with the answer before.",
+          "type": "boolean"
+        },
+        "secret": {
+          "description": "Whether the answer is a secret, so that the field shows only how much was typed. A\nsurface that cannot hide it does not show the question.",
+          "type": "boolean"
+        },
+        "submit": {
+          "description": "What the key that answers does, in a word or two, such as `Check`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "title": {
           "type": [

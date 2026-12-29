@@ -41,9 +41,8 @@ fn the_main_part_is_preferred_when_it_has_enough_in_it() {
 #[test]
 fn a_menu_beside_the_only_article_goes() {
     let long = "word ".repeat(60);
-    let page = format!(
-        "<main><aside>Menu</aside><article><h1>T</h1><p>{long}</p></article></main>"
-    );
+    let page =
+        format!("<main><aside>Menu</aside><article><h1>T</h1><p>{long}</p></article></main>");
     assert!(!text(&page).contains("Menu"));
     let page = format!("<main><h1>T</h1><article><p>{long}</p></article></main>");
     assert!(text(&page).contains("# T"));
@@ -87,7 +86,10 @@ fn hidden_elements_are_left_out_whatever_they_are() {
         "<img hidden alt=SECRET src=/x>",
     ] {
         let text = text(&format!("<body><p>Seen</p>{hidden}</body>"));
-        assert!(text.contains("Seen") && !text.contains("SECRET"), "{hidden}: {text}");
+        assert!(
+            text.contains("Seen") && !text.contains("SECRET"),
+            "{hidden}: {text}"
+        );
     }
 }
 
@@ -188,7 +190,10 @@ fn a_picture_is_what_it_shows() {
         "![A chart](https://a.com/p.png)"
     );
     assert_eq!(text("<p>x<img src=/p.png></p>"), "x");
-    assert_eq!(text("<img src='data:image/png;base64,AAAA' alt=Dot>"), "Dot");
+    assert_eq!(
+        text("<img src='data:image/png;base64,AAAA' alt=Dot>"),
+        "Dot"
+    );
 }
 
 #[test]
@@ -204,25 +209,43 @@ fn a_page_built_as_a_trap_is_not_followed() {
 fn a_page_that_would_keep_the_parser_busy_is_refused() {
     let base = Url::parse("https://a.com/").expect("an address");
     let again: String = (0..2_000).map(|n| format!("<b id={n}>")).collect();
-    let inside = |inside: &str| format!("<svg><style>{inside}");
-    let deep = "<div title='</div>'>".repeat(30_000);
+    // The parser ignores the end tags in these tables, so the `b`s stay open.
+    let in_tables: String = (0..1_000)
+        .map(|n| format!("<b a={n}><table><td></b></table>"))
+        .collect();
     for page in [
-        "<div>".repeat(30_000),
-        "<div></x>".repeat(30_000),
-        "<div><!--><div>-->".repeat(30_000),
-        inside(&"<div>".repeat(30_000)),
-        format!("{again}{}", "<p>x".repeat(10_000)),
-        deep,
+        format!("<p>{again}{}", "</p><p>x".repeat(1_000)),
+        format!("<div>{in_tables}</div>{}", "<p>x</p>".repeat(10_000)),
+        format!("{}{}", "<blockquote>".repeat(200), "x<br>".repeat(20_000)),
+        format!("{}<pre>{}", "<ul><li>".repeat(60), "x\n".repeat(50_000)),
     ] {
         assert_eq!(from_html(&page, &base), None, "{}", &page[..40]);
     }
     for page in [
         "<div>a</div>".repeat(30_000),
         "<p><b>a</b>".repeat(30_000),
+        "<ul><li>a<ul><li>b</ul></ul>".repeat(10_000),
         format!("<script>{}</script>", "'<div>'".repeat(30_000)),
         format!("<!-- {} -->", "<div>".repeat(30_000)),
+        format!("<template><p>é</p></template>{}", "é".repeat(3_000)),
         "<img src=a><br>".repeat(30_000),
     ] {
         assert!(from_html(&page, &base).is_some(), "{}", &page[..40]);
     }
+}
+
+#[test]
+fn text_that_a_reader_does_not_see_is_left_out_however_it_is_hidden() {
+    for hidden in [
+        "aria-hidden=TRUE",
+        "style='display:none ! important'",
+        "style='display: none/**/'",
+        "style='visibility:hidden'",
+    ] {
+        assert_eq!(text(&format!("<p>a</p><p {hidden}>b</p>")), "a", "{hidden}");
+    }
+    assert_eq!(
+        tidy("a\u{3164}\u{34f}\u{e0101}b 👩\u{200d}💻"),
+        "ab 👩\u{200d}💻"
+    );
 }

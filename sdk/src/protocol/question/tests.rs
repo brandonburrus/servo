@@ -341,3 +341,50 @@ fn a_page_with_a_line_of_a_later_version_still_reads() {
     let look = QuestionLine::text("Look");
     assert_eq!(page.sections[0].lines, [QuestionLine::Unknown, look]);
 }
+
+#[test]
+fn a_secret_is_only_written_out_where_it_is_sent() {
+    let reply = QuestionReply::Secret(SecretAnswer::new("k-123"));
+    assert!(!format!("{reply:?}").contains("k-123"));
+    let json = serde_json::to_value(&reply).unwrap();
+    assert_eq!(json, serde_json::json!({ "secret": "k-123" }));
+    let read: QuestionReply = serde_json::from_value(json).unwrap();
+    assert_eq!(read, reply);
+}
+
+#[test]
+fn a_question_for_a_secret_is_one_field_on_one_line() {
+    let asked = || QuestionRequest::new("Key?").with_secret();
+    let look = asked().validate().unwrap().look;
+    assert!(look.secret && look.one_line);
+    let choices = asked().with_choices(vec!["A".to_owned()], false);
+    assert!(choices.validate().is_err());
+    assert!(asked().with_allow_blank(true).validate().is_err());
+}
+
+#[test]
+fn what_a_box_says_beside_its_question_is_on_one_line() {
+    let asked = || QuestionRequest::new("Key?");
+    let good = asked()
+        .with_keys("Check", "Back")
+        .with_refusal(Some("No.".to_owned()));
+    let look = good.validate().unwrap().look;
+    assert!(look.refused);
+    assert_eq!(look.submit.as_deref(), Some("Check"));
+    assert_eq!(look.decline.as_deref(), Some("Back"));
+    assert!(!asked().with_refusal(None).look.refused);
+    let refusal = asked().with_refusal(Some("a\nb".to_owned()));
+    assert!(refusal.validate().is_err());
+    assert!(asked().with_keys("a\nb", "c").validate().is_err());
+    assert!(asked().with_keys("a", "b\rc").validate().is_err());
+}
+
+#[test]
+fn only_an_answer_is_one() {
+    let yes = QuestionReply::Answered("yes".to_owned());
+    assert_eq!(Asked::Answered(yes.clone()).answer().unwrap(), yes);
+    let why = |asked: Asked| asked.answer().unwrap_err().to_string();
+    assert!(why(Asked::Declined).contains("declined"));
+    assert!(why(Asked::Cancelled).contains("cancelled"));
+    assert!(why(Asked::Nobody("gone".to_owned())).contains("gone"));
+}

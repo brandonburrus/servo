@@ -10,7 +10,7 @@ use htmd::node::Node;
 use htmd::options::{BulletListMarker, HrStyle, NestingDepthLimit, Options};
 use htmd::{Element, HtmlToMarkdown};
 use reqwest::Url;
-use servo_agent_sdk::{display_safe, is_invisible};
+use servo_agent_sdk::{display_safe, is_hidden as is_unseen};
 
 mod cost;
 
@@ -42,6 +42,9 @@ pub(crate) fn from_html(html: &str, base: &Url) -> Option<Readable> {
     }
     let tree = HtmlToMarkdown::new().html_to_tree(html).ok()?;
     let root = tree.root();
+    if !cost::is_flat(&root, DEEPEST) {
+        return None;
+    }
     let mut tags = BTreeSet::new();
     let mut title = None;
     let mut declared = None;
@@ -114,7 +117,8 @@ pub(crate) fn tidy(text: &str) -> String {
     let mut empty = 0;
     let mut above = None;
     for line in safe.lines() {
-        let seen = |c: char| !is_invisible(c);
+        // Scripts and emoji need a joiner, and a tab or another space is seen well enough.
+        let seen = |c: char| c.is_whitespace() || is_joiner(c) || !is_unseen(c);
         let line = if line.chars().all(seen) {
             line.trim_end().to_owned()
         } else {
@@ -152,6 +156,10 @@ pub(crate) fn tidy(text: &str) -> String {
     }
     out.truncate(out.trim_end().len());
     out
+}
+
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe0e}' | '\u{fe0f}')
 }
 
 /// How far in the item of a list starts that `line` is.
@@ -219,7 +227,9 @@ fn is_hidden(node: &Node<'_>) -> bool {
     }
     let is_off = |value: &str| !value.eq_ignore_ascii_case("until-found");
     if node.attr("hidden").is_some_and(|value| is_off(&value))
-        || node.attr("aria-hidden").as_deref() == Some("true")
+        || node
+            .attr("aria-hidden")
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
     {
         return true;
     }
@@ -229,7 +239,12 @@ fn is_hidden(node: &Node<'_>) -> bool {
                 return false;
             };
             let value = value.trim().to_ascii_lowercase();
-            let value = value.trim_end_matches("!important").trim_end();
+            // `none ! important` and `none/**/` are `none` too.
+            let value = value
+                .split(['!', '/'])
+                .next()
+                .unwrap_or_default()
+                .trim_end();
             match name.trim().to_ascii_lowercase().as_str() {
                 "display" => value == "none",
                 "visibility" => value == "hidden",
@@ -244,7 +259,7 @@ fn is_hidden(node: &Node<'_>) -> bool {
 }
 
 fn above<'a>(node: &Node<'a>) -> impl Iterator<Item = Node<'a>> {
-    std::iter::successors(node.parent(), Node::parent)
+    std::iter::successors(node.parent(), Node::parent).take(DEEPEST)
 }
 
 fn is_in(node: &Node<'_>, tag: &str) -> bool {
@@ -438,7 +453,9 @@ fn language(pre: &Node<'_>) -> Option<String> {
         .chain(inner)
         .chain(around)
         .find_map(|node| {
-            let said = node.attr("data-language").or_else(|| node.attr("data-lang"));
+            let said = node
+                .attr("data-language")
+                .or_else(|| node.attr("data-lang"));
             if let Some(said) = said {
                 return Some(said.to_string());
             }

@@ -415,6 +415,7 @@ let everyType: [String: any Codable.Type] = [
     "SandboxPosture": Servo.SandboxPosture.self,
     "SayOnPage": Servo.SayOnPage.self,
     "SearchSessions": Servo.SearchSessions.self,
+    "SecretAnswer": Servo.SecretAnswer.self,
     "SeeSession": Servo.SeeSession.self,
     "SendInput": Servo.SendInput.self,
     "SendUnsent": Servo.SendUnsent.self,

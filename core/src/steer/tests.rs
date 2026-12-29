@@ -161,7 +161,7 @@ fn an_input_waits_until_it_is_read() {
         excerpts: Vec::new(),
         elsewhere: None,
     };
-    let next = ("see @a".to_owned(), names, None, None);
+    let next = ("see @a".to_owned(), "see @a".to_owned(), names, None, None);
     assert_eq!(steering.next(), Some(next.clone()));
     assert_eq!(steering.next(), Some(next));
     assert_eq!(steering.close(), vec![first(), said("second")]);

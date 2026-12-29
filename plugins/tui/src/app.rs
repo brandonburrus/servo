@@ -16,8 +16,8 @@ use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, BrowserCell, CallId, ContentPart, Escalation,
     Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, NetworkGrant, NoticeKind,
     PermissionAnswer, PermissionId, QuestionId, QuestionLook, QuestionReply, ReapOutcome,
-    StartupQuestion, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
-    Warning,
+    SecretAnswer, StartupQuestion, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage,
+    WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
     CHATS_DIR, CommandLevel, Delivery, MentionedFile, Notifications, StreamItem,
@@ -2965,7 +2965,10 @@ impl App {
                     question.context.paste(text);
                 }
             } else {
-                question.answer.paste(text);
+                match question.look.one_line {
+                    true => question.answer.insert(&text.replace(['\n', '\r'], " ")),
+                    false => question.answer.paste(text),
+                }
                 question.blank = false;
             }
         } else if let Some(screen) = &mut self.agents {
@@ -4042,7 +4045,8 @@ impl App {
         let editing = !choice || context;
         match keymap.question(key) {
             Some(KeyAction::QuestionNewline | KeyAction::Newline) => {
-                if editing {
+                let one_line = self.question.as_ref().is_some_and(|it| it.look.one_line);
+                if editing && !one_line {
                     self.edit_question(|answer| answer.insert("\n"));
                 }
                 Action::None
@@ -4229,6 +4233,10 @@ impl App {
                 return Action::None;
             }
             let answer = question.answer.draft().text;
+            if question.look.secret {
+                let secret = SecretAnswer::new(answer.trim());
+                return self.resolve_question(QuestionReply::Secret(secret));
+            }
             return self.resolve_question(QuestionReply::Answered(answer));
         }
         let choices: Vec<String> = if question.multiple {

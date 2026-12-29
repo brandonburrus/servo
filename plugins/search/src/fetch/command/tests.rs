@@ -109,7 +109,10 @@ async fn a_page_is_printed_and_comes_from_its_file_the_next_time() {
     let address = site.at("/x").to_string();
     let (code, said, failed) = run(&fetch, &session, &[&address]).await;
     assert_eq!((code, failed.as_str()), (0, ""));
-    assert!(said.starts_with("Web page, read 20") && said.contains("\n# One\n"), "{said}");
+    assert!(
+        said.starts_with("Web page, read 20") && said.contains("\n# One\n"),
+        "{said}"
+    );
     let file = session.home.path().join("plugins/search/pages/1.md");
     assert_eq!(std::fs::read_to_string(file).expect("the page"), "# One");
     assert!(site.asked.lock().expect("the log").len() == 1);
@@ -123,7 +126,10 @@ async fn a_long_page_names_its_file_through_the_session() {
     let site = Site::answering(vec![html(body.as_bytes())]).await;
     let session = Arc::new(Session::new());
     let (_, said, _) = run(&fetch(None), &session, &[site.at("/x").as_str()]).await;
-    assert!(said.contains("\n  $SESSION/plugins/search/pages/1.md\n"), "{said}");
+    assert!(
+        said.contains("\n  $SESSION/plugins/search/pages/1.md\n"),
+        "{said}"
+    );
     assert!(said.contains("\n1     Top\n") && !said.contains("word"));
     let elsewhere = name_of(Path::new("/a/b"), Some(Path::new("/c")));
     assert_eq!(elsewhere, "/a/b");
@@ -142,7 +148,10 @@ async fn wrong_arguments_and_refused_addresses_are_told() {
     ] {
         let (code, out, failed) = run(&fetch, &session, argv).await;
         assert_eq!((code, out.as_str()), (2, ""), "{argv:?}");
-        assert!(failed.starts_with("fetch: ") && failed.contains(said), "{failed}");
+        assert!(
+            failed.starts_with("fetch: ") && failed.contains(said),
+            "{failed}"
+        );
     }
 }
 
@@ -171,7 +180,10 @@ async fn a_page_that_needs_a_browser_comes_through_the_service() {
     let fetch = fetch(Some(Ok(("Tavily".to_owned(), page))));
     let (code, said, _) = run(&fetch, &Arc::new(session), &[site.at("/x").as_str()]).await;
     assert_eq!(code, 0);
-    assert!(said.contains(" through Tavily. ") && said.contains("\nRendered\n"), "{said}");
+    assert!(
+        said.contains(" through Tavily. ") && said.contains("\nRendered\n"),
+        "{said}"
+    );
     assert_eq!(
         *told.lock().expect("told"),
         ["Read localhost through Tavily, because the page needs a browser"]
@@ -180,7 +192,10 @@ async fn a_page_that_needs_a_browser_comes_through_the_service() {
 
 #[tokio::test]
 async fn without_a_service_the_model_is_told_to_look_elsewhere() {
-    for (served, more) in [(None, "paste it."), (Some(Err("Tavily failed.".to_owned())), "failed.")] {
+    for (served, more) in [
+        (None, "paste it."),
+        (Some(Err("Tavily failed.".to_owned())), "failed."),
+    ] {
         let site = Site::answering(vec![html(SHELL)]).await;
         let session = Arc::new(Session::new());
         let (code, _, failed) = run(&fetch(served), &session, &[site.at("/x").as_str()]).await;
@@ -195,7 +210,10 @@ async fn it_stops_when_the_call_does() {
     let invocation = Invocation::new(words(&["a.com"]), PathBuf::from("/"));
     invocation.cancel.cancel();
     let io = CommandIo::new(tokio::io::sink(), tokio::io::sink());
-    assert_eq!(fetch(None).invoke(invocation, io).await.expect("it ran"), 130);
+    assert_eq!(
+        fetch(None).invoke(invocation, io).await.expect("it ran"),
+        130
+    );
 }
 
 #[tokio::test]
@@ -204,7 +222,8 @@ async fn only_an_address_that_nobody_vouched_for_is_checked() {
     command.known.typed("see a.com/x", None);
     for (argv, effect) in [
         (&["https://a.com/x#y"][..], CommandEffect::Session),
-        (&["--new", "a.com/x"], CommandEffect::Session),
+        (&["a.com/x"], CommandEffect::Session),
+        (&["--new", "a.com/x"], CommandEffect::Acts),
         (&["https://a.com/x?q=1"], CommandEffect::Acts),
         (&["https://b.com"], CommandEffect::Acts),
         // These are refused, and a question about them would change nothing.
@@ -220,7 +239,9 @@ async fn only_an_address_that_nobody_vouched_for_is_checked() {
 #[tokio::test]
 async fn only_what_the_owner_wrote_themselves_is_remembered() {
     let says = |from: Option<&str>| {
-        UserMessageInput::new("Read https://a.com/x").with_from(from.map(str::to_owned))
+        UserMessageInput::new("Read https://a.com/x and\nhttps://file.com/")
+            .with_from(from.map(str::to_owned))
+            .with_typed("Read https://a.com/x\n\n<stdin>\nhttps://pipe.com/\n</stdin>")
     };
     for (origin, from, is_known) in [
         (Some(WorkOrigin::Owner), None, true),
@@ -240,6 +261,12 @@ async fn only_what_the_owner_wrote_themselves_is_remembered() {
         assert_eq!(answer, UserMessageAnswer::unchanged());
         let address = Address::read("a.com/x").expect("an address");
         assert_eq!(hook.0.has(&address), is_known, "{origin:?} {from:?}");
+        for other in ["file.com", "pipe.com"] {
+            assert!(
+                !hook.0.has(&Address::read(other).expect("an address")),
+                "{other}"
+            );
+        }
     }
 }
 

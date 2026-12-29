@@ -2,6 +2,14 @@
 
 ## 2026-12-29
 
+- The model can [read a web page](tech/web-pages.md) with `fetch` (`S152`, [ADR-0152](adr/0152-an-address-the-owner-gave-is-opened-without-a-check.md)). An address that the owner typed or a search
+  found opens without a permission check, and one that needs a browser comes through the owner's search service. The `user_message` hook now has what the owner typed by itself.
+- The model can [search the web](tech/web-search.md) through Tavily, Firecrawl, Exa, or the owner's own SearXNG server (`S1010`, `S151`, `S951`, `S952`). The first search asks for a
+  service and its key. The keyless trial and its halt wait for Exa's answer (`S953`), so the first box has no trial yet. The settings are under `experimental` until release.
+- `CommandIo::ask_question` says how a question ended, in place of one error for every end but an answer, and a plugin's command can
+  [ask for a secret](tech/plugin-system.md). **Breaking** for the SDK. The protocol of a session's socket is `4`.
+- The lines around the prompt no longer [join what they say with a dot](DESIGN.md#the-attention-line), as the owner asked: a hint is a short sentence that
+  names its command, as in `2 memories to approve, review them with /memory`, and a list of keys has wider gaps.
 - A sandboxed command can read the files of [automations](tech/automations.md) and their scripts, and still write none of them. The owner was asked to leave the sandbox
   for a `cat` of what `automation show` prints anyway. What Servo keeps beside them stays closed.
 - A diagram with [no room for the texts beside its lines](DESIGN.md) has numbers there and lists the texts below

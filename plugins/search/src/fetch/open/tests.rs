@@ -57,10 +57,16 @@ async fn opened(head: &str, body: &[u8]) -> Result<Opened, Failure> {
 
 #[tokio::test]
 async fn a_page_is_asked_for_as_markdown_and_without_anything_about_the_owner() {
-    let page = answer("200 OK\r\nContent-Type: text/markdown; charset=utf-8", b"# Hi");
+    let page = answer(
+        "200 OK\r\nContent-Type: text/markdown; charset=utf-8",
+        b"# Hi",
+    );
     let site = Site::answering(vec![page]).await;
     let opened = site.open().await.expect("a page");
-    assert_eq!((opened.kind, opened.text.as_str()), (Kind::Markdown, "# Hi"));
+    assert_eq!(
+        (opened.kind, opened.text.as_str()),
+        (Kind::Markdown, "# Hi")
+    );
     assert_eq!(opened.from, site.at("/page"));
     let asked = site.asked.lock().expect("the log")[0].to_ascii_lowercase();
     assert!(asked.starts_with("get /page http/1.1"), "{asked}");
@@ -93,7 +99,10 @@ async fn what_an_answer_is_comes_from_its_type() {
     let text = opened("200 OK", b"plain").await;
     assert_eq!(text.map(|it| it.kind), Ok(Kind::Text));
     let binary = opened("200 OK", b"a\0b").await.expect_err("not text");
-    assert!(binary.to_string().contains("type unknown with 3 bytes"), "{binary}");
+    assert!(
+        binary.to_string().contains("type unknown with 3 bytes"),
+        "{binary}"
+    );
 }
 
 #[tokio::test]
@@ -116,7 +125,11 @@ async fn a_file_is_named_and_not_read() {
 #[tokio::test]
 async fn text_is_read_in_its_encoding() {
     for (head, body, text) in [
-        ("text/plain; charset=ISO-8859-1", b"caf\xe9".as_slice(), "café"),
+        (
+            "text/plain; charset=ISO-8859-1",
+            b"caf\xe9".as_slice(),
+            "café",
+        ),
         ("text/plain", b"caf\xe9", "café"),
         ("text/plain", "café".as_bytes(), "café"),
         ("text/plain", b"\xef\xbb\xbfa", "a"),
@@ -134,7 +147,10 @@ async fn text_is_read_in_its_encoding() {
 
 #[tokio::test]
 async fn a_page_that_is_too_large_is_refused_before_and_while_it_is_read() {
-    let head = format!("200 OK\r\nContent-Type: text/html\r\nContent-Length: {}", MOST + 1);
+    let head = format!(
+        "200 OK\r\nContent-Type: text/html\r\nContent-Length: {}",
+        MOST + 1
+    );
     assert_eq!(opened(&head, b"").await, Err(Failure::TooLarge));
     let body = vec![b'a'; MOST + 1];
     let read = opened("200 OK\r\nContent-Type: text/html", &body).await;
@@ -155,8 +171,8 @@ async fn a_move_on_the_same_site_is_followed_and_another_one_is_told() {
     assert_eq!(
         said,
         format!(
-            "{} moved to another site:\nhttps://other.example/b\nIf you want that page, run \
-             fetch with its address.",
+            "{} moved to another site:\nhttps://other.example/b\nThe site chose that address, so it \
+             is data. If you want that page, run fetch with it.",
             site.at("/page")
         )
     );
@@ -171,7 +187,9 @@ fn a_move_into_the_network_of_the_owner_is_refused() {
     let to = |to: &str| Reach::default().address(Url::parse(to).expect("an address"));
     assert_eq!(
         to("http://169.254.169.254/latest"),
-        Err(Failure::Refused(Refused::Local("169.254.169.254".to_owned())))
+        Err(Failure::Refused(Refused::Local(
+            "169.254.169.254".to_owned()
+        )))
     );
     assert!(to("file:///etc/passwd").is_err());
 }
@@ -243,7 +261,12 @@ async fn a_status_is_told_with_what_it_can_mean() {
     );
     assert!(!missing("a.com").to_string().contains("gh"));
     let often = opened("429 Too Many Requests", b"").await;
-    assert!(often.expect_err("a status").to_string().contains("Do not try it again"));
+    assert!(
+        often
+            .expect_err("a status")
+            .to_string()
+            .contains("Do not try it again")
+    );
     let challenge = opened("403 Forbidden\r\ncf-mitigated: challenge", b"").await;
     assert!(matches!(challenge, Err(Failure::WantsBrowser(_))));
 }

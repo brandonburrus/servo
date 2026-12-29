@@ -564,6 +564,26 @@ pub trait SessionRefresher: Send + Sync {
         let _ = model;
         Ok(None)
     }
+
+    /// The settings of `plugin` as config has them now.
+    fn plugin_settings(&self, plugin: &str) -> Result<serde_json::Map<String, serde_json::Value>> {
+        let _ = plugin;
+        Err(Error::Other(
+            "this session cannot read the config".to_owned(),
+        ))
+    }
+
+    /// Write settings of `plugin` to the user config, and say which file that is.
+    fn save_plugin_settings(
+        &self,
+        plugin: &str,
+        settings: &[(Vec<String>, serde_json::Value)],
+    ) -> Result<PathBuf> {
+        let _ = (plugin, settings);
+        Err(Error::Other(
+            "this session cannot change the config".to_owned(),
+        ))
+    }
 }
 
 /// What a session is configured with once, when it is created.
@@ -3599,18 +3619,21 @@ impl Session {
     }
 
     /// Run the user-message point, with configured handlers seeing the edits the
-    /// plugin hooks made to the input. Input that came `from` somewhere else is said to be
+    /// plugin hooks made to the input, of which the owner typed `typed`. Input that came `from` somewhere else is said to be
     /// from outside, whatever its `source`. What the handlers give the model comes with the
     /// verdict, to be read after the message if that is recorded.
     async fn user_message_hooks(
         &self,
         input: &mut String,
+        typed: &str,
         source: &str,
         from: Option<&str>,
         cancel: &CancellationToken,
     ) -> (Verdict, Vec<HookText>) {
         let from = from.map(str::to_owned);
-        let read = UserMessageInput::new(std::mem::take(input)).with_from(from.clone());
+        let read = UserMessageInput::new(std::mem::take(input))
+            .with_from(from.clone())
+            .with_typed(typed);
         let asked = self.hooks.run_user_message_for_model(read, Some(cancel));
         let (edited, verdict, mut said) = asked.await;
         *input = edited.input;
@@ -4406,7 +4429,7 @@ impl Session {
     ) -> ControlFlow<Verdict, bool> {
         let mut delivered = false;
         while !cancel.is_cancelled()
-            && let Some((text, names, from, queue_id)) = self.turn.steering.next()
+            && let Some((text, typed, names, from, queue_id)) = self.turn.steering.next()
         {
             // An interrupt while it is read leaves it as it was typed, for the turn that
             // the task driving the session makes of it.
@@ -4434,7 +4457,7 @@ impl Session {
             if self.hooks.has(HookPoint::UserMessage) {
                 let verdict;
                 (verdict, said) = self
-                    .user_message_hooks(&mut text, "steered", from.as_deref(), cancel)
+                    .user_message_hooks(&mut text, &typed, "steered", from.as_deref(), cancel)
                     .await;
                 // A cancel that landed while the hooks ran leaves the chain
                 // answering `Continue` for hooks that never finished, so the input
@@ -4623,7 +4646,10 @@ impl Session {
             };
             (text, unread, notes) = (read.text, read.warning, read.notes);
         }
-        let said = match self.gate_turn(&turn_id, &mut text, &origin, cancel).await {
+        let said = match self
+            .gate_turn(&turn_id, &mut text, input, &origin, cancel)
+            .await
+        {
             ControlFlow::Break(turn) => return Ok(turn),
             ControlFlow::Continue(said) => said,
         };
@@ -4751,14 +4777,19 @@ impl Session {
         &mut self,
         turn_id: &TurnId,
         text: &mut String,
+        input: &str,
         origin: &TurnOrigin,
         cancel: &CancellationToken,
     ) -> ControlFlow<Turn, Vec<HookText>> {
         let mut said = Vec::new();
         if matches!(origin, TurnOrigin::User { .. }) && self.hooks.has(HookPoint::UserMessage) {
+            let typed = match origin {
+                TurnOrigin::User { typed, .. } => typed.as_deref().unwrap_or(input),
+                _ => input,
+            };
             let verdict;
             (verdict, said) = self
-                .user_message_hooks(text, "user", origin.from(), cancel)
+                .user_message_hooks(text, typed, "user", origin.from(), cancel)
                 .await;
             if cancel.is_cancelled() {
                 return ControlFlow::Break(self.finish_unread(turn_id, origin).await);

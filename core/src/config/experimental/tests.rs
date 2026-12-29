@@ -265,6 +265,14 @@ fn an_unreleased_setting_is_written_where_it_works() {
 }
 
 #[test]
+fn a_setting_below_an_unreleased_one_is_written_with_it() {
+    let key = placed_path(&["search", "searxng", "url"]);
+    assert_eq!(key, ["experimental", "search", "searxng", "url"]);
+    assert_eq!(placed_path(&["search", "disabled"]), ["search", "disabled"]);
+    assert_eq!(placed_path(&["search"]), ["search"]);
+}
+
+#[test]
 fn a_released_setting_works_at_the_root_and_under_the_block() {
     assert_eq!(written_key("update.auto"), "update.auto");
     let on = |config: Value| {

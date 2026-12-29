@@ -1372,7 +1372,7 @@ fn unsent_lines_dock_above_the_queue_and_each_says_so() {
         ..queued_view(&blocks, &Status::Idle, &[])
     };
     let drawn = drawn_at(&narrow, 30, 16);
-    assert!(drawn.contains("◆ Not sent · a line"), "{drawn}");
+    assert!(drawn.contains("◆ Not sent: a line"), "{drawn}");
     assert_eq!(dock_rows::<String>(&[], &["a".to_owned()], &[]), 1);
     assert_eq!(dock_rows(&["a"], &["b", "c", "d"], &["e"]), 7);
 }
@@ -1402,7 +1402,7 @@ fn a_message_that_is_open_is_named_on_the_field() {
         (
             open(false, 2, false),
             Status::Idle,
-            "╭─ Editing queued message · 2 files ─",
+            "╭─ Editing queued message with 2 files ─",
             Role::Queued,
             None,
             "Enter Send  Esc Cancel",
@@ -1410,7 +1410,7 @@ fn a_message_that_is_open_is_named_on_the_field() {
         (
             open(true, 1, false),
             Status::Idle,
-            "╭─ Editing unsent message · 1 file ─",
+            "╭─ Editing unsent message with 1 file ─",
             Role::Warn,
             None,
             "Enter Send  Esc Cancel",
@@ -8343,6 +8343,44 @@ fn a_question_shows_its_warning_and_offers_no_context_with_only_choices() {
     let hints = frame.row(23);
     assert!(hints.contains("Enter Choose"), "{hints}");
     assert!(!hints.contains("Context"), "{hints}");
+}
+
+/// The field of a secret shows how long it is and never what it is, and the box has the words
+/// of whoever asks for what its keys do.
+#[test]
+fn a_question_for_a_secret_shows_only_how_long_it_is() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let text = "Make a key at https://a.com and paste it here.\nThe model never sees it.";
+    let mut q = owner_question(text, Some("Set up web search: Tavily"), &[], false);
+    q.look.secret = true;
+    q.look.one_line = true;
+    q.look.submit = Some("Check".to_owned());
+    q.look.decline = Some("Back".to_owned());
+    q.look.refused = true;
+    q.look.warning = Some("Tavily did not accept this key.".to_owned());
+    for key in ["", "k", "secret-key-123"] {
+        q.answer = crate::input::Input::default();
+        q.answer.insert(key);
+        let mut screen = view(&blocks, &status);
+        screen.question = Some(&q);
+        screen.hide_timers = true;
+        let frame = probe_at(&screen, 80, 24);
+        let drawn = drawn_at(&screen, 80, 24);
+        let shown = match key.len() {
+            0 => "Paste it here",
+            1 => "1 character ",
+            _ => "14 characters",
+        };
+        assert!(drawn.contains(shown), "{drawn}");
+        assert!(!drawn.contains("secret-key"), "{drawn}");
+        let (x, y) = frame.find("Tavily did not accept");
+        assert_eq!(frame.hue(x, y), hue(Role::Alert));
+        let hints = frame.row(23);
+        assert!(hints.contains("Enter Check"), "{hints}");
+        assert!(hints.contains("Esc Back"), "{hints}");
+        assert!(!hints.contains("Newline"), "{hints}");
+    }
 }
 
 /// A multi-select question marks its choices like a Markdown task list, keeps the

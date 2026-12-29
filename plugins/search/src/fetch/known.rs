@@ -33,11 +33,7 @@ impl Known {
     }
 
     /// Remember what a search found.
-    pub(crate) fn found<'a>(
-        &self,
-        urls: impl IntoIterator<Item = &'a str>,
-        folder: Option<&Path>,
-    ) {
+    pub(crate) fn found<'a>(&self, urls: impl IntoIterator<Item = &'a str>, folder: Option<&Path>) {
         let urls = urls.into_iter().filter_map(|url| Address::read(url).ok());
         self.add(urls, folder);
     }
@@ -90,9 +86,14 @@ fn addresses(text: &str) -> impl Iterator<Item = Address> + '_ {
             // `[text](address)` and `(address)`.
             let inner = word.rsplit_once("](").map_or(word, |(_, address)| address);
             let inner = inner.trim_start_matches(['(', '[', '{', '\'', '*', '_']);
-            let ended = inner.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '*', ']', '}', '…']);
+            let ended =
+                inner.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '*', ']', '}', '…']);
             let is_open = ended.matches('(').count() >= ended.matches(')').count();
-            let closed = if is_open { ended } else { ended.trim_end_matches([')', '.', ',']) };
+            let closed = if is_open {
+                ended
+            } else {
+                ended.trim_end_matches([')', '.', ','])
+            };
             closed
         })
         .filter(|word| is_address(word))

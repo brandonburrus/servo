@@ -154,3 +154,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0145 | [A pull request may merge without the newest main, and CodeQL runs at night](0145-main-tests-what-was-merged-together.md) | Accepted, amends 0091 | 2026-12-29 |
 | 0147 | [In auto-merge the model looks after the pull request, and Servo watches, guards, and merges](0147-the-model-looks-after-its-pull-request.md) | Accepted, supersedes 0122, amends 0144 | 2026-12-29 |
 | 0148 | [A diagram's label with no room beside its line is listed under the drawing](0148-a-label-without-room-is-listed.md) | Accepted, amends 0070 | 2026-12-29 |
+| 0152 | [An address that the owner gave is opened without a check](0152-an-address-the-owner-gave-is-opened-without-a-check.md) | Accepted | 2026-12-29 |

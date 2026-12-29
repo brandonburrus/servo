@@ -874,3 +874,11 @@ fn the_build_links_the_automations_plugin() {
         "{linked:?}"
     );
 }
+
+/// A model can only search the web in a build that links the plugin, which `servo plugin`
+/// can switch off.
+#[test]
+fn the_build_links_the_search_plugin() {
+    let id = &servo_agent_plugin_search::ID;
+    assert!(ids().contains(id), "{:?}", ids());
+}

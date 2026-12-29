@@ -1492,6 +1492,22 @@ impl SessionOps for CurrentSession {
         own.ask(question, &self.lineage.emitter, &redaction).await
     }
 
+    async fn plugin_settings(
+        &self,
+        plugin: &str,
+    ) -> Result<serde_json::Map<String, serde_json::Value>> {
+        self.lineage.hosting.place.own.plugin_settings(plugin).await
+    }
+
+    async fn save_plugin_settings(
+        &self,
+        plugin: &str,
+        settings: Vec<(Vec<String>, serde_json::Value)>,
+    ) -> Result<PathBuf> {
+        let own = &self.lineage.hosting.place.own;
+        own.save_plugin_settings(plugin, settings).await
+    }
+
     fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
         self.lineage.hosting.place.own.tell_owner(news);
     }

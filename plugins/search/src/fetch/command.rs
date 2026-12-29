@@ -8,8 +8,9 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use servo_agent_sdk::{
-    Command, CommandEffect, CommandIo, CommandSpec, Error, FaultPolicy, Invocation, NoticeKind, Result,
-    SessionCtx, SessionOps, UserMessageAnswer, UserMessageHook, UserMessageInput, WorkOrigin,
+    Command, CommandEffect, CommandIo, CommandSpec, Error, FaultPolicy, Invocation, NoticeKind,
+    Result, SessionCtx, SessionOps, UserMessageAnswer, UserMessageHook, UserMessageInput,
+    WorkOrigin,
 };
 use tokio::io::AsyncWriteExt as _;
 
@@ -125,7 +126,9 @@ impl Command for Fetch {
             return CommandEffect::Session;
         };
         match self.reach.read(&asked.address) {
-            Ok(address) if !self.known.has(&address) => CommandEffect::Acts,
+            // Asking again and again, in an order of its choice, would let a model say something
+            // to a site that has several known addresses.
+            Ok(address) if asked.is_new || !self.known.has(&address) => CommandEffect::Acts,
             _ => CommandEffect::Session,
         }
     }
@@ -149,7 +152,8 @@ impl Command for Fetch {
                 (code, io.stderr().write_all(said.as_bytes()).await)
             }
         };
-        written.map_err(|error| Error::Invalid(format!("the output could not be written: {error}")))?;
+        written
+            .map_err(|error| Error::Invalid(format!("the output could not be written: {error}")))?;
         Ok(code)
     }
 }
@@ -159,26 +163,33 @@ impl Fetch {
         let wrong = |said: String| Stopped { code: 2, said };
         let asked = asked(&invocation.argv).map_err(wrong)?;
         let session = invocation.session.as_ref();
-        if session.is_some_and(|session| has_secret(session.as_ref(), &asked.address)) {
+        let address = self.reach.read(&asked.address);
+        // As it is written, and as it would be sent.
+        let sent = address.as_ref().map(ToString::to_string);
+        let both = [asked.address, sent.unwrap_or_default()];
+        let is_secret = |session: &Arc<dyn SessionOps>| {
+            both.iter().any(|text| has_secret(session.as_ref(), text))
+        };
+        if session.is_some_and(is_secret) {
             return Err(wrong(
                 "the address has a secret in it, so it was not sent.".to_owned(),
             ));
         }
-        let address = self.reach.read(&asked.address);
         let address = address.map_err(|refused| wrong(refused.to_string()))?;
         let folder = session.and_then(|session| session.plugin_dir(crate::ID));
         let store = folder.map(|folder| Arc::new(Store::new(folder.join("pages"))));
 
         let now = SystemTime::now();
         if let Some(store) = store.clone().filter(|_| !asked.is_new) {
-            let address = address.clone();
+            let (asked, address) = (address.clone(), address.clone());
             let found = tokio::task::spawn_blocking(move || store.find(&address, now));
             if let Some(kept) = found.await.ok().flatten() {
-                return Ok(shown(&kept, session));
+                return Ok(shown(&kept, &asked, session));
             }
         }
 
         let page = self.page(&address, session).await?;
+        let asked = address.clone();
         let kept = tokio::task::spawn_blocking(move || {
             let file = store.and_then(|store| store.keep(&address, &page, now).ok());
             (page, file)
@@ -188,8 +199,16 @@ impl Fetch {
             said: "the page could not be read.".to_owned(),
         })?;
         Ok(match file {
-            Some(file) => shown(&Kept { page, file, at: now }, session),
-            None => printed(&page, &time(now), &mark(&page.text), None),
+            Some(file) => shown(
+                &Kept {
+                    page,
+                    file,
+                    at: now,
+                },
+                &asked,
+                session,
+            ),
+            None => printed(&page, &asked, &time(now), &mark(&page.text), None),
         })
     }
 
@@ -235,10 +254,10 @@ fn tell(session: &Arc<dyn SessionOps>, address: &Address, service: &str) {
     }
 }
 
-fn shown(kept: &Kept, session: Option<&Arc<dyn SessionOps>>) -> String {
+fn shown(kept: &Kept, asked: &Address, session: Option<&Arc<dyn SessionOps>>) -> String {
     let Kept { page, file, at } = kept;
     let name = name_of(file, session.and_then(|session| session.dir()).as_deref());
-    printed(page, &time(*at), &mark(&page.text), Some(&name))
+    printed(page, asked, &time(*at), &mark(&page.text), Some(&name))
 }
 
 /// How the model names `file`: through the variable that has the folder of its session.
@@ -277,10 +296,17 @@ fn mark(text: &str) -> String {
 /// Whether `address` has something in it that Servo knows as a secret, as it is written or
 /// with its `%` escapes read.
 fn has_secret(session: &dyn SessionOps, address: &str) -> bool {
-    let decoded = decoded(address);
-    [address, &decoded]
-        .iter()
-        .any(|text| session.redact_text(text) != **text)
+    let mut text = address.to_owned();
+    loop {
+        if session.redact_text(&text) != text {
+            return true;
+        }
+        let inner = decoded(&text);
+        if inner == text {
+            return false;
+        }
+        text = inner;
+    }
 }
 
 fn decoded(text: &str) -> String {
@@ -317,7 +343,10 @@ impl UserMessageHook for Typed {
         let origin = ctx.session().and_then(|session| session.work_origin());
         let is_owner = !matches!(origin, None | Some(WorkOrigin::Agent | WorkOrigin::Nested));
         if is_owner && input.from.is_none() {
-            self.0.typed(&input.input, ctx.plugin_dir().as_deref());
+            // The rest of the message can be a file, an issue, or what a command printed.
+            let typed = input.typed.as_deref().unwrap_or_default();
+            let typed = typed.split("\n\n<stdin>\n").next().unwrap_or_default();
+            self.0.typed(typed, ctx.plugin_dir().as_deref());
         }
         Ok(UserMessageAnswer::unchanged())
     }

@@ -61,7 +61,8 @@ Breaking one of these is a vulnerability.
 - **It cannot read** the common credential stores, shell histories, Servo's own secrets and config, or the environment of other programs.
 - **It has no direct network** unless the owner opened it. Servo's own commands, such as a call to an approved MCP server, run outside the sandbox.
   `fetch` does too, and keeps the same [network policy](tech/web-pages.md#what-is-never-opened).
-- **`fetch` opens no address on the owner's computer or network**, and only one that the owner typed or a search found opens without a check.
+- **`fetch` connects to no private address**, and an address that the model made up needs the owner's rule, their answer, or the reviewer. Behind a
+  proxy, the proxy decides where a name leads.
 - **More access is for one run**, and only with the owner's approval, given then or in advance.
 
 **Without a sandbox**, which today means every platform but macOS, a command can do whatever the owner's account can. Permission rules still catch
