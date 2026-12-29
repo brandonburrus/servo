@@ -393,7 +393,9 @@ impl Screen {
                     browser::Got::Found(text, rows)
                 }
                 // No field of this list has one.
-                browser::Ask::Preview(..) => continue,
+                browser::Ask::Preview(..) | browser::Ask::Copy(_) | browser::Ask::Open(_) => {
+                    continue;
+                }
             };
             asks.extend(self.list.got(got));
         }

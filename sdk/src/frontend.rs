@@ -987,6 +987,23 @@ impl Page {
         }
     }
 
+    /// A page that is only there to [ask](crate::OpenPage::ask) on, over what is on screen.
+    #[must_use]
+    pub fn to_ask_on(title: impl Into<String>) -> Self {
+        struct Nothing;
+        impl BrowserSource for Nothing {
+            fn read(&self, _: usize, _: Sheet) -> Vec<PagePart> {
+                Vec::new()
+            }
+
+            fn find(&self, _: &str) -> Vec<usize> {
+                Vec::new()
+            }
+        }
+        let bare = Browser::new(Vec::new(), Vec::new(), Vec::new()).with_bare(true);
+        Self::browser(title, bare, Nothing)
+    }
+
     /// A page of rows under `columns`, one line each.
     #[must_use]
     pub fn table(
@@ -1066,6 +1083,8 @@ pub enum PagePart {
     Note { text: String },
     /// Markdown, drawn as a reply is.
     Markdown { text: String },
+    /// Words of several colours, some of which can lead to an address.
+    Spans { spans: Vec<PromptAdornmentSpan> },
     /// A line across the page.
     Rule,
     /// What the parts after it are about.
@@ -1243,6 +1262,11 @@ impl PagePart {
             tone: Role::Prose,
             counts: Some(counts),
         }
+    }
+
+    #[must_use]
+    pub fn spans(spans: Vec<PromptAdornmentSpan>) -> Self {
+        Self::Spans { spans }
     }
 
     #[must_use]

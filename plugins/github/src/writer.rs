@@ -61,6 +61,21 @@ impl Reach {
         };
         Ok(reaches.then_some(writer))
     }
+
+    /// Whether the sign-in reaches `repository` now, for an owner who may just have chosen it.
+    pub(crate) async fn look(
+        &self,
+        account: &Account,
+        repository: &Repository,
+    ) -> Result<bool, GitHubProblem> {
+        let writer = Writer {
+            account: account.clone(),
+            repository: repository.clone(),
+        };
+        let reaches = writer.reaches().await?;
+        *self.0.lock().await = Some((Instant::now(), reaches));
+        Ok(reaches)
+    }
 }
 
 /// The owner's sign-in, for one repository on github.com.

@@ -81,12 +81,14 @@ pub(crate) fn account(safe: &Arc<Safe>, server: &Server, home: &Path) -> Account
     let slot = SecretsSlot::new();
     let store: Arc<dyn SecretStore> = safe.clone();
     slot.provide(Some(store));
-    Account::at(slot.handle(), Some(home), SERVO, server.api())
+    // No test runs the `gh` of whoever runs it.
+    let gh = Gh::at(home.join("no-gh"));
+    Account::at(slot.handle(), Some(home), SERVO, server.api(), gh)
 }
 
-const CODE: &str = r#"{"device_code":"dc","user_code":"WDJB-MJHT","expires_in":900,"interval":1,
+pub(crate) const CODE: &str = r#"{"device_code":"dc","user_code":"WDJB-MJHT","expires_in":900,"interval":1,
     "verification_uri":"https://github.com/login/device"}"#;
-const TOKENS: &str = r#"{"access_token":"ghu_new","expires_in":28800,"refresh_token":"ghr_new",
+pub(crate) const TOKENS: &str = r#"{"access_token":"ghu_new","expires_in":28800,"refresh_token":"ghr_new",
     "refresh_token_expires_in":15897600,"scope":"","token_type":"bearer"}"#;
 
 /// A GitHub where the question about the token is answered with each of `answers` in turn.
@@ -200,7 +202,7 @@ async fn without_a_keychain_there_is_no_sign_in() {
 
     let none = SecretsSlot::new();
     none.provide(None);
-    let account = Account::at(none.handle(), None, SERVO, server.api());
+    let account = Account::at(none.handle(), None, SERVO, server.api(), Gh::at("no-gh"));
     let refused = account.begin().await.expect_err("it is refused");
     assert!(matches!(refused, SignInProblem::NoStore(_)), "{refused}");
     assert_eq!(account.token(None).await, Ok(None));

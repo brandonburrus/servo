@@ -1777,6 +1777,9 @@ extension Servo {
     public struct Browser: Codable, Hashable, Sendable {
         /// What can be done on the page whatever row the person is on.
         public var actions: [Servo.PageAction]
+        /// Whether it is there only to ask on, and shows nothing itself. What was on screen
+        /// before stays around what is asked.
+        public var bare: Swift.Bool
         /// What the cells of a row are, in order.
         public var columns: [Servo.BrowserColumn]
         /// What the page says while it has no rows.
@@ -1799,6 +1802,7 @@ extension Servo {
 
         public init(
             actions: [Servo.PageAction] = [],
+            bare: Swift.Bool = false,
             columns: [Servo.BrowserColumn] = [],
             empty: [Servo.PagePart] = [],
             facts: [Servo.BrowserCell] = [],
@@ -1810,6 +1814,7 @@ extension Servo {
             workflow: Swift.String? = nil
         ) {
             self.actions = actions
+            self.bare = bare
             self.columns = columns
             self.empty = empty
             self.facts = facts
@@ -1823,6 +1828,7 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case actions
+            case bare
             case columns
             case empty
             case facts
@@ -1837,6 +1843,7 @@ extension Servo {
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             actions = try box.decodeIfPresent([Servo.PageAction].self, forKey: .actions) ?? []
+            bare = try box.decodeIfPresent(Swift.Bool.self, forKey: .bare) ?? false
             columns = try box.decodeIfPresent([Servo.BrowserColumn].self, forKey: .columns) ?? []
             empty = try box.decodeIfPresent([Servo.PagePart].self, forKey: .empty) ?? []
             facts = try box.decodeIfPresent([Servo.BrowserCell].self, forKey: .facts) ?? []
@@ -1851,6 +1858,7 @@ extension Servo {
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if actions != [] { try box.encode(actions, forKey: .actions) }
+            if bare != false { try box.encode(bare, forKey: .bare) }
             if columns != [] { try box.encode(columns, forKey: .columns) }
             if empty != [] { try box.encode(empty, forKey: .empty) }
             if facts != [] { try box.encode(facts, forKey: .facts) }
@@ -14016,30 +14024,73 @@ extension Servo {
         public var label: Swift.String
         /// What there is to know of it, beside it.
         public var note: Swift.String
+        /// The `https` address that choosing it opens in the browser. The question stays up then,
+        /// and the command hears nothing of it.
+        public var opens: Swift.String?
 
         public init(
             label: Swift.String,
-            note: Swift.String = ""
+            note: Swift.String = "",
+            opens: Swift.String? = nil
         ) {
             self.label = label
             self.note = note
+            self.opens = opens
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case label
             case note
+            case opens
         }
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             label = try box.decode(Swift.String.self, forKey: .label)
             note = try box.decodeIfPresent(Swift.String.self, forKey: .note) ?? ""
+            opens = try box.decodeIfPresent(Swift.String.self, forKey: .opens)
         }
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encode(label, forKey: .label)
             if note != "" { try box.encode(note, forKey: .note) }
+            try box.encodeIfPresent(opens, forKey: .opens)
+        }
+    }
+
+    /// A code for the person to enter somewhere else, such as on a web page.
+    ///
+    /// The surface puts it on the clipboard once it shows it, says so beside it, and does it
+    /// again when the person clicks on it. So it is never a secret.
+    public struct PageCode: Codable, Hashable, Sendable {
+        public var text: Swift.String
+        /// What there is to know of it, under it.
+        public var under: [Servo.PagePart]
+
+        public init(
+            text: Swift.String,
+            under: [Servo.PagePart] = []
+        ) {
+            self.text = text
+            self.under = under
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case text
+            case under
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            text = try box.decode(Swift.String.self, forKey: .text)
+            under = try box.decodeIfPresent([Servo.PagePart].self, forKey: .under) ?? []
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(text, forKey: .text)
+            if under != [] { try box.encode(under, forKey: .under) }
         }
     }
 
@@ -14282,6 +14333,8 @@ extension Servo {
         case note(Note)
         /// Markdown, drawn as a reply is.
         case markdown(Markdown)
+        /// Words of several colours, some of which can lead to an address.
+        case spans(Spans)
         /// A line across the page.
         case rule
         /// What the parts after it are about.
@@ -14391,6 +14444,21 @@ extension Servo {
 
             private enum CodingKeys: Swift.String, CodingKey {
                 case text
+            }
+        }
+
+        /// Words of several colours, some of which can lead to an address.
+        public struct Spans: Codable, Hashable, Sendable {
+            public var spans: [Servo.PromptAdornmentSpan]
+
+            public init(
+                spans: [Servo.PromptAdornmentSpan]
+            ) {
+                self.spans = spans
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case spans
             }
         }
 
@@ -14826,6 +14894,7 @@ extension Servo {
             case "source": self = .source(try Source(from: decoder))
             case "note": self = .note(try Note(from: decoder))
             case "markdown": self = .markdown(try Markdown(from: decoder))
+            case "spans": self = .spans(try Spans(from: decoder))
             case "rule": self = .rule
             case "heading": self = .heading(try Heading(from: decoder))
             case "field": self = .field(try Field(from: decoder))
@@ -14860,6 +14929,10 @@ extension Servo {
             case .markdown(let it):
                 var box = encoder.container(keyedBy: CodingKeys.self)
                 try box.encode("markdown", forKey: .type)
+                try it.encode(to: encoder)
+            case .spans(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("spans", forKey: .type)
                 try it.encode(to: encoder)
             case .rule:
                 var box = encoder.container(keyedBy: CodingKeys.self)
@@ -14926,6 +14999,8 @@ extension Servo {
     /// a `form` it has that instead.
     public struct PageQuestion: Codable, Hashable, Sendable {
         public var choices: [Servo.PageChoice]
+        /// A code that the person takes somewhere else, under the text.
+        public var code: Servo.PageCode?
         /// Why the last answer was not taken. To refuse one is to ask again with this.
         public var error: Swift.String?
         public var field: Servo.PageField?
@@ -14945,9 +15020,12 @@ extension Servo {
         /// What answering does, in a word, such as `Save`. The surface has its own when there
         /// is none.
         public var verb: Swift.String?
+        /// What goes on while the question is up and can end it, in a line under the choices.
+        public var waits: [Servo.PromptAdornmentSpan]
 
         public init(
             choices: [Servo.PageChoice] = [],
+            code: Servo.PageCode? = nil,
             error: Swift.String? = nil,
             field: Servo.PageField? = nil,
             form: Servo.PageForm? = nil,
@@ -14956,9 +15034,11 @@ extension Servo {
             start: Swift.Int = 0,
             text: [Servo.PagePart] = [],
             title: Swift.String = "",
-            verb: Swift.String? = nil
+            verb: Swift.String? = nil,
+            waits: [Servo.PromptAdornmentSpan] = []
         ) {
             self.choices = choices
+            self.code = code
             self.error = error
             self.field = field
             self.form = form
@@ -14968,10 +15048,12 @@ extension Servo {
             self.text = text
             self.title = title
             self.verb = verb
+            self.waits = waits
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case choices
+            case code
             case error
             case field
             case form
@@ -14981,11 +15063,13 @@ extension Servo {
             case text
             case title
             case verb
+            case waits
         }
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             choices = try box.decodeIfPresent([Servo.PageChoice].self, forKey: .choices) ?? []
+            code = try box.decodeIfPresent(Servo.PageCode.self, forKey: .code)
             error = try box.decodeIfPresent(Swift.String.self, forKey: .error)
             field = try box.decodeIfPresent(Servo.PageField.self, forKey: .field)
             form = try box.decodeIfPresent(Servo.PageForm.self, forKey: .form)
@@ -14995,11 +15079,13 @@ extension Servo {
             text = try box.decodeIfPresent([Servo.PagePart].self, forKey: .text) ?? []
             title = try box.decodeIfPresent(Swift.String.self, forKey: .title) ?? ""
             verb = try box.decodeIfPresent(Swift.String.self, forKey: .verb)
+            waits = try box.decodeIfPresent([Servo.PromptAdornmentSpan].self, forKey: .waits) ?? []
         }
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if choices != [] { try box.encode(choices, forKey: .choices) }
+            try box.encodeIfPresent(code, forKey: .code)
             try box.encodeIfPresent(error, forKey: .error)
             try box.encodeIfPresent(field, forKey: .field)
             try box.encodeIfPresent(form, forKey: .form)
@@ -15009,6 +15095,7 @@ extension Servo {
             if text != [] { try box.encode(text, forKey: .text) }
             if title != "" { try box.encode(title, forKey: .title) }
             try box.encodeIfPresent(verb, forKey: .verb)
+            if waits != [] { try box.encode(waits, forKey: .waits) }
         }
     }
 

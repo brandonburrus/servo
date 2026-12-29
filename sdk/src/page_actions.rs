@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::browser::BrowserCell;
-use crate::frontend::{Page, PagePart};
+use crate::frontend::{Page, PagePart, PromptAdornmentSpan};
 use crate::protocol::QuestionPage;
 use crate::theme::Role;
 
@@ -148,6 +148,12 @@ pub struct PageQuestion {
     /// which changes nothing, and it uses none of the other fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<Box<QuestionPage>>,
+    /// A code that the person takes somewhere else, under the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<PageCode>,
+    /// What goes on while the question is up and can end it, in a line under the choices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits: Vec<PromptAdornmentSpan>,
 }
 
 impl PageQuestion {
@@ -170,7 +176,35 @@ impl PageQuestion {
         with_verb => verb: Option<String>,
         with_form => form: Option<PageForm>,
         with_page => page: Option<Box<QuestionPage>>,
+        with_code => code: Option<PageCode>,
+        with_waits => waits: Vec<PromptAdornmentSpan>,
     );
+}
+
+/// A code for the person to enter somewhere else, such as on a web page.
+///
+/// The surface puts it on the clipboard once it shows it, says so beside it, and does it
+/// again when the person clicks on it. So it is never a secret.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PageCode {
+    pub text: String,
+    /// What there is to know of it, under it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub under: Vec<PagePart>,
+}
+
+impl PageCode {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            under: Vec::new(),
+        }
+    }
+
+    with_fields!(with_under => under: Vec<PagePart>);
 }
 
 /// Things to pick, and settings: lines to type in, some to turn on or off, and one with
@@ -494,6 +528,10 @@ pub struct PageChoice {
     /// What there is to know of it, beside it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// The `https` address that choosing it opens in the browser. The question stays up then,
+    /// and the command hears nothing of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<String>,
 }
 
 impl PageChoice {
@@ -502,10 +540,14 @@ impl PageChoice {
         Self {
             label: label.into(),
             note: String::new(),
+            opens: None,
         }
     }
 
-    with_fields!(with_note => note: String);
+    with_fields!(
+        with_note => note: String,
+        with_opens => opens: Option<String>,
+    );
 }
 
 /// The answer to a [`PageQuestion`].

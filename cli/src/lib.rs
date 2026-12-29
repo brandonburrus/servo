@@ -22,6 +22,7 @@ mod docs;
 mod doctor;
 mod driver;
 mod forks;
+mod github_cmd;
 mod hint;
 mod host;
 mod inspect;
@@ -395,6 +396,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Err(fail) => usage(fail),
         },
         Command::Memory(memory_args) => match memory_cmd::run(memory_args, verb, &overrides) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(fail) => usage(fail),
+        },
+        Command::GitHub(args) => match github_cmd::run(args, verb, &overrides) {
             Ok(()) => ExitCode::SUCCESS,
             Err(fail) => usage(fail),
         },

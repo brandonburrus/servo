@@ -5,11 +5,11 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use ratatui::style::Style;
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
-use servo_agent_sdk::palette::Role;
+use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{ChangeStatus, FileDiff, LineCounts, PageAct, PagePart, Sheet, SnippetSpan};
 
 use crate::changed::{Body, MOST_COLORED};
@@ -17,6 +17,7 @@ use crate::highlight::{self, Styled};
 use crate::list::{cells, fit, mid};
 use crate::markdown::{self, Chrome};
 use crate::pager::{TAB, UNKNOWN, one_line, spell, wrap};
+use crate::palette_style::PaletteStyle;
 use crate::snippets;
 
 /// The least a name has beside what it names, so that a short list of them does not
@@ -39,6 +40,26 @@ pub(super) struct Ink {
     pub(super) bold: bool,
     /// How Markdown has it, which takes the place of both.
     pub(super) drawn: Option<Style>,
+    /// The tag of the address it leads to.
+    pub(super) link: Option<Color>,
+}
+
+impl Ink {
+    pub(super) fn style(self, palette: &Palette) -> Style {
+        let mut style = match self.drawn {
+            Some(drawn) => return drawn,
+            None => palette.style(self.role),
+        };
+        if self.bold {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        match self.link {
+            Some(link) => style
+                .add_modifier(Modifier::UNDERLINED)
+                .underline_color(link),
+            None => style,
+        }
+    }
 }
 
 pub(super) const fn ink(role: Role) -> Ink {
@@ -46,6 +67,7 @@ pub(super) const fn ink(role: Role) -> Ink {
         role,
         bold: false,
         drawn: None,
+        link: None,
     }
 }
 
@@ -314,6 +336,16 @@ impl Layout {
                 }
                 PagePart::Note { text } => self.prose(text, width, ink(Role::Faint)),
                 PagePart::Markdown { text } => self.markdown(text, width, way.chrome),
+                PagePart::Spans { spans } => {
+                    let strip = spans.iter().map(|span| {
+                        let ink = Ink {
+                            link: span.link.as_deref().and_then(crate::links::tag),
+                            ..ink(span.role)
+                        };
+                        (one_line(&span.text), ink)
+                    });
+                    self.flow(strip.collect(), width);
+                }
                 PagePart::Rule => self.push(vec![("─".repeat(width), ink(Role::Faint))]),
                 PagePart::Heading {
                     text,
@@ -546,7 +578,7 @@ impl Layout {
                 Colors::Known(colors) => markdown::styled_spans(colors, chrome),
                 Colors::Own(colors, tone) => snippets::spans(colors, *tone, chrome),
             };
-            let mut spans = spans.into_iter().map(|span| {
+            let strip = spans.into_iter().map(|span| {
                 let drawn = Some(chrome.prose.patch(span.style));
                 let ink = Ink {
                     drawn,
@@ -554,23 +586,35 @@ impl Layout {
                 };
                 (span.content.into_owned(), ink)
             });
-            let mut left = spans.next();
-            for piece in wrap(line, width) {
-                let mut strip = Strip::new();
-                let mut room = piece.len();
-                while room > 0 {
-                    let Some((mut text, ink)) = left.take() else {
-                        break;
-                    };
-                    match text.len() > room {
-                        true => left = Some((text.split_off(room), ink)),
-                        false => left = spans.next(),
-                    }
-                    room -= text.len();
-                    strip.push((text, ink));
+            self.flow_with(strip.collect(), width, &mut numbered);
+        }
+    }
+
+    /// One line, broken where other text is, with each stretch of it in its own ink.
+    fn flow(&mut self, strip: Strip, width: usize) {
+        self.flow_with(strip, width, &mut |row| row);
+    }
+
+    /// [`Layout::flow`], with what `begin` puts before each row.
+    fn flow_with(&mut self, strip: Strip, width: usize, begin: &mut dyn FnMut(Strip) -> Strip) {
+        let line: String = strip.iter().map(|(text, _)| text.as_str()).collect();
+        let mut stretches = strip.into_iter();
+        let mut left = stretches.next();
+        for piece in wrap(&line, width) {
+            let mut strip = Strip::new();
+            let mut room = piece.len();
+            while room > 0 {
+                let Some((mut text, ink)) = left.take() else {
+                    break;
+                };
+                match text.len() > room {
+                    true => left = Some((text.split_off(room), ink)),
+                    false => left = stretches.next(),
                 }
-                self.push(numbered(strip));
+                room -= text.len();
+                strip.push((text, ink));
             }
+            self.push(begin(strip));
         }
     }
 

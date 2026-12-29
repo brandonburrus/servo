@@ -9745,3 +9745,32 @@ fn the_inputs_of_a_typed_workflow_are_marked_up_to_its_text() {
     );
     assert_eq!(marks("/workflows"), [said("/workflows", Role::Accent)]);
 }
+
+/// What leads somewhere in a note is a link, and the rest of it is as dim as before.
+#[test]
+fn a_note_links_addresses_accounts_and_numbers() {
+    let text = "Signed in to GitHub as @octo-cat for #312, not a#1 or #2x: https://a.dev/b.";
+    let palette = Palette::new(servo_agent_sdk::Theme::dark(), true, false);
+    let ink = Ink::new(&palette);
+    let marks = web_marks(text, ink);
+    let said: Vec<&str> = marks.iter().map(|(at, _)| &text[at.clone()]).collect();
+    assert_eq!(said, ["@octo-cat", "#312", "https://a.dev/b"]);
+
+    let mut lines = Vec::new();
+    note_lines(&mut lines, NoteKind::Feedback, text, 30, ink);
+    let whole: String = lines
+        .iter()
+        .flat_map(|line| line.spans[1..].iter().map(|span| span.content.as_ref()))
+        .collect();
+    assert!(
+        whole.contains("@octo-cat") && whole.contains("#312"),
+        "{whole}"
+    );
+    let linked: Vec<&str> = lines
+        .iter()
+        .flat_map(|line| &line.spans)
+        .filter(|span| span.style.underline_color.is_some())
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert_eq!(linked, ["@octo-cat", "#312", "https://a.dev/b"]);
+}

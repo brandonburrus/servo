@@ -809,6 +809,10 @@
           },
           "type": "array"
         },
+        "bare": {
+          "description": "Whether it is there only to ask on, and shows nothing itself. What was on screen\nbefore stays around what is asked.",
+          "type": "boolean"
+        },
         "columns": {
           "description": "What the cells of a row are, in order.",
           "items": {
@@ -5365,6 +5369,26 @@
           "type": "object"
         },
         {
+          "description": "Words of several colours, some of which can lead to an address.",
+          "properties": {
+            "spans": {
+              "items": {
+                "$ref": "#/$defs/PromptAdornmentSpan"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "spans",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "spans"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A line across the page.",
           "properties": {
             "type": {
@@ -6199,6 +6223,39 @@
       },
       "required": [
         "message"
+      ],
+      "type": "object"
+    },
+    "PromptAdornmentSpan": {
+      "description": "One styled span of a prompt adornment.\n\nText is a single line of printable characters. A surface may flatten control\ncharacters to spaces so an adornment cannot draw outside the row it was given.",
+      "properties": {
+        "item": {
+          "description": "Whether it begins one of several things that the adornment lists. A surface that\nlacks the room for all of them can leave out the last ones and say how many.",
+          "type": "boolean"
+        },
+        "link": {
+          "description": "The `https` address it leads to, for a surface that can open one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "$ref": "#/$defs/Role",
+          "description": "The semantic palette role it is drawn in."
+        },
+        "text": {
+          "description": "What the span says.",
+          "type": "string"
+        },
+        "turning": {
+          "description": "Whether it is the sign of something that goes on. A surface that has one draws its\nown turning sign in place of the text.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text",
+        "role"
       ],
       "type": "object"
     },

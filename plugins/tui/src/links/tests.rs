@@ -22,7 +22,7 @@ fn symbols(buffer: &Buffer) -> Vec<String> {
 #[test]
 fn a_tagged_cell_is_written_inside_a_link_and_keeps_its_width() {
     let mut buffer = row("a界", "https://example.com/x");
-    link(&mut buffer);
+    link(&mut buffer, HashMap::new);
 
     let linked = &buffer.content[0];
     assert!(
@@ -52,7 +52,7 @@ fn a_tagged_cell_is_written_inside_a_link_and_keeps_its_width() {
 fn the_cells_of_one_target_share_an_id_and_another_gets_its_own() {
     let id = |url: &str| {
         let mut buffer = row("x", url);
-        link(&mut buffer);
+        link(&mut buffer, HashMap::new);
         let symbol = buffer.content[0].symbol().to_owned();
         symbol.split(';').nth(1).expect("an id").to_owned()
     };
@@ -96,7 +96,7 @@ fn a_colour_that_names_no_target_is_cleared_and_links_nothing() {
         "ab",
         Style::new().underline_color(Color::Rgb(255, 255, 255)),
     );
-    link(&mut buffer);
+    link(&mut buffer, HashMap::new);
     assert_eq!(symbols(&buffer), ["a", "b"]);
     assert!(
         buffer
@@ -155,4 +155,28 @@ fn nothing_but_a_web_address_is_found() {
     ] {
         assert!(addresses(text).is_empty(), "{text}");
     }
+}
+
+/// The row that shows a number is kept while the pull request changes, so the frame says how
+/// it stands.
+#[test]
+fn a_number_is_drawn_as_the_frame_knows_it() {
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 8, 1));
+    for (x, of) in [(0, 312), (4, 999)] {
+        let tag = number(of).expect("a tag");
+        buffer.set_string(x, 0, format!("#{of}"), Style::new().underline_color(tag));
+    }
+    let url = "https://github.com/acme/api/pull/312".to_owned();
+    let green = Style::new().fg(Color::Green);
+    link(&mut buffer, || HashMap::from([(312, (green, url))]));
+    let [known, other] = [&buffer.content[1], &buffer.content[5]];
+    assert!(
+        known
+            .symbol()
+            .contains(";https://github.com/acme/api/pull/312\u{1b}")
+    );
+    assert_eq!(known.fg, Color::Green);
+    assert!(known.modifier.contains(Modifier::UNDERLINED));
+    assert_eq!((other.symbol(), other.fg), ("9", Color::Reset));
+    assert_eq!(number(NUMBERED), None);
 }

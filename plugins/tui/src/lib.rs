@@ -56,6 +56,7 @@ mod notice;
 mod notify;
 mod numbers;
 mod offers;
+mod opener;
 mod opening;
 mod pager;
 mod palette_style;
@@ -80,6 +81,7 @@ mod words;
 mod written;
 
 pub use changelog::release_notes;
+pub use clipboard::copy_with_a_tool;
 pub use history::{add_prompt, forget, prompts};
 pub use plugin::plugin;
 pub use view::run::{RunLook, RunOutput, RunStreams};

@@ -191,8 +191,8 @@ pub use warning::Warning;
 
 #[cfg(feature = "plugin")]
 pub use github::{
-    GitHubHandle, GitHubMethod, GitHubProblem, GitHubReader, GitHubRefusal, GitHubRepository,
-    GitHubWriter,
+    GitHubHandle, GitHubMethod, GitHubNeed, GitHubProblem, GitHubReader, GitHubRefusal,
+    GitHubRepository, GitHubWriter,
 };
 pub use grouping::{grouped, joined};
 
@@ -340,7 +340,7 @@ pub use opening_text::OpeningText;
 #[cfg(feature = "plugin")]
 pub use page_actions::{
     FormField, FormItem, FormLevel, FormSwitch, OpenPage, PageAct, PageAction, PageAnswer,
-    PageChoice, PageField, PageFilled, PageForm, PageKey, PagePreview, PageQuestion,
+    PageChoice, PageCode, PageField, PageFilled, PageForm, PageKey, PagePreview, PageQuestion,
 };
 #[cfg(feature = "palette")]
 pub use palette::Palette;

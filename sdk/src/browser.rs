@@ -51,6 +51,10 @@ pub struct Browser {
     /// What the top edge says at its right while no row is open.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub facts: Vec<BrowserCell>,
+    /// Whether it is there only to ask on, and shows nothing itself. What was on screen
+    /// before stays around what is asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bare: bool,
 }
 
 impl Browser {
@@ -71,6 +75,7 @@ impl Browser {
             actions: Vec::new(),
             empty: Vec::new(),
             facts: Vec::new(),
+            bare: false,
         }
     }
 
@@ -82,6 +87,7 @@ impl Browser {
         with_actions => actions: Vec<PageAction>,
         with_empty => empty: Vec<PagePart>,
         with_facts => facts: Vec<BrowserCell>,
+        with_bare => bare: bool,
     );
 }
 
