@@ -1851,7 +1851,7 @@ page's box and its rules hold here, with these of its own:
 - **Transcript Rollup:** a folded group draws its summary row as the Transcript
   Rollup at the group's head in the thought heading's `DIM` italic style behind
   `◌`, with no clock, naming only the Transcript Rollup components there are:
-  `Thought for <total>`, `ran <N> commands`, `started <N> background jobs`,
+  `Thought for <total>`, `ran <N> commands`, `read <N> web pages`, `started <N> background jobs`,
   `asked <N> questions`, `loaded <N> skills`, `called <N> MCP tools`,
   `started <N> agents`, and `<N> agents completed`, each component singular at one.
   Memories follow the skills, as `loaded <N> memories`, `saved <N> memories`, and the other words of
@@ -1872,8 +1872,8 @@ page's box and its rules hold here, with these of its own:
   the successful tool calls of `mcp-<server>` commands attached to those
   successes; when no component is drawable no row is drawn. A failed or unclosed
   `job start` is not counted as a job, and listing a server's tools, `--grep`, and
-  `--help` call no tool. A call that only started jobs or agents or called tools is not also
-  counted as a command. Grouping never crosses a visible block, so the transcript
+  `--help` call no tool. Web pages counts the successful `fetch <address>` calls the same way. A call that only started
+  jobs or agents, called tools, or read pages is not also counted as a command. Grouping never crosses a visible block, so the transcript
   keeps its ordering.
 - **Opening a group** shows its Transcript Rollup followed by every member in normal layout,
   its commands at `tui.bash_verbosity`. Each member is an item of its own, which the

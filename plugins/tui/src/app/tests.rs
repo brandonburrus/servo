@@ -5657,6 +5657,7 @@ fn a_command_is_opened_in_full_and_closed_again() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        web_pages: 0,
         agents_started: 0,
     };
     let mut app = app();
@@ -5781,6 +5782,7 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        web_pages: 0,
         agents_started: 0,
     };
     let mut app = app();
@@ -5831,6 +5833,7 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        web_pages: 0,
         agents_started: 0,
     };
     let finish = || {
@@ -5918,6 +5921,7 @@ fn several_items_are_open_at_once_until_escape_in_the_prompt() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        web_pages: 0,
         agents_started: 0,
     };
     let mut app = app();
@@ -6302,6 +6306,7 @@ fn a_settled_tail_thought_folds_into_the_work_summary() {
             background_jobs: 0,
             skills: 0,
             mcp_calls: 0,
+            web_pages: 0,
             agents_started: 0,
             agents_completed: 0,
         })
@@ -6368,6 +6373,7 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
             background_jobs: 0,
             skills: 0,
             mcp_calls: 0,
+            web_pages: 0,
             agents_started: 0,
             agents_completed: 0,
         }),
@@ -6514,6 +6520,7 @@ fn replay_keeps_the_questions_a_settled_call_asked() {
             background_jobs: 0,
             skills: 0,
             mcp_calls: 0,
+            web_pages: 0,
             agents_started: 0,
             agents_completed: 0,
         })
@@ -9367,6 +9374,19 @@ fn a_call_that_ran_mcp_tools_counts_them_and_not_itself() {
     ]);
     assert_eq!(summary.mcp_calls, 2);
     assert_eq!(summary.commands, 0);
+}
+
+#[test]
+fn a_call_that_read_web_pages_counts_them_and_not_itself() {
+    let summary = rolled_up(&[
+        ("fetch", &["https://a.com"], 0),
+        ("fetch", &["--new", "https://b.com"], 0),
+        ("fetch", &["https://c.com"], 1),
+        ("fetch", &["--help"], 0),
+    ]);
+    assert_eq!((summary.web_pages, summary.commands), (2, 0));
+    let summary = rolled_up(&[("fetch", &["https://c.com"], 1), ("fetch", &["-h"], 0)]);
+    assert_eq!((summary.web_pages, summary.commands), (0, 1));
 }
 
 #[test]

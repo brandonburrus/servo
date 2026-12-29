@@ -349,7 +349,7 @@ kitty, and iTerm2 do.
 ### Condensed turns
 
 With `transcript_verbosity` at `condensed`, one summary row stands for contiguous work, such
-as `Thought for 10.0s, ran 4 commands, started 2 background jobs, asked 2 questions, loaded 2 skills, called 2 MCP tools, started 1 agent, 2 agents completed`.
+as `Thought for 10.0s, ran 4 commands, read 2 web pages, started 2 background jobs, asked 2 questions, loaded 2 skills, called 2 MCP tools, started 1 agent, 2 agents completed`.
 The current action stays visible until the next arrives. Click a row to open it, or
 [go to it](/reference/configuration/keybinds/#browse-the-conversation) with `Ctrl+O`. What is in it opens too.
 
@@ -359,6 +359,7 @@ These fold into the row:
 |---|---|
 | Thoughts | Pure thoughts. |
 | Commands | Working or succeeded ones. |
+| Web pages | Those that `fetch` read. Each counts as a web page instead of a command. |
 | Background jobs | Those the calls started. A successful `job start` counts as a started background job instead of a command. Failed or unclosed starts do not count. |
 | Questions | Those the calls asked. |
 | Skills | Loaded skills. |

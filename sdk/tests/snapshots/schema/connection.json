@@ -3016,6 +3016,12 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "web_pages": {
+          "description": "Web pages that were read with `fetch`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"

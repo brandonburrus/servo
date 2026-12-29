@@ -323,6 +323,7 @@ fn finished(output: &str) -> Tool {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        web_pages: 0,
         agents_started: 0,
     }
 }
@@ -4580,6 +4581,7 @@ fn a_call_is_drawn_while_it_is_being_written() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        web_pages: 0,
         agents_started: 0,
     })];
     let executing = Status::Executing;
@@ -7096,6 +7098,7 @@ fn a_summary_names_only_the_halves_it_has() {
                 skills,
                 background_jobs: 0,
                 mcp_calls: 0,
+                web_pages: 0,
                 agents_started: 0,
                 agents_completed: 0,
             },
@@ -7139,6 +7142,7 @@ fn a_summary_names_only_the_halves_it_has() {
                 background_jobs,
                 skills,
                 mcp_calls: 0,
+                web_pages: 0,
                 agents_started: 0,
                 agents_completed: 0,
             },
@@ -7161,6 +7165,16 @@ fn a_summary_names_only_the_halves_it_has() {
         "Thought for 500ms, loaded 1 skill, called 2 MCP tools"
     );
     assert_eq!(called(None, 0, 1), "Called 1 MCP tool");
+    let read = |commands, web_pages| {
+        let summary = Summary {
+            commands,
+            web_pages,
+            ..Summary::default()
+        };
+        summary_text(summary, false)
+    };
+    assert_eq!(read(2, 1), "Ran 2 commands and read 1 web page");
+    assert_eq!(read(0, 2), "Read 2 web pages");
 
     let with_agents = |thought: Option<u64>, commands, agents_started, agents_completed| {
         summary_text(
