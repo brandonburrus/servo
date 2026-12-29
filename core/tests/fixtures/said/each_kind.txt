@@ -26,3 +26,7 @@ user: /improve file=src/a.rs
 note: Started Improve workflow: Improve, Show
 note: Improve workflow: Judge #2 failed. It timed out
 note: You stopped the Improve workflow after 14s
+note: Improve workflow asks: Merge the files?\ngo ahead: as one commit
+note: Improve workflow asks: Publish it?
+note: Compacted
+note: Improve workflow asks: Publish it?\nnot yet

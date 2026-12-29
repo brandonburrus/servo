@@ -275,6 +275,7 @@ fn step(it: &Step) -> Json {
         "line": it.line,
         "kind": match it.kind {
             Kind::Agent { .. } => "agent",
+            Kind::Ask { .. } => "ask",
             Kind::Command { .. } => "command",
             Kind::Group { .. } => "group",
         },

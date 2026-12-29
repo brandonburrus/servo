@@ -135,6 +135,12 @@ impl Run {
             self.record.stages[stage].lanes[lane].state = Progress::Finished;
             return Ok(self.advance());
         }
+        if matches!(step.kind, crate::file::Kind::Ask { .. }) {
+            return Err(format!(
+                "{name} is a question to the user, which only they can answer; \
+                 `workflow redo {name}` asks it again"
+            ));
+        }
         if !step.steps().is_empty() {
             return Err(format!(
                 "{name} is a group, and its results come from its steps; use `workflow redo` or \

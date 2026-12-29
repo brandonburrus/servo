@@ -56,6 +56,15 @@ pub(super) struct Fact {
     tokens: (u64, u64),
 }
 
+/// A question of a workflow.
+#[derive(Debug)]
+struct WorkflowAsks {
+    order: u64,
+    /// The last block that belongs to it, which is the one with its choices once that is there.
+    last: u64,
+    news: WorkflowNews,
+}
+
 /// The blocks of one session, as of the last event.
 #[derive(Debug, Default)]
 pub(crate) struct Fold {
@@ -90,6 +99,10 @@ pub(crate) struct Fold {
     agents: HashMap<String, Agent>,
     /// The owner's last message.
     user: Option<u64>,
+    /// The newest question of a workflow, until it has an answer.
+    workflow_asks: Option<WorkflowAsks>,
+    /// The answers gone through, by `seq`. Only to make blocks again.
+    workflow_answers: HashMap<u32, String>,
     /// The model in use, and the event that last said which one the owner chose.
     model: String,
     main: Option<(u32, String)>,
@@ -205,6 +218,10 @@ impl Fold {
     /// The block of `entry`, once the events of it were gone through.
     pub(super) fn take(&mut self, entry: &Entry, fact: Option<&Fact>) -> Option<Block> {
         let mut block = self.held.remove(&entry.order)?;
+        let answer = |seq| self.workflow_answers.get(seq);
+        if let Some(text) = entry.links.iter().find_map(answer) {
+            block.text.clone_from(text);
+        }
         block.seq = entry.seqs();
         block.turn = None;
         if entry.turn > 0 {
@@ -773,7 +790,13 @@ impl Fold {
                 // As it is written: a surface has to show what would mislead the owner.
                 asked.page = page.as_deref().cloned();
                 let text = line(&asked.question);
+                let before = self.entries.last().map(|entry| entry.order);
                 let order = self.ask(BlockKind::Question(asked), text);
+                if let Some(asks) = self.workflow_asks.as_mut()
+                    && Some(asks.last) == before
+                {
+                    asks.last = order;
+                }
                 self.questions.insert(question_id.clone(), order);
             }
             EventPayload::QuestionResolved {
@@ -986,7 +1009,7 @@ impl Fold {
                         user.message.clone_from(&line);
                         self.add(BlockKind::User(user), line);
                     }
-                    Some(news) => self.note(NoteAbout::Other, safe(&news.text())),
+                    Some(news) => self.workflow_news(news),
                     None => {}
                 }
             }
@@ -1678,6 +1701,34 @@ impl Fold {
         note.models = models;
         let order = self.here(0);
         self.put(order, BlockKind::Note(note), safe(&text), &[chosen]);
+    }
+
+    /// Say what happened to a run of a workflow. An answer joins its question, unless
+    /// something was said in between.
+    fn workflow_news(&mut self, news: WorkflowNews) {
+        let text = safe(&news.text());
+        let asked = self.workflow_asks.take();
+        if self.again {
+            // Whether it joined the question is in the links of the block that is wanted, and
+            // not here: what was said in between may be missing.
+            if matches!(news, WorkflowNews::Answered { .. }) {
+                self.workflow_answers.insert(self.now, text.clone());
+            }
+        } else if let Some(asked) = asked
+            && news.answers(&asked.news)
+            && self.entries.last().map(|entry| entry.order) == Some(asked.last)
+        {
+            return self.change(asked.order, |block| block.text = text);
+        }
+        let is_question = matches!(news, WorkflowNews::Question { .. });
+        let order = self.add(BlockKind::Note(NoteBlock::new(NoteAbout::Other)), text);
+        if is_question {
+            self.workflow_asks = Some(WorkflowAsks {
+                order,
+                last: order,
+                news,
+            });
+        }
     }
 
     fn note(&mut self, about: NoteAbout, text: String) {

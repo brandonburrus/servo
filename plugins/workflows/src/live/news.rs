@@ -5,7 +5,7 @@ use std::sync::Arc;
 use servo_agent_sdk::protocol::{WorkflowNews, WorkflowRepair};
 use servo_agent_sdk::{Error, JobNews, Result};
 
-use super::{Held, Live, standing};
+use super::{CLOSED, Held, Live, standing};
 use crate::run::State;
 use crate::show;
 
@@ -60,6 +60,7 @@ impl Live {
             post.stands(state, Some(note));
             return;
         }
+        let mut wakes = false;
         for (at, work) in failed.iter().enumerate() {
             let is_last = at + 1 == failed.len();
             let reason = held.run.why(*work);
@@ -71,13 +72,15 @@ impl Live {
                 entry,
                 reason,
             ));
-            let news = failure(self, held, *work).with_wakes(is_last);
+            let news = failure(self, held, *work);
+            wakes |= news.wakes;
+            let news = news.with_wakes(is_last && wakes);
             post.tell(news, state, Some(note.clone()));
         }
     }
 
     /// Write an event into the log of the session, from which a surface draws its line.
-    fn log(&self, news: &WorkflowNews) {
+    pub(super) fn log(&self, news: &WorkflowNews) {
         if let Some(post) = self.post.get() {
             let (kind, data) = news.event();
             post.log(&kind, data);
@@ -138,6 +141,21 @@ fn failure(live: &Live, held: &Held, work: usize) -> JobNews {
         many => format!("What needs it waits, and {many} other steps work on."),
     };
     let quoted = show::quoted(&name);
+    if run.is_question(work) {
+        let facts = vec![
+            format!(
+                "The step {name} of the workflow {} asked the user, and has no answer: {reason}.",
+                live.name
+            ),
+            goes_on,
+            format!(
+                "Only the user can answer it. `workflow redo {quoted}` asks them again, `workflow \
+                 skip {quoted}` goes on without an answer, and `workflow stop` ends the run."
+            ),
+        ];
+        // Whoever closes a question is there, and knows.
+        return JobNews::new(facts).with_wakes(reason != CLOSED);
+    }
     let mut ways = vec![format!("`workflow redo {quoted}`")];
     if run.has_run_out(work) {
         ways = vec![format!(

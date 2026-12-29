@@ -59,6 +59,23 @@ pub(crate) fn write(pieces: &[(Piece, Option<Seen>)], folder: &Path, token: &str
     task
 }
 
+/// The text of `pieces` for a person, who sees each value where it stands.
+pub(crate) fn plain(pieces: &[(Piece, Option<Seen>)]) -> String {
+    let mut out = String::new();
+    for (piece, seen) in pieces {
+        match (piece, seen) {
+            (Piece::Text(text), _) => out.push_str(text),
+            (_, Some(seen)) => {
+                if let Some(given) = seen.clone().joined() {
+                    out.push_str(&given.value.text());
+                }
+            }
+            (_, None) => {}
+        }
+    }
+    out.trim().to_owned()
+}
+
 /// Whether a value from a step cannot say anything: a number, a choice that the file has, or
 /// a short word such as a commit.
 fn is_plain(value: &Value) -> bool {

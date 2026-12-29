@@ -24,7 +24,9 @@ use crate::run::{Action, Ended, Run, State};
 use crate::store::{self, Stored, Told};
 
 mod agent;
+mod ask;
 pub(crate) use agent::wanted;
+pub(crate) use ask::CLOSED;
 mod command;
 mod news;
 
@@ -325,14 +327,23 @@ pub(crate) fn standing(state: State) -> WorkflowState {
 }
 
 async fn work_on(live: Arc<Live>, work: usize, worker: Worker) {
-    let is_agent = matches!(live.held().run.step(work).kind, Kind::Agent { .. });
+    let (is_agent, is_question) = {
+        let held = live.held();
+        let kind = &held.run.step(work).kind;
+        let is_agent = matches!(kind, Kind::Agent { .. });
+        (is_agent, matches!(kind, Kind::Ask { .. }))
+    };
     if is_agent {
+        // Its agent goes on after this, and says itself when it is gone.
         live.start_agent(work, &worker).await;
-    } else {
-        live.run_command(work, &worker).await;
-        live.held().workers.remove(&work);
-        worker.gone.cancel();
+        return;
     }
+    match is_question {
+        true => live.ask(work, &worker).await,
+        false => live.run_command(work, &worker).await,
+    }
+    live.held().workers.remove(&work);
+    worker.gone.cancel();
 }
 
 async fn stop_all(workers: Vec<Worker>) {

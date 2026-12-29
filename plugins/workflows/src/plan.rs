@@ -296,6 +296,8 @@ impl<'a> Plan<'a> {
             return Some((at, own.ty.clone()));
         }
         let ty = match (&node.step.kind, result) {
+            (Kind::Ask { choices, .. }, "answer") => Type::OneOf(choices.clone()),
+            (Kind::Ask { .. }, "comment") => Type::Text,
             (Kind::Command { .. }, "passed") => Type::YesNo,
             (Kind::Command { .. }, "output") => Type::Text,
             (Kind::Command { .. }, "lines") => Type::List,
@@ -315,6 +317,7 @@ impl<'a> Plan<'a> {
             Kind::Command { .. } => {
                 into.extend(["passed", "output", "lines"].map(str::to_owned));
             }
+            Kind::Ask { .. } => into.extend(["answer", "comment"].map(str::to_owned)),
             Kind::Agent { .. } if node.step.outputs.is_empty() => {
                 into.insert("answer".to_owned());
             }

@@ -17,7 +17,8 @@ use crate::words::{HEADING_MAX, is_heading, is_name, listed, nearest};
 const NAME_MAX: usize = 32;
 
 /// The settings that a heading can have, and those that only a later version reads.
-const SETTINGS: [&str; 16] = [
+const SETTINGS: [&str; 17] = [
+    "ask",
     "agent",
     "model",
     "effort",
@@ -35,8 +36,7 @@ const SETTINGS: [&str; 16] = [
     "retry",
     "time limit",
 ];
-const LATER: [&str; 7] = [
-    "ask",
+const LATER: [&str; 6] = [
     "workflow",
     "with",
     "next",
@@ -154,6 +154,15 @@ pub enum Kind {
     Command {
         /// The command line, with names in it.
         line: String,
+    },
+    /// The owner is asked something.
+    Ask {
+        /// The question, with names in it.
+        question: String,
+        /// The line that the question begins on.
+        question_line: u32,
+        /// What they can choose.
+        choices: Vec<String>,
     },
     /// The steps below it run.
     Group {
@@ -589,9 +598,11 @@ impl Reader {
         let has_text = !written.text.is_empty();
         let group = !inside.is_empty();
         let command = found.run.is_some();
+        let ask = found.ask.is_some();
 
-        let refused: &[&str] = match (group, command) {
+        let refused: &[&str] = match (group, command || ask) {
             (true, _) => &[
+                "ask",
                 "agent",
                 "model",
                 "effort",
@@ -601,13 +612,31 @@ impl Reader {
                 "run",
                 "time limit",
             ],
+            (false, true) if ask => &[
+                "run",
+                "agent",
+                "model",
+                "effort",
+                "skills",
+                "read only",
+                "outputs",
+                "steps",
+                "for each",
+                "repeat",
+                "at once",
+                "keep if",
+                "stop when",
+                "retry",
+                "time limit",
+            ],
             (false, true) => &["agent", "model", "effort", "skills", "read only", "steps"],
             (false, false) => &["steps"],
         };
-        let what = match (group, command) {
-            (true, _) => "a step with headings below it",
-            (false, true) => "a command",
-            (false, false) => "a step without headings below it",
+        let what = match (group, command, ask) {
+            (true, ..) => "a step with headings below it",
+            (false, _, true) => "a question to the user",
+            (false, true, false) => "a command",
+            (false, false, false) => "a step without headings below it",
         };
         for key in refused.iter().filter(has) {
             self.wrong(
@@ -616,11 +645,15 @@ impl Reader {
                 format!("{what} cannot have `{key}`"),
             );
         }
-        if has_text && (group || command) {
+        if has_text && (group || (command && !ask)) {
             let text = format!("no agent is told this text, because `{name}` is {what}");
             self.wrong(written.text_line, Some(name), text);
         }
-        if !has_text && !group && !command {
+        if !has_text && !group && ask {
+            let text = "this step has no text below its settings, which is what the user is asked";
+            self.wrong(section.line, Some(name), text);
+        }
+        if !has_text && !group && !command && !ask {
             let text = "this step has no text that says what to do, and no `run`";
             self.wrong(section.line, Some(name), text);
         }
@@ -653,8 +686,8 @@ impl Reader {
             self.wrong(line_of("stop when"), Some(name), text);
         }
 
-        let kind = match (group, found.run) {
-            (true, _) => Kind::Group {
+        let kind = match (group, found.ask, found.run) {
+            (true, ..) => Kind::Group {
                 parallel: if found.parallel {
                     Parallel::Yes
                 } else {
@@ -662,8 +695,13 @@ impl Reader {
                 },
                 steps: inside,
             },
-            (false, Some(line)) => Kind::Command { line },
-            (false, None) => Kind::Agent {
+            (false, Some(choices), _) => Kind::Ask {
+                question: written.text,
+                question_line: written.text_line,
+                choices,
+            },
+            (false, None, Some(line)) => Kind::Command { line },
+            (false, None, None) => Kind::Agent {
                 task: written.text,
                 task_line: written.text_line,
                 agent: found.agent,
@@ -727,6 +765,7 @@ impl Reader {
 /// The settings of one heading.
 #[derive(Default)]
 struct Found {
+    ask: Option<Vec<String>>,
     agent: Option<String>,
     model: Option<String>,
     effort: Option<ReasoningEffort>,
@@ -759,6 +798,12 @@ impl Found {
             return Err(format!("`{key}` needs a value"));
         }
         match key {
+            // The rules are those of a fixed choice, and only the name differs.
+            "ask" => match Type::read(&format!("one of {value}")) {
+                Ok(Type::OneOf(choices)) => self.ask = Some(choices),
+                Ok(_) => return Err(about("write it as `go ahead, change it`".to_owned())),
+                Err(why) => return Err(why.replace("`one of`", "`ask`")),
+            },
             "agent" => self.agent = Some(value.to_owned()),
             "model" => self.model = Some(value.to_owned()),
             "effort" => {
@@ -1032,6 +1077,11 @@ impl Step {
             Kind::Agent {
                 task, task_line, ..
             } => Some((Template::read(task), *task_line)),
+            Kind::Ask {
+                question,
+                question_line,
+                ..
+            } => Some((Template::read(question), *question_line)),
             Kind::Command { line } => Some((Template::read(line), self.line)),
             Kind::Group { .. } => None,
         }

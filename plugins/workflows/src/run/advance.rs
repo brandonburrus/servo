@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::condition::{Condition, Operand};
-use crate::file::{Repeat, Step, Then};
+use crate::file::{Kind, Repeat, Step, Then};
 use crate::plan::{From, Plan, at_once_many};
 use crate::value::Value;
 
@@ -159,7 +159,8 @@ impl Next<'_> {
         let works = self.record.works.iter();
         let working = works
             .filter(|work| work.stages.is_empty())
-            .any(|work| work.state == Progress::Running);
+            .filter(|work| work.state == Progress::Running)
+            .any(|work| !matches!(self.step(work.stage).kind, Kind::Ask { .. }));
         self.record.state = if working {
             State::Running
         } else {

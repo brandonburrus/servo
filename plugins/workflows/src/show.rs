@@ -443,7 +443,7 @@ pub(crate) fn at(run: &Run) -> Option<WorkflowAt> {
     let going = tops.find(|at| run.record.stages[**at].state == Progress::Running)?;
     Some(WorkflowAt::new(
         place(run, *going),
-        !run.repairs().is_empty(),
+        !run.repairs().is_empty() || !run.questions().is_empty(),
     ))
 }
 
@@ -508,9 +508,14 @@ pub(crate) fn beside_message(moment: &Moment) -> String {
             more => format!("{} and {more} more", names.join(", ")),
         }
     };
-    let working = run.working();
+    let questions = run.questions();
+    let mut working = run.working();
+    working.retain(|work| !questions.contains(work));
     if !working.is_empty() {
         lines.push(format!("Running now: {}", named(working)));
+    }
+    if !questions.is_empty() {
+        lines.push(format!("Waits for the user's answer: {}", named(questions)));
     }
     let repairs = run.repairs().into_iter();
     let repairs: Vec<usize> = repairs.filter_map(|lane| run.last(lane)).collect();

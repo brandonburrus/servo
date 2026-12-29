@@ -159,6 +159,25 @@ pub enum WorkflowNews {
         entry: Option<String>,
         reason: String,
     },
+    /// A step asks the owner something.
+    #[non_exhaustive]
+    Question {
+        workflow: String,
+        run: u32,
+        step: String,
+        question: String,
+    },
+    /// The owner answered the question of a step.
+    #[non_exhaustive]
+    Answered {
+        workflow: String,
+        run: u32,
+        step: String,
+        /// The question again, for a surface that shows other things between the two.
+        question: String,
+        /// The choice, with what they wrote beside it: `go ahead: use a merge commit`.
+        answer: String,
+    },
     /// The owner repaired a step that had failed.
     #[non_exhaustive]
     Repaired {
@@ -274,6 +293,60 @@ impl WorkflowNews {
     }
 
     #[must_use]
+    pub fn question(
+        workflow: impl Into<String>,
+        run: u32,
+        step: impl Into<String>,
+        question: impl Into<String>,
+    ) -> Self {
+        Self::Question {
+            workflow: workflow.into(),
+            run,
+            step: step.into(),
+            question: question.into(),
+        }
+    }
+
+    /// The owner's `choice` for a question, with the `comment` that they gave beside it, which
+    /// can be empty.
+    #[must_use]
+    pub fn answered(
+        workflow: impl Into<String>,
+        run: u32,
+        step: impl Into<String>,
+        question: impl Into<String>,
+        choice: &str,
+        comment: &str,
+    ) -> Self {
+        Self::Answered {
+            workflow: workflow.into(),
+            run,
+            step: step.into(),
+            question: question.into(),
+            answer: match comment.is_empty() {
+                true => choice.to_owned(),
+                false => format!("{choice}: {comment}"),
+            },
+        }
+    }
+
+    /// Whether this is the answer to the question `asked`, so that both are one line.
+    #[must_use]
+    pub fn answers(&self, asked: &Self) -> bool {
+        match (self, asked) {
+            (
+                Self::Answered { run, step, .. },
+                Self::Question {
+                    run: other,
+                    step: of,
+                    ..
+                },
+            ) => run == other && step == of,
+            _ => false,
+        }
+    }
+
+    #[must_use]
     pub fn repaired(
         workflow: impl Into<String>,
         run: u32,
@@ -369,6 +442,15 @@ impl WorkflowNews {
                 line.push((Wrong, sentence(reason)));
                 line
             }
+            Self::Question {
+                workflow, question, ..
+            }
+            | Self::Answered {
+                workflow, question, ..
+            } => {
+                let words = question.split_whitespace().collect::<Vec<_>>().join(" ");
+                vec![name(workflow), plain(&format!(" workflow asks: {words}"))]
+            }
             Self::Repaired {
                 workflow,
                 step,
@@ -423,7 +505,7 @@ impl WorkflowNews {
     #[must_use]
     pub fn below(&self) -> Vec<&str> {
         match self {
-            Self::Checked { answer, .. } => vec![answer],
+            Self::Checked { answer, .. } | Self::Answered { answer, .. } => vec![answer],
             Self::Started { .. } => WORKFLOW_STARTED.to_vec(),
             _ => Vec::new(),
         }
@@ -433,7 +515,11 @@ impl WorkflowNews {
     #[must_use]
     #[cfg(feature = "plugin")]
     pub fn text(&self) -> String {
-        self.line().into_iter().map(|(_, text)| text).collect()
+        let line: String = self.line().into_iter().map(|(_, text)| text).collect();
+        match self {
+            Self::Answered { answer, .. } => format!("{line}\n{answer}"),
+            _ => line,
+        }
     }
 }
 
@@ -525,6 +611,14 @@ mod tests {
                 "Convert workflow: Test failed for src/cart.js. It exited with code 1",
             ),
             (
+                WorkflowNews::question("convert", 1, "Approve", "Merge the\nfiles?"),
+                "Convert workflow asks: Merge the files?",
+            ),
+            (
+                WorkflowNews::answered("convert", 1, "Approve", "Merge?", "go ahead", "squash"),
+                "Convert workflow asks: Merge?\ngo ahead: squash",
+            ),
+            (
                 WorkflowNews::repaired("convert", 1, "Test", WorkflowRepair::Redo),
                 "You ran Test again in the Convert workflow",
             ),
@@ -549,6 +643,21 @@ mod tests {
             WorkflowNews::read("workflows", "workflow.moved", &later),
             None
         );
+    }
+
+    #[test]
+    fn an_answer_belongs_to_the_question_of_its_step() {
+        let answer = |comment| WorkflowNews::answered("a", 1, "Approve", "Go on?", "yes", comment);
+        assert_eq!(answer("").below(), ["yes"]);
+        for (run, step, belongs) in [
+            (1, "Approve", true),
+            (2, "Approve", false),
+            (1, "Ask", false),
+        ] {
+            let asked = WorkflowNews::question("a", run, step, "Go on?");
+            assert_eq!(answer("").answers(&asked), belongs);
+        }
+        assert!(!answer("").answers(&answer("")));
     }
 
     #[test]

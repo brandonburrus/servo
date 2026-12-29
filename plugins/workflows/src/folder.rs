@@ -550,6 +550,7 @@ pub(crate) fn missing(workflow: &Workflow, folder: &Path) -> Vec<Problem> {
                         wrong(step.line, format!("there is no `scripts/{script}`"));
                     }
                 }
+                Kind::Ask { .. } => {}
                 Kind::Group { steps, .. } => each(steps, folder, problems),
             }
         }

@@ -1,10 +1,10 @@
 use std::time::Duration;
 
-use servo_agent_sdk::{PageAct, PageAnswer, PageContent, SessionHandle};
+use servo_agent_sdk::{PageAct, PageAnswer, PageContent, SessionHandle, WorkflowState};
 
 use super::*;
 use crate::live;
-use crate::testing::{Desk, Reply, Stage};
+use crate::testing::{Desk, LATER, Reply, Stage};
 
 const CONVERT: &str = "\
 ---
@@ -144,6 +144,46 @@ async fn the_page_opens_on_the_step_that_needs_a_decision() {
     let actions: Vec<&str> = start.actions.iter().map(|it| it.id.as_str()).collect();
     assert_eq!(actions, [REDO, SKIP]);
     assert_eq!(browser(&page).actions[0].id, STOP);
+}
+
+#[tokio::test]
+async fn a_question_that_waits_is_what_the_page_opens_on() {
+    let text = "---\nname: ask\ndescription: Ask\n---\n\n# Look\n- run: echo 3 files\n\n\
+                # Approve\n- ask: go ahead, change it\n\nMerge {{Look.output}}?\n";
+    let stage = Stage::new("ask", text, |_, _| Reply::Works);
+    stage.answers.lock().unwrap().push_back(LATER);
+    stage.workflow(&["start", "ask"]).await;
+    stage.stands(WorkflowState::Blocked).await;
+    let screen = screen(&stage);
+    let page = screen.opening();
+    let row = &browser(&page).rows[browser(&page).start];
+    assert_eq!(
+        (row.mark.text.as_str(), row.text.as_str()),
+        ("?", "Approve")
+    );
+    assert_eq!(row.cells[0].text, "needs your input");
+    assert!(
+        row.actions.is_empty(),
+        "the question itself takes the answer"
+    );
+    let details = said(&screen.work_details(&screen.runs[0], 1));
+    for says in [
+        "State: Waits for your answer",
+        "[Question]\nMerge 3 files?",
+        "Choices: go ahead, change it",
+    ] {
+        assert!(details.contains(says), "{details}");
+    }
+    let moment = live::of(stage.as_ref()).unwrap().moment();
+    let (diagram, _) = screen.chart(&moment, None);
+    assert_eq!(
+        diagram.boxes.last().unwrap().state[1].text,
+        "needs your input"
+    );
+
+    // A stop takes the question away.
+    live::of(stage.as_ref()).unwrap().stop_for_owner().await;
+    stage.stands(WorkflowState::Stopped).await;
 }
 
 #[tokio::test]

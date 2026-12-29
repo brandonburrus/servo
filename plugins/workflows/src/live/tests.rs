@@ -96,6 +96,89 @@ async fn a_command_fails_by_its_code_and_by_what_it_prints() {
     assert!(said.contains("size: 3"), "{said}");
 }
 
+const ASKS: &str = "\
+---
+name: one
+description: Ask first
+---
+
+# Look
+- run: echo three files
+
+# Approve
+- ask: go ahead, change it
+
+Merge {{Look.output}}?
+
+# Merge
+- if: Approve.answer = go ahead
+- run: printf %s {{Approve.comment}}
+";
+
+#[tokio::test]
+async fn a_question_goes_to_the_owner_and_its_answer_to_later_steps() {
+    let stage = Stage::new("one", ASKS, |_, _| Reply::Works);
+    let answers = ["go ahead: as one commit"];
+    stage.answers.lock().unwrap().extend(answers);
+    stage.workflow(&["start", "one"]).await;
+    stage.stands(WorkflowState::Finished).await;
+    let asked = stage.questions.lock().unwrap()[0].clone();
+    assert_eq!(asked.question.trim(), "Merge three files?");
+    assert_eq!(asked.choices, ["go ahead", "change it"]);
+    let (_, merged) = stage.workflow(&["show", "Merge"]).await;
+    assert!(merged.contains("as one commit"), "{merged}");
+    let log = stage.heard.log.lock().unwrap();
+    let news: Vec<_> = log.iter().map(|(kind, _)| kind.as_str()).collect();
+    assert_eq!(
+        news,
+        [
+            "workflow.started",
+            "workflow.question",
+            "workflow.answered",
+            "workflow.ended"
+        ]
+    );
+    assert_eq!(log[2].1["answer"], "go ahead: as one commit");
+}
+
+#[tokio::test]
+async fn a_question_without_an_answer_is_only_asked_again() {
+    let stage = Stage::new("one", ASKS, |_, _| Reply::Works);
+    stage.answers.lock().unwrap().push_back("");
+    stage.workflow(&["start", "one"]).await;
+    // Until it is closed it waits for the owner too, so the news tells when it was.
+    while stage.news().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    stage.stands(WorkflowState::Blocked).await;
+    assert_eq!(why(&stage), CLOSED);
+    let news = stage.news().remove(0);
+    assert!(!news.wakes, "the owner knows that they closed it");
+    let facts = news.facts.join(" ");
+    assert!(facts.contains("Only the user can answer it"), "{facts}");
+
+    let (code, said) = stage
+        .workflow(&["finish", "Approve", "answer=go ahead"])
+        .await;
+    assert_ne!(code, 0, "{said}");
+    stage.answers.lock().unwrap().push_back("change it");
+    let (code, said) = stage.workflow(&["redo", "Approve"]).await;
+    assert_eq!(code, 0, "{said}");
+    stage.stands(WorkflowState::Finished).await;
+    assert_eq!(stage.questions.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_question_that_reaches_nobody_wakes_the_session() {
+    let stage = Stage::new("one", ASKS, |_, _| Reply::Works);
+    stage.workflow(&["start", "one"]).await;
+    while stage.news().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(why(&stage), "nobody was there to answer it");
+    assert!(stage.news()[0].wakes);
+}
+
 #[tokio::test]
 async fn the_owner_repairs_and_stops_and_the_session_hears_of_it() {
     let stage = begun(&text("", "\nDo it."), |step| match step {

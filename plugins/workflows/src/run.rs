@@ -206,6 +206,18 @@ impl Run {
         Plan::new(&self.workflow).nodes[step].step
     }
 
+    /// Whether `work` is a question to the owner.
+    pub(crate) fn is_question(&self, work: usize) -> bool {
+        matches!(self.step(work).kind, Kind::Ask { .. })
+    }
+
+    /// The questions that wait for the owner.
+    pub(crate) fn questions(&self) -> Vec<usize> {
+        let mut working = self.working();
+        working.retain(|work| self.is_question(*work));
+        working
+    }
+
     /// The step that `work` is one time of.
     pub(crate) fn step(&self, work: usize) -> &Step {
         self.heading(self.record.stages[self.record.works[work].stage].step)
@@ -311,7 +323,7 @@ impl Run {
         Plan::new(&self.workflow).readers(result).contains(&step)
     }
 
-    /// The agents and commands that work now.
+    /// The agents and commands that work now, and the questions that wait.
     #[must_use]
     pub fn working(&self) -> Vec<usize> {
         let works = self.record.works.iter().enumerate();

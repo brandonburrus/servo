@@ -692,6 +692,7 @@ pub(crate) fn notes(step: &Step) -> Vec<String> {
         None => {}
     }
     match &step.kind {
+        Kind::Ask { .. } => notes.push("asks you".to_owned()),
         Kind::Command { line } => notes.push(format!("runs {}", show::brief(line, 60))),
         Kind::Group {
             parallel: Parallel::Yes,

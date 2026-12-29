@@ -53,6 +53,9 @@ Types: `text`, `file`, `number`, `yes/no`, `one of bug, feature`, `list`, and
 - A command: `run: npm test`. It gives `passed`, `output`, and `lines`, the lines that it
   printed. It exits with an error code, and the step has failed, unless something reads `passed`.
   With `outputs`, it prints one JSON object with a value for each.
+- A question to the user: `ask: go ahead, change it` with 2 to 20 choices, and the question as its
+  text, which can have values in it. It gives `answer`, one of the choices, and `comment`, what the
+  user typed beside it. Its only other setting is `if`. The steps after it wait for the answer.
 - A group: headings below it. It gives the results of its steps.
 
 ## Settings

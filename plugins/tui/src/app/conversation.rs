@@ -967,7 +967,7 @@ impl Conversation {
                     Some(news) => {
                         // It comes whenever it happens, so a reply that is still being
                         // written goes on where it began.
-                        self.push_block(Block::Workflow(news));
+                        self.workflow_news(news);
                         true
                     }
                     None => false,
@@ -1439,6 +1439,21 @@ impl Conversation {
             agents: Vec::new(),
         });
         true
+    }
+
+    /// Show what happened to a run. An answer joins its question, unless something was said
+    /// in between.
+    fn workflow_news(&mut self, news: WorkflowNews) {
+        let last = self.blocks.end().checked_sub(1);
+        if let Some(at) = last
+            && let Some(Block::Workflow(before)) = self.blocks.get_mut(at)
+            && news.answers(before)
+        {
+            *before = news;
+            self.touch(at);
+            return;
+        }
+        self.push_block(Block::Workflow(news));
     }
 
     /// Mark the agents in the message before `note`, which names them to the model: each has

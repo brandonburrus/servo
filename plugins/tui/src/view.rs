@@ -6853,7 +6853,7 @@ fn workflow_lines(out: &mut Vec<Line<'static>>, news: &WorkflowNews, width: usiz
             Ordering::Greater => gutter("", ink.dim),
         };
         let style = match news {
-            WorkflowNews::Checked { .. } => ink.prose,
+            WorkflowNews::Checked { .. } | WorkflowNews::Answered { .. } => ink.prose,
             _ => ink.dim,
         };
         line.push(Span::styled(text, style));

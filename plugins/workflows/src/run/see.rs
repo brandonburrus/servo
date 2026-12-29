@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::condition::{Condition, Many, Operand, Reference, Sign, Term};
-use crate::file::{Count, Each, Entries, Input, Step};
+use crate::file::{Count, Each, Entries, Input, Kind, Step};
 use crate::plan::{From, Plan, at_once_many};
 use crate::template::Piece;
 use crate::value::Value;
@@ -303,9 +303,11 @@ impl View<'_> {
         }
         (work.state == Progress::Finished).then(|| {
             let value = work.results.get(look.result).cloned();
+            let step = self.plan.nodes[self.record.stages[work.stage].step].step;
             vec![value.map(|value| Given {
                 value,
-                from_step: true,
+                // An answer is the owner's own words.
+                from_step: !matches!(step.kind, Kind::Ask { .. }),
             })]
         })
     }

@@ -29,6 +29,9 @@ use crate::start::Workflows;
 mod desk;
 pub(crate) use desk::Desk;
 
+/// An answer that the owner has not given yet.
+pub(crate) const LATER: &str = "(later)";
+
 /// What an agent does with its task.
 pub(crate) enum Reply {
     /// It hands back results, and ends.
@@ -504,12 +507,22 @@ impl SessionOps for Stage {
         let question = question.validate()?;
         let answer = self.answers.lock().expect("a lock").pop_front();
         self.questions.lock().expect("a lock").push(question);
+        if answer == Some(LATER) {
+            return std::future::pending().await;
+        }
         Ok(answer.map(|answer| match answer {
             "" => QuestionReply::Declined,
-            answer => QuestionReply::AnsweredChoices {
-                choices: vec![answer.to_owned()],
-                context: None,
-            },
+            answer => {
+                // What is behind a colon was typed beside the choice.
+                let (choice, comment) = match answer.split_once(": ") {
+                    Some((choice, comment)) => (choice, Some(comment.to_owned())),
+                    None => (answer, None),
+                };
+                QuestionReply::AnsweredChoices {
+                    choices: vec![choice.to_owned()],
+                    context: comment,
+                }
+            }
         }))
     }
 
