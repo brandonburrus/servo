@@ -319,13 +319,17 @@ pub fn stop() {
         return;
     }
     let names: Vec<_> = TABS.with_borrow(|all| all.keys().cloned().collect());
-    for name in names {
-        close(&name);
-    }
-    CONTEXTS.take();
+    // AppKit keeps a view that was taken out until the pool around it ends. The pool that is there
+    // ends after Chromium, and a view of Chromium's that goes after it takes the app down.
+    objc2::rc::autoreleasepool(|_| {
+        for name in names {
+            close(&name);
+        }
+        CONTEXTS.take();
+    });
     // Views close over a few turns of Chromium's loop.
     for _ in 0..50 {
-        do_message_loop_work();
+        objc2::rc::autoreleasepool(|_| do_message_loop_work());
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     pump::stop();

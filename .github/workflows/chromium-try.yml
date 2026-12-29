@@ -52,7 +52,7 @@ jobs:
           wait
           cat /tmp/out/inside/quiet.json /tmp/out/inside/asks.json
         env:
-          SECONDS_TO_WAIT: "600"
+          SECONDS_TO_WAIT: "60"
       - name: Pictures
         if: always()
         run: |
