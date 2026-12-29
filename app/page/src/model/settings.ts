@@ -30,6 +30,7 @@ export class Settings extends Store implements Listener {
   private refusals = new Map<string, Problem>();
   private writing: Promise<unknown> = Promise.resolve();
   private changes = 0;
+  private asked = 0;
   private isCounting = false;
   private reading: Promise<void> | null = null;
 
@@ -71,18 +72,6 @@ export class Settings extends Store implements Listener {
   private async readNow() {
     const { server } = this;
     if (server.state.is !== "ready") return;
-    // Each is shown once it is there, since asking a provider for its models can take a while.
-    const models = () =>
-      server.ask("models.list", {}).then((it) => {
-        this.offers = it;
-        this.changed();
-      }, () => {});
-    const reviewers = () =>
-      server.ask("providers.reviewers", {}).then((it) => {
-        // One of a provider that is not added yet would need its key first.
-        this.reviewers = it.choices.filter((one) => !one.setup);
-        this.changed();
-      }, () => {});
     try {
       for (;;) {
         await this.writing;
@@ -105,7 +94,22 @@ export class Settings extends Store implements Listener {
       this.problem = problem;
       this.changed();
     }
-    await Promise.all([models(), reviewers()]);
+    void this.readModels();
+  }
+
+  /** Each is shown once it is there, since asking a provider for its models can take a while. */
+  async readModels() {
+    const mine = (this.asked += 1);
+    const show = (take: () => void) => {
+      if (mine !== this.asked) return;
+      take();
+      this.changed();
+    };
+    await Promise.allSettled([
+      this.server.ask("models.list", {}).then((it) => show(() => (this.offers = it))),
+      // One of a provider that is not added yet would need its key first.
+      this.server.ask("providers.reviewers", {}).then((it) => show(() => (this.reviewers = it.choices.filter((one) => !one.setup)))),
+    ]);
   }
 
   readUsage() {
@@ -168,6 +172,7 @@ export class Settings extends Store implements Listener {
 
   /** The form has saved a provider, or another key for one. */
   providerSaved() {
+    this.changes += 1;
     this.host.settingsChanged();
     void this.read();
   }

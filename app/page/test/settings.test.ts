@@ -129,7 +129,7 @@ describe.skipIf(!SERVO)("Servo's settings", { timeout: 30_000 }, () => {
   test("only models that can check commands are offered for that, and who is sent them is said", () =>
     inWorld(async (settings, world, pages) => {
       const price = { input_micros: 1, output_micros: 1, conversation_micros: 0 };
-      await settings.read();
+      await settings.readModels();
       settings.reviewers = [
         { model: "anthropic/small", title: "Small", provider: "Anthropic", fallback: true, price, receives: ["Anthropic"] },
         { model: "typesafe/jev-1.16", title: "Jev 1.16", provider: "TypeSafe", decides: true, price, receives: ["TypeSafe"] },
