@@ -131,10 +131,14 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
       const was = shown.current ?? "";
       const [from, to] = caret.current ?? [was.length, was.length];
       const before = was.slice(0, from);
-      const now = before + (/\S$/u.test(before) ? " " : "") + words;
+      const after = was.slice(to);
+      const isApart = /^\s/u.test(after);
+      const now = before + (/\S$/u.test(before) ? " " : "") + (isApart ? words.trimEnd() : words);
+      const at = now.length + (isApart ? 1 : 0);
       own.current!.focus();
       lastTyped.current = 0;
-      last.current.edit(now + was.slice(to), [now.length, now.length]);
+      last.current.edit(now + after, [at, at]);
+      lastTyped.current = 0;
     },
     focus() {
       own.current!.focus();
@@ -204,7 +208,10 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
   const insert = (what: string, how?: How) => {
     const was = shown.current ?? "";
     const [from, to] = selection(own.current!) ?? [was.length, was.length];
+    // What is pasted is a step of its own.
+    if (how) lastTyped.current = 0;
     edit(was.slice(0, from) + what + was.slice(to), [from + what.length, from + what.length], how);
+    if (how) lastTyped.current = 0;
   };
   const go = (from: Step[], to: Step[]) => {
     const step = from.pop();

@@ -170,11 +170,11 @@ async fn asked(reader: &dyn GitHubReader, of: &GitHubRepository) -> BranchPulls 
 impl App {
     /// The settings of the plugin for a session in `root`, and what it is told of the project.
     fn github_in(&self, root: &Path) -> Result<(PluginSettings, HostContext)> {
-        if !self.places.is_of_a_project(root)? {
+        if !self.places.is_open(root) && !self.places.is_of_a_project(root)? {
             return Err(RpcError::of(
                 ErrorCode::NotFound,
                 format!("{} is no project that a session worked in", root.display()),
-                "start a session there, or list the projects again",
+                "start a session there, or open it with folders.open",
             ));
         }
         let mut sources = self.sources(Some(root), ProjectConfigPolicy::IgnoreUntrusted)?;
