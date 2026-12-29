@@ -49,9 +49,9 @@ pub use library::{
     SessionCard, SessionExported, SessionRenamed, TakeFork, UntakeFork,
 };
 pub use settings::{
-    AddPrompt, Changelog, CheckStatus, DoctorCheck, DoctorReport, ListPrompts, ListSettings,
-    Prompts, ReadChangelog, ReadStorage, ReadUsage, ReleaseNote, ReleaseNotes, RunDoctor,
-    SetSetting, Settings, UnsetSetting,
+    AddPrompt, AppSettings, Changelog, CheckStatus, DoctorCheck, DoctorReport, ListPrompts,
+    ListSettings, Prompts, ReadAppSettings, ReadChangelog, ReadStorage, ReadUsage, ReleaseNote,
+    ReleaseNotes, RunDoctor, SetSetting, Settings, UnsetSetting,
 };
 pub use voice::{
     CancelVoice, InstallVoice, ReadVoice, RemoveVoice, StartVoice, StopVoice, VoiceEnded,
@@ -179,6 +179,7 @@ methods! {
         ReadFile => "files.read" -> FileContent,
         WatchFiles => "files.watch" -> EmptyResult,
         ListSettings => "config.list" -> Settings,
+        ReadAppSettings => "config.app" -> AppSettings,
         SetSetting => "config.set" -> ConfigChange,
         UnsetSetting => "config.unset" -> ConfigChange,
         ListPrompts => "prompts.list" -> Prompts,

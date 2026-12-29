@@ -353,6 +353,9 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   is not passed to plugin settings, so a build without the TUI plugin linked still
   accepts `tui.bash_verbosity`, `tui.transcript_verbosity`, and
   `tui.submit_while_running`, while those host-owned keys require the TUI plugin. Likewise, the `sandbox` block is shared: the host owns `mode`, `network`, `read_deny`, and `env_allow` (each narrowable by a project as described under **Sandbox**), while the `sandbox` plugin reads only `disabled` and `hook_timeout_s`, and unknown keys are shape errors.
+- **`app` says what the Mac app shows**, and only the user's config may set it. `app.bash_verbosity` and `app.transcript_verbosity` have the values and
+  the defaults of the two in `tui`, and neither surface reads the other's. An app reads them with `config.app` and again when its window
+  comes to the front ([Mac app](mac-app.md#the-conversation)). They work under `experimental` until the app is released.
 - **Dedicated user files.** Two surfaces do not live in `config.json`:
   - Keybinds live in `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json` when
     `SERVO_HOME` is set), delivered under `F93`/`S299` and `S412`. There is no

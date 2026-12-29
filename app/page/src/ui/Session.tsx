@@ -1,0 +1,294 @@
+import type * as Servo from "servo-protocol";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type Conversation, otherWay } from "../model/conversation";
+import type { Desk } from "../model/desk";
+import type { Place } from "../model/place";
+import { firstNewer } from "../model/rows";
+import { Problem } from "../model/server";
+import { useStore } from "../model/store";
+import * as Words from "../model/words";
+import { twins } from "../design/orbit.js";
+import { AskCard, NeedCard } from "./Cards";
+import { Field, type FieldHandle } from "./Field";
+import { Icon } from "./icons";
+import { Grow } from "./Parts";
+import { type Reader, reader } from "./reader";
+import { Message, RowView, Told, wholes } from "./Rows";
+import { Under } from "./Under";
+
+const NONE: never[] = [];
+/** From the top of the dock to the end of the last message. */
+const OVER_DOCK = 33;
+const UNDER_DOCK = 14;
+
+export function Session({ at, desk, place }: { at: Conversation; desk: Desk; place: Place }) {
+  useStore(at);
+  const [dock, setDock] = useState<HTMLDivElement | null>(null);
+  const read = useRef<Reader | null>(null);
+  const [isAway, setAway] = useState(false);
+  const [offers, setOffers] = useState<Servo.ModelOffers | null>(null);
+  const load = () => void at.offers().then(setOffers, () => {});
+  useEffect(load, [at, at.isNew ? at.root : null]);
+
+  const need = at.stage.is === "needs" ? at.stage.need : null;
+  const ask = need ? null : (at.asks[0] ?? null);
+  const crash = at.stage.is === "crashed" ? (at.stage.problem ?? new Problem("This session stopped without a word")) : null;
+
+  return (
+    <>
+      {!at.isNew && <Talk at={at} dock={dock} read={read} isAway={isAway} setAway={setAway} end={place.endCalls} />}
+      <div
+        className="dock"
+        style={{ position: "absolute", left: 0, right: 0, bottom: at.isNew ? "calc(50% - 90px)" : UNDER_DOCK, pointerEvents: "none" }}
+      >
+        <div ref={setDock} className="col" style={{ margin: "0 auto", position: "relative", pointerEvents: "auto" }}>
+          <button
+            type="button" className="glass toend" aria-label="Go to the end" title="Go to the end"
+            {...(isAway && !at.isNew ? { "data-on": "" } : {})} onClick={() => read.current?.toEnd()}
+          >
+            <svg aria-hidden width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M8 3v10M3.600 8.700 8 13l4.400-4.300" />
+            </svg>
+          </button>
+          <Grow show={!!(need || ask)} className="card">
+            {need ? <NeedCard at={at} need={need} />
+            : ask && <AskCard key={ask.order} at={at} ask={ask} count={at.asks.length} focus={place.cardCalls} />}
+          </Grow>
+          {crash && <Notice problem={crash} act="Open again" press={() => at.again()} />}
+          {at.notice && <Notice problem={at.notice} act="Close" press={() => at.say(null)} />}
+          {at.unsent.map((it) => <Waiting key={it.id} what="Not sent" text={it.text} act="Send" press={() => at.sendUnsent(it.id)} />)}
+          {[
+            ...at.queue.map((it) => (
+              <Waiting key={it.id} what={it.steering ? "Now" : "Next"} text={it.text} act="Take back" press={() => at.takeBack(it.id)} />
+            )),
+            ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} what={it.waits} text={it.text} />] : [])),
+          ]}
+          {at.isNew && (
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16, paddingBottom: 26 }}>
+              <h2 style={{ margin: 0, fontSize: 24, lineHeight: "32px", fontWeight: 650, textAlign: "center", textWrap: "balance" }}>
+                New session in {desk.nameOf(at.root)}
+              </h2>
+            </div>
+          )}
+          <Box at={at} place={place} isAsking={!!(need || ask)} />
+          <Under at={at} desk={desk} place={place} offers={offers} load={load} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+const Notice = ({ problem, act, press }: { problem: Problem; act: string; press: () => void }) => (
+  <div className="notice in" role="status">
+    <i className="dot" style={{ margin: "6px 0 0", ...(problem.code === "warning" ? {} : { background: "var(--bad)" }) }} />
+    <Told isError={problem.code !== "warning"} text={problem.message} hint={problem.hint} />
+    <button type="button" className="tx" onClick={press}>{act}</button>
+  </div>
+);
+
+const Waiting = ({ what, text, act, press }: { what: string; text: string; act?: string; press?: () => void }) => (
+  <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "0 6px 8px 16px", fontSize: 13, lineHeight: "26px" }}>
+    <span style={{ color: "var(--need)", fontWeight: 600 }}>{what}</span>
+    <span className="cut" style={{ flex: 1 }} title={text}>{text}</span>
+    {act && <button type="button" className="tx" onClick={press}>{act}</button>}
+  </div>
+);
+
+/** What was said, with its own scrolling. */
+function Talk({ at, dock, read, isAway, setAway, end }: {
+  at: Conversation; dock: HTMLDivElement | null; read: React.RefObject<Reader | null>;
+  isAway: boolean; setAway: (is: boolean) => void; end: number;
+}) {
+  const transcript = useStore(at.transcript);
+  const box = useRef<HTMLDivElement>(null);
+  const knob = useRef<HTMLDivElement>(null);
+  const [foot, setFoot] = useState(128);
+  const under = useRef(foot);
+  under.current = foot;
+  const since = useSince(at);
+
+  useLayoutEffect(() => {
+    if (!dock) return;
+    const it = reader(box.current!, knob.current!, () => under.current, {
+      away: setAway, top: () => at.loadOlder(),
+    });
+    read.current = it;
+    const eye = new ResizeObserver(() => setFoot(dock.offsetHeight + UNDER_DOCK + OVER_DOCK));
+    eye.observe(dock);
+    return () => {
+      eye.disconnect();
+      it.stop();
+      read.current = null;
+      setAway(false);
+    };
+  }, [at, dock]);
+  const all = useMemo(() => wholes(transcript.rows), [transcript.rows]);
+  const begins = at.sending.filter((it) => !it.waits);
+  useLayoutEffect(() => read.current?.fit(), [all, foot, begins.length]);
+  // A short first page may not fill the window, so nothing would scroll to ask for more.
+  useEffect(() => {
+    if (transcript.hasOlder && box.current!.scrollTop < 1200) at.loadOlder();
+  }, [all]);
+  const ends = useRef(end);
+  useEffect(() => {
+    if (end !== ends.current) read.current?.toEnd();
+    ends.current = end;
+  }, [end]);
+
+  const { spending, failed } = at;
+  const firstNew = since ? firstNewer(all.map((it) => it.row), since.newest) : -1;
+  return (
+    <>
+      <div ref={box} className="scroll read" style={{ position: "absolute", inset: 0, overflow: "auto" }}>
+        <div
+          className="col" role="log" aria-label="Conversation"
+          style={{ margin: "0 auto", paddingTop: 80, paddingBottom: foot, display: "flex", flexDirection: "column", gap: 22 }}
+          onClickCapture={(event) => {
+            const button = (event.target as Element).closest("button[aria-expanded],summary");
+            if (button) read.current?.keep(button);
+          }}
+        >
+          {all.flatMap((it, n) => {
+            const { row } = it;
+            const block = row.kind === "block" ? row.block : null;
+            const cost = block?.kind === "turn_end" && spending ? at.costOf(block) : null;
+            const view = (
+              <RowView
+                key={row.id} whole={it} at={at} cost={cost === null ? null : Words.cost(cost)}
+                remedies={failed?.order === row.order ? failed.remedies : NONE} level={transcript.detail.commands}
+                reply={() => replyBefore(all, n)}
+              />
+            );
+            return n === firstNew
+              ? [<div key="since" className="since" role="separator"><span>New since {since!.time}</span></div>, view]
+              : [view];
+          })}
+          {begins.map((it) => <Message key={it.id} text={it.text} files={NONE} />)}
+        </div>
+        <div className="past" aria-hidden />
+      </div>
+      <div ref={knob} className="knob" aria-hidden data-away={isAway} />
+    </>
+  );
+}
+
+/** The replies right before the end of a turn, as they were written. */
+function replyBefore(all: ReturnType<typeof wholes>, at: number): string {
+  const texts: string[] = [];
+  for (let n = at - 1; n >= 0; n -= 1) {
+    const { row } = all[n]!;
+    if (row.kind !== "block" || row.block.kind !== "reply") break;
+    texts.unshift(row.block.markdown);
+  }
+  return texts.join("\n\n");
+}
+
+/** What came while the owner was in another window. It stands until they say something. */
+function useSince(at: Conversation): { newest: number; time: string } | null {
+  const [since, setSince] = useState<{ newest: number; time: string } | null>(null);
+  const sent = at.sentCount;
+  useEffect(() => setSince(null), [at, sent]);
+  useEffect(() => {
+    const left = () =>
+      setSince({
+        newest: at.transcript.newest ?? 0,
+        time: new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+      });
+    window.addEventListener("blur", left);
+    return () => window.removeEventListener("blur", left);
+  }, [at]);
+  return since;
+}
+
+function Box({ at, place, isAsking }: { at: Conversation; place: Place; isAsking: boolean }) {
+  const field = useRef<FieldHandle>(null);
+  const lit = useRef<HTMLSpanElement>(null);
+  const lamp = useRef<ReturnType<typeof twins> | null>(null);
+  const typedAt = useRef(-Infinity);
+  const [pick, setPick] = useState(() => Math.floor(Math.random() * 1000));
+  const { isWorking, draft } = at;
+  const isEmpty = !draft.trim();
+  const question = at.asks[0]?.question;
+  const answers = question?.takesWords ? question : null;
+  // Waiting for the owner is not work.
+  const mode = (isWorking || (at.sending.length > 0 && at.stage.is !== "crashed")) && !isAsking ? "working" : null;
+  const now = useRef({ mode, isEmpty });
+  now.current = { mode, isEmpty };
+
+  useEffect(() => field.current?.focus(), [at, place.fieldCalls]);
+  useEffect(() => setPick((n) => n + 1), [isWorking]);
+  useEffect(() => {
+    const calm = matchMedia("(prefers-reduced-motion:reduce)");
+    const it = twins(
+      lit.current!,
+      () => now.current.mode ?? (performance.now() - typedAt.current < 550 ? "typing" : now.current.isEmpty ? "idle" : "rest"),
+      () => calm.matches,
+    );
+    lamp.current = it;
+    const eye = new ResizeObserver(it.kick);
+    eye.observe(lit.current!);
+    return () => {
+      eye.disconnect();
+      it.stop();
+    };
+  }, []);
+  useEffect(() => lamp.current?.kick(), [mode, isEmpty]);
+
+  const hour = new Date();
+  const hint =
+    answers ? (answers.choices.length ? "Or answer in your own words" : "Answer")
+    : at.isNew ? Words.opener(hour.getHours(), hour.getDay() % 6 === 0, pick)
+    : Words.nudge(isWorking, pick);
+  const stops = isWorking && !isAsking && isEmpty;
+  const send = (way?: "steer" | "queue") => {
+    if (isEmpty) return;
+    if (answers) return at.replyWith(answers, draft);
+    at.send(way);
+  };
+  const help =
+    stops ? "Stop  ⌘."
+    : !isWorking || answers ? "Send  ⏎"
+    : at.usualWay === "steer" ? "Send into this turn  ⏎, or after it  ⌘⏎"
+    : "Send after this turn  ⏎, or into it  ⌘⏎";
+  return (
+    <div className={`fbox ${mode ? "busy" : ""} ${isEmpty ? "" : "txt"}`}>
+      <div
+        className="glass field" style={{ borderRadius: 24, padding: 7, cursor: "text" }}
+        onMouseDown={(event) => {
+          if ((event.target as Element).closest("button,.mdin")) return;
+          event.preventDefault();
+          field.current?.focus();
+        }}
+      >
+        <span ref={lit} className="lit" aria-hidden>{Array.from({ length: 12 }, (_, n) => <i key={n} />)}</span>
+        <div className="frow" style={{ display: "flex", alignItems: "flex-end", gap: 6 }}>
+          <span style={{ width: 5, flex: "none" }} />
+          <Field
+            handle={field} text={draft} hint={hint}
+            change={(text) => {
+              typedAt.current = performance.now();
+              lamp.current?.kick();
+              at.write(text);
+            }}
+            press={(event) => {
+              if (event.key === "Escape") {
+                if (at.notice) at.say(null);
+                else at.stop();
+                return true;
+              }
+              if (event.key !== "Enter" || event.shiftKey || event.altKey) return false;
+              send(event.metaKey ? otherWay(at.usualWay) : undefined);
+              return true;
+            }}
+          />
+          <button
+            type="button" className={`send ${stops ? "stop" : isEmpty ? "quiet" : ""}`} aria-label={stops ? "Stop the turn" : "Send"}
+            title={help} aria-disabled={isEmpty && !stops} onClick={() => (stops ? at.stop() : send())}
+          >
+            <span className="i1"><Icon of="UP" /></span><span className="i2"><Icon of="STOP" /></span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
