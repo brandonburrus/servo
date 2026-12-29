@@ -73,7 +73,7 @@ pub(crate) enum Came {
         taken: Result<Delivery>,
     },
     /// The session answered about messages that wait.
-    Queue(queue::Answer),
+    Queue(Box<queue::Answer>),
     /// Something there is only word of when it fails, and then with `hint`.
     Done {
         done: Result<()>,

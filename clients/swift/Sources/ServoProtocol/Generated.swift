@@ -1322,18 +1322,24 @@ extension Servo {
         /// The `id` of the item that started it. Absent for one that a time or a person started.
         public var item: Swift.String?
         public var name: Swift.String
+        /// What kind of thing started it, in words that go on from "it was started by", such as
+        /// `a failed check on GitHub`.
+        public var trigger: Swift.String?
 
         public init(
             item: Swift.String? = nil,
-            name: Swift.String
+            name: Swift.String,
+            trigger: Swift.String? = nil
         ) {
             self.item = item
             self.name = name
+            self.trigger = trigger
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case item
             case name
+            case trigger
         }
     }
 
@@ -8102,6 +8108,8 @@ extension Servo {
                 public var approve: Servo.ApprovalPolicy?
                 /// How long a question waits before it is refused, also while somebody is there.
                 public var askTimeoutMs: Swift.UInt64?
+                /// The automation whose run it is, when one started it.
+                public var automation: Servo.AutomationRun?
                 /// What started the run, in the words of whoever did.
                 public var from: Swift.String?
                 /// What the session and everything below it may spend.
@@ -8115,36 +8123,51 @@ extension Servo {
                 public var onAsk: Servo.OnAsk?
                 /// The JSON Schema the answer has to fit.
                 public var outputSchema: [Swift.String: JSONValue]?
+                /// The mode of the run, in a session that has one of its own: the stricter of the two
+                /// holds. What the owner allowed in the session before the run does not count in it, and
+                /// neither does what they said there.
+                public var permissions: Servo.PermissionMode?
+                /// Which ends the owner is told of. Absent for what their config says.
+                public var tells: Servo.RunTells?
 
                 public init(
                     approve: Servo.ApprovalPolicy? = nil,
                     askTimeoutMs: Swift.UInt64? = nil,
+                    automation: Servo.AutomationRun? = nil,
                     from: Swift.String? = nil,
                     limits: Servo.SpendLimits? = nil,
                     maxActiveMs: Swift.UInt64? = nil,
                     maxTimeMs: Swift.UInt64? = nil,
                     onAsk: Servo.OnAsk? = nil,
-                    outputSchema: [Swift.String: JSONValue]? = nil
+                    outputSchema: [Swift.String: JSONValue]? = nil,
+                    permissions: Servo.PermissionMode? = nil,
+                    tells: Servo.RunTells? = nil
                 ) {
                     self.approve = approve
                     self.askTimeoutMs = askTimeoutMs
+                    self.automation = automation
                     self.from = from
                     self.limits = limits
                     self.maxActiveMs = maxActiveMs
                     self.maxTimeMs = maxTimeMs
                     self.onAsk = onAsk
                     self.outputSchema = outputSchema
+                    self.permissions = permissions
+                    self.tells = tells
                 }
 
                 private enum CodingKeys: Swift.String, CodingKey {
                     case approve
                     case askTimeoutMs = "ask_timeout_ms"
+                    case automation
                     case from
                     case limits
                     case maxActiveMs = "max_active_ms"
                     case maxTimeMs = "max_time_ms"
                     case onAsk = "on_ask"
                     case outputSchema = "output_schema"
+                    case permissions
+                    case tells
                 }
             }
 
@@ -13485,6 +13508,27 @@ extension Servo {
         }
     }
 
+    /// Text that goes along with a message and is not its sender's: an issue, say, or what a
+    /// check found.
+    public struct OutsideText: Codable, Hashable, Sendable {
+        /// Where it came from, as in `Input::from`.
+        public var from: Swift.String
+        public var text: Swift.String
+
+        public init(
+            from: Swift.String,
+            text: Swift.String
+        ) {
+            self.from = from
+            self.text = text
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case from
+            case text
+        }
+    }
+
     /// One thing that can be done to a row, or on a page.
     ///
     /// Those of a page are in `Browser::actions` and those of a row
@@ -18661,6 +18705,106 @@ extension Servo {
         }
     }
 
+    /// Which ends of a run the owner is told of.
+    public enum RunTells: RawRepresentable, Codable, Hashable, Sendable {
+        case never
+        /// Each of them.
+        case always
+        /// The ones that did not go well.
+        case problems
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "never": self = .never
+            case "always": self = .always
+            case "problems": self = .problems
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .never: "never"
+            case .always: "always"
+            case .problems: "problems"
+            case .newer(let word): word
+            }
+        }
+    }
+
+    /// What a run holds its session to until it ends. After that the session has what its
+    /// config says again.
+    public struct RunTerms: Codable, Hashable, Sendable {
+        /// How requests to go past the sandbox are answered, when whoever started the run
+        /// said so.
+        public var approve: Servo.ApprovalPolicy?
+        /// How long a question waits before it is refused, also while somebody is there.
+        public var askTimeoutMs: Swift.UInt64?
+        /// The automation whose run it is, when one started it.
+        public var automation: Servo.AutomationRun?
+        /// What started the run, in the words of whoever did.
+        public var from: Swift.String?
+        /// What the session and everything below it may spend.
+        public var limits: Servo.SpendLimits?
+        /// How long the run may work, without the time in which a question of it
+        /// waits for the owner. After a crash it starts over with the session.
+        public var maxActiveMs: Swift.UInt64?
+        /// How long the run may take, counted from when it began.
+        public var maxTimeMs: Swift.UInt64?
+        /// What becomes of a question. Absent when whoever started the run did not say.
+        public var onAsk: Servo.OnAsk?
+        /// The JSON Schema the answer has to fit.
+        public var outputSchema: [Swift.String: JSONValue]?
+        /// The mode of the run, in a session that has one of its own: the stricter of the two
+        /// holds. What the owner allowed in the session before the run does not count in it, and
+        /// neither does what they said there.
+        public var permissions: Servo.PermissionMode?
+        /// Which ends the owner is told of. Absent for what their config says.
+        public var tells: Servo.RunTells?
+
+        public init(
+            approve: Servo.ApprovalPolicy? = nil,
+            askTimeoutMs: Swift.UInt64? = nil,
+            automation: Servo.AutomationRun? = nil,
+            from: Swift.String? = nil,
+            limits: Servo.SpendLimits? = nil,
+            maxActiveMs: Swift.UInt64? = nil,
+            maxTimeMs: Swift.UInt64? = nil,
+            onAsk: Servo.OnAsk? = nil,
+            outputSchema: [Swift.String: JSONValue]? = nil,
+            permissions: Servo.PermissionMode? = nil,
+            tells: Servo.RunTells? = nil
+        ) {
+            self.approve = approve
+            self.askTimeoutMs = askTimeoutMs
+            self.automation = automation
+            self.from = from
+            self.limits = limits
+            self.maxActiveMs = maxActiveMs
+            self.maxTimeMs = maxTimeMs
+            self.onAsk = onAsk
+            self.outputSchema = outputSchema
+            self.permissions = permissions
+            self.tells = tells
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case approve
+            case askTimeoutMs = "ask_timeout_ms"
+            case automation
+            case from
+            case limits
+            case maxActiveMs = "max_active_ms"
+            case maxTimeMs = "max_time_ms"
+            case onAsk = "on_ask"
+            case outputSchema = "output_schema"
+            case permissions
+            case tells
+        }
+    }
+
     /// The work a host has under way.
     public struct Running: Codable, Hashable, Sendable {
         /// How many agents work or wait for a slot.
@@ -18988,6 +19132,9 @@ extension Servo {
         /// Files uploaded with `Attach`. They go with the message, also when it is refused: one
         /// that is sent again needs them uploaded again.
         public var attachments: [Servo.AttachmentId]
+        /// What is read right after it, as words that are not its sender's: see
+        /// `Input::beside`.
+        public var beside: [Servo.OutsideText]
         /// Lines of files that the person selected: see
         /// `Input::excerpts`. An agent takes none.
         public var excerpts: [Servo.Excerpt]
@@ -19007,6 +19154,9 @@ extension Servo {
         /// `Input::send_id`. A client that heard no answer sends the
         /// same message again with the same name, and it is sent once.
         public var sendId: Servo.QueueId?
+        /// What the session is held to for a run that begins with this message: see
+        /// `Input::terms`. Refused as `busy` while anything is at work.
+        public var terms: Servo.RunTerms?
         public var text: Swift.String
         /// The line as the person typed it, when `text` is not that: see
         /// `Input::typed`.
@@ -19014,31 +19164,37 @@ extension Servo {
 
         public init(
             attachments: [Servo.AttachmentId] = [],
+            beside: [Servo.OutsideText] = [],
             excerpts: [Servo.Excerpt] = [],
             expand: [Servo.Range_of_uint] = [],
             from: Swift.String? = nil,
             front: Swift.Bool = false,
             sendId: Servo.QueueId? = nil,
+            terms: Servo.RunTerms? = nil,
             text: Swift.String,
             typed: Swift.String? = nil
         ) {
             self.attachments = attachments
+            self.beside = beside
             self.excerpts = excerpts
             self.expand = expand
             self.from = from
             self.front = front
             self.sendId = sendId
+            self.terms = terms
             self.text = text
             self.typed = typed
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case attachments
+            case beside
             case excerpts
             case expand
             case from
             case front
             case sendId = "send_id"
+            case terms
             case text
             case typed
         }
@@ -19046,11 +19202,13 @@ extension Servo {
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             attachments = try box.decodeIfPresent([Servo.AttachmentId].self, forKey: .attachments) ?? []
+            beside = try box.decodeIfPresent([Servo.OutsideText].self, forKey: .beside) ?? []
             excerpts = try box.decodeIfPresent([Servo.Excerpt].self, forKey: .excerpts) ?? []
             expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
             from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
             front = try box.decodeIfPresent(Swift.Bool.self, forKey: .front) ?? false
             sendId = try box.decodeIfPresent(Servo.QueueId.self, forKey: .sendId)
+            terms = try box.decodeIfPresent(Servo.RunTerms.self, forKey: .terms)
             text = try box.decode(Swift.String.self, forKey: .text)
             typed = try box.decodeIfPresent(Swift.String.self, forKey: .typed)
         }
@@ -19058,11 +19216,13 @@ extension Servo {
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if attachments != [] { try box.encode(attachments, forKey: .attachments) }
+            if beside != [] { try box.encode(beside, forKey: .beside) }
             if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
             if expand != [] { try box.encode(expand, forKey: .expand) }
             try box.encodeIfPresent(from, forKey: .from)
             if front != false { try box.encode(front, forKey: .front) }
             try box.encodeIfPresent(sendId, forKey: .sendId)
+            try box.encodeIfPresent(terms, forKey: .terms)
             try box.encode(text, forKey: .text)
             try box.encodeIfPresent(typed, forKey: .typed)
         }

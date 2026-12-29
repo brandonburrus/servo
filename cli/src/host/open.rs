@@ -27,7 +27,10 @@ use crate::{servo_paths, sessions};
 
 /// How long a host may take to be ready, and how long a session that another process has is
 /// waited for.
-const PATIENCE: Duration = Duration::from_secs(10);
+///
+/// Many tests start hosts at once, and on a busy disk each takes close to ten seconds, so there
+/// it only ends a test that hangs.
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 10 });
 
 /// How long a host may take that makes a worktree first, which git needs its time for: the
 /// worktree plugin gives up on one of its commands after a minute.

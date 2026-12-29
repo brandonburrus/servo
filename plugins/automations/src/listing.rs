@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use servo_agent_sdk::{QuestionLine, QuestionSection, Role, shown_path};
 
 use crate::desk::Standing;
-use crate::file::{Asking, Automation, Missed, Tell};
+use crate::file::{Asking, Automation, GoesTo, Missed, Tell};
 use crate::limits::{Limits, dollars};
 use crate::log::{Line, Outcome};
 use crate::manage::{Automations, Listed, last, next};
@@ -77,6 +77,7 @@ impl Automations {
         }
         let rows = all.iter().map(|listed| {
             let stands = match &listed.standing {
+                _ if listed.trouble().is_some() => Role::Warn,
                 Standing::On(_) => Role::User,
                 Standing::Off(..) => Role::Dim,
                 Standing::Changed(..) | Standing::Broken(_) => Role::Warn,
@@ -187,6 +188,9 @@ impl Automations {
                 false => field("At work", format!("{session}, since {since}")),
             });
         }
+        if let Some(gave_up) = listed.gave_up() {
+            lines.push(warning("Gave up", gave_up));
+        }
         if listed.drafted {
             lines.push(field(
                 "Change",
@@ -273,11 +277,11 @@ pub(crate) fn state(listed: &Listed) -> &'static str {
 
 fn row(line: &Line, now: &ZonedDateTime) -> Vec<(Role, String)> {
     let session = line.session.as_ref().map(ToString::to_string);
-    let said = line.why.as_ref().or(line.answer.as_ref());
+    let said = line.said();
     let ended = match line.outcome {
         Outcome::Completed => Role::User,
         Outcome::Skipped | Outcome::Ignored => Role::Dim,
-        Outcome::Stopped | Outcome::Failed => Role::Alert,
+        Outcome::Stopped | Outcome::Failed | Outcome::GaveUp => Role::Alert,
     };
     vec![
         (Role::Prose, past(line.at, now)),
@@ -386,6 +390,11 @@ fn summary(listed: &Listed, now: &ZonedDateTime) -> Map<String, Value> {
                 "problem": last.problem,
             })
         }),
+        "gave_up": listed.entry.given_up().map(|tries| json!({
+            "branch": tries.fix.branch,
+            "pull": tries.fix.pull,
+            "checks": tries.fix.checks,
+        })).collect::<Vec<_>>(),
         "running": runs,
         "last_run": listed.last().map(entry),
         "today": spent(&listed.entry.day.on(now.date())),
@@ -407,6 +416,15 @@ fn settings(automation: &Automation) -> Map<String, Value> {
     let said = json!({
         "cwd": automation.cwd,
         "on": when(automation),
+        "goes_to": match &automation.goes_to {
+            GoesTo::New => "new",
+            GoesTo::Continue | GoesTo::Session(_) => "continue",
+            GoesTo::Dispatch => "dispatch",
+        },
+        "session": match &automation.goes_to {
+            GoesTo::Session(session) => Some(session),
+            _ => None,
+        },
         "worktree": automation.worktree,
         "on_ask": match automation.on_ask {
             Asking::Wait => "wait".to_owned(),
@@ -451,6 +469,8 @@ fn entry(line: &Line) -> Value {
         "outcome": line.outcome.as_str(),
         "why": line.why,
         "answer": line.answer,
+        "try": line.nth,
+        "note": line.note,
         "session": line.session,
         "ended": line.ended,
         "cost_usd": usd(line.cost_micros),

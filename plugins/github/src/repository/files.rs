@@ -5,7 +5,7 @@
 //! git.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The files do not say it plainly.
 #[derive(Debug, PartialEq, Eq)]

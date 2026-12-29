@@ -61,6 +61,8 @@ pub const CACHE_DIR: &str = "cache";
 pub const RUN_DIR: &str = "run";
 /// Automations under the servo home: their files, and what the owner approved of them.
 pub const AUTOMATIONS_DIR: &str = "automations";
+/// Where the checks of automations have what is their own, under the servo home.
+pub const AUTOMATIONS_CHECKS: &str = "automations/checks";
 /// Installed Agent Plugins under the servo home, with the record of them.
 pub const PACKAGES_DIR: &str = "packages";
 /// What the programs of Agent Plugins write, under the servo home.
@@ -117,7 +119,8 @@ pub const STORAGE_FILE: &str = "storage.json";
 
 /// Host-owned entries under the servo home that are protected from sandboxed
 /// reads and writes. The whole servo home is write-denied; this list is the
-/// never-grant and read-protection set shared by core and plugins.
+/// never-grant and read-protection set shared by core and plugins. The files of the owner's
+/// automations are not in it, because the model may see them with `automation show` as well.
 pub const SERVO_HOME_PROTECTED: &[&str] = &[
     CONFIG_FILE,
     KEYBINDS_FILE,
@@ -134,7 +137,9 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     LOGS_DIR,
     RUN_DIR,
     LOCKS_DIR,
-    AUTOMATIONS_DIR,
+    "automations/state.json",
+    "automations/log",
+    AUTOMATIONS_CHECKS,
     PACKAGES_DATA_DIR,
     PLUGIN_STATE_DIR,
 ];
