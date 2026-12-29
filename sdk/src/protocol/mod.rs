@@ -25,6 +25,7 @@ mod context;
 mod dispatch;
 mod event;
 mod grant;
+mod harness_notes;
 mod hook;
 mod log;
 mod memories;

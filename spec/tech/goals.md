@@ -164,7 +164,7 @@ model does not read them.
 | Lines of its own in the conversation | `NoticeKind::Goal` with a `GoalNote`. A surface that doesn't know one shows the message |
 | Lines to type in on a page | `PageForm::fields`, answered in `PageFilled::typed` |
 | A filled in goal shown as the line that would set it | `FrontendServices::submit_as`, which is `line` on `ui.submit` |
-| Words with the owner's message that the conversation does not show | `UserMessagePatch::quiet` |
+| Words with the owner's message that the conversation does not show | `UserMessagePatch::note`, and `reminder` for a goal that is still open |
 | A notification | `OwnerNews::GoalNeedsYou` |
 
 A turn from the background, a question outside a turn, and words with the owner's message are what [auto-merge](auto-merge.md#what-the-sdk-and-the-protocol-have-for-it) uses too.

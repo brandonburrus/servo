@@ -592,8 +592,8 @@ impl Gate {
         );
         let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
         let said = match (by, reason) {
-            (ApprovalBy::User, None) => format!("the owner refused {what}"),
-            (ApprovalBy::User, Some(reason)) => format!("the owner refused {what}: {reason}"),
+            (ApprovalBy::User, None) => format!("the user refused {what}"),
+            (ApprovalBy::User, Some(reason)) => format!("the user refused {what}: {reason}"),
             (ApprovalBy::Hook, reason) => {
                 format!(
                     "a hook refused {what}: {}",
@@ -612,7 +612,7 @@ impl Gate {
                     Some(_) => "nobody is there to give it",
                     None => "nobody can give it in this session",
                 };
-                format!("{what} needs the owner's permission{cause}, and {nobody}")
+                format!("{what} needs the user's permission{cause}, and {nobody}")
             }
         };
         Refusal {
@@ -748,13 +748,13 @@ impl Checkpoint {
         };
         if examined.verdict() == PermissionVerdict::Ask && !live {
             return Err(self.gate.desk.redaction.redact_text(&format!(
-                "`{}` needs the owner's permission, and the command that started it is over",
+                "`{}` needs the user's permission, and the command that started it is over",
                 argv.join(" ")
             )));
         }
         if examined.verdict() == PermissionVerdict::Ask && caller.refused.load(Ordering::SeqCst) {
             return Err(
-                "the owner refused this job already, so it is not asked for again".to_owned(),
+                "the user refused this job already, so it is not asked for again".to_owned(),
             );
         }
         // The call is not using its time while the owner decides.
@@ -782,14 +782,14 @@ impl Checkpoint {
         match settled {
             Settled::Runs(_) => Ok(()),
             Settled::Refused(refusal) => {
-                let reason = refusal.reason.clone();
+                let told = not_run(&refusal.reason);
                 // A turn can be interrupted, but a job would go on asking and
                 // hold the terminal for as long as it runs.
                 if caller.origin == Origin::Job && refusal.by_owner {
                     caller.refused.store(true, Ordering::SeqCst);
                 }
                 self.gate.permissions.note_unanswered(refusal);
-                Err(reason)
+                Err(told)
             }
             Settled::Cancelled => Err("the call was interrupted".to_owned()),
         }
@@ -1019,12 +1019,22 @@ fn because(cause: &PermissionCause) -> String {
     }
 }
 
+/// `reason`, which only says what became of the line when it ran before it was refused.
 fn with_outcome(reason: String, rerun: bool) -> String {
-    if rerun {
-        format!("{reason}. It was not run again")
-    } else {
-        format!("{reason}. Nothing on the line ran")
+    match rerun {
+        true => format!("{reason}. It was not run again"),
+        false => reason,
     }
+}
+
+/// What the model reads of a command that was refused before it ran, and `why`.
+pub(crate) fn not_run(why: &str) -> String {
+    let why = why.trim_end();
+    let end = match why.ends_with(['.', '!', '?']) {
+        true => "",
+        false => ".",
+    };
+    format!("Not run: {why}{end}")
 }
 
 #[cfg(test)]

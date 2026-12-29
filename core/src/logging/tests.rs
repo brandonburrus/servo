@@ -1817,7 +1817,7 @@ fn a_log_that_cannot_be_written_warns_exactly_one_session() {
     handle.release_warning(&second);
     assert!(
         !handle.claim_warning(&second),
-        "only the owner can release it"
+        "only the user can release it"
     );
     handle.release_warning(&first);
     assert!(handle.claim_warning(&second), "released, so it moves on");

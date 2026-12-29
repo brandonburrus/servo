@@ -18,6 +18,8 @@ This is the why. It states what Servo is for, who it serves, what counts as work
 
 Servo is a personal AI coding agent harness that its owner controls end to end. The model gets almost nothing: a short descriptive prompt, a single bash tool, and an index of commands it can discover on demand. The human gets everything a mature harness offers: a polished terminal UI, sessions that survive crashes, full visibility into what the model sees, and later a desktop app with canvases and extensions. Every feature beyond the core loop is a plugin, including the built-in ones, so any of them can be removed and anything can be added without touching the core.
 
+**The model or the user acts.** Servo carries out what one of them started and tells the model what it needs to know at the right moment. Servo acts by itself only as a guardrail (the sandbox, permissions, hiding secrets) and for bookkeeping nobody has to think about (the snapshots behind `/undo`). Every feature is held to this ([ADR-0146](adr/0146-the-model-or-the-user-acts.md)).
+
 ## Problem Statement
 
 The owner daily-drives Claude Code and the GitHub Copilot app and values their extensibility and quality-of-life features: subagents, `/btw` side questions, voice, dynamic workflows, canvases (such as the browser canvas), extensions, and built-in PR merge workflows. Those harnesses also hard-code large prompts, dozens of tools, reminders, and automatic compaction, which the owner cannot strip out or reshape.

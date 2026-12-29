@@ -149,3 +149,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0140 | [Servo refuses a few commands by itself, in every mode](0140-servo-refuses-a-few-commands-by-itself.md) | Accepted, amends 0054 | 2026-12-28 |
 | 0142 | [A session keeps its system prompt and tells the model what changed](0142-a-session-keeps-its-prompt-and-is-told-what-changed.md) | Accepted, amends 0101 | 2026-12-28 |
 | 0143 | [auto is the default permission mode, and a small model reviews when nobody chose one](0143-auto-is-the-default-mode.md) | Accepted, amends 0054, 0064 | 2026-12-28 |
+| 0146 | [The model or the user acts, and Servo tells the model what it needs to know](0146-the-model-or-the-user-acts.md) | Accepted | 2026-12-29 |

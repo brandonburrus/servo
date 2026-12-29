@@ -1,5 +1,17 @@
 # Log
 
+## 2026-12-29
+
+- [The model or the user acts](PRD.md#vision) (`F212`, [ADR-0146](adr/0146-the-model-or-the-user-acts.md)), by owner decision: Servo tells the model what it needs to know, and by itself only
+  guards and keeps books. Servo no longer commits for an agent. One that is about to end is told once what it has not committed, and what
+  is left stays in its [worktree](tech/subagents.md#worktrees), which the result names.
+- The owner read every text that Servo sends a model and approved these changes. The person is "the user" in all of them. Servo's messages are between `<harness>` tags
+  [on APIs without a role for them](tech/provider-apis.md#messages). A refused command starts with `Not run:`, which `tool.vetoed` keeps as `content`. What
+  a [GitHub block](tech/github.md#what-the-model-is-told) is comes with the first one and not in the system prompt. The message about an agent that ended has no counts.
+  Notes after `/undo` and for a goal are Servo's, and a goal's instructions are said once.
+- The line of [`agent`](tech/subagents.md) in the prompt's command index opens with what agents are for, "Use to delegate work", by owner decision. Before, it
+  said only what the command does.
+
 ## 2026-12-28
 
 - Auto-merge hands over a failed check [while others still run](tech/auto-merge.md#while-checks-run), and holds the commits until all are done. Then the model

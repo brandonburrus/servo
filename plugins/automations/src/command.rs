@@ -20,7 +20,7 @@ use crate::words::uncolored;
 
 /// Neutral on purpose: it says what the command does and never when to use it.
 const SUMMARY: &str = "Propose a task that starts by itself, at set times or when something new \
-                       turns up, or look at the ones there are. The owner sees each proposal and decides.";
+                       turns up, or look at the ones there are. The user sees each proposal and decides.";
 
 const USAGE: &str = "usage: automation propose <file>
        automation enable <name>
@@ -32,10 +32,10 @@ const HELP: &str = "Run `automation <subcommand> --help` for one of them.
 An automation is one file: settings between two `---` lines, then the task. At each of
 its times, or for each new thing that a check finds, a new session gets the task, with
 nobody there. `automation propose` shows
-the owner all of a file, and they save it, turn it on, or say no. `automation enable`
+the user all of a file, and they save it, turn it on, or say no. `automation enable`
 asks them to turn on one that is saved.
 
-The owner's own commands are under `servo automation`, and in /automation. Only they
+The user's own commands are under `servo automation`, and in /automation. Only they
 can turn one off, run it, or remove it.
 
 Exit codes: 0 on success, 2 when a command cannot be read or is refused, 1 for any
@@ -43,15 +43,15 @@ other failure.";
 
 const PROPOSE: &str = "usage: automation propose <file>
 
-Show the owner the automation in <file>, and wait for their answer. The name of the file
+Show the user the automation in <file>, and wait for their answer. The name of the file
 without `.md` is the name of the automation: 1 to 64 lowercase letters, digits, - and _.
 A file with the name of one that exists is a change to it. The version that is on goes
-on until the owner turns the new one on.
+on until the user turns the new one on.
 
 Write the file in the session's temporary folder ($TMPDIR). For example:
 
 ---
-description: Say which new issues need the owner
+description: Say which new issues need the user
 cwd: ~/project
 on:
   - cron: \"0 9 * * 1-5\"
@@ -69,30 +69,30 @@ Settings:
                  once: 2030-01-31T09:00   one time, in local time
                  git: { branch: main }            new commits on a branch of cwd
                  files: { paths: [\"docs/**\"] }   files in cwd that changed
-                 session: { ends: true }          a session of the owner's in cwd that ended
+                 session: { ends: true }          a session of the user's in cwd that ended
                  check: watch-prices.py           what a script prints, see below
                The last four are looked at every 5 minutes, or as `every: 15m` beside them
                says. What is there when it is turned on starts nothing, and neither does
                what an automation did. The run is told what was found.
   worktree     true for a git worktree of its own for each run
-  on_ask       when a run needs the owner: wait, refuse, or a time to wait (24h)
-  model        provider/model; the owner's by default
+  on_ask       when a run needs the user: wait, refuse, or a time to wait (24h)
+  model        provider/model; the user's by default
   effort       the model's reasoning effort
   agent        the agent definition it runs as
-  permissions  manual or all; the owner's by default, or manual where that is auto.
-               Without a word from the owner it is manual, which asks about commands
+  permissions  manual or all; the user's by default, or manual where that is auto.
+               Without a word from the user it is manual, which asks about commands
   limits       cost (2) and day_cost (10) in US dollars, day_runs (20), time (1h), and
                for a model without a known price tokens and day_tokens
   missed       once (default) or skip, for times when the computer was off
   tell         always, problems (default), or never
 
-A time that the owner gave without AM or PM, such as \"at 5\": look at the time now with
+A time that the user gave without AM or PM, such as \"at 5\": look at the time now with
 `date`, and take the reading that fits the task and their day. For one time that is the
 next 5 o'clock, unless that is in the night. When both readings make sense, ask with
 `ask-user` before you propose it.
 
 A check script is a Python or Node file next to <file>, for what no other entry can look
-up. The owner sees all of it. It starts with a line such as `#!/usr/bin/env python3` and
+up. The user sees all of it. It starts with a line such as `#!/usr/bin/env python3` and
 prints one JSON object on a line for each thing that is there now:
   {\"id\": \"order-41\", \"title\": \"Price fell below 40\", \"text\": \"...\", \"url\": \"...\"}
 Each `id` that was not there before starts one run; id and title are required. It exits
@@ -107,22 +107,22 @@ is refused.
 A run has no memory of this conversation, so the task says everything it needs. It gets
 the last answer of the run before it.
 
-Exit codes: 0 when it was saved, 1 when the owner said no or for another failure, 2 when
+Exit codes: 0 when it was saved, 1 when the user said no or for another failure, 2 when
 the file is refused.";
 
 const ENABLE: &str = "usage: automation enable <name>
 
-Ask the owner to turn on an automation that is off or was changed, and wait for their
+Ask the user to turn on an automation that is off or was changed, and wait for their
 answer. They see all of it first, or what is different since they approved it. Use this
 when they want one on: they answer here, and need no other command. It is not a step
 after `automation propose`, which has asked them that already.
 
-Exit codes: 0 when it is on, 1 when the owner said no or for another failure, 2 when it
+Exit codes: 0 when it is on, 1 when the user said no or for another failure, 2 when it
 cannot be turned on.";
 
 const LS: &str = "usage: automation ls [--json]
 
-List the owner's automations: whether each is on, when it runs next, how its last run
+List the user's automations: whether each is on, when it runs next, how its last run
 ended, and what it cost today.
 
 Exit codes: 0 on success, 2 for bad usage, 1 for any other failure.";
@@ -195,12 +195,12 @@ impl AutomationCommand {
                 let now = ZonedDateTime::now();
                 let next = self.automations.turn_on(&proposal, &now).await;
                 let next = next.map_err(Error::Other)?;
-                Ok(format!("The owner turned {name} on. {next}.\n"))
+                Ok(format!("The user turned {name} on. {next}.\n"))
             }
             Some(SAVE) => {
                 self.automations.save(&proposal).map_err(Error::Other)?;
                 Ok(format!(
-                    "The owner saved {name} and chose not to turn it on now, so do not ask them \
+                    "The user saved {name} and chose not to turn it on now, so do not ask them \
                      again. If they say later that they want it on, use automation enable {name}.\n"
                 ))
             }
@@ -223,13 +223,13 @@ impl AutomationCommand {
         let chosen = ask(question, &[TURN_ON, NO], &proposal, invocation, io).await?;
         if chosen.as_deref() != Some(TURN_ON) {
             return Err(Error::Other(format!(
-                "the owner said no, so {name} was not turned on"
+                "the user said no, so {name} was not turned on"
             )));
         }
         let now = ZonedDateTime::now();
         let next = self.automations.turn_on(&proposal, &now).await;
         let next = next.map_err(Error::Other)?;
-        Ok(format!("The owner turned {name} on. {next}.\n"))
+        Ok(format!("The user turned {name} on. {next}.\n"))
     }
 }
 
@@ -264,7 +264,7 @@ fn confined(proposal: &Proposal) -> std::result::Result<(), String> {
     match proposal.unconfined() {
         None => Ok(()),
         Some(file) => Err(format!(
-            "no sandbox would hold {file} here, so you cannot propose it; the owner can put both \
+            "no sandbox would hold {file} here, so you cannot propose it; the user can put both \
              files in ~/.servo/automations and run servo automation enable {}",
             proposal.name()
         )),
@@ -294,7 +294,7 @@ async fn ask(
     })
 }
 
-const REFUSED: &str = "the owner said no, so nothing was saved; ask what should be different";
+const REFUSED: &str = "the user said no, so nothing was saved; ask what should be different";
 
 #[async_trait]
 impl Command for AutomationCommand {
@@ -432,7 +432,7 @@ fn parse(argv: &[String]) -> std::result::Result<Request<'_>, String> {
         )),
         [] => Err(format!("expected a subcommand\n{USAGE}")),
         [other, ..] => Err(format!(
-            "{other} is not something that you can do here; only the owner can, with servo \
+            "{other} is not something that you can do here; only the user can, with servo \
              automation\n{USAGE}"
         )),
     }

@@ -253,7 +253,7 @@ fn a_run_shows_its_owner_a_notification_and_another_session_cannot() {
 
     place.servo(&["run", "say hello"]);
     let requests = place.mock.requests();
-    let listed = "Show the owner a notification.";
+    let listed = "Show the user a notification.";
     assert!(requests[0].to_string().contains(listed));
     assert!(!requests[2].to_string().contains(listed));
     let answer = messages(&requests[3]).last().expect("a message");

@@ -37,7 +37,7 @@ Options of start:
   --exclude      leave this job out of `wake all` and `wake any`; for one that runs until
                  it is stopped, such as a development server
   --port N       let this job listen on port N of this computer; up to 4 times. The
-                 owner is asked the first time, unless sandbox.network.listen has it
+                 user is asked the first time, unless sandbox.network.listen has it
 
 Without --wake, a job that ends does not wake you. Use `wake` to wait for jobs that are
 already running, and prefer it over `sleep`. To wait until a server is ready, use
@@ -238,11 +238,15 @@ impl Command for JobCommand {
                 }
             }
             Request::Kill { id } => match agents::stop(session.as_ref(), &id).await {
-                Ok(Some(agent)) => Ok(format!(
-                    "{} (the same as agent stop {})\n",
-                    agent.state,
-                    safe_text(&agent.id, &redact)
-                )),
+                Ok(Some((agent, left))) => {
+                    let id = safe_text(&agent.id, &redact);
+                    let mut said = format!("{} (the same as agent stop {id})\n", agent.state);
+                    for line in left {
+                        said.push_str(&line);
+                        said.push('\n');
+                    }
+                    Ok(said)
+                }
                 Ok(None) => match manager::kill(&host, &id, invocation.call_id.as_ref()).await {
                     Ok(record) => Ok(format!(
                         "{}: {}\n",

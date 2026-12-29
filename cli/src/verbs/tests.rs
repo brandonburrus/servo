@@ -787,13 +787,13 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
 fn an_agent_refusal_names_the_verbs_it_covers() {
     assert_eq!(
         Denial::PluginToggle.fail().message(),
-        "servo plugin enable|disable|add|update|rm is not available from a bash tool call (ask a person \
+        "servo plugin enable|disable|add|update|rm is not available from a bash tool call (ask the user \
          to change plugins; servo plugin ls shows what is on)"
     );
     assert_eq!(
         Denial::McpAdmin.fail().message(),
         "servo mcp add, add-json, rm, login, logout, approve, enable, and disable are not available from a \
-         bash tool call (ask a person to change MCP servers; servo mcp ls and servo mcp tools show \
+         bash tool call (ask the user to change MCP servers; servo mcp ls and servo mcp tools show \
          what is configured)"
     );
 }

@@ -27,7 +27,8 @@ fn vetoed() -> CommittedPayload {
     CommittedPayload::ToolVetoed {
         call_id: "call_1".into(),
         plugin: PERMISSIONS_ID.to_owned(),
-        reason: "Not run. The rest is for the model".to_owned(),
+        reason: "the rest is for the model".to_owned(),
+        content: Some("Not run: the rest is for the model.".to_owned()),
     }
 }
 
@@ -92,7 +93,7 @@ fn a_flagged_command_the_person_refused_is_theirs() {
     assert!(
         app.blocks.iter().any(|block| matches!(
             block,
-            Block::Failure { problem, .. } if problem.starts_with("Not run.")
+            Block::Failure { problem, .. } if problem.starts_with("Not run:")
         )),
         "the session's words are shown"
     );

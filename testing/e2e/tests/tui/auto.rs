@@ -117,7 +117,7 @@ fn a_flagged_command_is_refused_then_asked_about_and_the_answer_stands() {
     surface.wait_for("publishes or deploys something");
     let screen = surface.screen.text();
     assert!(!screen.contains("Warning:"), "{screen}");
-    assert!(!screen.contains("Not run."), "{screen}");
+    assert!(!screen.contains("Not run"), "{screen}");
     surface.type_at(ESC);
     surface.wait_for("first done");
     surface.wait_until_idle();
@@ -127,7 +127,7 @@ fn a_flagged_command_is_refused_then_asked_about_and_the_answer_stands() {
     assert!(
         reviews[1]
             .shown
-            .contains("## Commands the owner refused\n- \"touch released\""),
+            .contains("## Commands the user refused\n- \"touch released\""),
         "{}",
         reviews[1].shown
     );
@@ -143,7 +143,7 @@ fn a_flagged_command_is_refused_then_asked_about_and_the_answer_stands() {
     assert_eq!(reviews.len(), 4, "{:?}", world.mock.reviewed());
     let last = &reviews[3].shown;
     assert!(last.contains("- (ran) \"touch released\""), "{last}");
-    assert!(!last.contains("the owner refused"), "{last}");
+    assert!(!last.contains("the user refused"), "{last}");
 
     // A session's rule settles the command before any review.
     surface.type_at("/permissions\r");
@@ -229,9 +229,9 @@ fn only_what_the_owner_typed_and_answered_reaches_the_reviewer() {
     assert!(told.contains("SKILL-ARGUES") && told.contains("MENTION-ARGUES"));
     let last = world.mock.reviews().pop().expect("a review");
     for said in [
-        "- Typed by the owner: \"/ship the docs\"",
-        "- Typed by the owner: \"read @notes.txt now\"",
-        "- Answered by the owner: \"Production\" (to a question written by a model: \
+        "- Typed by the user: \"/ship the docs\"",
+        "- Typed by the user: \"read @notes.txt now\"",
+        "- Answered by the user: \"Production\" (to a question written by a model: \
          \"Which target?\")",
     ] {
         assert!(last.shown.contains(said), "{said}: {}", last.shown);
@@ -266,13 +266,10 @@ fn what_a_long_run_changed_is_undone_to_where_the_owner_left_it() {
 
     turn(&mut surface, "carry on", "carried on");
     let told = world.mock.requests().pop().expect("a request").to_string();
-    assert!(told.contains("the person ran /undo"), "{told}");
+    assert!(told.contains("The user ran /undo"), "{told}");
     let last = world.mock.reviews().pop().expect("a review").shown;
-    assert!(
-        last.contains("- Typed by the owner: \"carry on\""),
-        "{last}"
-    );
-    assert!(!last.contains("the person ran"), "{last}");
+    assert!(last.contains("- Typed by the user: \"carry on\""), "{last}");
+    assert!(!last.contains("The user ran"), "{last}");
     world.leave(surface);
 }
 

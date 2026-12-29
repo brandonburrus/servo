@@ -1041,7 +1041,7 @@ async fn a_read_only_session_calls_a_tool_only_when_its_tags_say_it_changes_noth
     };
     let allow_it = "error: echo is refused in this read-only session: it has no readOnlyHint tag, \
                     so it may change things\n\
-                    hint: the owner can allow it with \"mcp-fixture echo\": \"allow\" in \
+                    hint: the user can allow it with \"mcp-fixture echo\": \"allow\" in \
                     permissions.commands\n";
     let destructive = || Some(refused("is tagged destructiveHint: true"));
     let writes = || Some(refused("is tagged readOnlyHint: false"));
@@ -1284,7 +1284,7 @@ async fn a_read_only_session_calls_an_untagged_tool_the_owner_allowed_by_name() 
         other.stderr,
         "error: add is refused in this read-only session: it has no readOnlyHint tag, so it \
          may change things\n\
-         hint: the owner can allow it with \"mcp-fixture add\": \"allow\" in \
+         hint: the user can allow it with \"mcp-fixture add\": \"allow\" in \
          permissions.commands\n"
     );
     assert_eq!(other.exit_code, 2);
@@ -1378,7 +1378,7 @@ fn an_entry_is_offered_only_for_a_name_it_can_spell_out() {
         let error = hold.error(tool, Unfit::Untagged);
         let hint = if offered {
             format!(
-                "the owner can allow it with \"mcp-hub {tool}\": \"allow\" in \
+                "the user can allow it with \"mcp-hub {tool}\": \"allow\" in \
                  permissions.commands"
             )
         } else {

@@ -66,7 +66,9 @@ pub(crate) use permission::Gate;
 #[cfg(test)]
 pub(crate) use permission::JobPasses;
 use permission::{Asked, Permitted, Settled, Subject};
-pub(crate) use permission::{Checkpoint, Desk, Refusal, checkout_of, settle_hosted, spelled};
+pub(crate) use permission::{
+    Checkpoint, Desk, Refusal, checkout_of, not_run, settle_hosted, spelled,
+};
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
 pub(crate) use review::Reviews;
@@ -92,7 +94,7 @@ use crate::config::{
 use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
-use crate::hooks::{HookChain, HookText, Verdict};
+use crate::hooks::{AfterMessage, HookChain, HookText, Verdict};
 use crate::metering::Meter;
 use crate::names::{self, Elsewhere, FirstNames, Names};
 use crate::outside;
@@ -3602,21 +3604,21 @@ impl Session {
         source: &str,
         from: Option<&str>,
         cancel: &CancellationToken,
-    ) -> (Verdict, Vec<HookText>) {
+    ) -> (Verdict, AfterMessage) {
         let from = from.map(str::to_owned);
         let read = UserMessageInput::new(std::mem::take(input)).with_from(from.clone());
         let asked = self.hooks.run_user_message_for_model(read, Some(cancel));
         let (edited, verdict, mut said) = asked.await;
         *input = edited.input;
         if !matches!(verdict, Verdict::Continue) {
-            return (verdict, Vec::new());
+            return (verdict, AfterMessage::default());
         }
         let mut payload = self.hook_payload(HookPoint::UserMessage);
         payload.prompt = Some(input.clone());
         payload.source = Some(if from.is_some() { "outside" } else { source }.to_owned());
         payload.name = from;
         let (verdict, more) = self.hooks.observe_for_model(payload, Some(cancel)).await;
-        said.extend(more);
+        said.texts.extend(more);
         (verdict, said)
     }
 
@@ -3692,24 +3694,37 @@ impl Session {
 
     /// Tell the model what there is to know about the names in the message that was just
     /// recorded.
-    fn note_names(&mut self, notes: Vec<NameNote>, steered: bool) {
+    fn note_names(&mut self, notes: Vec<NameNote>, manuals: Vec<String>, steered: bool) {
+        for manual in manuals {
+            self.tell_once(manual, steered);
+        }
         for note in notes {
             self.record_quietly(note.text, steered);
-            if let Some(manual) = note.manual
-                && !self.has_told(&manual)
-            {
-                self.record_quietly(manual, steered);
+            if let Some(manual) = note.manual {
+                self.tell_once(manual, steered);
             }
         }
     }
 
-    /// Whether the next request has `text` as a message of the harness. One that was
-    /// compacted or edited away is not in it.
-    fn has_told(&self, text: &str) -> bool {
-        let text = self.redaction.redact_text(text);
-        self.transcript.entries().iter().any(
-            |entry| matches!(&entry.message, Message::Developer { content } if *content == text),
-        )
+    /// Tell the model `text` unless it still has it. One that was compacted or edited away it
+    /// is told again.
+    fn tell_once(&mut self, text: String, steered: bool) {
+        let words = self.redaction.redact_text(&text);
+        let told = |message: &Message| matches!(message, Message::Developer { content } if *content == words);
+        if !self.reads(told) {
+            self.record_quietly(text, steered);
+        }
+    }
+
+    /// Whether the next request has a message that `is` the one looked for.
+    fn reads(&self, is: impl Fn(&Message) -> bool) -> bool {
+        let found = |entry: &&Arc<TranscriptEntry>| is(&entry.message);
+        let mut found = self.transcript.entries().iter().filter(found).peekable();
+        if found.peek().is_none() {
+            return false;
+        }
+        let removed = removed_ids(self.transcript.edits());
+        found.any(|entry| entry.id.as_ref().is_some_and(|id| !removed.contains(id)))
     }
 
     /// Say what a message that was just recorded does not carry though it names it.
@@ -4404,6 +4419,7 @@ impl Session {
                 mut text,
                 warning,
                 notes,
+                manuals,
             } = match read {
                 Ok(read) => read,
                 Err(unsent) => {
@@ -4417,7 +4433,7 @@ impl Session {
                 }
             };
             let mut refused = None;
-            let mut said = Vec::new();
+            let mut said = AfterMessage::default();
             if self.hooks.has(HookPoint::UserMessage) {
                 let verdict;
                 (verdict, said) = self
@@ -4464,8 +4480,8 @@ impl Session {
                 queue_id,
                 input.from,
             );
-            self.note_names(notes, true);
-            self.tell_of_hooks(said);
+            self.note_names(notes, manuals, true);
+            self.tell_after(said, true);
             self.warn_unread(warning);
             delivered = true;
         }
@@ -4585,7 +4601,7 @@ impl Session {
 
         let mut text = input.to_owned();
         let mut unread = None;
-        let mut notes = Vec::new();
+        let (mut notes, mut manuals) = (Vec::new(), Vec::new());
         // Not for a turn that was cancelled before it started: nobody waits for it, so
         // its message is recorded as it was typed.
         if preparation.is_some()
@@ -4608,7 +4624,8 @@ impl Session {
                     });
                 }
             };
-            (text, unread, notes) = (read.text, read.warning, read.notes);
+            (text, unread) = (read.text, read.warning);
+            (notes, manuals) = (read.notes, read.manuals);
         }
         let said = match self.gate_turn(&turn_id, &mut text, &origin, cancel).await {
             ControlFlow::Break(turn) => return Ok(turn),
@@ -4630,8 +4647,8 @@ impl Session {
             self.deliver_directions(directed, false);
             self.record_input(text, input, attachments, origin);
         }
-        self.note_names(notes, false);
-        self.tell_of_hooks(said);
+        self.note_names(notes, manuals, false);
+        self.tell_after(said, false);
         self.warn_unread(unread);
 
         self.turn_started(&turn_id);
@@ -4740,8 +4757,8 @@ impl Session {
         text: &mut String,
         origin: &TurnOrigin,
         cancel: &CancellationToken,
-    ) -> ControlFlow<Turn, Vec<HookText>> {
-        let mut said = Vec::new();
+    ) -> ControlFlow<Turn, AfterMessage> {
+        let mut said = AfterMessage::default();
         if matches!(origin, TurnOrigin::User { .. }) && self.hooks.has(HookPoint::UserMessage) {
             let verdict;
             (verdict, said) = self
@@ -5073,6 +5090,18 @@ impl Session {
         self.tell_of_hooks(said);
     }
 
+    /// Have the model read what the `user_message` hooks gave it with the message that was
+    /// just recorded.
+    fn tell_after(&mut self, said: AfterMessage, steered: bool) {
+        for note in said.notes {
+            self.record_quietly(note, steered);
+        }
+        for reminder in said.reminders {
+            self.tell_once(reminder, steered);
+        }
+        self.tell_of_hooks(said.texts);
+    }
+
     /// Record what hooks gave the model, leaving out a text that the conversation still has
     /// from the same hook.
     fn tell_of_hooks(&mut self, said: Vec<HookText>) {
@@ -5085,18 +5114,11 @@ impl Session {
 
     /// Whether the model still reads this text of this hook.
     fn holds(&self, said: &HookText) -> bool {
-        let same = |entry: &&Arc<TranscriptEntry>| match &entry.message {
-            Message::Report { content } => {
-                hook_words(content) == Some((said.name.as_str(), said.text.as_str()))
-            }
+        let words = Some((said.name.as_str(), said.text.as_str()));
+        self.reads(|message| match message {
+            Message::Report { content } => hook_words(content) == words,
             _ => false,
-        };
-        let mut held = self.transcript.entries().iter().filter(same).peekable();
-        if held.peek().is_none() {
-            return false;
-        }
-        let removed = removed_ids(self.transcript.edits());
-        held.any(|entry| entry.id.as_ref().is_some_and(|id| !removed.contains(id)))
+        })
     }
 
     /// Commit a hook's text and add it to the transcript.
@@ -5544,6 +5566,7 @@ impl Session {
         self.finish_tool(CommittedPayload::ToolVetoed {
             call_id,
             plugin: PERMISSIONS_ID.to_owned(),
+            content: Some(permission::not_run(&refusal.reason)),
             reason: refusal.reason,
         });
         self.permissions.unanswered().map(stopped_for)
@@ -5612,6 +5635,7 @@ impl Session {
             // told who refused and why.
             self.finish_tool(CommittedPayload::ToolVetoed {
                 call_id: call_id.clone(),
+                content: Some(format!("Not run: the hook {plugin} refused it: {reason}")),
                 plugin,
                 reason,
             });

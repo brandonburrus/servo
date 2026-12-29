@@ -277,7 +277,7 @@ impl Access {
         (self == Self::AgentBash && !overrides.is_empty()).then(|| {
             Fail::new(
                 "-c is not available from a bash tool call",
-                "drop the override; a run takes the config a person set",
+                "drop the override; a run takes the config the user set",
             )
         })
     }
@@ -319,7 +319,7 @@ impl Access {
             .find(|name| get(name).is_some_and(|value| !value.is_empty()))?;
         Some(Fail::new(
             format!("${found} is not available from a bash tool call"),
-            "unset the variable; a run takes the config a person set",
+            "unset the variable; a run takes the config the user set",
         ))
     }
 }
@@ -365,11 +365,11 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
         // It turns off the hooks, one that blocks commands among them.
         RunArgs { simple: true, .. } => Some(Fail::new(
             "--simple is not available from a bash tool call",
-            "drop the flag; a run keeps the plugins a person set",
+            "drop the flag; a run keeps the plugins the user set",
         )),
         RunArgs { trust: true, .. } => Some(Fail::new(
             "--trust is not available from a bash tool call",
-            "only a person can trust a project, with servo trust grant",
+            "only the user can trust a project, with servo trust grant",
         )),
         RunArgs { allow, .. } if !allow.is_empty() => Some(Fail::new(
             "--allow is not available from a bash tool call",

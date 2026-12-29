@@ -102,6 +102,9 @@ pub(crate) struct Goal {
     pub(crate) refused: u32,
     /// Whether it stands at one of its limits.
     pub(crate) at_limit: bool,
+    /// Whether the model was told how to end it, with the check that it has now.
+    #[serde(default)]
+    pub(crate) explained: bool,
 }
 
 /// What is missing before anybody looked.
@@ -129,6 +132,7 @@ impl Goal {
             idle: 0,
             refused: 0,
             at_limit: false,
+            explained: false,
         }
     }
 

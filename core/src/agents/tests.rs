@@ -47,9 +47,14 @@ impl Provider for Model {
             .messages
             .iter()
             .rev()
-            .find(|message| matches!(message, Message::User { .. } | Message::Report { .. }))
+            .find(|message| match message {
+                Message::User { .. } | Message::Report { .. } => true,
+                Message::Developer { content } => content.starts_with("You are about to end"),
+                _ => false,
+            })
             .map(|message| match message {
                 Message::Report { content } => format!("read [{content}]"),
+                Message::Developer { content } => format!("told [{content}]"),
                 message => message.text(),
             })
             .unwrap_or_default();
@@ -71,6 +76,15 @@ impl Provider for Model {
         if let Some(gate) = asked.strip_prefix("hold:") {
             let gate = gate.lines().next().unwrap_or_default().trim().to_owned();
             self.0.gate(&gate).acquire().await.expect("open").forget();
+        }
+        if asked.starts_with("told [") {
+            let then = *self.0.about_to_end.lock().expect("about to end");
+            match then {
+                AboutToEnd::Commits => self.0.uncommitted.lock().expect("files").clear(),
+                AboutToEnd::Leaves => {}
+                AboutToEnd::Holds => self.0.gate("told").acquire().await.expect("open").forget(),
+                AboutToEnd::Fails => return Err(Error::Invalid("the model is out".to_owned())),
+            }
         }
         assert!(!asked.starts_with("panic"), "the model fell over");
         if asked.starts_with("fail") {
@@ -235,6 +249,17 @@ impl crate::EventSink for Ear {
     }
 }
 
+/// What an agent does once it is told what it has not committed.
+#[derive(Clone, Copy, Default)]
+enum AboutToEnd {
+    #[default]
+    Commits,
+    Leaves,
+    /// Wait for the test to open `told`, and leave the files.
+    Holds,
+    Fails,
+}
+
 /// Every session of a test, and what its model was asked.
 #[derive(Default)]
 pub(crate) struct World {
@@ -267,6 +292,9 @@ pub(crate) struct World {
     /// End turns as they start, and take a while to close.
     pub(crate) shut: AtomicBool,
     lingers: AtomicBool,
+    /// What the worktree of each agent has that no commit has.
+    uncommitted: Mutex<Vec<String>>,
+    about_to_end: Mutex<AboutToEnd>,
     /// The worktrees that were settled, and whether each was to go.
     settled: Mutex<Vec<String>>,
     /// Who each agent is when it asks the owner, in the order they opened.
@@ -469,7 +497,12 @@ impl ChildHost for Host {
         AgentWork {
             facts: vec!["1 commit on it".to_owned()],
             files: vec!["src/lib.rs".to_owned()],
+            uncommitted: self.uncommitted(spec).await,
         }
+    }
+
+    async fn uncommitted(&self, _spec: &ChildSpawnSpec) -> Vec<String> {
+        self.0.uncommitted.lock().expect("files").clone()
     }
 
     async fn open_agent(self: Arc<Self>, open: AgentOpen<'_>) -> Result<OpenedAgent> {
@@ -763,7 +796,9 @@ async fn two_agents_work_at_once_and_an_idle_session_reads_both_answers() {
     assert_eq!((info.requests, info.tokens), (1, 11));
     let (notice, trigger, steered) = top.notices().remove(0);
     assert!(
-        notice.contains("agent 2 (agent) finished after 1 request and 11 tokens"),
+        notice
+            .lines()
+            .any(|line| line == "- agent 2 (agent) finished"),
         "{notice}"
     );
     assert_eq!(trigger, Some(WakeTrigger::Agents { count: 1 }));
@@ -1128,7 +1163,7 @@ async fn a_wake_that_fires_while_an_agent_looks_whether_it_is_done_does_not_hang
     fired.recv_timeout(PATIENCE).expect("it fires");
     // Not joined: threads that wait for each other would keep the test from failing.
     let (says, ended) = std::sync::mpsc::channel();
-    std::thread::spawn(move || says.send(open.end_if_quiet(None)));
+    std::thread::spawn(move || says.send(open.is_quiet(None, false)));
     std::thread::sleep(Duration::from_millis(100));
     goes_on.send(()).expect("told");
     let quiet = ended
@@ -1311,13 +1346,13 @@ async fn the_owner_stepping_in_is_noted_and_starts_no_turn() {
     let said: Vec<&str> = notices.iter().map(|notice| notice.0.as_str()).collect();
     let done = "- started agent 1 (docs)\n- sent a message to agent 1 (docs)\n";
     assert!(said.iter().any(|notice| notice.contains(done)), "{said:?}");
-    let stopped = "agent 1 (docs) was stopped after";
+    let stopped = "agent 1 (docs) was stopped\n";
     let of_the_stop = notices.iter().find(|notice| notice.0.contains(stopped));
     assert!(of_the_stop.is_some_and(|notice| notice.2), "{said:?}");
     // The owner's words can hold a page they pasted, so Servo never says them itself.
     assert!(!said.concat().contains("shorter please"), "{said:?}");
     assert_eq!(top.directions(), [["hold:a", "shorter please"]]);
-    assert!(top.report().contains("stopped by the owner"));
+    assert!(top.report().contains("stopped by the user"));
 }
 
 /// What the owner told an agent is in the log before the model hears of it, so a crash in
@@ -1618,6 +1653,131 @@ async fn a_worktree_is_settled_when_its_agent_ends_and_goes_with_the_session() {
     assert_eq!(top.world.was_settled(), ["retire agents/fix it"]);
 }
 
+/// How often an agent of `world` was told what it had not committed.
+fn told_of_files(world: &World) -> usize {
+    let asked = world.was_asked();
+    asked
+        .iter()
+        .filter(|asked| asked.starts_with("told ["))
+        .count()
+}
+
+/// Servo commits nothing for an agent. It says what is there once, and the agent acts.
+#[tokio::test]
+async fn an_agent_about_to_end_is_told_what_it_has_not_committed() {
+    let top = Top::new().await;
+    let files: Vec<String> = (1..=22).map(|n| format!("new/{n}")).collect();
+    top.world
+        .uncommitted
+        .lock()
+        .expect("files")
+        .clone_from(&files);
+    let spec = ChildSpec::new("fix it").with_worktree(true);
+    let agent = top.model.start_child(spec).await.expect("started");
+    top.told(1).await;
+    let asked = top.world.was_asked();
+    let told = asked
+        .iter()
+        .find(|asked| asked.starts_with("told ["))
+        .expect("it was told");
+    assert!(
+        told.contains("your worktree has 22 files that are not committed"),
+        "{told}"
+    );
+    assert!(told.contains("new/20\nand 2 more"), "{told}");
+    assert_eq!(told_of_files(&top.world), 1);
+
+    let (notice, report) = (top.notices().remove(0).0, top.report());
+    assert!(!notice.contains("agent send"), "{notice}");
+    assert!(!report.contains("not committed:"), "{report}");
+    let outcome = agent.wait().await.expect("an outcome");
+    assert_eq!(outcome.notes, ["1 commit on it"]);
+    let answer = outcome.answer.expect("an answer");
+    assert!(answer.starts_with("said told ["), "the last one: {answer}");
+}
+
+#[tokio::test]
+async fn an_agent_is_told_once_and_what_it_leaves_is_said_to_the_session_that_started_it() {
+    let top = Top::new().await;
+    *top.world.uncommitted.lock().expect("files") = vec!["draft".to_owned()];
+    *top.world.about_to_end.lock().expect("about") = AboutToEnd::Leaves;
+    let spec = ChildSpec::new("fix it").with_worktree(true);
+    let agent = top.model.start_child(spec).await.expect("started");
+    top.told(1).await;
+    assert_eq!(told_of_files(&top.world), 1);
+    let notice = top.notices().remove(0).0;
+    assert!(
+        notice.contains("To have it commit or discard them, run: agent send 1 MESSAGE"),
+        "{notice}"
+    );
+    assert!(!notice.contains("draft"), "a command named it: {notice}");
+    let report = top.report();
+    assert!(
+        report.contains("Files changed:\nsrc/lib.rs\n\nFiles not committed:\ndraft"),
+        "{report}"
+    );
+
+    // It goes on where the files are, and is told again when it is about to end again.
+    agent.send("and more").await.expect("sent");
+    top.told(2).await;
+    assert_eq!(told_of_files(&top.world), 2);
+}
+
+/// It gave its answer before it was told, and nothing it did not say takes that away.
+#[tokio::test]
+async fn an_agent_cut_short_as_it_commits_keeps_the_answer_it_gave() {
+    for how in [AboutToEnd::Fails, AboutToEnd::Holds] {
+        let top = Top::new().await;
+        *top.world.uncommitted.lock().expect("files") = vec!["draft".to_owned()];
+        *top.world.about_to_end.lock().expect("about") = how;
+        let spec = ChildSpec::new("fix it").with_worktree(true);
+        let agent = top.model.start_child(spec).await.expect("started");
+        eventually(|| (told_of_files(&top.world) == 1).then_some(())).await;
+        let state = if matches!(how, AboutToEnd::Holds) {
+            agent.stop().await.expect("stopped");
+            AgentState::Stopped
+        } else {
+            AgentState::Failed
+        };
+        in_state(&agent, state).await;
+        let outcome = agent.wait().await.expect("an outcome");
+        assert_eq!(outcome.answer.as_deref(), Some("said fix it"), "{state}");
+        assert_eq!(told_of_files(&top.world), 1);
+    }
+}
+
+/// Nobody can be asked to commit once the agent is stopped, so the session that started it
+/// hears where the files are.
+#[tokio::test]
+async fn an_agent_that_is_stopped_is_not_told_and_its_files_are() {
+    let top = Top::new().await;
+    *top.world.uncommitted.lock().expect("files") = vec!["draft".to_owned()];
+    let spec = ChildSpec::new("hold:never").with_worktree(true);
+    let agent = top.model.start_child(spec).await.expect("started");
+    in_state(&agent, AgentState::Running).await;
+    eventually(|| (top.world.was_asked().len() == 1).then_some(())).await;
+    agent.stop().await.expect("stopped");
+    in_state(&agent, AgentState::Stopped).await;
+    let outcome = agent.wait().await.expect("an outcome");
+    assert_eq!(told_of_files(&top.world), 0);
+    assert_eq!(
+        outcome.notes,
+        [
+            "1 commit on it",
+            "To have it commit or discard them, run: agent send 1 MESSAGE"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_agent_in_the_folder_of_its_session_is_told_nothing_about_files() {
+    let top = Top::new().await;
+    *top.world.uncommitted.lock().expect("files") = vec!["draft".to_owned()];
+    top.start("fix it").await;
+    top.told(1).await;
+    assert_eq!(told_of_files(&top.world), 0);
+}
+
 /// The agents of one that was cut off ended with it, and theirs were made from its own
 /// worktree, so they go first.
 #[tokio::test]
@@ -1721,10 +1881,7 @@ async fn every_answer_of_an_agent_that_ended_twice_survives_a_crash() {
     let notice = top.notices().pop().expect("a notice").0;
     let first = "- agent 2 (agent) finished before it was given more to do\n";
     assert!(notice.contains(first), "{notice}");
-    assert!(
-        notice.contains("- agent 2 (agent) finished after "),
-        "{notice}"
-    );
+    assert!(notice.contains("- agent 2 (agent) finished\n"), "{notice}");
 
     world.crash();
     let top = Top::over(world).await;
@@ -2071,29 +2228,23 @@ async fn a_request_that_is_never_sent_gives_its_reservation_back() {
 }
 
 #[tokio::test]
-async fn an_agents_cost_is_told_when_it_is_known() {
+async fn what_an_agent_cost_is_in_its_info_and_not_in_the_note() {
     // A thousand dollars for a million tokens, of which it uses eleven.
     let priced = |usd| {
         PriceTable::new().with_provider("talk", Pricing::per_mtok(usd, usd).expect("a price"))
     };
-    for (prices, cost, told) in [
-        (
-            priced(1_000.0),
-            Some(11_000),
-            "and 11 tokens, costing $0.0110",
-        ),
-        (priced(1.0), Some(11), "and 11 tokens"),
-        (priced(0.0), Some(0), "and 11 tokens"),
-        (PriceTable::new(), None, "and 11 tokens"),
+    for (prices, cost) in [
+        (priced(1_000.0), Some(11_000)),
+        (priced(0.0), Some(0)),
+        (PriceTable::new(), None),
     ] {
         let top = Top::new().await;
         top.tree.configure(&top.id, SpendCap::default(), prices);
         let agent = top.start("task").await;
         top.told(1).await;
         let notice = top.notices().remove(0).0;
-        let line = notice.lines().find(|line| line.contains("finished after"));
         assert!(
-            line.is_some_and(|line| line.trim_end().ends_with(told)),
+            notice.lines().any(|line| line.ends_with(") finished")),
             "{notice}"
         );
         assert_eq!(agent.info().await.cost_micros, cost);

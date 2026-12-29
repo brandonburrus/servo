@@ -3,8 +3,8 @@
 
 use std::os::unix::fs::PermissionsExt as _;
 
-use serde_json::{Value, json};
-use servo_agent_e2e::common::agents::says;
+use serde_json::json;
+use servo_agent_e2e::common::agents::{says, told};
 
 use super::*;
 
@@ -101,13 +101,11 @@ impl Desk {
             .count()
     }
 
-    /// The last thing the model was told, in each request.
+    /// The last message of the owner, in each request.
     fn told(&self) -> Vec<String> {
         let requests = self.mock.requests();
-        requests
-            .iter()
-            .map(|request| last_message(request).1)
-            .collect()
+        let last = |request| told(request, "user").pop().expect("a message");
+        requests.iter().map(last).collect()
     }
 
     fn leave(&self, mut surface: Surface) {
@@ -187,10 +185,18 @@ fn an_issue_is_picked_from_the_list_and_sent_with_its_text() {
         asked.iter().all(|asked| asked.contains(everywhere)),
         "{asked:?}"
     );
-    let system = desk.mock.requests()[0].to_string();
+    let requests = desk.mock.requests();
+    for request in &requests {
+        let notes = told(request, "developer").join("\n");
+        assert_eq!(notes.matches("quoted from GitHub").count(), 1, "{notes}");
+        let system = told(request, "system").join("\n");
+        assert!(!system.contains("github-reference"), "{system}");
+    }
+    let (role, last) = last_message(&requests[0]);
+    assert_eq!(role, "developer", "right after the first message with one");
     assert!(
-        system.contains("quoted from GitHub"),
-        "the prompt says what it is"
+        last.starts_with("The <github-reference> block above"),
+        "{last}"
     );
     desk.leave(surface);
 
@@ -281,8 +287,8 @@ fn a_number_is_a_word_where_there_are_no_issues() {
         assert_eq!(desk.told(), ["fix #123 now"]);
         assert_eq!(desk.asked(), Vec::<String>::new());
         assert!(!surface.screen.text().contains("sent as typed"));
-        let system = desk.mock.requests()[0].to_string();
-        assert!(!system.contains("quoted from GitHub"));
+        let request = desk.mock.requests()[0].to_string();
+        assert!(!request.contains("quoted from GitHub"));
         desk.leave(surface);
     }
 }
@@ -328,6 +334,5 @@ fn a_repository_can_be_named_and_its_text_left_out() {
 fn a_prompt_on_the_command_line_names_no_issue() {
     let desk = Desk::new(vec![says("done")]);
     desk.workspace.succeeds(&desk.mock, &["run", "fix #123"]);
-    let told: Vec<Value> = desk.mock.requests();
-    assert_eq!(last_message(&told[0]).1, "fix #123");
+    assert_eq!(desk.told(), ["fix #123"]);
 }

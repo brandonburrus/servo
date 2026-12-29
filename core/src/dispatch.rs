@@ -1660,7 +1660,7 @@ impl QuestionHost for ModelQuestionHost {
         }
         if !self.live.load(std::sync::atomic::Ordering::SeqCst) || self.cancel.is_cancelled() {
             return Err(Error::Invalid(
-                "no live model call can ask the owner a question".to_owned(),
+                "no live model call can ask the user a question".to_owned(),
             ));
         }
         if self.emitter.failure().is_some() {
@@ -1743,7 +1743,7 @@ impl QuestionHost for ModelQuestionHost {
             }
             Ok(Ok(QuestionReply::Declined)) => {
                 attempt.finish(QuestionOutcome::Declined);
-                Err(Error::Invalid("the owner declined to answer".to_owned()))
+                Err(Error::Invalid("the user declined to answer".to_owned()))
             }
             Ok(Ok(QuestionReply::Unavailable)) => {
                 attempt.finish(QuestionOutcome::Declined);
@@ -1759,7 +1759,7 @@ impl QuestionHost for ModelQuestionHost {
             Ok(Ok(_)) => {
                 attempt.finish(QuestionOutcome::Declined);
                 Err(Error::Invalid(
-                    "the owner returned an unknown reply".to_owned(),
+                    "the user returned an unknown reply".to_owned(),
                 ))
             }
         }

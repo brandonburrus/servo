@@ -227,7 +227,7 @@ A message the harness wrote, never the person's input.
 | `prompt_changes?` | The [parts](#promptrenewed) it says are no longer as the system prompt has them. A part without a `hash` is gone. |
 
 The model reads it in the developer role on `chat_completions` and `responses`, and as
-marked user text on the other built-in APIs. It skips user hooks, attachments, mentions,
+user text between `<harness>` tags on the other built-in APIs. It skips user hooks, attachments, mentions,
 skills, and session titles.
 
 The terminal draws a message with a `trigger` as an activation note:
@@ -694,8 +694,9 @@ says nothing.
 
 #### `tool.vetoed`
 
-A call was refused before it ran. It has `call_id`, the `plugin` that refused it, and the
-`reason` the model reads.
+A call was refused before it ran. It has `call_id`, the `plugin` that refused it, the
+`reason`, and `content`, which is what the model reads. A record from an earlier version of
+Servo has no `content`, and its model reads `denied by <plugin>: <reason>`.
 
 #### Tool result annotations
 
@@ -1277,7 +1278,7 @@ messages:
 | `agent.report`, `hook.context` | `{role:"report", content}`, sent to the model in the `user` role. |
 | `agent.directions` | `{role:"user", content}`. |
 | `model.response` | `{role:"assistant", blocks, reasoning_details?, reasoning_field?}`. |
-| `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content, is_error, annotations?}`. `content` is one text part with a result header and `output_inline`. A vetoed call reads `denied by <plugin>: <reason>` and is an error. |
+| `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content, is_error, annotations?}`. `content` is one text part with a result header and `output_inline`. A vetoed call reads the `content` of its event, such as `Not run: <reason>`, and is an error. |
 | `shell.finished` | `{role:"user", content}`, with the event's `msg_id`. See [below](#a-persons-command-as-a-message). |
 | `session.moved` | One `{role:"developer", content}` before the next `user.message` or `developer.message`. See [below](#a-move-as-a-message). |
 

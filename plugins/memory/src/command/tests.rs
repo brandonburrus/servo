@@ -296,7 +296,7 @@ async fn only_a_turn_of_the_owner_changes_a_note() {
         (Some(WorkOrigin::Nested), "a command started"),
         (Some(WorkOrigin::Automation), "a run of an automation"),
         (Some(WorkOrigin::Outside), "a message from outside"),
-        (None, "only the owner's own session"),
+        (None, "only the user's own session"),
     ] {
         setup.from(origin);
         for argv in [&PORT[..], &["rm", "staging-port"]] {
@@ -333,14 +333,14 @@ async fn a_note_is_changed_only_by_who_read_it_and_never_the_owners() {
     for argv in [&["save", "mine", "Deploy on Fridays"][..], &["rm", "mine"]] {
         let (code, said) = setup.run(argv).await;
         assert_eq!(code, 1);
-        assert!(said.contains("the owner wrote mine"), "{said}");
+        assert!(said.contains("the user wrote mine"), "{said}");
     }
     assert!(
         setup
             .run(&["show", "mine"])
             .await
             .1
-            .contains("By the owner.\n")
+            .contains("By the user.\n")
     );
 }
 
@@ -352,7 +352,7 @@ async fn a_change_can_wait_for_the_owner() {
         (code, said.as_str()),
         (
             0,
-            "staging-port waits for the owner's approval; go on without it\n"
+            "staging-port waits for the user's approval; go on without it\n"
         )
     );
     assert_eq!(
@@ -427,6 +427,24 @@ async fn what_cannot_be_saved_says_why() {
     assert_eq!(code, 2);
     assert!(said.contains("4097 bytes, and 4096 is the most"), "{said}");
     assert_eq!(setup.run(&["save", "--", "a", "--force"]).await.0, 0);
+}
+
+#[test]
+fn each_subcommand_has_a_page_with_its_usage() {
+    let spec = MemoryCommand(Setup::new(false).memory).spec();
+    for (name, help) in pages::PAGES {
+        let usage = help
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("usage: "));
+        let usage = usage.expect("how it is used comes first");
+        assert!(usage.starts_with(&format!("memory {name}")), "{usage}");
+        assert!(pages::HELP.contains(usage), "{usage}");
+        assert_eq!(
+            spec.subcommand_help(&[name.to_owned(), "--help".to_owned()]),
+            Some(help)
+        );
+    }
 }
 
 #[tokio::test]
