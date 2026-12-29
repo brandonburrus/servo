@@ -44,6 +44,7 @@ use crate::child::{
 };
 use crate::clock::now_ms;
 use crate::events::{DiscardEvents, Fanout};
+use crate::sealed::Sealed;
 use crate::spending::{count, count_limited, count_unread, stored_events};
 use crate::tree::{Seat, Tree, Turnstile, Used};
 
@@ -98,7 +99,7 @@ pub struct AgentTable(Arc<Table>);
 
 #[derive(Default)]
 struct Table {
-    agents: Mutex<BTreeMap<u64, Arc<Agent>>>,
+    agents: Mutex<BTreeMap<u64, Sealed<Agent>>>,
     /// What plugins have the session hold beside them, under the same numbers.
     hosted: Mutex<BTreeMap<u64, Arc<Hosted>>>,
     /// The highest number given out, to an agent or to a process.
@@ -442,20 +443,20 @@ impl AgentTable {
         }
     }
 
-    fn all(&self) -> Vec<Arc<Agent>> {
+    fn all(&self) -> Vec<Sealed<Agent>> {
         self.agents().values().cloned().collect()
     }
 
-    fn get(&self, number: u64) -> Option<Arc<Agent>> {
+    fn get(&self, number: u64) -> Option<Sealed<Agent>> {
         self.agents().get(&number).cloned()
     }
 
-    fn insert(&self, agent: Arc<Agent>) {
+    fn insert(&self, agent: Sealed<Agent>) {
         self.saw(agent.number);
         self.agents().insert(agent.number, agent);
     }
 
-    fn agents(&self) -> MutexGuard<'_, BTreeMap<u64, Arc<Agent>>> {
+    fn agents(&self) -> MutexGuard<'_, BTreeMap<u64, Sealed<Agent>>> {
         self.0.agents.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -468,7 +469,7 @@ impl AgentTable {
     fn stored(tree: &Tree, events: &[Event]) -> Self {
         let table = Self::default();
         for recorded in record::recorded(events).into_values() {
-            table.insert(Arc::new(Agent::stored(tree, recorded)));
+            table.insert(Sealed::new(Agent::stored(tree, recorded)));
         }
         table
     }
@@ -756,7 +757,7 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
         )));
     }
     let _ = place.agents.0.host.set(Arc::clone(&lineage.host));
-    let agent = Arc::new(Agent::new(
+    let agent = Sealed::new(Agent::new(
         number,
         label,
         place.tree.seat(),
@@ -765,7 +766,7 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
     ));
     agent.cell().assignment.clone_from(&spec.assignment);
     agent.cell().job.clone_from(&spec.job);
-    place.agents.insert(Arc::clone(&agent));
+    place.agents.insert(agent.clone());
     drop(building);
     if lineage.by == By::Owner {
         directed(lineage, &agent, true, &spec.task);
@@ -903,8 +904,8 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
             }
         }
         let owed = std::mem::take(&mut stored.owed);
-        let agent = Arc::new(Agent::stored(&place.tree, stored));
-        place.agents.insert(Arc::clone(&agent));
+        let agent = Sealed::new(Agent::stored(&place.tree, stored));
+        place.agents.insert(agent.clone());
         if owed.is_empty() {
             continue;
         }
@@ -963,8 +964,8 @@ fn retire_below<'a>(
 }
 
 /// Run one stretch of an agent's work on the session's own runtime.
-fn put_to_work(lineage: &Lineage, agent: &Arc<Agent>) {
-    let (lineage, agent) = (lineage.clone(), Arc::clone(agent));
+fn put_to_work(lineage: &Lineage, agent: &Sealed<Agent>) {
+    let (lineage, agent) = (lineage.clone(), agent.clone());
     let children = lineage.children.clone();
     children.spawn_driver(async move {
         // An agent whose task died is one its parent would wait for without end.
@@ -982,7 +983,7 @@ fn put_to_work(lineage: &Lineage, agent: &Arc<Agent>) {
 }
 
 /// From the queue to the last turn.
-async fn work(lineage: &Lineage, agent: &Arc<Agent>) -> Ending {
+async fn work(lineage: &Lineage, agent: &Sealed<Agent>) -> Ending {
     let stop = agent.cell().stop.clone();
     tokio::select! {
         biased;
@@ -1055,7 +1056,7 @@ impl Told {
 /// Follow a working agent until it has nothing left to do or something ends it.
 async fn follow(
     lineage: &Lineage,
-    agent: &Arc<Agent>,
+    agent: &Sealed<Agent>,
     open: &Arc<Open>,
     stop: &CancellationToken,
 ) -> Ending {
@@ -1177,7 +1178,7 @@ fn ended_early(lineage: &Lineage, agent: &Agent) -> Ending {
 }
 
 /// Open the agent's session and start driving it.
-async fn open(lineage: &Lineage, agent: &Arc<Agent>) -> Result<Arc<Open>> {
+async fn open(lineage: &Lineage, agent: &Sealed<Agent>) -> Result<Arc<Open>> {
     let building = lineage.children.begin_build()?;
     let parent = lineage.hosting.place();
     let depth = lineage.hosting.depth().saturating_add(1);
@@ -1298,7 +1299,7 @@ async fn closed(lineage: &Lineage, spec: &ChildSpawnSpec, id: &str) -> AgentWork
 }
 
 /// Write the ending down, and leave the answer for whoever is owed it.
-async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
+async fn finish(lineage: &Lineage, agent: &Sealed<Agent>, ending: Ending) {
     let hosting = &lineage.hosting;
     let place = hosting.place();
     // Nothing below asks the model, so the slot is somebody else's already.
@@ -1557,7 +1558,7 @@ pub(crate) struct AgentHandle {
     parent: Option<Lineage>,
     host: Arc<dyn ChildHost>,
     tree: Tree,
-    agent: Arc<Agent>,
+    agent: Sealed<Agent>,
     id: String,
     depth: u8,
     /// Whether the caller is further up than the session that started it.

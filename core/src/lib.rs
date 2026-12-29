@@ -63,6 +63,7 @@ mod replay;
 mod response;
 mod retry;
 mod review;
+mod sealed;
 pub mod search;
 mod session;
 mod shell;

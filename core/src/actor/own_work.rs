@@ -18,13 +18,14 @@ use crate::background::Background;
 use crate::events::Emitter;
 use crate::outside::{check_outside_name, fenced};
 use crate::plugins::RedactionBoundary;
+use crate::sealed::Sealed;
 use crate::session::{Approvals, Ids, OwnerAsked as Asked, ask_owner};
 
 /// Shared by a session and the handles of whatever runs inside it. It works from the moment
 /// the session is driven.
 #[derive(Clone, Default)]
 pub(crate) struct OwnWork {
-    wired: Arc<OnceLock<Wired>>,
+    wired: Sealed<OnceLock<Wired>>,
     /// How many hold the session open.
     held: Arc<AtomicUsize>,
     /// How many of a plugin's questions wait for the owner.
