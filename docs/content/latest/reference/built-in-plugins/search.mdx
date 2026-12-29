@@ -70,6 +70,8 @@ Servo never moves to another service by itself.
 - A search that holds a secret Servo knows is refused. A secret that Servo does not know can still be sent.
 - The key goes only to its service, over `https`. The model never sees it. Redirects are not followed.
 - `search` runs in Servo, outside the [sandbox](/docs/use/sandbox/), so `sandbox.network` does not hold it back.
+- In a run of an [automation](/docs/use/automations/) that a stranger could have a say in, `search` fails and sends
+  nothing.
 
 The [permission modes](/docs/use/permissions/) treat `search` as a command that acts: `manual` asks before each one,
 unless a rule in [`permissions.commands`](/reference/configuration/sandbox-and-permissions/) allows it.

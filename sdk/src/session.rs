@@ -415,6 +415,13 @@ pub trait SessionRef: Send + Sync {
     fn automation(&self) -> Option<crate::AutomationRun> {
         None
     }
+    /// Whether a run is at work that may not reach the network, because somebody else can have
+    /// a say in it ([`RunTerms::offline`](crate::RunTerms)). The sandbox holds its commands to
+    /// that. A command that a plugin hosts runs outside the sandbox, so it asks this before it
+    /// sends anything.
+    fn is_offline(&self) -> bool {
+        false
+    }
     /// What a listing calls the session: the name a person gave it, else a generated
     /// one, else the first line of its first message. A handle that cannot say, and a
     /// session with nothing in it, answers `None`.

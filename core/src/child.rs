@@ -1029,6 +1029,10 @@ impl Hosting {
         }
     }
 
+    fn is_offline(&self) -> bool {
+        self.place.offline.load(Ordering::SeqCst)
+    }
+
     /// The automation that it works for: the one whose run is at work in it, or else the one
     /// that started it.
     fn automation(&self) -> Option<AutomationRun> {
@@ -1342,6 +1346,10 @@ impl SessionRef for CurrentSession {
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.lineage.hosting.posture()
+    }
+
+    fn is_offline(&self) -> bool {
+        self.lineage.hosting.is_offline()
     }
 
     fn read_denied(&self) -> Option<Vec<PathBuf>> {
@@ -1736,6 +1744,10 @@ impl SessionRef for ChildSession {
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.lineage.hosting.posture()
+    }
+
+    fn is_offline(&self) -> bool {
+        self.lineage.hosting.is_offline()
     }
 
     fn read_denied(&self) -> Option<Vec<PathBuf>> {
