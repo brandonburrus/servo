@@ -141,7 +141,7 @@ export class Key extends Store {
   ) {
     super();
     this.from = found[0];
-    this.way = way ?? found.length ? "shell" : keepsKeys ? "paste" : "variable";
+    this.way = way ?? (found.length ? "shell" : keepsKeys ? "paste" : "variable");
   }
 
   get value(): Servo.SetupKey | null {

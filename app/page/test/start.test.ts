@@ -3,7 +3,8 @@ import { join } from "node:path";
 import type * as Servo from "servo-protocol";
 import { describe, expect, test } from "vitest";
 import { failedBy } from "../src/model/failed";
-import { costOfChecks, checkerNote, fits, freeName, hostOf, offered } from "../src/model/setup";
+import type { Server } from "../src/model/server";
+import { Setup, costOfChecks, checkerNote, fits, freeName, hostOf, offered } from "../src/model/setup";
 import { broughtBy } from "../src/model/start";
 import { SERVO, World, linesOf, until } from "./world";
 
@@ -59,6 +60,21 @@ test("a folder that asks for trust says all that it brings", () => {
 
 test("a key that was refused can be changed", () => {
   expect(failedBy({ cause: "invalid_key", provider: "work" }, 3)).toEqual({ order: 3, provider: "work", remedies: ["fixKey", "tryAgain"] });
+});
+
+test("a server on this computer is asked for its models without a key", async () => {
+  const asked: unknown[] = [];
+  const server = {
+    ask: (method: string, params: Servo.ProviderSetup) => {
+      asked.push([method, params.key]);
+      return Promise.resolve({ models: [{ id: "qwen" }] });
+    },
+  } as unknown as Server;
+  const setup = new Setup(server);
+  setup.choose(choice("ollama", { local: true, running: true }));
+  await until("it answers", () => setup.isAnswered, 1000);
+  expect(asked).toEqual([["providers.check", "none"]]);
+  expect([setup.needsKey, setup.model]).toEqual([false, "qwen"]);
 });
 
 /** Without a model in the environment, as after the app was installed. */
