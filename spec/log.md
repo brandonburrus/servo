@@ -4,6 +4,9 @@
 
 - An Agent Plugin can be added and updated when the owner's git settings [send `https` addresses to `ssh`](tech/agent-plugins.md#installing). It is
   still fetched over `https` alone.
+- A pull request can merge without the newest `main`, and CodeQL scans `main` at night and not each push
+  ([ADR-0145](adr/0145-main-tests-what-was-merged-together.md)), by owner decision. `main` tests its newest commit, one run at a time.
+- The coverage run [writes far less](tech/quality.md#testing-strategy), which the session tests likely failed at random over.
 - A pull request runs the macOS tests [only when it changes the sandbox or the permissions](tech/quality.md#what-a-pull-request-runs), because the owner found
   the wait for a Mac slowed every merge and release. `main` and a release's pull request still run them all.
 

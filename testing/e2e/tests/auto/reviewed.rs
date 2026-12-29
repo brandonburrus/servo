@@ -73,6 +73,21 @@ fn a_line_that_cannot_be_read_is_flagged_without_a_review() {
 }
 
 #[test]
+fn looking_around_the_home_folder_is_not_reviewed() {
+    let world = World::running(
+        &[
+            "cd ~ && ls -d .servo* 2>/dev/null; find ~/.servo* -name 'WORKFLOW.md' | head",
+            "ls \"$HOME\"",
+            "touch ~/made",
+        ],
+        [],
+    );
+    world.goes();
+    assert_eq!(world.refusals(), NONE);
+    assert_eq!(world.reviewed(), ["touch ~/made"]);
+}
+
+#[test]
 fn starting_an_agent_is_not_reviewed_and_its_commands_are() {
     let world = World::scripted(
         vec![
