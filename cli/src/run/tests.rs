@@ -1612,14 +1612,14 @@ fn a_run_with_nothing_to_do_asks_the_model_nothing() {
 fn a_run_ended_for_want_of_permission_has_a_code_and_a_way_on() {
     let mut stop = StoppedBy::new(
         "permissions".to_owned(),
-        "`git push` needs the owner's permission".to_owned(),
+        "`git push` needs the user's permission".to_owned(),
     );
     stop.kind = Some(StopKind::new(StopKind::PERMISSION));
     stop.hint = Some("change the entry or mode that asked for it".to_owned());
 
     assert_eq!(exit_code(TurnReason::Stopped, Some(&stop)), 5);
     let lines = stop_lines(TurnReason::Stopped, Some(&stop), true).join("\n");
-    assert!(lines.contains("needs the owner's permission"), "{lines}");
+    assert!(lines.contains("needs the user's permission"), "{lines}");
     assert!(lines.contains("change the entry or mode"), "{lines}");
 }
 

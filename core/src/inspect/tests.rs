@@ -179,6 +179,7 @@ fn a_vetoed_call_has_its_record_and_ran_nothing() {
                 call_id: CallId::from("call_1"),
                 plugin: "guard".to_owned(),
                 reason: "no".to_owned(),
+                content: None,
             },
         ),
     ];

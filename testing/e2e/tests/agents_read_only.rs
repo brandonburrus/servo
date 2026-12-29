@@ -646,7 +646,7 @@ fn an_untagged_tool_is_opened_to_a_read_only_agent_by_an_entry_that_names_it() {
                 "{mode}, {line}: {called}"
             );
         }
-        let hint = "hint: the owner can allow it with \"mcp-fixture echo\": \"allow\" in \
+        let hint = "hint: the user can allow it with \"mcp-fixture echo\": \"allow\" in \
                     permissions.commands\n";
         assert!(called.contains(hint), "{mode}: {called}");
         // A script is held to the same, where no line shows the call.
@@ -697,6 +697,6 @@ fn an_untagged_tool_nobody_named_is_refused_in_manual_without_a_question() {
     assert_eq!(asked("look around"), 0);
     // An agent that may write is asked about it, as it was.
     let free = printed(&mock, "change things");
-    assert!(free.contains("needs the owner's permission"), "{free}");
+    assert!(free.contains("needs the user's permission"), "{free}");
     assert_eq!(asked("change things"), 1);
 }

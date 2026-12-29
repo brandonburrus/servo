@@ -45,13 +45,21 @@ fn is_run(session: &(impl SessionRef + ?Sized), id: &str) -> bool {
     })
 }
 
-/// Stop agent `id` and everything it started, or answer `None` when `id` names no
-/// agent.
-pub(crate) async fn stop(session: &dyn SessionOps, id: &str) -> Result<Option<AgentInfo>> {
-    match session.agent(id).await? {
-        Some(agent) => agent.stop().await.map(Some),
-        None => Ok(None),
-    }
+/// Stop agent `id` and everything it started, and say how it stands and what it left in its
+/// worktree. Answers `None` when `id` names no agent.
+pub(crate) async fn stop(
+    session: &dyn SessionOps,
+    id: &str,
+) -> Result<Option<(AgentInfo, Vec<String>)>> {
+    let Some(agent) = session.agent(id).await? else {
+        return Ok(None);
+    };
+    let info = agent.stop().await?;
+    let left = match info.state {
+        AgentState::Stopped => agent.wait().await?.notes,
+        _ => Vec::new(),
+    };
+    Ok(Some((info, left)))
 }
 
 /// Refuse to read a log when `id` names an agent or a run, saying how to read either

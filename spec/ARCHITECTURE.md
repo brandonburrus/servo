@@ -42,6 +42,7 @@ The design-relevant requirements are:
 
 - Rust, single static binary per platform. macOS first. The benchmark containers use a Linux musl build. Native Windows support is tracked separately.
 - Frontier models only. No prompt scaffolding for weaker models.
+- The model or the user acts. Servo by itself only guards and keeps books ([ADR-0146](adr/0146-the-model-or-the-user-acts.md)).
 - No PTY: commands run with stdin closed and no controlling terminal.
 - License split: `servo-agent-sdk` is MIT. Everything else is FSL-1.1-MIT ([ADR-0010](adr/0010-publishable-crates.md)).
 - Commands run with the user's permissions under the `none` executor; on macOS the `macos` executor (Seatbelt) is the default. Terminal MVP documents the `none` risk here and in the README, not in a dismissible notice.
@@ -177,6 +178,7 @@ session connection has a loopback suite in one process and an end-to-end one acr
 |---|---|---|---|
 | Model-facing tool surface | One bash tool + command index with `--help` disclosure | Many native tools; tool search; MCP-native tool lists | [0001](adr/0001-single-bash-tool-progressive-disclosure.md) |
 | Plugin mechanism | Compile-time Rust crates; JSON-RPC subprocess plugins deferred | dylib/`abi_stable`; WASM components now | [0002](adr/0002-compile-time-plugins-then-jsonrpc.md) |
+| Who acts | The model or the user; Servo informs, guards, and keeps books | Servo finishing work for the model, such as its commits | [0146](adr/0146-the-model-or-the-user-acts.md) |
 | Loop extensibility | Fixed loop + hooks + drivable `SessionHandle` | Swappable loop trait; hooks-only | [0003](adr/0003-fixed-loop-drivable-sessions.md) |
 | Provider APIs | Built into core behind the `Provider` trait; a plugin can add another | A plugin per vendor; Chat Completions only | [0089](adr/0089-provider-apis-are-built-into-core.md) |
 | Process model | One process per session, apart from its terminal ([detached sessions](tech/detached-sessions.md)) | Always-on daemon | [0005](adr/0005-process-per-session.md), [0062](adr/0062-a-session-has-its-own-host.md) |

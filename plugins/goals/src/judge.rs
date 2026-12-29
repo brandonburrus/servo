@@ -14,9 +14,9 @@ const REASON: usize = 300;
 
 const INSTRUCTIONS: &str = "You decide whether a goal is met. Another model worked on it and says \
      that it is done. You see one JSON object:\n\
-     - `goal`: what has to be true, in the words of the person who set it.\n\
+     - `goal`: what has to be true, in the words of the user who set it.\n\
      - `claim`: what the working model says. It proves nothing by itself.\n\
-     - `check`: a command of that person that succeeded just now, if they gave one.\n\
+     - `check`: a command of theirs that succeeded just now, if they gave one.\n\
      - `commands`: what was run since the goal was set, oldest first, with how each ended and the \
      end of what it printed. The harness recorded this.\n\
      - `changed_files`: what git says about the files now, if the project uses git.\n\

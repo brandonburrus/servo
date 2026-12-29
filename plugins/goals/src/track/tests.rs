@@ -112,8 +112,11 @@ async fn a_question_waits_for_the_owners_next_message() {
     world.ends("turn_1", true).await;
     assert_eq!(world.turns(), 0);
     track.turn_started(&turn("turn_2"));
-    let says = track.heard("Yes, it may").await.expect("a reminder");
-    assert!(says.contains("stays open"), "{says}");
+    let told = track.heard("Yes, it may").await;
+    assert!(
+        matches!(&told, Some(Told::Reminder(says)) if says.contains("stays open")),
+        "{told:?}"
+    );
     assert_eq!(world.goal().stands, Stands::Working);
     assert_eq!(world.goal().turns.len(), 2, "that turn works on it too");
     world.ends("turn_2", true).await;
@@ -339,6 +342,41 @@ async fn what_changes_is_said_and_a_new_check_was_not_run() {
     assert_eq!(world.said(), ["Goal changed: y"]);
     let goal = world.goal();
     assert_eq!((goal.checked, goal.most_turns), (None, 3));
+}
+
+/// The message that sets the goal says how to end it, so the turns after it don't, until
+/// there is another check.
+#[tokio::test]
+async fn the_model_is_told_once_how_to_end_it() {
+    let world = World::new();
+    let track = world.set(wish("x")).await;
+    let last = || {
+        world
+            .session
+            .turns
+            .lock()
+            .unwrap()
+            .last()
+            .expect("a turn")
+            .text
+            .clone()
+    };
+    world.ends("turn_1", true).await;
+    assert!(last().ends_with("work as before."), "{}", last());
+
+    let mut other = wish("x");
+    other.check = Some("cargo test".to_owned());
+    track.change(other).expect("changed");
+    track.turn_started(&turn("own_1"));
+    world.ends("own_1", true).await;
+    assert!(
+        last().contains("runs the user's check, `cargo test`"),
+        "{}",
+        last()
+    );
+    track.turn_started(&turn("own_2"));
+    world.ends("own_2", true).await;
+    assert!(last().ends_with("work as before."), "{}", last());
 }
 
 #[tokio::test]

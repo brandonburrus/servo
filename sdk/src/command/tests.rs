@@ -197,7 +197,7 @@ async fn a_command_without_a_question_host_is_refused() {
         .ask_question(&QuestionRequest::new("Which file?"))
         .await
         .expect_err("no owner can answer");
-    assert!(error.to_string().contains("no owner"));
+    assert!(error.to_string().contains("no user"));
 }
 
 #[test]

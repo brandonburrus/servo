@@ -12,9 +12,9 @@ fn endpoint() -> ProviderEndpoint {
 fn a_provider_answers_for_its_model_without_starting_anything() {
     let factory = CopilotFactory::default();
     assert_eq!(factory.api(), "copilot");
-    assert_eq!(factory.known_encoder_version(), Some(2));
+    assert_eq!(factory.known_encoder_version(), Some(3));
     let fusion = factory.create(&endpoint(), "fusion").expect("a provider");
-    assert_eq!((fusion.id(), fusion.encoder_version()), ("copilot", 2));
+    assert_eq!((fusion.id(), fusion.encoder_version()), ("copilot", 3));
     let level = |name: &str| ReasoningEffort::parse(name).expect("a level");
     assert!(fusion.accepts_reasoning_effort(&level("max")).is_ok());
     let refused = fusion

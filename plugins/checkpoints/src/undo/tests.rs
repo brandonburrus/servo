@@ -59,12 +59,9 @@ async fn the_model_is_told_at_its_next_message_and_only_then() {
     run(&project, &Surface::choosing(Some(0)), "").await;
 
     let sent = project.turn("carry on").await;
-    assert!(
-        sent.starts_with("carry on\n\n[checkpoints: the person ran /undo"),
-        "{sent}"
-    );
-    assert!(sent.contains("Changed back: README."), "{sent}");
-    assert!(sent.contains("Removed: new.txt."), "{sent}");
+    assert!(sent.starts_with("carry on\n\nThe user ran /undo"), "{sent}");
+    assert!(sent.contains(r#"Changed back: "README"."#), "{sent}");
+    assert!(sent.contains(r#"Removed: "new.txt"."#), "{sent}");
     assert_eq!(project.turn("more").await, "more");
 }
 

@@ -387,7 +387,7 @@ fn an_app_checks_a_glob_answers_in_words_and_tries_a_failed_turn_again() {
     assert_eq!(failure["cause"], "invalid_key", "{failure}");
     assert!(failure["provider"].is_string() && failure["model"].is_string());
     let heard = mock.requests()[2].to_string();
-    assert!(heard.contains("In the owner's own words:"), "{heard}");
+    assert!(heard.contains("In the user's own words:"), "{heard}");
     block(&app, "turn_end");
     app.call("sessions.stop", json!({"id": id}));
 

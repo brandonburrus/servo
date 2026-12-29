@@ -254,6 +254,8 @@ async fn a_number_is_read_as_its_issue_or_pull_request() {
         ]
     );
     assert_eq!(issue.body.as_deref(), Some("It exits."));
+    let manual = issue.manual.as_deref().expect("whose words it has");
+    assert!(manual.contains("quoted from GitHub"), "{manual}");
     let pull = resolved(&references, "45").await;
     let said = [
         ("kind", "pull_request"),

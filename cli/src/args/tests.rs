@@ -3041,7 +3041,7 @@ fn an_agent_bash_call_cannot_change_approve_or_log_in_to_a_server_or_read_about_
             "{argv:?}: {fail}"
         );
         assert!(
-            !fail.hint.is_empty() && fail.hint.contains("ask a person"),
+            !fail.hint.is_empty() && fail.hint.contains("ask the user"),
             "{argv:?}: {}",
             fail.hint
         );

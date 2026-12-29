@@ -122,7 +122,7 @@ impl Top {
         wanted
             .into_iter()
             .map(|(from, payload)| {
-                assert_eq!(from, self.id, "only the owner's own session says anything");
+                assert_eq!(from, self.id, "only the user's own session says anything");
                 payload
             })
             .collect()

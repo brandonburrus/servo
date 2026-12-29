@@ -123,16 +123,18 @@ fn an_agents_edit_is_plain_in_its_own_worktree_only() {
         ("agent start --worktree --name w 'do it'", false),
         ("agent start 'do it'", true),
     ] {
-        let world = World::scripted(
-            vec![
-                to("go", runs(start)),
-                to("do it", runs("touch made")),
-                to("do it", says("did it")),
-                to("go", says("done")),
-                to("go", says("noted")),
-            ],
-            [],
-        );
+        let mut replies = vec![
+            to("go", runs(start)),
+            to("do it", runs("touch made")),
+            to("do it", says("did it")),
+            to("go", says("done")),
+            to("go", says("noted")),
+        ];
+        if !reviewed {
+            // It is told once that nobody commits the file for it.
+            replies.push(to("do it", says("did it")));
+        }
+        let world = World::scripted(replies, []);
         let world = furnished(world).sandboxed();
         world.goes();
         assert_eq!(!world.reviewed().is_empty(), reviewed, "{start}");

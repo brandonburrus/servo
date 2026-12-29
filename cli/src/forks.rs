@@ -204,7 +204,12 @@ impl<'a> Asked<'a> {
             )
         };
         let (held, path, untrusted) = ground.fork(folder, id, then.as_ref()).map_err(failed)?;
-        let (start, branch) = (held.start.clone(), held.branch.clone());
+        let AgentWorktree {
+            start,
+            branch,
+            base,
+            ..
+        } = held.clone();
         *made = Some((id.clone(), Made { ground, held }));
         let place = below(folder, &path)
             .and_then(|below| Some((below.to_str()?.to_owned(), path.to_str()?.to_owned())));
@@ -225,7 +230,8 @@ impl<'a> Asked<'a> {
         };
         Ok(Ok(ForkPlace {
             cwd,
-            workspace: ForkWorkspace::own(point.cwd.as_str(), root, branch, start, files),
+            workspace: ForkWorkspace::own(point.cwd.as_str(), root, branch, start, files)
+                .with_base(base),
         }))
     }
 

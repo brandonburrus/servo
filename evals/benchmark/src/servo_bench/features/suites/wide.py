@@ -173,13 +173,25 @@ TASKS = (
     ),
 )
 
+NO_WORKFLOWS = {"workflows": {"disabled": True}}
+
 SUITE = Suite(
     "wide",
     TASKS,
     (
-        Arm("off", {"agents": {"disabled": True}}),
-        Arm("on"),
-        Arm("told", after="Split the work over several agents that work at the same time."),
+        Arm("off", {"agents": {"disabled": True}} | NO_WORKFLOWS),
+        Arm("on", NO_WORKFLOWS),
+        Arm(
+            "told",
+            NO_WORKFLOWS,
+            after="Split the work over several agents that work at the same time.",
+        ),
+        # A start by the model asks the user, and nobody is there.
+        Arm(
+            "workflow",
+            {"permissions": {"mode": "all", "commands": {"workflow start": "allow"}}},
+            after="Write a workflow for this work and run it.",
+        ),
     ),
     repeats=4,
 )

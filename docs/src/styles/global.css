@@ -1243,11 +1243,15 @@ body.has-no-chrome {
 .install-bar code {
   flex: 1;
   min-width: 0;
-  font-size: 0.875rem;
+  font-size: clamp(0.625rem, calc((100cqi - 82px) / 18.7), 0.875rem);
   line-height: 1.5;
   text-align: left;
   color: var(--prose);
   overflow-wrap: anywhere;
+}
+
+.install-pipe {
+  white-space: nowrap;
 }
 
 .install-bar .copy-button {
@@ -1326,9 +1330,20 @@ body.has-no-chrome {
 }
 
 /*
- * Keeps the install command, 30.2em wide, on one line. Below these widths it wraps, because
- * the text would be too small for the size the visitor chose.
+ * Breaks the install command only between its parts, at a size that stays readable: one line
+ * (30.2em) where it fits, then the address and `| sh` (21.7em) on a second line, and on the
+ * narrowest screens, or with large text, `| sh` on a third.
  */
+@container (min-width: 320px) and (min-width: 20rem) {
+  .install-bar code {
+    font-size: min(calc((100cqi - 82px) / 21.7), 0.875rem);
+  }
+
+  .install-source {
+    white-space: nowrap;
+  }
+}
+
 @container (min-width: 442px) and (min-width: 24rem) {
   .install-bar code {
     font-size: min(calc((100cqi - 82px) / 30.2), 0.875rem);
