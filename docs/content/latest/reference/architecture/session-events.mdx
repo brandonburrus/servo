@@ -101,7 +101,7 @@ The default view maps each event to at most one message:
 
 | Event | Contribution to the transcript |
 |---|---|
-| `session.created`, latest `session.reloaded`, latest `session.resumed` | The system message, pointing at the stored system prompt blob. |
+| The latest of `session.created`, `session.resumed`, `session.reloaded`, `prompt.renewed` | The system message, pointing at the stored system prompt blob. |
 | `reasoning.changed` | No message. It updates the session's stored reasoning-effort override; an absent `reasoning_effort` clears it. |
 | `user.message` | A user message with its content parts. A message steered into a running turn is the same message at the position it was committed. |
 | `outside.message` | Text that somebody else wrote, sent with `--from`. It stands where a `user.message` would, between two lines that name where it came from and carry a token its author could not know. The transcript keeps it as a role of its own, `outside`, and it is sent to the model in the `user` role. |
@@ -145,11 +145,13 @@ the pair stays complete across turns and across a crash. The fold also tracks
 session status, current model, the stored reasoning-effort override, and usage
 from the events it reads.
 
-The system prompt is rendered once when a session starts or resumes, and again
-only when a user runs `/reload`. Servo writes the prompt to a content-addressed
-blob and records its hash and address on `session.created`, `session.resumed`,
-or `session.reloaded`. A failed reload writes no `session.reloaded`, so the
-previous prompt remains current. The prompt never appears in `message_ids`.
+The system prompt is rendered when a session starts or resumes, and when it is
+reloaded. A session under way keeps the prompt it has, and a `developer.message`
+with `prompt_changes` tells the model what a new one would say otherwise. A
+[`prompt.renewed`](/reference/servo-events/#promptrenewed) puts the new one in
+force, as after a compaction. Servo writes each prompt to a content-addressed
+blob and records its hash and address. A failed reload writes no
+`session.reloaded`, so nothing changes. The prompt never appears in `message_ids`.
 
 ### Developer messages
 
@@ -409,7 +411,7 @@ therefore safe to inspect.
 | `events.jsonl` | Append-only authoritative log. Committed records carry `seq` and `ts`. |
 | Transient events | `model.delta`, `tool.output`, `shell.output`, `session.progress`, `queue.changed`, and `steering.requeued` are broadcast live and never written to disk. |
 | Fold | Pure function turning events into the canonical transcript and state, shared by live and resumed sessions; owner questions fold into question records, not messages. |
-| System prompt | Stored as a blob and cited by `session.created`, `session.resumed`, or `session.reloaded`; never part of `message_ids`. |
+| System prompt | Stored as a blob and cited by `session.created`, `session.resumed`, `session.reloaded`, or `prompt.renewed`; never part of `message_ids`. |
 | Reasoning effort | Stored as an override by `session.created`, `session.resumed`, and `reasoning.changed`; `model.request` records the canonical effort actually asked for. |
 | Request recipe | `model.request` holds enough to re-encode and verify a request; raw HTTP bodies are not stored. |
 | Reply hash | `model.response` carries `reply_sha256` over the canonical parsed reply (schema v1 through v3 cite a blob); raw wire bytes are not stored. |

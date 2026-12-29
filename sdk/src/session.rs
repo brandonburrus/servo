@@ -27,9 +27,9 @@ use crate::lines::{LineOutcome, PluginLine, StartRequest};
 use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
     ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake, GrantDecision, GrantId, ModelRole,
-    PermissionId, PermissionMode, QuestionId, QuestionReply, QuestionRequest, QueueId, QueuedInput,
-    ReasoningEffort, SessionId, SessionSnapshot, SpendLimits, StoppedBy, TurnId, TurnReason,
-    UnsentInput,
+    PermissionId, PermissionMode, PromptSection, QuestionId, QuestionReply, QuestionRequest,
+    QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits, StoppedBy,
+    TurnId, TurnReason, UnsentInput,
 };
 use crate::spending::{SpendingReport, SpendingTotals};
 use async_trait::async_trait;
@@ -1375,35 +1375,6 @@ impl PromptSize {
             id: id.into(),
             bytes,
             tokens,
-        }
-    }
-}
-
-/// Where one contribution's block stands in [`PromptReport::text`].
-///
-/// Built with [`PromptSection::new`]: the struct is `#[non_exhaustive]` so that a
-/// field added later does not stop a frontend from compiling.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct PromptSection {
-    /// The contribution id, such as `core.base`. One that rendered two blocks is
-    /// named by two sections.
-    pub id: String,
-    /// The byte of the text the block begins at.
-    pub start: usize,
-    /// The byte after the block's last.
-    pub end: usize,
-}
-
-impl PromptSection {
-    /// The block of `id` that stands from byte `start` up to byte `end`.
-    #[must_use]
-    pub fn new(id: impl Into<String>, start: usize, end: usize) -> Self {
-        Self {
-            id: id.into(),
-            start,
-            end,
         }
     }
 }

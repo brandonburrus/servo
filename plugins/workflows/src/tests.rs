@@ -59,7 +59,21 @@ fn each_workflow_is_a_command_and_a_line_of_the_prompt() {
         prompt.now_or_never().expect("it waits on nothing")
     };
     let env = PromptEnv::new("linux", "x86_64", "/work");
-    let text = block(&env).expect("a block").text;
+    let found = block(&env).expect("a block");
+    let entries = found.entries.expect("a line for each");
+    let named = entries
+        .iter()
+        .map(|it| (it.kind.as_str(), it.name.as_str()));
+    let named: Vec<_> = named.collect();
+    assert_eq!(
+        named,
+        [
+            ("workflow", "review"),
+            ("workflow", "steps"),
+            ("workflow", "tidy")
+        ]
+    );
+    let text = found.text;
     assert!(
         text.ends_with("- review: Do it\n- steps: Do it\n- tidy: Do it"),
         "{text}"

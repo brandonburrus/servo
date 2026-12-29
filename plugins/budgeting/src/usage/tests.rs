@@ -2191,3 +2191,46 @@ fn what_was_cut_off_is_in_the_total_and_named_as_an_estimate() {
     assert!(text.contains("\n2 requests were cut off.\n"), "{text}");
     assert_eq!(unknown.to_json()["estimated_cost_usd"], Value::Null);
 }
+
+#[test]
+fn saved_usage_is_read_while_it_describes_the_log_and_a_stale_one_is_not() {
+    let sessions = Sessions::new();
+    let source = sessions.source("s1", None, &simple("turn_1", "req_1", 10));
+    let dir = source.log.parent().unwrap();
+    let meta = std::fs::metadata(&source.log).unwrap();
+    let original = std::fs::read(&source.log).unwrap();
+    let expected = report(&all(vec![source.clone()], None), &priced()).report;
+
+    let requests = vec![
+        servo_agent_sdk::kept::KeptRequest::new("2026-12-18", "openai", "gpt-5")
+            .with_turn(Some(1))
+            .with_round(Some(1))
+            .with_usage(Some(servo_agent_sdk::Usage::new(10, 1, None, None))),
+    ];
+    let saved = usage_file::SessionUsage::new(meta.len(), usage_file::modified_ns(&meta), requests);
+    std::fs::write(usage_file::path(dir), serde_json::to_vec(&saved).unwrap()).unwrap();
+
+    // The log keeps its length and time but can no longer be read: the report
+    // succeeds only by reading what was saved beside it.
+    std::fs::write(
+        &source.log,
+        vec![b'x'; usize::try_from(meta.len()).unwrap()],
+    )
+    .unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(&source.log)
+        .unwrap();
+    file.set_modified(meta.modified().unwrap()).unwrap();
+    drop(file);
+    let from_saved = report(&all(vec![source.clone()], None), &priced()).report;
+    assert_eq!(from_saved, expected);
+
+    // A summary that does not describe the log is ignored, and the log answers.
+    std::fs::write(&source.log, &original).unwrap();
+    let stale =
+        usage_file::SessionUsage::new(meta.len() + 1, usage_file::modified_ns(&meta), Vec::new());
+    std::fs::write(usage_file::path(dir), serde_json::to_vec(&stale).unwrap()).unwrap();
+    let from_log = report(&all(vec![source], None), &priced()).report;
+    assert_eq!(from_log, expected);
+}

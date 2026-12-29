@@ -273,10 +273,11 @@ cannot call `workflow`, `agent`, or any other Servo command.
 
 - **On a step**, it is the worktree that an [agent gets](subagents.md#worktrees).
 - **On a group**, the steps share one: made when the first of them starts, kept for every round of a loop, and one for
-  each entry of a `for each`. The group owns it, so no agent that ends removes it. What a step leaves uncommitted is
-  committed after it, or with `steps: in parallel` once all of them have ended.
-- **It is removed when the run ends**, by the rules for an agent's.
-- **`branch` is there once the work has ended**, and is missing when nothing was changed.
+  each entry of a `for each`. The group owns it, so no agent that ends removes it.
+- **Servo commits nothing for a step**, by owner decision. An agent step is told which files are uncommitted before it finishes, and commits or discards them itself. The next
+  step finds the files as they are.
+- **It is removed when the run ends**, by the rules for an agent's. One with uncommitted files is kept, and the coordinator is told what is in it.
+- **`branch` is there once the work has ended**, and is missing when nothing was committed.
 - **A `read only` step can work in its group's worktree**, and reads it only. The two on one step are refused.
 - **One inside another is refused.**
 

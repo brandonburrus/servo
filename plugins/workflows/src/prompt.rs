@@ -1,7 +1,7 @@
 //! The block of the system prompt that names the workflows.
 
 use async_trait::async_trait;
-use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEnv};
+use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv};
 
 use crate::folder::Listed;
 use crate::show;
@@ -18,23 +18,30 @@ const INTRODUCTION: &str =
 /// The block, or nothing where there is no workflow.
 pub(crate) struct Index {
     text: String,
+    entries: Vec<PromptEntry>,
 }
 
 impl Index {
     pub(crate) fn new(listed: &Listed) -> Option<Self> {
         let works = listed.found.iter().filter_map(|it| it.read.as_ref().ok());
-        let lines: Vec<String> = works
+        let entries: Vec<PromptEntry> = works
             .map(|workflow| {
                 let inputs = match workflow.inputs.is_empty() {
                     true => String::new(),
                     false => format!(" ({})", show::inputs(workflow)),
                 };
                 let about = brief(&workflow.description);
-                format!("- {}{inputs}: {about}", workflow.name)
+                let line = format!("- {}{inputs}: {about}", workflow.name);
+                PromptEntry::line("workflow", workflow.name.clone(), line)
             })
             .collect();
-        (!lines.is_empty()).then(|| Self {
+        if entries.is_empty() {
+            return None;
+        }
+        let lines: Vec<&str> = entries.iter().map(|entry| entry.text.as_str()).collect();
+        Some(Self {
             text: format!("{INTRODUCTION}\n\n{}", lines.join("\n")),
+            entries,
         })
     }
 }
@@ -60,6 +67,7 @@ impl PromptContribution for Index {
 
     /// An agent has no `workflow` that starts one, and neither has a step.
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
-        (!env.step && env.offers("workflow")).then(|| PromptBlock::new(self.text.clone()))
+        (!env.step && env.offers("workflow"))
+            .then(|| PromptBlock::new(self.text.clone()).with_entries(self.entries.clone()))
     }
 }

@@ -1,0 +1,305 @@
+//! The system prompt a session goes on with while what it says changes.
+//!
+//! A session keeps the prompt its provider has cached. What a reload or a resume finds
+//! different is put into one message at the end of the conversation, before the next
+//! request. The prompt is written anew only when there is nothing left to keep.
+
+use std::collections::BTreeSet;
+
+use servo_agent_sdk::{
+    CommittedPayload, ContextEdit, Event, EventPayload, Message, MsgId, PromptLayout, PromptPart,
+    SessionInfo, Sha256Hex, removed_ids,
+};
+
+use super::{JOB_COMMAND, Session, SessionSettings, blob_ref};
+use crate::config::CacheMode;
+use crate::hash::sha256_hex;
+use crate::prompt::changes::difference;
+use crate::prompt::{CORE_INDEX, Prompt};
+
+/// What the model was told of the prompt, and what it would be told by a new one.
+pub(super) struct StandingPrompt {
+    /// The prompt as it would be written now.
+    pub(super) fresh: Prompt,
+    /// What the prompt in force says.
+    base: Vec<PromptPart>,
+    /// What each message after it said was different.
+    told: Vec<(MsgId, Vec<PromptPart>)>,
+    /// The context edits the last request carried, or `None` before the first.
+    sent_edits: Option<usize>,
+    /// Something else already changed what comes before the conversation.
+    due: bool,
+}
+
+/// How a session that is opened again goes on.
+pub(super) struct Reopened {
+    /// The prompt in force.
+    pub(super) prompt: Prompt,
+    /// What the record of the resume has to keep of it, where no earlier record does.
+    pub(super) layout: Option<PromptLayout>,
+    pub(super) standing: StandingPrompt,
+}
+
+impl StandingPrompt {
+    /// A session that begins with `prompt`.
+    pub(super) fn of(prompt: &Prompt) -> Self {
+        Self {
+            fresh: prompt.clone(),
+            base: prompt
+                .layout()
+                .map(|layout| layout.parts)
+                .unwrap_or_default(),
+            told: Vec::new(),
+            sent_edits: None,
+            due: false,
+        }
+    }
+
+    /// What `events` say the model knows, with `fresh` as the prompt written now.
+    pub(super) fn reopen(
+        fresh: Prompt,
+        events: &[Event],
+        recorded: Option<&SessionInfo>,
+        settings: &SessionSettings,
+        encoder_version: Option<u32>,
+    ) -> Reopened {
+        let mut layout: Option<(&Sha256Hex, &PromptLayout)> = None;
+        let mut told = Vec::new();
+        let mut sent = None;
+        for event in events {
+            match &event.payload {
+                EventPayload::SessionCreated {
+                    system_prompt_sha256,
+                    system_prompt_layout: Some(new),
+                    ..
+                }
+                | EventPayload::SessionResumed {
+                    system_prompt_sha256,
+                    system_prompt_layout: Some(new),
+                    ..
+                }
+                | EventPayload::SessionReloaded {
+                    system_prompt_sha256,
+                    system_prompt_layout: Some(new),
+                    ..
+                }
+                | EventPayload::PromptRenewed {
+                    system_prompt_sha256,
+                    system_prompt_layout: new,
+                    ..
+                } => {
+                    layout = Some((system_prompt_sha256, new));
+                    told.clear();
+                }
+                EventPayload::DeveloperMessage {
+                    msg_id,
+                    prompt_changes,
+                    ..
+                } if !prompt_changes.is_empty() => {
+                    told.push((msg_id.clone(), prompt_changes.clone()));
+                }
+                EventPayload::ModelRequest {
+                    api,
+                    encoder_version,
+                    cache_markers,
+                    context_edits,
+                    ..
+                } => sent = Some((api, *encoder_version, *cache_markers, *context_edits)),
+                _ => {}
+            }
+        }
+        let held = recorded.map(|info| &info.system_prompt_sha256);
+        let layout = layout
+            .filter(|(sha256, _)| Some(*sha256) == held)
+            .map(|(_, layout)| layout);
+        let mut standing = Self {
+            told,
+            sent_edits: sent.map(|(.., edits)| usize::try_from(edits).unwrap_or(usize::MAX)),
+            ..Self::of(&fresh)
+        };
+        if Some(&sha256_hex(fresh.text().as_bytes())) == held {
+            if let Some(layout) = layout {
+                standing.base.clone_from(&layout.parts);
+            }
+            return Reopened {
+                layout: fresh.layout().filter(|_| layout.is_none()),
+                prompt: fresh,
+                standing,
+            };
+        }
+        let markers = settings.reasoning.caching == CacheMode::Markers;
+        let kept = layout
+            .filter(|layout| layout.cwd == fresh.cwd() && fresh.pieces().is_some())
+            // Nothing written before still counts for a request that is encoded otherwise.
+            .filter(|_| {
+                sent.is_some_and(|(api, version, marked, _)| {
+                    *api != settings.api
+                        || (marked == markers
+                            && encoder_version.is_none_or(|encoder| encoder == version))
+                })
+            })
+            // `bash` is defined otherwise with `job` than without it, and comes first.
+            .filter(|layout| {
+                let told = standing.told.iter().flat_map(|(_, parts)| parts);
+                offers_jobs(layout.parts.iter().chain(told)) == offers_jobs(&standing.base)
+            })
+            .and_then(|layout| {
+                let bytes = settings.blobs.as_ref()?.read(&blob_ref(held?)).ok()?;
+                Some((String::from_utf8(bytes).ok()?, layout))
+            });
+        match kept {
+            Some((text, layout)) => {
+                standing.base.clone_from(&layout.parts);
+                Reopened {
+                    prompt: fresh.recorded(text, layout),
+                    layout: None,
+                    standing,
+                }
+            }
+            None => {
+                // What they said is in the new prompt, so they are taken out.
+                standing.due = true;
+                Reopened {
+                    layout: fresh.layout(),
+                    prompt: fresh,
+                    standing,
+                }
+            }
+        }
+    }
+
+    /// Whether a new prompt can take the place of the one in force without a word to the
+    /// model, because no request carried that one yet, or cannot be compared with it.
+    pub(super) fn replaceable(&self, fresh: &Prompt) -> bool {
+        self.sent_edits.is_none() || fresh.pieces().is_none() || fresh.cwd() != self.fresh.cwd()
+    }
+
+    /// Go on with `fresh`, which is now the prompt in force.
+    pub(super) fn replace(&mut self, fresh: &Prompt) {
+        *self = Self {
+            told: std::mem::take(&mut self.told),
+            sent_edits: self.sent_edits,
+            due: !self.told.is_empty(),
+            ..Self::of(fresh)
+        };
+    }
+
+    /// Write the prompt anew before the next request.
+    pub(super) fn renew_next(&mut self) {
+        self.due = true;
+    }
+
+    /// Note that a request goes out that carries `edits` context edits.
+    pub(super) fn sent(&mut self, edits: usize) {
+        self.sent_edits = Some(edits);
+        self.due = false;
+    }
+
+    /// The messages about changes that the model still reads.
+    fn in_view(&self, removed: &BTreeSet<MsgId>) -> Vec<MsgId> {
+        let ids = self.told.iter().map(|(id, _)| id);
+        ids.filter(|id| !removed.contains(id)).cloned().collect()
+    }
+}
+
+/// Whether the command that looks after jobs is there, by the last of `parts` on it.
+fn offers_jobs<'a>(parts: impl IntoIterator<Item = &'a PromptPart>) -> bool {
+    let of = |part: &&PromptPart| part.block == CORE_INDEX && part.name == JOB_COMMAND;
+    let last = parts.into_iter().filter(of).last();
+    last.is_some_and(|part| part.hash.is_some())
+}
+
+impl Session {
+    /// Have the model know what the prompt would say if it was written now. `steered`
+    /// says that a turn is running.
+    pub(super) fn settle_prompt(&mut self, steered: bool) {
+        // A copy asks with what the session it was cut from knows.
+        if self.beside.is_some() {
+            return;
+        }
+        let same = self.prompt.text() == self.standing.fresh.text();
+        if (same && self.standing.told.is_empty()) || self.standing.fresh.pieces().is_none() {
+            return;
+        }
+        let edits = self.emitter.history().edits;
+        let removed = removed_ids(&edits);
+        if (self.standing.due || self.nothing_to_keep(&edits, &removed))
+            && self.renew_prompt(same, &removed)
+        {
+            return;
+        }
+        let standing = &self.standing;
+        let told = standing.told.iter();
+        let told = told.filter(|(id, _)| !removed.contains(id));
+        let known = standing
+            .base
+            .iter()
+            .chain(told.flat_map(|(_, parts)| parts));
+        let now = standing.fresh.pieces().unwrap_or_default();
+        if let Some(difference) = difference(known, now) {
+            let parts = difference.parts.clone();
+            let id = self.record_prompt_changes(difference.text, difference.parts, steered);
+            self.standing.told.push((id, parts));
+        }
+    }
+
+    /// Note that what the model is sent next has these edits.
+    pub(super) fn prompt_sent(&mut self) {
+        let edits = self.emitter.history().edits.len();
+        self.standing.sent(edits);
+    }
+
+    /// Whether the conversation the provider has cached is gone from its first reply on,
+    /// as a compaction leaves it.
+    fn nothing_to_keep(&self, edits: &[ContextEdit], removed: &BTreeSet<MsgId>) -> bool {
+        let Some(sent) = self.standing.sent_edits else {
+            return true;
+        };
+        let before = removed_ids(&edits[..sent.min(edits.len())]);
+        let first = self.transcript.entries().iter().find_map(|entry| {
+            let reply = matches!(entry.message, Message::Assistant { .. });
+            entry.id.as_ref().filter(|id| reply && !before.contains(id))
+        });
+        first.is_none_or(|first| removed.contains(first))
+    }
+
+    /// Write the prompt anew and take the messages out that said what had changed.
+    /// Answers false, with nothing done, when the new one could not be stored.
+    fn renew_prompt(&mut self, same: bool, removed: &BTreeSet<MsgId>) -> bool {
+        let fresh = self.standing.fresh.clone();
+        if !same {
+            let Some(layout) = fresh.layout() else {
+                return false;
+            };
+            if let Some(store) = &self.settings.blobs
+                && store.write(fresh.text().as_bytes()).is_err()
+            {
+                return false;
+            }
+            let sha256 = sha256_hex(fresh.text().as_bytes());
+            let renewed = CommittedPayload::PromptRenewed {
+                system_prompt_blob: blob_ref(&sha256),
+                system_prompt_sha256: sha256.clone(),
+                system_prompt_layout: layout,
+            };
+            self.emitter.commit(renewed.clone());
+            self.transcript.apply(&EventPayload::from(renewed));
+            self.prompt = fresh.clone();
+            self.prompt_sha256 = sha256;
+        }
+        let stale = self.standing.in_view(removed);
+        if !stale.is_empty() {
+            self.emitter.commit(CommittedPayload::ContextEdit {
+                edit: ContextEdit::drop_messages(stale),
+            });
+        }
+        let sent_edits = self.standing.sent_edits;
+        self.standing = StandingPrompt {
+            sent_edits,
+            ..StandingPrompt::of(&fresh)
+        };
+        self.publish_aside();
+        self.publish_prompt();
+        true
+    }
+}

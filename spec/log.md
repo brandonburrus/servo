@@ -9,6 +9,11 @@
   with its diagram, `/<name>` with a form, and `servo workflow`.
 - After the owner tried it, a workflow is [checked before it starts](tech/workflows.md#the-check-before-a-start), with Run anyway, Fix it for me, and Cancel; its plan is drawn
   [above its start](tech/workflows.md#in-the-conversation); `d` on `/workflows` shows its [files](tech/workflows.md#the-definition); and a valid one in a reply has colors. Its color is a blue indigo.
+- Servo will not [commit what a workflow's step leaves](tech/workflows.md#worktrees) in a shared worktree, by owner decision: the step is told and does it itself.
+- A session [keeps its system prompt](tech/agent-loop.md#a-prompt-that-changes) when a skill, an agent, a command, or a context file changes (`F210`,
+  [ADR-0142](adr/0142-a-session-keeps-its-prompt-and-is-told-what-changed.md)), and its model is told the difference in one message. Before, every session
+  that was reloaded or resumed paid for its whole conversation again, and lost its earlier thinking on Claude. By owner decision the person sees this
+  only in `/inspect`, and an open session still looks for changes only at a reload. DeepSeek V4.1 Flash followed each change, a reversed `AGENTS.md` rule too; Claude and GPT were not tried.
 - Servo [refuses a few commands by itself](tech/permissions.md#commands-servo-always-refuses) in every mode, such as `sudo` and `rm -rf /`
   (`F208`, [ADR-0140](adr/0140-servo-refuses-a-few-commands-by-itself.md)), by owner decision. An entry of the owner's that spells one out takes it back.
 - `auto` is the [default permission mode](tech/auto-permissions.md#when-auto-is-only-the-default) (`F209`, [ADR-0143](adr/0143-auto-is-the-default-mode.md)), by owner

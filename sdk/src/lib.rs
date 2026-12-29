@@ -170,6 +170,8 @@ mod theme;
 mod tokens;
 #[cfg(feature = "plugin")]
 mod update;
+#[cfg(feature = "plugin")]
+pub mod usage_file;
 
 #[cfg(feature = "palette")]
 pub mod palette;
@@ -348,10 +350,10 @@ pub use paths::{
     OUTPUTS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, PROJECT_FILES,
     PROJECT_MCP_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR,
     SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
-    SESSION_TMP_DIR, SESSIONS_DIR, SHARED_CONFIG_FILE, STORAGE_FILE, THEMES_DIR, TRUST_FILE,
-    TRUST_FILES_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR, WORKSPACES_FILE, WORKTREES_DIR,
-    attachment_read_denied, default_read_deny, follow_links, lock_beside, network_denials_path,
-    resolve_links, resolve_read_deny,
+    SESSION_TMP_DIR, SESSION_USAGE_FILE, SESSIONS_DIR, SHARED_CONFIG_FILE, STORAGE_FILE,
+    THEMES_DIR, TRUST_FILE, TRUST_FILES_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR,
+    WORKSPACES_FILE, WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links,
+    lock_beside, network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
@@ -378,7 +380,7 @@ pub use pricing::{
 #[cfg(all(feature = "process", unix))]
 pub use process::ProcessExecutor;
 #[cfg(feature = "plugin")]
-pub use prompt::{InstructionSource, PromptBlock, PromptContribution};
+pub use prompt::{InstructionSource, PromptBlock, PromptContribution, PromptEntry};
 #[cfg(feature = "protocol")]
 pub use protocol::*;
 #[cfg(feature = "plugin")]
@@ -424,10 +426,10 @@ pub use secrets::{
 pub use session::{
     Activity, ApprovalReport, BTW_PURPOSE, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery,
     EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, OwnTurn,
-    PromptReport, PromptSection, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver,
-    SessionHandle, SessionOps, SessionRef, Spawned, StayOpen, StoredRecord, StreamItem,
-    SummarizerReply, SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages,
-    ViewStream, Viewed, WatchFrom, Watched, WorkOrigin, counts_as_request,
+    PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
+    SessionOps, SessionRef, Spawned, StayOpen, StoredRecord, StreamItem, SummarizerReply,
+    SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages, ViewStream, Viewed,
+    WatchFrom, Watched, WorkOrigin, counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};
