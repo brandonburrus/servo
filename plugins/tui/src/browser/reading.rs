@@ -10,14 +10,13 @@ use std::collections::HashSet;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
 use ratatui::text::Span;
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::PagePart;
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::protocol::{QuestionLine, QuestionPage};
 
-use super::lay::{Layout, Read, Strip, Way, ink};
+use super::lay::{Layout, Read, Strip, Way};
 use super::question::way;
 use crate::app::permission::spell::spell_lines;
 use crate::keymap::{By, Context, Keymap, Scroll};
@@ -247,19 +246,9 @@ fn part(line: QuestionLine) -> PagePart {
 }
 
 fn drawn(strip: Strip, palette: &Palette) -> Vec<Span<'static>> {
-    let spans = strip.into_iter().map(|(text, how)| {
-        let style = match (how.drawn, how.bold) {
-            (Some(drawn), _) => drawn,
-            (None, bold) => {
-                let style = palette.style(ink(how.role).role);
-                match bold {
-                    true => style.add_modifier(Modifier::BOLD),
-                    false => style,
-                }
-            }
-        };
-        Span::styled(text, style)
-    });
+    let spans = strip
+        .into_iter()
+        .map(|(text, how)| Span::styled(text, how.style(palette)));
     spans.collect()
 }
 

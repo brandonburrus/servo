@@ -303,6 +303,7 @@ not from being finished.
   for that address are put aside, so none keeps it. The [sandbox](executors.md) closes the environment of other processes to the session's commands.
 - GitHub answers for the log of a job with an address elsewhere, which Servo fetches without the login.
 - **Without a login that can write** Servo still fixes and pushes, and `merge` counts as `none`. For the rest it gives the owner the address on GitHub, and the form says so beside those settings.
+  `/auto-merge` offers to [sign in](github.md#from-the-terminal) first.
 - **`gh` is the program that was found when Servo started**, by its whole path. One in a folder that the session's commands can write is refused.
 - **Each request that writes is fixed by Servo**, with the repository and number it follows. None takes an address or a path from GitHub or
   the model.

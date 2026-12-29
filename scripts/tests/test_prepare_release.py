@@ -79,11 +79,12 @@ class RunTests(unittest.TestCase):
     def test_a_release_archives_the_docs_and_records_a_log(self) -> None:
         commands = self.main("1.3.0")
         order = ["notes", "git fetch", "archive.mjs 1.2.2", "release.mjs", "v1.3.0 false"]
-        order += ["cargo build", "record-golden-log", "nextest", "git add", "git status"]
+        order += ["cargo build", "record-golden-log", "nextest", "UPDATE_SAID=1", "written_down"]
+        order += ["git add", "git status"]
         self.assertEqual(len(commands), len(order))
         for command, part in zip(commands, order, strict=True):
             self.assertIn(part, command)
-        for file in ("1-3-0.md", "1.3.0.jsonl", "docs/content/versions/1.2.2"):
+        for file in ("1-3-0.md", "1.3.0.jsonl", "said/1.3.0.txt", "docs/content/versions/1.2.2"):
             self.assertIn(file, commands[-2])
 
     def test_a_candidate_archives_nothing(self) -> None:
@@ -105,6 +106,21 @@ class RunTests(unittest.TestCase):
         self.assertNotIn("record-golden-log", commands)
         self.assertIn("v1.3.0 false", commands)
         self.assertIn("docs/content/versions/1.2.2", commands)
+
+    def test_what_older_logs_say_is_not_written_again(self) -> None:
+        said = self.root / prepare.SAID
+        said.mkdir(parents=True)
+        (said / "1.2.2.txt").write_text("user: hi\n")
+
+        def run(*command: str) -> None:
+            if "UPDATE_SAID=1" in command:
+                (said / "1.2.2.txt").write_text("user: bye\n")
+                (said / "1.3.0.txt").write_text("user: hi\n")
+
+        with mock.patch.object(prepare, "ROOT", self.root), mock.patch.object(prepare, "run", run):
+            prepare.write_said()
+        self.assertEqual((said / "1.2.2.txt").read_text(), "user: hi\n")
+        self.assertEqual((said / "1.3.0.txt").read_text(), "user: hi\n")
 
     def test_a_bad_version_is_refused(self) -> None:
         for version in ("v1.2.3", "1.2", "1.2.3/../x"):

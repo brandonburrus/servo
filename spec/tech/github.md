@@ -9,7 +9,7 @@ generated: { by: "servo-agent/0.12.0", at: "2026-12-25T00:00:00Z" }
 
 # GitHub references
 
-**Status**: Approved by the owner on 2026-12-25, and [signing in](#signing-in) on 2026-12-27. Everything is built but [one pull request](#one-pull-request) (`S977`) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-25, and [signing in](#signing-in) on 2026-12-27. Signing in [from the terminal](#from-the-terminal) on 2026-12-29. Everything is built but [one pull request](#one-pull-request) (`S977`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F95`) · **Decisions**: [ADR-0099](../adr/0099-github-references-resolve-through-gh.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md)
 
 A GitHub reference names a repository issue or pull request by its number: `#123` typed in
@@ -110,7 +110,7 @@ finding a repository is not an error and warns nothing.
 
 `plugins/github/src/account.rs` has it, and `servo rpc` [offers it to apps](rpc.md#about-github).
 
-Not everybody has `gh`, so the owner can sign in to GitHub from the [Mac
+Not everybody has `gh`, so the owner can sign in to GitHub with [`/github`](#from-the-terminal), `servo github`, or the [Mac
 app](mac-app.md#github). It is never needed: without it Servo works as it does in a project that is not on GitHub.
 
 **Which login is used.** For `github.com` it is Servo's own sign-in, and `gh`'s login where there is none. For any other host it is `gh`'s, as
@@ -137,15 +137,31 @@ are one value in the [secret store](plugin-system.md#other-contribution-traits) 
 logins](mcp.md#oauth). Refreshing needs no secret, happens under a file lock as for MCP, and stores the new pair at once. A refresh that
 GitHub refuses means signed out.
 
-- **No keychain, no sign-in.** The token never goes to a file. The app says why, and `gh` still works.
+- **No keychain, no sign-in.** The token never goes to a file. Servo says why, and `gh` still works.
 - **Both tokens are known to the redactor** from the moment they arrive. They are in no log, event, answer, error, or argument.
 - **They stay on the host.** No command, hook, MCP server, or agent gets them, and they are not in any environment. The model's own `gh` and `git` are as
   before.
 - **They go to `github.com` and `api.github.com` only**, over TLS and with no redirect to another host. The log of a job lies elsewhere, and Servo fetches
   it without the token.
 - **Only [auto-merge](auto-merge.md#logins) writes with it**, in the project's repository and where the owner chose it. All else only reads, with requests that are fixed as those to `gh` are.
-- **Signing out deletes them here.** Withdrawing the permission is done at GitHub, and the app links to it.
+- **Signing out deletes them here.** Withdrawing the permission is done at GitHub, and Servo links to it.
 - **A project cannot start, choose, or change a sign-in.** What it can still choose is which repository is asked, so it has to be trusted.
+
+### From the terminal
+
+By owner decision on a mock, these are the ways in and out (`S994`):
+
+- **`/github`** opens a window that says who is signed in, with Servo or `gh`, and whether the sign-in reaches the project's repository. It signs in and out, and
+  opens the page where repositories are chosen. `/github sign-in` and `/github sign-out` go there at once. In a project that is not
+  trusted it works the same and names no repository.
+- **`/auto-merge`** offers the sign-in where only a login that can write is missing, and goes on with what was asked once there is one. The plugins don't know
+  each other: `GitHubReader::need` says what is missing and `GitHubReader::sign_in` leads the owner through it on the page of whoever asks.
+- **`servo github sign-in`, `status`, and `sign-out`** do it in a shell. `status --json` is versioned. The model's commands can't run them.
+- **The code is on the clipboard as soon as it is shown**, and a click on it copies it again. The shell says that it was copied only when a program of this
+  computer took it. A terminal that is asked to copy never confirms, so there the window says "if your terminal allows it".
+- **The window goes on by itself** when GitHub has the code, and when the owner has chosen the repository. That is asked every 5 seconds at first, and once a
+  minute when it takes long.
+- **Only the fixed address of GitHub is opened**, and only from the owner's own machine: over SSH nothing is opened, and the address is there to read.
 
 ## Typing a reference
 
@@ -265,7 +281,8 @@ stops the wait:
   `session.warning` in the log after the message, as for a failed `@` mention, so it reaches the
   sender over a connection too. The reasons are fixed lines the plugin words, never `gh`'s own output:
   `no such issue or PR, or no access to this repository`, `GitHub rate limit reached`,
-  `gh is not installed`, `gh is not signed in to <host>`, `couldn't reach GitHub` (a failed
+  `not signed in to GitHub: run /github` for `github.com`, with `gh` or without it, `gh is not installed` and
+  `gh is not signed in to <host>` for another host, `couldn't reach GitHub` (a failed
   connection, or an answer that cannot be read), and `timed out`. The message is sent
   either way, and the turn waits no longer than the cap.
 

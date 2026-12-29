@@ -317,7 +317,7 @@ fn a_repository_can_be_named_and_its_text_left_out() {
     std::fs::write(desk.bin.path().join("gh"), missing).expect("a script");
     let mut surface = desk.open();
     surface.type_at("fix #");
-    surface.wait_for("gh is not signed in to github.com");
+    surface.wait_for("not signed in to GitHub: run /github");
     assert!(!surface.screen.text().contains("secret words"));
     surface.type_at(&BACK.repeat("fix #".len()));
     desk.leave(surface);

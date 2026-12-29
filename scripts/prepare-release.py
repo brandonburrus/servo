@@ -6,9 +6,10 @@ Usage: prepare-release.py VERSION [--date YYYY-MM-DD]
 Run it once CHANGELOG.md and docs/content/changelog/<slug>.md hold the notes of
 VERSION. It archives the outgoing docs, makes VERSION current in docs/versions.json,
 sets it in the manifests and the lockfile, records the session log this version
-writes, and stages the files of the release commit. The release skill then checks,
-commits, and opens the pull request. A release candidate is only listed in
-docs/versions.json, and the docs stay on the latest stable release.
+writes and what a person reads of it, and stages the files of the release commit.
+The release skill then checks, commits, and opens the pull request. A release
+candidate is only listed in docs/versions.json, and the docs stay on the latest
+stable release.
 
 It can be run again, after an error or a change to the notes: what is done is skipped.
 """
@@ -28,6 +29,8 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = re.compile(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-rc\.(?:0|[1-9]\d*))?")
 STORE_TESTS = Path("core/src/store/tests.rs")
 LOGS = Path("core/tests/fixtures/logs")
+# What a person reads of each of those logs, which a test of the core writes.
+SAID = Path("core/tests/fixtures/said")
 
 
 def fail(message: str) -> NoReturn:
@@ -43,6 +46,21 @@ def run(*command: str) -> None:
         fail(f"could not run {command[0]}: {error}")
     if status != 0:
         fail(f"{command[0]} exited with {status}")
+
+
+def write_said() -> None:
+    """Write down what a person reads of the logs that have no such file yet.
+
+    The test writes the file of every log. One that says something else than before is a
+    change nobody looked at, so it is put back for the test to fail on.
+    """
+    before = {path: path.read_bytes() for path in (ROOT / SAID).glob("*.txt")}
+    told = "test(a_session_says_what_is_written_down_of_it)"
+    test = ("cargo", "nextest", "run", "-p", "servo-agent-core", "--locked", "-E", told)
+    run("env", "UPDATE_SAID=1", *test)
+    for path, text in before.items():
+        path.write_bytes(text)
+    run(*test)
 
 
 def list_recorded_log(text: str, version: str) -> str:
@@ -119,9 +137,13 @@ def main(arguments: list[str]) -> int:
     golden = ("nextest", "run", "-p", "servo-agent-core", "--locked", "-E", "test(golden_log)")
     run("cargo", *golden)
 
+    said = SAID / f"{version}.txt"
+    if not (ROOT / said).exists():
+        write_said()
+
     slug = re.sub(r"[^0-9A-Za-z]+", "-", version).strip("-")
     files = ["CHANGELOG.md", "Cargo.toml", "Cargo.lock", "docs/versions.json"]
-    files += [f"docs/content/changelog/{slug}.md", str(log), str(STORE_TESTS)]
+    files += [f"docs/content/changelog/{slug}.md", str(log), str(said), str(STORE_TESTS)]
     before = previous(manifest(ROOT), version)
     if before is not None and (ROOT / "docs/content/versions" / before).is_dir():
         files.append(f"docs/content/versions/{before}")

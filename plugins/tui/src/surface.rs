@@ -698,7 +698,7 @@ impl Shared {
                 #[cfg(test)]
                 self.record(frame.buffer_mut());
                 // Last, so whatever was drawn over a link has taken its place.
-                crate::links::link(frame.buffer_mut());
+                crate::links::link(frame.buffer_mut(), || view::numbers(&view));
                 // Ahead of the frame, which is written when this returns.
                 let (pictures, unsent) =
                     crate::pictures::show(frame.buffer_mut(), &self.board.changed);

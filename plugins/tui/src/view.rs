@@ -21,6 +21,7 @@ mod scroll;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -2962,6 +2963,16 @@ fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palet
 
 /// Prompt adornments for one slot, ordered by `order` with registration order
 /// breaking ties, rendered with the semantic styles of the palette.
+fn adornment_env<'a>(view: &View<'a>) -> PromptAdornmentEnv<'a> {
+    PromptAdornmentEnv::new(view.cwd, view.model)
+        .with_effort(view.effort)
+        .with_busy(view.status.busy())
+        .with_turn_ms(view.turn_ms)
+        .with_background_jobs(view.background_jobs)
+        .with_agents(view.live_agents)
+        .with_tick(view.adornment_ticks)
+}
+
 fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Piece> {
     adornment_pieces_within(view, slot, usize::MAX)
 }
@@ -2969,13 +2980,7 @@ fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Pi
 /// [`prompt_adornment_pieces`] that together take `room` cells at most, if leaving out the
 /// last of the things that an adornment lists can do that. What is left out is counted.
 fn adornment_pieces_within(view: &View<'_>, slot: PromptAdornmentSlot, room: usize) -> Vec<Piece> {
-    let env = PromptAdornmentEnv::new(view.cwd, view.model)
-        .with_effort(view.effort)
-        .with_busy(view.status.busy())
-        .with_turn_ms(view.turn_ms)
-        .with_background_jobs(view.background_jobs)
-        .with_agents(view.live_agents)
-        .with_tick(view.adornment_ticks);
+    let env = adornment_env(view);
     let mut ordered: Vec<(usize, &Arc<dyn PromptAdornment>)> = view
         .adornments
         .iter()
@@ -6249,17 +6254,16 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
         NoteKind::Question | NoteKind::Wake | NoteKind::Goal(_) => None,
     };
     if let Some(mark) = once {
-        let mut rows = prompt_lines(&text, body).into_iter();
-        if let Some(first) = rows.next() {
-            let mut spans = lead(mark, ink.dim);
-            spans.push(Span::styled(first, ink.dim));
+        let marks = web_marks(&text, ink);
+        let rows = prompt_lines(&text, body);
+        let starts = prompt_offsets(&text, body);
+        for (at, (row, start)) in rows.into_iter().zip(starts).enumerate() {
+            let mut spans = match at {
+                0 => lead(mark, ink.dim),
+                _ => vec![Span::raw(" ".repeat(MARK))],
+            };
+            spans.extend(leading(&row, start, &marks, ink.dim));
             out.push(Line::from(spans));
-        }
-        for row in rows {
-            out.push(Line::from(vec![
-                Span::raw(" ".repeat(MARK)),
-                Span::styled(row, ink.dim),
-            ]));
         }
         return;
     }
@@ -6286,6 +6290,84 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
         spans.push(Span::styled(line, style));
         out.push(Line::from(spans));
     }
+}
+
+/// The stretches of a note that lead somewhere on the web, each in its style: an address, an
+/// account on GitHub, and the number of a pull request, whose color is known by the frame.
+fn web_marks(text: &str, ink: Ink) -> Vec<(Range<usize>, Style)> {
+    let to = |tag: Option<Color>, style: Style| match tag {
+        Some(tag) => style
+            .add_modifier(Modifier::UNDERLINED)
+            .underline_color(tag),
+        None => style,
+    };
+    let mut marks: Vec<(Range<usize>, Style)> = crate::links::addresses(text)
+        .into_iter()
+        .map(|range| {
+            let tag = crate::links::tag(&text[range.clone()]);
+            (range, to(tag, ink.accent))
+        })
+        .collect();
+    let word = |from: usize, is_in: fn(char) -> bool| {
+        let rest = &text[from..];
+        from + rest.find(|ch: char| !is_in(ch)).unwrap_or(rest.len())
+    };
+    for (at, says) in text.match_indices("GitHub as @") {
+        let name = at + says.len();
+        let end = word(name, |ch| ch.is_ascii_alphanumeric() || ch == '-');
+        if end > name {
+            let url = format!("https://github.com/{}", &text[name..end]);
+            marks.push((name - 1..end, to(crate::links::tag(&url), ink.accent)));
+        }
+    }
+    for (at, _) in text.match_indices('#') {
+        let end = word(at + 1, |ch| ch.is_ascii_digit());
+        let joined = |ch: char| ch.is_alphanumeric() || matches!(ch, '/' | '_' | '-' | '#');
+        let stands_alone = !text[..at].ends_with(joined) && !text[end..].starts_with(joined);
+        let number = text[at + 1..end].parse().ok().filter(|_| stands_alone);
+        if let Some(tag) = number.and_then(crate::links::number) {
+            marks.push((at..end, ink.dim.underline_color(tag)));
+        }
+    }
+    marks.sort_by_key(|(range, _)| range.start);
+    marks
+}
+
+/// `row`, which starts at `from` in the text that `marks` are of, with those in their styles.
+fn leading(
+    row: &str,
+    from: usize,
+    marks: &[(Range<usize>, Style)],
+    rest: Style,
+) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for (range, style) in marks {
+        let start = range.start.saturating_sub(from).clamp(at, row.len());
+        let end = range.end.saturating_sub(from).clamp(start, row.len());
+        if start < end {
+            spans.push(Span::styled(row[at..start].to_owned(), rest));
+            spans.push(Span::styled(row[start..end].to_owned(), *style));
+            at = end;
+        }
+    }
+    spans.push(Span::styled(row[at..].to_owned(), rest));
+    spans.retain(|span| !span.content.is_empty());
+    spans
+}
+
+/// The pull requests that the prompt names, by number, each as it is drawn there and with where
+/// it leads.
+pub(crate) fn numbers(view: &View<'_>) -> HashMap<u32, (Style, String)> {
+    let env = adornment_env(view);
+    let spans = view.adornments.iter().filter_map(|one| one.render(&env));
+    spans
+        .flatten()
+        .filter_map(|span| {
+            let number = span.text.strip_prefix('#')?.parse().ok()?;
+            Some((number, (view.palette.style(span.role), span.link?)))
+        })
+        .collect()
 }
 
 /// A line about the session's goal: how it stands in the color of that, and then the rest.

@@ -1,0 +1,47 @@
+---
+title: /github
+description: "See who is signed in to GitHub, sign in with a code, or sign out."
+order: 32
+---
+
+`/github` shows whose GitHub login Servo uses in this project, and signs you in and out. It comes from the
+[GitHub plugin](/reference/built-in-plugins/github/).
+
+```text
+/github
+/github sign-in
+/github sign-out
+```
+
+## `/github`
+
+It opens a small window that says:
+
+- who is signed in, with Servo or with [`gh`](https://cli.github.com);
+- the project's repository, and whether you [chose it for Servo](/docs/customize/github/#choose-repositories).
+
+From there you can sign in, choose repositories on GitHub, or sign out.
+
+## `/github sign-in`
+
+1. Servo shows a code and copies it to your clipboard. Click the code to copy it again.
+2. **Open the page** opens `github.com/login/device` in your browser. Enter the code there.
+3. The window goes on by itself once GitHub has it.
+4. If Servo can't reach the project's repository yet, it offers to open the page on GitHub where you choose it.
+
+A code works for 15 minutes. Enter only one that Servo shows you: a code that somebody sends you would give them
+your access.
+
+Over SSH, Servo can't open a browser, so open the address yourself. The copy goes through your terminal, and some terminals
+don't allow it.
+
+## `/github sign-out`
+
+Servo forgets the sign-in on this computer and uses `gh` from then on, if that is signed in. To take the permission back
+on GitHub too, [disconnect Servo there](/docs/customize/github/#disconnect).
+
+## Related
+
+- [Connect GitHub](/docs/customize/github/)
+- [`servo github`](/reference/commands/github/), the same in a shell
+- [`/auto-merge`](/reference/slash-commands/auto-merge/)
