@@ -47,7 +47,9 @@ def _reply(said: str | Bash) -> dict[str, Any]:
 class StandIn:
     """Answers Chat Completions, whole or streamed, until it is closed."""
 
-    def __init__(self, brain: Brain, host: str = "127.0.0.1") -> None:
+    def __init__(self, brain: Brain, host: str = "127.0.0.1", seen_at: str | None = None) -> None:
+        # Where containers find this machine, when that is another address.
+        self._seen_at = seen_at or host
         self.requests: list[dict[str, Any]] = []
         requests = self.requests
 
@@ -93,12 +95,15 @@ class StandIn:
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
     @property
+    def url(self) -> str:
+        return f"http://{self._seen_at}:{self._server.server_address[1]}/v1"
+
+    @property
     def providers(self) -> dict[str, Any]:
-        port = self._server.server_address[1]
         return {
             "standin": {
                 "api": "chat_completions",
-                "base_url": f"http://127.0.0.1:{port}/v1",
+                "base_url": self.url,
                 "api_key_env": "STANDIN_KEY",
                 "pricing": {"input_per_mtok": 1.0, "output_per_mtok": 10.0},
             }

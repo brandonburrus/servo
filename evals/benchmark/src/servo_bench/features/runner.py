@@ -1,23 +1,19 @@
-"""Runs trials, one Servo home each, and keeps a line of JSON about every one."""
+"""Runs a trial of a feature, in a Servo home of its own."""
 
 from __future__ import annotations
 
 import json
 import subprocess
-import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from servo_bench.features.allowance import Allowance, Exhausted
 from servo_bench.features.model import Outcome, Trial, read_json
 from servo_bench.features.place import Place
 from servo_bench.features.rpc import App, RpcError
-
-SCHEMA_VERSION = 1
+from servo_bench.usage import NUMBERS, read_usage
 
 # How `servo run` ends when the model had its chance: done, or stopped by a limit of the trial.
 GRADED_EXITS = frozenset({0, 4})
@@ -34,7 +30,6 @@ class TrialError(Exception):
 class Setup:
     """What all trials of a run have in common."""
 
-    folder: Path
     servo: Path
     model: str
     providers: Mapping[str, Any]
@@ -190,22 +185,13 @@ def usage_of(place: Place) -> dict[str, Any] | None:
         timeout=120,
         check=False,
     )
-    try:
-        total = json.loads(done.stdout)
-    except ValueError:
-        return None
-    used = dict(total["total"])
-    # A cost that leaves requests out is not one.
-    if total["unpriced_requests"] or total["no_usage_requests"] or not total["scope"]["sessions"]:
-        used["cost_usd"] = None
-    used["sessions"] = total["scope"]["sessions"]
-    return used
+    return read_usage(done.stdout)
 
 
-def run_trial(trial: Trial, setup: Setup) -> dict[str, Any]:
+def run_trial(trial: Trial, setup: Setup, folder: Path) -> dict[str, Any]:
     """Run one trial and say how it went. What it leaves stays in its folder."""
     place = Place(
-        setup.folder / "trials" / trial.key,
+        folder,
         setup.servo,
         image=setup.image,
         network=setup.network,
@@ -254,94 +240,5 @@ def run_trial(trial: Trial, setup: Setup) -> dict[str, Any]:
         except (OSError, subprocess.SubprocessError):
             used = None
         if used is not None:
-            record["cost_usd"] = used["cost_usd"]
-            for name in ("input_tokens", "cached_tokens", "output_tokens", "requests", "sessions"):
-                record[name] = used[name]
+            record |= {name: used[name] for name in NUMBERS}
     return record
-
-
-def read_records(path: Path) -> list[dict[str, Any]]:
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        return []
-    records = []
-    for line in lines:
-        try:
-            records.append(json.loads(line))
-        except ValueError:
-            # The last line of a run that was cut off.
-            continue
-    return records
-
-
-def run_all(
-    trials: Sequence[Trial],
-    setup: Setup,
-    allowance: Allowance,
-    *,
-    at_once: int = 1,
-    said: Callable[[str], None] = print,
-) -> tuple[list[dict[str, Any]], str | None]:
-    """Run what is not done yet. Gives every record, and why it stopped if it did early.
-
-    Records are appended as trials end, so a run that stops goes on where it was. A trial that
-    ended with an error runs again.
-    """
-    setup.folder.mkdir(parents=True, exist_ok=True)
-    path = setup.folder / "trials.jsonl"
-    before = read_records(path)
-    done = {record["key"]: record for record in before if record["error"] is None}
-    # What earlier parts of this run used counts too, also for trials that failed.
-    # One whose cost is unknown counts as its whole limit.
-    allowance.add_spent(
-        sum(
-            record["limit_usd"] if record["cost_usd"] is None else record["cost_usd"]
-            for record in before
-        )
-    )
-    waiting = [trial for trial in trials if trial.key not in done]
-    lock = threading.Lock()
-    stopped: list[str] = []
-
-    def work(trial: Trial) -> None:
-        if stopped:
-            return
-        limit = trial.task.limit_usd
-        try:
-            allowance.reserve(limit)
-        except (Exhausted, OSError) as error:
-            with lock:
-                if not stopped:
-                    stopped.append(str(error))
-            return
-        cost = None
-        try:
-            _clear(setup.folder / "trials" / trial.key)
-            record = run_trial(trial, setup)
-            cost = record["cost_usd"]
-        finally:
-            allowance.settle(limit, cost)
-        with lock:
-            with path.open("a", encoding="utf-8") as out:
-                out.write(json.dumps(record) + "\n")
-            done[trial.key] = record
-            went = record["error"] or f"{record['score']:.2f}"
-            said(f"{trial.key}: {went} (${allowance.spent:.2f} so far)")
-
-    with ThreadPoolExecutor(max_workers=at_once) as pool:
-        for ended in [pool.submit(work, trial) for trial in waiting]:
-            ended.result()
-    return [done[trial.key] for trial in trials if trial.key in done], (
-        stopped[0] if stopped else None
-    )
-
-
-def _clear(folder: Path) -> None:
-    """Set aside what an earlier try of this trial left."""
-    if not folder.exists():
-        return
-    number = 1
-    while (old := folder.with_name(f"{folder.name}.failed-{number}")).exists():
-        number += 1
-    folder.rename(old)

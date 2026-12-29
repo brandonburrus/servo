@@ -1,19 +1,22 @@
 import json
 import os
 import random
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from servo_bench.features import __main__ as command
-from servo_bench.features.allowance import Allowance, Exhausted, Meters
-from servo_bench.features.model import Arm, Outcome, Score, Suite, Task, write_files
+from servo_bench import cli as command
+from servo_bench.allowance import Allowance, Exhausted, Meters
+from servo_bench.features.model import Arm, Outcome, Score, Suite, Task, Trial, write_files
 from servo_bench.features.place import Place
-from servo_bench.features.report import compare_arms
-from servo_bench.features.runner import Setup, read_records, run_all
+from servo_bench.features.runner import Setup, run_trial
 from servo_bench.features.standin import Bash, StandIn, texts
-from servo_bench.features.stats import difference, ratio
 from servo_bench.features.suites import SUITES, corpus, goals, memory, wide
+from servo_bench.report import compare_arms
+from servo_bench.series import read_records, run_all
+from servo_bench.stats import difference, ratio
 
 
 def _outcome(tmp_path: Path) -> Outcome:
@@ -240,10 +243,13 @@ SERVO = os.environ.get("SERVO_EVAL_BIN")
 needs_servo = pytest.mark.skipif(not SERVO, reason="SERVO_EVAL_BIN names no servo binary")
 
 
+def _runs(setup: Setup) -> Callable[[Trial, Path], dict[str, Any]]:
+    return lambda trial, folder: run_trial(trial, setup, folder)
+
+
 def _setup(tmp_path: Path, model: StandIn) -> Setup:
     assert SERVO
     return Setup(
-        tmp_path / "run",
         Path(SERVO).resolve(),
         "standin/some-model",
         model.providers,
@@ -270,7 +276,9 @@ def test_memory_carries_a_fact_over_and_nothing_else_does(
 
     model = StandIn(brain)
     suite = Suite("memory", (_task("memory", "staging-port"),), memory.SUITE.arms, 1)
-    records, stopped = run_all(suite.trials(), _setup(tmp_path, model), Allowance(5))
+    records, stopped = run_all(
+        suite.trials(), tmp_path / "run", _runs(_setup(tmp_path, model)), Allowance(5)
+    )
     model.close()
     assert stopped is None
     assert [record["error"] for record in records] == [None, None]
@@ -310,7 +318,10 @@ def test_a_goal_goes_on_where_a_message_stops(
     arms = (Arm("off", before="Make this true:"), Arm("on", drive="goal"))
     model = StandIn(brain)
     records, _ = run_all(
-        Suite("goals", (task,), arms, 1).trials(), _setup(tmp_path, model), Allowance(5)
+        Suite("goals", (task,), arms, 1).trials(),
+        tmp_path / "run",
+        _runs(_setup(tmp_path, model)),
+        Allowance(5),
     )
     model.close()
     assert [record["error"] for record in records] == [None, None]
@@ -327,10 +338,10 @@ def test_an_error_is_no_score_and_runs_again(
     model = StandIn(lambda request: "Done.")
     setup = _setup(tmp_path, model)
     suite = Suite("wide", (_task("wide", "small-fix"),), (Arm("on"),), 1)
-    broken = Setup(setup.folder, setup.servo, "nobody/some-model", {}, image=setup.image)
-    records, _ = run_all(suite.trials(), broken, Allowance(5))
+    broken = Setup(setup.servo, "nobody/some-model", {}, image=setup.image)
+    records, _ = run_all(suite.trials(), tmp_path / "run", _runs(broken), Allowance(5))
     assert records[0]["score"] is None and records[0]["error"]
-    records, _ = run_all(suite.trials(), setup, Allowance(5))
+    records, _ = run_all(suite.trials(), tmp_path / "run", _runs(setup), Allowance(5))
     model.close()
     assert records[0]["score"] == 0 and records[0]["error"] is None
-    assert len(read_records(setup.folder / "trials.jsonl")) == 2
+    assert len(read_records(tmp_path / "run/trials.jsonl")) == 2

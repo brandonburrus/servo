@@ -93,6 +93,10 @@ class Trial:
     def key(self) -> str:
         return f"{self.suite}/{self.task.id}/{self.arm.name}/{self.repeat}"
 
+    @property
+    def limit_usd(self) -> float:
+        return self.task.limit_usd
+
 
 def write_files(root: Path, files: Mapping[str, str]) -> None:
     for name, text in files.items():
