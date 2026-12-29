@@ -104,7 +104,7 @@ fn a_turn_that_ends_with_messages_waiting_leaves_the_surface_busy() {
 fn a_message_that_another_terminal_sent_makes_the_surface_busy() {
     let mut app = app();
     lists(&mut app, &[waits("queue_1", "t1", "theirs")]);
-    assert_eq!(app.status, Status::Thinking);
+    assert_eq!(app.status, Status::Working);
     lists(&mut app, &[]);
     begins(&mut app, "t1");
     assert_eq!(app.status, Status::Working);
@@ -127,7 +127,7 @@ fn a_message_that_is_withdrawn_leaves_what_runs_alone() {
     withdraws(&mut app, "queue_2", Withdrawal::Dropped);
     lists(&mut app, &[]);
     assert_eq!(docked(&app).1, ["mine"]);
-    assert_eq!(app.status, Status::Thinking);
+    assert_eq!(app.status, Status::Working);
     app.answered(sent, &Delivery::Queued(TurnId::new("t4")));
     assert_eq!(docked(&app).1, ["mine"]);
 }

@@ -147,11 +147,11 @@
     },
     "auto_merge": {
       "additionalProperties": false,
-      "description": "Fixes what is in the way of a pull request, and merges it when you say so.",
+      "description": "Has the model take a pull request to a merge: fixes, pushes, and answers to comments.",
       "properties": {
         "ci": {
           "default": true,
-          "description": "Whether it fixes failed checks.",
+          "description": "Whether it wakes the model for failed checks.",
           "type": [
             "boolean",
             "null"
@@ -159,7 +159,7 @@
         },
         "comments": {
           "default": true,
-          "description": "Whether it fixes review comments.",
+          "description": "Whether it wakes the model for review comments.",
           "type": [
             "boolean",
             "null"
@@ -167,7 +167,7 @@
         },
         "conflicts": {
           "default": true,
-          "description": "Whether Servo fixes merge conflicts of a pull request that auto-merge is on for.",
+          "description": "Whether Servo wakes the model for a merge conflict of a pull request that auto-merge is on for, and for a branch that has to be up to date before it can merge.",
           "type": [
             "boolean",
             "null"
@@ -189,21 +189,21 @@
           "properties": {
             "cost": {
               "default": 10.0,
-              "description": "What its fixes may cost together, in US dollars.",
+              "description": "What the turns that Servo starts may cost together, in US dollars.",
               "format": "double",
               "minimum": 0,
               "type": "number"
             },
             "fixes": {
               "default": 5,
-              "description": "How many fixes Servo makes before it pauses.",
+              "description": "How many pushes the model makes in turns that Servo started, before it pauses.",
               "format": "uint32",
               "minimum": 1,
               "type": "integer"
             },
             "same_check": {
               "default": 3,
-              "description": "How many times it tries to fix the same check.",
+              "description": "How many times the model tries to fix the same check.",
               "format": "uint32",
               "minimum": 1,
               "type": "integer"
@@ -226,8 +226,8 @@
           ]
         },
         "reply": {
-          "default": false,
-          "description": "Whether it replies to a review comment with what was done.",
+          "default": true,
+          "description": "Whether the model may reply to review comments in the turns that Servo starts. The replies are posted under your name.",
           "type": [
             "boolean",
             "null"
@@ -235,7 +235,7 @@
         },
         "resolve": {
           "default": true,
-          "description": "Whether it resolves a review comment once it is fixed.",
+          "description": "Whether the model may resolve review comments in the turns that Servo starts.",
           "type": [
             "boolean",
             "null"
@@ -1986,6 +1986,10 @@
           ],
           "type": "string"
         },
+        "output_instructions": {
+          "description": "What the system prompt tells the model last about how to write its replies, in place of the default line, which asks for plain language in Markdown with Mermaid diagrams. An empty string says nothing. Agents are told the same.",
+          "type": "string"
+        },
         "storage": {
           "additionalProperties": false,
           "description": "How much disk space stored sessions may take, and what Servo removes to stay under it. Conversations stay unless `over_limit` is `delete`.",
@@ -2107,9 +2111,25 @@
       "type": "object"
     },
     "theme": {
-      "default": "dark",
-      "description": "The theme Servo draws with.",
-      "type": "string"
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "dark": {
+              "type": "string"
+            },
+            "light": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      ],
+      "default": "auto",
+      "description": "The theme Servo draws with. `auto` is `dark` or `light`, whichever the terminal's background is, and an object with `dark` and `light` names two themes of your own for them."
     },
     "trust": {
       "additionalProperties": false,
@@ -2533,6 +2553,16 @@
             "auto",
             "symbols",
             "words"
+          ],
+          "type": "string"
+        },
+        "logo": {
+          "default": "moving",
+          "description": "What a new session shows behind the empty conversation until the first message. `moving` is the Servo mark, swaying and turning. `still` is the mark in one pose. `off` is nothing.",
+          "enum": [
+            "moving",
+            "still",
+            "off"
           ],
           "type": "string"
         },

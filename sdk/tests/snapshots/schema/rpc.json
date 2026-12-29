@@ -744,6 +744,79 @@
         }
       ]
     },
+    "BranchPull": {
+      "description": "A branch's pull request.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/PullState"
+        },
+        "title": {
+          "description": "On one line. Whoever opened the pull request wrote it.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The page of it at the host of the repository.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "branch",
+        "number",
+        "title",
+        "state",
+        "url"
+      ],
+      "type": "object"
+    },
+    "BranchPulls": {
+      "description": "The pull requests of a project's branches, as they were at most 5 minutes ago.",
+      "properties": {
+        "pulls": {
+          "description": "The newest one of each branch, by the name of the branch.",
+          "items": {
+            "$ref": "#/$defs/BranchPull"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "description": "What went wrong, when `why` is `failed`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository": {
+          "description": "`owner/name`, once the project is known to have a repository on GitHub.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoPulls"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why there are none to show, when that is not because there are none."
+        }
+      },
+      "required": [
+        "pulls"
+      ],
+      "type": "object"
+    },
     "Browser": {
       "description": "What a [`PageContent::Browser`](crate::PageContent::Browser) lists.\n\nRows are named by their place in `rows` everywhere: in [`BrowserRow::under`], in\n[`BrowserRow::within`], in a link, and to [`BrowserSource`].",
       "properties": {
@@ -753,6 +826,10 @@
             "$ref": "#/$defs/PageAction"
           },
           "type": "array"
+        },
+        "bare": {
+          "description": "Whether it is there only to ask on, and shows nothing itself. What was on screen\nbefore stays around what is asked.",
+          "type": "boolean"
         },
         "columns": {
           "description": "What the cells of a row are, in order.",
@@ -1049,6 +1126,10 @@
     "CallId": {
       "description": "Identifies a tool call, and names its saved output file.",
       "type": "string"
+    },
+    "CancelGitHubSignIn": {
+      "description": "Wait for the code no longer, if one was given.",
+      "type": "object"
     },
     "CancelVoice": {
       "description": "Stop listening and drop the words that are not settled, or stop a download, which goes on\nfrom there another time.",
@@ -3292,6 +3373,130 @@
       ],
       "type": "object"
     },
+    "GitHubCode": {
+      "description": "What the owner enters on GitHub, and where.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "expires_in": {
+          "description": "For how many seconds it is good.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "url": {
+          "description": "The page of GitHub that takes it, for the app to open.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "url",
+        "expires_in"
+      ],
+      "type": "object"
+    },
+    "GitHubSignInProblem": {
+      "description": "Why nobody is signed in after a [`SignInToGitHub`].",
+      "oneOf": [
+        {
+          "enum": [
+            "unreachable"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "expired",
+          "description": "The code was not entered in time.",
+          "type": "string"
+        },
+        {
+          "const": "denied",
+          "description": "The owner said no on GitHub.",
+          "type": "string"
+        },
+        {
+          "const": "not_kept",
+          "description": "The sign-in could not be put in the keychain. The `reason` has more.",
+          "type": "string"
+        }
+      ]
+    },
+    "GitHubSignedIn": {
+      "description": "A sign-in is over: `login` is signed in, or it `failed`.",
+      "properties": {
+        "failed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitHubSignInProblem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "login": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "What went wrong, in words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GitHubStanding": {
+      "description": "How Servo stands with GitHub.",
+      "properties": {
+        "choose_url": {
+          "description": "Where the owner picks the private repositories that Servo's sign-in may reach.",
+          "type": "string"
+        },
+        "login": {
+          "description": "The name of the account, when it is known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "$ref": "#/$defs/GitHubVia"
+        }
+      },
+      "required": [
+        "via",
+        "choose_url"
+      ],
+      "type": "object"
+    },
+    "GitHubVia": {
+      "description": "Whose login is used for `github.com`.",
+      "oneOf": [
+        {
+          "enum": [
+            "none"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "servo",
+          "description": "The sign-in that Servo keeps.",
+          "type": "string"
+        },
+        {
+          "const": "gh",
+          "description": "The one of the `gh` program.",
+          "type": "string"
+        }
+      ]
+    },
     "GithubState": {
       "description": "How an issue or a pull request stands on GitHub.",
       "oneOf": [
@@ -3981,6 +4186,19 @@
       },
       "type": "object"
     },
+    "ListPulls": {
+      "description": "Find the pull request of each branch of a project.",
+      "properties": {
+        "root": {
+          "description": "As [`Workspace::root`] has it, or a worktree of one.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "type": "object"
+    },
     "ListSessions": {
       "description": "The stored sessions, newest first. An agent's is found through the session that started it.",
       "properties": {
@@ -4402,6 +4620,41 @@
         "files"
       ],
       "type": "object"
+    },
+    "NoPulls": {
+      "description": "Why a project's pull requests are not shown.",
+      "oneOf": [
+        {
+          "const": "off",
+          "description": "The `github` plugin is off there.",
+          "type": "string"
+        },
+        {
+          "const": "untrusted",
+          "description": "The owner has not trusted the project, whose files say which repository is asked.",
+          "type": "string"
+        },
+        {
+          "const": "no_repository",
+          "description": "It has no repository on GitHub.",
+          "type": "string"
+        },
+        {
+          "const": "signed_out",
+          "description": "Nobody is signed in to GitHub.",
+          "type": "string"
+        },
+        {
+          "const": "not_visible",
+          "description": "GitHub does not show the repository to this sign-in, or it is gone.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "Something else, or a reason that this build does not know.",
+          "type": "string"
+        }
+      ]
     },
     "NoteAbout": {
       "oneOf": [
@@ -5091,6 +5344,26 @@
           "required": [
             "type",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Words of several colours, some of which can lead to an address.",
+          "properties": {
+            "spans": {
+              "items": {
+                "$ref": "#/$defs/PromptAdornmentSpan"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "spans",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "spans"
           ],
           "type": "object"
         },
@@ -5885,6 +6158,39 @@
       ],
       "type": "object"
     },
+    "PromptAdornmentSpan": {
+      "description": "One styled span of a prompt adornment.\n\nText is a single line of printable characters. A surface may flatten control\ncharacters to spaces so an adornment cannot draw outside the row it was given.",
+      "properties": {
+        "item": {
+          "description": "Whether it begins one of several things that the adornment lists. A surface that\nlacks the room for all of them can leave out the last ones and say how many.",
+          "type": "boolean"
+        },
+        "link": {
+          "description": "The `https` address it leads to, for a surface that can open one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "$ref": "#/$defs/Role",
+          "description": "The semantic palette role it is drawn in."
+        },
+        "text": {
+          "description": "What the span says.",
+          "type": "string"
+        },
+        "turning": {
+          "description": "Whether it is the sign of something that goes on. A surface that has one draws its\nown turning sign in place of the text.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text",
+        "role"
+      ],
+      "type": "object"
+    },
     "Prompts": {
       "properties": {
         "prompts": {
@@ -6119,6 +6425,24 @@
         "markdown"
       ],
       "type": "object"
+    },
+    "PullState": {
+      "oneOf": [
+        {
+          "enum": [
+            "draft",
+            "open",
+            "merged",
+            "closed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
     },
     "QuestionBlock": {
       "description": "What a [`BlockKind::Question`] asks the owner. What they answered is not in the log.",
@@ -6489,6 +6813,10 @@
         "seen",
         "path"
       ],
+      "type": "object"
+    },
+    "ReadGitHub": {
+      "description": "Ask whose login Servo reads GitHub with.",
       "type": "object"
     },
     "ReadRecords": {
@@ -7700,6 +8028,14 @@
           "type": "string"
         }
       ]
+    },
+    "SignInToGitHub": {
+      "description": "Begin to sign in. [`GitHubSignedIn`] says how it went. One that is under way ends without it.",
+      "type": "object"
+    },
+    "SignOutOfGitHub": {
+      "description": "Forget Servo's sign-in on this computer. The owner withdraws it on GitHub.",
+      "type": "object"
     },
     "SkillBlock": {
       "properties": {
@@ -9260,6 +9596,48 @@
         "$ref": "#/$defs/FolderRoot"
       }
     },
+    "github.cancel": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/CancelGitHubSignIn"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "github.sign_in": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/SignInToGitHub"
+      },
+      "reply": {
+        "$ref": "#/$defs/GitHubCode"
+      }
+    },
+    "github.sign_out": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/SignOutOfGitHub"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "github.signed_in": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/GitHubSignedIn"
+      }
+    },
+    "github.status": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadGitHub"
+      },
+      "reply": {
+        "$ref": "#/$defs/GitHubStanding"
+      }
+    },
     "hello": {
       "from": "app",
       "params": {
@@ -9765,6 +10143,15 @@
       },
       "reply": {
         "$ref": "#/$defs/Workspaces"
+      }
+    },
+    "workspaces.pulls": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListPulls"
+      },
+      "reply": {
+        "$ref": "#/$defs/BranchPulls"
       }
     },
     "workspaces.set": {

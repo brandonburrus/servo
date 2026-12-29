@@ -110,7 +110,13 @@ impl Pull {
     }
 
     pub(crate) fn runs(&self) -> bool {
-        self.checks.iter().any(|check| check.stands == Stands::Runs)
+        self.running() > 0
+    }
+
+    /// How many checks still run.
+    pub(crate) fn running(&self) -> usize {
+        let checks = self.checks.iter();
+        checks.filter(|check| check.stands == Stands::Runs).count()
     }
 
     /// Whether nothing that GitHub knows of is in the way of a merge.
@@ -118,6 +124,16 @@ impl Pull {
         self.state == GithubState::Open
             && self.waits_for().is_none()
             && self.in_the_way == InTheWay::Nothing
+    }
+
+    /// Whether nothing is in the way but commits of the base branch, which the repository
+    /// wants it to have first.
+    pub(crate) fn is_only_behind(&self) -> bool {
+        let rest = Self {
+            in_the_way: InTheWay::Nothing,
+            ..self.clone()
+        };
+        self.in_the_way == InTheWay::Behind && rest.is_ready()
     }
 
     /// The first thing it waits for, in words.
@@ -317,8 +333,11 @@ pub(crate) async fn can_write(
         return Ok(false);
     }
     let path = format!("collaborators/{name}/permission");
-    match reader.get(&path, ".permission").await {
-        Ok(may) => Ok(matches!(may.as_str(), Some("admin" | "write"))),
+    match reader.get(&path).await {
+        Ok(may) => Ok(matches!(
+            may["permission"].as_str(),
+            Some("admin" | "write")
+        )),
         // Nobody that the repository knows.
         Err(GitHubProblem::NoSuch) => Ok(false),
         Err(problem) => Err(problem),

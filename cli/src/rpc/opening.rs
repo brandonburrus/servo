@@ -3,9 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_core::{
-    LoadedConfig, PendingSearch, ProjectWalk, SessionStore, StoreError, chats_folder,
-};
+use servo_agent_core::{SessionStore, StoreError, chats_folder};
 use servo_agent_sdk::protocol::rpc::{
     Answers, Holder, Need, OldHost, OpenSession, OpenedSession, Opening, PresentSession, Shown,
     StartSession, TrustAnswer, TrustNeed, Which,
@@ -21,7 +19,7 @@ use crate::host::{Asked, Hosts, Start};
 use crate::projects::Projects;
 use crate::providers::admin::Admin;
 use crate::sessions::{self, stopping};
-use crate::trust::{Decision, finish_apart, walk_of};
+use crate::trust::Decision;
 
 type Result<T> = std::result::Result<T, RpcError>;
 
@@ -41,25 +39,9 @@ struct Ready {
     host: Raw,
 }
 
-/// What is settled of a project that a session can be opened in.
-#[derive(Debug, Default)]
-pub(super) struct Settled {
-    /// Where its files are, for the host.
-    pub walk: ProjectWalk,
-    /// The search of the whole project that is left until the session is open.
-    pub search: Option<PendingSearch>,
-    warning: Option<Warning>,
-}
-
-impl Settled {
-    fn of(loaded: &LoadedConfig, warning: Option<Warning>) -> Self {
-        Self {
-            walk: walk_of(loaded),
-            search: loaded.sources().pending_search(),
-            warning,
-        }
-    }
-}
+/// What there is to say of a project that a session can be opened in, or what the owner is
+/// asked about it.
+type Trusted = std::result::Result<Option<Warning>, TrustNeed>;
 
 impl App {
     /// Open the session that call `id` of the app is about, and answer it.
@@ -90,18 +72,16 @@ impl App {
             false => &*self.hosts,
         };
         let mut stop_old = asked.answers.stop_old;
-        let (reached, warning, search) = loop {
+        let (reached, warning) = loop {
             let settled = self.settle(hosts, asked.which.clone(), &asked.answers);
-            let (mut start, warning, search) = match settled.await? {
+            let (mut start, warning) = match settled.await? {
                 Ok(settled) => settled,
                 Err(need) => return Ok(Err(need)),
             };
             // For a host that starts. One that runs is given them by the app.
             start.given.servers = GivenServers::from(servers.clone());
             let reached = match hosts.open_as::<Raw>(&start, false).await {
-                Ok(reached) if reached.session.0.is_compatible() => {
-                    break (reached, warning, search);
-                }
+                Ok(reached) if reached.session.0.is_compatible() => break (reached, warning),
                 Ok(reached) => reached,
                 Err(error) => return self.unopened(hosts, &start, error).await,
             };
@@ -116,9 +96,6 @@ impl App {
             stopped.map_err(|fail| failure(&fail))?;
             // What that one had settled about its project is now asked here.
         };
-        if let Some(search) = search {
-            finish_apart(search);
-        }
         let id = reached.session.0.welcome.session_id.clone();
         if !preview {
             // One that cannot be marked is only shown as new for longer.
@@ -164,7 +141,7 @@ impl App {
         hosts: &Hosts,
         which: Which,
         answers: &Answers,
-    ) -> Result<std::result::Result<(Start, Option<Warning>, Option<PendingSearch>), Need>> {
+    ) -> Result<std::result::Result<(Start, Option<Warning>), Need>> {
         let (session, dir, new) = match which {
             Which::Id(id) => {
                 // Its host has settled everything already.
@@ -172,7 +149,7 @@ impl App {
                     let start = self
                         .library
                         .start_in(Asked::Stored { id, model: None }, None);
-                    return Ok(Ok((start, None, None)));
+                    return Ok(Ok((start, None)));
                 }
                 self.stored(&id).await?;
                 let dir = self.library.cwd_of(&id).await.map_err(refusal)?;
@@ -194,14 +171,10 @@ impl App {
             }
         };
         // A folder that is gone is for the host to complain of.
-        let Settled {
-            walk,
-            search,
-            warning,
-        } = match dir.as_deref().filter(|dir| dir.is_dir()) {
-            None => Settled::default(),
+        let warning = match dir.as_deref().filter(|dir| dir.is_dir()) {
+            None => None,
             Some(dir) => match self.trusted(dir, answers.trust.clone()).await? {
-                Ok(settled) => settled,
+                Ok(warning) => warning,
                 Err(need) => return Ok(Err(Need::Trust(need))),
             },
         };
@@ -210,10 +183,9 @@ impl App {
             effort,
             permissions: mode,
             source: Some(SessionSource::App),
-            walk,
             ..self.library.start_in(session, dir.as_deref())
         };
-        Ok(Ok((start, warning, search)))
+        Ok(Ok((start, warning)))
     }
 
     /// Where the session `new` is started. A chat gets a folder of its own below that.
@@ -251,11 +223,7 @@ impl App {
     }
 
     /// Settle what the project of `dir` may bring, by what the owner replied.
-    async fn trusted(
-        &self,
-        dir: &Path,
-        reply: Option<TrustAnswer>,
-    ) -> Result<std::result::Result<Settled, TrustNeed>> {
+    async fn trusted(&self, dir: &Path, reply: Option<TrustAnswer>) -> Result<Trusted> {
         let (projects, dir) = (self.projects.clone(), dir.to_path_buf());
         let settled = tokio::task::spawn_blocking(move || trusted(&projects, &dir, reply)).await;
         settled.unwrap_or_else(|error| Err(refusal(Error::Other(error.to_string()))))
@@ -296,15 +264,10 @@ pub(super) async fn present(app: Arc<App>, asked: PresentSession) -> Result<Empt
     Ok(EmptyResult::new())
 }
 
-pub(super) fn trusted(
-    projects: &Projects,
-    dir: &Path,
-    reply: Option<TrustAnswer>,
-) -> Result<std::result::Result<Settled, TrustNeed>> {
-    let settled = projects.settle_start(dir).map_err(|fail| failure(&fail))?;
-    let question = match settled {
-        Ok(loaded) => return Ok(Ok(Settled::of(&loaded, None))),
-        Err(question) => question,
+fn trusted(projects: &Projects, dir: &Path, reply: Option<TrustAnswer>) -> Result<Trusted> {
+    let settled = projects.settle(dir).map_err(|fail| failure(&fail))?;
+    let Some(question) = settled else {
+        return Ok(Ok(None));
     };
     let need = question.need();
     let Some(reply) = reply.filter(|reply| reply.digest == need.digest) else {
@@ -314,7 +277,7 @@ pub(super) fn trusted(
     match decision.map_err(|fail| failure(&fail))? {
         Decision::Continue { loaded, warning } => {
             projects.treat(dir, loaded.sources().project_config);
-            Ok(Ok(Settled::of(&loaded, warning)))
+            Ok(Ok(warning))
         }
         Decision::Quit(_) => Err(RpcError::of(
             ErrorCode::Invalid,

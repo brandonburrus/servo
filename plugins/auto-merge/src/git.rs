@@ -8,11 +8,12 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use servo_agent_sdk::{
-    FileAccess, FileRule, GitHubRepository, PathGlob, PermissionAccess, PermissionVerdict,
-    SandboxPosture, SessionCtx, Signal, SpawnSpec,
+    FileAccess, FileRule, GitHubRepository, GitHubWriter, PathGlob, PermissionAccess,
+    PermissionVerdict, SandboxPosture, SecretValue, SessionCtx, Signal, SpawnSpec,
 };
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::Command;
@@ -44,16 +45,65 @@ pub(crate) struct New {
 }
 
 impl New {
-    /// The files that decide what GitHub's checks do.
-    pub(crate) fn workflows(&self) -> impl Iterator<Item = &String> {
-        self.files
+    /// What to say before a merge when they change a file that decides what GitHub's checks do.
+    pub(crate) fn changes_checks(&self) -> Option<String> {
+        let files: Vec<&String> = self
+            .files
             .iter()
             .filter(|file| file.starts_with(".github/"))
+            .collect();
+        match files.as_slice() {
+            [] => None,
+            [one] => Some(format!(
+                "It changes {}, which decides what the checks do",
+                crate::pull::line(one, 80)
+            )),
+            many => Some(format!(
+                "It changes {} files in .github/, which decide what the checks do",
+                many.len()
+            )),
+        }
     }
 
     pub(crate) fn has_lfs(&self) -> bool {
         let adds = self.adds.as_deref().unwrap_or_default();
         adds.contains("version https://git-lfs.github.com/spec/")
+    }
+}
+
+/// How a repository names its objects. The two kinds can't be mixed, so the own repository
+/// has to be as the project is, which is as GitHub's is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ObjectFormat {
+    #[default]
+    Sha1,
+    Sha256,
+}
+
+impl ObjectFormat {
+    /// Has git say it. One that doesn't know the question has only SHA-1.
+    const ASK: [&str; 2] = ["rev-parse", "--show-object-format"];
+
+    fn read(said: &str) -> Self {
+        match said.trim() {
+            "sha256" => Self::Sha256,
+            _ => Self::Sha1,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Sha1 => "sha1",
+            Self::Sha256 => "sha256",
+        }
+    }
+
+    /// How a bundle begins that git writes for such a repository without being asked for more.
+    fn bundle(self) -> &'static [&'static str] {
+        match self {
+            Self::Sha1 => &["# v2 git bundle"],
+            Self::Sha256 => &["# v3 git bundle", "@object-format=sha256"],
+        }
     }
 }
 
@@ -65,31 +115,48 @@ pub(crate) enum Compared {
     /// GitHub has more.
     Behind,
     New(New),
-    /// Each has commits that the other lacks.
-    Apart,
+    /// Each has commits that the other lacks. These are the project's.
+    Apart(New),
     /// The project has no such branch.
     Gone,
 }
 
 /// The own repository of a session, and the way to GitHub from it.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Store {
     git: PathBuf,
     /// The folder of the plugin in the session.
     home: PathBuf,
+    format: ObjectFormat,
     url: String,
     /// The ways that git may take to reach the address.
     ways: &'static str,
     /// Whether the owner has no way of their own to start `ssh`.
     plain_ssh: bool,
+    /// Servo's own sign-in, when that is used and not the owner's way to push.
+    login: Option<Arc<dyn GitHubWriter>>,
 }
 
+/// The variable that git's helper reads the password from.
+const PASSWORD: &str = "SERVO_GITHUB_PASSWORD";
+
+/// The owner's own helpers are put aside for github.com, so that none keeps the password, and
+/// this one answers. The password is in git's environment, which the sandbox closes to the
+/// session's commands as it does the keychain.
+const HELPERS: [&str; 2] = [
+    "credential.https://github.com.helper=",
+    "credential.https://github.com.helper=!f() { test \"$1\" = get && echo \
+     username=x-access-token && echo \"password=$SERVO_GITHUB_PASSWORD\"; }; f",
+];
+
 impl Store {
-    /// The repository in `home`, which is there already, for `repository` on GitHub.
+    /// The repository in `home`, which is there already, for `repository` on GitHub, whose
+    /// objects are named by `format`.
     pub(crate) async fn open(
         git: PathBuf,
         home: &Path,
         repository: &GitHubRepository,
+        format: ObjectFormat,
         over_ssh: bool,
     ) -> Result<Self, Failed> {
         let GitHubRepository {
@@ -100,13 +167,14 @@ impl Store {
         } else {
             format!("https://{host}/{owner}/{name}.git")
         };
-        Self::at(git, home, url, "https:ssh").await
+        Self::at(git, home, format, url, "https:ssh").await
     }
 
     /// The repository in `home`, for the one at `url`.
     pub(crate) async fn at(
         git: PathBuf,
         home: &Path,
+        format: ObjectFormat,
         url: String,
         ways: &'static str,
     ) -> Result<Self, Failed> {
@@ -115,14 +183,25 @@ impl Store {
         let mut store = Self {
             git,
             home,
+            format,
             url,
             ways,
             plain_ssh: own.iter().all(|name| std::env::var_os(name).is_none()),
+            login: None,
         };
         let dir = store.dir();
-        if !dir.join("HEAD").is_file() {
+        let mut there = dir.join("HEAD").is_file();
+        if there && ObjectFormat::read(&store.run(&ObjectFormat::ASK, HERE).await?) != format {
+            // It can never hold the project's commits. All it has came from GitHub or the project.
+            std::fs::remove_dir_all(&dir).map_err(|error| error.to_string())?;
+            there = false;
+        }
+        if !there {
             std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-            store.run(&["init", "--quiet", "--bare"], HERE).await?;
+            // Said either way, since the owner's settings can choose another one.
+            let named = format!("--object-format={}", format.name());
+            let init = ["init", "--quiet", "--bare", &named];
+            store.run(&init, HERE).await?;
         }
         for (key, value) in [
             ("url", store.url.as_str()),
@@ -136,6 +215,16 @@ impl Store {
         let set = store.run(&["config", "--get", "core.sshCommand"], HERE);
         store.plain_ssh &= set.await.is_err();
         Ok(store)
+    }
+
+    /// The same repository, which `login` reaches GitHub from if there is one.
+    pub(crate) fn with_login(self, login: Option<Arc<dyn GitHubWriter>>) -> Self {
+        Self { login, ..self }
+    }
+
+    /// Whether its address is one for Servo's own sign-in, or for the owner's way to push.
+    pub(crate) fn is_for(&self, signed_in: bool) -> bool {
+        self.login.is_some() == signed_in
     }
 
     fn dir(&self) -> PathBuf {
@@ -243,7 +332,7 @@ impl Store {
                 return Ok(Compared::Behind);
             }
             if !self.is_within(onto, &tip).await {
-                return Ok(Compared::Apart);
+                return self.added(tip, &known).await.map(Compared::Apart);
             }
         } else if self.is_within(&tip, &base).await {
             return Ok(Compared::Same);
@@ -342,6 +431,24 @@ impl Store {
         printed.lines().skip(1).map(str::to_owned).collect()
     }
 
+    /// Whether GitHub's `base` has commits that `tip` lacks, and that merge into it without a
+    /// conflict.
+    pub(crate) async fn lacks(&self, tip: &str, base: &str) -> Result<bool, Failed> {
+        let base = self.tip(base).await?;
+        Ok(!self.is_within(&base, tip).await && self.conflicts(tip, &base).await.is_empty())
+    }
+
+    /// The commits up to `tip` that are neither in `before` nor in `base`, all of which GitHub
+    /// had when it was asked.
+    pub(crate) async fn since(&self, tip: &str, before: &str, base: &str) -> Result<New, Failed> {
+        let mut known = vec![base];
+        // One that was replaced on GitHub may never have been here.
+        if self.has(before).await {
+            known.push(before);
+        }
+        self.added(tip.to_owned(), &known).await
+    }
+
     /// What `branch` changes against `base`, as they are on GitHub.
     pub(crate) async fn changes(&self, branch: &str, base: &str) -> Result<String, Failed> {
         let between = format!("{}...{}", there(base), there(branch));
@@ -407,6 +514,7 @@ impl Store {
         let mut file = BufReader::new(file);
         let mut line = Vec::new();
         let mut names = false;
+        let begins = self.format.bundle();
         for at in 0..1000 {
             line.clear();
             let mut limited = (&mut file).take(64 * 1024);
@@ -414,11 +522,13 @@ impl Store {
             read.map_err(|_| broken())?;
             let said = String::from_utf8_lossy(&line);
             let said = said.trim_end_matches('\n');
-            match at {
-                0 if said != "# v2 git bundle" => return Err(broken()),
-                0 => {}
-                _ if said.is_empty() => break,
-                _ => names |= said == format!("{tip} refs/heads/{branch}"),
+            match begins.get(at) {
+                Some(begins) if said != *begins => return Err(broken()),
+                Some(_) => {}
+                // It asks for something that is not looked at here.
+                None if said.starts_with('@') => return Err(broken()),
+                None if said.is_empty() => break,
+                None => names |= said == format!("{tip} refs/heads/{branch}"),
             }
         }
         if !names {
@@ -479,8 +589,15 @@ impl Store {
         args: &[&str],
         limit: Duration,
     ) -> Result<(Result<(), Failed>, String, bool), Failed> {
-        let mut child = self
-            .command(args)
+        let mut command = match &self.login {
+            // What stays on this machine needs no password.
+            Some(login) if limit == AWAY => {
+                let password = login.password().await;
+                self.signed(args, &password.map_err(|problem| problem.to_string())?)
+            }
+            _ => self.command(args),
+        };
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -502,6 +619,15 @@ impl Store {
             Err(why(&String::from_utf8_lossy(&errors)))
         };
         Ok((how, printed, cut))
+    }
+
+    /// Git with `password` for github.com.
+    fn signed(&self, args: &[&str], password: &SecretValue) -> Command {
+        let settings = HELPERS.iter().flat_map(|helper| ["-c", helper]);
+        let args: Vec<&str> = settings.chain(args.iter().copied()).collect();
+        let mut command = self.command(&args);
+        command.env(PASSWORD, password.expose_secret());
+        command
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -559,7 +685,7 @@ fn there(branch: &str) -> String {
 }
 
 fn is_id(text: &str) -> bool {
-    text.len() == 40 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+    matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// What a patch adds, without the signs before each line, and the names of `files`.
@@ -670,7 +796,7 @@ for known; do
   if git cat-file -e "$known^{commit}" 2>/dev/null; then not+=("^$known"); fi
 done
 if [ "$(git rev-list --count "$tip" ${not[@]+"${not[@]}"} --)" = 0 ]; then echo "$tip known"; exit 0; fi
-git bundle create --quiet --version=2 "$EXCHANGE/out" "refs/heads/$branch" ${not[@]+"${not[@]}"}
+git bundle create --quiet "$EXCHANGE/out" "refs/heads/$branch" ${not[@]+"${not[@]}"}
 echo "$tip bundle"
 "#;
 
@@ -719,6 +845,15 @@ pub(crate) async fn read_file(
 ) -> Result<String, Failed> {
     let path = path.to_string_lossy();
     Exchange::new(home)?.run(ctx, FILE, &[&path]).await
+}
+
+/// Prints how the project names its objects.
+const FORMAT: &str = "git rev-parse --show-object-format";
+
+/// How the project names its objects. What it says only chooses between two kinds of repository.
+pub(crate) async fn format_of(ctx: &SessionCtx, home: &Path) -> Result<ObjectFormat, Failed> {
+    let said = Exchange::new(home)?.run(ctx, FORMAT, &[]).await?;
+    Ok(ObjectFormat::read(&said))
 }
 
 /// Whether the project has something that a pull request into `base` could hold.

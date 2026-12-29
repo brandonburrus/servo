@@ -1,0 +1,34 @@
+{
+  "$schema": "../page/node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Servo",
+  "version": "0.0.0",
+  "identifier": "dev.getservo.mac",
+  "build": { "frontendDist": "../page/dist" },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [],
+    "security": {
+      "csp": {
+        "default-src": "'none'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "font-src": "'self'",
+        "img-src": "'self'",
+        "connect-src": "ipc: http://ipc.localhost",
+        "base-uri": "'none'",
+        "form-action": "'none'"
+      },
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": ["icons/icon.icns"],
+    "macOS": {
+      "minimumSystemVersion": "26.0",
+      "signingIdentity": "-",
+      "files": { "Helpers/servo": "helpers/servo" }
+    }
+  }
+}

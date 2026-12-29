@@ -10,9 +10,10 @@ use std::path::{Component, Path as FsPath, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    AttentionKind, CacheRates, CacheTtl, CommandLevel, EditingMode, HostPort, KeyNames,
-    NetworkMode, NetworkPolicy, NotifyMethod, Pricing, ReasoningEcho, ReasoningEffort,
-    SubmitWhileRunning, SystemRole, ThinkingVerbosity, TranscriptVerbosity, parse_size,
+    AttentionKind, CacheRates, CacheTtl, CommandLevel, EditingMode, HostPort, KeyNames, Logo,
+    NetworkMode, NetworkPolicy, NotifyMethod, Pricing, PromptLights, ReasoningEcho,
+    ReasoningEffort, SubmitWhileRunning, SystemRole, ThinkingVerbosity, TranscriptVerbosity,
+    parse_size,
 };
 
 use crate::packages::PackagesConfig;
@@ -1715,6 +1716,16 @@ fn extract_tui(
         tui.tips = tips;
     }
     if let Some(block) = merged.get("tui")
+        && let Some(motion) = bool_field(block, "motion", origins, &key("tui.motion"))?
+    {
+        tui.motion = motion;
+    }
+    if let Some(block) = merged.get("tui")
+        && let Some(says) = bool_field(block, "tab_status", origins, &key("tui.tab_status"))?
+    {
+        tui.tab_status = says;
+    }
+    if let Some(block) = merged.get("tui")
         && let Some(shown) = integer_field(
             block,
             "max_completions",
@@ -1743,6 +1754,36 @@ fn extract_tui(
                 &key("tui.key_names"),
                 format!("tui.key_names is {names}, which is no way to name keys"),
                 "use auto, symbols, or words".to_owned(),
+            )
+        })?;
+    }
+    if let Some(block) = merged.get("tui")
+        && let Some(kind) =
+            string_field(block, "prompt_lights", origins, &key("tui.prompt_lights"))?
+    {
+        tui.prompt_lights = PromptLights::parse(&kind).ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.prompt_lights"),
+                format!("tui.prompt_lights is {kind}, which is no kind of light"),
+                "use none, monotone, or rainbow".to_owned(),
+            )
+        })?;
+    }
+    if let Some(block) = merged.get("tui")
+        && let Some(spelling) = bool_field(block, "spelling", origins, &key("tui.spelling"))?
+    {
+        tui.spelling = spelling;
+    }
+    if let Some(block) = merged.get("tui")
+        && let Some(logo) = string_field(block, "logo", origins, &key("tui.logo"))?
+    {
+        tui.logo = Logo::parse(&logo).ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.logo"),
+                format!("tui.logo is {logo}, which is no way to draw the mark"),
+                "use moving, still, or off".to_owned(),
             )
         })?;
     }
@@ -1784,7 +1825,11 @@ fn extract_theme(
     env: &BTreeMap<String, String>,
 ) -> Result<Theme, ConfigError> {
     let path = key("theme");
-    let configured = string_field(merged, "theme", origins, &path)?;
+    let pair = merged.get("theme").and_then(Value::as_object);
+    let configured = match pair {
+        Some(_) => None,
+        None => string_field(merged, "theme", origins, &path)?,
+    };
     let pinned = origins
         .get(&path)
         .is_some_and(|origin| origin.as_path() == std::path::Path::new(super::OVERRIDE_SOURCE));
@@ -1792,8 +1837,11 @@ fn extract_theme(
         .get("SERVO_THEME")
         .map(String::as_str)
         .filter(|value| !value.is_empty() && !pinned);
+    if let (Some(pair), None) = (pair, variable) {
+        return extract_theme_pair(pair, origins, env);
+    }
     let Some(name) = variable.or(configured.as_deref()) else {
-        return Ok(Theme::default());
+        return Ok(Theme::builtin("auto").unwrap_or_default());
     };
     theme::find(env, name)?.ok_or_else(|| {
         let hint = theme::choices(env);
@@ -1812,6 +1860,44 @@ fn extract_theme(
             )
         }
     })
+}
+
+/// The theme of `{ "dark": "dusk", "light": "paper" }`, which follows the terminal's page. A
+/// side that is left out is the built-in one of its name.
+fn extract_theme_pair(
+    pair: &serde_json::Map<String, Value>,
+    origins: &Origins,
+    env: &BTreeMap<String, String>,
+) -> Result<Theme, ConfigError> {
+    if let Some(name) = pair
+        .keys()
+        .find(|name| !matches!(&***name, "dark" | "light"))
+    {
+        return Err(located(
+            origins,
+            &key(&format!("theme.{name}")),
+            format!("sets theme.{name}, which this build does not read"),
+            "use dark and light, each with the name of a theme",
+        ));
+    }
+    let side = |side: &str| {
+        let path = key(&format!("theme.{side}"));
+        let name = match pair.get(side) {
+            None => side,
+            Some(Value::String(name)) => name,
+            Some(_) => return Err(wrong_type(origins, &path, &join_path(&path), "a string")),
+        };
+        let theme = theme::find(env, name)?.filter(|theme| !theme.follows_page());
+        theme.ok_or_else(|| {
+            located(
+                origins,
+                &path,
+                format!("sets theme.{side} to {name}, which is not a theme for one page"),
+                theme::choices(env).replace("auto, ", ""),
+            )
+        })
+    };
+    Ok(Theme::following(side("dark")?, side("light")?))
 }
 
 fn extract_bash(merged: &Value, origins: &Origins) -> Result<BashConfig, ConfigError> {

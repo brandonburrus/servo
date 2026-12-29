@@ -881,11 +881,21 @@ pub struct TuiConfig {
     pub max_width: Option<u16>,
     /// Whether an empty conversation shows a tip. User-only.
     pub tips: bool,
+    /// Whether new text fades in, and what is only news fades out. User-only.
+    pub motion: bool,
+    /// Whether the terminal's tab says how the session stands. User-only.
+    pub tab_status: bool,
+    /// Whether misspelled words of a message are marked. User-only.
+    pub spelling: bool,
+    /// The lights around the prompt. User-only.
+    pub prompt_lights: PromptLights,
     /// The most options the completion list shows at once, or 0 for no list. User-only.
     pub max_completions: u8,
     /// `auto`, `symbols` or `words`: how keys are named. User-only: it is how a person
     /// reads.
     pub key_names: KeyNames,
+    /// What an empty conversation has behind it.
+    pub logo: Logo,
     /// What the title line and the status line show. A project may arrange them, and
     /// only the user names a program.
     pub components: Rows,
@@ -912,8 +922,13 @@ impl Default for TuiConfig {
             thinking_verbosity: ThinkingVerbosity::default(),
             max_width: Some(DEFAULT_MAX_WIDTH),
             tips: true,
+            motion: true,
+            tab_status: true,
+            spelling: true,
+            prompt_lights: PromptLights::default(),
             max_completions: DEFAULT_MAX_COMPLETIONS,
             key_names: KeyNames::default(),
+            logo: Logo::default(),
             components: Rows::default(),
             notifications: Notifications::default(),
             notify_detached: NotifyDetached::default(),

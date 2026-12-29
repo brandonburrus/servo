@@ -6,9 +6,9 @@ Usage: prepare-release.py VERSION [--date YYYY-MM-DD]
 Run it once CHANGELOG.md and docs/content/changelog/<slug>.md hold the notes of
 VERSION. It archives the outgoing docs, makes VERSION current in docs/versions.json,
 sets it in the manifests and the lockfile, records the session log this version
-writes, and stages the files of the release commit. The release skill then checks,
-commits, and opens the pull request. A release candidate is only listed in
-docs/versions.json, and the docs stay on the latest stable release.
+writes and what a person reads of it, and stages the files of the release commit. The
+release skill then checks, commits, and opens the pull request. A release candidate is
+only listed in docs/versions.json, and the docs stay on the latest stable release.
 
 It can be run again, after an error or a change to the notes: what is done is skipped.
 """
@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = re.compile(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-rc\.(?:0|[1-9]\d*))?")
 STORE_TESTS = Path("core/src/store/tests.rs")
 LOGS = Path("core/tests/fixtures/logs")
+SAID = Path("core/tests/fixtures/said")
 
 
 def fail(message: str) -> NoReturn:
@@ -118,10 +119,14 @@ def main(arguments: list[str]) -> int:
     )
     golden = ("nextest", "run", "-p", "servo-agent-core", "--locked", "-E", "test(golden_log)")
     run("cargo", *golden)
+    # What a person reads of that log, which a test holds the terminal and the apps to.
+    read = ("cargo", "nextest", "run", "-p", "servo-agent-core", "--locked", "-E")
+    run("env", "UPDATE_SAID=1", *read, "test(a_session_says_what_is_written_down_of_it)")
 
     slug = re.sub(r"[^0-9A-Za-z]+", "-", version).strip("-")
     files = ["CHANGELOG.md", "Cargo.toml", "Cargo.lock", "docs/versions.json"]
     files += [f"docs/content/changelog/{slug}.md", str(log), str(STORE_TESTS)]
+    files.append(str(SAID / f"{version}.txt"))
     before = previous(manifest(ROOT), version)
     if before is not None and (ROOT / "docs/content/versions" / before).is_dir():
         files.append(f"docs/content/versions/{before}")

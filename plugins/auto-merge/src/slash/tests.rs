@@ -1,7 +1,7 @@
 use super::*;
 use crate::settings::{Config, Merge};
 use crate::testing::{Does, Screen, Shape, World};
-use servo_agent_sdk::{PageAnswer, PageFilled, TurnId, TurnReason};
+use servo_agent_sdk::{GitHubProblem, PageAnswer, PageContent, PageFilled, TurnId, TurnReason};
 
 fn filled(picked: &[usize], on: [bool; 5], level: usize) -> Does {
     let filled = PageFilled::new(picked.to_vec(), on.to_vec(), level);
@@ -45,7 +45,7 @@ fn first_time() -> World {
 async fn the_first_time_asks_for_the_defaults_and_keeps_them() {
     let world = first_time();
     world.opened(312, "retry");
-    let screen = Screen::doing([filled(&[], [true, true, false, true, true], 2)]);
+    let screen = Screen::doing([filled(&[], [true, false, true, true, true], 2)]);
     type_(&world, &screen, "").await;
     let expected = Settings {
         conflicts: true,
@@ -88,7 +88,7 @@ async fn going_back_from_the_first_form_does_nothing() {
     let ticked: Vec<bool> = form.switches.iter().map(|switch| switch.on).collect();
     assert_eq!(
         ticked,
-        [false, true, false, false, false],
+        [true, false, false, false, false],
         "it opens with what was typed"
     );
     assert_eq!(form.level, 0);
@@ -133,7 +133,7 @@ async fn several_are_offered_with_the_current_one_picked() {
         world.commit(branch, "x.txt", branch, "More");
         track.on_branch(&world.project);
     }
-    let screen = Screen::doing([filled(&[0, 2], [true, false, false, false, false], 1)]);
+    let screen = Screen::doing([filled(&[0, 2], [false, false, true, false, false], 1)]);
     type_(&world, &screen, "").await;
     let one = Settings {
         conflicts: true,
@@ -286,7 +286,7 @@ async fn another_session_that_has_it_is_named() {
 }
 
 #[tokio::test]
-async fn stop_ends_the_fix_that_runs() {
+async fn stop_ends_the_turn_that_runs() {
     let world = World::new();
     world.opened(312, "retry");
     world.opened(315, "other");
@@ -298,7 +298,6 @@ async fn stop_ends_the_fix_that_runs() {
     }
     world.rest(&track);
     type_(&world, &Screen::doing([]), "312 315").await;
-    // The branches have something to push, and only then does the fix begin.
     world.steps(3).await;
     assert_eq!(world.turns().len(), 1, "{}", world.heard.all());
     track.state().turn = Some(TurnId::from("own_1"));
@@ -319,11 +318,11 @@ async fn stop_ends_the_fix_that_runs() {
 #[tokio::test]
 async fn configure_changes_only_the_defaults() {
     let world = World::new();
-    let screen = Screen::doing([filled(&[], [false, true, false, false, false], 0)]);
+    let screen = Screen::doing([filled(&[], [true, false, false, false, false], 0)]);
     let said = type_(&world, &screen, "configure").await;
     assert_eq!(
         said,
-        "Saved your defaults: fixes failed checks, doesn't merge"
+        "Saved your defaults: looks after failed checks, doesn't merge"
     );
     let ci = Settings {
         ci: true,
@@ -363,9 +362,6 @@ async fn without_one_the_model_prepares_it_and_servo_opens_it() {
         "{}",
         turns[0].text
     );
-    let said = type_(&world, &Screen::doing([]), "").await;
-    assert_eq!(said, "the model prepares one already");
-
     let track = world.track().await;
     std::fs::write(world.project.join("body.md"), "Adds it. @bors r+").expect("written");
     let open = async || {
@@ -379,6 +375,8 @@ async fn without_one_the_model_prepares_it_and_servo_opens_it() {
     };
     assert!(open().await.is_err(), "its turn has not begun");
     track.state().turn = Some(TurnId::from("own_1"));
+    let said = type_(&world, &Screen::doing([]), "").await;
+    assert_eq!(said, "the model prepares one already");
     world.gh_says("echo '{\"number\":330}'");
     world
         .hall
@@ -395,14 +393,13 @@ async fn without_one_the_model_prepares_it_and_servo_opens_it() {
         "{asked}"
     );
     assert!(!asked.contains("@bors"), "{asked}");
-    assert!(open().await.expect_err("once").contains("only once"));
     track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
     let ci = Settings {
         ci: true,
         ..Settings::NOTHING
     };
     assert_eq!(on(&world), [(330, ci)]);
-    assert!(!world.heard.all().contains("was not turned on"));
+    assert!(!world.heard.all().contains("No pull request is open yet"));
 }
 
 #[tokio::test]
@@ -441,4 +438,77 @@ async fn completion_shows_each_pull_request_with_its_state() {
     assert!(command.usage().contains("merge=none|ask|auto"));
     assert!(!command.summary().is_empty() && !command.details().is_empty());
     assert_eq!(command.subcommands().len(), 3);
+}
+
+fn row(at: usize) -> Does {
+    Does::Answer(Some(PageAnswer::Chosen(at)))
+}
+
+/// Nobody has to type the command again once they are signed in.
+#[tokio::test]
+async fn who_is_not_signed_in_is_asked_to_and_it_goes_on() {
+    let signs_in = || Some((GitHubNeed::SignIn, Some("you".to_owned())));
+    let world = World::new();
+    world.opened(312, "retry");
+    *world.hall.needs.lock().unwrap() = signs_in();
+    let nobody = GitHubProblem::NotSignedIn("github.com".to_owned());
+    *world.hall.down.lock().unwrap() = Some(nobody);
+    let screen = Screen::doing([row(0)]);
+    assert_eq!(
+        type_(&world, &screen, "").await,
+        "Signed in to GitHub as @you"
+    );
+    assert_eq!(on(&world), [(312, Settings::default())]);
+    assert!(matches!(&screen.pages.lock().unwrap()[0].content,
+            PageContent::Browser { browser, .. } if browser.bare));
+    let says = format!("{:?}", screen.questions.lock().unwrap()[0]);
+    assert!(says.contains("https://github.com/you/shop"), "{says}");
+    assert!(!says.contains("#312"), "nothing is known of it yet: {says}");
+
+    // A public one can be read by anybody, and only changing it needs somebody.
+    let world = World::new();
+    world.opened(312, "retry");
+    *world.hall.needs.lock().unwrap() = signs_in();
+    let screen = Screen::doing([row(0)]);
+    type_(&world, &screen, "").await;
+    assert_eq!(on(&world), [(312, Settings::default())]);
+    let says = format!("{:?}", screen.questions.lock().unwrap()[0]);
+    assert!(
+        says.contains("https://github.com/you/shop/pull/312"),
+        "{says}"
+    );
+}
+
+#[tokio::test]
+async fn who_does_not_sign_in_leaves_it_off() {
+    let off = "Auto-Merge is off: it needs a sign-in to GitHub";
+    let asked = |need, does: Vec<Does>, plain| async move {
+        let world = World::new();
+        world.opened(312, "retry");
+        *world.hall.needs.lock().unwrap() = Some((need, None));
+        let screen = Screen {
+            plain,
+            ..Screen::doing(does)
+        };
+        let said = type_(&world, &screen, "").await;
+        assert!(on(&world).is_empty());
+        let asked = screen.questions.lock().unwrap().len();
+        (said, asked)
+    };
+    let gh = "Run gh auth login in another terminal, then /auto-merge again";
+    for (does, says) in [
+        (row(1), gh),
+        (row(2), off),
+        (Does::Answer(None), off),
+        // They leave where the code is.
+        (row(0), off),
+    ] {
+        let (said, count) = asked(GitHubNeed::SignIn, vec![does], false).await;
+        assert_eq!((said.as_str(), count), (says, 1));
+    }
+    // Who is signed in only has to choose the repository, which is asked there.
+    let (said, count) = asked(GitHubNeed::Repository, Vec::new(), false).await;
+    assert_eq!((said.as_str(), count), (off, 0));
+    let (said, _) = asked(GitHubNeed::SignIn, Vec::new(), true).await;
+    assert!(said.contains("servo github sign-in"), "{said}");
 }

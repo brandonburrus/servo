@@ -976,7 +976,7 @@ fn a_refusal_keeps_its_words_and_its_kind() {
         assert_eq!(
             sessions.theme("nope").await.err(),
             other(
-                "nope is not a theme (use one of: dark, light, dark-high-contrast, \
+                "nope is not a theme (use one of: auto, dark, light, dark-high-contrast, \
                  light-high-contrast, ansi)"
             )
         );

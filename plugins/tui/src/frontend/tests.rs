@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
 use futures::future::BoxFuture;
 use servo_agent_sdk::{
-    CommittedPayload, Completion, Completions, Event, HistoryPage, Moment, SlashCommand,
-    StoredSession, WatchFrom, Watched,
+    CommandActivity, CommittedPayload, Completion, Completions, Event, HistoryPage, Moment,
+    SlashCommand, StoredSession, WatchFrom, Watched,
 };
 use servo_agent_sdk::{NewSession, StartupAnswer, StartupStep, SwitchTo, WorktreeChoice};
 
@@ -2294,6 +2294,10 @@ impl SlashCommand for Quiet {
         "says nothing"
     }
 
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
+    }
+
     async fn run(
         &self,
         _args: &str,
@@ -2315,6 +2319,10 @@ impl SlashCommand for Unloadable {
 
     fn summary(&self) -> &str {
         "fails to load"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     async fn run(
@@ -2421,6 +2429,10 @@ impl SlashCommand for Floats {
 
     fn summary(&self) -> &str {
         "floats a box"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     async fn run(
@@ -3463,6 +3475,10 @@ impl SlashCommand for Compacts {
 
     fn summary(&self) -> &str {
         "compacts"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     fn cancellable(&self) -> bool {

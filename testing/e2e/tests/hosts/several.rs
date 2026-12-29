@@ -51,10 +51,10 @@ fn of_two_answers_at_once_the_model_hears_one() {
     let (mut both, _) = two(&home, &mock);
     both[0].type_at("paint it\r");
     for terminal in &mut both {
-        terminal.wait_for("\u{203a} Red");
+        terminal.wait_until_marked("Red");
     }
     let [red, blue] = &mut both;
-    blue.press_until(DOWN, "\u{203a} Blue");
+    blue.mark(DOWN, "Blue");
     // A question takes no answer before it has stood long enough to be read.
     std::thread::sleep(Duration::from_secs(1));
     red.type_at("\r");
@@ -191,7 +191,7 @@ fn a_small_terminal_shows_the_session_beside_a_large_one() {
     for terminal in [&mut large, &mut small] {
         terminal.wait_for("Which color?");
     }
-    small.press_until(DOWN, "\u{203a} Blue");
+    small.mark(DOWN, "Blue");
     small.press_until_gone("\r", "Which color?");
     for terminal in [&mut large, &mut small] {
         terminal.wait_for("w60");

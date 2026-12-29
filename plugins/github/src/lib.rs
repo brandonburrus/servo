@@ -3,29 +3,41 @@
 //! `#123` in a line that the owner types stands for the issue or pull request with that
 //! number in the project's repository. The plugin finds the repository, offers what is in it
 //! while the owner types, and reads the title and the text of what a message names. It asks
-//! through `gh`, on the host and with the owner's login, which no command of the model can
-//! read, so it only does so in a project that the owner trusts, and only reads.
+//! on the host and with the owner's login, which no command of the model can read: their
+//! sign-in, or the one of `gh`. So it only does so in a project that the owner trusts. For `#123` it
+//! only reads; it changes something only for a plugin that the owner asked to. `/github` signs
+//! the owner in and out.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Manifest, NarrowRule, Plugin, PluginConfig, PromptBlock, PromptContribution, PromptEnv,
-    Registry, Result,
+    HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, PromptBlock, PromptContribution,
+    PromptEnv, Registry, Result, SlashCommandOptions,
 };
 
+pub use crate::account::{Account, Entering, SignInProblem, Via};
+use crate::asker::Asker;
 use crate::gh::Gh;
 use crate::reader::Reader;
 use crate::references::References;
 use crate::repository::Finder;
 use crate::settings::Settings;
+use crate::slash::GitHubSlash;
 
+mod account;
+mod api;
+mod asker;
 mod gh;
 mod reader;
 mod references;
 mod repository;
 mod settings;
+mod signing;
+mod slash;
 mod text;
+mod writer;
 
 /// The plugin id, which is also the config entry it is switched off under.
 pub const ID: &str = "github";
@@ -70,17 +82,34 @@ impl Plugin for GitHub {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         let host = config.host();
+        let account = Account::new(host.secrets(), host.servo_home());
+        let slash = |folder: &Path, reader| {
+            let account = account.clone();
+            let folder = folder.to_owned();
+            Arc::new(GitHubSlash {
+                account,
+                folder,
+                reader,
+            })
+        };
+        let options = || SlashCommandOptions::new().topic(HelpTopic::Setup);
         // A clone's own files say which repository the owner's login is used on.
         let Some(cwd) = host.cwd().filter(|_| host.project_trusted()) else {
+            if let Some(folder) = host.cwd().or(host.servo_home()) {
+                registry.slash_command_with(slash(folder, None), options());
+            }
             return Ok(());
         };
         let finder = Arc::new(Finder::new(cwd, settings.repo));
         registry.prompt(Arc::new(Explains(Arc::clone(&finder))));
-        let reader = Reader::new(Arc::clone(&finder), self.gh.clone(), cwd);
-        registry.github_reader(Arc::new(reader));
+        let github = Asker::new(self.gh.clone(), Some(account.clone()));
+        let reader = Reader::new(Arc::clone(&finder), github.clone(), cwd);
+        let reader = Arc::new(reader);
+        registry.slash_command_with(slash(cwd, Some(Arc::clone(&reader))), options());
+        registry.github_reader(reader);
         registry.name_source(Arc::new(References::new(
             finder,
-            self.gh.clone(),
+            github,
             cwd,
             settings.include_body,
         )));

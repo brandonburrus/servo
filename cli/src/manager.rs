@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::thread;
 
 use async_trait::async_trait;
 use servo_agent_core::{
@@ -418,9 +419,13 @@ impl Manager {
     }
 
     /// Search the project for what startup did not look for, now that a session is ready.
+    ///
+    /// On a thread of its own, because leaving servo waits for the ones of the runtime. A
+    /// search that is cut short has the next start make it.
     fn finish_search(&self) {
         if let Some(search) = self.search().take() {
-            trust::finish_apart(search);
+            let thread = thread::Builder::new().name("servo-trust-search".to_owned());
+            let _ = thread.spawn(move || search.finish());
         }
     }
 
@@ -614,7 +619,7 @@ impl Manager {
             .unwrap_or_else(|poison| poison.into_inner())
             .take();
         if let Some(startup) = &startup {
-            self.saw(trust::walk_of(&startup.config));
+            self.saw(walk_of(&startup.config));
         }
         startup
     }
@@ -623,9 +628,7 @@ impl Manager {
     /// place of this one.
     pub(crate) fn startup_walk(&self) -> ProjectWalk {
         self.take_startup()
-            .map_or_else(ProjectWalk::default, |startup| {
-                trust::walk_of(&startup.config)
-            })
+            .map_or_else(ProjectWalk::default, |startup| walk_of(&startup.config))
     }
 
     /// Where startup, or else the last search, found the files of a project. Whoever is given
@@ -638,7 +641,7 @@ impl Manager {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .as_ref()
-            .map(|startup| trust::walk_of(&startup.config));
+            .map(|startup| walk_of(&startup.config));
         if let Some(walk) = startup {
             return walk;
         }
@@ -946,6 +949,18 @@ pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<SessionMeta> {
     let opening = assemble::opening(Some(&request), Some(&here)).ok()?;
     let opened = opening.locked?.into_session().ok()?;
     Some(opened.meta())
+}
+
+/// What the review that `config` was read under found in the project.
+///
+/// Nothing when a plugin is told which of the project's directories to look in: a start
+/// opens files there too, and is told of one that is new only by a walk of its own.
+fn walk_of(config: &LoadedConfig) -> ProjectWalk {
+    let plugins = config.sandbox_setup().plugins;
+    if plugins.values().any(|own| own.contains_key("project_dirs")) {
+        return ProjectWalk::default();
+    }
+    config.sources().walk()
 }
 
 pub(crate) fn workspace(path: &Path) -> Result<String> {
@@ -2478,8 +2493,13 @@ pub(crate) fn presentation_of(tui: &TuiConfig) -> Presentation {
         .with_thinking(tui.thinking_verbosity)
         .with_max_width(tui.max_width)
         .with_tips(tui.tips)
+        .with_motion(tui.motion)
+        .with_tab_status(tui.tab_status)
+        .with_spelling(tui.spelling)
+        .with_prompt_lights(tui.prompt_lights)
         .with_max_completions(tui.max_completions)
         .with_key_names(tui.key_names)
+        .with_logo(tui.logo)
         .with_rows(tui.components.clone())
 }
 

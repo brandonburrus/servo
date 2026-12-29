@@ -123,7 +123,7 @@ This works from any clean checkout, in the cloud or on the owner's machine. Comm
    python3 scripts/prepare-release.py "$VERSION"
    ```
 
-   It archives the outgoing docs from their tag, makes `$VERSION` current in `docs/versions.json`, sets it in the manifests and `Cargo.lock`, builds Servo, records the golden log, runs its test, and stages the files of the release. For an rc release it only adds the candidate to `docs/versions.json`: the docs stay on the latest stable release, and its changelog lists the candidate as upcoming. Run it again after an error or a change to the notes. Never edit frozen archives or an earlier release's log.
+   It archives the outgoing docs from their tag, makes `$VERSION` current in `docs/versions.json`, sets it in the manifests and `Cargo.lock`, builds Servo, records the golden log and what a person reads of it (`core/tests/fixtures/said/`), runs its test, and stages the files of the release. For an rc release it only adds the candidate to `docs/versions.json`: the docs stay on the latest stable release, and its changelog lists the candidate as upcoming. Run it again after an error or a change to the notes. Never edit frozen archives or an earlier release's log.
 
    Then run `task docs:check`, which needs `npm ci` in `docs/` once per checkout.
 

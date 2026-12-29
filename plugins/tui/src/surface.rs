@@ -65,8 +65,10 @@ use crate::picker::{self, Picker};
 use crate::seen;
 use crate::sessions::{Drafts, Place, Places};
 use crate::setup::Purpose;
+use crate::tab::{Stands, Takes};
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
+use crate::whole::{DRAWING, Whole};
 
 mod page;
 
@@ -81,7 +83,7 @@ pub(crate) type Tty = Terminal<CrosstermBackend<Box<dyn io::Write + Send>>>;
 /// A frame is one write, so what another thread asks the terminal while it is drawn
 /// ([`Shared::ask_terminal`]) cannot land in the middle of an escape.
 pub(crate) fn tty() -> io::Result<Tty> {
-    let stdout = io::BufWriter::with_capacity(FRAME, io::stdout());
+    let stdout = Whole::new(io::stdout(), DRAWING.clone());
     Terminal::new(CrosstermBackend::new(Box::new(stdout)))
 }
 
@@ -104,9 +106,6 @@ pub(crate) fn nowhere() -> Tty {
 /// Why the list of sessions is still there after a person said no to a project.
 pub(crate) const NOT_TRUSTED: &str =
     "The session was not opened, because its project is not trusted";
-
-/// More bytes than a full frame of a large terminal comes to.
-const FRAME: usize = 256 * 1024;
 
 /// How long leaving waits for the terminal to answer what it was asked: far longer than
 /// one takes, and short enough that one which never will does not hold the person up.
@@ -303,6 +302,7 @@ impl Board {
 pub(crate) struct Shared {
     board: Board,
     screen: Mutex<Screen>,
+    curls: crate::proof::Curls,
     terminal: Mutex<Tty>,
     keys: Mutex<Keyboard>,
     commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
@@ -362,6 +362,7 @@ impl Shared {
         Self {
             board: Board::new(app),
             screen: Mutex::new(screen),
+            curls: crate::proof::Curls::here(),
             terminal: Mutex::new(terminal),
             keys: Mutex::new(Keyboard::reading(keys)),
             commands: Mutex::new(commands),
@@ -450,6 +451,7 @@ impl Shared {
                 "set one, such as EDITOR=vi, and start servo again".to_owned(),
             ));
         };
+        self.hear_page().await;
         self.screen
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -514,7 +516,38 @@ impl Shared {
     ///
     /// Nothing here waits for the answer: whoever reads the next key takes it in first.
     pub(crate) fn ask_terminal(&self) {
-        self.keys().ask();
+        let mut keys = self.keys();
+        self.ask_page(&mut keys);
+        keys.ask();
+    }
+
+    /// Ask the terminal what page it has, when that is due.
+    fn ask_page(&self, keys: &mut Keyboard) {
+        if keys.daylight.asks() {
+            self.screen
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .tell(crate::daylight::ASK);
+        }
+    }
+
+    /// Know that this terminal says what page it has, for a theme that follows it.
+    pub(crate) fn follow_page(&self) {
+        self.keys().daylight.begin();
+        self.app().follow_page();
+    }
+
+    /// Have the tab say that the session called `title` stands as `stands` does.
+    pub(crate) fn name_tab(&self, takes: Takes, title: Option<&str>, stands: Stands) {
+        let name = crate::tab::name(stands, title, &self.app().cwd);
+        let screen = self
+            .screen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        // One that is not this surface's is not told, so nothing may count as said.
+        if screen.is_taken() {
+            screen.tell(&crate::tab::says(takes, name, stands));
+        }
     }
 
     fn keys(&self) -> MutexGuard<'_, Keyboard> {
@@ -586,6 +619,7 @@ impl Shared {
     pub(crate) async fn give_back(&self) {
         let answered = poll_fn(|cx| pin!(self.keys().answer()).poll(cx));
         let _ = tokio::time::timeout(REPLY, answered).await;
+        self.hear_page().await;
         self.screen
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -595,6 +629,12 @@ impl Shared {
             .lock()
             .expect("the record is not poisoned")
             .push(String::new());
+    }
+
+    /// Wait for what the terminal was asked of its page, though not for long.
+    async fn hear_page(&self) {
+        let heard = poll_fn(|cx| pin!(self.keys().hear_page()).poll(cx));
+        let _ = tokio::time::timeout(REPLY, heard).await;
     }
 
     /// How much of a command every app from the next one on shows.
@@ -672,6 +712,7 @@ impl Shared {
             .terminal
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        let drawing = DRAWING.begin();
         if screen.reclaim() {
             // Not `clear`, which asks the terminal where the cursor is: the keyboard's
             // reader can take the answer, and two seconds without one end the surface.
@@ -698,7 +739,8 @@ impl Shared {
                 #[cfg(test)]
                 self.record(frame.buffer_mut());
                 // Last, so whatever was drawn over a link has taken its place.
-                crate::links::link(frame.buffer_mut());
+                crate::links::link(frame.buffer_mut(), || view::numbers(&view));
+                crate::proof::curl(frame.buffer_mut(), &app.palette, self.curls);
                 // Ahead of the frame, which is written when this returns.
                 let (pictures, unsent) =
                     crate::pictures::show(frame.buffer_mut(), &self.board.changed);
@@ -713,10 +755,13 @@ impl Shared {
                 }
             })
             .map_err(terminal_error)?;
+        drop(drawing);
+        io::Write::flush(terminal.backend_mut()).map_err(terminal_error)?;
         if more {
             self.ask_for_frame();
         }
         screen.point(app.caret());
+        screen.hand(app.hover.is_some());
         if let Some(began) = began {
             self.frames().drawn(began.elapsed());
         }
@@ -748,6 +793,13 @@ impl Shared {
             // there from one still to be typed.
             if event.is_pending() && !std::mem::replace(&mut waited, true) {
                 self.app().caught_up();
+            }
+            self.ask_page(&mut keys);
+            let turned = keys.daylight.take_changed();
+            drop(keys);
+            if turned {
+                self.app().follow_page();
+                self.ask_for_frame();
             }
             event
         })

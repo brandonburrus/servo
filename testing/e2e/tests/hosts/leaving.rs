@@ -169,7 +169,7 @@ fn a_person_leaves_a_session_at_work_comes_back_and_ends_it() {
     terminal.wait_for("lead the work");
     terminal.wait_until_ready();
     asks(&mut terminal);
-    terminal.press_until("\u{1b}[B", "\u{203a} Stop");
+    terminal.mark("\u{1b}[B", "Stop");
     assert_eq!(exits_at(&mut terminal, "\r"), 3, "its turn was stopped");
     let said = parting(&terminal);
     let id = &host.session;

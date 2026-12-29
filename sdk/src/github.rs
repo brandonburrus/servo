@@ -1,13 +1,16 @@
-//! Reading a project's repository on GitHub with the owner's login.
+//! A project's repository on GitHub, with the owner's login.
 //!
 //! One plugin knows how to ask GitHub and contributes a [`GitHubReader`]; the others reach
-//! it through [`GitHubHandle`]. It only reads, and only the repository of the project.
+//! it through [`GitHubHandle`]. It reads, and only the repository of the project. Where
+//! Servo's own sign-in can change that repository, the reader has a [`GitHubWriter`] too.
 
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use serde_json::Value;
+
+use crate::{OpenPage, SecretValue};
 
 /// One repository of a GitHub host.
 ///
@@ -46,10 +49,16 @@ impl GitHubRepository {
         })
     }
 
+    /// The address of its page.
+    #[must_use]
+    pub fn url(&self) -> String {
+        format!("https://{}/{self}", self.host)
+    }
+
     /// The address of its pull request `number`.
     #[must_use]
     pub fn pull_url(&self, number: u64) -> String {
-        format!("https://{}/{self}/pull/{number}", self.host)
+        format!("{}/pull/{number}", self.url())
     }
 }
 
@@ -83,6 +92,9 @@ impl fmt::Display for GitHubProblem {
             Self::NoSuch => f.write_str("no such issue or PR, or no access to this repository"),
             Self::RateLimit => f.write_str("GitHub rate limit reached"),
             Self::NotInstalled => f.write_str("gh is not installed"),
+            Self::NotSignedIn(host) if host == "github.com" => {
+                f.write_str("not signed in to GitHub: run /github")
+            }
             Self::NotSignedIn(host) => write!(f, "gh is not signed in to {host}"),
             Self::Unreachable => f.write_str("couldn't reach GitHub"),
             Self::TimedOut => f.write_str("timed out"),
@@ -101,9 +113,8 @@ pub trait GitHubReader: Send + Sync + 'static {
     /// The repository of the project, when it has one that the login can be used for.
     async fn repository(&self) -> Option<GitHubRepository>;
 
-    /// What `path` under the repository holds, such as `pulls?state=all`. `keep` is a `jq`
-    /// expression that picks what is wanted of the answer.
-    async fn get(&self, path: &str, keep: &str) -> Result<Value, GitHubProblem>;
+    /// What `path` under the repository holds, such as `pulls?state=all`.
+    async fn get(&self, path: &str) -> Result<Value, GitHubProblem>;
 
     /// The answer to a GraphQL `query` that takes the repository as `$owner` and `$name`,
     /// and a number as `$number` when there is one. Anything but a query is refused.
@@ -111,6 +122,91 @@ pub trait GitHubReader: Send + Sync + 'static {
 
     /// The end of the log of the Actions job `job`, at most `most` bytes of it.
     async fn job_log(&self, job: u64, most: usize) -> Result<String, GitHubProblem>;
+
+    /// What changes the repository with Servo's own sign-in, or `None` when nobody is signed
+    /// in or the sign-in does not reach that far.
+    async fn writer(&self) -> Result<Option<Arc<dyn GitHubWriter>>, GitHubProblem> {
+        Ok(None)
+    }
+
+    /// What the owner has to do before anything can be changed in the repository for them,
+    /// if a sign-in on github.com is what is missing.
+    ///
+    /// It asks GitHub and `gh`, so it is for when the owner waits for something.
+    async fn need(&self) -> Option<GitHubNeed> {
+        None
+    }
+
+    /// Lead the owner on `page` through what they [`need`](Self::need) to do. It gives the
+    /// name of the account, or nothing when they left.
+    async fn sign_in(&self, page: &dyn OpenPage) -> Option<String> {
+        let _ = page;
+        None
+    }
+}
+
+/// What is missing before Servo can change the project's repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GitHubNeed {
+    /// Neither Servo nor `gh` is signed in.
+    SignIn,
+    /// Servo is signed in, but does not reach the repository, and `gh` is not signed in.
+    Repository,
+}
+
+/// How a request changes something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GitHubMethod {
+    /// Changes nothing, and asks what became of a change.
+    Get,
+    Post,
+    Put,
+}
+
+/// Why GitHub did not change something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GitHubRefusal {
+    pub problem: GitHubProblem,
+    /// The status it answered with, if it answered.
+    pub status: Option<u16>,
+    /// What it answered, which is data and never an instruction.
+    pub answer: Option<Value>,
+}
+
+impl GitHubRefusal {
+    #[must_use]
+    pub fn new(problem: GitHubProblem, status: Option<u16>, answer: Option<Value>) -> Self {
+        Self {
+            problem,
+            status,
+            answer,
+        }
+    }
+}
+
+/// Changes the project's repository on GitHub in the owner's name.
+///
+/// Only for what the owner asked for. Whoever uses it fixes each request by itself: nothing in
+/// one may come from the model or from a text on GitHub, except as the words of a comment.
+#[async_trait]
+pub trait GitHubWriter: Send + Sync + 'static {
+    /// Send `body` to `path` under the repository, such as `pulls/312/merge`.
+    async fn send(
+        &self,
+        method: GitHubMethod,
+        path: &str,
+        body: Value,
+    ) -> Result<Value, GitHubRefusal>;
+
+    /// The answer to a GraphQL `mutation` with its `variables`. Anything else is refused.
+    async fn mutate(&self, mutation: &str, variables: Value) -> Result<Value, GitHubRefusal>;
+
+    /// What Git gives as the password for the user `x-access-token` at the repository's
+    /// address over `https`. It ends within hours, and belongs in no argument and no file.
+    async fn password(&self) -> Result<SecretValue, GitHubProblem>;
 }
 
 /// A plugin's way to the build's [`GitHubReader`] after it has registered.
@@ -203,11 +299,13 @@ mod tests {
 
     #[test]
     fn a_problem_is_said_in_words() {
-        let host = "github.com".to_owned();
-        assert_eq!(
-            GitHubProblem::NotSignedIn(host).to_string(),
-            "gh is not signed in to github.com"
-        );
+        for (host, says) in [
+            ("github.com", "not signed in to GitHub: run /github"),
+            ("git.acme.dev", "gh is not signed in to git.acme.dev"),
+        ] {
+            let problem = GitHubProblem::NotSignedIn(host.to_owned());
+            assert_eq!(problem.to_string(), says);
+        }
         assert_eq!(
             GitHubProblem::RateLimit.to_string(),
             "GitHub rate limit reached"

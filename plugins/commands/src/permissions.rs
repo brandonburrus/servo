@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Error, FrontendServices, NoticeKind, PermissionMode, PermissionReport, Result,
-    SessionHandle, SlashCommand, Warning,
+    CommandActivity, CommandDoc, Error, FrontendServices, NoticeKind, PermissionMode,
+    PermissionReport, Result, SessionHandle, SlashCommand, Warning,
 };
 
 pub(crate) use page::Part;
@@ -40,6 +40,14 @@ impl SlashCommand for Permissions {
 
     fn summary(&self) -> &str {
         "Look through and change what decides a command before it runs"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening permissions")
+            .with_form("all", "Switching the permission mode")
+            .with_form("auto", "Switching the permission mode")
+            .with_form("manual", "Switching the permission mode")
+            .with_form("forget", "Forgetting what you allowed")
     }
 
     fn opens(&self) -> bool {

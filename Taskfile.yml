@@ -212,6 +212,10 @@ tasks:
     vars:
       # CI gives each of its jobs the crates that it tests.
       PACKAGES: '{{.PACKAGES | default "--workspace --exclude servo-agent-e2e"}}'
+    env:
+      # `%8m` keeps eight files for each binary, which every process adds its counts to.
+      # The default is a file for each process: 4 MB for each of thousands.
+      LLVM_PROFILE_FILE_NAME: servo-%8m.profraw
     preconditions:
       - sh: command -v cargo-llvm-cov >/dev/null
         msg: "cargo-llvm-cov is required: cargo install --locked {{.CARGO_LLVM_COV}}"
@@ -302,6 +306,7 @@ tasks:
     cmds:
       # cargo-deny has no --locked option; it reads Cargo.lock directly.
       - cargo deny check
+      - cargo deny --manifest-path app/shell/Cargo.toml --config deny.toml check
 
   machete:
     desc: Check for unused dependencies
@@ -366,27 +371,43 @@ tasks:
     cmds:
       - swift test --package-path clients/swift -c release --filter SpeedTests
 
-  mac:build:
-    desc: Build the Mac app without a signature, into target/mac (needs Xcode 26)
+  mac:page:
+    desc: Install the packages of the Mac app's page, check its types, and build it (needs Node)
+    dir: app/page
     cmds:
-      - xcodebuild -project app/Servo.xcodeproj -scheme Servo -configuration Debug -derivedDataPath target/mac -skipPackagePluginValidation build
+      - npm ci --no-audit --no-fund
+      - npm run build
 
-  mac:test:
-    desc: Check the format of the Mac app and run its tests that need no Servo (needs Xcode 26)
+  mac:shell:
+    desc: Check the format of the Mac app's shell, lint it, and run its tests (needs a Mac)
+    dir: app/shell
+    deps: [mac:page]
     cmds:
-      - swift format lint --strict --recursive --configuration app/.swift-format app/Kit/Package.swift app/Kit/Sources app/Kit/Tests app/Servo
-      - swift test --package-path app/Kit
+      - cargo fmt --check
+      - cargo clippy --all-targets --locked -- -D warnings
+      - cargo test --locked
 
   mac:sessions:
-    desc: Run the Mac app's sessions against a real `servo rpc`, also on Linux (needs Swift 6.2 and Python)
+    desc: Run the tests of the Mac app's page, its sessions against a real `servo rpc` included, also on Linux
+    deps: [mac:page]
     cmds:
       - cargo build -p servo-agent --locked
-      - SERVO_BIN={{.ROOT_DIR}}/target/debug/servo swift test --package-path app/Kit
+      - SERVO_BIN={{.ROOT_DIR}}/target/debug/servo npm --prefix app/page test
 
-  mac:fmt:
-    desc: Format the Mac app
+  mac:test:
+    desc: Run every check of the Mac app (needs a Mac)
     cmds:
-      - swift format format --in-place --recursive --configuration app/.swift-format app/Kit/Package.swift app/Kit/Sources app/Kit/Tests app/Servo
+      - task: mac:shell
+      - task: mac:sessions
+
+  mac:build:
+    desc: Build Servo.app with a `servo` inside, signed for this Mac alone (needs a Mac)
+    deps: [mac:page]
+    cmds:
+      - cargo build -p servo-agent --profile dist --locked
+      - mkdir -p app/shell/helpers
+      - cp target/dist/servo app/shell/helpers/servo
+      - cd app/shell && ../page/node_modules/.bin/tauri build --bundles app -- --locked
 
   invariants:
     desc: Run the cheap invariant checks that gate pull requests
@@ -397,8 +418,8 @@ tasks:
       - cargo check -p servo-agent-sdk --no-default-features --features protocol --locked
       - python3 scripts/check-sdk-non-exhaustive.py
       - python3 -m unittest discover -s scripts/tests
-      - uv run --no-project --with {{.RUFF}} ruff check scripts scripts/tests app/Kit/Tests
-      - uv run --no-project --with {{.RUFF}} ruff format --check scripts scripts/tests app/Kit/Tests
+      - uv run --no-project --with {{.RUFF}} ruff check scripts scripts/tests
+      - uv run --no-project --with {{.RUFF}} ruff format --check scripts scripts/tests
       - task: evals:lint
       - task: evals:test
 

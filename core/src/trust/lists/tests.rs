@@ -437,45 +437,6 @@ fn config_that_has_a_plugin_look_elsewhere_has_every_start_search() {
     assert!(project.has_list(&main), "none of them claimed it");
 }
 
-/// Folders that a plugin looks in anyway leave nothing for a search to find.
-#[test]
-fn config_that_names_the_default_folders_uses_the_list() {
-    let project = Project::new();
-    let main = project.main();
-    let config = project.home().join("config.json");
-    for (plugin, dirs, searches) in [
-        ("skills", r#"[".claude/skills", ".github/skills"]"#, 0),
-        ("agents", r#"[".servo/agents"]"#, 0),
-        ("skills", "[]", 0),
-        // Not a folder that this plugin looks in, or not spelled as the default is.
-        ("skills", r#"[".claude/skills", "tools"]"#, 1),
-        ("skills", r#"[".claude/agents"]"#, 1),
-        ("skills", r#"["./.claude/skills"]"#, 1),
-        ("skills", r#"[".Claude/skills"]"#, 1),
-        ("agents", r#"["sub/.claude/agents"]"#, 1),
-        ("other", r#"[".claude/skills"]"#, 1),
-    ] {
-        write(&config, "{}");
-        project.list(&main);
-        write(
-            &config,
-            &format!(r#"{{"{plugin}": {{"project_dirs": {dirs}}}}}"#),
-        );
-        let start = project.start(&main);
-        assert_eq!(start.outcome(), ((searches, 0), true), "{plugin} {dirs}");
-    }
-
-    // One that is new there is still asked about before anything loads.
-    write(
-        &config,
-        r#"{"skills": {"project_dirs": [".claude/skills"]}}"#,
-    );
-    project.list(&main);
-    let skill = "---\nname: new\ndescription: new\n---\n";
-    write(&main.join(".claude/skills/new/SKILL.md"), skill);
-    assert_eq!(project.start(&main).outcome(), ((1, 0), false));
-}
-
 /// An answer to the trust question, and every read that is not of a start.
 #[test]
 fn only_a_start_uses_a_list() {

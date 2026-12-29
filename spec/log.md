@@ -1,16 +1,59 @@
 # Log
 
+## 2026-12-29
+
+- The [Mac app](tech/mac-app.md) is a Tauri app in `app/`, and no longer planned in Swift, by owner decision ([ADR-0150](adr/0150-the-mac-app-is-a-tauri-app.md)). Its first part is there
+  (`S967`): the sidebar, sessions, and the conversation. It is not released.
+- A diagram with [no room for the texts beside its lines](DESIGN.md) has numbers there and lists the texts below
+  ([ADR-0148](adr/0148-a-label-without-room-is-listed.md), `S1007`), and a sequence diagram may have a participant called `Opt`. Both showed their source before.
+- The owner can sign in to GitHub [from the terminal and a shell](tech/github.md#from-the-terminal) (`S994`), with `/github`, `servo github`, or when
+  `/auto-merge` needs a login, from a mock that they approved. A question on a page can hold a code to copy, and end by itself.
+- In auto-merge [the model looks after the pull request](tech/auto-merge.md#while-it-is-on) ([ADR-0147](adr/0147-the-model-looks-after-its-pull-request.md), `S1003`), by owner
+  decision: it pushes, replies, resolves, and runs a flaky check again, with commands that work in every turn. Servo wakes it for what is new, keeps the guardrails, and merges.
+  Before, Servo did those steps after each turn, and took a turn that had pushed by itself for one that did nothing. **Breaking**: `auto_merge.reply` is on by default,
+  `auto-merge fixed` and `leave` are gone, commits from the owner's own turns are no longer pushed by themselves, a change in `.github/` is pushed without a question, and the record `auto_merge.fix` is `auto_merge.push`.
+- The model hears that [the branch is out of date](tech/auto-merge.md#when-the-branch-is-out-of-date) and merges the base branch itself (`S1002`), in the push of a fix where there is one.
+  Before, GitHub merged it after the fix, and every check ran twice.
+- [`app.bash_verbosity` and `app.transcript_verbosity`](tech/config.md) say how much of a conversation the Mac app shows, and apps read them with
+  [`config.app`](tech/rpc.md), by owner decision. Both are unreleased.
+- An Agent Plugin can be added and updated when the owner's git settings [send `https` addresses to `ssh`](tech/agent-plugins.md#installing). It is
+  still fetched over `https` alone.
+- A pull request can merge without the newest `main`, and CodeQL scans `main` at night and not each push
+  ([ADR-0145](adr/0145-main-tests-what-was-merged-together.md)), by owner decision. `main` tests its newest commit, one run at a time.
+- The coverage run [writes far less](tech/quality.md#testing-strategy), which the session tests likely failed at random over.
+- A pull request runs the macOS tests [only when it changes the sandbox or the permissions](tech/quality.md#what-a-pull-request-runs), because the owner found
+  the wait for a Mac slowed every merge and release. `main` and a release's pull request still run them all.
+
 ## 2026-12-28
 
-- A session that an app opens in a trusted project no longer waits for [the search of the whole project](tech/config.md), which follows once it is open, as for the
-  first session of a terminal ([ADR-0144](adr/0144-sessions-of-apps-check-the-files-they-know-first.md)), by owner decision. Before, the search was made twice.
-- A card of the [Mac app](tech/mac-app.md#being-asked) can be answered at once, by owner decision. Before, it waited for 500 ms, and until a long command had been read.
-- The [Mac app](tech/mac-app.md#the-conversation) has [`app.bash_verbosity` and `app.transcript_verbosity`](tech/config.md), gives a long thought
-  a room of its own to scroll in, marks each kind of work with its icon, and lets a long session title slide by under the pointer, by owner decision.
-- The [Mac app](tech/mac-app.md#the-conversation) paces quick commands, thoughts, and the text of a reply as the terminal does, marks what is new, and
-  loads behind the terminal's logo in dots, by owner decision.
-- The [Mac app](tech/mac-app.md#what-comes-first) (`F66`) is being built in `app/`, and its first release is smaller, by owner decision: setup, the
-  sidebar, and working sessions (`S967`). Rows of the conversation draw their own text, because SwiftUI inside them was too slow in a prototype.
+- Writing and sending a message [does not scroll the transcript](DESIGN.md#transcript-viewport), as the owner asked: steering used to bring a view back down to its
+  newest row. A frame reaches the terminal in one write, as synchronized output, which costs nothing that can be measured.
+- A reply [fades in evenly](DESIGN.md#motion), a thought's line and a quick command stay long enough to be read, and news on the
+  [attention line](DESIGN.md#the-attention-line) fades out, as the owner chose from a mock. `tui.motion` turns it off, under `experimental` until release.
+- The prompt has the Mac app's [two lights](DESIGN.md#prompt-lights) on its border and `❯` as its send control, in cyan where a turn starts. The owner chose the look
+  from a mock, with `tui.prompt_lights` as `none`, `monotone` or `rainbow`, under `experimental` until release.
+- Every question and list has [one look](DESIGN.md#questions-and-lists): the current row has the fill and the bright left edge that lists had,
+  in place of a cyan `›`, the question is in the top edge, and the status line names the keys in one order, with `Esc Decline` on every question.
+- The [terminal's tab](DESIGN.md#the-tab) shows the session's title and whether Servo works, waits or is done, and the theme
+  [follows the terminal](DESIGN.md#themes) between light and dark by default, as the owner chose from a mock, who asked for no word about it on the attention line.
+  `tui.tab_status` turns the tab off, under `experimental` until release.
+- What takes a click [lights up under the mouse](tech/surfaces.md#mouse) and says what the click does, a click on the language over a snippet copies it,
+  what was copied or jumped to lights up once, what came while the person was away begins under `New since 14:02`, and a changed line has a
+  stronger fill where its words differ. The owner chose each from a mock.
+- The prompt [marks names it cannot find and misspelled words](tech/surfaces.md#doubtful-words), as the owner approved with the crate `spellbook`.
+  `tui.spelling` turns the words off, under `experimental` until release.
+- What Servo is doing is said [in words for a person](DESIGN.md#the-readout), as the owner approved: `Opening Session Inspector` in place of `Running /inspect`.
+  `SlashCommand::activity` is required, which breaks plugins without it, and each kind of the model's work has one word of its own.
+- What stands at the end of a list row is cut before it covers the row's name or runs into the pane beside the list, which the owner saw on `/auto-merge`.
+- Auto-merge hands over a failed check [while others still run](tech/auto-merge.md#while-checks-run), and holds the commits until all are done. Then the model
+  is woken to push them with `auto-merge push`, by owner decision. Review comments don't wait for the checks either.
+  The line under the prompt field counts the checks that are done and those that failed (`S1000`), in the look that the owner picked.
+- A run of an automation can [show its owner a notification](tech/automations.md#when-nobody-is-there) with `notify <text>`, by owner decision, because
+  `osascript` cannot do it in the sandbox. No other session has the command (`Command::automation_only`).
+- An empty conversation has [the Servo mark](DESIGN.md#the-mark) behind it, in braille dots that sway and turn (`F211`), from a mock that the owner
+  approved. It is fainter than `FAINT`, and gone with the first message. [`tui.logo`](tech/config.md) holds it still or turns it off, and is unreleased.
+- Auto-merge works in a project whose Git objects are named by SHA-256, as Servo's own are: its [own repository](tech/auto-merge.md#pushing) and the
+  bundles are of the project's format. A pull request that [could not be opened](tech/auto-merge.md#opening-one) can be tried again once the owner writes.
 - A session [keeps its system prompt](tech/agent-loop.md#a-prompt-that-changes) when a skill, an agent, a command, or a context file changes (`F210`,
   [ADR-0142](adr/0142-a-session-keeps-its-prompt-and-is-told-what-changed.md)), and its model is told the difference in one message. Before, every session
   that was reloaded or resumed paid for its whole conversation again, and lost its earlier thinking on Claude. By owner decision the person sees this
@@ -39,7 +82,11 @@
   chat's folder is a chat too.
 - An app can set [the budget of one session](tech/rpc.md#what-the-session-connection-gains) while it runs, send
   [lines of a file](tech/terminal-attachments.md#lines-of-a-file) with a message, and read what startup warned about. A row of the listing says what
-  started the session. With this, what `F157` lacks is blocks in the terminal (`S718`). `servo --help` and shell completions leave `servo rpc` out, by owner decision.
+  started the session. `servo --help` and shell completions leave `servo rpc` out, by owner decision.
+- The terminal [does not move to blocks](tech/rpc.md#the-conversation-as-blocks) (`S718`, [ADR-0138](adr/0138-the-terminal-keeps-drawing-from-events.md)), by owner decision. A test holds it and what an app shows to the
+  same words. An app can ask for [the pull request of each branch](tech/github.md#pull-requests-by-branch) with `workspaces.pulls` (part of `S882`).
+- An app can [sign the owner in to GitHub](tech/github.md#signing-in) without `gh` (`S882`). By owner decision that app can also write, so that
+  auto-merge [needs no `gh` either](tech/auto-merge.md#logins) ([ADR-0144](adr/0144-servos-sign-in-can-write.md), `S993`). Signing in from the terminal followed (`S994`).
 - [`servo acp`](tech/editors.md) (`F73`) runs Servo in editors: sessions, replies, questions, changes, menus, and the editor's MCP servers (`S196`, `S959`, `S956`,
   `S957`). `servo rpc` has [what it needed](tech/editors.md#what-servo-rpc-gains). `session/close` became `end` in `sessions.close`, because only the host knows who else has the session open.
   The owner tried it in Zed and had two things changed: commands that an editor can't show are not offered, and neither are decision models. Trying it in a JetBrains IDE is left (`S197`).

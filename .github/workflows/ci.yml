@@ -9,12 +9,13 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request makes the previous run pointless. Every other
-# run gets a group of its own, so each commit on `main` is tested even when the
-# next merge follows right behind it.
+# A newer push to a pull request makes the previous run pointless. `main` has one run at
+# a time, and the commits that arrive meanwhile wait as one: GitHub keeps only the newest
+# waiting run of a group, which tests what they all brought. A run started by hand has a
+# group of its own.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -151,8 +152,8 @@ jobs:
       - name: Compile and try the types
         run: task app:test
 
-  # The Mac app, on a Mac: its format, what it draws, and that it builds. A Mac is only
-  # asked for when the app or the protocol changed.
+  # The Mac app's shell, on a Mac: its format, lint, and tests, with the page built into it.
+  # A Mac is only asked for when the app or the protocol changed.
   mac-app:
     name: Mac app
     needs: plan
@@ -167,22 +168,21 @@ jobs:
         uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
           version: 3.53.1
-      - name: Check the format and run the tests
-        run: mkdir -p "$SERVO_PICTURES" && task mac:test
-        env:
-          SERVO_PICTURES: ${{ runner.temp }}/pictures
-      - name: Build the app
-        run: task mac:build
-      # What the tests drew, for whoever reviews a change of the look.
-      - name: Keep the pictures
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          name: mac-app-pictures
-          path: ${{ runner.temp }}/pictures
-          retention-days: 14
+          node-version: "24"
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-workspaces: app/shell
+      - name: Check the shell and run its tests
+        run: task mac:shell
 
-  # What the app does with sessions, against the `servo` of this commit. It needs no Mac.
+  # What the app's page does with sessions, against the `servo` of this commit. It needs no Mac.
   mac-app-sessions:
     name: Mac app sessions
     needs: plan
@@ -197,13 +197,17 @@ jobs:
         uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
           version: 3.53.1
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           build-warnings: ""
           cache-on-failure: false
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build servo and run the sessions
+      - name: Build servo and run the page's tests
         run: task mac:sessions
 
   # The spec bundle under a name of its own, so a spec mistake reads as one. The

@@ -1,4 +1,4 @@
-use servo_agent_sdk::{ReasoningDelta, TextDelta};
+use servo_agent_sdk::{CommandActivity, ReasoningDelta, TextDelta};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11166,6 +11166,10 @@ impl servo_agent_sdk::SlashCommand for Reloaded {
     }
     fn summary(&self) -> &str {
         "rebuilt by a reload"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
     async fn run(
         &self,

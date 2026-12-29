@@ -697,6 +697,29 @@ export type BlockState =
   | "live"
   | NewerWord;
 
+/** A branch's pull request. */
+export interface BranchPull {
+  branch: string;
+  number: number;
+  state: PullState;
+  /** On one line. Whoever opened the pull request wrote it. */
+  title: string;
+  /** The page of it at the host of the repository. */
+  url: string;
+}
+
+/** The pull requests of a project's branches, as they were at most 5 minutes ago. */
+export interface BranchPulls {
+  /** The newest one of each branch, by the name of the branch. */
+  pulls: BranchPull[];
+  /** What went wrong, when `why` is `failed`. */
+  reason?: string | null;
+  /** `owner/name`, once the project is known to have a repository on GitHub. */
+  repository?: string | null;
+  /** Why there are none to show, when that is not because there are none. */
+  why?: NoPulls | null;
+}
+
 /**
  * What a `PageContent::Browser` lists.
  *
@@ -706,6 +729,11 @@ export type BlockState =
 export interface Browser {
   /** What can be done on the page whatever row the person is on. */
   actions?: PageAction[];
+  /**
+   * Whether it is there only to ask on, and shows nothing itself. What was on screen
+   * before stays around what is asked.
+   */
+  bare?: boolean;
   /** What the cells of a row are, in order. */
   columns?: BrowserColumn[];
   /** What the page says while it has no rows. */
@@ -853,6 +881,10 @@ export type CacheTtl =
 
 /** Identifies a tool call, and names its saved output file. */
 export type CallId = string;
+
+/** Wait for the code no longer, if one was given. */
+export interface CancelGitHubSignIn {
+}
 
 /**
  * Cancel the slash command this client is running. One that does not allow it is
@@ -1151,6 +1183,31 @@ export interface CloseSession {
    */
   end?: boolean;
   handle: string;
+}
+
+/**
+ * What a `SlashCommand` does, in the words a surface shows while it runs.
+ *
+ * It is data rather than a function, so that a surface in another process has the words
+ * before the command begins. Each begins with a verb in its `-ing` form and names the thing:
+ *
+ * ```
+ * # use servo_agent_sdk::CommandActivity;
+ * let jobs = CommandActivity::new("Opening background jobs")
+ *     .with_form("logs", "Reading the log")
+ *     .with_form("kill", "Stopping {}");
+ * assert_eq!(jobs.of(""), "Opening background jobs");
+ * assert_eq!(jobs.of("logs dev --tail 5"), "Reading the log");
+ * assert_eq!(jobs.of("kill dev"), "Stopping dev");
+ * ```
+ */
+export interface CommandActivity {
+  /** What it does with words after its name that begin no form. `{}` stands for them. */
+  argument?: string | null;
+  /** What each of its forms does. */
+  forms?: FormActivity[];
+  /** What it does with nothing after its name. */
+  text: string;
 }
 
 /** A `BlockKind::Command` or a `BlockKind::Shell`. */
@@ -3448,6 +3505,14 @@ export interface ForkedFrom {
   workspace?: ForkWorkspace | null;
 }
 
+/** What one form of a slash command does. See `CommandActivity`. */
+export interface FormActivity {
+  /** The first word of its arguments: `kill`. */
+  form: string;
+  /** What it does. `{}` stands for the words after the form. */
+  text: string;
+}
+
 /** One of several lines to type in. */
 export interface FormField {
   /** What could be typed, shown while it is empty. */
@@ -3559,6 +3624,52 @@ export interface FunctionDefinition {
   /** A JSON Schema object. */
   parameters: JsonValue;
 }
+
+/** What the owner enters on GitHub, and where. */
+export interface GitHubCode {
+  code: string;
+  /** For how many seconds it is good. */
+  expires_in: number;
+  /** The page of GitHub that takes it, for the app to open. */
+  url: string;
+}
+
+/** Why nobody is signed in after a `SignInToGitHub`. */
+export type GitHubSignInProblem =
+  | "unreachable"
+  /** The code was not entered in time. */
+  | "expired"
+  /** The owner said no on GitHub. */
+  | "denied"
+  /** The sign-in could not be put in the keychain. The `reason` has more. */
+  | "not_kept"
+  | NewerWord;
+
+/** A sign-in is over: `login` is signed in, or it `failed`. */
+export interface GitHubSignedIn {
+  failed?: GitHubSignInProblem | null;
+  login?: string | null;
+  /** What went wrong, in words. */
+  reason?: string | null;
+}
+
+/** How Servo stands with GitHub. */
+export interface GitHubStanding {
+  /** Where the owner picks the private repositories that Servo's sign-in may reach. */
+  choose_url: string;
+  /** The name of the account, when it is known. */
+  login?: string | null;
+  via: GitHubVia;
+}
+
+/** Whose login is used for `github.com`. */
+export type GitHubVia =
+  | "none"
+  /** The sign-in that Servo keeps. */
+  | "servo"
+  /** The one of the `gh` program. */
+  | "gh"
+  | NewerWord;
 
 /** How an issue or a pull request stands on GitHub. */
 export type GithubState =
@@ -3987,6 +4098,12 @@ export interface ListProviders {
   cwd?: string | null;
 }
 
+/** Find the pull request of each branch of a project. */
+export interface ListPulls {
+  /** As `Workspace::root` has it, or a worktree of one. */
+  root: string;
+}
+
 /** The stored sessions, newest first. An agent's is found through the session that started it. */
 export interface ListSessions {
   /** Those that come after this one, which is the last of the page before. */
@@ -4026,6 +4143,16 @@ export interface LocalPortGrants {
   /** Ports allowed for this session, in the order they were given. */
   session?: number[];
 }
+
+/** What an empty conversation has behind it. */
+export type Logo =
+  /** The mark, swaying and turning. */
+  | "moving"
+  /** The mark in one pose. */
+  | "still"
+  /** Nothing. */
+  | "off"
+  | NewerWord;
 
 /**
  * Make a chat a project: a new folder with a copy of its files, where the session goes on.
@@ -4311,6 +4438,22 @@ export interface NewSession {
   /** Whether it gets a worktree of its own. */
   worktree?: WorktreeChoice;
 }
+
+/** Why a project's pull requests are not shown. */
+export type NoPulls =
+  /** The `github` plugin is off there. */
+  | "off"
+  /** The owner has not trusted the project, whose files say which repository is asked. */
+  | "untrusted"
+  /** It has no repository on GitHub. */
+  | "no_repository"
+  /** Nobody is signed in to GitHub. */
+  | "signed_out"
+  /** GitHub does not show the repository to this sign-in, or it is gone. */
+  | "not_visible"
+  /** Something else, or a reason that this build does not know. */
+  | "failed"
+  | NewerWord;
 
 export type NoteAbout =
   | "model"
@@ -4666,6 +4809,23 @@ export interface PageChoice {
   label: string;
   /** What there is to know of it, beside it. */
   note?: string;
+  /**
+   * The `https` address that choosing it opens in the browser. The question stays up then,
+   * and the command hears nothing of it.
+   */
+  opens?: string | null;
+}
+
+/**
+ * A code for the person to enter somewhere else, such as on a web page.
+ *
+ * The surface puts it on the clipboard once it shows it, says so beside it, and does it
+ * again when the person clicks on it. So it is never a secret.
+ */
+export interface PageCode {
+  text: string;
+  /** What there is to know of it, under it. */
+  under?: PagePart[];
 }
 
 /** A place to type in. */
@@ -4763,6 +4923,12 @@ export interface PagePartNote {
 export interface PagePartMarkdown {
   type: "markdown";
   text: string;
+}
+
+/** Words of several colours, some of which can lead to an address. */
+export interface PagePartSpans {
+  type: "spans";
+  spans: PromptAdornmentSpan[];
 }
 
 /** A line across the page. */
@@ -4899,6 +5065,7 @@ export type PagePart =
   | PagePartText
   | PagePartNote
   | PagePartMarkdown
+  | PagePartSpans
   | PagePartRule
   | PagePartHeading
   | PagePartField
@@ -4922,6 +5089,8 @@ export type PagePart =
  */
 export interface PageQuestion {
   choices?: PageChoice[];
+  /** A code that the person takes somewhere else, under the text. */
+  code?: PageCode | null;
   /** Why the last answer was not taken. To refuse one is to ask again with this. */
   error?: string | null;
   field?: PageField | null;
@@ -4947,6 +5116,8 @@ export interface PageQuestion {
    * is none.
    */
   verb?: string | null;
+  /** What goes on while the question is up and can end it, in a line under the choices. */
+  waits?: PromptAdornmentSpan[];
 }
 
 /** What would be done to a file. */
@@ -5369,17 +5540,27 @@ export interface Presentation {
   editing_mode: EditingMode;
   /** How the keys that the surface teaches are named. */
   key_names?: KeyNames;
+  /** What an empty conversation has behind it. */
+  logo?: Logo;
   /** The most options a completion list shows at once, or 0 for no list. */
   max_completions?: number;
   /** The most columns the conversation takes, or `None` for all there are. */
   max_width?: number | null;
+  /** Whether new text fades in, and what is only news fades out. */
+  motion?: boolean;
   /**
    * What the person is told while they look elsewhere, and how. A host from before it
    * had this says nothing of it.
    */
   notifications?: Notifications;
+  /** The lights around the prompt. */
+  prompt_lights?: PromptLights;
+  /** Whether misspelled words of a message are marked. */
+  spelling?: boolean;
   /** What a line sent while a turn runs does by default. */
   submit_while_running: SubmitWhileRunning;
+  /** Whether the terminal's tab says how the session stands. */
+  tab_status?: boolean;
   /** How much of a thought the surface shows while the model has it. */
   thinking?: ThinkingVerbosity;
   /** Whether an empty conversation shows a tip. */
@@ -5481,6 +5662,16 @@ export interface PromptLayout {
   /** Where each contribution's block stands in the text. */
   sections: PromptSection[];
 }
+
+/** The lights that go around the border of the terminal's prompt. */
+export type PromptLights =
+  /** A plain border. */
+  | "none"
+  /** Two lights of one color, with a trail of the same while a turn runs. */
+  | "monotone"
+  /** The same lights, with a trail in the colors of the rainbow. */
+  | "rainbow"
+  | NewerWord;
 
 /** One thing a system prompt says, by the hash of how it says it. */
 export interface PromptPart {
@@ -5695,6 +5886,15 @@ export interface ProviderTested {
   /** What it answered, and what is known of the models that the config names, in Markdown. */
   markdown: string;
 }
+
+export type PullState =
+  | "draft"
+  | "open"
+  | "merged"
+  | "closed"
+  /** One that this build does not know. */
+  | "other"
+  | NewerWord;
 
 /** What a `BlockKind::Question` asks the owner. What they answered is not in the log. */
 export interface QuestionBlock {
@@ -6003,6 +6203,10 @@ export interface ReadForkFile {
   path: string;
   /** What the changes were `seen` as. When they are others now, it is refused. */
   seen: string;
+}
+
+/** Ask whose login Servo reads GitHub with. */
+export interface ReadGitHub {
 }
 
 /**
@@ -7008,6 +7212,14 @@ export interface ShownRow {
   has_detail?: boolean;
 }
 
+/** Begin to sign in. `GitHubSignedIn` says how it went. One that is under way ends without it. */
+export interface SignInToGitHub {
+}
+
+/** Forget Servo's sign-in on this computer. The owner withdraws it on GitHub. */
+export interface SignOutOfGitHub {
+}
+
 export interface SkillBlock {
   name: string;
 }
@@ -7037,6 +7249,11 @@ export type SlashOutcome =
 
 /** One slash command, with what a surface needs before it runs it. */
 export interface SlashState {
+  /**
+   * What it does, for the line that says so while it runs. A host from before there was
+   * one says nothing.
+   */
+  activity?: CommandActivity;
   /** The other spellings it answers to. */
   aliases?: string[];
   /** Whether `CancelSlash` stops it. */
@@ -8188,6 +8405,10 @@ export interface AppCalls {
   "files.watch": { params: WatchFiles; reply: EmptyResult };
   "folders.list": { params: ListFolders; reply: FolderList };
   "folders.open": { params: OpenFolder; reply: FolderRoot };
+  "github.cancel": { params: CancelGitHubSignIn; reply: EmptyResult };
+  "github.sign_in": { params: SignInToGitHub; reply: GitHubCode };
+  "github.sign_out": { params: SignOutOfGitHub; reply: EmptyResult };
+  "github.status": { params: ReadGitHub; reply: GitHubStanding };
   "hello": { params: Hello; reply: Welcome };
   "inspect.close": { params: CloseRecords; reply: EmptyResult };
   "inspect.find": { params: FindRecords; reply: FoundRows };
@@ -8237,6 +8458,7 @@ export interface AppCalls {
   "voice.stop": { params: StopVoice; reply: EmptyResult };
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
+  "workspaces.pulls": { params: ListPulls; reply: BranchPulls };
   "workspaces.set": { params: SetWorkspace; reply: EmptyResult };
 }
 
@@ -8249,6 +8471,7 @@ export interface AppNotifications {
 /** What `servo rpc` tells an app. */
 export interface ServoNotifications {
   "files.changed": FilesChanged;
+  "github.signed_in": GitHubSignedIn;
   "piece": Piece;
   "sessions.changed": SessionsChanged;
   "sessions.ended": SessionEnded;

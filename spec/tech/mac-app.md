@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Mac app
-description: "The planned native Mac app: its window, sessions by workspace, how a conversation is shown and driven, files, voice, the inspector, settings, approvals, notifications, the menu bar and quick window, how it carries and updates Servo, and what comes in the release after the first."
+description: "The Mac app, which is being built: its window, sessions by workspace, how a conversation is shown and driven, files, voice, the inspector, settings, approvals, notifications, the menu bar and quick window, how it carries and updates Servo, and what comes in the release after the first."
 tags: [spec, tech, desktop, macos]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -10,14 +10,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 # Mac app
 
 **Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-28. Being built in `app/`, and not released: [what comes first](#what-comes-first) says which part is there · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md), [ADR-0109](../adr/0109-an-edit-in-an-app-keeps-trust.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md), [ADR-0136](../adr/0136-terminals-in-the-mac-app-are-the-owners.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0150](../adr/0150-the-mac-app-is-a-tauri-app.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md), [ADR-0109](../adr/0109-an-edit-in-an-app-keeps-trust.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md), [ADR-0136](../adr/0136-terminals-in-the-mac-app-are-the-owners.md)
 
 The terminal shows one session well. It cannot keep every session in view, tell the owner about one
 while they work elsewhere, or show changes and pictures as a window can. This app does, and is
 complete enough to work in all day. The terminal stays, and both show the same sessions at the same
 time.
 
-It is written in Swift for macOS 26 and later, in `app/` of this repository, and reaches Servo only through [`servo rpc`](rpc.md).
+It is a [Tauri](https://tauri.app) app for macOS 26 and later, in `app/` of this repository: a page in TypeScript and React, which the system's web view draws, and a small Rust
+program that owns the window, the menu bar, and the process ([ADR-0150](../adr/0150-the-mac-app-is-a-tauri-app.md)). It reaches Servo only through [`servo rpc`](rpc.md).
 
 The owner approved what the app holds, how it asks, what a notification can do, and how it
 is released, as below. A change to what the owner sees or does goes back to them
@@ -41,7 +42,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
 | 6, everything else | The inspector, cost and budgets, undo, forks, side questions, archive, export, delete, storage, what is new, and diagrams |
 
-Until the setup is there, the app takes the `servo` that the login shell finds, and a provider is set up in a terminal.
+Until the setup is there, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds. A provider is set up in a terminal.
 Until slash commands are there, a line that begins with one, or with `!`, is not sent: a note says so, and the text stays in the field.
 A turn that failed offers `Try again`, or `Compact and try again` when the conversation no longer fits the model. The buttons that lead to the settings come with them.
 
@@ -86,7 +87,7 @@ A turn that failed offers `Try again`, or `Compact and try again` when the conve
   says for each other model what reading the conversation again costs, once. A provider's name is beside the model
   only when two usable models read the same.
 - **These menus are Servo's own**, with an icon that is on the line of each name and says something, such as the bars of an effort. The arrows, `Return`, and `Esc`
-  go to an open one, and a click beside it only closes it. The menu bar and context menus are the system's.
+  go to an open one, and a click beside it only closes it. They open below their button, and above it when there is no room, lined up with its left edge or, at the right end, its right edge. The menu bar is the system's.
 - **Each permission mode says what it does** in its menu. `Auto` also has a button that opens [its
   settings](#settings), where the reviewer is chosen.
 - **The context is a ring** that fills. Its color goes from green, up to 30%, over yellow at 50% and orange at 70% to
@@ -337,7 +338,8 @@ How these pages work:
 - **It scrolls past its end**, as [in the terminal](../DESIGN.md), until a little of the last message is left at the top. What comes next fills the
   room below, and the view moves up again once that is full. Sending a message keeps the room, and `Go to the End` gives it back.
   When something folds at the end, what is above it stays where it is.
-- **A message sent into a running turn moves nothing** when the owner has scrolled away. Any other message goes to the end.
+- **Sending a message moves nothing**, wherever the owner has scrolled to.
+- **The view glides** as a reply grows, and does not go down line by line.
 - **The scroller reaches from below the title to the bottom of the window**, whatever room there is past the end. Its knob is
   8 points wide, 11 under the pointer, and never shorter than 56. It shows while the owner scrolls and while the pointer is at
   the right edge, or always when the system's setting says so.
@@ -359,8 +361,9 @@ How these pages work:
   second. A click shows the thought.
 - **The text of a reply comes evenly**, at most 132 ms late, and each part fades in over 250 ms. `Reduce motion` turns this off.
 - **`New since 14:02`**, in the accent with a line at each side, stands above the first block that came while the owner was in another
-  window. It goes with the next message, and is not there when nothing came.
+  window. It goes with the next message, and is not there when nothing came. It stays at its place while new work folds.
 - **What a copy button took lights up** for half a second: the message, the reply, or the code.
+- **A warning, an error, and a hint begin with that word**, `Warning:`, `Error:`, or `Hint:`, as [in the terminal](../DESIGN.md), and their texts stand in one column.
 - **A finished turn ends with one line**: how long it took, what it cost, and the lines that it added and removed.
 - **A message has buttons under the pointer**, below its text: undo from here, fork from here, and copy.
 - **A message shows its images above its text**, and a click opens one large. Other files are named in the message.
@@ -466,6 +469,9 @@ keeps the answer, and `Put in message` copies it to the field. It can be asked w
 
 Replies and Markdown files are drawn the same way: GitHub's Markdown, with tables, task lists, alerts, footnotes,
 strikethrough, and `#123` as a link in a project on GitHub.
+
+- **HTML that GitHub allows is drawn**, such as `<details>`, `<kbd>`, `<sub>`, `<br>`, and tables. It becomes the page's own elements, with none of its styles, classes, or
+  handlers. Any other tag stays text. A picture is a link, since loading it would tell its server that somebody reads the reply.
 
 - **Bold, italic, and inline code have the color of the text around them**, unlike in the terminal. Inline code has a fixed-width font on a quiet ground.
   Links and code blocks have colors.
@@ -849,9 +855,9 @@ question, is withdrawn when that is answered anywhere, and takes no answer in it
 - **It is signed and notarized**, and so are the two macOS `servo` binaries of a release. That
   happens in the release workflow, in a protected environment that waits for the owner's approval
   ([ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)).
-- **It updates itself** with [Sparkle](https://sparkle-project.org), once a day by default and only
+- **It updates itself**, once a day by default and only
   after the owner says yes, from the same releases. An update has to have the owner's Apple
-  signature and Sparkle's own. `update.check` in config turns the daily check off here too.
+  signature and one of the updater's own. Whether that is Tauri's updater or [Sparkle](https://sparkle-project.org) is decided with the first release. `update.check` in config turns the daily check off here too.
 - **Sessions that work go on through it.** When the new version cannot talk to them, the question
   says so first, with their number: they finish their work, and have to be stopped before they can
   be opened again.
@@ -926,11 +932,8 @@ Measured on an M1 with 8 GB, with the app's own signposts, in a test that runs f
 | `⌘K` to its field taking keys | The next frame |
 | Processor use with nothing working | At most 0.1% |
 
-The list of blocks is AppKit's table with one row for each block, which draws its own text with TextKit 2.
-SwiftUI's lists guess the height of rows they have not drawn, so a reply that grows makes them jump, and in a
-prototype SwiftUI inside each row was several times too slow to scroll. Rows are measured away from the main thread
-before the table has them, only those near the window keep their text laid out, and a reply that grows lays out the
-paragraph that changed.
+None of these is measured in CI yet. A row that did not change is not drawn again, a reply that grows draws only its last part, and the newest 200 blocks
+are there at first.
 
 ## Testing
 
@@ -963,19 +966,17 @@ paragraph that changed.
 | Release | Both processors; a notarized app opened on a Mac that never saw it; an update from the version before; an update with a wrong signature is refused |
 | Access | Everything by keyboard; VoiceOver; larger text; more contrast; reduced motion; light and dark |
 
-Unit tests run the recorded sessions of [`servo rpc`](rpc.md#testing) through the app's own types.
-What the app does with sessions runs against a real `servo rpc` with a scripted model, without a window, on Linux
-(`task mac:sessions`). What it draws is drawn into a picture on a Mac (`task mac:test`). These checks run in CI only
-when the app or the protocol changes, within the 10 minute cap.
+`task mac:test` checks the types, runs the unit tests of the page and the shell, and builds the page. What the app does with sessions runs against a real `servo rpc` with a scripted
+model, without a window, on Linux (`task mac:sessions`). CI runs both only when the app or the protocol changes, within the 10 minute cap. How it looks is checked by eye, in the
+page's own scenes (`npm run dev` in `app/page`).
 
 ## Decisions
 
 | Decision | Why |
 |---|---|
-| Native, for macOS first | The owner's choice. The integrations are the reason for an app |
+| For macOS first, with Tauri | The owner's choice. A native one was built and compared: it took more work to look as designed, and its screens would be built again for the web |
 | The first release is setup, the sidebar, and working sessions | The owner's choice. Something small is in use early, and each later part is a release |
 | The app is in this repository, in `app/` | The owner's choice. The protocol and the app that speaks it change together |
-| Each block draws its own text | SwiftUI inside the rows missed the scrolling target in a prototype |
 | A short, sandboxed command can be approved from a notification, once | The owner's choice. It is offered only when all of it is in view, and macOS makes sure that the owner is there |
 | Sessions are grouped by workspace | The owner's choice, after the Copilot app. Other groupings are one menu away |
 | Full parity, voice and the inspector included, before the app is complete | The owner's choice. Nothing has to be looked up in a terminal |
@@ -994,13 +995,12 @@ when the app or the protocol changes, within the 10 minute cap.
 | Servo cannot see a terminal | It is the owner's, with their keys and without a sandbox. A session that could type there would have neither rules nor a sandbox |
 | A pull request can be read and handed to Servo, and nothing else | The owner's choice. Opening one, committing, and merging are asked for in the conversation, or by [auto-merge](auto-merge.md) |
 | A workspace has all its settings on one page | The owner's choice. They were spread over six pages, each with a menu that was easily missed |
-| A card has a fixed place and is slow to press | New output would otherwise move a button under the pointer |
+| A card has a fixed place | New output would otherwise move a button under the pointer |
 | The keyboard reaches a card only on purpose | Typing goes on when a card appears |
 | No default for the global shortcut | `⌃⌥Space` and its like are taken by VoiceOver and by switching keyboards |
 | macOS 26 and later | One look and one set of system calls. The owner's Mac runs it |
 | Its own `servo` inside | Nothing to install first, and an app and a protocol that always fit |
 | Released with every Servo version | One version to think about |
-| Sparkle for updates | It is what Mac apps outside the store use, and checks both signatures |
 
 ## Out of scope
 

@@ -202,7 +202,7 @@ struct Wrapped {
 const WORKING: &str = "Working";
 
 /// How the labels of actions begin, and what the page says while one is done.
-const DOING: [(&str, &str); 31] = [
+const DOING: [(&str, &str); 33] = [
     ("Add", "Adding"),
     ("Approve", "Approving"),
     ("Bring", "Bringing"),
@@ -213,6 +213,7 @@ const DOING: [(&str, &str); 31] = [
     ("End", "Ending"),
     ("Forget", "Forgetting"),
     ("Fork", "Forking"),
+    ("Go", "Going"),
     ("Install", "Installing"),
     ("Log", "Logging"),
     ("Look", "Looking"),
@@ -234,6 +235,7 @@ const DOING: [(&str, &str); 31] = [
     ("Try", "Trying"),
     ("Turn", "Turning"),
     ("Update", "Updating"),
+    ("Use", "Using"),
 ];
 
 /// What the page says while the action `label` names is done: `Turning off` for `Turn off`.
@@ -243,7 +245,7 @@ fn doing(label: &str) -> String {
     let label = label.split(" and ").next().unwrap_or(&label);
     let (verb, rest) = label.split_at(label.find(' ').unwrap_or(label.len()));
     let known = DOING.iter().find(|(says, _)| *says == verb);
-    known.map_or_else(|| WORKING.to_owned(), |(_, does)| format!("{does}{rest}"))
+    known.map_or_else(|| label.to_owned(), |(_, does)| format!("{does}{rest}"))
 }
 
 /// A page that is open.
@@ -425,6 +427,18 @@ impl Pager {
                     .map(|question| question.previewed(text, says))
                     .unwrap_or_default()
             }
+            Got::Copied(said) => {
+                if let Some(question) = &mut self.question {
+                    question.copied(said);
+                }
+                Vec::new()
+            }
+            Got::Unopened(why) => {
+                if let Some(question) = &mut self.question {
+                    question.unopened(&why);
+                }
+                Vec::new()
+            }
             got => self
                 .browser_mut()
                 .map(|browser| browser.got(got))
@@ -493,7 +507,7 @@ impl Pager {
         if let Some(browser) = self.browser_mut() {
             browser.turn(works.then_some(phase));
         }
-        works
+        works | self.question.as_mut().is_some_and(|up| up.turn(phase))
     }
 
     /// Take a click at a cell of the screen.
@@ -883,6 +897,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, pager: &Pager, palette: &P
         return;
     }
     match pager.browser() {
+        Some(browser) if browser.is_bare() => {}
         Some(browser) => crate::browser::draw(frame, area, browser, palette),
         None => draw_text(frame, area, pager, palette),
     }

@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Error, FrontendServices, NoticeKind, PickItem, Result, SessionHandle, SessionId,
-    SlashCommand, StorageAdmin, StoragePart, StorageReport, StoredSize, TrimReport, TrimRequest,
-    TrimmedSession, Warning, grouped, joined, readable_size as size,
+    CommandActivity, CommandDoc, Error, FrontendServices, NoticeKind, PickItem, Result,
+    SessionHandle, SessionId, SlashCommand, StorageAdmin, StoragePart, StorageReport, StoredSize,
+    TrimReport, TrimRequest, TrimmedSession, Warning, grouped, joined, readable_size as size,
 };
 
 use crate::text::{cell, first_word, plain};
@@ -33,6 +33,10 @@ impl SlashCommand for Storage {
 
     fn summary(&self) -> &str {
         "Show the disk space stored sessions take, or trim or keep one"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Measuring disk space").with_form("trim", "Removing old files")
     }
 
     fn opens(&self) -> bool {

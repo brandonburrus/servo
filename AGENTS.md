@@ -33,8 +33,8 @@ Breaking one of these is a design change, not a refactor, and needs an ADR in
 - **Sandboxing is the executor's job**, not the tool's. A different sandbox is a
   different `Executor`.
 - **Plugins depend only on the SDK** (`task deps:rule`), which is MIT. Everything
-  else is FSL-1.1-MIT, except the vendored `scripts/okf/` (Apache-2.0), which stays
-  unmodified.
+  else is FSL-1.1-MIT, except the vendored `scripts/okf/` (Apache-2.0) and the
+  dictionary in `plugins/tui/src/proof/` (`en_US.LICENSE`), which stay unmodified.
 - **Names are prefixed `servo-agent`**, because `servo` is Mozilla's on crates.io.
   The CLI crate is `servo-agent` and its `[[bin]]` is still `servo`.
 - **Releases go through `/release`**, never by hand: no `cargo publish`, release
@@ -115,8 +115,7 @@ Load the skill before the work, not after it goes wrong.
 
 - `clients/`: Swift and TypeScript types of `servo rpc`, written by `task app:types` from
   the schema snapshots. Run it after a wire type changes. `task app:test` tries them.
-- `app/`: the Mac app. `app/Kit` holds `ServoKit`, which draws nothing and is also tested on
-  Linux, and `ServoUI`. `task mac:test`, `mac:sessions`, and `mac:build` check it.
+- `app/`: the Mac app, a Tauri shell around a page. `task mac:test` checks it, and `task mac:build` builds it.
 - `testing/testkit/`: in-process fakes. `testing/e2e/`: real-binary tests, only for
   process behavior.
 - `testing/project-walk/`: cases that hold core's project walk and the sandbox

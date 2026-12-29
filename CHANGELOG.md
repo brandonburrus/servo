@@ -7,6 +7,107 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-29
+
+### Added
+
+- **A model checks commands from the start.** The first setup asks who checks the
+  commands that could change something: a small, cheap model of the same provider
+  (recommended), another model, you, or nobody. Each choice shows an estimated cost and
+  who receives the commands. Without a choice, the small model does it, such as Claude
+  Haiku beside Claude Opus.
+- **Servo in your editor.** `servo acp` runs Servo in the agent panel of Zed, the
+  JetBrains IDEs, and other editors that speak the Agent Client Protocol. Questions and
+  changes show up there, and you can open the same session in a terminal. Commands in
+  the sandbox can no longer write `.zed/settings.json`.
+- **Automations that notice something new.** Besides set times, a run can start when a
+  branch has new commits, files change, one of your sessions ends, or a script finds
+  something. On a Mac you can ask the model for the script. You see all of it before it
+  runs, and a sandbox holds it to the hosts, files, and secrets it asked for.
+  `servo automation test` shows what a check finds and starts nothing.
+- **Twelve more kinds of Mermaid diagrams.** The terminal draws pie, quadrant, Sankey,
+  XY, and radar charts, mindmaps, user journeys, requirement and C4 diagrams, kanban
+  boards, packets, and treemaps.
+- **Notifications from automations.** A run can show you one with `notify`, for example
+  when it found something. `tui.notifications.detached` set to `off` turns them off.
+- **Say how the model should write.** `session.output_instructions` in your config
+  replaces the last line of the system prompt. That line now asks for plain language,
+  with diagrams where they help. An empty text removes it.
+- **The Servo mark behind an empty conversation.** It is faint, turns slowly, and goes
+  away with your first message. `tui.logo` in your config takes `moving`, `still`, or
+  `off`.
+- **More of `servo rpc` for apps.** An app can now hold chats outside a project, limit
+  what one session spends, and send lines of a file with a message. `servo --help` no
+  longer lists the command, which still runs.
+
+### Changed
+
+- **Breaking: `auto` is the default mode.** A model now reviews commands that no rule
+  decides and that do more than read, which costs tokens and some time. To run
+  everything without a review as before, set `"permissions": { "mode": "all" }` in
+  `~/.servo/config.json`. If no model can review, a session starts in `manual` and says
+  why, and `servo run` stops before it sends anything, so name a mode with
+  `--permissions` in scripts.
+- **Breaking: automations ask before commands.** One without `permissions` in its file
+  now runs in `manual`, unless your config sets the mode `all`. It waits for your answer
+  to each command that no rule allows. Allow the commands it needs, or write
+  `permissions: all` in its file.
+- **Breaking: a project can't choose `all`.** `permissions.mode` set to `all` in a
+  project's `.servo.json` is an error unless your own config says `all` too.
+- **Breaking: plugins must be rebuilt for 0.24.** Plugins and applications built
+  against `servo-agent-sdk` 0.23 need to depend on 0.24 and be rebuilt to work with
+  this release.
+- **`servo run` looks like the conversation.** In a terminal it lists every command with
+  its result and time, shows the last lines of a failed one, formats the answer as it
+  arrives, and ends with the time and cost. Output to a file or another program stays
+  plain, and `--json` is the same as before.
+- **Diagrams with colors and closed edges.** Each kind of node has its color, and
+  decisions have round corners that meet their sides.
+- **Much faster with large sessions.** On Linux, opening a session of 3,000 turns went
+  from 1.8 to 1.1 seconds, `servo usage` over 1 GB of sessions from 10.9 to 1.9 seconds,
+  and a command that prints 100 MB from 5.8 to 2.4 seconds.
+- **Faster menus that show their progress.** Turning off a plugin or choosing a theme no
+  longer searches a large project again and again. What takes longer than a moment shows
+  that it is at work.
+- **Changed skills keep the prompt cache.** When a skill, an agent, a command, or an
+  `AGENTS.md` changes, a reloaded or resumed session keeps its system prompt and tells
+  the model what changed. It no longer pays for the whole conversation again, and Claude
+  keeps its earlier thinking. A session from before this release gets a new prompt once.
+- **`servo usage` reads less.** A session that closes keeps its totals beside its log, so
+  a report no longer reads the whole conversation. Sessions closed by older versions are
+  still read in full.
+- **`/auto-merge` starts fixing earlier.** The model starts at the first failed check or
+  review comment and pushes its fixes together once the running checks are done. The
+  line under the prompt counts them, such as `✕2 ◜ 18/21`.
+- **Decision models only review commands.** A model that its provider marks as one, such
+  as Jev, can't be chosen for a conversation. `/permissions` lists it as a reviewer.
+
+### Removed
+
+- **No note about the previous session.** After `/new`, `/clear`, or a switch, the next
+  session no longer starts with a line that names the one before. `/sessions` lists it.
+
+### Fixed
+
+- **Shift in words on a Mac.** Some fonts draw `⇧` as a thin outline, so keys held with
+  Shift now show as `Shift+Enter`. The other keys keep their symbols.
+- **`/auto-merge` in SHA-256 repositories.** It could not open or push a pull request
+  in a Git repository that uses SHA-256. If opening one fails, Servo can now try again
+  after your next message.
+
+### Security
+
+- **Breaking: `sudo` is refused.** So are a few commands that can destroy a system: deleting
+  `/`, your home folder, or a system folder, erasing a disk, and shutting down. This
+  holds in every mode. A rule in your own config that spells one out, such as
+  `"sudo": "ask"`, takes it back. Everyday commands such as `rm -rf build` run as before.
+
+### Added
+
+- **Automations can notify you.** Ask for it in the task, such as "notify me when a
+  build fails", and the run shows a system notification with its own text. Before,
+  the sandbox stopped a run that tried.
+
 ## [0.23.0] - 2026-12-28
 
 ### Added
@@ -2168,7 +2269,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/brandonburrus/servo/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/brandonburrus/servo/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/brandonburrus/servo/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/brandonburrus/servo/compare/v0.20.0...v0.21.0

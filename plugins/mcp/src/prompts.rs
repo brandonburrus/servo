@@ -8,8 +8,8 @@ use async_trait::async_trait;
 use rmcp::model::{ContentBlock, GetPromptResult, Role};
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    CommandSpec, Error, FrontendServices, Result, SessionHandle, SlashCommand, SlashCommandEntry,
-    SlashCommandOptions, SlashCommandSource, Warning, reference_block,
+    CommandActivity, CommandSpec, Error, FrontendServices, Result, SessionHandle, SlashCommand,
+    SlashCommandEntry, SlashCommandOptions, SlashCommandSource, Warning, reference_block,
 };
 
 use crate::connection::{Connections, Server};
@@ -174,6 +174,10 @@ impl SlashCommand for PromptCommand {
 
     fn summary(&self) -> &str {
         &self.summary
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new(format!("Getting the prompt from {}", self.server.name()))
     }
 
     fn usage(&self) -> &str {

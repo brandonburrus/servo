@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Completion, FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand,
+    CommandActivity, CommandDoc, Completion, FrontendServices, NoticeKind, Result, SessionHandle,
+    SlashCommand,
 };
 
 use crate::form;
@@ -32,6 +33,14 @@ impl SlashCommand for GoalSlash {
 
     fn summary(&self) -> &str {
         SUMMARY
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening the goal")
+            .with_argument("Setting the goal")
+            .with_form("pause", "Pausing the goal")
+            .with_form("resume", "Resuming the goal")
+            .with_form("end", "Ending the goal")
     }
 
     fn usage(&self) -> &str {

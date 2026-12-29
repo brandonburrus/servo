@@ -1722,6 +1722,70 @@ extension Servo {
         }
     }
 
+    /// A branch's pull request.
+    public struct BranchPull: Codable, Hashable, Sendable {
+        public var branch: Swift.String
+        public var number: Swift.UInt64
+        public var state: Servo.PullState
+        /// On one line. Whoever opened the pull request wrote it.
+        public var title: Swift.String
+        /// The page of it at the host of the repository.
+        public var url: Swift.String
+
+        public init(
+            branch: Swift.String,
+            number: Swift.UInt64,
+            state: Servo.PullState,
+            title: Swift.String,
+            url: Swift.String
+        ) {
+            self.branch = branch
+            self.number = number
+            self.state = state
+            self.title = title
+            self.url = url
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case branch
+            case number
+            case state
+            case title
+            case url
+        }
+    }
+
+    /// The pull requests of a project's branches, as they were at most 5 minutes ago.
+    public struct BranchPulls: Codable, Hashable, Sendable {
+        /// The newest one of each branch, by the name of the branch.
+        public var pulls: [Servo.BranchPull]
+        /// What went wrong, when `why` is `failed`.
+        public var reason: Swift.String?
+        /// `owner/name`, once the project is known to have a repository on GitHub.
+        public var repository: Swift.String?
+        /// Why there are none to show, when that is not because there are none.
+        public var why: Servo.NoPulls?
+
+        public init(
+            pulls: [Servo.BranchPull],
+            reason: Swift.String? = nil,
+            repository: Swift.String? = nil,
+            why: Servo.NoPulls? = nil
+        ) {
+            self.pulls = pulls
+            self.reason = reason
+            self.repository = repository
+            self.why = why
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case pulls
+            case reason
+            case repository
+            case why
+        }
+    }
+
     /// What a `PageContent::Browser` lists.
     ///
     /// Rows are named by their place in `rows` everywhere: in `BrowserRow::under`, in
@@ -1729,6 +1793,9 @@ extension Servo {
     public struct Browser: Codable, Hashable, Sendable {
         /// What can be done on the page whatever row the person is on.
         public var actions: [Servo.PageAction]
+        /// Whether it is there only to ask on, and shows nothing itself. What was on screen
+        /// before stays around what is asked.
+        public var bare: Swift.Bool
         /// What the cells of a row are, in order.
         public var columns: [Servo.BrowserColumn]
         /// What the page says while it has no rows.
@@ -1746,6 +1813,7 @@ extension Servo {
 
         public init(
             actions: [Servo.PageAction] = [],
+            bare: Swift.Bool = false,
             columns: [Servo.BrowserColumn] = [],
             empty: [Servo.PagePart] = [],
             facts: [Servo.BrowserCell] = [],
@@ -1755,6 +1823,7 @@ extension Servo {
             views: [Servo.BrowserView]
         ) {
             self.actions = actions
+            self.bare = bare
             self.columns = columns
             self.empty = empty
             self.facts = facts
@@ -1766,6 +1835,7 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case actions
+            case bare
             case columns
             case empty
             case facts
@@ -1778,6 +1848,7 @@ extension Servo {
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             actions = try box.decodeIfPresent([Servo.PageAction].self, forKey: .actions) ?? []
+            bare = try box.decodeIfPresent(Swift.Bool.self, forKey: .bare) ?? false
             columns = try box.decodeIfPresent([Servo.BrowserColumn].self, forKey: .columns) ?? []
             empty = try box.decodeIfPresent([Servo.PagePart].self, forKey: .empty) ?? []
             facts = try box.decodeIfPresent([Servo.BrowserCell].self, forKey: .facts) ?? []
@@ -1790,6 +1861,7 @@ extension Servo {
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if actions != [] { try box.encode(actions, forKey: .actions) }
+            if bare != false { try box.encode(bare, forKey: .bare) }
             if columns != [] { try box.encode(columns, forKey: .columns) }
             if empty != [] { try box.encode(empty, forKey: .empty) }
             if facts != [] { try box.encode(facts, forKey: .facts) }
@@ -2166,6 +2238,12 @@ extension Servo {
         public init(rawValue: Swift.String) {
             self.rawValue = rawValue
         }
+    }
+
+    /// Wait for the code no longer, if one was given.
+    public struct CancelGitHubSignIn: Codable, Hashable, Sendable {
+
+        public init() {}
     }
 
     /// Cancel the slash command this client is running. One that does not allow it is
@@ -3034,6 +3112,59 @@ extension Servo {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if end != false { try box.encode(end, forKey: .end) }
             try box.encode(handle, forKey: .handle)
+        }
+    }
+
+    /// What a `SlashCommand` does, in the words a surface shows while it runs.
+    ///
+    /// It is data rather than a function, so that a surface in another process has the words
+    /// before the command begins. Each begins with a verb in its `-ing` form and names the thing:
+    ///
+    /// ```
+    /// # use servo_agent_sdk::CommandActivity;
+    /// let jobs = CommandActivity::new("Opening background jobs")
+    ///     .with_form("logs", "Reading the log")
+    ///     .with_form("kill", "Stopping {}");
+    /// assert_eq!(jobs.of(""), "Opening background jobs");
+    /// assert_eq!(jobs.of("logs dev --tail 5"), "Reading the log");
+    /// assert_eq!(jobs.of("kill dev"), "Stopping dev");
+    /// ```
+    public struct CommandActivity: Codable, Hashable, Sendable {
+        /// What it does with words after its name that begin no form. `{}` stands for them.
+        public var argument: Swift.String?
+        /// What each of its forms does.
+        public var forms: [Servo.FormActivity]
+        /// What it does with nothing after its name.
+        public var text: Swift.String
+
+        public init(
+            argument: Swift.String? = nil,
+            forms: [Servo.FormActivity] = [],
+            text: Swift.String
+        ) {
+            self.argument = argument
+            self.forms = forms
+            self.text = text
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case argument
+            case forms
+            case text
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            argument = try box.decodeIfPresent(Swift.String.self, forKey: .argument)
+            forms = try box.decodeIfPresent([Servo.FormActivity].self, forKey: .forms) ?? []
+            text = try box.decode(Swift.String.self, forKey: .text)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(argument, forKey: .argument)
+            if forms != [] { try box.encode(forms, forKey: .forms) }
+            try box.encode(text, forKey: .text)
         }
     }
 
@@ -9632,6 +9763,27 @@ extension Servo {
         }
     }
 
+    /// What one form of a slash command does. See `CommandActivity`.
+    public struct FormActivity: Codable, Hashable, Sendable {
+        /// The first word of its arguments: `kill`.
+        public var form: Swift.String
+        /// What it does. `{}` stands for the words after the form.
+        public var text: Swift.String
+
+        public init(
+            form: Swift.String,
+            text: Swift.String
+        ) {
+            self.form = form
+            self.text = text
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case form
+            case text
+        }
+    }
+
     /// One of several lines to type in.
     public struct FormField: Codable, Hashable, Sendable {
         /// What could be typed, shown while it is empty.
@@ -10006,6 +10158,142 @@ extension Servo {
             case description
             case name
             case parameters
+        }
+    }
+
+    /// What the owner enters on GitHub, and where.
+    public struct GitHubCode: Codable, Hashable, Sendable {
+        public var code: Swift.String
+        /// For how many seconds it is good.
+        public var expiresIn: Swift.UInt64
+        /// The page of GitHub that takes it, for the app to open.
+        public var url: Swift.String
+
+        public init(
+            code: Swift.String,
+            expiresIn: Swift.UInt64,
+            url: Swift.String
+        ) {
+            self.code = code
+            self.expiresIn = expiresIn
+            self.url = url
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case code
+            case expiresIn = "expires_in"
+            case url
+        }
+    }
+
+    /// Why nobody is signed in after a `SignInToGitHub`.
+    public enum GitHubSignInProblem: RawRepresentable, Codable, Hashable, Sendable {
+        case unreachable
+        /// The code was not entered in time.
+        case expired
+        /// The owner said no on GitHub.
+        case denied
+        /// The sign-in could not be put in the keychain. The `reason` has more.
+        case notKept
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "unreachable": self = .unreachable
+            case "expired": self = .expired
+            case "denied": self = .denied
+            case "not_kept": self = .notKept
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .unreachable: "unreachable"
+            case .expired: "expired"
+            case .denied: "denied"
+            case .notKept: "not_kept"
+            case .newer(let word): word
+            }
+        }
+    }
+
+    /// A sign-in is over: `login` is signed in, or it `failed`.
+    public struct GitHubSignedIn: Codable, Hashable, Sendable {
+        public var failed: Servo.GitHubSignInProblem?
+        public var login: Swift.String?
+        /// What went wrong, in words.
+        public var reason: Swift.String?
+
+        public init(
+            failed: Servo.GitHubSignInProblem? = nil,
+            login: Swift.String? = nil,
+            reason: Swift.String? = nil
+        ) {
+            self.failed = failed
+            self.login = login
+            self.reason = reason
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case failed
+            case login
+            case reason
+        }
+    }
+
+    /// How Servo stands with GitHub.
+    public struct GitHubStanding: Codable, Hashable, Sendable {
+        /// Where the owner picks the private repositories that Servo's sign-in may reach.
+        public var chooseUrl: Swift.String
+        /// The name of the account, when it is known.
+        public var login: Swift.String?
+        public var via: Servo.GitHubVia
+
+        public init(
+            chooseUrl: Swift.String,
+            login: Swift.String? = nil,
+            via: Servo.GitHubVia
+        ) {
+            self.chooseUrl = chooseUrl
+            self.login = login
+            self.via = via
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case chooseUrl = "choose_url"
+            case login
+            case via
+        }
+    }
+
+    /// Whose login is used for `github.com`.
+    public enum GitHubVia: RawRepresentable, Codable, Hashable, Sendable {
+        case none
+        /// The sign-in that Servo keeps.
+        case servo
+        /// The one of the `gh` program.
+        case gh
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "none": self = .none
+            case "servo": self = .servo
+            case "gh": self = .gh
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .none: "none"
+            case .servo: "servo"
+            case .gh: "gh"
+            case .newer(let word): word
+            }
         }
     }
 
@@ -11262,6 +11550,22 @@ extension Servo {
         }
     }
 
+    /// Find the pull request of each branch of a project.
+    public struct ListPulls: Codable, Hashable, Sendable {
+        /// As `Workspace::root` has it, or a worktree of one.
+        public var root: Swift.String
+
+        public init(
+            root: Swift.String
+        ) {
+            self.root = root
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case root
+        }
+    }
+
     /// The stored sessions, newest first. An agent's is found through the session that started it.
     public struct ListSessions: Codable, Hashable, Sendable {
         /// Those that come after this one, which is the last of the page before.
@@ -11394,6 +11698,36 @@ extension Servo {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if project != [] { try box.encode(project, forKey: .project) }
             if session != [] { try box.encode(session, forKey: .session) }
+        }
+    }
+
+    /// What an empty conversation has behind it.
+    public enum Logo: RawRepresentable, Codable, Hashable, Sendable {
+        /// The mark, swaying and turning.
+        case moving
+        /// The mark in one pose.
+        case still
+        /// Nothing.
+        case off
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "moving": self = .moving
+            case "still": self = .still
+            case "off": self = .off
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .moving: "moving"
+            case .still: "still"
+            case .off: "off"
+            case .newer(let word): word
+            }
         }
     }
 
@@ -12267,6 +12601,48 @@ extension Servo {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encodeIfPresent(cwd, forKey: .cwd)
             if worktree != Servo.WorktreeChoice.auto { try box.encode(worktree, forKey: .worktree) }
+        }
+    }
+
+    /// Why a project's pull requests are not shown.
+    public enum NoPulls: RawRepresentable, Codable, Hashable, Sendable {
+        /// The `github` plugin is off there.
+        case off
+        /// The owner has not trusted the project, whose files say which repository is asked.
+        case untrusted
+        /// It has no repository on GitHub.
+        case noRepository
+        /// Nobody is signed in to GitHub.
+        case signedOut
+        /// GitHub does not show the repository to this sign-in, or it is gone.
+        case notVisible
+        /// Something else, or a reason that this build does not know.
+        case failed
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "off": self = .off
+            case "untrusted": self = .untrusted
+            case "no_repository": self = .noRepository
+            case "signed_out": self = .signedOut
+            case "not_visible": self = .notVisible
+            case "failed": self = .failed
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .off: "off"
+            case .untrusted: "untrusted"
+            case .noRepository: "no_repository"
+            case .signedOut: "signed_out"
+            case .notVisible: "not_visible"
+            case .failed: "failed"
+            case .newer(let word): word
+            }
         }
     }
 
@@ -13257,30 +13633,73 @@ extension Servo {
         public var label: Swift.String
         /// What there is to know of it, beside it.
         public var note: Swift.String
+        /// The `https` address that choosing it opens in the browser. The question stays up then,
+        /// and the command hears nothing of it.
+        public var opens: Swift.String?
 
         public init(
             label: Swift.String,
-            note: Swift.String = ""
+            note: Swift.String = "",
+            opens: Swift.String? = nil
         ) {
             self.label = label
             self.note = note
+            self.opens = opens
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case label
             case note
+            case opens
         }
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             label = try box.decode(Swift.String.self, forKey: .label)
             note = try box.decodeIfPresent(Swift.String.self, forKey: .note) ?? ""
+            opens = try box.decodeIfPresent(Swift.String.self, forKey: .opens)
         }
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encode(label, forKey: .label)
             if note != "" { try box.encode(note, forKey: .note) }
+            try box.encodeIfPresent(opens, forKey: .opens)
+        }
+    }
+
+    /// A code for the person to enter somewhere else, such as on a web page.
+    ///
+    /// The surface puts it on the clipboard once it shows it, says so beside it, and does it
+    /// again when the person clicks on it. So it is never a secret.
+    public struct PageCode: Codable, Hashable, Sendable {
+        public var text: Swift.String
+        /// What there is to know of it, under it.
+        public var under: [Servo.PagePart]
+
+        public init(
+            text: Swift.String,
+            under: [Servo.PagePart] = []
+        ) {
+            self.text = text
+            self.under = under
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case text
+            case under
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            text = try box.decode(Swift.String.self, forKey: .text)
+            under = try box.decodeIfPresent([Servo.PagePart].self, forKey: .under) ?? []
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(text, forKey: .text)
+            if under != [] { try box.encode(under, forKey: .under) }
         }
     }
 
@@ -13521,6 +13940,8 @@ extension Servo {
         case note(Note)
         /// Markdown, drawn as a reply is.
         case markdown(Markdown)
+        /// Words of several colours, some of which can lead to an address.
+        case spans(Spans)
         /// A line across the page.
         case rule
         /// What the parts after it are about.
@@ -13603,6 +14024,21 @@ extension Servo {
 
             private enum CodingKeys: Swift.String, CodingKey {
                 case text
+            }
+        }
+
+        /// Words of several colours, some of which can lead to an address.
+        public struct Spans: Codable, Hashable, Sendable {
+            public var spans: [Servo.PromptAdornmentSpan]
+
+            public init(
+                spans: [Servo.PromptAdornmentSpan]
+            ) {
+                self.spans = spans
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case spans
             }
         }
 
@@ -14018,6 +14454,7 @@ extension Servo {
             case "text": self = .text(try Text(from: decoder))
             case "note": self = .note(try Note(from: decoder))
             case "markdown": self = .markdown(try Markdown(from: decoder))
+            case "spans": self = .spans(try Spans(from: decoder))
             case "rule": self = .rule
             case "heading": self = .heading(try Heading(from: decoder))
             case "field": self = .field(try Field(from: decoder))
@@ -14047,6 +14484,10 @@ extension Servo {
             case .markdown(let it):
                 var box = encoder.container(keyedBy: CodingKeys.self)
                 try box.encode("markdown", forKey: .type)
+                try it.encode(to: encoder)
+            case .spans(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("spans", forKey: .type)
                 try it.encode(to: encoder)
             case .rule:
                 var box = encoder.container(keyedBy: CodingKeys.self)
@@ -14109,6 +14550,8 @@ extension Servo {
     /// a `form` it has that instead.
     public struct PageQuestion: Codable, Hashable, Sendable {
         public var choices: [Servo.PageChoice]
+        /// A code that the person takes somewhere else, under the text.
+        public var code: Servo.PageCode?
         /// Why the last answer was not taken. To refuse one is to ask again with this.
         public var error: Swift.String?
         public var field: Servo.PageField?
@@ -14128,9 +14571,12 @@ extension Servo {
         /// What answering does, in a word, such as `Save`. The surface has its own when there
         /// is none.
         public var verb: Swift.String?
+        /// What goes on while the question is up and can end it, in a line under the choices.
+        public var waits: [Servo.PromptAdornmentSpan]
 
         public init(
             choices: [Servo.PageChoice] = [],
+            code: Servo.PageCode? = nil,
             error: Swift.String? = nil,
             field: Servo.PageField? = nil,
             form: Servo.PageForm? = nil,
@@ -14139,9 +14585,11 @@ extension Servo {
             start: Swift.Int = 0,
             text: [Servo.PagePart] = [],
             title: Swift.String = "",
-            verb: Swift.String? = nil
+            verb: Swift.String? = nil,
+            waits: [Servo.PromptAdornmentSpan] = []
         ) {
             self.choices = choices
+            self.code = code
             self.error = error
             self.field = field
             self.form = form
@@ -14151,10 +14599,12 @@ extension Servo {
             self.text = text
             self.title = title
             self.verb = verb
+            self.waits = waits
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case choices
+            case code
             case error
             case field
             case form
@@ -14164,11 +14614,13 @@ extension Servo {
             case text
             case title
             case verb
+            case waits
         }
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             choices = try box.decodeIfPresent([Servo.PageChoice].self, forKey: .choices) ?? []
+            code = try box.decodeIfPresent(Servo.PageCode.self, forKey: .code)
             error = try box.decodeIfPresent(Swift.String.self, forKey: .error)
             field = try box.decodeIfPresent(Servo.PageField.self, forKey: .field)
             form = try box.decodeIfPresent(Servo.PageForm.self, forKey: .form)
@@ -14178,11 +14630,13 @@ extension Servo {
             text = try box.decodeIfPresent([Servo.PagePart].self, forKey: .text) ?? []
             title = try box.decodeIfPresent(Swift.String.self, forKey: .title) ?? ""
             verb = try box.decodeIfPresent(Swift.String.self, forKey: .verb)
+            waits = try box.decodeIfPresent([Servo.PromptAdornmentSpan].self, forKey: .waits) ?? []
         }
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if choices != [] { try box.encode(choices, forKey: .choices) }
+            try box.encodeIfPresent(code, forKey: .code)
             try box.encodeIfPresent(error, forKey: .error)
             try box.encodeIfPresent(field, forKey: .field)
             try box.encodeIfPresent(form, forKey: .form)
@@ -14192,6 +14646,7 @@ extension Servo {
             if text != [] { try box.encode(text, forKey: .text) }
             if title != "" { try box.encode(title, forKey: .title) }
             try box.encodeIfPresent(verb, forKey: .verb)
+            if waits != [] { try box.encode(waits, forKey: .waits) }
         }
     }
 
@@ -15322,15 +15777,25 @@ extension Servo {
         public var editingMode: Servo.EditingMode
         /// How the keys that the surface teaches are named.
         public var keyNames: Servo.KeyNames
+        /// What an empty conversation has behind it.
+        public var logo: Servo.Logo
         /// The most options a completion list shows at once, or 0 for no list.
         public var maxCompletions: Swift.Int
         /// The most columns the conversation takes, or `None` for all there are.
         public var maxWidth: Swift.Int?
+        /// Whether new text fades in, and what is only news fades out.
+        public var motion: Swift.Bool
         /// What the person is told while they look elsewhere, and how. A host from before it
         /// had this says nothing of it.
         public var notifications: Servo.Notifications?
+        /// The lights around the prompt.
+        public var promptLights: Servo.PromptLights
+        /// Whether misspelled words of a message are marked.
+        public var spelling: Swift.Bool
         /// What a line sent while a turn runs does by default.
         public var submitWhileRunning: Servo.SubmitWhileRunning
+        /// Whether the terminal's tab says how the session stands.
+        public var tabStatus: Swift.Bool
         /// How much of a thought the surface shows while the model has it.
         public var thinking: Servo.ThinkingVerbosity
         /// Whether an empty conversation shows a tip.
@@ -15343,10 +15808,15 @@ extension Servo {
             diffTint: Swift.Bool = true,
             editingMode: Servo.EditingMode,
             keyNames: Servo.KeyNames = Servo.KeyNames.auto,
+            logo: Servo.Logo = Servo.Logo.moving,
             maxCompletions: Swift.Int = 8,
             maxWidth: Swift.Int? = nil,
+            motion: Swift.Bool = true,
             notifications: Servo.Notifications? = nil,
+            promptLights: Servo.PromptLights = Servo.PromptLights.monotone,
+            spelling: Swift.Bool = true,
             submitWhileRunning: Servo.SubmitWhileRunning,
+            tabStatus: Swift.Bool = true,
             thinking: Servo.ThinkingVerbosity = Servo.ThinkingVerbosity.line,
             tips: Swift.Bool = true,
             transcript: Servo.TranscriptVerbosity
@@ -15355,10 +15825,15 @@ extension Servo {
             self.diffTint = diffTint
             self.editingMode = editingMode
             self.keyNames = keyNames
+            self.logo = logo
             self.maxCompletions = maxCompletions
             self.maxWidth = maxWidth
+            self.motion = motion
             self.notifications = notifications
+            self.promptLights = promptLights
+            self.spelling = spelling
             self.submitWhileRunning = submitWhileRunning
+            self.tabStatus = tabStatus
             self.thinking = thinking
             self.tips = tips
             self.transcript = transcript
@@ -15369,10 +15844,15 @@ extension Servo {
             case diffTint = "diff_tint"
             case editingMode = "editing_mode"
             case keyNames = "key_names"
+            case logo
             case maxCompletions = "max_completions"
             case maxWidth = "max_width"
+            case motion
             case notifications
+            case promptLights = "prompt_lights"
+            case spelling
             case submitWhileRunning = "submit_while_running"
+            case tabStatus = "tab_status"
             case thinking
             case tips
             case transcript
@@ -15384,10 +15864,15 @@ extension Servo {
             diffTint = try box.decodeIfPresent(Swift.Bool.self, forKey: .diffTint) ?? true
             editingMode = try box.decode(Servo.EditingMode.self, forKey: .editingMode)
             keyNames = try box.decodeIfPresent(Servo.KeyNames.self, forKey: .keyNames) ?? Servo.KeyNames.auto
+            logo = try box.decodeIfPresent(Servo.Logo.self, forKey: .logo) ?? Servo.Logo.moving
             maxCompletions = try box.decodeIfPresent(Swift.Int.self, forKey: .maxCompletions) ?? 8
             maxWidth = try box.decodeIfPresent(Swift.Int.self, forKey: .maxWidth)
+            motion = try box.decodeIfPresent(Swift.Bool.self, forKey: .motion) ?? true
             notifications = try box.decodeIfPresent(Servo.Notifications.self, forKey: .notifications)
+            promptLights = try box.decodeIfPresent(Servo.PromptLights.self, forKey: .promptLights) ?? Servo.PromptLights.monotone
+            spelling = try box.decodeIfPresent(Swift.Bool.self, forKey: .spelling) ?? true
             submitWhileRunning = try box.decode(Servo.SubmitWhileRunning.self, forKey: .submitWhileRunning)
+            tabStatus = try box.decodeIfPresent(Swift.Bool.self, forKey: .tabStatus) ?? true
             thinking = try box.decodeIfPresent(Servo.ThinkingVerbosity.self, forKey: .thinking) ?? Servo.ThinkingVerbosity.line
             tips = try box.decodeIfPresent(Swift.Bool.self, forKey: .tips) ?? true
             transcript = try box.decode(Servo.TranscriptVerbosity.self, forKey: .transcript)
@@ -15399,10 +15884,15 @@ extension Servo {
             if diffTint != true { try box.encode(diffTint, forKey: .diffTint) }
             try box.encode(editingMode, forKey: .editingMode)
             if keyNames != Servo.KeyNames.auto { try box.encode(keyNames, forKey: .keyNames) }
+            if logo != Servo.Logo.moving { try box.encode(logo, forKey: .logo) }
             if maxCompletions != 8 { try box.encode(maxCompletions, forKey: .maxCompletions) }
             try box.encodeIfPresent(maxWidth, forKey: .maxWidth)
+            if motion != true { try box.encode(motion, forKey: .motion) }
             try box.encodeIfPresent(notifications, forKey: .notifications)
+            if promptLights != Servo.PromptLights.monotone { try box.encode(promptLights, forKey: .promptLights) }
+            if spelling != true { try box.encode(spelling, forKey: .spelling) }
             try box.encode(submitWhileRunning, forKey: .submitWhileRunning)
+            if tabStatus != true { try box.encode(tabStatus, forKey: .tabStatus) }
             if thinking != Servo.ThinkingVerbosity.line { try box.encode(thinking, forKey: .thinking) }
             if tips != true { try box.encode(tips, forKey: .tips) }
             try box.encode(transcript, forKey: .transcript)
@@ -15633,6 +16123,36 @@ extension Servo {
             case cwd
             case parts
             case sections
+        }
+    }
+
+    /// The lights that go around the border of the terminal's prompt.
+    public enum PromptLights: RawRepresentable, Codable, Hashable, Sendable {
+        /// A plain border.
+        case none
+        /// Two lights of one color, with a trail of the same while a turn runs.
+        case monotone
+        /// The same lights, with a trail in the colors of the rainbow.
+        case rainbow
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "none": self = .none
+            case "monotone": self = .monotone
+            case "rainbow": self = .rainbow
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .none: "none"
+            case .monotone: "monotone"
+            case .rainbow: "rainbow"
+            case .newer(let word): word
+            }
         }
     }
 
@@ -16140,6 +16660,39 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case markdown
+        }
+    }
+
+    public enum PullState: RawRepresentable, Codable, Hashable, Sendable {
+        case draft
+        case open
+        case merged
+        case closed
+        /// One that this build does not know.
+        case other
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "draft": self = .draft
+            case "open": self = .open
+            case "merged": self = .merged
+            case "closed": self = .closed
+            case "other": self = .other
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .draft: "draft"
+            case .open: "open"
+            case .merged: "merged"
+            case .closed: "closed"
+            case .other: "other"
+            case .newer(let word): word
+            }
         }
     }
 
@@ -17041,6 +17594,12 @@ extension Servo {
             case path
             case seen
         }
+    }
+
+    /// Ask whose login Servo reads GitHub with.
+    public struct ReadGitHub: Codable, Hashable, Sendable {
+
+        public init() {}
     }
 
     /// Read the models the session could ask, as
@@ -19726,6 +20285,18 @@ extension Servo {
         }
     }
 
+    /// Begin to sign in. `GitHubSignedIn` says how it went. One that is under way ends without it.
+    public struct SignInToGitHub: Codable, Hashable, Sendable {
+
+        public init() {}
+    }
+
+    /// Forget Servo's sign-in on this computer. The owner withdraws it on GitHub.
+    public struct SignOutOfGitHub: Codable, Hashable, Sendable {
+
+        public init() {}
+    }
+
     public struct SkillBlock: Codable, Hashable, Sendable {
         public var name: Swift.String
 
@@ -19819,6 +20390,9 @@ extension Servo {
 
     /// One slash command, with what a surface needs before it runs it.
     public struct SlashState: Codable, Hashable, Sendable {
+        /// What it does, for the line that says so while it runs. A host from before there was
+        /// one says nothing.
+        public var activity: Servo.CommandActivity?
         /// The other spellings it answers to.
         public var aliases: [Swift.String]
         /// Whether `CancelSlash` stops it.
@@ -19846,6 +20420,7 @@ extension Servo {
         public var usage: Swift.String
 
         public init(
+            activity: Servo.CommandActivity? = nil,
             aliases: [Swift.String] = [],
             cancellable: Swift.Bool,
             details: Swift.String = "",
@@ -19859,6 +20434,7 @@ extension Servo {
             topic: Servo.HelpTopic? = nil,
             usage: Swift.String = ""
         ) {
+            self.activity = activity
             self.aliases = aliases
             self.cancellable = cancellable
             self.details = details
@@ -19874,6 +20450,7 @@ extension Servo {
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case activity
             case aliases
             case cancellable
             case details
@@ -19890,6 +20467,7 @@ extension Servo {
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
+            activity = try box.decodeIfPresent(Servo.CommandActivity.self, forKey: .activity)
             aliases = try box.decodeIfPresent([Swift.String].self, forKey: .aliases) ?? []
             cancellable = try box.decode(Swift.Bool.self, forKey: .cancellable)
             details = try box.decodeIfPresent(Swift.String.self, forKey: .details) ?? ""
@@ -19906,6 +20484,7 @@ extension Servo {
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(activity, forKey: .activity)
             if aliases != [] { try box.encode(aliases, forKey: .aliases) }
             try box.encode(cancellable, forKey: .cancellable)
             if details != "" { try box.encode(details, forKey: .details) }
@@ -23046,6 +23625,7 @@ extension Servo {
     /// What `servo rpc` tells an app.
     public enum Notification: Hashable, Sendable {
         case filesChanged(Servo.FilesChanged)
+        case githubSignedIn(Servo.GitHubSignedIn)
         case piece(Servo.Piece)
         case sessionsChanged(Servo.SessionsChanged)
         case sessionsEnded(Servo.SessionEnded)
@@ -23064,6 +23644,7 @@ extension Servo {
         init(method: Swift.String, from params: any Decoder) throws {
             switch method {
             case "files.changed": self = .filesChanged(try Servo.FilesChanged(from: params))
+            case "github.signed_in": self = .githubSignedIn(try Servo.GitHubSignedIn(from: params))
             case "piece": self = .piece(try Servo.Piece(from: params))
             case "sessions.changed": self = .sessionsChanged(try Servo.SessionsChanged(from: params))
             case "sessions.ended": self = .sessionsEnded(try Servo.SessionEnded(from: params))
@@ -23161,6 +23742,26 @@ extension Servo.ListFolders: ServoCall {
 extension Servo.OpenFolder: ServoCall {
     public static let method = "folders.open"
     public typealias Reply = Servo.FolderRoot
+}
+
+extension Servo.CancelGitHubSignIn: ServoCall {
+    public static let method = "github.cancel"
+    public typealias Reply = Servo.EmptyResult
+}
+
+extension Servo.SignInToGitHub: ServoCall {
+    public static let method = "github.sign_in"
+    public typealias Reply = Servo.GitHubCode
+}
+
+extension Servo.SignOutOfGitHub: ServoCall {
+    public static let method = "github.sign_out"
+    public typealias Reply = Servo.EmptyResult
+}
+
+extension Servo.ReadGitHub: ServoCall {
+    public static let method = "github.status"
+    public typealias Reply = Servo.GitHubStanding
 }
 
 extension Servo.Hello: ServoCall {
@@ -23406,6 +24007,11 @@ extension Servo.CreateWorkspace: ServoCall {
 extension Servo.ListWorkspaces: ServoCall {
     public static let method = "workspaces.list"
     public typealias Reply = Servo.Workspaces
+}
+
+extension Servo.ListPulls: ServoCall {
+    public static let method = "workspaces.pulls"
+    public typealias Reply = Servo.BranchPulls
 }
 
 extension Servo.SetWorkspace: ServoCall {

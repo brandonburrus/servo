@@ -251,7 +251,7 @@ async fn a_thought_that_was_over_already_says_no_time() {
     let session = at_work(&log.written(9_000), Moment::default().with_live(live));
     let mut app = joined(&session).await;
     app.spin();
-    assert_eq!(app.status, Status::Working);
+    assert_eq!(app.status, Status::Writing);
     let rows = everything(&mut app).join("\n");
     assert!(rows.contains("It rains."), "{rows}");
     assert!(!rows.contains("Thought for"), "{rows}");

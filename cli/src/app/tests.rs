@@ -122,7 +122,7 @@ fn the_theme_comes_from_the_user_config_and_a_bad_one_leaves_the_default() {
     assert_eq!(tui_of(&sources).theme.name(), "light-high-contrast");
 
     let quiet = tree(&[]);
-    assert_eq!(tui_of(&Sources::new(quiet.path())).theme.name(), "dark");
+    assert_eq!(tui_of(&Sources::new(quiet.path())).theme.name(), "auto");
 
     let unknown = tree(&[("home/config.json", r#"{"theme": "solarized"}"#)]);
     let sources =
@@ -1005,7 +1005,7 @@ fn a_sessions_and_an_agents_prompt_end_with_the_users_output_instructions() {
 fn a_childs_prompt_lists_only_the_commands_it_was_given() {
     let (_dir, prepared) = configured(&[]);
     let prepared = with_commands(prepared);
-    let index = prepared.plugins.index_for(false);
+    let index = prepared.plugins.index_for(false, false);
     let (given, withheld) = (&index[0].name, &index[1].name);
 
     let narrowed = prepared.child_prompt("/work", std::slice::from_ref(given), false, None, &[]);

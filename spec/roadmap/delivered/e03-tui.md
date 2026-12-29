@@ -126,6 +126,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S616** — Draw `mermaid` fences as diagrams where every label survives, and as their source otherwise.
   - [x] **S982** — Color the nodes of a diagram by their kind and known words by what they say, the members of a class as code is, and draw round corners in place of slants.
   - [x] **S983** — Draw pie, mindmap, journey, requirement, quadrant, Sankey, XY, packet, kanban, radar, treemap, and C4 diagrams.
+  - [x] **S1007** — List the labels that find no room beside their lines under the diagram, and draw a sequence diagram whose participants are named like words of its language.
 - [x] **F147 — Command completion** (P1) ([commands](../../../plugins/tui/src/commands.rs), [session commands](../../../plugins/commands/src/lib.rs), [menu](../../../plugins/tui/src/menu.rs))
   - [x] **S620** — Let a slash command offer completions for its arguments, listed under the prompt as command names are.
   - [x] **S621** — Open a session from words of its title with `/resume`, searching every worktree of the repository, and offer the picker when the match is unclear.
@@ -210,3 +211,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S973** — `Ctrl+O` puts a cursor in the conversation that goes from item to item and between the person's messages, opens each by itself, members of a folded line included, and copies one. ([cursor](../../../plugins/tui/src/app/browse.rs), [tests](../../../plugins/tui/src/app/browse/tests.rs))
   - [x] **S974** — A click does what the keys do on every screen, list, question, and hint, and never answers a question about safety. ([spec](../../tech/surfaces.md#mouse), [clicks](../../../plugins/tui/src/app/clicking.rs), [tests](../../../plugins/tui/src/app/clicking/tests.rs))
   - [x] **S975** — Search the whole session from the cursor, the messages that are not loaded included (after `S973`). ([tests](../../../plugins/tui/src/app/browse/tests.rs))
+- [x] **F211 — The mark behind an empty conversation** (P4) ([DESIGN](../../DESIGN.md#the-mark), [logo](../../../plugins/tui/src/logo.rs))
+  - [x] **S999** — Draw the Servo mark in braille dots behind an empty conversation, swaying to show its depth and turning, fainter than `FAINT`, until the first message; leave it out with no colour or fewer than 12 rows of room, and hold it still or turn it off with `tui.logo`. ([tests](../../../plugins/tui/src/logo/tests.rs))

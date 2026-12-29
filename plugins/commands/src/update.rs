@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Completion, Error, FrontendServices, NoticeKind, Result, SessionHandle,
-    SlashCommand, UpdateAdmin, UpdateCheck, Warning,
+    CommandActivity, CommandDoc, Completion, Error, FrontendServices, NoticeKind, Result,
+    SessionHandle, SlashCommand, UpdateAdmin, UpdateCheck, Warning,
 };
 
 use crate::text::first_word;
@@ -36,6 +36,10 @@ impl SlashCommand for Update {
 
     fn summary(&self) -> &str {
         "Install the newest version of Servo, or turn automatic updates on or off"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Updating Servo").with_form("auto", "Saving the setting")
     }
 
     fn details(&self) -> &str {

@@ -6,12 +6,13 @@
 //! names its target, and [`link`] turns what is left of it in a drawn frame into
 //! the escape a terminal reads. The colour never reaches the terminal.
 
+use std::collections::HashMap;
 use std::num::NonZeroU16;
 use std::ops::Range;
 use std::sync::Mutex;
 
 use ratatui::buffer::{Buffer, CellDiffOption};
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier, Style};
 use unicode_width::UnicodeWidthStr;
 
 /// The longest target made clickable, which is about what terminals take.
@@ -47,6 +48,17 @@ pub(crate) fn tag(url: &str) -> Option<Color> {
         }
     };
     let [_, red, green, blue] = u32::try_from(at + 1).ok()?.to_be_bytes();
+    Some(Color::Rgb(red, green, blue))
+}
+
+/// What marks the tag of a [`number`]. It is over every tag of an address.
+const NUMBERED: u32 = 1 << 23;
+
+/// The tag of the number of a pull request. The frame knows which one that is, how it stands,
+/// and where it leads, which changes while the row that shows it is kept.
+pub(crate) fn number(number: u32) -> Option<Color> {
+    let numbered = (number < NUMBERED).then_some(NUMBERED | number)?;
+    let [_, red, green, blue] = numbered.to_be_bytes();
     Some(Color::Rgb(red, green, blue))
 }
 
@@ -150,7 +162,11 @@ pub(crate) fn target_of(tag: Option<Color>) -> Option<(u32, String)> {
 /// are written: a link opened on one and closed on another would spill over
 /// whatever stood between them. The shared `id` is what makes a terminal treat
 /// the cells, over as many rows as they wrap, as one link.
-pub(crate) fn link(buffer: &mut Buffer) {
+///
+/// `numbers` has the pull requests that are known, for the tags of a [`number`].
+pub(crate) fn link(buffer: &mut Buffer, numbers: impl FnOnce() -> HashMap<u32, (Style, String)>) {
+    let mut ask = Some(numbers);
+    let mut known = HashMap::new();
     let targets = TARGETS.lock().unwrap_or_else(|poison| poison.into_inner());
     for cell in &mut buffer.content {
         let Color::Rgb(red, green, blue) = cell.underline_color else {
@@ -158,7 +174,21 @@ pub(crate) fn link(buffer: &mut Buffer) {
         };
         cell.underline_color = Color::Reset;
         let id = u32::from_be_bytes([0, red, green, blue]);
-        let Some(target) = (id as usize).checked_sub(1).and_then(|at| targets.get(at)) else {
+        let numbered = id & NUMBERED != 0;
+        if numbered && let Some(ask) = ask.take() {
+            for (number, (style, url)) in ask() {
+                known.extend(target(&url).map(|target| (number, (style, target))));
+            }
+        }
+        let target = match numbered {
+            true => known.get(&(id & !NUMBERED)).map(|(style, target)| {
+                let style = style.add_modifier(Modifier::UNDERLINED);
+                cell.set_style(style);
+                target
+            }),
+            false => (id as usize).checked_sub(1).and_then(|at| targets.get(at)),
+        };
+        let Some(target) = target else {
             continue;
         };
         let width = u16::try_from(cell.symbol().width()).ok();

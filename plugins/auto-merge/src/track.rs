@@ -10,7 +10,6 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
     GitHubHandle, GitHubReader, GitHubRepository, SessionCtx, SessionId, StayOpen, TurnId,
-    TurnReason,
 };
 use tokio::sync::{Notify, watch};
 use tokio::task::AbortHandle;
@@ -25,13 +24,16 @@ const FILE: &str = "state.json";
 /// Why a pull request that was followed waits after a start.
 pub(crate) const RESTARTED: &str = "Servo was started again";
 
-/// Something that a fix is for.
+/// Something new on a pull request, which the model is woken for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Cause {
     Conflict,
     Check {
         name: String,
+        /// The run that failed. The same check can fail again when it is run again.
+        #[serde(default)]
+        job: Option<u64>,
     },
     Comment {
         /// What the model calls it, such as `c3`.
@@ -47,6 +49,13 @@ pub(crate) enum Cause {
         /// The last comment in it when it was handed over.
         last: String,
     },
+    /// All checks are done, and the project has commits that GitHub lacks.
+    Unpushed {
+        tip: String,
+        count: usize,
+    },
+    /// Nothing is in the way but commits of the base branch that it has to have first.
+    Outdated,
 }
 
 /// What kind of comment one is, which decides what can be done with it.
@@ -59,29 +68,84 @@ pub(crate) enum Said {
 }
 
 impl Cause {
+    /// What tells it from others on a pull request whose last commit is `head`.
+    pub(crate) fn key(&self, head: &str) -> String {
+        match self {
+            Self::Conflict => format!("conflict:{head}"),
+            Self::Check { name, job } => {
+                format!("check:{head}:{name}:{}", job.unwrap_or_default())
+            }
+            Self::Comment { last, .. } => format!("note:{last}"),
+            Self::Unpushed { tip, .. } => format!("push:{tip}"),
+            Self::Outdated => format!("outdated:{head}"),
+        }
+    }
+
+    /// Whether it is what an app wrote in the conversation. Many post a report after each
+    /// push, so one goes along with something else and wakes nobody.
+    pub(crate) fn is_report(&self) -> bool {
+        matches!(
+            self,
+            Self::Comment {
+                what: Said::Conversation,
+                person: false,
+                ..
+            }
+        )
+    }
+
     /// In words, such as `a failed check: macOS`.
     pub(crate) fn says(&self) -> String {
         match self {
             Self::Conflict => "a merge conflict".to_owned(),
-            Self::Check { name } => format!("a failed check: {name}"),
+            Self::Check { name, .. } => format!("a failed check: {name}"),
             Self::Comment { by, place, .. } => match place {
                 Some(place) => format!("a comment by @{by}: {place}"),
                 None => format!("a comment by @{by}"),
             },
+            Self::Unpushed { .. } => "finished checks".to_owned(),
+            Self::Outdated => "an outdated branch".to_owned(),
         }
     }
 }
 
-/// One turn that Servo started, and what came of it.
+/// What reached GitHub with one push, and what the model was woken for before it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Fix {
     pub(crate) causes: Vec<Cause>,
+    /// The first turn that Servo started for it, or nothing when it was somebody else's.
     pub(crate) turn: String,
     /// Each with its short ID and what its message says.
     pub(crate) commits: Vec<(String, String)>,
     /// What became of the comments, by the model's names for them.
     pub(crate) answers: BTreeMap<String, String>,
+    /// Whether it was pushed.
     pub(crate) over: bool,
+}
+
+impl Fix {
+    /// Whether it was for comments alone, all of which have an answer.
+    pub(crate) fn is_answered(&self) -> bool {
+        self.causes.iter().all(|cause| match cause {
+            Cause::Comment { id, .. } => self.answers.contains_key(id),
+            _ => false,
+        })
+    }
+
+    /// What it was for, in words.
+    pub(crate) fn was_for(&self) -> String {
+        let is_more = |cause: &&Cause| !matches!(cause, Cause::Unpushed { .. });
+        let causes: Vec<String> = self
+            .causes
+            .iter()
+            .filter(is_more)
+            .map(Cause::says)
+            .collect();
+        match causes.is_empty() {
+            true => "other changes".to_owned(),
+            false => causes.join(", "),
+        }
+    }
 }
 
 /// A merge that the owner said yes to.
@@ -112,9 +176,9 @@ pub(crate) struct Followed {
     /// The commits that were its last one with Servo's knowledge.
     pub(crate) own: BTreeSet<String>,
     pub(crate) fixes: Vec<Fix>,
-    /// How many of them count toward the limit.
+    /// How many pushes count toward the limit: those in turns that Servo started.
     pub(crate) counted: u32,
-    /// What those cost, in millionths of a dollar.
+    /// What those turns cost, in millionths of a dollar.
     pub(crate) cost: u64,
     /// How often each check was handed over since the owner last looked.
     pub(crate) tried: BTreeMap<String, u32>,
@@ -122,13 +186,11 @@ pub(crate) struct Followed {
     pub(crate) paused: Option<String>,
     /// What the owner was told, so that they are told once.
     pub(crate) told: BTreeSet<String>,
-    /// The last comment in each thread that is left as it is.
-    pub(crate) left: BTreeMap<String, String>,
-    /// The comments that were there at the start, or were handed over.
+    /// The comments outside of threads that were there at the start, or were handed over.
     pub(crate) seen: BTreeSet<String>,
     /// The comments that the owner handed over.
     pub(crate) handed: BTreeSet<String>,
-    /// The people whose comments Servo settled and nobody has looked at since.
+    /// The people whose comments the model took care of and nobody has looked at since.
     pub(crate) settled: BTreeSet<String>,
     /// Who else pushed to it.
     pub(crate) others: BTreeSet<String>,
@@ -138,12 +200,28 @@ pub(crate) struct Followed {
     pub(crate) put_off: Option<String>,
     /// The commit that GitHub refused to merge.
     pub(crate) refused: Option<String>,
-    /// The commit that GitHub was asked to update.
-    pub(crate) updating: Option<String>,
     pub(crate) yes: Option<Yes>,
     pub(crate) merges: Option<Merges>,
     /// The names of the checks of the commit before this one, and this one's.
     pub(crate) checks: BTreeMap<String, BTreeSet<String>>,
+    /// What the model was told of, so that it is told once. See [`Cause::key`].
+    #[serde(default)]
+    pub(crate) told_model: BTreeSet<String>,
+    /// Whether the model knows what its part is.
+    #[serde(default)]
+    pub(crate) briefed: bool,
+    /// The last commit that Servo has looked at. Empty when a build before this one wrote it.
+    #[serde(default)]
+    pub(crate) last: String,
+    /// What the owner should know of the pushed commits before they are merged.
+    #[serde(default)]
+    pub(crate) doubts: BTreeSet<String>,
+    /// The checks that the model had run again, each with its commit.
+    #[serde(default)]
+    pub(crate) reran: BTreeSet<String>,
+    /// Those that GitHub runs again only once the others are done, by name.
+    #[serde(default)]
+    pub(crate) to_rerun: BTreeMap<String, u64>,
 }
 
 impl Followed {
@@ -160,7 +238,6 @@ impl Followed {
             tried: BTreeMap::new(),
             paused: None,
             told: BTreeSet::new(),
-            left: BTreeMap::new(),
             seen: BTreeSet::new(),
             handed: BTreeSet::new(),
             settled: BTreeSet::new(),
@@ -168,10 +245,15 @@ impl Followed {
             allowed: BTreeSet::new(),
             put_off: None,
             refused: None,
-            updating: None,
             yes: None,
             merges: None,
             checks: BTreeMap::new(),
+            told_model: BTreeSet::new(),
+            briefed: false,
+            last: pull.head.clone(),
+            doubts: BTreeSet::new(),
+            reran: BTreeSet::new(),
+            to_rerun: BTreeMap::new(),
         }
     }
 
@@ -183,7 +265,63 @@ impl Followed {
         self.tried.clear();
         self.refused = None;
         self.put_off = None;
-        self.updating = None;
+        // What is still in the way is handed over again.
+        self.told_model.clear();
+    }
+
+    /// The model hears of `causes`, on the commit `head`.
+    pub(crate) fn hand(&mut self, causes: &[Cause], head: &str) {
+        for cause in causes {
+            self.told_model.insert(cause.key(head));
+            match cause {
+                Cause::Check { name, .. } => *self.tried.entry(name.clone()).or_default() += 1,
+                Cause::Comment {
+                    node,
+                    what,
+                    by,
+                    person,
+                    ..
+                } if *what != Said::Thread => {
+                    self.seen.insert(node.clone());
+                    self.handed.remove(node);
+                    // Nothing on GitHub says that it is still open.
+                    if *person && *what == Said::Conversation {
+                        self.settled.insert(by.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(fix) = self.fixes.last_mut().filter(|fix| !fix.over) {
+            for cause in causes {
+                if !fix.causes.contains(cause) {
+                    fix.causes.push(cause.clone());
+                }
+            }
+        }
+    }
+
+    /// `commits` are on GitHub now, the last one as `tip`.
+    pub(crate) fn pushed(&mut self, tip: &str, commits: Vec<(String, String)>, counts: bool) {
+        self.own.insert(tip.to_owned());
+        tip.clone_into(&mut self.last);
+        self.to_rerun.clear();
+        if counts {
+            self.counted += 1;
+        }
+        match self.fixes.last_mut().filter(|fix| !fix.over) {
+            Some(fix) => {
+                fix.commits = commits;
+                fix.over = true;
+            }
+            None => self.fixes.push(Fix {
+                causes: Vec::new(),
+                turn: String::new(),
+                commits,
+                answers: BTreeMap::new(),
+                over: true,
+            }),
+        }
     }
 
     /// Whether the owner has not been told of `what` before.
@@ -207,31 +345,32 @@ pub(crate) struct Kept {
     pub(crate) named: u64,
 }
 
-/// What the model said about a comment.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Mark {
-    Fixed(Option<String>),
-    Left(String),
-}
-
-/// The turn that prepares a pull request.
+/// A pull request that the owner asked for and that is not open yet.
 #[derive(Clone, Debug)]
 pub(crate) struct Opening {
+    /// The turn that Servo started for it.
     pub(crate) turn: TurnId,
     pub(crate) settings: Settings,
-    /// The number it got.
-    pub(crate) opened: Option<u64>,
-    /// Whether the command ran, which works once.
-    pub(crate) tried: bool,
 }
 
-/// The fix that runs, or whose commits are being pushed.
+/// The turn that Servo started for a pull request, while it runs.
 #[derive(Clone, Debug)]
 pub(crate) struct Running {
     pub(crate) number: u64,
     pub(crate) turn: TurnId,
     pub(crate) cost_before: Option<u64>,
-    pub(crate) ended: Option<TurnReason>,
+    /// Whether something went to GitHub in it.
+    pub(crate) did: bool,
+}
+
+/// Something that was posted and that the owner has not been told of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Posted {
+    pub(crate) number: u64,
+    /// Whose comment it was about, if it was not the owner's own.
+    pub(crate) by: Option<String>,
+    pub(crate) replied: bool,
+    pub(crate) resolved: bool,
 }
 
 /// Something for the model with the owner's next message.
@@ -275,11 +414,21 @@ pub(crate) struct State {
     pub(crate) opening: Option<Opening>,
     pub(crate) question: Option<Question>,
     pub(crate) facts: Vec<Fact>,
-    pub(crate) marks: BTreeMap<String, Mark>,
     /// What the model calls each comment, with what it is.
     pub(crate) names: BTreeMap<String, (u64, Cause)>,
-    /// Those whose branch may have commits that GitHub lacks.
-    pub(crate) unpushed: BTreeSet<u64>,
+    /// The open comments of each, as of the last look.
+    pub(crate) open: BTreeMap<u64, Vec<Cause>>,
+    /// The new comments of each, and since when there was no other.
+    pub(crate) quiet: BTreeMap<u64, (BTreeSet<String>, Instant)>,
+    /// What the model read a line about in a turn of the owner's, which may be about something
+    /// else.
+    pub(crate) mentioned: BTreeSet<String>,
+    pub(crate) posted: Vec<Posted>,
+    /// Those whose branch may have commits that GitHub lacks, and whether the model is woken
+    /// for them. It is not for what it commits in a turn of the owner's.
+    pub(crate) unpushed: BTreeMap<u64, bool>,
+    /// How many such commits each has that nobody is woken for any more.
+    pub(crate) left_here: BTreeMap<u64, usize>,
     /// When something was last pushed to each.
     pub(crate) pushed: HashMap<u64, Instant>,
     /// The turn that runs.

@@ -15,18 +15,21 @@
 //! block happened to be drawn last.
 
 mod cache;
+mod fade;
 pub(crate) mod permission;
 pub(crate) mod run;
 mod scroll;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -35,6 +38,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use crate::ansi;
 use crate::app::editing::Open;
 use crate::app::grant::Grant;
+use crate::app::hovering::Hover;
 use crate::app::modal::Shown;
 use crate::app::recall::Recall;
 use crate::app::{
@@ -46,6 +50,7 @@ use crate::aside::Aside;
 use crate::browser::Browser;
 use crate::browser::reading::ReadFirst;
 use crate::clicks::{Clicks, Press};
+use crate::flash::{Flash, Lit};
 use crate::input::Draft;
 use crate::keymap::{Key, KeyAction, Keymap};
 use crate::list;
@@ -68,11 +73,12 @@ use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
 use servo_agent_sdk::protocol::TurnReason;
 use servo_agent_sdk::{BrowserCell, GithubState, MentionKind, Rows, ThinkingVerbosity};
-use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
+use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptLights};
 
 pub(crate) use cache::draws;
 use cache::{Changed, Settings, range};
 pub(crate) use cache::{Moved, Rendered, Snapshot};
+pub(crate) use fade::mixed;
 use scroll::{Pos, Sheet};
 
 /// How many rows of transcript the field may never take.
@@ -109,10 +115,23 @@ pub(crate) struct View<'a> {
     pub(crate) marks: Vec<(Range<usize>, Role)>,
     /// How the Markdown of the prompt looks, below those.
     pub(crate) written: crate::written::Looks,
+    /// The words of it that may not say what was meant.
+    pub(crate) doubts: crate::proof::Doubts,
     /// Whether the line is one `Enter` runs as a command: it opens with a typed `!`.
     pub(crate) shell: bool,
     /// The most columns the conversation takes, or none for all there are.
     pub(crate) max_width: Option<u16>,
+    /// What text fades in from, when it does.
+    pub(crate) fades: Option<Rgb>,
+    /// What the attention line says that fades out in time.
+    pub(crate) passing: &'a crate::passing::Passing,
+    pub(crate) flash: Option<Flash>,
+    pub(crate) hover: Option<Hover>,
+    pub(crate) since: Option<crate::since::Since>,
+    /// The lights around the prompt, and which.
+    pub(crate) lights: (crate::lights::Lights, PromptLights),
+    /// Whether a line of a thought stays long enough to be read.
+    pub(crate) holds: bool,
     /// How much of a thought shows while the model has it.
     pub(crate) thinking: ThinkingVerbosity,
     /// What the title line and the status line show, and what they are filled in with.
@@ -123,6 +142,8 @@ pub(crate) struct View<'a> {
     pub(crate) nudge: &'static str,
     /// What an empty conversation says at its end.
     pub(crate) tip: Option<&'static str>,
+    /// The ticks that pose the mark behind an empty conversation, when it has one.
+    pub(crate) logo: Option<u64>,
     /// How many sessions that no terminal shows wait for the person.
     pub(crate) sessions_waiting: usize,
     /// Whether a call waits for the permission reviewer, and whether that has stopped
@@ -362,7 +383,7 @@ impl View<'_> {
 /// leading slash command, a mid-prompt skill or mention, an issue where the project has
 /// some, in the color of how it stands, and a typed shell `!`.
 /// A paste takes precedence over the other marks.
-fn prompt_marks(
+pub(crate) fn prompt_marks(
     draft: &crate::input::Draft,
     candidates: &[Candidate],
     agents: &[String],
@@ -462,27 +483,10 @@ impl<'a> From<&'a App> for View<'a> {
         // transcript as well. An ask has the field, and the field its own list.
         let up = app.shown();
         let writing = matches!(up, None | Some(Shown::Ask { .. }));
-        let marks: Vec<(Range<usize>, Role)> = app
-            .input
-            .unsettled()
-            .map(|range| (range, Role::Dim))
-            .into_iter()
-            .chain(prompt_marks(
-                &draft,
-                &app.candidates,
-                app.files.agents(),
-                &app.numbers,
-            ))
-            .collect();
-        let written = match prompt.starts_with(['/', '!']) {
-            true => crate::written::Looks::default(),
-            false => {
-                let own = marks.iter().map(|(range, _)| range.clone()).collect();
-                app.written.borrow_mut().of(prompt, own)
-            }
-        };
+        let (marks, written) = app.marked(&draft);
+        let doubts = app.doubts(&draft, &marks, &written);
         Self {
-            blocks: app.blocks.all(),
+            blocks: app.blocks_shown(),
             prompt,
             cursor: app.input.cursor(),
             recall: app
@@ -491,14 +495,29 @@ impl<'a> From<&'a App> for View<'a> {
             way_back: app.way_back(),
             marks,
             written,
+            doubts,
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             max_width: app.look.max_width,
+            fades: app.palette.ground().filter(|_| app.look.motion),
+            passing: &app.passing,
+            flash: app.flash(),
+            hover: app.hover,
+            since: app.since,
+            lights: (app.lights, app.look.lights),
+            holds: app.look.motion,
             thinking: app.look.thinking,
             rows: &app.look.rows,
             facts: Facts::of(app),
             printed: &app.printed,
             nudge: app.nudge(),
             tip: app.tip(),
+            logo: app.shows_logo().then(|| {
+                if app.moves_logo() {
+                    app.adornment_ticks
+                } else {
+                    0
+                }
+            }),
             sessions_waiting: app.sessions_waiting,
             reviewing: app.mode == PermissionMode::Auto && app.reviews.waits(),
             reviewer_silent: app.mode == PermissionMode::Auto && app.reviews.is_silent(),
@@ -695,6 +714,11 @@ pub(crate) enum Hit {
     Message(usize),
     /// The row that counts what has arrived under the view.
     Newest,
+    /// The language over a snippet in the reply `block`, which copies it.
+    Code {
+        block: usize,
+        tag: Rgb,
+    },
 }
 
 /// Where the transcript was drawn, and what each of its rows holds.
@@ -702,12 +726,33 @@ pub(crate) enum Hit {
 pub(crate) struct Hits {
     area: Rect,
     rows: Vec<Option<Hit>>,
+    codes: Vec<(Rect, Hit)>,
 }
 
 impl Hits {
+    /// Where `hit` is on the screen.
+    pub(crate) fn areas(&self, hit: Hit) -> Vec<Rect> {
+        if let Hit::Code { .. } = hit {
+            let codes = self.codes.iter().filter(|(_, code)| *code == hit);
+            return codes.map(|(area, _)| *area).collect();
+        }
+        let rows = self.rows.iter().enumerate();
+        rows.filter(|(_, at)| **at == Some(hit))
+            .map(|(row, _)| Rect {
+                y: self.area.y + row as u16,
+                height: 1,
+                ..self.area
+            })
+            .collect()
+    }
+
     /// What is at a cell of the screen.
     pub(crate) fn at(&self, x: u16, y: u16) -> Option<Hit> {
         let row = y.checked_sub(self.area.y)?;
+        let on = |(area, _): &&(Rect, Hit)| area.contains(ratatui::layout::Position { x, y });
+        if let Some((_, code)) = self.codes.iter().find(on) {
+            return Some(*code);
+        }
         let inside = self.area.contains(ratatui::layout::Position { x, y });
         inside.then(|| self.rows.get(row as usize).copied())??
     }
@@ -792,6 +837,14 @@ fn inset(area: Rect) -> Rect {
 }
 
 pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
+    let settled = draw_all(frame, view);
+    if let Some(hover) = view.hover {
+        hover.paint(frame, &settled.hits, view.palette);
+    }
+    settled
+}
+
+fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     view.begins();
     let whole = frame.area();
     // A screen has the whole width, and so have the lines around it.
@@ -1455,26 +1508,33 @@ enum Give {
 
 /// The keys that work now, each a piece.
 fn hint_pieces(view: &View<'_>) -> Vec<RightPiece> {
+    let clicks = view.hover.and_then(|hover| hover.does).map(|does| {
+        let hint = Hint {
+            keys: vec!["Click".to_owned()],
+            verb: does.into(),
+        };
+        // It goes before any key does.
+        RightPiece::sheds_first(hint_piece(view.palette, &hint))
+    });
     let browses = browsed(view).is_some();
     let guarded = view.guarded();
     // A question on the page has its own keys.
     let page = view.page.filter(|page| page.question().is_none());
     let page = page.and_then(Pager::browser);
-    control_hints(view)
-        .iter()
-        .map(|hint| {
-            let piece = hint_piece(view.palette, hint);
-            let key = Key::drawn_as(&hint.keys);
-            let key = key.filter(|key| !guarded || !key.is_plain(KeyCode::Enter));
-            let named = hint.keys.join("+");
-            let key = key.filter(|_| !page.is_some_and(|page| page.takes_key(&named, &hint.verb)));
-            RightPiece {
-                durable: !browses || hint.keys.iter().any(|key| Browser::keeps(key)),
-                press: key.map(Key::event),
-                ..RightPiece::durable(piece)
-            }
-        })
-        .collect()
+    let keys = control_hints(view);
+    let keys = keys.iter().map(|hint| {
+        let piece = hint_piece(view.palette, hint);
+        let key = Key::drawn_as(&hint.keys);
+        let key = key.filter(|key| !guarded || !key.is_plain(KeyCode::Enter));
+        let named = hint.keys.join("+");
+        let key = key.filter(|_| !page.is_some_and(|page| page.takes_key(&named, &hint.verb)));
+        RightPiece {
+            durable: !browses || hint.keys.iter().any(|key| Browser::keeps(key)),
+            press: key.map(Key::event),
+            ..RightPiece::durable(piece)
+        }
+    });
+    clicks.into_iter().chain(keys).collect()
 }
 
 /// Draw three groups of pieces on one row, the center one in the middle of it.
@@ -1666,7 +1726,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             true => "Open",
             false => "Write in prompt",
         };
-        let moves = || Some(piece(&["\u{2191}/\u{2193}"], "Move"));
+        let moves = || Some(piece(&["\u{2191}\u{2193}"], "Move"));
         let search = || Some(piece(&["/"], "Search"));
         return match screen.mode() {
             Mode::Topics { opens } => [
@@ -1731,12 +1791,8 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             KeyAction::ApprovalNext,
             KeyAction::ApprovalChoose,
         );
-        let ((previous, next, choose), leave, [mark, take, refuse]) = if view.approving {
-            (
-                approval,
-                KeyAction::ApprovalDeny,
-                ["Move", "Choose", "Deny"],
-            )
+        let ((previous, next, choose), leave, refuse) = if view.approving {
+            (approval, KeyAction::ApprovalDeny, "Decline")
         } else if view.leaving {
             (
                 (
@@ -1745,24 +1801,15 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                     KeyAction::PickerChoose,
                 ),
                 KeyAction::PickerCancel,
-                ["Move", "Choose", "Cancel"],
+                "Cancel",
             )
         } else {
-            (
-                approval,
-                KeyAction::PickerCancel,
-                ["Choose", "Confirm", "Decline"],
-            )
+            (approval, KeyAction::PickerCancel, "Decline")
         };
-        // What grants something can come up under a line being typed, where `j` and `k`
-        // are text: only the question about leaving teaches them.
         return [
-            moving(keys, previous, next, view.leaving).map(|hint| Hint {
-                verb: mark.into(),
-                ..hint
-            }),
+            moving(keys, previous, next),
             // With no choice marked there is nothing for the key to take.
-            hint(choose, take).filter(|_| view.startup_pick.is_some()),
+            hint(choose, "Choose").filter(|_| view.startup_pick.is_some()),
             hint(leave, refuse),
         ]
         .into_iter()
@@ -1782,7 +1829,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             });
             let answers = [
                 hint(KeyAction::QuestionSubmit, "Answer"),
-                hint(KeyAction::QuestionDecline, "No"),
+                hint(KeyAction::QuestionDecline, "Decline"),
             ];
             return moves
                 .into_iter()
@@ -1793,12 +1840,12 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             let decline = hint(KeyAction::QuestionDecline, "Decline");
             if question.context_focused {
                 return [
+                    hint(KeyAction::QuestionSubmit, "Submit"),
                     hint(KeyAction::QuestionNewline, "Newline"),
                     Some(Hint {
                         keys: vec!["Tab".to_owned()],
                         verb: "Choices".into(),
                     }),
-                    hint(KeyAction::QuestionSubmit, "Submit"),
                     decline,
                 ]
                 .into_iter()
@@ -1806,7 +1853,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 .collect();
             }
             let move_hint = Some(Hint {
-                keys: vec!["j".to_owned(), "k".to_owned()],
+                keys: vec!["↑↓".to_owned()],
                 verb: "Move".into(),
             });
             let context = (!question.look.only_choices).then(|| Hint {
@@ -1821,8 +1868,8 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 return [
                     move_hint,
                     Some(toggle),
-                    context,
                     hint(KeyAction::QuestionSubmit, "Submit"),
+                    context,
                     decline,
                 ]
                 .into_iter()
@@ -1831,8 +1878,8 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             }
             return [
                 move_hint,
-                context,
                 hint(KeyAction::QuestionSubmit, "Choose"),
+                context,
                 decline,
             ]
             .into_iter()
@@ -2047,7 +2094,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         return match page.mode() {
             Mode::List => vec![
                 Hint {
-                    keys: vec!["j".to_owned(), "k".to_owned()],
+                    keys: vec!["↑↓".to_owned()],
                     verb: "Move".into(),
                 },
                 Hint {
@@ -2059,7 +2106,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             Mode::Browse => Vec::new(),
             Mode::Read | Mode::Detail => vec![
                 Hint {
-                    keys: vec!["j".to_owned(), "k".to_owned()],
+                    keys: vec!["↑↓".to_owned()],
                     verb: "Scroll".into(),
                 },
                 Hint {
@@ -2107,7 +2154,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     if let Some(open) = view.picker {
         let [previous, next, choose] = picker::keys_of(open.typing);
         return [
-            moving(keys, previous, next, !open.typing),
+            moving(keys, previous, next),
             hint(choose, "Choose"),
             hint(KeyAction::PickerCancel, "Close"),
         ]
@@ -2140,12 +2187,19 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 keys,
                 KeyAction::CompletionPrevious,
                 KeyAction::CompletionNext,
-                false,
             ),
             hint(
                 KeyAction::Complete,
                 match menu.finishes() {
                     true => "Run",
+                    false
+                        if menu
+                            .picked()
+                            .is_some_and(|row| row.kind == crate::menu::Kind::Word) =>
+                    {
+                        "Replace"
+                    }
+                    false if menu.word().is_some() => "Add",
                     false => "Select",
                 },
             ),
@@ -2194,6 +2248,10 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     let mut hints: Vec<Hint> = [
         // It gives its place up to the key for a message that waits: the row has four.
         hint(KeyAction::Newline, "Newline").filter(|_| opens.is_none()),
+        hint(KeyAction::Spelling, "Spelling").filter(|_| {
+            let mut doubts = view.doubts.iter();
+            doubts.any(|(_, doubt)| *doubt == crate::proof::Doubt::Misspelled)
+        }),
         hint(KeyAction::Browse, "Browse"),
     ]
     .into_iter()
@@ -2332,11 +2390,11 @@ fn preview_hints(
 
 /// The hint for moving a pick up and down, from the keys that do it.
 ///
-/// Where the arrows are the keys it is the one cap `↑/↓`. Otherwise it names the
+/// Where the arrows are the keys it is the one cap `↑↓`. Otherwise it names the
 /// down key and then the up key, preferring `letters` — the keys a picker is read
 /// with by a hand that stays on the home row, which is why its row has always read
 /// `j+k` — and the other kind when the preferred one is not bound.
-fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction, letters: bool) -> Option<Hint> {
+fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction) -> Option<Hint> {
     // Both ends are named by the same kind of key, so a partly moved pair does not
     // draw as `Down+k`: the preferred kind when both have one, the other kind when
     // both have that, and the first key of each otherwise.
@@ -2347,7 +2405,7 @@ fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction, letters: bool) ->
             .find(|key| key.is_typing() == typing)
     };
     let first = |action: KeyAction| keys.first(action);
-    let pair = [letters, !letters]
+    let pair = [false, true]
         .into_iter()
         .find_map(|typing| Some((of_kind(previous, typing)?, of_kind(next, typing)?)))
         .or_else(|| Some((first(previous)?, first(next)?)));
@@ -2355,7 +2413,7 @@ fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction, letters: bool) ->
         Some((previous, next))
             if previous.is_plain(KeyCode::Up) && next.is_plain(KeyCode::Down) =>
         {
-            vec!["\u{2191}/\u{2193}".to_owned()]
+            vec!["\u{2191}\u{2193}".to_owned()]
         }
         Some((previous, next)) => {
             let (down, up) = (next.caps(), previous.caps());
@@ -2387,6 +2445,7 @@ struct Placement<'a> {
     freeze: bool,
     unseen: usize,
     high: usize,
+    lift: Lift,
 }
 
 /// What the last draw left behind for this one to place itself by.
@@ -2400,6 +2459,35 @@ struct Last {
     rebuilt: bool,
     /// Whether that was a new width or verbosity, which moves rows too.
     reflowed: bool,
+    /// Whether the terminal has another height since.
+    resized: bool,
+    /// Whether the reader stood where the whole end was in view, without having gone there.
+    beyond: bool,
+    lift: Lift,
+}
+
+/// How far the field, the dock, and what opens over them have grown into the transcript.
+///
+/// The rows they pushed up come back down as they shrink again, and no others do: a view
+/// that stands higher than its newest row stays where it is.
+#[derive(Clone, Copy, Debug, Default)]
+struct Lift {
+    /// How many rows shorter the window is than it was at its tallest.
+    taken: usize,
+    /// How many rows the transcript rose for it.
+    rose: usize,
+}
+
+impl Lift {
+    /// How many rows come back down as the window goes from `before` to `now` rows.
+    fn lower(&mut self, before: usize, now: usize) -> usize {
+        let grown = now.saturating_sub(before);
+        let known = grown.min(self.taken);
+        let back = known.min(self.rose);
+        self.taken -= known;
+        self.rose -= back;
+        back + (grown - known)
+    }
 }
 
 /// Settle the first row: following, anchored on a frozen row, or on a live one.
@@ -2411,6 +2499,18 @@ fn place<'a>(
     live_arrived: usize,
     last: Last,
 ) -> Placement<'a> {
+    let mut lift = last.lift;
+    let taken = view.window.saturating_sub(height);
+    let mut lowers = 0;
+    if last.resized || view.window == 0 {
+        lift = Lift::default();
+    } else {
+        lowers = lift.lower(view.window, height);
+        lift.taken += taken;
+        if !view.follow {
+            lift.rose += taken;
+        }
+    }
     let width = rendered.width();
     // While the cursor is in the transcript nothing moves under it.
     let holds = view.spot.is_some();
@@ -2437,7 +2537,18 @@ fn place<'a>(
         };
         let at = sheet.scrolled(view.scroll, last.top, last.anchor, true);
         let bottom = sheet.bottom(height);
-        if holds || at.min(bottom) < bottom {
+        // The field that gave rows back did not scroll to the end: the person did not
+        // move, so they stay on the rows they were reading.
+        let stays =
+            !last.resized && view.scroll == last.top && (last.beyond || height > view.window);
+        if stays && at >= bottom {
+            let seen = view.frozen_high.max(snapshot.arrived);
+            high = seen.max(live_arrived);
+            unseen = view
+                .unseen
+                .saturating_add(live_arrived.saturating_sub(seen));
+            (live_bottom, at, false, Some(snapshot))
+        } else if holds || at.min(bottom) < bottom {
             let seen = view.frozen_high.max(snapshot.arrived);
             high = seen.max(live_arrived);
             unseen = view
@@ -2472,14 +2583,22 @@ fn place<'a>(
             None => live.at_row(view.scroll),
         };
         let live_bottom = live.bottom(height);
-        // A viewport change rebases it because the old height's row no longer
-        // sits at the bottom. A person who made room under the end keeps it though: the
-        // field and the queue change their height as a message is sent.
-        let top = if view.window != 0 && view.window != height && !view.past_end {
+        let held = held.min(live.back(live.end(), 1));
+        // Another height of the terminal rebases it, because the old height's row no
+        // longer sits at the bottom. The field and the dock change the window too, as a
+        // message is written and sent, and take back only the rows that they pushed up. A
+        // person who made room under the end keeps all of it.
+        let top = if last.resized && !view.past_end {
             live_bottom
         } else {
-            live_bottom.max(held.min(live.back(live.end(), 1)))
+            let lowers = if view.past_end { 0 } else { lowers };
+            live_bottom.max(live.back(held, lowers))
         };
+        if let Some(rose) = (0..taken).find(|&rows| live.back(top, rows) <= held) {
+            lift.rose += rose;
+        } else {
+            lift.rose += taken;
+        }
         (live_bottom, top, true, None)
     } else {
         let mut at = live.scrolled(view.scroll, last.top, last.anchor, last.rebuilt);
@@ -2504,6 +2623,7 @@ fn place<'a>(
         freeze,
         unseen,
         high,
+        lift,
     }
 }
 
@@ -2570,9 +2690,19 @@ fn window_rows(
                 || (sheet.start(index).is_some_and(|start| start <= aimed.block)
                     && sheet.start(index + 1).is_none_or(|next| aimed.block < next)))
         {
+            let mut style = view.palette.match_style();
+            let reached = sheet.start(index).is_some_and(|start| start <= aimed.block)
+                && sheet.start(index + 1).is_none_or(|next| aimed.block < next);
+            if let (Some(flash), Some(page), Some(Color::Rgb(r, g, b))) =
+                (view.flash, view.fades, style.fg)
+                && flash.lit == Lit::Match
+                && reached
+            {
+                style = style.bg(flash.over(Color::Reset, page, (r, g, b)));
+            }
             for line in &mut visible[shown..] {
                 let spans = std::mem::take(&mut line.spans);
-                line.spans = aimed.words.marked(spans, view.palette.match_style());
+                line.spans = aimed.words.marked(spans, style);
             }
         }
         used += to - from;
@@ -2583,6 +2713,45 @@ fn window_rows(
         visible.push(Line::default());
     }
     Drawn { spots, running }
+}
+
+/// The reply that is being written, or was last, with how many rows its words take.
+/// None when it is above `top`.
+fn words_written(
+    sheet: &mut Sheet<'_>,
+    view: &View<'_>,
+    top: Pos,
+) -> Option<(fade::Written, usize)> {
+    let block = view
+        .blocks
+        .rposition(|block| matches!(block, Block::Reply { .. }))?;
+    let unit = unit_of(sheet, block).filter(|&unit| unit >= top.unit)?;
+    let words = match view.blocks.get(block) {
+        Some(Block::Reply { text, .. }) => !text.trim().is_empty(),
+        _ => false,
+    };
+    let mut rows = 0;
+    let mut letters = 0;
+    if words {
+        let laid = sheet.shown(unit);
+        let from = laid.iter().position(turning).unwrap_or(0);
+        rows = laid.len() - from;
+        letters = laid[from..].iter().map(fade::letters).sum();
+    }
+    Some((fade::Written { block, letters }, rows))
+}
+
+/// The unit that `block` is in.
+fn unit_of(sheet: &Sheet<'_>, block: usize) -> Option<usize> {
+    let at = sheet.layout.partition_point(|unit| unit.end() <= block);
+    (at < sheet.layout.len()).then_some(at)
+}
+
+/// How many rows there are from `top` to the end of `block`, or none when it is above.
+fn rows_to(sheet: &mut Sheet<'_>, top: Pos, block: usize) -> Option<usize> {
+    let last = unit_of(sheet, block).filter(|&last| last >= top.unit)?;
+    let rows: usize = (top.unit..=last).map(|unit| sheet.shown(unit).len()).sum();
+    rows.checked_sub(top.row)
 }
 
 /// Turn the running reply's mark, which is patched into the row it already has.
@@ -2631,9 +2800,12 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     };
     let mut rendered = cache.borrow_mut();
     let mut ink = Ink::new(view.palette);
+    ink.chrome.tags_code = true;
     ink.pictures = view
         .pictures
         .and_then(|cell| pictures::Room::new(cell, frame.area().height));
+    ink.fades = view.fades;
+    ink.holds = view.holds;
     let live_limit = (frame.area().height as usize / 2).max(THOUGHT_ROWS);
     let layout = units(view.blocks, view.transcript);
     let busy = view.status.busy();
@@ -2648,6 +2820,9 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         turn_start: view.turn_start,
         hide_timers: view.hide_timers,
         thinking: view.thinking,
+        since: view
+            .since
+            .and_then(|since| since.standing(view.blocks, &layout, view.opened)),
     };
     // Read before the frame, which drops them with the rows when it starts over.
     // The anchor names a message and a row in it, so it outlives a new width or
@@ -2658,12 +2833,17 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         // A cache that has drawn nothing has had nothing rebuilt.
         rebuilt: rendered.width() != 0 && rendered.stale(&settings),
         reflowed: rendered.reflows(&settings),
+        resized: rendered.screen != 0 && rendered.screen != frame.area().height,
+        beyond: rendered.beyond,
+        lift: rendered.lift,
     };
     let changed = Changed {
         from: view.dirty,
         touched: view.touched,
     };
     let counting = view.frozen.is_some();
+    // The rows start over at a new width, and the words that are shown do not.
+    let mut fade = std::mem::take(&mut rendered.fade);
     let live_arrived = rendered.frame(view.blocks, &layout, settings, changed, counting);
     let Placement {
         live_bottom,
@@ -2673,6 +2853,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         freeze,
         unseen,
         high,
+        lift,
     } = place(view, &mut rendered, &layout, height, live_arrived, last);
     let mut sheet = Sheet {
         rendered: &mut rendered,
@@ -2681,6 +2862,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         kept,
         marked: view.above != Above::Nothing,
     };
+    let beyond = !follow && top >= sheet.bottom(height);
     // Rows above the one the view starts at are still there, and a transcript
     // that began mid-sentence would read as one that lost its beginning rather
     // than one scrolled away from it.
@@ -2722,7 +2904,21 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         rows.resize(height, None);
         rows[row] = Some(Hit::Newest);
     }
-    let hits = Hits { area, rows };
+    let codes = codes_in(&mut visible, area, &rows);
+    let hits = Hits { area, rows, codes };
+    let now = Instant::now();
+    let written = view
+        .fades
+        .filter(|_| kept.is_none() && (busy || fade.goes_on()))
+        .and_then(|_| words_written(&mut sheet, view, top));
+    fade.follow(written.map(|(written, _)| written), view.blocks.end(), now);
+    // Where the rows with its words are, when the last of them is in the window.
+    let fading = written
+        .filter(|_| fade.goes_on())
+        .and_then(|(written, rows)| {
+            let end = rows_to(&mut sheet, top, written.block)? + usize::from(marker);
+            (end <= height).then(|| (end.saturating_sub(rows).max(usize::from(marker)), end))
+        });
     let captured = sheet.anchor(top);
     let near_first = view.above != Above::Nothing && !sheet.reaches(top, height * SCREENS_AHEAD);
     if follow && !freeze {
@@ -2739,12 +2935,48 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         .flatten();
     rendered.anchor = captured;
     rendered.top = top_row;
+    rendered.lift = lift;
+    let page = view.fades;
+    rendered.screen = frame.area().height;
+    rendered.beyond = beyond;
     drop(rendered);
     frame.render_widget(Paragraph::new(visible), area);
+    if let (Some((from, to)), Some(page)) = (fading, page) {
+        let words = Rect {
+            x: area.x + (MARK as u16).min(area.width),
+            y: area.y + from as u16,
+            width: area.width.saturating_sub(MARK as u16),
+            height: (to - from) as u16,
+        };
+        fade.paint(frame.buffer_mut(), words, page, now);
+    }
+    cache.borrow_mut().fade = fade;
     if let Some((stood, _)) = &stood {
         draw_cursor(frame, area, view.palette, |row| {
             hits.rows.get(row).copied().flatten() == Some(Hit::Item(stood.item))
         });
+    }
+    if let (Some(flash), Some(page), Some(Color::Rgb(r, g, b))) =
+        (view.flash, view.fades, view.palette.style(Role::Accent).fg)
+    {
+        let buffer = frame.buffer_mut();
+        match flash.lit {
+            Lit::Item(item) => flash.paint(buffer, area, page, (r, g, b), |row| {
+                hits.rows.get(row).copied().flatten() == Some(Hit::Item(item))
+            }),
+            Lit::Code { block, tag } => {
+                for label in hits.areas(Hit::Code { block, tag }) {
+                    let rows = code_rows(buffer, label, area);
+                    flash.paint(buffer, area, page, (r, g, b), |row| rows.contains(&row));
+                }
+            }
+            Lit::Match => {}
+        }
+    }
+    if let Some(ticks) = view.logo
+        && view.blocks.start() == view.blocks.end()
+    {
+        crate::logo::draw(frame, area, ticks, view.palette);
     }
     if let Some(tip) = view.tip
         && view.blocks.start() == view.blocks.end()
@@ -2807,6 +3039,40 @@ fn stood(
         .flatten();
     let below = height.saturating_sub(seen + above);
     Some((Stood { item, above, below }, heading))
+}
+
+/// Take the marks off the labels of the snippets in `visible`, and say where each is.
+fn codes_in(visible: &mut [Line<'static>], area: Rect, rows: &[Option<Hit>]) -> Vec<(Rect, Hit)> {
+    let mut codes = Vec::new();
+    for (row, line) in visible.iter_mut().enumerate() {
+        let mut x = 0;
+        for span in &mut line.spans {
+            let width = span.width();
+            if let Some(tag) = crate::markdown::take_tag(span)
+                && let Some(Some(Hit::Item(Spot::Block(block)))) = rows.get(row)
+            {
+                // With the space on each side of it, which is little to aim at without.
+                let label = Rect {
+                    x: area.x + (x as u16).saturating_sub(1),
+                    y: area.y + row as u16,
+                    width: width as u16 + 2,
+                    height: 1,
+                };
+                let hit = Hit::Code { block: *block, tag };
+                codes.push((label.intersection(area), hit));
+            }
+            x += width;
+        }
+    }
+    codes
+}
+
+/// The rows of the snippet whose label is at `label`, down to the end of its frame.
+fn code_rows(buffer: &Buffer, label: Rect, area: Rect) -> std::ops::RangeInclusive<usize> {
+    let top = (label.y - area.y) as usize;
+    let ends = |y: &u16| (area.x..area.right()).any(|x| buffer[(x, *y)].symbol() == "╰");
+    let last = (label.y..area.bottom()).find(ends);
+    top..=(last.unwrap_or(area.bottom() - 1) - area.y) as usize
 }
 
 /// The line that marks what the cursor is on, `▎` (LEFT ONE QUARTER BLOCK, U+258E).
@@ -2948,6 +3214,16 @@ fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palet
 
 /// Prompt adornments for one slot, ordered by `order` with registration order
 /// breaking ties, rendered with the semantic styles of the palette.
+fn adornment_env<'a>(view: &View<'a>) -> PromptAdornmentEnv<'a> {
+    PromptAdornmentEnv::new(view.cwd, view.model)
+        .with_effort(view.effort)
+        .with_busy(view.status.busy())
+        .with_turn_ms(view.turn_ms)
+        .with_background_jobs(view.background_jobs)
+        .with_agents(view.live_agents)
+        .with_tick(view.adornment_ticks)
+}
+
 fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Piece> {
     adornment_pieces_within(view, slot, usize::MAX)
 }
@@ -2955,13 +3231,7 @@ fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Pi
 /// [`prompt_adornment_pieces`] that together take `room` cells at most, if leaving out the
 /// last of the things that an adornment lists can do that. What is left out is counted.
 fn adornment_pieces_within(view: &View<'_>, slot: PromptAdornmentSlot, room: usize) -> Vec<Piece> {
-    let env = PromptAdornmentEnv::new(view.cwd, view.model)
-        .with_effort(view.effort)
-        .with_busy(view.status.busy())
-        .with_turn_ms(view.turn_ms)
-        .with_background_jobs(view.background_jobs)
-        .with_agents(view.live_agents)
-        .with_tick(view.adornment_ticks);
+    let env = adornment_env(view);
     let mut ordered: Vec<(usize, &Arc<dyn PromptAdornment>)> = view
         .adornments
         .iter()
@@ -3045,11 +3315,11 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let waiting = if plugin.is_some() {
         None
     } else if view.permission.is_some() {
-        Some("Waiting for permission...")
+        Some("Waiting for you to allow a command")
     } else if view.reviewing && view.question.is_none() {
-        Some("Waiting for the permission reviewer...")
+        Some("Reviewing the command")
     } else {
-        view.question.map(|_| "Waiting for user input...")
+        view.question.map(|_| "Waiting for your answer")
     };
     // A list or a page on screen is waiting on the person, so the command behind
     // it is not something to report as busy.
@@ -3159,11 +3429,20 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         false => prompt_adornment_pieces(view, slot),
     };
     // It stays under a screen too: it is about the whole time the surface is open.
-    let notice = view.notice.map(|notice| {
-        let style = view.palette.style(Role::Warn);
-        vec![Span::styled(notice.to_owned(), style)]
-    });
     let palette = view.palette;
+    let passes = |piece: Piece| -> Option<Piece> {
+        let said: String = piece.iter().map(|span| span.content.as_ref()).collect();
+        let strength = view.passing.strength(&said);
+        let fainter = |mut span: Span<'static>| {
+            span.style = fainter(span.style, view.fades, strength);
+            span
+        };
+        (strength > 0.0).then(|| piece.into_iter().map(fainter).collect())
+    };
+    let notice = view.notice.and_then(|notice| {
+        let style = palette.style(Role::Warn);
+        passes(vec![Span::styled(notice.to_owned(), style)])
+    });
     let waits = |said: String, action, verb: &str| -> Piece {
         let mut piece = vec![Span::styled(said, palette.style(Role::Warn))];
         if let Some(key) = view.keys.first(action) {
@@ -3218,15 +3497,18 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         left.push(vec![Span::styled(said, palette.style(Role::Warn))]);
     }
     if let Some((said, role)) = &view.aside_word {
-        left.push(vec![Span::styled(said.clone(), palette.style(*role))]);
+        left.extend(passes(vec![Span::styled(
+            said.clone(),
+            palette.style(*role),
+        )]));
     }
     if let Some(said) = view.on_backup.clone() {
-        left.push(vec![Span::styled(said, palette.style(Role::Dim))]);
+        left.extend(passes(vec![Span::styled(said, palette.style(Role::Dim))]));
     }
     left.extend(notice);
     if !view.news.is_empty() {
         let piece = |cell: &BrowserCell| Span::styled(cell.text.clone(), palette.style(cell.tone));
-        left.push(view.news.iter().map(piece).collect());
+        left.extend(passes(view.news.iter().map(piece).collect()));
     }
     left.extend(adorned(PromptAdornmentSlot::BelowLeft));
     let gap = if left.is_empty() { 0 } else { GAP };
@@ -3332,6 +3614,10 @@ struct Ink {
     page: Option<Rgb>,
     /// What the pictures of a message may take, in a terminal that shows them.
     pictures: Option<pictures::Room>,
+    /// What text fades in from, when it does.
+    fades: Option<Rgb>,
+    /// Whether a line of a thought stays long enough to be read.
+    holds: bool,
 }
 
 impl Ink {
@@ -3356,6 +3642,8 @@ impl Ink {
                 _ => None,
             },
             pictures: None,
+            fades: None,
+            holds: false,
         }
     }
 
@@ -3975,6 +4263,8 @@ const FIELD_INSET: usize = 2;
 /// One startup box layout: the rows it draws and how many choices are visible.
 struct StartupLayout {
     content: Vec<(String, Role)>,
+    /// Whether all of the detail gave way, so that what is left of the box says so.
+    cut: bool,
     visible: usize,
     /// The first of the rows of each choice, and the one after the last.
     choices: Vec<usize>,
@@ -4069,7 +4359,7 @@ fn approval_footer(
         lines.push((part, Role::Dim));
     }
     let detail_len = lines.len() - detail_start;
-    for part in wrap(&question.question, inner) {
+    for part in asked(view, question, inner) {
         lines.push((part, Role::Prose));
     }
     lines.push((String::new(), Role::Dim));
@@ -4078,24 +4368,19 @@ fn approval_footer(
     let hidden = question.choices.len().saturating_sub(1);
     for (index, choice) in question.choices.iter().enumerate() {
         if !show_unsandboxed && index == hidden {
-            let wrapped = wrap(&format!("  {choice}"), inner);
-            let hint = clip(
-                "Read the whole command to see every choice",
-                inner.saturating_sub(2).max(1),
-            );
+            let wrapped = wrap(choice, inner);
+            let hint = clip("Read the whole command to see every choice", inner);
             for row in 0..wrapped.len() {
                 let line = match row {
-                    0 => format!("  {hint}"),
+                    0 => hint.clone(),
                     _ => String::new(),
                 };
                 lines.push((line, Role::Dim));
             }
             continue;
         }
-        let selected = view.startup_pick == Some(index);
-        let text = format!("{} {choice}", if selected { "›" } else { " " });
-        for part in wrap(&text, inner) {
-            lines.push((part, if selected { Role::Accent } else { Role::Prose }));
+        for part in wrap(choice, inner) {
+            lines.push((part, Role::Prose));
         }
         ends.push(lines.len());
     }
@@ -4126,6 +4411,24 @@ fn how_to_choose(keys: &Keymap) -> Option<String> {
     (!marks.is_empty()).then(|| format!("Press {} to choose, then {take}", marks.join(" or ")))
 }
 
+/// What the top edge of a startup box says, where it has the room.
+fn startup_title(view: &View<'_>, question: &StartupQuestion, inner: usize) -> Option<String> {
+    let title = match view.leaving {
+        true => "Leave Servo?",
+        false => &question.question,
+    };
+    let fits = !title.contains(char::is_control) && cells(title) + 4 <= inner;
+    fits.then(|| title.to_owned())
+}
+
+/// The question in the box itself: all of it, unless the top edge asks it.
+fn asked(view: &View<'_>, question: &StartupQuestion, inner: usize) -> Vec<String> {
+    if !view.leaving && startup_title(view, question, inner).is_some() {
+        return Vec::new();
+    }
+    wrap(&question.question, inner)
+}
+
 /// The lines of a plain startup question, wrapped to the box's inside width.
 fn plain_startup(
     view: &View<'_>,
@@ -4141,7 +4444,7 @@ fn plain_startup(
         }
     }
     let detail = lines.len();
-    for part in wrap(&question.question, inner) {
+    for part in asked(view, question, inner) {
         lines.push((part, Role::Prose));
     }
     // The air above the choices, which says how to mark one until one is marked. It takes
@@ -4161,13 +4464,11 @@ fn plain_startup(
     let mut ends = Vec::with_capacity(question.choices.len());
     for (index, choice) in question.choices.iter().enumerate() {
         let selected = view.startup_pick == Some(index);
-        let text = format!("{} {choice}", if selected { "›" } else { " " });
-        let tone = match (selected, view.startup_ready) {
-            (true, _) => Role::Accent,
-            (false, true) => Role::Prose,
-            (false, false) => Role::Dim,
+        let tone = match selected || view.startup_ready {
+            true => Role::Prose,
+            false => Role::Dim,
         };
-        for part in wrap(&text, inner) {
+        for part in wrap(choice, inner) {
             lines.push((part, tone));
         }
         ends.push(lines.len());
@@ -4178,7 +4479,9 @@ fn plain_startup(
     lines.drain(detail - over..detail);
     // What is left says that it is not the whole: the last row of the detail that is
     // kept, or the question when none is.
-    if over > 0 {
+    let cut = over > 0 && over == detail;
+    let titled = !view.leaving && startup_title(view, question, inner).is_some();
+    if over > 0 && !(cut && titled) {
         let (row, said) = match detail - over {
             0 => (0, format!("\u{2026} {}", lines[0].0)),
             kept => (
@@ -4196,6 +4499,7 @@ fn plain_startup(
     let visible = ends.iter().take_while(|end| **end - over <= rows).count();
     StartupLayout {
         content: lines,
+        cut,
         visible,
         choices: [start].iter().chain(&ends).map(|at| at - over).collect(),
         approval: None,
@@ -4272,6 +4576,7 @@ fn approval_startup(
     let choices = [footer.start].into_iter().chain(footer.ends);
     StartupLayout {
         content,
+        cut: false,
         visible,
         choices: choices.map(|at| prefix + at).collect(),
         approval: Some(ApprovalGeometry {
@@ -4293,7 +4598,7 @@ fn grant_startup(
     inner: usize,
     rows: usize,
 ) -> StartupLayout {
-    let question_rows: Vec<(String, Role)> = wrap(&question.question, inner)
+    let question_rows: Vec<(String, Role)> = asked(view, question, inner)
         .into_iter()
         .map(|line| (line, Role::Prose))
         .collect();
@@ -4314,13 +4619,11 @@ fn grant_startup(
     let mut choice_ends = Vec::with_capacity(question.choices.len());
     for (index, choice) in question.choices.iter().enumerate() {
         let selected = view.startup_pick == Some(index);
-        let text = format!("{} {choice}", if selected { "\u{203a}" } else { " " });
-        let tone = match (selected, view.startup_ready) {
-            (true, _) => Role::Accent,
-            (false, true) => Role::Prose,
-            (false, false) => Role::Dim,
+        let tone = match selected || view.startup_ready {
+            true => Role::Prose,
+            false => Role::Dim,
         };
-        for part in wrap(&text, inner) {
+        for part in wrap(choice, inner) {
             choice_rows.push((part, tone));
         }
         choice_ends.push(choice_rows.len());
@@ -4359,6 +4662,7 @@ fn grant_startup(
     let choices = [0].into_iter().chain(choice_ends);
     StartupLayout {
         content: lines,
+        cut: false,
         visible,
         choices: choices.map(|at| base + at).collect(),
         approval: None,
@@ -4369,6 +4673,7 @@ fn startup_layout(view: &View<'_>, width: usize, rows: usize) -> StartupLayout {
     let Some(question) = view.startup else {
         return StartupLayout {
             content: Vec::new(),
+            cut: false,
             visible: 0,
             choices: Vec::new(),
             approval: None,
@@ -4426,7 +4731,14 @@ fn draw_startup(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize)
         shown.set(layout.visible);
     }
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
-    drawn.push(field_edge('╭', '╮', width, border));
+    let title = view
+        .startup
+        .and_then(|question| startup_title(view, question, question_inner(width)));
+    let title = match (title, layout.cut && !view.leaving) {
+        (Some(title), true) => format!("\u{2026} {title}"),
+        (title, _) => title.unwrap_or_default(),
+    };
+    drawn.push(question_edge(width, &title, view.palette));
     for index in 0..rows {
         let (text, role) = layout
             .content
@@ -4445,6 +4757,10 @@ fn draw_startup(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize)
     }
     drawn.push(field_edge('╰', '╯', width, border));
     frame.render_widget(Paragraph::new(drawn), area);
+    if let Some(pick) = view.startup_pick.filter(|pick| *pick < layout.visible) {
+        let marked = layout.choices[pick]..layout.choices[pick + 1];
+        list::select(frame.buffer_mut(), area, marked, view.palette);
+    }
 }
 
 /// The label on the owner-question box: `Question`, unless the model named it.
@@ -4518,26 +4834,19 @@ fn question_input(input: &crate::input::Input, inner: usize) -> QuestionInput {
     }
 }
 
-/// One choice as drawn, with the pointer on the row the arrows are on and, for a
-/// multi-select question, the mark of a Markdown task item that says whether it is
+/// One choice as drawn, with, for a multi-select question, the mark of a Markdown task item that says whether it is
 /// picked. Each part keeps its own tone, and together they fit in `inner` cells.
 fn question_choice(view: &View<'_>, index: usize, inner: usize) -> Vec<(String, Role)> {
     let Some(question) = view.question else {
         return Vec::new();
     };
-    let picked = index == question.pick;
     let checked = question.multiple && question.selected.get(index).copied().unwrap_or(false);
     let choice = question
         .choices
         .get(index)
         .map(|choice| servo_agent_sdk::without_escapes(choice))
         .unwrap_or_default();
-    let role = if picked || checked {
-        Role::Accent
-    } else {
-        Role::Prose
-    };
-    let mut parts = vec![(if picked { "\u{203a} " } else { "  " }, role)];
+    let mut parts = Vec::new();
     if question.multiple {
         parts.push(if checked {
             ("✓ ", Role::Accent)
@@ -4545,7 +4854,7 @@ fn question_choice(view: &View<'_>, index: usize, inner: usize) -> Vec<(String, 
             ("○ ", Role::Dim)
         });
     }
-    parts.push((&choice, role));
+    parts.push((&choice, Role::Prose));
     let mut room = inner;
     parts
         .into_iter()
@@ -4603,14 +4912,15 @@ fn question_drawn_line(lines: &[String], index: usize, shown: usize, inner: usiz
 }
 
 /// The top edge of the owner-question box, carrying its title when there is room.
-fn question_edge(width: usize, label: &str, border: Style, accent: Style) -> Line<'static> {
+fn question_edge(width: usize, label: &str, palette: &Palette) -> Line<'static> {
+    let border = palette.style(Role::Dim);
     let room = width.saturating_sub(5);
     let label = one_line(label, room);
     if !label.is_empty() && cells(&label) + 5 <= width {
         let fill = width - cells(&label) - 5;
         Line::from(vec![
             Span::styled("╭─ ", border),
-            Span::styled(label, accent),
+            Span::styled(label, palette.style(Role::Prose)),
             Span::styled(format!(" {}{}", "─".repeat(fill), "╮"), border),
         ])
     } else {
@@ -4725,12 +5035,8 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     let body_start = q_rows + gap;
 
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
-    drawn.push(question_edge(
-        width,
-        &label,
-        border,
-        palette.style(Role::Accent),
-    ));
+    drawn.push(question_edge(width, &label, palette));
+    let mut on = None;
     for y in 0..rows {
         let mut spans = vec![Span::styled("│", border), Span::raw(" ")];
         let mut text_width = 0usize;
@@ -4749,6 +5055,9 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
                 if at < choice_rows {
                     let index = first_choice + at;
                     view.press(inside, y, Press::Choice(index));
+                    if index == question.pick {
+                        on = Some(y);
+                    }
                     for (text, role) in choice_lines.get(index).into_iter().flatten() {
                         text_width += cells(text);
                         spans.push(Span::styled(text.clone(), palette.style(*role)));
@@ -4820,6 +5129,9 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     }
     drawn.push(field_edge('╰', '╯', width, border));
     frame.render_widget(Paragraph::new(drawn), area);
+    if let Some(row) = on {
+        list::select(frame.buffer_mut(), area, row..row + 1, palette);
+    }
 
     if !cursor {
         return;
@@ -4874,6 +5186,7 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
         .collect();
     let chrome = crate::markdown::Chrome::new(view.palette);
     let marks = crate::written::beneath(&marks, &view.written, &chrome);
+    let marks = crate::proof::under(marks, &view.doubts);
 
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
     // The open list sits on the field's top edge: the rounded corners become the
@@ -4906,7 +5219,11 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
                     view.palette.style(Role::Dim),
                 ));
             }
-            tail.push(Span::styled("→", arrow.style));
+            let sign = match view.lights.1 {
+                PromptLights::None => "→",
+                _ => "❯",
+            };
+            tail.push(Span::styled(sign, arrow.style));
             tail.push(Span::raw(" "));
         }
         let inside = inside_box(area);
@@ -4964,6 +5281,15 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
     }
     drawn.push(field_edge('╰', '╯', width, border));
     frame.render_widget(Paragraph::new(drawn), area);
+    // A border that says something, such as that the line goes to the shell, keeps its color.
+    let (lights, kind) = view.lights;
+    if kind != PromptLights::None
+        && !view.shell
+        && view.open.is_none()
+        && let Some(page) = view.palette.ground()
+    {
+        lights.paint(frame.buffer_mut(), area, border, page, kind);
+    }
 
     // The prompt takes keys whatever the session is doing — a line typed over a
     // running turn joins the queue — so the cursor sits in it the whole time,
@@ -5090,8 +5416,13 @@ fn send(view: &View<'_>) -> Arrow {
         };
     }
     if !view.status.busy() {
+        // Beside the lights a new turn has their color, so that blue is left to steering.
+        let starts = match view.lights.1 {
+            PromptLights::None => Role::Steer,
+            _ => Role::Accent,
+        };
         return Arrow {
-            style: view.palette.style(Role::Steer),
+            style: view.palette.style(starts),
             word: None,
         };
     }
@@ -5327,7 +5658,15 @@ struct ThoughtStream {
     arrived: usize,
     /// The fence open where the window begins, when the cut landed inside one.
     opening: Option<Fence>,
+    /// Where the line starts that its one row shows, and since when.
+    line: Option<(usize, Instant)>,
 }
+
+/// How long one line of a thought stays before a newer one takes its place.
+const LINE_HOLD: Duration = Duration::from_secs(1);
+
+/// How long a line of a thought takes to get its color.
+const LINE_FADE: Duration = Duration::from_millis(200);
 
 #[derive(Clone)]
 struct Fence {
@@ -5337,6 +5676,24 @@ struct Fence {
 }
 
 impl ThoughtStream {
+    /// The line of `reasoning` for a row of its own, and how long it has been there. That is
+    /// the newest one, unless it `holds` one that had no time to be read yet.
+    fn line<'a>(&mut self, reasoning: &'a str, holds: bool) -> (&'a str, Duration) {
+        let end = reasoning.trim_end().len();
+        let newest = reasoning[..end].rfind('\n').map_or(0, |at| at + 1);
+        let now = Instant::now();
+        let kept = self.line.filter(|&(start, since)| {
+            start == newest
+                || (holds
+                    && start < newest
+                    && reasoning.is_char_boundary(start)
+                    && now.duration_since(since) < LINE_HOLD)
+        });
+        let (start, since) = *self.line.insert(kept.unwrap_or((newest, now)));
+        let line = reasoning[start..].lines().next().unwrap_or_default();
+        (line, now.duration_since(since))
+    }
+
     fn reset(&mut self) {
         *self = Self::default();
     }
@@ -5992,22 +6349,36 @@ struct ReplyLook {
     thinking: ThinkingVerbosity,
 }
 
+/// `style` with `strength` of its color, where colors can fade into the `page`.
+fn fainter(style: Style, page: Option<Rgb>, strength: f32) -> Style {
+    match (page, style.fg) {
+        (Some(page), Some(Color::Rgb(r, g, b))) if strength < 1.0 => {
+            style.fg(fade::mixed((r, g, b), page, strength))
+        }
+        _ => style,
+    }
+}
+
 /// The row of a thought the model is having: the start of its newest line. That is how it
 /// goes on, sentence by sentence, without a row that never stands still.
-fn newest_thought(reasoning: &str, width: usize, ink: Ink) -> Line<'static> {
+///
+/// `shown` is that line, and how long it has been there.
+fn newest_thought(shown: (&str, Duration), width: usize, ink: Ink) -> Line<'static> {
     let mut row = heading("Thinking…", None, width, ink);
-    let said = reasoning
-        .lines()
-        .rev()
-        .map(|line| line.replace("**", ""))
-        .find(|line| !line.trim().is_empty());
+    let (line, age) = shown;
+    let said = Some(line.replace("**", "")).filter(|line| !line.trim().is_empty());
+    let mut style = ink.dim;
+    if age < LINE_FADE {
+        let strength = age.as_secs_f32() / LINE_FADE.as_secs_f32();
+        style = fainter(style, ink.fades, strength.max(0.12));
+    }
     let room = width.saturating_sub(row.width() + 1);
     if let Some(said) = said
         && room > 1
     {
         row.spans.push(Span::styled(
             format!(" {}", one_line(said.trim(), room)),
-            ink.dim,
+            style,
         ));
     }
     row
@@ -6071,7 +6442,11 @@ fn reply_lines(
     // for; once it stops, the row reports how long it took.
     let one_line = look.thinking == ThinkingVerbosity::Line && thinking && !expanded;
     let aside = match thinking {
-        true if one_line => Some(newest_thought(reasoning, width, ink)),
+        true if one_line => Some(newest_thought(
+            stream.line(reasoning, ink.holds),
+            width,
+            ink,
+        )),
         true => Some(heading(
             "Thinking…",
             (!hide_timers).then(|| elapsed(thought.unwrap_or_default().as_millis() as u64)),
@@ -6235,17 +6610,16 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
         NoteKind::Question | NoteKind::Wake | NoteKind::Goal(_) => None,
     };
     if let Some(mark) = once {
-        let mut rows = prompt_lines(&text, body).into_iter();
-        if let Some(first) = rows.next() {
-            let mut spans = lead(mark, ink.dim);
-            spans.push(Span::styled(first, ink.dim));
+        let marks = web_marks(&text, ink);
+        let rows = prompt_lines(&text, body);
+        let starts = prompt_offsets(&text, body);
+        for (at, (row, start)) in rows.into_iter().zip(starts).enumerate() {
+            let mut spans = match at {
+                0 => lead(mark, ink.dim),
+                _ => vec![Span::raw(" ".repeat(MARK))],
+            };
+            spans.extend(leading(&row, start, &marks, ink.dim));
             out.push(Line::from(spans));
-        }
-        for row in rows {
-            out.push(Line::from(vec![
-                Span::raw(" ".repeat(MARK)),
-                Span::styled(row, ink.dim),
-            ]));
         }
         return;
     }
@@ -6272,6 +6646,84 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
         spans.push(Span::styled(line, style));
         out.push(Line::from(spans));
     }
+}
+
+/// The stretches of a note that lead somewhere on the web, each in its style: an address, an
+/// account on GitHub, and the number of a pull request, whose color is known by the frame.
+fn web_marks(text: &str, ink: Ink) -> Vec<(Range<usize>, Style)> {
+    let to = |tag: Option<Color>, style: Style| match tag {
+        Some(tag) => style
+            .add_modifier(Modifier::UNDERLINED)
+            .underline_color(tag),
+        None => style,
+    };
+    let mut marks: Vec<(Range<usize>, Style)> = crate::links::addresses(text)
+        .into_iter()
+        .map(|range| {
+            let tag = crate::links::tag(&text[range.clone()]);
+            (range, to(tag, ink.accent))
+        })
+        .collect();
+    let word = |from: usize, is_in: fn(char) -> bool| {
+        let rest = &text[from..];
+        from + rest.find(|ch: char| !is_in(ch)).unwrap_or(rest.len())
+    };
+    for (at, says) in text.match_indices("GitHub as @") {
+        let name = at + says.len();
+        let end = word(name, |ch| ch.is_ascii_alphanumeric() || ch == '-');
+        if end > name {
+            let url = format!("https://github.com/{}", &text[name..end]);
+            marks.push((name - 1..end, to(crate::links::tag(&url), ink.accent)));
+        }
+    }
+    for (at, _) in text.match_indices('#') {
+        let end = word(at + 1, |ch| ch.is_ascii_digit());
+        let joined = |ch: char| ch.is_alphanumeric() || matches!(ch, '/' | '_' | '-' | '#');
+        let stands_alone = !text[..at].ends_with(joined) && !text[end..].starts_with(joined);
+        let number = text[at + 1..end].parse().ok().filter(|_| stands_alone);
+        if let Some(tag) = number.and_then(crate::links::number) {
+            marks.push((at..end, ink.dim.underline_color(tag)));
+        }
+    }
+    marks.sort_by_key(|(range, _)| range.start);
+    marks
+}
+
+/// `row`, which starts at `from` in the text that `marks` are of, with those in their styles.
+fn leading(
+    row: &str,
+    from: usize,
+    marks: &[(Range<usize>, Style)],
+    rest: Style,
+) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for (range, style) in marks {
+        let start = range.start.saturating_sub(from).clamp(at, row.len());
+        let end = range.end.saturating_sub(from).clamp(start, row.len());
+        if start < end {
+            spans.push(Span::styled(row[at..start].to_owned(), rest));
+            spans.push(Span::styled(row[start..end].to_owned(), *style));
+            at = end;
+        }
+    }
+    spans.push(Span::styled(row[at..].to_owned(), rest));
+    spans.retain(|span| !span.content.is_empty());
+    spans
+}
+
+/// The pull requests that the prompt names, by number, each as it is drawn there and with where
+/// it leads.
+pub(crate) fn numbers(view: &View<'_>) -> HashMap<u32, (Style, String)> {
+    let env = adornment_env(view);
+    let spans = view.adornments.iter().filter_map(|one| one.render(&env));
+    spans
+        .flatten()
+        .filter_map(|span| {
+            let number = span.text.strip_prefix('#')?.parse().ok()?;
+            Some((number, (view.palette.style(span.role), span.link?)))
+        })
+        .collect()
 }
 
 /// A line about the session's goal: how it stands in the color of that, and then the rest.

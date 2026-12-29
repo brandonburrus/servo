@@ -319,6 +319,78 @@ impl KeyNames {
     }
 }
 
+/// The lights that go around the border of the terminal's prompt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PromptLights {
+    /// A plain border.
+    None,
+    /// Two lights of one color, with a trail of the same while a turn runs.
+    #[default]
+    Monotone,
+    /// The same lights, with a trail in the colors of the rainbow.
+    Rainbow,
+}
+
+impl PromptLights {
+    /// Every kind.
+    pub const ALL: [Self; 3] = [Self::None, Self::Monotone, Self::Rainbow];
+
+    /// The kind a config value names, or `None` when it names none.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+
+    /// The name config and an error message spell it with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Monotone => "monotone",
+            Self::Rainbow => "rainbow",
+        }
+    }
+}
+
+/// What an empty conversation has behind it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Logo {
+    /// The mark, swaying and turning.
+    #[default]
+    Moving,
+    /// The mark in one pose.
+    Still,
+    /// Nothing.
+    Off,
+}
+
+impl Logo {
+    /// Every way.
+    pub const ALL: [Self; 3] = [Self::Moving, Self::Still, Self::Off];
+
+    /// The way a config value names, or `None` when it names none.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|logo| logo.as_str() == name)
+    }
+
+    /// The name config and an error message spell it with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Moving => "moving",
+            Self::Still => "still",
+            Self::Off => "off",
+        }
+    }
+}
+
 /// How much of a session's working the terminal surface shows.
 ///
 /// `Full` draws every block on its own. `Condensed` folds contiguous pure
@@ -927,6 +999,23 @@ impl Page {
         }
     }
 
+    /// A page that is only there to [ask](crate::OpenPage::ask) on, over what is on screen.
+    #[must_use]
+    pub fn to_ask_on(title: impl Into<String>) -> Self {
+        struct Nothing;
+        impl BrowserSource for Nothing {
+            fn read(&self, _: usize, _: Sheet) -> Vec<PagePart> {
+                Vec::new()
+            }
+
+            fn find(&self, _: &str) -> Vec<usize> {
+                Vec::new()
+            }
+        }
+        let bare = Browser::new(Vec::new(), Vec::new(), Vec::new()).with_bare(true);
+        Self::browser(title, bare, Nothing)
+    }
+
     /// A page of rows under `columns`, one line each.
     #[must_use]
     pub fn table(
@@ -993,6 +1082,8 @@ pub enum PagePart {
     Note { text: String },
     /// Markdown, drawn as a reply is.
     Markdown { text: String },
+    /// Words of several colours, some of which can lead to an address.
+    Spans { spans: Vec<PromptAdornmentSpan> },
     /// A line across the page.
     Rule,
     /// What the parts after it are about.
@@ -1168,6 +1259,11 @@ impl PagePart {
             tone: Role::Prose,
             counts: Some(counts),
         }
+    }
+
+    #[must_use]
+    pub fn spans(spans: Vec<PromptAdornmentSpan>) -> Self {
+        Self::Spans { spans }
     }
 
     #[must_use]
@@ -1382,6 +1478,117 @@ impl Completions {
     );
 }
 
+/// What a [`SlashCommand`] does, in the words a surface shows while it runs.
+///
+/// It is data rather than a function, so that a surface in another process has the words
+/// before the command begins. Each begins with a verb in its `-ing` form and names the thing:
+///
+/// ```
+/// # use servo_agent_sdk::CommandActivity;
+/// let jobs = CommandActivity::new("Opening background jobs")
+///     .with_form("logs", "Reading the log")
+///     .with_form("kill", "Stopping {}");
+/// assert_eq!(jobs.of(""), "Opening background jobs");
+/// assert_eq!(jobs.of("logs dev --tail 5"), "Reading the log");
+/// assert_eq!(jobs.of("kill dev"), "Stopping dev");
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CommandActivity {
+    /// What it does with nothing after its name.
+    pub text: String,
+    /// What it does with words after its name that begin no form. `{}` stands for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argument: Option<String>,
+    /// What each of its forms does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forms: Vec<FormActivity>,
+}
+
+/// What one form of a slash command does. See [`CommandActivity`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FormActivity {
+    /// The first word of its arguments: `kill`.
+    pub form: String,
+    /// What it does. `{}` stands for the words after the form.
+    pub text: String,
+}
+
+impl CommandActivity {
+    /// What a command does: `text`, whatever is typed after its name.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Say `text` when something is typed after the name. `{}` in it stands for that, up to
+    /// the first option.
+    #[must_use]
+    pub fn with_argument(mut self, text: impl Into<String>) -> Self {
+        self.argument = Some(text.into());
+        self
+    }
+
+    /// Say `text` for the arguments that begin with the word `form`. `{}` in it stands for
+    /// what follows, up to the first option. With nothing there it is left out.
+    #[must_use]
+    pub fn with_form(mut self, form: impl Into<String>, text: impl Into<String>) -> Self {
+        self.forms.push(FormActivity {
+            form: form.into(),
+            text: text.into(),
+        });
+        self
+    }
+
+    /// The words for a line with `args` after the command's name.
+    #[must_use]
+    pub fn of(&self, args: &str) -> String {
+        let line = args.trim().lines().next().unwrap_or_default();
+        let mut words = line
+            .split_whitespace()
+            .take_while(|word| !word.starts_with('-'));
+        let Some(first) = words.next() else {
+            return self.text.clone();
+        };
+        let rest: Vec<&str> = words.collect();
+        if let Some(form) = self.forms.iter().find(|form| form.form == first) {
+            return match rest.is_empty() {
+                true => form.text.replace(" {}", ""),
+                false => form.text.replace("{}", &rest.join(" ")),
+            };
+        }
+        match &self.argument {
+            Some(text) => {
+                let all: Vec<&str> = std::iter::once(first).chain(rest).collect();
+                text.replace("{}", &all.join(" "))
+            }
+            None => self.text.clone(),
+        }
+    }
+
+    /// Whether each text begins with a capital letter, is one line, has no full stop or dots
+    /// at its end, and names no command, which is what a person reads best on one line.
+    #[must_use]
+    pub fn is_proper(&self) -> bool {
+        let forms = self.forms.iter().map(|form| &form.text);
+        let mut texts = std::iter::once(&self.text)
+            .chain(&self.argument)
+            .chain(forms);
+        texts.all(|text| {
+            text.starts_with(char::is_uppercase)
+                && !text.ends_with(['.', '\u{2026}', ' '])
+                && !text.contains(char::is_control)
+                && !text.split(' ').any(|word| word.starts_with('/'))
+        })
+    }
+}
+
 /// A command a frontend runs when the owner types `/<name>`.
 ///
 /// The name is the whole registration: a command that answers to `/exit` as well as
@@ -1403,6 +1610,13 @@ pub trait SlashCommand: Send + Sync + 'static {
 
     /// One line for `/help`.
     fn summary(&self) -> &str;
+
+    /// What the command does, for the line that says so while a person waits for it:
+    /// `Opening Session Inspector`, `Switching to fix-login`.
+    ///
+    /// Every command has to say it, so that no surface has to fall back on the command's
+    /// name. A build refuses one whose words are not [proper](CommandActivity::is_proper).
+    fn activity(&self) -> CommandActivity;
 
     /// The arguments the command takes, as `/help` writes them: `[session-id]`,
     /// or `[provider/model]`. Empty when it takes none, which is not the same as

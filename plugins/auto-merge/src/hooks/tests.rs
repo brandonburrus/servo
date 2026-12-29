@@ -58,6 +58,44 @@ async fn a_session_and_its_agents_say_which_branches_they_work_on() {
 }
 
 #[tokio::test]
+async fn a_command_ends_with_what_is_new_meanwhile() {
+    let world = World::new();
+    world.opened(312, "retry");
+    let checks = |how: [&'static str; 3]| {
+        world.on_github(312, |pull| {
+            let names = ["macOS", "lint", "e2e"].map(str::to_owned);
+            pull.checks = names.into_iter().zip(how).collect();
+        });
+    };
+    checks(["FAILURE", "", ""]);
+    let track = world.follow(312, Settings::default()).await;
+    world.step().await;
+    track.state().turn = Some(TurnId::from("own_1"));
+    checks(["FAILURE", "FAILURE", ""]);
+    world.step().await;
+    let own = Own {
+        hub: Arc::clone(&world.hub),
+        around: world.around.clone(),
+    };
+    let ctx = world.ctx();
+    let mut input = output();
+    input.output.text = "ok\n".to_owned();
+    let answer = ToolAfterHook::call(&own, input, &ctx).await.expect("fine");
+    let ToolAfterAnswer::Continue { patch: Some(patch) } = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(
+        patch
+            .text
+            .starts_with("ok\n\nauto-merge: the check \"lint\" failed on #312 as well"),
+        "{}",
+        patch.text
+    );
+    let answer = ToolAfterHook::call(&own, output(), &ctx).await;
+    assert_eq!(answer.expect("fine"), ToolAfterAnswer::unchanged(), "once");
+}
+
+#[tokio::test]
 async fn the_owners_next_message_carries_what_they_were_told() {
     let world = World::new();
     world.opened(312, "retry");
@@ -98,7 +136,7 @@ async fn the_owners_next_message_carries_what_they_were_told() {
 }
 
 #[tokio::test]
-async fn an_agents_commits_are_pushed_and_an_end_forgets_the_session() {
+async fn an_agents_commits_are_looked_for_and_an_end_forgets_the_session() {
     let world = World::new();
     world.opened(312, "retry");
     let track = world.follow(312, Settings::default()).await;
@@ -109,7 +147,7 @@ async fn an_agents_commits_are_pushed_and_an_end_forgets_the_session() {
     TurnEndHook::call(&below, ended(), &ctx)
         .await
         .expect("fine");
-    assert!(track.state().unpushed.contains(&312));
+    assert!(track.state().unpushed.contains_key(&312));
     let own = Own {
         hub: Arc::clone(&world.hub),
         around: world.around.clone(),

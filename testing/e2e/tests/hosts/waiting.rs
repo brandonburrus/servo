@@ -66,7 +66,7 @@ fn a_wait_tells_what_the_session_does_and_needs_and_ends_with_its_answer() {
     let mut quiet = Waiting::start(&home, &mock, id, &[]);
     told.hears(&asked);
     quiet.hears(&asked);
-    terminal.press_until(DOWN, "\u{203a} Once");
+    terminal.mark(DOWN, "Once");
     terminal.press_until_gone("\r", "Run this command?");
     terminal.wait_for("All done.");
     let (told, quiet) = (told.end(), quiet.end());

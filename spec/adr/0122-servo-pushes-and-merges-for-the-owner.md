@@ -9,11 +9,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # ADR-0122: In auto-merge the model fixes, and Servo pushes and merges
 
-**Status**: Accepted
+**Status**: Superseded by [ADR-0147](0147-the-model-looks-after-its-pull-request.md)
 **Date**: 2026-12-27
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0099](0099-github-references-resolve-through-gh.md)
 **Amends**: [ADR-0110](0110-servo-signs-in-to-github.md)
+**Amended by**: [ADR-0144](0144-servos-sign-in-can-write.md)
 
 ## Context
 
@@ -24,6 +25,7 @@ to merge. In the sandbox it could not anyway: `gh`'s login is not readable there
 ## Decision
 
 1. **The model only changes files and commits.** Servo watches GitHub, starts each fix, pushes, answers comments, opens, and merges.
+   For a fix that was held while checks ran, the model says when to push, with `auto-merge push` (amended 2026-12-28 by the owner). Servo still does it, with the same safeguards.
 2. **Only the owner turns it on, chooses what is fixed, and says how it merges**: `none`, `ask`, or `auto`. `auto` is a yes given in advance, for the pull requests
    chosen at that moment. It does not cover a person's comment that Servo resolved: there Servo asks.
 3. **A merge names one commit and one base branch.** A yes covers those, and an update from the base branch whose files Servo has checked.

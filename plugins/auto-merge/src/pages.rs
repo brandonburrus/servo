@@ -15,7 +15,7 @@ use crate::form::{self, For, NAME};
 use crate::pull::{Pull, Stands, Talk, Thread};
 use crate::settings::Limits;
 use crate::slash;
-use crate::track::{Cause, Followed, State, Track};
+use crate::track::{Followed, State, Track};
 use crate::work::{Way, shown};
 
 const OPEN: &str = "open";
@@ -52,8 +52,7 @@ fn stands(state: &State, pull: &Pull, off: &str) -> String {
         .as_ref()
         .filter(|run| run.number == pull.number);
     if let Some(fix) = followed.fixes.last().filter(|_| running.is_some()) {
-        let causes: Vec<String> = fix.causes.iter().map(Cause::says).collect();
-        return format!("fixing {}", causes.join(", "));
+        return format!("the model sees to {}", fix.was_for());
     }
     if followed.merges.is_some() {
         return "GitHub is merging it".to_owned();
@@ -111,10 +110,9 @@ fn action(id: &str, key: char, label: &str) -> PageAction {
 fn list(state: &State, limits: Limits) -> Page {
     let pulls = in_order(state);
     let lines = pulls.iter().map(|pull| {
-        let marks: Vec<String> = Mark::of(pull).into_iter().map(Mark::sign).collect();
         let mark = Mark::of(pull).first().copied();
         let tone = mark.map_or(Role::Faint, Mark::tone);
-        let mark = BrowserCell::new(marks.first().cloned().unwrap_or_default(), tone);
+        let mark = BrowserCell::new(mark.map_or("", Mark::sign), tone);
         let row = BrowserRow::new(format!("#{} {}", pull.number, pull.title), mark, vec![0])
             .with_id(pull.number.to_string())
             // Beside the titles there is room for one word.
@@ -159,7 +157,7 @@ fn capital(text: &str) -> String {
 
 fn used(followed: &Followed, limits: Limits) -> String {
     format!(
-        "{} of {} fixes and ${:.2} of ${:.2} used before Servo pauses",
+        "{} of {} pushes and ${:.2} of ${:.2} used before Servo pauses",
         followed.counted,
         limits.fixes,
         followed.cost as f64 / 1_000_000.0,
@@ -271,12 +269,12 @@ fn progress(state: &State, strangers: &[Thread], number: u64, limits: Limits) ->
                 "not given to the model".to_owned(),
                 said(thread),
             );
-            one.row.actions = vec![action(HAND, 'h', "Have it fixed")];
+            one.row.actions = vec![action(HAND, 'h', "Hand it to the model")];
             lines.push(one);
         }
     }
     if let Some(followed) = followed {
-        let top = label(&mut lines, "Fixes");
+        let top = label(&mut lines, "Pushes");
         let running = state.running.as_ref();
         let works = running.is_some_and(|run| run.number == number);
         if followed.fixes.is_empty() {
@@ -291,12 +289,11 @@ fn progress(state: &State, strangers: &[Thread], number: u64, limits: Limits) ->
             ));
         }
         for (at, fix) in followed.fixes.iter().enumerate() {
-            let causes: Vec<String> = fix.causes.iter().map(Cause::says).collect();
-            let causes = causes.join(", ");
+            let causes = fix.was_for();
             let (id, message) = match fix.commits.first() {
                 Some((id, message)) => (id.clone(), message.clone()),
-                None if fix.over => (String::new(), "No commit".to_owned()),
-                None if works => (String::new(), "Working on it".to_owned()),
+                None if works && !fix.over => (String::new(), "Working on it".to_owned()),
+                None if fix.is_answered() => (String::new(), "Answered".to_owned()),
                 None => (String::new(), "Not pushed".to_owned()),
             };
             let mut parts = vec![PagePart::text(shown(fix))];
@@ -531,7 +528,7 @@ async fn do_it(
     number: u64,
     act: &PageAct,
 ) -> Said<bool> {
-    let gh = track.hub.gh.is_some();
+    let gh = track.can_write().await;
     match act.action.as_str() {
         MERGE => {
             track.merge_now(number);
@@ -556,7 +553,7 @@ async fn do_it(
         HAND => {
             if let Some(node) = act.row() {
                 track.hand_over(number, node);
-                page.say("The model gets it with the next fix");
+                page.say("The model gets it with its next turn");
             }
         }
         START => {

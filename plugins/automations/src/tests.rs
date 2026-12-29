@@ -25,19 +25,22 @@ fn the_limit_of_all_of_them_is_in_the_settings() {
 }
 
 #[tokio::test]
-async fn it_adds_a_command_for_the_model_and_one_for_the_owner() {
+async fn it_adds_its_commands_for_the_model_and_one_for_the_owner() {
     let plugin = plugin(Arc::new(FakeHost::default()));
     let mut registry = Registry::new(PLUGIN_ID);
     let config = PluginConfig::default();
     let registered = plugin.register(&mut registry, &config);
     registered.await.expect("registered");
     let made = registry.into_contributions();
-    assert_eq!(made.commands().len(), 1);
+    let commands = made.commands().iter();
+    let commands = commands.map(|made| (made.spec().name.as_str(), made.automation_only()));
+    let commands: Vec<_> = commands.collect();
+    assert_eq!(commands, [("automation", false), ("notify", true)]);
     assert_eq!(made.slash_commands().len(), 1);
 }
 
 #[tokio::test]
-async fn without_a_home_a_session_starts_with_neither_command() {
+async fn without_a_home_a_session_starts_with_none_of_them() {
     let host = FakeHost {
         homeless: true,
         ..FakeHost::default()

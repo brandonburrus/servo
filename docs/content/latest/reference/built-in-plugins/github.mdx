@@ -1,6 +1,6 @@
 ---
 title: GitHub
-description: "The github built-in plugin: issues and pull requests named with # in a prompt, read through the GitHub CLI."
+description: "The github built-in plugin: issues and pull requests named with # in a prompt, read with your GitHub sign-in or the GitHub CLI."
 order: 21
 ---
 
@@ -11,12 +11,12 @@ title and text go to the model with your line:
 fix the crash in #123 and add the retry from #45
 ```
 
-It asks GitHub through [`gh`](https://cli.github.com), the GitHub CLI, with the login you have there.
-Servo keeps no GitHub login of its own, and the model never sees yours.
+It asks GitHub with your own login: your [sign-in with Servo](#signing-in), or else the one of
+[`gh`](https://cli.github.com), the GitHub CLI. The model never sees either.
 
 ## Requirements
 
-- `gh` is installed and signed in: run `gh auth login`.
+- You are signed in to GitHub: type [`/github`](/reference/slash-commands/github/), or use `gh` and run `gh auth login`.
 - You [trust](/docs/customize/configuration-and-trust/) the project. A cloned project decides which
   repository your login is used on.
 - The project has a repository on GitHub, as [below](#which-repository).
@@ -92,13 +92,14 @@ it can approve a command or change the model's instructions.
 ## When a number cannot be read
 
 The message is sent as you typed it, with a warning such as
-`#123 was sent as typed: gh is not signed in to github.com`.
+`#123 was sent as typed: not signed in to GitHub: run /github`.
 
 | Reason | What to do |
 |---|---|
-| `no such issue or PR, or no access to this repository` | Check the number, and that your `gh` login can open the repository. |
-| `gh is not installed` | Install `gh`. |
-| `gh is not signed in to <host>` | Run `gh auth login`. |
+| `no such issue or PR, or no access to this repository` | Check the number, and that your login can open the repository. With Servo's sign-in, [choose a private repository](/docs/customize/github/#choose-repositories) first. |
+| `not signed in to GitHub: run /github` | Sign in with [`/github`](/reference/slash-commands/github/), or run `gh auth login`. |
+| `gh is not installed` | Install `gh`, which a host other than `github.com` needs. |
+| `gh is not signed in to <host>` | Run `gh auth login --hostname <host>`. |
 | `GitHub rate limit reached` | Wait, then send it again. |
 | `couldn't reach GitHub`, `timed out` | Check your connection, then send it again. |
 | `a line names at most 10 references` | Name the rest in another message. |
@@ -116,6 +117,16 @@ A remote is read when its address is `https://<host>/<owner>/<name>`, `git@<host
 `ssh://git@<host>/<owner>/<name>`, with or without `.git`. One with a user name or a password in an
 `https` address is not. A host other than `github.com`, such as GitHub Enterprise, works once
 `gh auth login --hostname <host>` has signed you in there.
+
+## Signing in
+
+[`/github`](/reference/slash-commands/github/), [`servo github`](/reference/commands/github/), and [Servo's own apps](/reference/commands/rpc/#github) sign you in to GitHub without `gh`. You enter a code on GitHub, and Servo keeps the sign-in in
+your system keychain as `github/github.com`.
+
+- It is for `github.com`. For another host, Servo uses `gh`.
+- It can read every public repository. For a private one, [choose the repository](/docs/customize/github/#choose-repositories).
+- Commands that the model runs can't read it. The model's own `gh` and `git` work as before.
+- Signing out deletes it here. You can also [disconnect Servo on GitHub](/docs/customize/github/#disconnect).
 
 ## Settings
 

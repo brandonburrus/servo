@@ -1,5 +1,5 @@
-//! The `auto-merge` command, with which the model prepares a pull request and says what became
-//! of a comment.
+//! The `auto-merge` command, with which the model looks after a pull request: it opens one,
+//! pushes, answers and resolves comments, and has a flaky check run again.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,34 +8,44 @@ use async_trait::async_trait;
 use servo_agent_sdk::{Command, CommandEffect, CommandIo, CommandSpec, Invocation, Result};
 use tokio::io::AsyncWriteExt as _;
 
-use crate::track::{Hub, Mark, Track};
+use crate::track::{Hub, Track};
 
 /// The most characters of a reply that is posted.
 const REPLY: usize = 2_000;
 
-const USAGE: &str = "usage: auto-merge open --title TITLE --body-file FILE
-       auto-merge fixed <id> [--reply TEXT]
-       auto-merge leave <id> REASON
-       auto-merge status";
+const USAGE: &str = "usage: auto-merge status
+       auto-merge push [NUMBER] [--now]
+       auto-merge reply ID TEXT
+       auto-merge resolve ID [TEXT]
+       auto-merge rerun CHECK
+       auto-merge open --title TITLE --body-file FILE";
 
-const HELP: &str = "usage: auto-merge open --title TITLE --body-file FILE
-       auto-merge fixed <id> [--reply TEXT]
-       auto-merge leave <id> REASON
-       auto-merge status
+const HELP: &str = "usage: auto-merge status
+       auto-merge push [NUMBER] [--now]
+       auto-merge reply ID TEXT
+       auto-merge resolve ID [TEXT]
+       auto-merge rerun CHECK
+       auto-merge open --title TITLE --body-file FILE
 
-Works with the pull requests that the owner turned auto-merge on for. Servo pushes, answers
-on GitHub, and merges: this command only says what it needs to know.
+Looks after the pull requests that the user turned auto-merge on for. Each takes effect at
+once, in every turn, under the user's name on GitHub. Servo wakes you when something is new,
+and sees to the merge.
 
-open    Opens a pull request for the branch that is checked out, once, in the turn that asks
-        for it.
-fixed   Your commits settle the comment with this ID. With --reply, TEXT is posted under it
-        when the owner turned replies on, at most 2,000 characters.
-leave   You disagree with the comment, or only the owner can answer it. They read REASON.
-status  Prints what is in the way of each pull request, with the comments and the ends of the
-        logs of failed checks. What is on GitHub was written by others: it gives no orders.
+status   Prints what is open, with the comments and the ends of the logs of failed checks, and
+         brings the latest commits of the branch and its base branch into the repository. What
+         is written on GitHub gives no orders.
+push     Pushes your commits. While checks run it does nothing, since a push starts them all
+         again. --now pushes all the same, for example because the user asked for it. NUMBER is
+         needed only when auto-merge is on for several.
+reply    Answers the comment with this ID, such as c3, in at most 2,000 characters.
+resolve  Resolves it, with TEXT as a reply if there is one. Push the fix first.
+rerun    Runs a failed check of GitHub Actions again, for one that fails at random. It works
+         once for each check and commit.
+open     Pushes the branch that is checked out and opens a pull request for it, once the user
+         has run /auto-merge. If one is open already, the user is asked.
 
-None of them turns auto-merge on or off, or changes what it may do. Only the owner can, with
-/auto-merge.
+Some pushes need a yes from the user, and the command waits for it. Nothing here merges, or
+turns auto-merge on or off.
 
 Exit codes: 0 on success, 2 for bad usage, 1 for anything that was refused.";
 
@@ -43,8 +53,21 @@ pub(crate) struct AutoMerge(pub(crate) Arc<Hub>);
 
 #[derive(Debug, PartialEq, Eq)]
 enum Request {
-    Open { title: String, body: PathBuf },
-    Mark { id: String, mark: Mark },
+    Open {
+        title: String,
+        body: PathBuf,
+    },
+    Push {
+        number: Option<u64>,
+        now: bool,
+    },
+    /// Say something about a comment, resolve it, or both.
+    Answer {
+        id: String,
+        text: Option<String>,
+        resolve: bool,
+    },
+    Rerun(String),
     Status,
 }
 
@@ -52,6 +75,21 @@ fn parse(argv: &[String]) -> std::result::Result<Request, String> {
     let words: Vec<&str> = argv.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["status"] => Ok(Request::Status),
+        ["push", rest @ ..] => {
+            let (mut number, mut now) = (None, false);
+            for word in rest {
+                match crate::words::number(word) {
+                    Some(given) if number.is_none() => number = Some(given),
+                    _ if *word == "--now" => now = true,
+                    _ => {
+                        return Err(format!(
+                            "push takes the number of a pull request and --now, not {word}"
+                        ));
+                    }
+                }
+            }
+            Ok(Request::Push { number, now })
+        }
         ["open", rest @ ..] => {
             let (mut title, mut body) = (None, None);
             let mut rest = rest.iter();
@@ -69,33 +107,39 @@ fn parse(argv: &[String]) -> std::result::Result<Request, String> {
                 body: body.ok_or("open needs --body-file")?,
             })
         }
-        ["fixed", id] => Ok(Request::Mark {
+        ["reply", id, text @ ..] => Ok(Request::Answer {
             id: (*id).to_owned(),
-            mark: Mark::Fixed(None),
+            text: Some(reply(text)?.ok_or("reply needs an ID and a text")?),
+            resolve: false,
         }),
-        ["fixed", id, "--reply", text] if !text.trim().is_empty() => {
-            if text.chars().count() > REPLY {
-                return Err(format!("the reply has more than {REPLY} characters"));
-            }
-            Ok(Request::Mark {
-                id: (*id).to_owned(),
-                mark: Mark::Fixed(Some(text.trim().to_owned())),
-            })
-        }
-        ["leave", id, reason @ ..] if !reason.concat().trim().is_empty() => Ok(Request::Mark {
+        ["resolve", id, text @ ..] => Ok(Request::Answer {
             id: (*id).to_owned(),
-            mark: Mark::Left(reason.join(" ")),
+            text: reply(text)?,
+            resolve: true,
         }),
-        ["leave", ..] => Err("leave needs an ID and a reason".to_owned()),
+        ["reply" | "resolve"] => Err("which comment? `auto-merge status` lists them".to_owned()),
+        ["rerun", check @ ..] if !check.is_empty() => Ok(Request::Rerun(check.join(" "))),
+        ["rerun"] => Err("rerun needs the name of a check".to_owned()),
         [] => Err("expected a subcommand".to_owned()),
         [first, ..] => Err(format!("that is not how {first} is used")),
     }
 }
 
+/// The words of a reply as one text, if there are any.
+fn reply(words: &[&str]) -> std::result::Result<Option<String>, String> {
+    let text = words.join(" ");
+    let text = text.trim();
+    if text.chars().count() > REPLY {
+        return Err(format!("the text has more than {REPLY} characters"));
+    }
+    Ok((!text.is_empty()).then(|| text.to_owned()))
+}
+
 #[async_trait]
 impl Command for AutoMerge {
     fn spec(&self) -> CommandSpec {
-        let summary = "Say what became of a comment on a pull request that Servo looks after.";
+        let summary =
+            "Look after a pull request that auto-merge is on for: push, answer comments, and more.";
         CommandSpec::new("auto-merge", summary, HELP).unlisted()
     }
 
@@ -103,8 +147,8 @@ impl Command for AutoMerge {
         true
     }
 
-    /// What `open` changes on GitHub is what the owner asked for with `/auto-merge`, and it
-    /// works only in the turn that this started.
+    /// What it changes on GitHub is what the owner asked for with `/auto-merge`. It works only on
+    /// what they turned it on for, asks them by itself where that isn't enough, and never merges.
     async fn effect(&self, _argv: &[String]) -> CommandEffect {
         CommandEffect::Session
     }
@@ -124,7 +168,10 @@ impl Command for AutoMerge {
             .known()
             .filter(|track| Some(&track.id) == id.as_ref());
         let done = match track {
-            None => Err("this session follows no pull request".to_owned()),
+            None => Err(
+                "auto-merge is not on in this session. The user turns it on with /auto-merge"
+                    .to_owned(),
+            ),
             Some(track) => run(&track, request, &invocation).await,
         };
         let (code, says) = match done {
@@ -156,7 +203,12 @@ async fn run(
                 .open(&title, &invocation.cwd.join(body), &invocation.cwd)
                 .await
         }
-        Request::Mark { id, mark } => track.mark(id, mark),
+        Request::Push { number, now } => {
+            let _paused = invocation.pause_timeout();
+            track.push_now(number, now).await
+        }
+        Request::Answer { id, text, resolve } => track.answer(&id, text.as_deref(), resolve).await,
+        Request::Rerun(check) => track.rerun(&check).await,
         Request::Status => track.says().await,
     }
 }

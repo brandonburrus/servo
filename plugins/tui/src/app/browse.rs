@@ -408,6 +408,7 @@ impl App {
             (KeyAction::BrowseClose, Some(item)) => self.steps_out(item),
             (KeyAction::BrowseCopy, Some(Spot::Block(at))) => {
                 if let Some((text, what)) = self.blocks.get(at).and_then(copied) {
+                    self.flashes(crate::flash::Lit::Item(Spot::Block(at)));
                     return Action::Copy(Copying { text, what });
                 }
             }
@@ -462,6 +463,8 @@ impl App {
                 self.reveals(Spot::Block(at), Reveal::Start);
                 true
             }
+            // It is copied before a click comes here.
+            Hit::Code { .. } => false,
             Hit::Newest if self.browse.is_some() => {
                 self.goes_to_end(false);
                 true
@@ -643,6 +646,7 @@ impl App {
         };
         let next = next.copied();
         self.goes_to_match(next);
+        self.flashes(crate::flash::Lit::Match);
     }
 
     /// End the search. What it opened to show the match that the cursor is on stays open.

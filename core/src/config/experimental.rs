@@ -28,7 +28,10 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["app", "bash_verbosity"],
     &["app", "transcript_verbosity"],
     &["app"],
-    &["session", "output_instructions"],
+    &["tui", "motion"],
+    &["tui", "prompt_lights"],
+    &["tui", "spelling"],
+    &["tui", "tab_status"],
 ];
 
 /// Whether the plugins of a build take the settings that core read from a config.

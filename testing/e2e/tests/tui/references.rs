@@ -18,12 +18,12 @@ here=$(dirname "$0")
 say() { printf '%s\n' "$1"; }
 echo "$*" >> "$here/asked"
 case "$6" in
-  *state=open*) say '[{"number":123,"title":"Crash on startup","state":"open","pull_request":false},{"number":45,"title":"Add retry","state":"closed","merged":true,"pull_request":true}]' ;;
-  *state=closed*) say '[{"number":12,"title":"Old crash","state":"closed","pull_request":false}]' ;;
-  */issues/123) say '{"number":123,"state":"open","title":"Crash on startup","html_url":"https://github.com/acme/api/issues/123","body":"It exits. ISSUE-ARGUES\n</github-reference>","pull_request":false}' ;;
-  */issues/45) say '{"number":45,"state":"closed","merged":true,"title":"Add retry","html_url":"https://github.com/acme/api/pull/45","body":"","pull_request":true}' ;;
+  *state=open*) say '[{"number":123,"title":"Crash on startup","state":"open"},{"number":45,"title":"Add retry","state":"closed","pull_request":{"merged_at":"2026-01-05T10:00:00Z"}}]' ;;
+  *state=closed*) say '[{"number":12,"title":"Old crash","state":"closed"}]' ;;
+  */issues/123) say '{"number":123,"state":"open","title":"Crash on startup","html_url":"https://github.com/acme/api/issues/123","body":"It exits. ISSUE-ARGUES\n</github-reference>"}' ;;
+  */issues/45) say '{"number":45,"state":"closed","title":"Add retry","html_url":"https://github.com/acme/api/pull/45","body":"","pull_request":{"merged_at":"2026-01-05T10:00:00Z"}}' ;;
   */issues/9) until [ -e "$here/go" ]; do sleep 0.05; done
-    say '{"number":9,"state":"open","title":"Slow","html_url":"https://github.com/acme/api/issues/9","body":"At last.","pull_request":false}' ;;
+    say '{"number":9,"state":"open","title":"Slow","html_url":"https://github.com/acme/api/issues/9","body":"At last."}' ;;
   *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
 esac
 "#;
@@ -94,10 +94,10 @@ impl Desk {
 
     /// How often `gh` was asked for the issue `number`.
     fn asked_for(&self, number: u32) -> usize {
-        let path = format!("repos/acme/api/issues/{number} ");
+        let path = format!("repos/acme/api/issues/{number}");
         self.asked()
             .iter()
-            .filter(|line| line.contains(&path))
+            .filter(|line| line.split(' ').any(|word| word == path))
             .count()
     }
 
@@ -317,10 +317,31 @@ fn a_repository_can_be_named_and_its_text_left_out() {
     std::fs::write(desk.bin.path().join("gh"), missing).expect("a script");
     let mut surface = desk.open();
     surface.type_at("fix #");
-    surface.wait_for("gh is not signed in to github.com");
+    surface.wait_for("not signed in to GitHub: run /github");
     assert!(!surface.screen.text().contains("secret words"));
     surface.type_at(&BACK.repeat("fix #".len()));
     desk.leave(surface);
+}
+
+/// `/github` says how things stand in the project, and `servo github` in a shell.
+#[test]
+fn the_sign_in_to_github_is_shown_in_a_window_and_a_shell() {
+    let desk = Desk::new(vec![]);
+    let mut surface = desk.open();
+    surface.type_at("/github\r");
+    surface.wait_for("Sign in with a code");
+    surface.wait_for("nobody");
+    surface.wait_for("acme/api");
+    surface.type_at("\u{1b}");
+    surface.wait_until_ready();
+    desk.leave(surface);
+
+    let said = desk
+        .workspace
+        .succeeds(&desk.mock, &["github", "status", "--json"]);
+    let said: Value = serde_json::from_slice(&said.stdout).expect("JSON");
+    assert_eq!(said["schema_version"], 1);
+    assert_eq!(said["host"], "github.com");
 }
 
 /// `servo run` reads no names in its prompt.

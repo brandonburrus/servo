@@ -461,24 +461,20 @@ fn every_listed_value_loads_and_no_other_does() {
             Node::StringsOf(values) => (values, true),
             _ => continue,
         };
-        // A new key loads from `experimental` alone.
-        let is_new = unreleased(&path);
-        let place: Vec<_> = is_new
-            .then_some("experimental")
-            .into_iter()
-            .chain(path.iter().copied())
-            .collect();
+        let key = path.join(".");
+        // One of a feature that is not released is refused at the root.
+        let written = written_key(&key);
+        let written: Vec<&str> = written.split('.').collect();
         let given = |value: &str| {
             let value = if listed { json!([value]) } else { json!(value) };
-            loaded(&with(base(), &place, value))
+            loaded(&with(base(), &written, value))
         };
-        let key = path.join(".");
         for value in values {
             tried += 1;
             given(value).unwrap_or_else(|error| panic!("{key} = {value}: {error}"));
         }
-        // There, one that does not load is left out with a warning.
-        assert!(is_new || given("nope").is_err(), "{key}");
+        // Under `experimental` a value that is refused is left out instead.
+        assert!(unreleased(&path) || given("nope").is_err(), "{key}");
     }
     assert!(tried > 0, "no key lists its values");
 }

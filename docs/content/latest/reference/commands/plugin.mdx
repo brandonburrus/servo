@@ -163,6 +163,9 @@ Without it, the command prints the names and exits with status `2`.
 - Repositories are fetched with your `git` over `https`, with the logins git
   already has. Submodules and Git LFS files are not fetched, and the output
   names them.
+- Git settings that turn `https` addresses into `ssh` ones (`insteadOf`) are not
+  followed. A private repository needs an `https` login, such as the one that
+  `gh auth setup-git` sets up.
 - npm packages are offered only when a `bun.lock`, `npm-shrinkwrap.json`, or
   `package-lock.json` pins each to an exact version from a registry. They are
   fetched with `bun` or `npm`, and their install scripts do not run.

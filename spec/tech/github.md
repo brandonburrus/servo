@@ -9,7 +9,7 @@ generated: { by: "servo-agent/0.12.0", at: "2026-12-25T00:00:00Z" }
 
 # GitHub references
 
-**Status**: Approved by the owner on 2026-12-25, and [signing in](#signing-in) on 2026-12-27. Everything but signing in and pull requests by branch (`S882`) is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-25, and [signing in](#signing-in) on 2026-12-27. Signing in [from the terminal](#from-the-terminal) on 2026-12-29. Everything is built but [one pull request](#one-pull-request) (`S977`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F95`) · **Decisions**: [ADR-0099](../adr/0099-github-references-resolve-through-gh.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md)
 
 A GitHub reference names a repository issue or pull request by its number: `#123` typed in
@@ -108,9 +108,9 @@ finding a repository is not an error and warns nothing.
 
 ## Signing in
 
-**Not built** (`S882`). Until it is, every request is `gh`'s.
+`plugins/github/src/account.rs` has it, and `servo rpc` [offers it to apps](rpc.md#about-github).
 
-Not everybody has `gh`, so the owner can sign in to GitHub from the [Mac
+Not everybody has `gh`, so the owner can sign in to GitHub with [`/github`](#from-the-terminal), `servo github`, or the [Mac
 app](mac-app.md#github). It is never needed: without it Servo works as it does in a project that is not on GitHub.
 
 **Which login is used.** For `github.com` it is Servo's own sign-in, and `gh`'s login where there is none. For any other host it is `gh`'s, as
@@ -119,9 +119,11 @@ plugin sends the same requests to `https://api.github.com` itself, with the same
 
 **How it works.**
 
-1. Servo is registered at GitHub as a [GitHub App](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/differences-between-github-apps-and-oauth-apps)
-   with read-only permissions: metadata, pull requests, and issues, and for [auto-merge](auto-merge.md#logins) checks, commit statuses, and Actions. It has no webhook, and no private key or client secret is in
-   Servo. Its client ID is in the program and is no secret.
+1. Servo is registered at GitHub as [`servo-agent`](https://github.com/apps/servo-agent), which the owner's organization `getservo` has. It is a [GitHub App](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/differences-between-github-apps-and-oauth-apps)
+   that can read metadata, issues, checks, and commit statuses, and read and write pull requests, contents, workflow files, and Actions, for
+   [auto-merge](auto-merge.md#logins) ([ADR-0144](../adr/0144-servos-sign-in-can-write.md), [ADR-0147](../adr/0147-the-model-looks-after-its-pull-request.md)). It has no webhook, and no private key or client secret is in
+   Servo. Its client ID is in the program and is no secret. After an installation GitHub opens `getservo.dev/github`, which leads to
+   the page about it in the docs.
 2. Signing in is GitHub's [device
    flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app#using-the-device-flow-to-generate-a-user-access-token):
    Servo gets a code, the owner enters it at `https://github.com/login/device`, and Servo asks for the result no more often than GitHub allows. The code ends
@@ -135,13 +137,31 @@ are one value in the [secret store](plugin-system.md#other-contribution-traits) 
 logins](mcp.md#oauth). Refreshing needs no secret, happens under a file lock as for MCP, and stores the new pair at once. A refresh that
 GitHub refuses means signed out.
 
-- **No keychain, no sign-in.** The token never goes to a file. The app says why, and `gh` still works.
+- **No keychain, no sign-in.** The token never goes to a file. Servo says why, and `gh` still works.
 - **Both tokens are known to the redactor** from the moment they arrive. They are in no log, event, answer, error, or argument.
 - **They stay on the host.** No command, hook, MCP server, or agent gets them, and they are not in any environment. The model's own `gh` and `git` are as
   before.
-- **They go to `github.com` and `api.github.com` only**, over TLS and with no redirect to another host.
-- **Signing out deletes them here.** Withdrawing the permission is done at GitHub, and the app links to it.
+- **They go to `github.com` and `api.github.com` only**, over TLS and with no redirect to another host. The log of a job lies elsewhere, and Servo fetches
+  it without the token.
+- **Only [auto-merge](auto-merge.md#logins) writes with it**, in the project's repository and where the owner chose it. All else only reads, with requests that are fixed as those to `gh` are.
+- **Signing out deletes them here.** Withdrawing the permission is done at GitHub, and Servo links to it.
 - **A project cannot start, choose, or change a sign-in.** What it can still choose is which repository is asked, so it has to be trusted.
+
+### From the terminal
+
+By owner decision on a mock, these are the ways in and out (`S994`):
+
+- **`/github`** opens a window that says who is signed in, with Servo or `gh`, and whether the sign-in reaches the project's repository. It signs in and out, and
+  opens the page where repositories are chosen. `/github sign-in` and `/github sign-out` go there at once. In a project that is not
+  trusted it works the same and names no repository.
+- **`/auto-merge`** offers the sign-in where only a login that can write is missing, and goes on with what was asked once there is one. The plugins don't know
+  each other: `GitHubReader::need` says what is missing and `GitHubReader::sign_in` leads the owner through it on the page of whoever asks.
+- **`servo github sign-in`, `status`, and `sign-out`** do it in a shell. `status --json` is versioned. The model's commands can't run them.
+- **The code is on the clipboard as soon as it is shown**, and a click on it copies it again. The shell says that it was copied only when a program of this
+  computer took it. A terminal that is asked to copy never confirms, so there the window says "if your terminal allows it".
+- **The window goes on by itself** when GitHub has the code, and when the owner has chosen the repository. That is asked every 5 seconds at first, and once a
+  minute when it takes long.
+- **Only the fixed address of GitHub is opened**, and only from the owner's own machine: over SSH nothing is opened, and the address is there to read.
 
 ## Typing a reference
 
@@ -171,7 +191,7 @@ reference in the middle of a line or a second one opens the list for its own wor
 - **What it offers**: the repository's issues and PRs, open before closed, most recently
   updated first within each, at most 100 open and 100 closed. It reads them with two `gh api`
   requests, `repos/<owner>/<name>/issues` with `state=open` and `state=closed`,
-  `sort=updated`, `direction=desc`, and `per_page=100`, keeping only each one's number,
+  `sort=updated`, `direction=desc`, and `per_page=100`, or the same without `gh` after [signing in](#signing-in), keeping only each one's number,
   title, [state](#how-it-stands), and whether it is a pull request. The answer is cached 5 minutes in memory
   for the session, however many surfaces ask, and never on disk. A read has 10 seconds. One that failed is tried again by
   the first question after 15 seconds, so that a sign-in is soon noticed.
@@ -208,13 +228,13 @@ with, also when it is opened again. Auto-merge uses the same roles.
 
 ### Pull requests by branch
 
-[Auto-merge](auto-merge.md) asks by GraphQL for the pull requests of each branch the session had checked out, with their checks, through `GitHubReader`. The rest of this section is **not built** (`S882`).
-
-For the [Mac app](mac-app.md#pull-requests). The plugin reads `repos/<owner>/<name>/pulls` with `state=all`,
+[Auto-merge](auto-merge.md) asks by GraphQL for the pull requests of each branch the session had checked out, with their checks, through `GitHubReader`.
+For an app, `servo rpc` answers [`workspaces.pulls`](rpc.md#about-workspaces) through the same `GitHubReader`. It reads `repos/<owner>/<name>/pulls` with `state=all`,
 `sort=updated`, `direction=desc`, and `per_page=100`, under the rules of the completion list: from the host, for a trusted
 project only, and 5 minutes in memory. It asks with the [sign-in](#signing-in), or with `gh` where there is none. It keeps those whose head is a branch of this repository, by the branch's name, and
 of each its number, title, address, and whether it is a draft, open, merged, or closed. A branch whose pull request is
 older than those 100 shows none.
+The address is made from the repository and the number, and not taken from the answer. After a failure it is asked again after 15 seconds.
 
 ### One pull request
 
@@ -251,7 +271,7 @@ stops the wait:
   repos/<owner>/<name>/issues/<number>`, which answers for both issues and PRs (the
   `pull_request` field tells which). `gh` runs directly, with no shell, in the workspace,
   with `GH_HOST` and `GH_REPO` removed from its environment so nothing redirects the
-  request, with a 5-second timeout per request and its output read up to 1 MiB. It is killed
+  request, with a 5-second timeout per request and its output read up to 16 MiB. It is killed
   when the timeout passes or the turn is interrupted.
 - At most four requests run at once, and a message's whole resolution stops after 10 seconds.
 - **While it waits** the surface that sent the message shows `Resolving #123` on its activity line once the wait
@@ -261,7 +281,8 @@ stops the wait:
   `session.warning` in the log after the message, as for a failed `@` mention, so it reaches the
   sender over a connection too. The reasons are fixed lines the plugin words, never `gh`'s own output:
   `no such issue or PR, or no access to this repository`, `GitHub rate limit reached`,
-  `gh is not installed`, `gh is not signed in to <host>`, `couldn't reach GitHub` (a failed
+  `not signed in to GitHub: run /github` for `github.com`, with `gh` or without it, `gh is not installed` and
+  `gh is not signed in to <host>` for another host, `couldn't reach GitHub` (a failed
   connection, or an answer that cannot be read), and `timed out`. The message is sent
   either way, and the turn waits no longer than the cap.
 
@@ -349,7 +370,7 @@ project, or change the instructions.
   5-minute cache and its memory-only lifetime; escaping of every reserved block tag in
   every block body; title and url sanitizing and cuts; the 8 KiB cut; both limits; the
   fixed reason for each failure, never `gh`'s output; the host passed explicitly with
-  `GH_HOST` and `GH_REPO` removed; the `--method GET` and the 1 MiB read cap; a child killed
+  `GH_HOST` and `GH_REPO` removed; the `--method GET` and the 16 MiB read cap; a child killed
   on its timeout; `include_body: false`; `github.repo` refused in user config and its shape
   errors; `github.include_body` refused in project config; reading the blocks back to rows
   with the redaction count after them.

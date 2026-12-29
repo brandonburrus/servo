@@ -2,8 +2,8 @@
 
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserSource, BrowserView, FormItem, FormLevel, FormSwitch,
-    FrontendServices, GithubState, OpenPage, Page, PageAnswer, PageForm, PagePart, PageQuestion,
-    Result, Sheet,
+    FrontendServices, GitHubRepository, GithubState, OpenPage, Page, PageAnswer, PageChoice,
+    PageForm, PagePart, PageQuestion, PromptAdornmentSpan, Result, Role, Sheet,
 };
 
 use crate::pull::Pull;
@@ -36,6 +36,42 @@ pub(crate) async fn empty(services: &dyn FrontendServices) -> Result<Box<dyn Ope
         .await
 }
 
+/// Whether the owner signs in, before Servo can do anything for `pull` in `repository`.
+pub(crate) fn sign_in(pull: Option<Pull>, repository: &GitHubRepository) -> PageQuestion {
+    let say = |text: &str| PromptAdornmentSpan::new(text, Role::Prose);
+    let place = PromptAdornmentSpan::new(repository.to_string(), Role::Accent)
+        .with_link(Some(repository.url()));
+    let what = match pull {
+        Some(pull) => vec![
+            say("Auto-Merge pushes fixes to "),
+            PromptAdornmentSpan::new(format!("#{}", pull.number), pull.state.role())
+                .with_link(Some(repository.pull_url(pull.number))),
+            say(" in "),
+            place,
+            say(" and merges it."),
+        ],
+        None => vec![
+            say("Auto-Merge pushes fixes to your pull requests in "),
+            place,
+            say(" and merges them."),
+        ],
+    };
+    PageQuestion::new(NAME)
+        .with_text(vec![
+            PagePart::text("Sign in to GitHub first?"),
+            PagePart::text(""),
+            PagePart::spans(what),
+            PagePart::text("Servo needs your permission on GitHub for that."),
+        ])
+        .with_choices(vec![
+            PageChoice::new("Sign in with a code")
+                .with_note("about a minute, in your browser".to_owned()),
+            PageChoice::new("Use gh instead")
+                .with_note("run gh auth login, then /auto-merge".to_owned()),
+            PageChoice::new("Not now"),
+        ])
+}
+
 /// The settings as a form.
 fn form(settings: Settings, gh: bool) -> PageForm {
     let posts = if gh {
@@ -44,26 +80,24 @@ fn form(settings: Settings, gh: bool) -> PageForm {
         ". Needs gh, which is not installed"
     };
     let switches = vec![
-        FormSwitch::new("Fix merge conflicts", settings.conflicts),
-        FormSwitch::new("Fix failed checks", settings.ci),
-        FormSwitch::new("Fix review comments", settings.comments),
+        FormSwitch::new("Wake it for failed checks", settings.ci),
+        FormSwitch::new("Wake it for review comments", settings.comments),
         FormSwitch::new(
-            format!("Resolve a comment once it's fixed{posts}"),
-            settings.resolve,
-        )
-        .with_under(Some(2)),
+            "Wake it for merge conflicts and an outdated branch",
+            settings.conflicts,
+        ),
+        FormSwitch::new(format!("Let it resolve comments{posts}"), settings.resolve),
         FormSwitch::new(
-            format!("Reply with what was done (posts as you){posts}"),
+            format!("Let it reply to comments (posts as you){posts}"),
             settings.reply,
-        )
-        .with_under(Some(2)),
+        ),
     ];
     let levels = Merge::ALL.map(|merge| {
         let level = FormLevel::new(merge.name(), merge.tone(), merge.note());
         match merge {
             Merge::Auto => level.with_also(
-                "It still asks if it resolved a person's comment",
-                vec![2, 3],
+                "It still asks if the model resolved a person's comment",
+                vec![3],
             ),
             _ => level,
         }
@@ -75,9 +109,9 @@ fn form(settings: Settings, gh: bool) -> PageForm {
 fn filled(on: &[bool], level: usize) -> Settings {
     let on = |at: usize| on.get(at).copied().unwrap_or(false);
     Settings {
-        conflicts: on(0),
-        ci: on(1),
-        comments: on(2),
+        ci: on(0),
+        comments: on(1),
+        conflicts: on(2),
         resolve: on(3),
         reply: on(4),
         merge: Merge::ALL.get(level).copied().unwrap_or_default(),

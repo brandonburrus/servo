@@ -5,8 +5,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::{
     FaultPolicy, RegisteredHook, Registry, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, TurnEndAnswer, TurnEndHook,
-    TurnEndInput, TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer,
+    SessionEndInput, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, TurnEndAnswer,
+    TurnEndHook, TurnEndInput, TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer,
     UserMessageHook, UserMessageInput, UserMessagePatch,
 };
 
@@ -61,9 +61,16 @@ impl TurnEndHook for Own {
 
 #[async_trait]
 impl ToolAfterHook for Own {
-    async fn call(&self, _input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
-        self.hub.track(ctx, &self.around).on_branch(ctx.cwd());
-        Ok(ToolAfterAnswer::Continue { patch: None })
+    async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
+        let track = self.hub.track(ctx, &self.around);
+        track.on_branch(ctx.cwd());
+        track.say_posted();
+        let patch = track.mention().map(|says| {
+            let text = input.output.text.trim_end_matches('\n');
+            let gap = if text.is_empty() { "" } else { "\n\n" };
+            ToolAfterPatch::new(format!("{text}{gap}{says}\n"))
+        });
+        Ok(ToolAfterAnswer::Continue { patch })
     }
 }
 

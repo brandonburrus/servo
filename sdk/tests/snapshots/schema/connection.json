@@ -1398,6 +1398,10 @@
           },
           "type": "array"
         },
+        "bare": {
+          "description": "Whether it is there only to ask on, and shows nothing itself. What was on screen\nbefore stays around what is asked.",
+          "type": "boolean"
+        },
         "columns": {
           "description": "What the cells of a row are, in order.",
           "items": {
@@ -2248,6 +2252,33 @@
       },
       "required": [
         "aside_id"
+      ],
+      "type": "object"
+    },
+    "CommandActivity": {
+      "description": "What a [`SlashCommand`] does, in the words a surface shows while it runs.\n\nIt is data rather than a function, so that a surface in another process has the words\nbefore the command begins. Each begins with a verb in its `-ing` form and names the thing:\n\n```\n# use servo_agent_sdk::CommandActivity;\nlet jobs = CommandActivity::new(\"Opening background jobs\")\n    .with_form(\"logs\", \"Reading the log\")\n    .with_form(\"kill\", \"Stopping {}\");\nassert_eq!(jobs.of(\"\"), \"Opening background jobs\");\nassert_eq!(jobs.of(\"logs dev --tail 5\"), \"Reading the log\");\nassert_eq!(jobs.of(\"kill dev\"), \"Stopping dev\");\n```",
+      "properties": {
+        "argument": {
+          "description": "What it does with words after its name that begin no form. `{}` stands for them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "forms": {
+          "description": "What each of its forms does.",
+          "items": {
+            "$ref": "#/$defs/FormActivity"
+          },
+          "type": "array"
+        },
+        "text": {
+          "description": "What it does with nothing after its name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
       ],
       "type": "object"
     },
@@ -6908,6 +6939,24 @@
       ],
       "type": "object"
     },
+    "FormActivity": {
+      "description": "What one form of a slash command does. See [`CommandActivity`].",
+      "properties": {
+        "form": {
+          "description": "The first word of its arguments: `kill`.",
+          "type": "string"
+        },
+        "text": {
+          "description": "What it does. `{}` stands for the words after the form.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "form",
+        "text"
+      ],
+      "type": "object"
+    },
     "FormField": {
       "description": "One of several lines to type in.",
       "properties": {
@@ -7880,6 +7929,26 @@
         }
       },
       "type": "object"
+    },
+    "Logo": {
+      "description": "What an empty conversation has behind it.",
+      "oneOf": [
+        {
+          "const": "moving",
+          "description": "The mark, swaying and turning.",
+          "type": "string"
+        },
+        {
+          "const": "still",
+          "description": "The mark in one pose.",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "Nothing.",
+          "type": "string"
+        }
+      ]
     },
     "MemoryCounts": {
       "description": "How many memories were loaded, saved, changed, and removed. What is left out is 0.",
@@ -8959,10 +9028,36 @@
         "note": {
           "description": "What there is to know of it, beside it.",
           "type": "string"
+        },
+        "opens": {
+          "description": "The `https` address that choosing it opens in the browser. The question stays up then,\nand the command hears nothing of it.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "label"
+      ],
+      "type": "object"
+    },
+    "PageCode": {
+      "description": "A code for the person to enter somewhere else, such as on a web page.\n\nThe surface puts it on the clipboard once it shows it, says so beside it, and does it\nagain when the person clicks on it. So it is never a secret.",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "under": {
+          "description": "What there is to know of it, under it.",
+          "items": {
+            "$ref": "#/$defs/PagePart"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "text"
       ],
       "type": "object"
     },
@@ -9185,6 +9280,26 @@
           "required": [
             "type",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Words of several colours, some of which can lead to an address.",
+          "properties": {
+            "spans": {
+              "items": {
+                "$ref": "#/$defs/PromptAdornmentSpan"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "spans",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "spans"
           ],
           "type": "object"
         },
@@ -9572,6 +9687,17 @@
           },
           "type": "array"
         },
+        "code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageCode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A code that the person takes somewhere else, under the text."
+        },
         "error": {
           "description": "Why the last answer was not taken. To refuse one is to ask again with this.",
           "type": [
@@ -9641,6 +9767,13 @@
             "string",
             "null"
           ]
+        },
+        "waits": {
+          "description": "What goes on while the question is up and can end it, in a line under the choices.",
+          "items": {
+            "$ref": "#/$defs/PromptAdornmentSpan"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -10499,6 +10632,11 @@
           "default": "auto",
           "description": "How the keys that the surface teaches are named."
         },
+        "logo": {
+          "$ref": "#/$defs/Logo",
+          "default": "moving",
+          "description": "What an empty conversation has behind it."
+        },
         "max_completions": {
           "default": 8,
           "description": "The most options a completion list shows at once, or 0 for no list.",
@@ -10518,6 +10656,11 @@
             "null"
           ]
         },
+        "motion": {
+          "default": true,
+          "description": "Whether new text fades in, and what is only news fades out.",
+          "type": "boolean"
+        },
         "notifications": {
           "$ref": "#/$defs/Notifications",
           "default": {
@@ -10529,9 +10672,24 @@
           },
           "description": "What the person is told while they look elsewhere, and how. A host from before it\nhad this says nothing of it."
         },
+        "prompt_lights": {
+          "$ref": "#/$defs/PromptLights",
+          "default": "monotone",
+          "description": "The lights around the prompt."
+        },
+        "spelling": {
+          "default": true,
+          "description": "Whether misspelled words of a message are marked.",
+          "type": "boolean"
+        },
         "submit_while_running": {
           "$ref": "#/$defs/SubmitWhileRunning",
           "description": "What a line sent while a turn runs does by default."
+        },
+        "tab_status": {
+          "default": true,
+          "description": "Whether the terminal's tab says how the session stands.",
+          "type": "boolean"
         },
         "thinking": {
           "$ref": "#/$defs/ThinkingVerbosity",
@@ -10731,6 +10889,26 @@
         "parts"
       ],
       "type": "object"
+    },
+    "PromptLights": {
+      "description": "The lights that go around the border of the terminal's prompt.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "A plain border.",
+          "type": "string"
+        },
+        {
+          "const": "monotone",
+          "description": "Two lights of one color, with a trail of the same while a turn runs.",
+          "type": "string"
+        },
+        {
+          "const": "rainbow",
+          "description": "The same lights, with a trail in the colors of the rainbow.",
+          "type": "string"
+        }
+      ]
     },
     "PromptPart": {
       "description": "One thing a system prompt says, by the hash of how it says it.",
@@ -12966,6 +13144,13 @@
     "SlashState": {
       "description": "One slash command, with what a surface needs before it runs it.",
       "properties": {
+        "activity": {
+          "$ref": "#/$defs/CommandActivity",
+          "default": {
+            "text": ""
+          },
+          "description": "What it does, for the line that says so while it runs. A host from before there was\none says nothing."
+        },
         "aliases": {
           "description": "The other spellings it answers to.",
           "items": {

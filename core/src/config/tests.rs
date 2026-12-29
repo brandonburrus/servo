@@ -2976,29 +2976,35 @@ fn a_session_is_titled_unless_the_config_says_not_to() {
 }
 
 #[test]
-fn the_output_instructions_are_replaced_only_under_experimental() {
-    let (dir, sources) = with_session(json!({}));
+fn the_logo_is_set_by_the_user() {
+    let set = |logo: &str| format!(r#"{{"tui": {{"logo": "{logo}"}}}}"#);
+    let read = |user: &str| {
+        let dir = tree(&[("home/config.json", user)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let logo = |user: &str| read(user).expect("a setting").logo;
+    assert_eq!(logo("{}"), Logo::Moving);
+    assert_eq!(logo(&set("still")), Logo::Still);
+    assert_eq!(logo(&set("off")), Logo::Off);
+    let error = read(&set("spinning")).expect_err("not a way to draw it");
+    assert!(error.to_string().contains("tui.logo"), "{error}");
+}
+
+#[test]
+fn the_output_instructions_are_the_users_own_words() {
     let session = |sources: &Sources| load(sources, None).expect("loads").session;
+    let (_dir, sources) = with_session(json!({}));
     assert_eq!(session(&sources).output_instructions, None);
 
-    let path = dir.path().join("home/config.json");
-    let text = std::fs::read_to_string(&path).expect("the config");
-    let mut config: serde_json::Value = serde_json::from_str(&text).expect("JSON");
-    config["experimental"] = json!({ "session": { "output_instructions": "Be brief." } });
-    std::fs::write(&path, config.to_string()).expect("written");
+    let (_dir, sources) = with_session(json!({ "output_instructions": "Be brief." }));
     let own = Some("Be brief.".to_owned());
     assert_eq!(session(&sources).output_instructions, own);
     let loaded = LoadedConfig::read(&sources).expect("reads");
     assert_eq!(loaded.prompt_setup().output_instructions, own);
 
     let (_dir, sources) = with_session(json!({ "output_instructions": "" }));
-    let refused = load(&sources, None).expect_err("the feature is not released");
-    assert!(
-        refused
-            .hint()
-            .contains("experimental.session.output_instructions"),
-        "{refused:?}"
-    );
+    assert_eq!(session(&sources).output_instructions, Some(String::new()));
 }
 
 #[test]
@@ -7898,6 +7904,35 @@ fn how_keys_are_named_is_the_owners_to_set() {
     assert!(error.problem().contains("tui.key_names is emoji"));
     let error = read("{}", r#"{"tui": {"key_names": "words"}}"#).expect_err("a project's");
     assert!(error.problem().contains("only user config may set"));
+}
+
+#[test]
+fn motion_is_turned_off_only_under_experimental() {
+    let read = |user: &str| {
+        let dir = tree(&[("home/config.json", user)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    assert!(read("{}").expect("the defaults").motion);
+    let off = r#"{"experimental": {"tui": {"motion": false}}}"#;
+    assert!(!read(off).expect("the owner's word").motion);
+    let lights = r#"{"experimental": {"tui": {"prompt_lights": "rainbow"}}}"#;
+    let lights = read(lights).expect("the owner's word").prompt_lights;
+    assert_eq!(lights, PromptLights::Rainbow);
+    let refused = read(r#"{"experimental": {"tui": {"prompt_lights": "disco"}}}"#);
+    let refused = refused.map(|tui| tui.prompt_lights);
+    assert_ne!(refused.ok(), Some(PromptLights::Rainbow), "it names none");
+    assert!(read("{}").expect("the defaults").tab_status);
+    let off = r#"{"experimental": {"tui": {"tab_status": false}}}"#;
+    assert!(!read(off).expect("the owner's word").tab_status);
+    assert!(read("{}").expect("the defaults").spelling);
+    let off = r#"{"experimental": {"tui": {"spelling": false}}}"#;
+    assert!(!read(off).expect("the owner's word").spelling);
+    let refused = read(r#"{"tui": {"motion": false}}"#).expect_err("it is not released");
+    assert!(
+        refused.hint().contains("experimental.tui.motion"),
+        "{refused:?}"
+    );
 }
 
 #[test]

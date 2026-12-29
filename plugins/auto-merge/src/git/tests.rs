@@ -22,7 +22,8 @@ async fn what_is_new_is_told_with_its_files_and_words() {
     let says: Vec<&str> = new.commits.iter().map(|(_, says)| says.as_str()).collect();
     assert_eq!(says, ["Add x", "Add b"]);
     assert_eq!(new.files, [".github/x.yml", "b.txt"]);
-    assert_eq!(new.workflows().count(), 1);
+    let says = "It changes .github/x.yml, which decides what the checks do";
+    assert_eq!(new.changes_checks().as_deref(), Some(says));
     let adds = new.adds.as_deref().expect("not too much");
     for part in ["password", "In long", "on: push", "you@example.com"] {
         assert!(adds.contains(part), "{part}: {adds}");
@@ -63,7 +64,11 @@ async fn a_branch_behind_or_apart_is_told() {
     let apart = store
         .compare(&world.ctx(), "retry", Some(&onto), "main")
         .await;
-    assert_eq!(apart, Ok(Compared::Apart));
+    let Ok(Compared::Apart(mine)) = apart else {
+        panic!("{apart:?}");
+    };
+    assert_eq!(mine.commits.len(), 1, "{mine:?}");
+    assert_eq!(mine.commits[0].1, "Mine");
     // The project gets what it lacks, under a name of Servo's.
     let give = [("retry", "refs/servo/auto-merge/312/head")];
     store.hand_in(&world.ctx(), &give).await.expect("handed in");
@@ -209,4 +214,133 @@ async fn work_is_what_the_default_branch_lacks() {
     assert!(has().await);
     world.publish("main");
     assert!(!has().await);
+}
+
+#[tokio::test]
+async fn git_gets_the_password_for_github_and_for_nothing_else() {
+    let world = World::new();
+    let track = world.track().await;
+    let store = track.state().store.clone().expect("a store");
+    // A helper of the owner, which would keep or answer with another login.
+    let theirs = "!echo username=other; echo password=other";
+    let key = "credential.https://github.com.helper";
+    store
+        .run(&["config", key, theirs], HERE)
+        .await
+        .expect("set");
+    let password = SecretValue::new("ghu_test");
+    for (host, says) in [
+        (
+            "github.com",
+            Some("username=x-access-token\npassword=ghu_test"),
+        ),
+        ("github.com.example.com", None),
+        ("example.com", None),
+    ] {
+        let mut asked = store.signed(&["credential", "fill"], &password);
+        let shown = format!("{:?}", asked.as_std().get_args().collect::<Vec<_>>());
+        assert!(!shown.contains("ghu_test"), "it is in no argument");
+        let mut child = asked
+            .env("GIT_ASKPASS", "false")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("git");
+        let mut input = child.stdin.take().expect("an input");
+        let question = format!("protocol=https\nhost={host}\n\n");
+        input.write_all(question.as_bytes()).await.expect("written");
+        drop(input);
+        let said = child.wait_with_output().await.expect("it ends");
+        let said = String::from_utf8_lossy(&said.stdout).into_owned();
+        assert!(!said.contains("other"), "{host}: {said}");
+        match says {
+            Some(says) => assert!(said.contains(says), "{host}: {said}"),
+            None => assert!(!said.contains("ghu_test"), "{host}: {said}"),
+        }
+    }
+}
+
+fn named_by_sha256() -> World {
+    World::shaped(crate::testing::Shape {
+        format: ObjectFormat::Sha256,
+        ..Default::default()
+    })
+}
+
+#[tokio::test]
+async fn a_project_of_sha256_is_compared_pushed_and_handed_in() {
+    let world = named_by_sha256();
+    world.opened(312, "retry");
+    world.commit("other", "n.txt", "n\n", "Mine");
+    world.publish("other");
+    world.elsewhere("other", "o.txt", "o\n", "Theirs");
+    let tip = world.commit("retry", "b.txt", "two\n", "Two");
+    assert_eq!(tip.len(), 64);
+    let track = world.track().await;
+    let store = track.state().store.clone().expect("a store");
+    let branches = ["retry", "main", "other"];
+    store.fetch(&branches).await.expect("fetched");
+    let onto = store.tip("retry").await.expect("a commit");
+    let compared = store
+        .compare(&world.ctx(), "retry", Some(&onto), "main")
+        .await;
+    let Ok(Compared::New(new)) = compared else {
+        panic!("{compared:?}");
+    };
+    assert_eq!(new.commits.len(), 1);
+    store.push(&new.tip, "retry").await.expect("pushed");
+    assert_eq!(world.head("retry"), tip);
+    let give = [("other", "refs/servo/auto-merge/312/head")];
+    store.hand_in(&world.ctx(), &give).await.expect("handed in");
+    let there = git(&world.project, &["rev-parse", give[0].1]);
+    assert_eq!(there, world.head("other"));
+}
+
+#[tokio::test]
+async fn an_own_repository_of_the_other_format_is_made_anew() {
+    for (world, wrong) in [(named_by_sha256(), "sha1"), (World::new(), "sha256")] {
+        let home = world.hub.track(&world.ctx(), &world.around);
+        let dir = home.home().expect("a folder").join("repository");
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let format = format!("--object-format={wrong}");
+        git(&dir, &["init", "--quiet", "--bare", &format]);
+        let track = world.track().await;
+        let store = track.state().store.clone().expect("a store");
+        store.fetch(&["main"]).await.expect("fetched");
+        // One that fits is kept, with what it has.
+        track.state().store = None;
+        let track = world.track().await;
+        let store = track.state().store.clone().expect("a store");
+        assert_eq!(store.tip("main").await, Ok(world.head("main")));
+    }
+}
+
+#[tokio::test]
+async fn a_bundle_of_sha256_has_to_say_so_and_nothing_else() {
+    let world = named_by_sha256();
+    let tip = world.commit("retry", "b.txt", "two\n", "Two");
+    let track = world.track().await;
+    let store = track.state().store.clone().expect("a store");
+    let file = world.root.join("out");
+    let name = file.to_string_lossy().into_owned();
+    git(
+        &world.project,
+        &["bundle", "create", "--quiet", &name, "retry"],
+    );
+    let made = std::fs::read(&file).expect("a bundle");
+    let begins = b"# v3 git bundle\n@object-format=sha256\n";
+    let rest = made.strip_prefix(begins).expect("how it begins");
+    for begins in [
+        "# v2 git bundle\n",
+        "# v3 git bundle\n",
+        "# v3 git bundle\n@object-format=sha1\n",
+        "# v3 git bundle\n@object-format=sha256\n@filter=blob:none\n",
+    ] {
+        std::fs::write(&file, [begins.as_bytes(), rest].concat()).expect("written");
+        let taken = store.unpack(&file, "retry", &tip).await;
+        assert!(taken.is_err(), "{begins:?}");
+    }
+    std::fs::write(&file, &made).expect("written");
+    assert_eq!(store.unpack(&file, "retry", &tip).await, Ok(()));
 }
