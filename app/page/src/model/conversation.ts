@@ -80,6 +80,8 @@ export class Conversation extends Store {
   };
   readonly changes = new Changes(this.inSession);
   agents: Servo.AgentInfo[] = [];
+  /** What can be run here, once Servo said so. */
+  commands: Servo.SlashState[] | null = null;
   /** Whether the owner opened or closed the side panel for it. Until then it opens at the first changed file. */
   panel: boolean | null = null;
   private hasChanged = false;
@@ -449,6 +451,10 @@ export class Conversation extends Store {
       this.cwd = state.session.cwd ?? this.cwd;
     }
     if (state.agents) this.agents = state.agents.list;
+    if (state.commands) {
+      this.commands = state.commands;
+      this.desk.learns(this.root, state.commands);
+    }
     if (state.model) this.model = state.model;
     if (state.permissions) this.mode = state.permissions.mode;
     if (state.display)
@@ -527,6 +533,15 @@ export class Conversation extends Store {
   }
 
   // Saying
+
+  /** Run a slash command. */
+  async run(name: string, args = "") {
+    try {
+      await this.inSession.ask("slash.run", { name, args });
+    } catch (error) {
+      if (this.stage.is !== "needs") this.fail(Problem.of(error));
+    }
+  }
 
   /** Send what is in the field. During a turn, `way` says what becomes of it. */
   send(way: Way = this.usualWay) {
@@ -713,6 +728,24 @@ export class Conversation extends Store {
     } catch (error) {
       this.fail(Problem.of(error));
     }
+  }
+
+  /** How hard its model can think, and how hard it does. */
+  efforts(offers: Servo.ModelOffers | null): { levels: string[]; current: string | null } {
+    const name = (this.isNew ? this.chosen.model : null) ?? this.modelName ?? offers?.current;
+    const known = offers?.providers
+      .flatMap((it) => it.models.map((model) => ({ model, name: `${it.name}/${model.id}` })))
+      .find((it) => it.name === name)?.model;
+    return {
+      levels: (!this.isNew && this.model?.reasoning.supported) || known?.efforts || [],
+      current: (this.isNew ? (this.chosen.effort ?? known?.effort) : this.model?.reasoning.effort) ?? null,
+    };
+  }
+
+  /** What could be meant by typed words. It answers nothing while no session is open. */
+  async complete(what: Servo.Complete): Promise<Servo.Completions | null> {
+    if (!this.handle || !this.hasView) return null;
+    return this.server.askIn(this.handle, "complete", what).catch(() => null);
   }
 
   /** The models that this session could ask. */
