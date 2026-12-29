@@ -180,6 +180,7 @@ impl Interactive {
         trace::install();
         let mut blank = opening::blank(&start, keymap, History::load());
         blank.tips = Tips::at(history::home().map(|home| home.join("tips")));
+        blank.logo = true;
         let shared = Arc::new(Shared::new(
             blank,
             screen,

@@ -61,42 +61,54 @@ pub(crate) fn in_order(state: &State) -> Vec<&Pull> {
 /// A sign of how a pull request stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mark {
-    Failed,
-    Runs,
+    /// How many checks failed.
+    Failed(usize),
+    /// How many checks are done while others run, whatever came of them, and how many there are.
+    Runs(usize, usize),
     Ready,
     Comments(usize),
 }
 
 impl Mark {
-    /// One for its checks and one for its comments.
+    /// Those for its checks, and one for its comments.
     pub(crate) fn of(pull: &Pull) -> Vec<Self> {
         if !pull.is_open() {
             return Vec::new();
         }
-        let checks = if pull.failed().next().is_some() {
-            Some(Self::Failed)
-        } else if pull.runs() {
-            Some(Self::Runs)
-        } else {
-            pull.is_ready().then_some(Self::Ready)
-        };
+        let (failed, all) = (pull.failed().count(), pull.checks.len());
+        let failed = (failed > 0).then_some(Self::Failed(failed));
+        let runs = pull.runs().then(|| Self::Runs(all - pull.running(), all));
+        let ready = pull.is_ready().then_some(Self::Ready);
         let comments = (pull.threads > 0).then_some(Self::Comments(pull.threads));
-        checks.into_iter().chain(comments).collect()
+        [failed, runs, ready, comments]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
-    pub(crate) fn sign(self) -> String {
+    /// The sign alone, which is one column wide.
+    pub(crate) const fn sign(self) -> &'static str {
         match self {
-            Self::Failed => "✕".to_owned(),
-            Self::Runs => "◜".to_owned(),
-            Self::Ready => "✓".to_owned(),
-            Self::Comments(count) => format!("❝{count}"),
+            Self::Failed(_) => "✕",
+            Self::Runs(..) => "◜",
+            Self::Ready => "✓",
+            Self::Comments(_) => "❝",
+        }
+    }
+
+    /// What it counts, as it stands after the sign.
+    fn count(self) -> String {
+        match self {
+            Self::Failed(count) | Self::Comments(count) => count.to_string(),
+            Self::Runs(done, all) => format!(" {done}/{all}"),
+            Self::Ready => String::new(),
         }
     }
 
     pub(crate) const fn tone(self) -> Role {
         match self {
-            Self::Failed => Role::Alert,
-            Self::Runs => Role::Accent,
+            Self::Failed(_) => Role::Alert,
+            Self::Runs(..) => Role::Accent,
             Self::Ready => Role::User,
             Self::Comments(_) => Role::Warn,
         }
@@ -119,7 +131,11 @@ fn spans(state: &State) -> Vec<PromptAdornmentSpan> {
         for mark in Mark::of(pull) {
             spans.push(PromptAdornmentSpan::new(" ", Role::Dim));
             let sign = PromptAdornmentSpan::new(mark.sign(), mark.tone());
-            spans.push(sign.with_turning(mark == Mark::Runs));
+            spans.push(sign.with_turning(matches!(mark, Mark::Runs(..))));
+            let count = mark.count();
+            if !count.is_empty() {
+                spans.push(PromptAdornmentSpan::new(count, mark.tone()));
+            }
         }
     }
     spans

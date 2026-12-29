@@ -10,7 +10,7 @@ use std::path::{Component, Path as FsPath, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    AttentionKind, CacheRates, CacheTtl, CommandLevel, EditingMode, HostPort, KeyNames,
+    AttentionKind, CacheRates, CacheTtl, CommandLevel, EditingMode, HostPort, KeyNames, Logo,
     NetworkMode, NetworkPolicy, NotifyMethod, Pricing, ReasoningEcho, ReasoningEffort,
     SubmitWhileRunning, SystemRole, ThinkingVerbosity, TranscriptVerbosity, parse_size,
 };
@@ -1720,6 +1720,18 @@ fn extract_tui(
                 &key("tui.key_names"),
                 format!("tui.key_names is {names}, which is no way to name keys"),
                 "use auto, symbols, or words".to_owned(),
+            )
+        })?;
+    }
+    if let Some(block) = merged.get("tui")
+        && let Some(logo) = string_field(block, "logo", origins, &key("tui.logo"))?
+    {
+        tui.logo = Logo::parse(&logo).ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.logo"),
+                format!("tui.logo is {logo}, which is no way to draw the mark"),
+                "use moving, still, or off".to_owned(),
             )
         })?;
     }

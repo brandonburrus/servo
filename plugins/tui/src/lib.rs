@@ -46,6 +46,7 @@ mod keymap_file;
 mod leaving;
 mod links;
 mod list;
+mod logo;
 mod look;
 mod markdown;
 mod mention;

@@ -49,6 +49,8 @@ pub(crate) enum Role {
         limited: bool,
         /// What a session that may not write to its project is told of that.
         read_only: Option<&'static str>,
+        /// Whether an automation started it.
+        automation: bool,
     },
     /// A session a plugin spawned, or a resume of one.
     Child {
@@ -115,6 +117,7 @@ impl Role {
                 owner,
                 run_as: None,
                 read_only: None,
+                automation: false,
                 ..
             } => prepared.prompt_for(workspace, *owner),
             Self::Top {
@@ -162,6 +165,17 @@ impl Role {
         }
     }
 
+    /// Whether it is a run of an automation, and not an agent of one.
+    fn automation(&self) -> bool {
+        matches!(
+            self,
+            Self::Top {
+                automation: true,
+                ..
+            }
+        )
+    }
+
     /// Whether the prompt lists the commands that only an owner answers. A copy of a
     /// session with an owner lists them and has none.
     fn lists_owner_commands(&self) -> bool {
@@ -190,9 +204,9 @@ impl Role {
     }
 
     /// The commands of `offered` this role hosts. A session with no owner gets none that
-    /// only an owner answers, and a read-only one only those that keep to that. One
-    /// whose prompt was copied gets the others as refusals, because its prompt lists
-    /// them.
+    /// only an owner answers, one that no automation started none that are only for a run,
+    /// and a read-only one only those that keep to that. One whose prompt was copied gets
+    /// the others as refusals, because its prompt lists them.
     fn commands(&self, offered: Vec<RegisteredCommand>, read_only: bool) -> Vec<RegisteredCommand> {
         // `wake` goes with what it waits for, whatever a list of commands or an older
         // record of a grant says about it.
@@ -211,6 +225,8 @@ impl Role {
             .filter_map(|registered| {
                 let why = if registered.requires_owner() && !self.owner() {
                     "refused, because nobody can answer a question here"
+                } else if registered.automation_only() && !self.automation() {
+                    "refused, because only the run of an automation itself can use it"
                 } else if read_only && !registered.command().honors_read_only() {
                     "refused, because this session has no write access to the project"
                 } else {

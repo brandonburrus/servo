@@ -1010,7 +1010,7 @@ fn a_sessions_and_an_agents_prompt_end_with_the_users_output_instructions() {
 fn a_childs_prompt_lists_only_the_commands_it_was_given() {
     let (_dir, prepared) = configured(&[]);
     let prepared = with_commands(prepared);
-    let index = prepared.plugins.index_for(false);
+    let index = prepared.plugins.index_for(false, false);
     let (given, withheld) = (&index[0].name, &index[1].name);
 
     let narrowed = prepared.child_prompt("/work", std::slice::from_ref(given), NOBODY, None, &[]);

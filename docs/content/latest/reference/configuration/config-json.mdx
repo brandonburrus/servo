@@ -234,14 +234,9 @@ Prefer plain language (ISO 24495-1:2023) in GFM markdown, with mermaid diagrams 
 
 ```jsonc title="~/.servo/config.json"
 {
-  "experimental": {
-    "session": { "output_instructions": "Answer in short bullet points." }
-  }
+  "session": { "output_instructions": "Answer in short bullet points." }
 }
 ```
-
-It works only as `experimental.session.output_instructions` in this version, and is refused outside
-[`experimental`](#experimental).
 
 Two keys say what a session does [without a terminal](/docs/use/detach/). Both are
 user-only, so a project cannot decide it for you:

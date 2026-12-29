@@ -1140,6 +1140,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             run_as: run_as_role,
             limited: !limits.is_empty(),
             read_only: read_only.then(|| read_only_note(!enforced)),
+            automation: automation.is_some(),
         },
     };
 

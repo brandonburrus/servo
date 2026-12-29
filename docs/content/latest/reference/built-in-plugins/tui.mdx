@@ -119,6 +119,9 @@ can be turned off with `tui.disabled`.
 - Scrolling down goes past the end until one row of the conversation is left.
   `Ctrl+End` returns to the newest row.
 - A tip in an empty conversation. `tui.tips` turns it off.
+- The Servo mark behind an empty conversation, drawn in faint braille dots that sway and
+  turn slowly. Your first message removes it. It is not drawn with `NO_COLOR` set or in
+  fewer than 12 free rows. `tui.logo` holds it still or turns it off.
 - Warnings from plugins, config, and the prompt budget, shown when the interface
   opens and until you send your first line to the model. A slash command does
   not clear them, and `/new` and `/sessions` do not repeat them; they say only

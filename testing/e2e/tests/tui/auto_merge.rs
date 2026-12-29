@@ -8,7 +8,8 @@ use servo_agent_e2e::common::agents::{runs, says};
 use super::*;
 
 /// Answers as `gh` does for the pull requests in `pulls`, each a line with its number and its
-/// branch. A branch's check passes once it has the file `fixed.txt`. Each request is a line of
+/// branch. A branch's check passes once it has the file `fixed.txt`. With a file `lint` there is a
+/// second one, which runs while that is empty and has it as its conclusion after. Each request is a line of
 /// `asked`.
 const GH: &str = r#"#!/bin/sh
 here=$(dirname "$0")
@@ -18,9 +19,14 @@ hub() { git --git-dir="$here/hub.git" "$@" 2>/dev/null; }
 pull() {
   head=$(hub rev-parse "refs/heads/$2")
   result=FAILURE; hub cat-file -e "$head:fixed.txt" && result=SUCCESS
+  lint=
+  if [ -e "$here/lint" ]; then
+    how=$(cat "$here/lint"); status=COMPLETED; [ -n "$how" ] || status=IN_PROGRESS
+    lint=',{"__typename":"CheckRun","name":"lint","status":"'$status'","conclusion":"'$how'","databaseId":102,"detailsUrl":"https://ci.example/2","title":null,"summary":"","checkSuite":{"app":{"slug":"github-actions"}}}'
+  fi
   state=OPEN merged=null
   [ -e "$here/merged" ] && state=MERGED merged='{"oid":"77d01bf0000"}'
-  printf '%s' '{"id":"PR_'$1'","number":'$1',"title":"Retry an upload","state":"'$state'","isDraft":false,"isCrossRepository":false,"headRefName":"'$2'","headRefOid":"'$head'","baseRefName":"main","author":{"login":"you","__typename":"User"},"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":null,"autoMergeRequest":null,"isInMergeQueue":false,"mergeCommit":'"$merged"',"reviewRequests":{"totalCount":0},"reviewThreads":{"nodes":[]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"'$result'","databaseId":101,"detailsUrl":"https://ci.example/1","title":null,"summary":"It failed","checkSuite":{"app":{"slug":"github-actions"}}}]}}}}]}}'
+  printf '%s' '{"id":"PR_'$1'","number":'$1',"title":"Retry an upload","state":"'$state'","isDraft":false,"isCrossRepository":false,"headRefName":"'$2'","headRefOid":"'$head'","baseRefName":"main","author":{"login":"you","__typename":"User"},"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":null,"autoMergeRequest":null,"isInMergeQueue":false,"mergeCommit":'"$merged"',"reviewRequests":{"totalCount":0},"reviewThreads":{"nodes":[]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"'$result'","databaseId":101,"detailsUrl":"https://ci.example/1","title":null,"summary":"It failed","checkSuite":{"app":{"slug":"github-actions"}}}'"$lint"']}}}}]}}'
 }
 case "$*" in
   *branchProtectionRule*) echo '{"data":{"repository":{"ref":{"branchProtectionRule":null}}}}' ;;
@@ -200,6 +206,45 @@ fn a_failed_check_is_fixed_and_merged_after_a_yes() {
         config.contains("auto_merge") && config.contains("\"ask\""),
         "{config}"
     );
+    desk.leave(surface);
+}
+
+/// A check that failed is fixed while another runs, and the fix is pushed once that is done.
+#[test]
+fn a_fix_is_held_until_the_other_checks_are_done() {
+    let replies = vec![
+        runs(COMMIT),
+        says("It passes now."),
+        says("Hello."),
+        runs("auto-merge push 312"),
+        says("It is pushed."),
+    ];
+    let desk = Desk::new(Some(312), replies);
+    let lint = desk.hub.path().join("lint");
+    std::fs::write(&lint, "").expect("a check that runs");
+    let mut surface = desk.open(&[]);
+    surface.wait_for("1/2");
+    surface.type_at("/auto-merge ci\r");
+    surface.wait_for("✓ Fix failed checks");
+    confirm(&mut surface);
+    surface.wait_for("Servo activated from a failed check on #312: tests");
+    surface.wait_for("Holding 1 commit for #312 until its running check finishes");
+    let [ours, theirs] = desk.heads();
+    assert_ne!(ours, theirs, "nothing is pushed yet");
+    surface.wait_until_idle();
+    std::fs::write(&lint, "SUCCESS").expect("a check that is done");
+    // Servo looks at GitHub after each turn.
+    surface.type_at("say hello\r");
+    surface.wait_for("Servo activated from finished checks on #312");
+    surface.wait_for("Pushed ");
+    surface.wait_for("It is pushed.");
+    let [ours, theirs] = desk.heads();
+    assert_eq!(ours, theirs);
+    let (_, told) = last_message(&desk.mock.requests()[0]);
+    assert!(told.contains("1 check still runs"), "{told}");
+    surface.wait_for("PRs: #312 ✓");
+    surface.type_at("/auto-merge stop\r");
+    surface.wait_for("Auto-Merge is off for #312");
     desk.leave(surface);
 }
 

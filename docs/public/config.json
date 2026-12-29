@@ -1986,6 +1986,10 @@
           ],
           "type": "string"
         },
+        "output_instructions": {
+          "description": "What the system prompt tells the model last about how to write its replies, in place of the default line, which asks for plain language in Markdown with Mermaid diagrams. An empty string says nothing. Agents are told the same.",
+          "type": "string"
+        },
         "storage": {
           "additionalProperties": false,
           "description": "How much disk space stored sessions may take, and what Servo removes to stay under it. Conversations stay unless `over_limit` is `delete`.",
@@ -2533,6 +2537,16 @@
             "auto",
             "symbols",
             "words"
+          ],
+          "type": "string"
+        },
+        "logo": {
+          "default": "moving",
+          "description": "What a new session shows behind the empty conversation until the first message. `moving` is the Servo mark, swaying and turning. `still` is the mark in one pose. `off` is nothing.",
+          "enum": [
+            "moving",
+            "still",
+            "off"
           ],
           "type": "string"
         },

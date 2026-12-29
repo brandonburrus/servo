@@ -607,20 +607,22 @@ impl PluginSet {
     /// same priority are a common case and the order still has to be stable.
     #[must_use]
     pub fn index(&self) -> Vec<IndexEntry> {
-        self.index_for(true)
+        self.index_for(true, false)
     }
 
     /// The command index a surface with the given owner capability may see.
     ///
     /// An owner-only command is absent when no person is attached to answer its
-    /// questions: a surface without an owner can neither run it nor wait on it.
+    /// questions: a surface without an owner can neither run it nor wait on it. One that is
+    /// only for a run of an `automation` is absent anywhere else.
     #[must_use]
-    pub fn index_for(&self, owner: bool) -> Vec<IndexEntry> {
+    pub fn index_for(&self, owner: bool, automation: bool) -> Vec<IndexEntry> {
         let mut entries: Vec<(i32, IndexEntry)> = self
             .contributions
             .commands()
             .iter()
             .filter(|registered| owner || !registered.requires_owner())
+            .filter(|registered| automation || !registered.automation_only())
             .filter(|registered| !registered.spec().unlisted)
             .map(|registered| {
                 let spec = registered.spec();

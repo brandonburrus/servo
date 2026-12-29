@@ -1,5 +1,5 @@
-//! The `auto-merge` command, with which the model prepares a pull request and says what became
-//! of a comment.
+//! The `auto-merge` command, with which the model prepares a pull request, pushes a fix that was
+//! held, and says what became of a comment.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,20 +14,25 @@ use crate::track::{Hub, Mark, Track};
 const REPLY: usize = 2_000;
 
 const USAGE: &str = "usage: auto-merge open --title TITLE --body-file FILE
+       auto-merge push <number>
        auto-merge fixed <id> [--reply TEXT]
        auto-merge leave <id> REASON
        auto-merge status";
 
 const HELP: &str = "usage: auto-merge open --title TITLE --body-file FILE
+       auto-merge push <number>
        auto-merge fixed <id> [--reply TEXT]
        auto-merge leave <id> REASON
        auto-merge status
 
 Works with the pull requests that the owner turned auto-merge on for. Servo pushes, answers
-on GitHub, and merges: this command only says what it needs to know.
+on GitHub, and merges: this command says what it needs to know, and when to push a held fix.
 
 open    Opens a pull request for the branch that is checked out, once, in the turn that asks
         for it. After a failure it can be run again, there or once the owner has written again.
+push    Pushes your commits for the pull request with this number that Servo held while its
+        checks ran, once all are done. Servo starts a turn for it. All other commits it
+        pushes by itself when your turn ends.
 fixed   Your commits settle the comment with this ID. With --reply, TEXT is posted under it
         when the owner turned replies on, at most 2,000 characters.
 leave   You disagree with the comment, or only the owner can answer it. They read REASON.
@@ -45,6 +50,7 @@ pub(crate) struct AutoMerge(pub(crate) Arc<Hub>);
 enum Request {
     Open { title: String, body: PathBuf },
     Mark { id: String, mark: Mark },
+    Push(u64),
     Status,
 }
 
@@ -52,6 +58,11 @@ fn parse(argv: &[String]) -> std::result::Result<Request, String> {
     let words: Vec<&str> = argv.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["status"] => Ok(Request::Status),
+        ["push", number] => {
+            let number = number.trim_start_matches('#').parse();
+            let number = number.map_err(|_| "push needs the number of a pull request")?;
+            Ok(Request::Push(number))
+        }
         ["open", rest @ ..] => {
             let (mut title, mut body) = (None, None);
             let mut rest = rest.iter();
@@ -105,6 +116,7 @@ impl Command for AutoMerge {
 
     /// What `open` changes on GitHub is what the owner asked for with `/auto-merge`, and it
     /// works only in the turn that this started, or after the owner's next message if it failed.
+    /// `push` does what Servo does by itself for all other commits, with the same questions.
     async fn effect(&self, _argv: &[String]) -> CommandEffect {
         CommandEffect::Session
     }
@@ -155,6 +167,10 @@ async fn run(
             track
                 .open(&title, &invocation.cwd.join(body), &invocation.cwd)
                 .await
+        }
+        Request::Push(number) => {
+            let _paused = invocation.pause_timeout();
+            track.push_held(number).await
         }
         Request::Mark { id, mark } => track.mark(id, mark),
         Request::Status => track.says().await,
