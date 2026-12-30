@@ -151,6 +151,25 @@ pub fn pin(store: &SessionStore, id: &SessionId, pinned: bool) -> Result<(), Tri
         .map_err(|source| failed(&dir, source).into())
 }
 
+/// Write down that the session `id` was started from the pull request of `branch`.
+///
+/// # Errors
+///
+/// There is no such session, it is an agent's, or the record cannot be written.
+pub fn start_from(store: &SessionStore, id: &SessionId, branch: &str) -> Result<(), TrimRefusal> {
+    whole(store, id)?;
+    let dir = store.dir(id)?;
+    Record::update(&dir, |record| record.from_branch = Some(branch.to_owned()))
+        .map(drop)
+        .map_err(|source| failed(&dir, source).into())
+}
+
+/// The branch of the pull request that the session in `dir` was started from.
+#[must_use]
+pub fn started_from(dir: &Path) -> Option<String> {
+    Record::read(dir).ok()?.from_branch
+}
+
 /// A time that nothing in `members` is later than, also when the clock went back.
 fn after(store: &SessionStore, members: &[SessionId]) -> String {
     let used = members

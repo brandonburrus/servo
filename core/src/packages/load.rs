@@ -257,6 +257,15 @@ impl<'a> Filling<'a> {
     }
 
     fn hook(&self, hook: Hook, format: Format) -> PackageHook {
+        // Those for Copilot have its variables in a package of the standard too.
+        let format = match hook.dialect.is_copilot() {
+            true => Format::Copilot,
+            false => format,
+        };
+        let folder = match hook.folder.as_deref() {
+            None | Some("") => self.root.clone(),
+            Some(folder) => self.root.join(folder),
+        };
         let program = match hook.program {
             PackageProgram::Shell(line) => PackageProgram::Shell(self.fill_folders(&line, format)),
             PackageProgram::Direct { program, args } => PackageProgram::Direct {
@@ -266,6 +275,11 @@ impl<'a> Filling<'a> {
                     }
                     // The standard fills in nothing there.
                     _ if format == Format::Standard => program,
+                    // A path, and not a name to look for on `PATH`.
+                    _ if hook.dialect.is_copilot() && program.contains('/') => {
+                        let program = self.fill_folders(&program, format);
+                        folder.join(program).display().to_string()
+                    }
                     _ => self.fill_project(&self.fill_folders(&program, format)),
                 },
                 args: args
@@ -277,8 +291,19 @@ impl<'a> Filling<'a> {
                     .collect(),
             },
         };
-        let mut filled = PackageHook::new(hook.event, format.dialect(), program);
-        filled.env = self.environment(format).into_iter().collect();
+        let mut filled = PackageHook::new(hook.event, hook.dialect, program);
+        let own = hook.env.iter().map(|(name, value)| {
+            let value = PackageValue::text(self.fill_project(&self.fill_folders(value, format)));
+            (name.clone(), value)
+        });
+        // What the owner gives counts before what the hook sets.
+        let given = self.environment(format).into_iter();
+        filled.env = own
+            .chain(given)
+            .collect::<BTreeMap<_, _>>()
+            .into_iter()
+            .collect();
+        filled.folder = hook.dialect.is_copilot().then_some(folder);
         filled.starts = hook.starts;
         filled.only = hook.only;
         filled.timeout = Duration::from_secs(hook.timeout_s);

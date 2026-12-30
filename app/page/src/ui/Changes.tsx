@@ -1,31 +1,35 @@
 import type * as Servo from "servo-protocol";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { changedBy, viewName } from "../model/changes";
 import type { Conversation } from "../model/conversation";
 import type { Host } from "../model/host";
 import { type Diff, excerptOf } from "../model/diff";
+import { type Thread, isOpen, lineOf, threadsOf } from "../model/pulls";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { type Node, treeOf } from "../model/tree";
 import { filesOf } from "../model/undo";
+import { sentence, told } from "../model/words";
+import { ComingFiles, ComingText } from "./Coming";
 import { Icon, Ui } from "./icons";
 import { FindInText } from "./FindInFile";
 import { Lines } from "./Lines";
 import { PickedBar } from "./PickedBar";
+import { AskToFix, Notes, askAbout } from "./PullParts";
 import { IN_IT, type Mark, Tree, useAbove, useTree } from "./Tree";
 
-const MARKS: Record<Servo.ChangeStatus, Mark> = {
+export const MARKS: Record<Servo.ChangeStatus, Mark> = {
   added: { letter: "A", title: "Added", color: "var(--ok)" },
   modified: { letter: "M", title: "Changed", color: "var(--need)" },
   deleted: { letter: "D", title: "Removed", color: "var(--bad)" },
   renamed: { letter: "R", title: "Renamed", color: "var(--need)" },
 } as never;
-const OTHER: Mark = { letter: "M", title: "Changed", color: "var(--need)" };
+export const OTHER: Mark = { letter: "M", title: "Changed", color: "var(--need)" };
 
 /** From this width on, both sides of a change have room beside each other. */
-const TWO = 860;
+export const TWO = 860;
 
-const Counts = ({ of }: { of: Servo.LineCounts | null | undefined }) => (
+export const Counts = ({ of }: { of: Servo.LineCounts | null | undefined }) => (
   <>
     {!!of?.added && <span style={{ color: "var(--ok)", fontVariantNumeric: "tabular-nums" }}>+{of.added.toLocaleString()}</span>}
     {!!of?.removed && <span style={{ color: "var(--bad)", fontVariantNumeric: "tabular-nums" }}>−{of.removed.toLocaleString()}</span>}
@@ -40,6 +44,14 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
   useEffect(() => (canRead ? it.watch() : undefined), [it, canRead]);
   const [hasTree, flipTree] = useTree();
   const [menu, setMenu] = useState(false);
+  const all = useStore(at.repository);
+  // Its lines are those of the files here only while the folder is on its branch.
+  const mine = at.pull?.number === at.pullHere?.number ? at.pull : null;
+  const number = mine && (mine.state === "open" || mine.state === "draft") ? mine.number : null;
+  // What reviewers wrote on the session's pull request stands under the lines here too.
+  useEffect(() => (canRead && number !== null ? all.watch(number) : undefined), [all, number, canRead]);
+  const pull = number === null ? null : all.page(number).pull;
+
   const [own, isAbove] = useAbove();
 
   const { set, problem } = it;
@@ -57,10 +69,10 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
   const options = [...it.views, ...agents.map((one): Servo.ChangeView => ({ kind: "agent", id: one.id }))];
   const words =
     at.stage.is === "needs" ? "Answer Servo’s question first. The changes stand here after that."
-    : problem ? problem.message + (problem.hint ? ` ${problem.hint}` : "")
+    : problem ? told(problem)
     : at.isNew || files.length || !it.isRead ? null
     : !set ? "Servo can’t tell what changes here. It needs a Git repository, or its checkpoints plugin."
-    : set.notes?.length ? set.notes.join(" ")
+    : set.notes?.length ? set.notes.map(sentence).join(" ")
     : "No file is different.";
   return (
     <>
@@ -118,14 +130,17 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
             }}
             choose={(path) => it.choose(path)} fold={(folder) => it.fold(folder)} markOf={markOf}
           />}
-          <File at={at} isWide={isWide} hasTree={hasTree} />
+          <File at={at} isWide={isWide} hasTree={hasTree} pull={pull} />
         </div>
-      ) : words ? <p className="none">{words}</p> : at.isNew ? <p className="none">What this session changes stands here.</p> : null}
+      ) : words ? <p className="none">{words}</p> : at.isNew ? <p className="none">What this session changes stands here.</p>
+      : <ComingFiles label="Reading what changed" isAbove={isAbove} hasTree={hasTree} />}
     </>
   );
 }
 
-function File({ at, isWide, hasTree }: { at: Conversation; isWide: boolean; hasTree: boolean }) {
+const NO_NOTES: ReadonlyMap<number, ReactNode> = new Map();
+
+function File({ at, isWide, hasTree, pull }: { pull: Servo.Pull | null; at: Conversation; isWide: boolean; hasTree: boolean }) {
   const { changes } = at;
   const { file, lines, set } = changes;
   const own = useRef<HTMLDivElement>(null);
@@ -138,6 +153,17 @@ function File({ at, isWide, hasTree }: { at: Conversation; isWide: boolean; hasT
   // What it said last stands until the next lines are there, for the moment that takes.
   const last = useRef<{ path: string; lines: typeof lines } | null>(null);
   if (lines && file) last.current = { path: file.path, lines };
+  const diff = lines?.is === "lines" ? lines.diff : null;
+  const notes = useMemo(() => {
+    if (!diff || !pull || !file || changes.view.kind === "agent") return NO_NOTES;
+    const places = new Map<number, Thread[]>();
+    for (const one of threadsOf(pull)) {
+      const line = one.place.path === file.path && isOpen(one) ? lineOf(diff, one) : null;
+      if (line !== null) places.set(line, [...(places.get(line) ?? []), one]);
+    }
+    const { number, url } = pull.summary;
+    return new Map([...places].map(([line, some]) => [line, <Notes threads={some} me={at.me} url={url} fix={(it) => <AskToFix at={at} ask={askAbout(number, [it])} isPlain />} />]));
+  }, [diff, pull, file?.path]);
   if (!file) return null;
   const shown = lines ?? (last.current?.path === file.path ? last.current.lines : null);
   const path = set?.root ? `${set.root}/${file.path}` : null;
@@ -160,13 +186,13 @@ function File({ at, isWide, hasTree }: { at: Conversation; isWide: boolean; hasT
         <Lines
           find={at.inFile}
           key={file.path} diff={shown.diff} columns={isWide && hasRoom && shown.diff.hasBoth ? 2 : 1} label={`The lines of ${file.path}`}
-          picked={changes.picked} pick={(it) => changes.pick(it)}
+          notes={notes} picked={changes.picked} pick={(it) => changes.pick(it)}
         >
           {changes.picked && <PickedBar key={`${changes.picked.a}`} at={at} canAttach={!!inside} of={excerptOf(shown.diff, changes.picked, inside ?? file.path)} clear={() => changes.pick(null)} />}
         </Lines>
       ) : (
         <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex" }}>
-          {shown && <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.problem.message}</p>}
+          {shown ? <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.problem.message}</p> : <ComingText isCode label="Reading the lines" />}
         </div>
       )}
     </div>

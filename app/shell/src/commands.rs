@@ -274,10 +274,11 @@ pub async fn show(app: AppHandle) {
     look::front(&app);
 }
 
-/// The page has drawn something, so its window can be seen.
+/// The page has something to show, and later that it is painted, so its window can be seen.
 #[tauri::command]
-pub async fn drawn(window: WebviewWindow) -> Answer<()> {
-    look::open(&window).map_err(|error| error.to_string())
+pub async fn drawn(window: WebviewWindow, is_painted: bool) -> Answer<()> {
+    let opens = if is_painted { look::reveal } else { look::open };
+    opens(&window).map_err(|error| error.to_string())
 }
 
 /// Open the place where macOS keeps whether the app may show notices.

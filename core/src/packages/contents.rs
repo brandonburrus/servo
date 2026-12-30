@@ -7,7 +7,6 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::Sha256Hex;
 use servo_agent_sdk::json::sorted;
-use servo_agent_sdk::packages::PackageDialect;
 
 use super::hooks::Hook;
 use super::{PackageError, claude, copilot, files, frontmatter, names, standard};
@@ -43,14 +42,6 @@ impl Format {
             Self::Claude => "claude",
             Self::Standard => "agent-plugins",
             Self::Copilot => "copilot",
-        }
-    }
-
-    /// Whose rules its hooks follow.
-    pub(crate) fn dialect(self) -> PackageDialect {
-        match self {
-            Self::Claude | Self::Copilot => PackageDialect::Claude,
-            Self::Standard => PackageDialect::Standard,
         }
     }
 
@@ -462,10 +453,9 @@ impl Contents {
             };
             part("mcp", &server.command, runs)
         }));
-        let dialect = self.format.dialect();
         parts.extend(
             (self.hook_names().into_iter().zip(&self.hooks))
-                .map(|(name, hook)| part("hook", &name, hook.definition(dialect))),
+                .map(|(name, hook)| part("hook", &name, hook.definition())),
         );
         parts.extend(
             self.programs

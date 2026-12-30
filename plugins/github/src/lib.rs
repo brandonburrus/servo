@@ -26,6 +26,7 @@ pub use crate::renewing::settle;
 use crate::repository::{Finder, GITHUB, Repository};
 use crate::settings::Settings;
 use crate::slash::GitHubSlash;
+pub use crate::worked::worked_on;
 
 mod account;
 mod api;
@@ -39,6 +40,7 @@ mod settings;
 mod signing;
 mod slash;
 mod text;
+mod worked;
 mod writer;
 
 /// The plugin id, which is also the config entry it is switched off under.
@@ -88,6 +90,7 @@ impl Plugin for GitHub {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
+        worked::register(registry);
         let host = config.host();
         let account = Account::new(host.secrets(), host.servo_home());
         let slash = |folder: &Path, reader| {
