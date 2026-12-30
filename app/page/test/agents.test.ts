@@ -116,6 +116,7 @@ describe.skipIf(!SERVO)("a session with others at work", { timeout: 30_000 }, ()
         agent.write("!ls");
         agent.send();
         expect([agent.notice?.message, agent.draft]).toEqual(["Commands run in the session", "!ls"]);
+        expect([agent.takesFiles, root.takesFiles]).toEqual([false, true]);
         say(place, "Once more");
         expect(agent.sending.map((it) => it.text)).toEqual(["Once more"]);
         await until("it answers again", () => linesOf(agent).includes("reply: Looked again."));

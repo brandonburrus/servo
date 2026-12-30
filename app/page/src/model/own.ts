@@ -58,6 +58,9 @@ export function runsHere(place: Place, at: Conversation, name: string, args: str
     case "help":
       at.slash.sayOf(name, "Type / to see every command. A line that begins with ! runs in a shell.");
       return true;
+    case "config":
+      place.desk.host.openSettings();
+      return true;
     case "quit":
       place.quits();
       return true;

@@ -131,7 +131,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
       one.models.filter((model) => (model.featured && !model.unusable) || `${one.name}/${model.id}` === at)
         .map((model, n) => ({
           id: `${one.name}/${model.id}`, name: model.display_name ?? model.id, provider: one.name,
-          head: n ? undefined : (one.display_name ?? one.name),
+          head: n ? undefined : it.called(one.name),
         })));
     // One that no provider lists is still what is set.
     const other = at && at !== first?.id && !all.some((one) => one.id === at)
@@ -154,16 +154,18 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     const own = role("model.permissions", "Checked by", "Chosen by Servo");
     const at = it.value("model.permissions");
     const now = it.reviewers.find((one) => (at ? one.model === at : one.fallback));
+    // What Servo says of its own choice is what the model is for, such as "The small model beside yours".
+    const titleOf = (one: Servo.ReviewerChoice) => (one.fallback ? nameOf(one.model) : one.title);
     const sees = "the command, your messages and the rules";
     const help = [
-      !at && now && `Now ${now.title}`,
+      !at && now && `Now ${titleOf(now)}`,
       now?.decides ? `It sees ${sees}, and gives no reason` : `It sees ${sees}, and gives its reason`,
       now?.receives?.length && `They are sent to ${now.receives.join(" and ")}`,
     ].filter(Boolean).join(". ");
     const row = { ...own, ...kept("model.permissions", "Checked by", help) };
     if (!it.reviewers.length || own.control?.is !== "menu") return row;
     const names = it.reviewers.map((one, n): Choice => ({
-      id: one.model, name: one.title, provider: one.model.split("/")[0]!,
+      id: one.model, name: titleOf(one), provider: one.model.split("/")[0]!,
       head: it.reviewers[n - 1]?.provider === one.provider ? undefined : one.provider,
     }));
     const other = at && !now ? [{ id: String(at), name: nameOf(String(at)), provider: String(at).split("/")[0]! }] : [];
@@ -323,7 +325,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         // The address says something only where it is not the provider's own.
         const at = one.preset && !/localhost|127\.0\.0\.1/.test(one.base_url ?? "") ? undefined : hostOf(one.base_url);
         return {
-          id: `provider/${one.name}`, label: one.title ?? offers?.display_name ?? one.name, provider: one.preset ?? one.name,
+          id: `provider/${one.name}`, label: it.called(one.name), provider: one.preset ?? one.name,
           help: state.why ?? [at, count ? `${amount(count)} ${count === 1 ? "model" : "models"}` : undefined].filter(Boolean).join(", "),
           text: state.text, isTextBad: state.isBad, act: { name: state.isKey ? "Fix" : "Edit", go: `provider/${one.name}` },
         };
@@ -338,7 +340,10 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
   // Permissions
 
   const mode = String(it.value("permissions.mode") ?? "auto");
-  const network = String(it.value("sandbox.network.mode") ?? "off");
+  // While no mode is set, hosts that are listed limit the network, whatever the default says.
+  const hasHosts = ["allow", "deny"].some((list) => (it.value(`sandbox.network.${list}`) as string[] | undefined)?.length);
+  const hasMode = it.own("sandbox.network.mode") !== undefined || it.decidedBy("sandbox.network.mode") !== undefined;
+  const network = String(hasMode ? it.value("sandbox.network.mode") : hasHosts ? "allowlist" : "open");
   const isConfined = it.value("sandbox.mode") !== NONE;
   const permissions: Group[] = [
     {
@@ -375,7 +380,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     {
       name: "Sandbox", rows: [
         {
-          ...kept("sandbox.mode", "Run commands in the sandbox", "They can write only to the workspace"),
+          ...kept("sandbox.mode", "Run commands in the sandbox", "They can write only to the workspace and package caches"),
           control: { is: "switch", on: isConfined, set: (on) => it.set("sandbox.mode", on ? null : NONE) },
         },
         ...(isConfined ? [{

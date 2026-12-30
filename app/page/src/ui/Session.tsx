@@ -249,6 +249,7 @@ function Box({ at, desk, place, offers, isAsking }: {
   const lit = useRef<HTMLSpanElement>(null);
   const lamp = useRef<ReturnType<typeof twins> | null>(null);
   const typedAt = useRef(-Infinity);
+  const [isOver, setOver] = useState(false);
   const [pick, setPick] = useState(() => Math.floor(Math.random() * 1000));
   const { isWorking, draft } = at;
   const home = at.inside?.of ?? at;
@@ -276,9 +277,10 @@ function Box({ at, desk, place, offers, isAsking }: {
   useEffect(() => field.current?.focus(), [at, place.fieldCalls]);
   useEffect(() => {
     at.putsNames = (names) => field.current!.insert(names);
-    const stop = desk.host.drops((paths) => at.attach(paths.map((path) => ({ path }))));
+    const stop = desk.host.drops((paths) => at.attach(paths.map((path) => ({ path }))), setOver);
     return () => {
       at.putsNames = null;
+      setOver(false);
       stop();
     };
   }, [at]);
@@ -325,6 +327,9 @@ function Box({ at, desk, place, offers, isAsking }: {
   return (
     <div className={`fbox ${mode ? "busy" : ""} ${isEmpty ? "" : "txt"} ${isBang ? "bang" : ""}`}>
       <Offered finder={finder} />
+      <span className="glass drophere" role="status" {...(isOver && at.takesFiles ? { "data-on": "" } : {})}>
+        {isOver && at.takesFiles && <><Ui of="paperclip" size={14} />Drop to attach</>}
+      </span>
       <div
         className="glass field" style={{ borderRadius: 24, padding: 7, cursor: "text" }}
         onMouseDown={(event) => {

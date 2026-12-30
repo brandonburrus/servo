@@ -3478,7 +3478,10 @@ export interface Excerpt {
   last: number;
   /** Whether a change removed them, so that the file does not have them. */
   old?: boolean;
-  /** The file, inside the folder the session works in. */
+  /**
+   * The file, inside the folder the session works in. Absolute for a text from outside of it
+   * that the person gave whole.
+   */
   path: string;
   /**
    * The lines as the person saw them. The session opens the file only to tell the model

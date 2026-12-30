@@ -70,7 +70,8 @@ impl GithubState {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Excerpt {
-    /// The file, inside the folder the session works in.
+    /// The file, inside the folder the session works in. Absolute for a text from outside of it
+    /// that the person gave whole.
     pub path: String,
     /// The number of the first line, from 1.
     pub first: u64,

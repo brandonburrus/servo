@@ -49,7 +49,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 
 Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
 The first start has no `New project…`, `Just chat`, or GitHub step yet. They come with what they lead to.
-Until the rest of the settings, the inspector, forks, and storage have their own places, each of their commands opens its page in a dialog, and so do `/branch` and `/worktree`.
+Until the rest of the settings, the inspector, forks, and storage have their own places, each of their commands opens its page in a dialog, and so do `/branch` and `/worktree`. `/config` alone opens the settings window.
 Of the changes, pictures side by side are not there, nor what a pull request's reviewers wrote, nor the way from a file to the step that changed it. A file opens in the editor at its start.
 Of the sidebar, `Create from…` is not there, nor anything about pull requests: no icon, order, filter, or entry in the context menu. A file that `⌘K` finds opens in the editor, and a match in a conversation opens the session at its end. A workspace's page in the settings has its look and its folder.
 A turn that failed offers `Try again`, `Compact and try again` when the conversation no longer fits the model, or `Fix key…` when the provider refused the key. That one opens the provider's form over the session. The other buttons that lead to the settings come with them.
@@ -418,7 +418,9 @@ How these pages work:
 - **Files are attached** by dropping or pasting them, or with a button. An attachment is [a mention in the text](surfaces.md), in its color and where the
   owner put it, such as `@limit.rs:22-26` or `@latency.png`, with a small picture of the code or the image over the field. Removing either removes the
   other, and a typed mention of a file that exists gets its picture too. Two files of one name are told apart by their folder. The limits and the paths that are never read are those of [terminal
-  attachments](terminal-attachments.md). A name stands for a file only where it was typed or attached, so a pasted text that has one stays a text. An answer to a question
+  attachments](terminal-attachments.md). A name stands for a file only where it was typed or attached, so a pasted text that has one stays a text.
+  Any file can be dropped, pasted, or chosen, also from outside the project. One that no message can carry, such as an archive, is named by its path in the text. Two files with the same
+  bytes both go, because the text names both. While files are over the window, `Drop to attach` is over the field. Why a file was refused is said until others are attached or the message is sent. An answer to a question
   and a line for the shell carry no files.
 - **A file has the icon of its kind**, from the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) under the MIT license, and a folder the open or closed one of the app's own icons.
 - **A sent message shows its pictures** over its words, each in a box of one size so that nothing moves when it arrives. A click shows one large.
@@ -464,6 +466,7 @@ agents, and stops a turn as the [limits](config.md) in the config do. A session 
 `Undo from here`, the command, and the panel's menu open one dialog. It lists the restore points, each with its message
 and time, and shows for the chosen one which files change and how, each open to its lines, before anything does. From a message, the one
 before everything that the message did is chosen. It is [`/undo`](plugin-system.md#checkpoints-plugin) that runs behind it, so both do the same.
+A file that no command of the session changed is marked, since going back is of the whole folder and takes it back too.
 `Restore` changes the files. The conversation stays, and Servo is told what was undone.
 
 ### Forks
@@ -941,7 +944,7 @@ and act only by opening the app.
 | A terminal's shell cannot start, or ends by itself | Says so in its tab, with the exit code and a button that starts it again |
 | The folder of a terminal is gone | It goes on, as in Terminal. A new one says which folder is missing |
 | The microphone was refused, or another Servo uses it | Says which, and opens the place in System Settings |
-| A dropped file cannot be attached | It is not added, and the reason of [terminal attachments](terminal-attachments.md#failure-modes) is shown at the field |
+| A dropped file cannot be attached | When it is missing or may not be read, it is not added, and the reason of [terminal attachments](terminal-attachments.md#failure-modes) is shown at the field |
 | A session's host crashes | Says so in the conversation, and opens it again on a click |
 | No model is configured | Opens the guided setup of [provider setup](provider-setup.md) as a window |
 | A project is not trusted | Shows the question with the files it is about, before anything of the project loads |

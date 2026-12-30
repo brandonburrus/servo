@@ -27,7 +27,7 @@ export const SETTINGS: Record<string, unknown> = {
       setting("permissions.commands", { set: { "git push --force": "ask", "cargo test": "allow", "gh release": "deny" } }),
       setting("permissions.files", { set: { "**/.env*": { read: "deny", write: "deny" } } }),
       setting("sandbox.mode"),
-      setting("sandbox.network.mode", { default: "off", set: "allowlist" }),
+      setting("sandbox.network.mode", { set: "allowlist" }),
       setting("sandbox.network.allow", { default: [], set: ["github.com", "*.crates.io"] }),
       setting("budgeting.limits.cost", { set: 25 }),
       setting("budgeting.limits.tokens"),
@@ -41,6 +41,7 @@ export const SETTINGS: Record<string, unknown> = {
     providers: [
       { name: "anthropic", title: "Anthropic", preset: "anthropic", api: "messages", key: "", base_url: "https://api.anthropic.com" },
       { name: "ollama", title: "Ollama", preset: "ollama", api: "chat", key: "", base_url: "http://localhost:11434/v1" },
+      { name: "localwork", title: "llama.cpp", preset: "llamacpp", api: "chat", key: "", base_url: "http://localhost:8080/v1" },
       { name: "openrouter", title: "OpenRouter", preset: "openrouter", api: "chat", key: "", base_url: "https://openrouter.ai/api/v1" },
     ],
   } satisfies Servo.ProviderList,

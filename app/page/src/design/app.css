@@ -76,7 +76,7 @@ header>.narrow{display:none!important}
 /* The settings are a window of their own, which macOS draws the edge of. */
 .setw.whole{position:absolute;inset:0;display:flex;animation:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
 .setw .row.pg:hover:not(.on){background:var(--hov)}
-.sets{flex:1;min-height:0;overflow:auto;padding:0 26px 26px;display:flex;flex-direction:column;gap:22px}
+.sets{flex:1;min-height:0;overflow:auto;padding:4px 26px 26px;display:flex;flex-direction:column;gap:22px}
 .sets h3{margin:0 14px;font-size:13px;font-weight:600}
 .sets section{display:flex;flex-direction:column;gap:8px}
 .srow .lb{display:block;font-size:14px;line-height:20px;overflow-wrap:anywhere}
@@ -129,3 +129,7 @@ span.tx.why:hover{background:none}
 .ch:disabled{opacity:.5;pointer-events:none}
 /* A part of the way is always laid out as a row, which would keep it when there is no room. */
 @container (max-width:520px){main .crumb.hide-s{display:none!important}}
+.drophere{position:absolute;left:50%;bottom:calc(100% + 12px);transform:translateX(-50%);display:flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:16px;font-size:13px;white-space:nowrap;z-index:4;pointer-events:none;visibility:hidden;opacity:0}
+.drophere[data-on]{visibility:visible;opacity:1;transition:opacity calc(var(--t)*90ms) linear}
+/* The window itself never scrolls, also not to bring what gets the keyboard into view: the shut panel stands beside it. */
+.sv,.win>.in{overflow:clip!important}
