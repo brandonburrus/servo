@@ -550,6 +550,65 @@ impl ReadFile {
     }
 }
 
+/// Save a text that the owner edited in an app.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WriteFile {
+    /// As [`ListFiles::root`].
+    pub root: PathBuf,
+    /// As [`ListFiles::path`].
+    pub path: String,
+    /// All of the text, at most 4 MiB.
+    pub text: String,
+    /// The [`FileContent::sha256`] of what the owner edited. A file that is another one by now is
+    /// left as it is. Without it there may be no file yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
+impl WriteFile {
+    #[must_use]
+    pub fn new(root: PathBuf, path: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            root,
+            path: path.into(),
+            text: text.into(),
+            sha256: None,
+        }
+    }
+
+    with_fields!(with_sha256 => sha256: Option<String>);
+}
+
+/// Prints the size of the text, never what is in it.
+impl std::fmt::Debug for WriteFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WriteFile")
+            .field("path", &self.path)
+            .field("bytes", &self.text.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A file that was saved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WrittenFile {
+    /// As [`FileContent::sha256`], for the next time that it is saved.
+    pub sha256: String,
+}
+
+impl WrittenFile {
+    #[must_use]
+    pub fn new(sha256: impl Into<String>) -> Self {
+        Self {
+            sha256: sha256.into(),
+        }
+    }
+}
+
 /// Read a file that the owner attaches to a message, from wherever they have it. What Servo
 /// keeps from being read is refused, and so is what no message can carry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

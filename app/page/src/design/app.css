@@ -190,3 +190,14 @@ span.tx.why:hover{background:none}
 .sv{--strip:max(60px/var(--zoom),46px)}
 .tls{display:flex;flex:none;width:max(90px/var(--zoom) - 38px,0px);height:0;align-items:center;gap:calc(8px/var(--zoom))}
 .tls .tl{flex:none;width:calc(12px/var(--zoom));height:calc(12px/var(--zoom));position:relative;left:calc(26px/var(--zoom) - 26px)}
+/* The editor of a file. Its rows look like those of a change. */
+.unsv{width:7px;height:7px;border-radius:4px;background:var(--accent);flex:none}.row.nd .unsv{margin-left:auto}.row.nd .unsv+.nm2{margin-left:0}
+.edb{flex:none;white-space:nowrap;height:26px!important;font-size:12px!important;padding:0 11px!important}
+.edn{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0;padding:9px 8px 9px 14px;border-radius:12px;background:var(--fill);font-size:13px;line-height:18px}.edn>p{margin:0;flex:1 1 100%}
+.cme{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;border-radius:var(--inner);display:flex;flex-direction:column}.cme>div{position:relative;flex:1 0 auto;display:flex;flex-direction:column}.cme .cm-editor{flex:1 0 auto}.cme .cm-editor,.cme .cm-content{outline:none!important}
+.cme .cm-editor .cm-scroller{flex:1;font-family:var(--code);font-size:12px;line-height:21px;font-variant-ligatures:none;overflow-y:hidden}
+.cme .cm-editor .cm-content{align-self:stretch;min-height:0;padding:10px 0 44px;caret-color:var(--accent);user-select:text;-webkit-user-select:text;cursor:text}.cme .cm-editor .cm-line{padding:0 14px 0 0}
+.pane .cme .cm-editor .cm-gutters{background:var(--sheet)}.cme .cm-editor .cm-gutters{background:var(--paper);border:0;color:var(--dim);user-select:none;-webkit-user-select:none}.cme .cm-editor .cm-lineNumbers .cm-gutterElement{width:40px;min-width:0;box-sizing:border-box;padding:0;text-align:right;cursor:pointer}.cme .cm-lineNumbers .cm-gutterElement:hover{color:var(--ink)}
+.cme .cm-editor .cm-news{width:24px}.cme .cm-news .m{margin-left:8px;box-shadow:inset 3px 0 0 var(--ok)}
+.cme .cm-editor .cm-activeLine{background:none}.cme .cm-editor.cm-focused .cm-activeLine{background:var(--hov)}.cme .cm-editor:has(.cm-selectionBackground) .cm-activeLine{background:none!important}.cme .cm-editor .cm-cursor{border-left:2px solid var(--accent);margin-left:-1px}
+.cme .cm-editor .cm-scroller .cm-selectionLayer .cm-selectionBackground{background:var(--sel)!important}.cme .cm-hid{color:var(--dim)}

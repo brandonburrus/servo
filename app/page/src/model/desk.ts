@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { Conversation } from "./conversation";
+import { Edits } from "./edits";
 import type { Host, StoreFile } from "./host";
 import type { Detail } from "./rows";
 import { setHome } from "./seen";
@@ -58,6 +59,8 @@ export class Desk extends Store implements Listener {
   private seen = new Map<string, number>();
   private whole = new Set<string>();
   private drafts: Record<string, string> = {};
+  /** What the owner typed into files of a project and did not save. */
+  readonly edits = new Edits(() => this.server, () => this.keep("edits"));
   private saving = new Map<StoreFile, ReturnType<typeof setTimeout>>();
   private regrouping: ReturnType<typeof setTimeout> | null = null;
   private listing = 0;
@@ -85,12 +88,14 @@ export class Desk extends Store implements Listener {
       }
     };
     this.drafts = await read("drafts", {});
+    this.edits.load(await read("edits", {}));
     this.own = await read("workspaces", this.own);
     this.asksFirst();
     await this.server.start();
   }
 
   async leave() {
+    await this.edits.save();
     await Promise.all([...this.saving.keys()].map((file) => this.save(file)));
     await this.server.leave();
   }
@@ -140,7 +145,7 @@ export class Desk extends Store implements Listener {
   private async save(file: StoreFile) {
     clearTimeout(this.saving.get(file));
     this.saving.delete(file);
-    await this.host.write(file, JSON.stringify(file === "drafts" ? this.drafts : this.own));
+    await this.host.write(file, JSON.stringify(file === "drafts" ? this.drafts : file === "edits" ? this.edits.unsaved : this.own));
   }
 
   draftOf = (key: string) => this.drafts[key] ?? "";

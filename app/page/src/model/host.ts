@@ -42,4 +42,4 @@ export interface Host {
   quit(): void;
 }
 
-export type StoreFile = "drafts" | "workspaces";
+export type StoreFile = "drafts" | "edits" | "workspaces";

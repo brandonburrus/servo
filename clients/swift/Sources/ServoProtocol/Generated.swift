@@ -28273,6 +28273,54 @@ extension Servo {
         }
     }
 
+    /// Save a text that the owner edited in an app.
+    public struct WriteFile: Codable, Hashable, Sendable {
+        /// As `ListFiles::path`.
+        public var path: Swift.String
+        /// As `ListFiles::root`.
+        public var root: Swift.String
+        /// The `FileContent::sha256` of what the owner edited. A file that is another one by now is
+        /// left as it is. Without it there may be no file yet.
+        public var sha256: Swift.String?
+        /// All of the text, at most 4 MiB.
+        public var text: Swift.String
+
+        public init(
+            path: Swift.String,
+            root: Swift.String,
+            sha256: Swift.String? = nil,
+            text: Swift.String
+        ) {
+            self.path = path
+            self.root = root
+            self.sha256 = sha256
+            self.text = text
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case path
+            case root
+            case sha256
+            case text
+        }
+    }
+
+    /// A file that was saved.
+    public struct WrittenFile: Codable, Hashable, Sendable {
+        /// As `FileContent::sha256`, for the next time that it is saved.
+        public var sha256: Swift.String
+
+        public init(
+            sha256: Swift.String
+        ) {
+            self.sha256 = sha256
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case sha256
+        }
+    }
+
     /// What a session tells an app, without waiting for an answer.
     public enum SessionNotification: Hashable, Sendable {
         case agentClosed(Servo.AgentClosed)
@@ -28468,6 +28516,11 @@ extension Servo.ReadFile: ServoCall {
 extension Servo.WatchFiles: ServoCall {
     public static let method = "files.watch"
     public typealias Reply = Servo.EmptyResult
+}
+
+extension Servo.WriteFile: ServoCall {
+    public static let method = "files.write"
+    public typealias Reply = Servo.WrittenFile
 }
 
 extension Servo.ListFolders: ServoCall {

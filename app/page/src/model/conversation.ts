@@ -100,7 +100,7 @@ export class Conversation extends Store {
   };
   readonly changes = new Changes(this.inSession);
   readonly branches = new Branches((method, params) => this.server.ask(method, params as Servo.ListBranches & Servo.SwitchBranch), () => this.cwd);
-  readonly files = new Files(() => this.server, this.branches);
+  readonly files: Files;
   agents: Servo.AgentInfo[] = [];
   /** What can be run here, once Servo said so. */
   commands: Servo.SlashState[] | null = null;
@@ -169,6 +169,7 @@ export class Conversation extends Store {
   private constructor(private readonly desk: Desk, public cwd: string, public root: string) {
     super();
     this.draft = "";
+    this.files = new Files(() => this.server, this.branches, desk.edits, () => this.isWorking);
   }
 
   static fresh(root: string, desk: Desk): Conversation {

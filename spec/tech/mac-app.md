@@ -604,13 +604,13 @@ shown, the oldest first, with `1 of 3` when more wait.
   lines, and comments on them or attaches them. The comments go to the field as they do in the terminal, each as a mention such as `@limit.rs:24`.
   What reviewers of the branch's pull request wrote stands under its line too, with `Ask to fix`. A menu goes back
   to an earlier state with [`Undo`](#undo). An agent that works in its own worktree has its changes in the same menu
-  of views. The app edits no file itself.
+  of views.
 - **Unchanged lines are folded**, wherever the app draws a change that it has the whole file of, such as in `Changes` and in [`Undo`](#undo). Three stay before and after each change, and
   a row stands for the others with their number and the function that follows. A click shows 20 more beside the change, and a button shows the whole file.
 - **`Files`** has the workspace's files, with an icon for each kind. A click shows one with its
-  colors, to read only. Files that Git ignores are dimmed, and [those that Servo never
+  colors, where the owner can [type in it](#editing-a-file). Files that Git ignores are dimmed, and [those that Servo never
   reads](terminal-attachments.md#which-paths-may-be-read) are listed and cannot be opened. It begins with the project's `README`. What the session
-  changed has its mark in the tree and beside its lines. What changes on the disk is read again, and lines stay picked while the file is the same.
+  changed has its mark in the tree and beside its lines. What changes on the disk is read again.
 - **A Markdown file opens formatted**, as [above](#markdown). Two buttons switch between that and the source, and a
   setting says which comes first. In both a part can be picked and attached: a paragraph, a list, or a table of the
   formatted file stands for its lines.
@@ -623,6 +623,21 @@ shown, the oldest first, with `1 of 3` when more wait.
   the place of the conversation, where it can be messaged and stopped, and the toolbar shows the way
   back.
 - **A file opens in the owner's editor** from its row, at the line in view.
+
+### Editing a file
+
+A click into a text file in `Files` puts the caret there. The editor is [CodeMirror](https://codemirror.net) under the MIT license, with the app's own colors, line numbers, and selection.
+
+- **A file saves by itself**, without a button: a moment after the last key, and at once with `⌘S` and when the owner clicks elsewhere, opens
+  another file, or leaves the window. `⌘Z` goes back, also past what was saved.
+- **Nobody's text is written over unseen.** Servo gets the hash of the text that the owner began with, and [refuses to save](rpc.md#about-files) when the file has another one by now. While nothing is typed, a file that
+  changes on the disk changes in the editor, and the caret and the view stay where they are.
+- **Changes in different lines are joined.** When the file changed in the same lines, or in lines next to each other, or was deleted, nothing is saved until the owner chooses, in a note over the text: `Keep mine`, or
+  `Use Servo's`, which `⌘Z` takes back. `Compare` shows both as a change. The note names Servo only while the session works. Until then the file has a dot by its name, there and in the tree.
+- **What could not be saved is said there too**, with `Try again`. Unsaved text is kept with the app's other files, so it is there again after a crash.
+- **A file keeps its line endings and permissions**, and `Tab` puts in what the file is indented with. Characters that can't be seen are spelled out.
+- **A Markdown file is edited in its source.** The formatted view shows the text as it is typed.
+- **A file that Servo may not read, a link, and one over 4 MiB cannot be edited.** New files are not made here.
 
 ### Terminals
 

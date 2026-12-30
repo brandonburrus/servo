@@ -1,3 +1,4 @@
+import { Problem } from "../model/server";
 import type * as Servo from "servo-protocol";
 import type { Host, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
@@ -50,7 +51,7 @@ export class SceneHost implements Host {
         // What has to wait, such as a page that is open, is not answered.
         if (result !== undefined) this.say({ id, result });
       } catch (error) {
-        this.say({ id, error: { code: -32000, message: (error as Error).message } });
+        this.say({ id, error: { code: -32000, message: (error as Error).message, data: { message: (error as Error).message, ...(error instanceof Problem ? { code: error.code } : {}) } } });
       }
       if (method === "session.view.open") this.play();
     });
@@ -97,7 +98,7 @@ export class SceneHost implements Host {
   }
   private isUndoing = false;
   private get tree() {
-    return (this.madeTree ??= tree(ROWS.find((it) => it.id === this.scene.session)?.branch ?? null, this.at.has("linked")));
+    return (this.madeTree ??= tree(ROWS.find((it) => it.id === this.scene.session)?.branch ?? null, this.at.has("linked"), this.at.has("meanwhile")));
   }
   private madeTree: ReturnType<typeof tree> | null = null;
   private asked = 0;
@@ -132,7 +133,7 @@ export class SceneHost implements Host {
   kill() {}
   async read(file: StoreFile) {
     if (file === "drafts") return JSON.stringify({ [this.scene.session]: this.at.get("text") ?? "" });
-    if (this.scene.isFirst) return null;
+    if (this.scene.isFirst || file === "edits") return null;
     return JSON.stringify({ roots: ROOTS, sessions: ROWS.map((it) => it.id), showsTerminal: false, closed: [] });
   }
   async write() {}
