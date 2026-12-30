@@ -1222,6 +1222,7 @@ async fn open(lineage: &Lineage, agent: &Sealed<Agent>) -> Result<Arc<Open>> {
         read_only: recorded.read_only,
         max_depth: Some(recorded.max_depth),
         agent: agent.named_below(lineage),
+        top: Some(lineage.hosting.top()),
         assignment: agent.cell().assignment.clone(),
         outside: Arc::default(),
         automation: Arc::default(),

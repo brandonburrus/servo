@@ -21,16 +21,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S244** — Use `slash.run` to route a registered slash command and `ui.print` to receive its frontend output.
   - [ ] **S214** — Demonstrate a minimal Rust external plugin using the published contracts.
   - [ ] **S210** — Verify version negotiation and explicit refusal of incompatible external clients.
-- [ ] **F56 — Web search and fetch** (M20) (P3) (after `F38`) ([ADR-0129](../../adr/0129-search-starts-as-a-trial-and-halts-at-its-limit.md), [spec](../../tech/web-search.md))
-  - [x] **S150** — Return a bounded set of search results with source URLs through `search`, with keyless Exa as a trial that the owner agrees to before the first query is sent.
-  - [x] **S1018** — Return a bounded set of results through `search` from Tavily, whose key the first search asks for in a masked field, checks, and keeps in the keychain. The owner can say no, which stops search for the session.
-  - [x] **S151** — Hold `search` to its network and credential boundary: one host, no redirects, no query with a known secret, a user-only config, and results marked as data.
-  - [x] **S950** — Halt the session when the trial's limit is reached, until the owner sets up a service or continues without search, which the model is told as an error (after `S150`, `S1018`).
-  - [x] **S951** — Search through `exa` and `firecrawl` with the owner's key (after `S1018`).
-  - [x] **S952** — Search through the owner's own server with `searxng` (after `S1018`).
-  - [x] **S953** — Search with the keyless trial from a second network, once with a filter, and see how its limit differs there (after `S150`).
-  - [ ] **S954** — Halt an agent whose search reaches the limit, and ask through the top session, with one answer for all of its agents (after `S950`).
-  - [x] **S152** — Read one public page with [`fetch`](../../tech/web-pages.md) as bounded Markdown, without a key. An address that the owner typed or a search found needs no permission check ([ADR-0152](../../adr/0152-an-address-the-owner-gave-is-opened-without-a-check.md)), and a page that needs a browser comes through the owner's search service.
 - [ ] **F85 — External plugin session operations (deferred)** (after `F53`)
   - [ ] **S245** — Map `session.spawn_child` to the existing child API with a scoped handle; don't expose unrelated sessions.
   - [ ] **S246** — Add `session.fork` when the referenced fork behavior is available; enforce the invoking session's scope.
@@ -44,8 +34,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S926** — Let a plugin whose manifest says so read the project's finished sessions without command output, and ask a model that it names one question, with a structured answer and a cost limit. Mark in the log which parts of a message came from keystrokes or Servo's voice input, and what `/undo` took back.
   - [x] **S927** — Reflect on one session, where code checks each quote and command that the model names and settles what may become a memory unasked, and edit memory with what it finds, undoable in `/memory`. It does so through a memory store in the SDK, and `memory.approve` takes `reflection` and `both`. A lesson from commands that may weaken security waits (after `S925`, `S926`).
   - [x] **S937** — Record which memories a session needed, and list the most needed ones first when not all fit, with room for important, new, and long unseen ones. `/memory` says why one is listed (after `S924`, `S927`).
-  - [ ] **S933** — Find by code, before a model is asked, which kinds of context files a project uses, which of them lead to the same text, which are not to be changed, and which hold enough of the project's instructions to get new ones.
-  - [ ] **S928** — Suggest changes to context files, skills, hooks, and permissions in `/reflect`, by the ordered list of kinds, and make one when the owner accepts it, uncommitted and with the project still trusted. One correction is enough, by the owner or the model itself. The same lesson is not suggested again for a place where the owner declined it. `reflection.changes` says which kinds are on. Hooks wait until a handler can be found on `PATH` and run in the session's sandbox (after `S927`, `S933`).
+  - [x] **S933** — Find by code, before a model is asked, which kinds of context files a project uses, which of them lead to the same text, which are not to be changed, and which hold enough of the project's instructions to get new ones.
+  - [x] **S928** — Suggest lines in context files and rules for commands in `/reflect`, by the ordered list of kinds, and make one when the owner accepts it, uncommitted and with the project still trusted. One correction is enough, by the owner or the model itself. The same lesson is not suggested again for a place where the owner declined it. `reflection.changes` says which kinds are on. (after `S927`, `S933`).
+  - [ ] **S1053** — Suggest skills and hooks too. A skill waits in a notebook until its job came up twice. Hooks wait until a handler can be found on `PATH` and run in the session's sandbox (after `S928`).
   - [ ] **S938** — Talk a suggestion over with a model in a session that `/reflect review` opens, the only one with a `reflect` command, which revises a suggestion and cannot accept or decline it (after `S928`).
   - [ ] **S929** — Find stale, doubled, and contradicted lines in the project's context files, with `/reflect files` and in the background (after `S928`, `S933`).
   - [ ] **S934** — Suggest a workflow when the owner directs several agents, or rounds of judging and fixing, by hand, without scripts, with limits, and checked before it is shown (after `F58`, `S928`).
@@ -57,7 +48,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F176 — Loops (deferred)** (M20) (P4)
   - [ ] **S800** — Parked by the owner on 2026-12-28, until a use turns up that nothing else covers. Looking at something again after a while is `wake --in` (`F206`), work that comes back every day is an automation (`F100`), and work that goes on until it is done is a goal (`F175`). What would be left is repeating a prompt in one conversation, which grows with each round.
 - [ ] **F220 — Project files of other harnesses (proposed)** (M20) (P3) (after `F48`) ([spec](../../tech/other-harnesses.md#project-files))
-  - [ ] **S1066** — Read `.claude/CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.override.md`, and `.claude/rules/**/*.md` with `paths`, by the rules that context files have.
+  - [ ] **S1069** — Read `.claude/CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.override.md`, and `.claude/rules/**/*.md` with `paths`, by the rules that context files have.
   - [ ] **S1038** — Put the files that `@path` names in a context file into the prompt, inside the workspace only, and name to the model each one that was not read.
   - [ ] **S1039** — Load agents from `.cursor/agents`, commands from `.claude/commands`, and servers from `.cursor/mcp.json`, each behind the project's trust.
   - [ ] **S1040** — Copy the ignored files that a trusted project's `.worktreeinclude` lists into each new worktree, and leave them out of what keeps an unused one.

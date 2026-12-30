@@ -5,8 +5,11 @@
 //! something can be learned, code looks each of them up, and a second request words the note
 //! from that evidence alone. What the owner typed or what commands showed is saved as a
 //! memory at once, unless it may weaken security, and anything else waits for them in
-//! `/memory`. The contract is `spec/tech/reflection.md`.
+//! `/memory`. What everybody in the project needs is suggested as a line in its context files,
+//! and a command that the owner forbids as a permission. `/reflect` shows those, and nothing
+//! in the project changes until the owner accepts one. The contract is `spec/tech/reflection.md`.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -32,6 +35,7 @@ mod rounds;
 mod settings;
 mod setup;
 mod slash;
+mod suggest;
 mod text;
 mod weaken;
 mod write;
@@ -46,6 +50,7 @@ const NARROW: &[NarrowRule] = &[
     NarrowRule::user_only("every_minutes"),
     NarrowRule::user_only("idle_hours"),
     NarrowRule::user_only("day_cost"),
+    NarrowRule::user_only("changes"),
 ];
 
 /// The most declined notes that a request tells of, the latest.
@@ -69,7 +74,7 @@ impl Plugin for ReflectionPlugin {
         let mut manifest = Manifest::new(
             ID,
             env!("CARGO_PKG_VERSION"),
-            "Learns memories from finished sessions.",
+            "Learns from finished sessions, and suggests changes to the project.",
         )
         .with_reads_sessions();
         manifest.narrow = NARROW.into();
@@ -93,6 +98,8 @@ impl Plugin for ReflectionPlugin {
                     project: project.to_string_lossy().into_owned(),
                     settings,
                     memories: host.memories(),
+                    root: host.project_root().or(host.cwd()).map(Path::to_path_buf),
+                    context: host.context_sources(),
                     hub: Arc::clone(&self.hub),
                 });
                 self.hub.lock().latest = Some(Arc::clone(&reflection));

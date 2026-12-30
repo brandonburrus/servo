@@ -278,6 +278,8 @@ pub(super) struct State {
     pub(super) journal: Option<Journal>,
     /// Where the owner answers what an agent asks.
     pub(super) desk: Option<Desk>,
+    /// Whether that owner answers what a command asks, and not only what Servo does.
+    takes_questions: bool,
     /// All of the above as one, rebuilt when any of it changes.
     policy: Arc<Policy>,
     /// Where the reviewer of `auto` comes from.
@@ -373,6 +375,7 @@ impl Permissions {
                 project: None,
                 journal: None,
                 desk: None,
+                takes_questions: false,
                 source: None,
                 reviewing: None,
                 problem: None,
@@ -523,6 +526,23 @@ impl Permissions {
     /// Where the owner answers what an agent asks, when somebody is there to.
     pub(crate) fn desk(&self) -> Option<Desk> {
         self.state().desk.clone().filter(Desk::attended)
+    }
+
+    /// What writes the log of the session that the owner has open, and takes out its secrets.
+    pub(crate) fn owners_log(&self) -> Option<(Emitter, RedactionBoundary)> {
+        let desk = self.state().desk.clone()?;
+        Some((desk.emitter, desk.redaction))
+    }
+
+    /// Have the owner at the desk answer what the commands of the session's agents ask too.
+    pub(crate) fn take_questions(&self) {
+        self.state().takes_questions = true;
+    }
+
+    /// Where the owner answers what a command of an agent asks, when they do.
+    pub(crate) fn question_desk(&self) -> Option<Desk> {
+        let state = self.state();
+        state.desk.clone().filter(|_| state.takes_questions)
     }
 
     /// Hears of each thing the owner allows for longer than one line from now on.
