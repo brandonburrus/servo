@@ -170,6 +170,16 @@ impl Check {
         }
     }
 
+    /// Whether what it finds can hold what a stranger wrote: anyone on GitHub, or whoever
+    /// writes what a host answers.
+    pub(crate) fn hears_strangers(&self) -> bool {
+        match &self.source {
+            Source::GitHub(watch) => watch.anyone,
+            Source::Script(script) => !script.hosts.is_empty(),
+            _ => false,
+        }
+    }
+
     /// What started a run for one of its items, in words that go on from "because of".
     fn trigger(&self) -> &'static str {
         match &self.source {

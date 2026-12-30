@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::{AgentState, Event, SessionId, SpendLimits};
-use crate::session::{EventStream, HistoryPage, WatchFrom, Watched};
+use crate::session::{EventStream, HistoryPage, Viewed, WatchFrom, Watched};
 use crate::{ReasoningEffort, Result};
 
 /// The folders whose `agents/` holds agent definitions, in precedence order: Servo's
@@ -278,6 +278,14 @@ pub trait ChildHandle: Send + Sync {
     async fn history(&self, _before: u64, _limit: usize) -> Result<HistoryPage> {
         Err(crate::Error::Invalid(
             "this agent's history cannot be read".to_owned(),
+        ))
+    }
+
+    /// Its conversation as blocks, as [`SessionHandle::view`](crate::SessionHandle::view) gives
+    /// it, whether or not its session is open. With no open session there are no changes.
+    async fn view(&self, _limit: usize) -> Result<Viewed> {
+        Err(crate::Error::Invalid(
+            "this agent's conversation cannot be read as blocks".to_owned(),
         ))
     }
 }

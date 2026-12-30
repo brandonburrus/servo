@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use servo_agent_sdk::{Capabilities, NetworkGrant, NetworkMode, NetworkPolicy};
 
 use crate::grant::DNS_SOCKET;
-use crate::layout::{Layout, Only, git_write_patterns, is_shared_temp, project_file_pattern};
+use crate::layout::{
+    Layout, Only, git_write_patterns, is_shared_temp, project_file_pattern, ssh_patterns,
+};
 
 /// What every spawn's seatbelt profile of one executor is rendered from.
 #[derive(Debug)]
@@ -38,6 +40,10 @@ const CLOSED_MACH_SERVICES: &[&str] = &[
 
 /// Whom Apple's own builds ask whether a certificate is good. They read no file of roots.
 const APPLE_TRUST: &str = "com.apple.TrustEvaluationAgent";
+
+/// Whom programs that keep no roots of their own ask whether a certificate is good. It can
+/// fetch what it needs for that, so only a command that has the whole network may ask it.
+pub(crate) const TRUST_SERVICES: [&str; 2] = ["com.apple.trustd.agent", APPLE_TRUST];
 
 /// Where those are, besides in an Xcode.
 const APPLE_TOOLS: &[&str] = &["/Library/Developer/CommandLineTools"];
@@ -73,26 +79,42 @@ fn folders_above<'a, P: AsRef<Path> + ?Sized + 'a>(
         .collect()
 }
 
+/// What of a profile is one spawn's own, besides its grant.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Own<'a> {
+    /// The folder of a plugin's state that it may write.
+    pub(crate) state: Option<&'a Path>,
+    /// The ports that it may listen on.
+    pub(crate) listen: &'a [u16],
+    /// Whether it gets no network, whatever was granted, and no cache.
+    pub(crate) offline: bool,
+}
+
 impl Profile {
     /// The profile of one spawn: every refusal is logged with `tag`, and
-    /// `grant` adds to what the policy allows without lifting a protection. `own_state` is
-    /// the folder of a plugin's state that this spawn may write.
+    /// `grant` adds to what the policy allows without lifting a protection.
     pub(crate) fn render(
         &self,
         socket: Option<&str>,
         tag: &str,
         grant: Option<&Capabilities>,
-        own_state: Option<&Path>,
-        listen: &[u16],
+        own: Own<'_>,
     ) -> String {
+        let Own {
+            state: own_state,
+            listen,
+            offline,
+        } = own;
         let tagged = format!("(with message {})", quote(tag));
         if let Some(only) = &self.layout.only {
             return self.closed(only, &tagged);
         }
-        let open = matches!(
-            grant.and_then(|grant| grant.network.as_ref()),
-            Some(NetworkGrant::Open)
-        ) && self.policy.deny.is_empty();
+        let open = !offline
+            && matches!(
+                grant.and_then(|grant| grant.network.as_ref()),
+                Some(NetworkGrant::Open)
+            )
+            && self.policy.deny.is_empty();
         debug_assert!(
             self.policy.mode != NetworkMode::Open || self.policy.deny.is_empty(),
             "open network mode cannot enforce deny rules"
@@ -118,9 +140,29 @@ impl Profile {
             out.push_str(&format!("  (global-name {})\n", quote(service)));
         }
         out.push_str(")\n(allow file-read*)\n");
+        let own_cache = self.layout.caches.own.as_deref();
         for path in &self.layout.writable {
+            // It comes later, past what closes Servo's home.
+            if Some(path.as_path()) == own_cache {
+                continue;
+            }
             if let Some(text) = path.to_str() {
                 out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
+            }
+        }
+        // Refused without the tag, so that a build that fails for a reason of its own is not
+        // asked about.
+        for path in self.layout.caches.unsaid() {
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!("(deny file-write* (literal {}))\n", quote(text)));
+            }
+        }
+        for path in self.layout.caches.marked() {
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!(
+                    "(deny file-write-xattr (literal {}))\n",
+                    quote(text)
+                ));
             }
         }
         // Before the protections, so that the later rule wins over a grant.
@@ -140,6 +182,27 @@ impl Profile {
                     quote(text)
                 ));
             }
+        }
+        // `ssh` and git read these before they ask for a key. The folder itself can be looked
+        // up, and neither listed nor cloned.
+        if let Some(ssh) = &self.layout.ssh
+            && let Some(text) = ssh.to_str()
+            && let Some(patterns) = ssh_patterns(ssh)
+        {
+            out.push_str(&format!(
+                "(allow file-read-metadata (literal {}))\n",
+                quote(text)
+            ));
+            for pattern in patterns {
+                out.push_str(&format!("(allow file-read* (regex {}))\n", quote(&pattern)));
+            }
+        }
+        // Before what opens the session's own directory, where a command may keep lock files.
+        for pattern in &self.layout.readable_locks {
+            out.push_str(&format!(
+                "(deny file-read* (regex {}) {tagged})\n",
+                quote(pattern)
+            ));
         }
         // The session's own directory stays readable (its notes and logs are the
         // session's work), though not writable outside its private scratch.
@@ -173,7 +236,8 @@ impl Profile {
                     let worktree = quote(worktree);
                     filter = format!("(require-all {filter} (require-not (subpath {worktree})))");
                 }
-                out.push_str(&format!("(deny file-write* {filter} {tagged})\n"));
+                // A hard link would be a name of the same file that no rule here matches.
+                out.push_str(&format!("(deny file-write* file-link {filter} {tagged})\n"));
             }
         }
         for path in &self.layout.write_denied_entries {
@@ -184,6 +248,7 @@ impl Profile {
                 ));
             }
         }
+        let own_cache = own_cache.filter(|_| !offline);
         // The session's private scratch, and what a plugin's own process may write of its
         // state, are carved out of the whole-home and coarse parent protections.
         for path in self
@@ -192,13 +257,23 @@ impl Profile {
             .iter()
             .map(PathBuf::as_path)
             .chain(own_state)
+            .chain(own_cache)
         {
             if let Some(text) = path.to_str() {
-                out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
+                // Links too, which the deny of what holds this closed.
+                out.push_str(&format!(
+                    "(allow file-write* file-link (subpath {}))\n",
+                    quote(text)
+                ));
             }
         }
-        // Not to be moved, or swapped for a link that the plugin would then follow.
-        if let Some(text) = own_state.and_then(Path::to_str) {
+        // Not to be moved, or swapped for a link that the plugin or the next session would then
+        // follow.
+        for text in own_state
+            .iter()
+            .chain(&own_cache)
+            .filter_map(|path| path.to_str())
+        {
             out.push_str(&format!(
                 "(deny file-write* (literal {}) {tagged})\n",
                 quote(text)
@@ -287,13 +362,17 @@ impl Profile {
                 quote(path)
             ));
         }
-        if open || self.policy.mode == NetworkMode::Open {
+        if open || (!offline && self.policy.mode == NetworkMode::Open) {
             out.push_str(&format!(
                 "(allow network-outbound (remote ip))\n\
                  (allow network-inbound (local ip))\n\
                  (allow network-outbound (remote unix-socket (path-literal {})))\n",
                 quote(DNS_SOCKET)
             ));
+            for service in TRUST_SERVICES {
+                let service = quote(service);
+                out.push_str(&format!("(allow mach-lookup (global-name {service}))\n"));
+            }
         } else {
             // TCP alone, because that is what `listen` looks at.
             for port in listen {
@@ -302,13 +381,15 @@ impl Profile {
                      (allow network-inbound (local tcp \"localhost:{port}\"))\n"
                 ));
             }
-            for port in self.policy.connect_ports() {
+            for port in self.policy.connect_ports().into_iter().filter(|_| !offline) {
                 out.push_str(&format!(
                     "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
                 ));
             }
         }
-        out.push_str(&self.to_broker());
+        if !offline {
+            out.push_str(&self.to_broker());
+        }
         out
     }
 
@@ -368,7 +449,8 @@ impl Profile {
         for link in &only.links {
             rule("allow", "file-read*", "literal", link);
         }
-        for path in self.layout.protected.iter().chain(&self.layout.read_deny) {
+        let kept = self.layout.protected.iter().chain(&self.layout.readable);
+        for path in kept.chain(&self.layout.read_deny) {
             rule("deny", "file-read*", "subpath", path);
         }
         if let Some(path) = &self.layout.own_session {

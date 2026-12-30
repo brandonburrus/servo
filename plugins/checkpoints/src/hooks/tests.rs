@@ -1,6 +1,6 @@
 use super::*;
 use crate::testing::{Project, SECRET, Shape};
-use servo_agent_sdk::HookPoint;
+use servo_agent_sdk::{BashCall, BashOutput, CallId, HookPoint};
 
 fn labels(project: &Project) -> Vec<String> {
     project.rows().into_iter().map(|row| row.label).collect()
@@ -625,6 +625,44 @@ async fn the_end_of_a_turn_holds_nobody_up_and_whoever_reads_it_waits() {
     assert!(!kept.exists());
     ended(&project.plugin_dir()).await;
     assert!(kept.exists());
+}
+
+/// The model gets the output meanwhile, and the next command would change the files under it.
+#[tokio::test]
+async fn what_a_call_changed_is_recorded_behind_it_and_the_next_one_waits() {
+    let project = Project::new();
+    project.turn("write it").await;
+    project.call("Look", "ls", |_| {}).await;
+    let ctx = project.ctx();
+    let call = BashCall::new(
+        BashArgs::new("x".to_owned(), "Write it".to_owned(), None, None),
+        CallId::from("call_9"),
+    );
+    let shared = Arc::new(Shared::new(Settings::default()));
+    let before = Before(shared.clone());
+    let next = ToolBeforeInput::new(call);
+    before.call(next.clone(), &ctx).await.expect("hook");
+    project.write("a", "1");
+    let output = BashOutput::new(
+        CallId::from("call_9"),
+        Some(0),
+        None,
+        false,
+        false,
+        1,
+        String::new(),
+        false,
+        None,
+        0,
+        0,
+        false,
+    );
+    // Nothing else runs on this thread until something waits.
+    let (after, input) = (After(shared), ToolAfterInput::new(output));
+    after.call(input, &ctx).await.expect("hook");
+    assert_eq!(labels(&project), Vec::<String>::new());
+    before.call(next, &ctx).await.expect("hook");
+    assert_eq!(labels(&project), ["Write it"]);
 }
 
 /// A turn that runs no command needs no checkpoint, so it does not say why there is none.

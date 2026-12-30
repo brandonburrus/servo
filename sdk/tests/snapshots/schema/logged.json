@@ -2596,6 +2596,13 @@
             "type": "string"
           }
         },
+        "decline": {
+          "description": "What the key that refuses does, such as `Back`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "first": {
           "description": "The choice that is selected first, counted from 0.",
           "type": "integer",
@@ -2605,6 +2612,10 @@
         "multiple": {
           "type": "boolean",
           "default": false
+        },
+        "one_line": {
+          "description": "Whether a free-form answer is one line.",
+          "type": "boolean"
         },
         "only_choices": {
           "description": "Whether the choices are all there is to answer, so that no field offers more.",
@@ -2629,6 +2640,21 @@
         },
         "question_id": {
           "$ref": "#/$defs/QuestionId"
+        },
+        "refused": {
+          "description": "Whether the warning says what was wrong with the answer before.",
+          "type": "boolean"
+        },
+        "secret": {
+          "description": "Whether the answer is a secret, so that the field shows only how much was typed. A\nsurface that cannot hide it does not show the question.",
+          "type": "boolean"
+        },
+        "submit": {
+          "description": "What the key that answers does, in a word or two, such as `Check`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "title": {
           "type": [
@@ -2834,6 +2860,10 @@
           ],
           "format": "uint64",
           "minimum": 0
+        },
+        "offline": {
+          "description": "Whether its commands get no network, whatever the config allows. A sandbox has to be\nthere to hold them to it.",
+          "type": "boolean"
         },
         "on_ask": {
           "description": "What becomes of a question. Absent when whoever started the run did not say.",

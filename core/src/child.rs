@@ -40,6 +40,7 @@ use crate::session::{Identity, LineHost, Session};
 use crate::side_request::{Summarizer, ask_summarizer};
 use crate::title::chosen_title;
 use crate::tree::{History, Seat, Tree};
+use crate::view::StoredConversation;
 
 /// What a host needs to know to build a session for a plugin.
 #[derive(Debug)]
@@ -91,6 +92,8 @@ pub struct Place {
     /// The automation whose run is at work in it, which is not always the one that started
     /// the session.
     pub(crate) automation: Arc<Mutex<Option<AutomationRun>>>,
+    /// Whether a run is at work whose commands get no network. Its agents share it.
+    pub offline: Arc<AtomicBool>,
     /// What it does for a plugin rather than for a person or the model.
     pub(crate) own: OwnWork,
 }
@@ -199,6 +202,11 @@ pub trait ChildHost: Send + Sync {
     /// The events a session has in the store.
     fn stored(&self, _session: &SessionId) -> Result<Vec<Event>> {
         Ok(Vec::new())
+    }
+
+    /// The conversation of a session in the store, as blocks.
+    fn conversation(&self, session: &SessionId) -> Result<StoredConversation> {
+        Err(Error::Other(format!("the log of {session} cannot be read")))
     }
 }
 
@@ -1021,6 +1029,10 @@ impl Hosting {
         }
     }
 
+    fn is_offline(&self) -> bool {
+        self.place.offline.load(Ordering::SeqCst)
+    }
+
     /// The automation that it works for: the one whose run is at work in it, or else the one
     /// that started it.
     fn automation(&self) -> Option<AutomationRun> {
@@ -1336,6 +1348,10 @@ impl SessionRef for CurrentSession {
         self.lineage.hosting.posture()
     }
 
+    fn is_offline(&self) -> bool {
+        self.lineage.hosting.is_offline()
+    }
+
     fn read_denied(&self) -> Option<Vec<PathBuf>> {
         self.lineage.hosting.read_denied()
     }
@@ -1582,6 +1598,22 @@ impl SessionOps for CurrentSession {
         own.ask(question, &self.lineage.emitter, &redaction).await
     }
 
+    async fn plugin_settings(
+        &self,
+        plugin: &str,
+    ) -> Result<serde_json::Map<String, serde_json::Value>> {
+        self.lineage.hosting.place.own.plugin_settings(plugin).await
+    }
+
+    async fn save_plugin_settings(
+        &self,
+        plugin: &str,
+        settings: Vec<(Vec<String>, serde_json::Value)>,
+    ) -> Result<PathBuf> {
+        let own = &self.lineage.hosting.place.own;
+        own.save_plugin_settings(plugin, settings).await
+    }
+
     fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
         self.lineage.hosting.place.own.tell_owner(news);
     }
@@ -1712,6 +1744,10 @@ impl SessionRef for ChildSession {
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.lineage.hosting.posture()
+    }
+
+    fn is_offline(&self) -> bool {
+        self.lineage.hosting.is_offline()
     }
 
     fn read_denied(&self) -> Option<Vec<PathBuf>> {
@@ -2101,6 +2137,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         assignment: None,
         outside: Arc::default(),
         automation: Arc::default(),
+        offline: Arc::clone(&above.offline),
         own: OwnWork::default(),
     };
     let mut session = build_child(lineage, &spec, depth, place).await?;

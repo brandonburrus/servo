@@ -608,6 +608,15 @@ impl ProviderConfig {
         }
     }
 
+    /// Whether its models cost nothing when no price is stated: it is one of the servers
+    /// Servo knows that run on a person's own machine. One elsewhere that takes a key can
+    /// be a paid service, which must not slip past a cost limit.
+    pub(super) fn is_free(&self) -> bool {
+        self.preset.is_some_and(Preset::is_local)
+            && (self.key_source("") == KeySource::Unneeded
+                || self.urls().all(crate::provider::is_loopback_url))
+    }
+
     /// `name`, the name of this entry, when its preset chose the API and not the config.
     pub(crate) fn unchosen<'a>(&self, name: &'a str) -> Option<&'a str> {
         (self.preset.is_some() && !self.api_stated).then_some(name)
@@ -837,7 +846,7 @@ impl Default for SandboxConfig {
     fn default() -> Self {
         Self {
             mode: default_sandbox_mode().to_owned(),
-            network: NetworkPolicy::default(),
+            network: NetworkPolicy::default().with_mode(NetworkMode::Open),
             read_deny: servo_agent_sdk::default_read_deny(),
             env_allow: servo_agent_sdk::default_env_allow(),
         }
@@ -1585,13 +1594,15 @@ impl Config {
             .context_window
     }
 
-    /// Whether the config itself states a price for `model`, its own or its
-    /// provider's, leaving out what the models.dev cache would fill in. A stated
-    /// price replaces the cache's whole, so a model with one never needs it.
+    /// Whether the config itself settles the price of `model`, its own, its
+    /// provider's, or none to pay on a local server, leaving out what the models.dev
+    /// cache would fill in. Such a price replaces the cache's whole, so a model with
+    /// one never needs it.
     #[must_use]
     pub fn configured_pricing(&self, model: &ResolvedModel) -> bool {
         self.providers.get(&model.provider).is_some_and(|provider| {
             provider.pricing.is_some()
+                || provider.is_free()
                 || provider
                     .models
                     .get(&model.id)
@@ -1665,9 +1676,9 @@ impl Config {
         }
     }
 
-    /// What every model costs: the prices and cache rates the config states, and
-    /// the models.dev cache's for a model the config does not price, for plugins
-    /// to cost a session by.
+    /// What every model costs: the prices and cache rates the config states, zero for
+    /// a local server it states none for, and the models.dev cache's for any other
+    /// model the config does not price, for plugins to cost a session by.
     #[must_use]
     pub fn price_table(&self) -> PriceTable {
         price_table(&self.providers, self.catalog.price_catalog())

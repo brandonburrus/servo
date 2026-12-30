@@ -2370,6 +2370,13 @@ fn a_shim_replaces_what_it_finds_and_says_which_names_it_shadows() {
     assert!(warnings[0].message.contains("shadows"), "{warnings:?}");
     assert!(!warnings[0].hint.is_empty());
 
+    // Nor does it matter whether the names on `PATH` were read before.
+    read_path_ahead();
+    assert_eq!(
+        install_shims(&bin, &["echo".to_owned()]).expect("install"),
+        warnings
+    );
+
     // Installing the same shim twice keeps the link it made and says the same
     // thing about it, and a name nothing on `PATH` answers to is not called out.
     let again = install_shims(&bin, &["echo".to_owned(), "servo-only-name".to_owned()])
@@ -2769,6 +2776,22 @@ impl servo_agent_sdk::Redactor for MaskSecrets {
     }
 }
 
+/// Hides what it has been told is a secret, and nothing else.
+struct MaskSeeds;
+
+impl servo_agent_sdk::Redactor for MaskSeeds {
+    fn id(&self) -> &'static str {
+        "mask-seeds"
+    }
+
+    fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+        let hidden = known.iter().fold(text.to_owned(), |text, secret| {
+            text.replace(secret, "[redacted]")
+        });
+        servo_agent_sdk::Redaction::new(hidden, 1)
+    }
+}
+
 fn model_host(
     log: &QuestionLog,
     requests: &Arc<OwnerRequests>,
@@ -2777,6 +2800,7 @@ fn model_host(
     redaction: Option<crate::plugins::RedactionBoundary>,
 ) -> ModelQuestionHost {
     ModelQuestionHost {
+        from_model: true,
         wiring: QuestionWiring {
             owner: Arc::clone(requests),
             clocks: Arc::clone(clocks),
@@ -2834,7 +2858,7 @@ async fn a_model_question_is_recorded_without_its_answer_and_returns_the_reply()
     let reply = asking.await.expect("task").expect("answered");
     assert!(matches!(
         reply,
-        QuestionReply::Answered(answer) if answer == "feature/yes"
+        Asked::Answered(QuestionReply::Answered(answer)) if answer == "feature/yes"
     ));
     assert_eq!(clocks.clock(&call).expect("clock").elapsed().as_secs(), 0);
     let payloads = events(&log);
@@ -2866,8 +2890,11 @@ async fn a_model_question_that_nobody_is_there_for_says_so() {
     let host = model_host(&log, &requests, &CallId::from("call_1"), &clocks, None);
     let question = QuestionRequest::new("which branch?");
     let asked = tokio::time::timeout(Duration::from_secs(20), host.ask_question(&question)).await;
-    let refused = asked.expect("nobody is waited for").expect_err("no answer");
-    assert_eq!(refused.to_string(), "Invalid: nobody is there to answer");
+    let ended = asked.expect("nobody is waited for").expect("it was put");
+    let Asked::Nobody(why) = ended else {
+        panic!("nobody was there: {ended:?}");
+    };
+    assert_eq!(why, "nobody is there to answer");
     let payloads = events(&log);
     let [
         EventPayload::QuestionRequested { .. },
@@ -2893,11 +2920,10 @@ async fn a_question_refuses_blank_dead_and_cancelled_calls_without_recording() {
     );
     assert!(events(&log).is_empty());
     host.live.store(false, std::sync::atomic::Ordering::SeqCst);
-    assert!(
-        host.ask_question(&QuestionRequest::new("anyone?"))
-            .await
-            .is_err()
-    );
+    assert!(matches!(
+        host.ask_question(&QuestionRequest::new("anyone?")).await,
+        Ok(Asked::Nobody(_))
+    ));
     assert!(events(&log).is_empty());
 
     let cancelled = ModelQuestionHost {
@@ -2908,12 +2934,12 @@ async fn a_question_refuses_blank_dead_and_cancelled_calls_without_recording() {
         },
         ..host
     };
-    assert!(
+    assert!(matches!(
         cancelled
             .ask_question(&QuestionRequest::new("anyone?"))
-            .await
-            .is_err()
-    );
+            .await,
+        Ok(Asked::Cancelled)
+    ));
     assert!(events(&log).is_empty());
     assert_eq!(requests.pending_questions(), 0);
 }
@@ -2930,6 +2956,7 @@ async fn a_question_refuses_a_failed_log_before_registering() {
     let clocks = Arc::new(CallClocks::default());
     let call = CallId::from("call_1");
     let host = ModelQuestionHost {
+        from_model: true,
         wiring: QuestionWiring {
             owner: Arc::clone(&requests),
             clocks,
@@ -2982,7 +3009,7 @@ async fn question_text_is_redacted_before_it_reaches_the_log() {
     requests
         .resolve_question(&id, QuestionReply::Declined)
         .expect("decline");
-    assert!(asking.await.expect("task").is_err());
+    assert!(matches!(asking.await.expect("task"), Ok(Asked::Declined)));
     assert!(matches!(
         events(&log).last(),
         Some(EventPayload::QuestionResolved {
@@ -3012,11 +3039,11 @@ async fn a_surface_that_cannot_ask_is_no_refusal_of_the_owner() {
     requests
         .resolve_question(&question_id, QuestionReply::Unavailable)
         .expect("it is taken");
-    let error = asking.await.expect("task").expect_err("no answer");
-    assert!(
-        error.to_string().contains("ask it in your reply"),
-        "{error}"
-    );
+    let ended = asking.await.expect("task").expect("it was put");
+    let Asked::Nobody(why) = ended else {
+        panic!("nobody could be asked: {ended:?}");
+    };
+    assert!(why.contains("ask it in your reply"), "{why}");
 }
 
 #[tokio::test]
@@ -3081,7 +3108,7 @@ async fn question_metadata_is_redacted_and_revalidated_before_registration() {
     let reply = asking.await.expect("task").expect("answered");
     assert!(matches!(
         reply,
-        QuestionReply::AnsweredChoices { choices, context }
+        Asked::Answered(QuestionReply::AnsweredChoices { choices, context })
             if choices == ["[redacted]".to_owned(), "other".to_owned()]
                 && context.as_deref() == Some("keep both")
     ));
@@ -3128,6 +3155,76 @@ async fn the_page_of_a_question_is_redacted_before_it_reaches_the_log() {
 }
 
 #[tokio::test]
+async fn a_pasted_key_reaches_the_command_and_the_redactor_and_no_record() {
+    const KEY: &str = "pasted-key-0123456789";
+    let log = QuestionLog::default();
+    let requests = Arc::new(OwnerRequests::default());
+    let clocks = Arc::new(CallClocks::default());
+    let call = CallId::from("call_1");
+    let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(MaskSeeds)), None);
+    let host = ModelQuestionHost {
+        from_model: false,
+        ..model_host(&log, &requests, &call, &clocks, Some(boundary.clone()))
+    };
+    let host = Arc::new(host);
+    let asking = tokio::spawn(async move {
+        host.ask_question(&QuestionRequest::new("Key?").with_secret())
+            .await
+    });
+    while requests.pending_questions() == 0 {
+        tokio::task::yield_now().await;
+    }
+    let Some(EventPayload::QuestionRequested { question_id, .. }) = events(&log).into_iter().next()
+    else {
+        panic!("it was asked");
+    };
+    assert!(
+        requests
+            .resolve_question(&question_id, QuestionReply::Answered(KEY.to_owned()))
+            .is_err(),
+        "a key that is not marked as one would be recorded as an answer"
+    );
+    let secret = servo_agent_sdk::SecretAnswer::new(KEY);
+    requests
+        .resolve_question(&question_id, QuestionReply::Secret(secret))
+        .expect("it is taken");
+    let reply = asking.await.expect("task").expect("it was put");
+    let Asked::Answered(QuestionReply::Secret(secret)) = &reply else {
+        panic!("a key: {reply:?}");
+    };
+    assert_eq!(secret.expose_secret(), KEY);
+    assert!(!format!("{reply:?}").contains(KEY));
+    assert!(!format!("{:?}", events(&log)).contains(KEY));
+    assert_eq!(
+        boundary.redact_text(&format!("it is {KEY}")),
+        "it is [redacted]"
+    );
+}
+
+#[tokio::test]
+async fn an_ordinary_question_takes_no_secret_answer() {
+    let log = QuestionLog::default();
+    let requests = Arc::new(OwnerRequests::default());
+    let clocks = Arc::new(CallClocks::default());
+    let host = model_host(&log, &requests, &CallId::from("call_1"), &clocks, None);
+    let asking =
+        tokio::spawn(async move { host.ask_question(&QuestionRequest::new("why?")).await });
+    while requests.pending_questions() == 0 {
+        tokio::task::yield_now().await;
+    }
+    let Some(EventPayload::QuestionRequested { question_id, .. }) = events(&log).into_iter().next()
+    else {
+        panic!("it was asked");
+    };
+    let secret = QuestionReply::Secret(servo_agent_sdk::SecretAnswer::new("x"));
+    assert!(requests.resolve_question(&question_id, secret).is_err());
+    requests
+        .resolve_question(&question_id, QuestionReply::Declined)
+        .expect("it still waits");
+    assert!(matches!(asking.await.expect("task"), Ok(Asked::Declined)));
+}
+
+#[tokio::test]
 async fn cancelling_a_live_call_records_cancelled_and_fails_the_question() {
     let log = QuestionLog::default();
     let requests = Arc::new(OwnerRequests::default());
@@ -3146,7 +3243,7 @@ async fn cancelling_a_live_call_records_cancelled_and_fails_the_question() {
         tokio::task::yield_now().await;
     }
     token.cancel();
-    assert!(asking.await.expect("task").is_err());
+    assert!(matches!(asking.await.expect("task"), Ok(Asked::Cancelled)));
     assert_eq!(requests.pending_questions(), 0);
     assert!(matches!(
         events(&log).last(),

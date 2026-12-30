@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 use crate::{Redaction, RedactionStream, Redactor, StreamRedaction};
 
+mod clean;
 mod separator;
 
 use separator::Around;
@@ -247,6 +248,9 @@ fn compiled_rules() -> &'static [Rule] {
             Rule::new(r"\bAIza[0-9A-Za-z_-]{30,}\b", None),
             Rule::new(r"\bglpat-[A-Za-z0-9_-]{16,}\b", None),
             Rule::new(r"\bnpm_[A-Za-z0-9]{20,}\b", None),
+            // The search services Tavily and Firecrawl.
+            Rule::new(r"\btvly-[A-Za-z0-9_-]{16,}\b", None),
+            Rule::new(r"\bfc-[0-9a-fA-F]{32}\b", None),
             Rule::new(r"\bpypi-[A-Za-z0-9_-]{20,}\b", None),
             Rule::new(r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b", None),
             // Authorization headers and bare bearer/basic tokens.
@@ -285,17 +289,17 @@ fn compiled_rules() -> &'static [Rule] {
     })
 }
 
-/// The redaction engine.
+/// The redaction engine. Its patterns are compiled once for a process, when it first reads
+/// something.
 #[derive(Clone)]
 pub struct PatternRedactor {
-    rules: &'static [Rule],
     redact_urls: bool,
 }
 
 impl std::fmt::Debug for PatternRedactor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PatternRedactor")
-            .field("rules", &self.rules.len())
+            .field("redact_urls", &self.redact_urls)
             .finish()
     }
 }
@@ -307,27 +311,21 @@ impl Default for PatternRedactor {
 }
 
 impl PatternRedactor {
-    #[must_use]
-    /// Whether two redactors compile against the same process-wide rule table.
+    /// Compile the patterns now, which takes milliseconds, so that nothing waits for it later.
     #[doc(hidden)]
-    pub fn shares_rules(&self, other: &Self) -> bool {
-        std::ptr::eq(self.rules.as_ptr(), other.rules.as_ptr())
+    pub fn prepare() {
+        compiled_rules();
     }
 
+    #[must_use]
     pub fn new() -> Self {
-        Self {
-            rules: compiled_rules(),
-            redact_urls: false,
-        }
+        Self { redact_urls: false }
     }
 
     /// A redactor that also replaces whole HTTP(S) URLs for surfaces where an
     /// endpoint URL is itself sensitive (diagnostic logs and traces).
     pub fn with_redacted_urls() -> Self {
-        Self {
-            rules: compiled_rules(),
-            redact_urls: true,
-        }
+        Self { redact_urls: true }
     }
 
     fn exact_values<'a>(&self, known: &'a [String]) -> Vec<&'a str> {
@@ -346,7 +344,7 @@ impl PatternRedactor {
 
     fn ranges(&self, text: &str, known: &[String]) -> Vec<(usize, usize)> {
         let mut ranges = Vec::new();
-        for rule in self.rules {
+        for rule in compiled_rules() {
             rule.matches(text, &mut ranges);
         }
         if self.redact_urls {
@@ -363,7 +361,7 @@ impl PatternRedactor {
 
     fn spans(&self, text: &str, known: &[String]) -> Vec<(usize, usize)> {
         let mut spans = Vec::new();
-        for rule in self.rules {
+        for rule in compiled_rules() {
             rule.spans(text, &mut spans);
         }
         if self.redact_urls {
@@ -379,8 +377,15 @@ impl PatternRedactor {
     }
 
     pub fn redact_without_notice(&self, text: &str, known: &[String]) -> Option<(String, usize)> {
+        let key = clean::key(text, known, self.redact_urls);
+        if key.is_some_and(clean::is_clean) {
+            return None;
+        }
         let ranges = self.ranges(text, known);
         if ranges.is_empty() {
+            if let Some(key) = key {
+                clean::remember(key);
+            }
             return None;
         }
 
@@ -450,7 +455,6 @@ impl PatternRedactor {
 impl PatternRedactor {
     fn stream_instance(&self) -> Self {
         Self {
-            rules: self.rules,
             redact_urls: self.redact_urls,
         }
     }
@@ -846,6 +850,10 @@ fn could_be_secret_token(suffix: &str) -> bool {
             ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
         }),
         ("npm_", |ch| ch.is_ascii_alphanumeric()),
+        ("tvly-", |ch| {
+            ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
+        }),
+        ("fc-", |ch| ch.is_ascii_hexdigit()),
         ("pypi-", is_auth_token_char),
         ("SG.", |ch| {
             ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')

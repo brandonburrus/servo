@@ -105,7 +105,7 @@ The published file describes the latest release.
 | [`model`](/reference/configuration/models/#model) | `permissions`, `backup`, and `backup_switch` are user-only | object of roles | `default` required after overrides |
 | [`providers`](/reference/configuration/models/#providers) | All but `extra_body`, which a trusted project may set | object keyed by provider name | none built in |
 | [`budgets`](#budgets) | No | object | `system_prompt_warn_limit: 10000` |
-| [`sandbox`](/reference/configuration/sandbox-and-permissions/#sandbox) | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
+| [`sandbox`](/reference/configuration/sandbox-and-permissions/#sandbox) | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `open` |
 | [`bash`](/reference/configuration/sandbox-and-permissions/#bash) | `env_strip` is user-only; project limits may only be kept or lowered | object | limits on time and output |
 | [`tui`](/reference/configuration/terminal/#tui) | `disabled`, `hook_timeout_s`, `submit_while_running`, `editing_mode`, `diff_tint`, `start`, `max_width`, `max_completions`, `key_names`, `tips`, `notifications`, and programs in `components` are user-only | object | set key by key |
 | [`theme`](/reference/configuration/terminal/#theme) | Yes | string | `"dark"` |
@@ -126,6 +126,7 @@ The published file describes the latest release.
 These plugins have settings of their own too:
 [`agents`](/reference/configuration/plugin-settings/#agents), [`automations`](/reference/configuration/plugin-settings/#automations), [`checkpoints`](/reference/configuration/plugin-settings/#checkpoints),
 [`compaction`](/reference/configuration/plugin-settings/#compaction), [`github`](/reference/configuration/plugin-settings/#github), [`auto_merge`](/reference/configuration/plugin-settings/#auto_merge), [`goals`](/reference/configuration/plugin-settings/#goals), [`jobs`](/reference/configuration/plugin-settings/#jobs), [`mcp`](/reference/configuration/plugin-settings/#mcp),
+[`search`](/reference/configuration/plugin-settings/#search),
 [`skills`](/reference/built-in-plugins/skills/#configuration), and
 [`worktree`](/reference/configuration/plugin-settings/#worktree).
 
@@ -133,7 +134,7 @@ A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
 `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`,
 `jobs`, `agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
-`workflows`, `memory`, `github`, `auto_merge`, `goals`, `mcp`, `budgeting`, `hooks`, and `automations`.
+`workflows`, `memory`, `search`, `github`, `auto_merge`, `goals`, `mcp`, `budgeting`, `hooks`, and `automations`.
 
 `$schema` names the JSON Schema an editor checks the file against. Servo does not
 read it, and a project `.servo.json` that sets it needs no trust for it.
@@ -411,7 +412,7 @@ Every plugin and built-in defaults to
     "mode": "macos",
     // read_deny and env_allow default to the lists in the sandbox reference.
     "network": {
-      "mode": "off",
+      "mode": "open",
       "allow": [],
       "deny": [],
       "listen": [],

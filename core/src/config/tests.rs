@@ -395,6 +395,72 @@ fn a_providers_and_a_models_prices_reach_the_config_and_its_price_table() {
 }
 
 #[test]
+fn a_local_server_is_free_unless_a_price_is_stated() {
+    let free = Some(price(0.0, 0.0));
+    let table = |entry: serde_json::Value| {
+        let config = cataloged(
+            config_from(json!({
+                "model": {"default": "openai/gpt-5"},
+                "providers": {"openai": entry}
+            }))
+            .expect("loads"),
+        );
+        let settled = config.configured_pricing(&config.model);
+        (config.price_table(), settled)
+    };
+    for entry in [
+        json!({"preset": "ollama"}),
+        json!({"preset": "lmstudio"}),
+        json!({"preset": "llamacpp"}),
+        json!({"base_url": "http://localhost:11434/v1"}),
+        json!({"preset": "ollama", "base_url": "http://192.168.1.20:11434/v1"}),
+        json!({"preset": "lmstudio", "api_key_env": "K"}),
+    ] {
+        let (table, settled) = table(entry.clone());
+        assert_eq!(
+            table.get("openai", "gpt-5"),
+            free,
+            "over a catalog: {entry}"
+        );
+        assert_eq!(table.get("openai", "unlisted"), free, "{entry}");
+        assert!(settled, "it needs no catalog for a price: {entry}");
+    }
+
+    let (stated, _) = table(json!({
+        "preset": "ollama",
+        "pricing": {"input_per_mtok": 1, "output_per_mtok": 2},
+        "models": {"gpt-5": {"pricing": {"input_per_mtok": 3, "output_per_mtok": 4}}}
+    }));
+    assert_eq!(stated.get("openai", "gpt-5"), Some(price(3.0, 4.0)));
+    assert_eq!(stated.get("openai", "other"), Some(price(1.0, 2.0)));
+
+    let (one, _) = table(json!({
+        "preset": "ollama",
+        "models": {"gpt-5": {"pricing": {"input_per_mtok": 3, "output_per_mtok": 4}}}
+    }));
+    assert_eq!(one.get("openai", "gpt-5"), Some(price(3.0, 4.0)));
+    assert_eq!(one.get("openai", "other"), free, "the rest stay free");
+}
+
+#[test]
+fn a_server_that_can_send_a_bill_is_not_taken_for_free() {
+    for entry in [
+        // Someone else's, for a key.
+        json!({"preset": "ollama", "base_url": "https://models.example.com/v1", "api_key_env": "K"}),
+        // On this machine, and nothing says that it is not a gateway.
+        json!({"base_url": "http://127.0.0.1:4000/v1", "api_key_env": "K"}),
+    ] {
+        let config = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": entry}
+        }))
+        .expect("loads");
+        assert_eq!(config.price_table().get("openai", "gpt-5"), None, "{entry}");
+        assert!(!config.configured_pricing(&config.model), "{entry}");
+    }
+}
+
+#[test]
 fn a_model_priced_with_no_provider_price_is_priced_alone() {
     let config = priced_config(json!({
         "models": {"gpt-5": {"pricing": {"input_per_mtok": 3, "output_per_mtok": 12}}}
@@ -5847,6 +5913,36 @@ fn open_network_mode_with_deny_rules_is_refused() {
     assert!(error.hint().contains("allowlist"), "{}", error.hint());
 }
 
+/// The network is open until somebody limits it, and a host rule without a mode is a limit.
+#[test]
+fn the_network_is_open_unless_a_mode_or_a_host_rule_limits_it() {
+    let mode = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let network = load_sandbox_config(&sources)
+            .expect("a config")
+            .sandbox
+            .network;
+        (network.mode, network.allow.len())
+    };
+    let open = "{}";
+    let project = |network: &str| format!(r#"{{"sandbox": {{"network": {network}}}}}"#);
+    assert_eq!(mode(open, "{}"), (NetworkMode::Open, 0));
+    assert_eq!(
+        mode(r#"{"sandbox": {"network": {"connect": [5432]}}}"#, "{}"),
+        (NetworkMode::Open, 0)
+    );
+    let allowed = r#"{"sandbox": {"network": {"allow": ["example.com:443"]}}}"#;
+    assert_eq!(mode(allowed, "{}"), (NetworkMode::Allowlist, 1));
+    let allowed = project(r#"{"allow": ["example.com:443"]}"#);
+    assert_eq!(mode(open, &allowed), (NetworkMode::Allowlist, 1));
+    let denied = project(r#"{"deny": ["example.com"]}"#);
+    assert_eq!(mode(open, &denied), (NetworkMode::Allowlist, 0));
+    let off = project(r#"{"mode": "off"}"#);
+    assert_eq!(mode(open, &off), (NetworkMode::Off, 0));
+}
+
 #[test]
 fn a_project_deny_rule_cannot_combine_with_an_open_network() {
     let dir = tree(&[
@@ -7907,31 +8003,24 @@ fn how_keys_are_named_is_the_owners_to_set() {
 }
 
 #[test]
-fn motion_is_turned_off_only_under_experimental() {
+fn how_the_terminal_moves_and_marks_is_set_by_the_user() {
     let read = |user: &str| {
         let dir = tree(&[("home/config.json", user)]);
         let user = dir.path().join("home/config.json");
         load_tui_config(&Sources::new(dir.path()).with_user_config(user))
     };
-    assert!(read("{}").expect("the defaults").motion);
-    let off = r#"{"experimental": {"tui": {"motion": false}}}"#;
-    assert!(!read(off).expect("the owner's word").motion);
-    let lights = r#"{"experimental": {"tui": {"prompt_lights": "rainbow"}}}"#;
+    let tui = read("{}").expect("the defaults");
+    assert!(tui.motion && tui.tab_status && tui.spelling);
+    let off = r#"{"tui": {"motion": false, "tab_status": false, "spelling": false}}"#;
+    let tui = read(off).expect("the owner's word");
+    assert!(!tui.motion && !tui.tab_status && !tui.spelling);
+    let lights = r#"{"tui": {"prompt_lights": "rainbow"}}"#;
     let lights = read(lights).expect("the owner's word").prompt_lights;
     assert_eq!(lights, PromptLights::Rainbow);
-    let refused = read(r#"{"experimental": {"tui": {"prompt_lights": "disco"}}}"#);
-    let refused = refused.map(|tui| tui.prompt_lights);
-    assert_ne!(refused.ok(), Some(PromptLights::Rainbow), "it names none");
-    assert!(read("{}").expect("the defaults").tab_status);
-    let off = r#"{"experimental": {"tui": {"tab_status": false}}}"#;
-    assert!(!read(off).expect("the owner's word").tab_status);
-    assert!(read("{}").expect("the defaults").spelling);
-    let off = r#"{"experimental": {"tui": {"spelling": false}}}"#;
-    assert!(!read(off).expect("the owner's word").spelling);
-    let refused = read(r#"{"tui": {"motion": false}}"#).expect_err("it is not released");
+    let refused = read(r#"{"tui": {"prompt_lights": "disco"}}"#).expect_err("it names none");
     assert!(
-        refused.hint().contains("experimental.tui.motion"),
-        "{refused:?}"
+        refused.to_string().contains("tui.prompt_lights"),
+        "{refused}"
     );
 }
 

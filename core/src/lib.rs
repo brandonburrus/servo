@@ -51,6 +51,7 @@ mod names;
 mod observation;
 mod outside;
 pub mod packages;
+mod parallel;
 mod permissions;
 mod plugins;
 mod prompt;
@@ -63,6 +64,7 @@ mod replay;
 mod response;
 mod retry;
 mod review;
+mod sealed;
 pub mod search;
 mod session;
 mod shell;
@@ -114,12 +116,12 @@ pub use config::{
     ResponseFormat, ReviewerModel, RoleDiagnosis, RuntimeSelection, SYSTEMONE_API, SandboxConfig,
     SandboxSetup, SessionConfig, Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice,
     TrustConfig, TrustDenyBehavior, TuiConfig, TuiStart, UpdateConfig, approve_plugin_entry,
-    change_package, default_sandbox_mode, diagnose as diagnose_config, edit_plugin_setting,
-    edit_project_key, forget_package, grant_to_package, in_repository, list_themes, load,
-    load_app_config, load_packages_config, load_permissions_config, load_prompt_config_report,
-    load_sandbox_config, load_session_config, load_theme, load_tui_config, load_with,
-    load_with_report, packages_key, project_config_files, refresh_models_dev, replace_file,
-    set_package_disabled, set_plugin_disabled,
+    are_default_dirs, change_package, default_sandbox_mode, diagnose as diagnose_config,
+    edit_plugin_setting, edit_project_key, forget_package, grant_to_package, in_repository,
+    list_themes, load, load_app_config, load_packages_config, load_permissions_config,
+    load_prompt_config_report, load_sandbox_config, load_session_config, load_theme,
+    load_tui_config, load_with, load_with_report, packages_key, project_config_files,
+    refresh_models_dev, replace_file, set_package_disabled, set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, NewProvider,
@@ -128,14 +130,14 @@ pub use config::{
     check_user_settings, config_json_schema, key_text as config_key_text,
     locate_key as locate_config_key, parse_key as parse_config_key,
     parse_value as parse_config_value, read_user_config, remove_provider, replace_user_config_if,
-    resolved_value as resolved_config_value, set_default_model, set_provider_key,
-    set_user_key_if as set_user_config_key_if, settings as config_settings,
+    resolved_value as resolved_config_value, save_plugin_settings, set_default_model,
+    set_provider_key, set_user_key_if as set_user_config_key_if, settings as config_settings,
     unset_user_key_if as unset_user_config_key_if, user_file_setting,
     written_key as written_config_key,
 };
-pub use dispatch::{DispatchError, Dispatcher};
+pub use dispatch::{DispatchError, Dispatcher, read_path_ahead};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
-pub use exec::LocalExecutor;
+pub use exec::{LocalExecutor, Offline};
 pub use external_command::ExternalCommand;
 pub use fold::{fold, tool_result_text};
 pub use fork::ForkRefusal;

@@ -92,6 +92,10 @@ starts the rest, which runs on GitHub:
   deployment. The comment has `pull-requests: write`. Every action is pinned to a commit.
 - **Where each is built.** Both macOS files on an Apple silicon runner, where the Intel one starts
   under Rosetta. Each Linux file on a runner of its own processor.
+- **The macOS files load five frameworks only when they are used**: Security for the keychain, and AudioToolbox,
+  CoreAudio, Foundation, and CoreFoundation for voice. The release workflow passes `-delay_framework` to the linker for each,
+  which saves each start 1 to 2 ms on an M1 Pro. A build from source does not, because older linkers refuse the option.
+  macOS before 15 is expected to ignore it and load them at the start (not tested).
 - **The `dist` profile builds for size (`opt-level = "s"`), with 4 codegen units and no LTO**, because
   a hosted Mac takes about 10 minutes for it. A build job, and the one that compiles the crates, may take 15, the owner's
   exception to the 10 minute cap of [quality](quality.md). Each group was built from nothing on one machine:
@@ -314,7 +318,7 @@ run. Without it each exits `2` and changes nothing.
 |---|---|---|
 | Checking, unpacking, and replacing, without the download | p95 at most 2 seconds | End-to-end test with a local server |
 | Added to the first frame by the daily check | 0 ms | The TUI bench |
-| An archive | At most 30 MiB | The release workflow |
+| An archive | At most 35 MiB | The release workflow |
 
 ## Testing
 
@@ -345,7 +349,7 @@ never through a setting.
 | The daily check is on by default | The owner's choice. One request a day, and one key turns it off |
 | Automatic updates are off by default | The owner's choice ([ADR-0133](../adr/0133-the-owner-can-have-updates-installed.md)) |
 | `update.check` and `update.auto` are user-only | A project must not decide whether the owner's machine makes a request, or what is installed on it |
-| An archive of up to 30 MiB, not 20 | The owner's choice, when Servo had grown past 20. Packing with `xz` would ask Linux users to have it installed |
+| An archive of up to 35 MiB, not 30 | The owner's choice, when 0.25.0 for Intel Macs was 74 KiB over 30. Packing with `xz` would ask Linux users to have it installed |
 | 15 minutes for a release build job | The owner's choice, over splitting each Mac build into two jobs that pass a gigabyte between them |
 | `7` for an available update | A script can tell it from an error (`1`) and from today's codes |
 | Release binaries are built for size, without LTO | Version 0.18.1 did not finish on a hosted Mac in 10 minutes otherwise. Thin LTO took half as long again for an archive of the same size. Full LTO took 2.6 times as long as thin for an archive 2.7 MiB smaller |

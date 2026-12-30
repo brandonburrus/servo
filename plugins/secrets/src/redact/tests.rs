@@ -88,6 +88,8 @@ fn common_token_prefixes_are_redacted() {
         "xoxb-1234567890-abcdefghij",
         "AKIAIOSFODNN7EXAMPLE",
         "AIzaSyA1234567890abcdefghijklmnopqrs",
+        "tvly-dev-abcdefghijklmnopqrstuvwxyz012345",
+        "fc-0123456789abcdef0123456789abcdef",
     ] {
         let result = redact(text);
         assert!(result.count >= 1, "{text}");
@@ -227,13 +229,6 @@ fn prose_type_annotations_and_expressions_are_left_alone() {
         assert_eq!(result.count, 0, "{text}: {}", result.text);
         assert_eq!(result, Redaction::unchanged(text), "{text}");
     }
-}
-
-#[test]
-fn rules_are_compiled_once() {
-    let first = PatternRedactor::new();
-    let second = PatternRedactor::new();
-    assert!(first.shares_rules(&second));
 }
 
 #[test]

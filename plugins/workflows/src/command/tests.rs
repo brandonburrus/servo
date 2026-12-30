@@ -404,7 +404,7 @@ async fn read_prints_the_file_of_a_workflow_and_where_it_is() {
     let (code, said) = stage.workflow(&["read", "none"]).await;
     assert_eq!(code, 2, "{said}");
     let found = stage.workflows.find("one", None).expect("a workflow");
-    let denied = definition(&found, &[found.at.path()]).unwrap_err();
+    let denied = definition(&found, &Closed::new(vec![found.at.path()], None)).unwrap_err();
     assert!(denied.message().contains("may not read"), "{denied:?}");
 }
 

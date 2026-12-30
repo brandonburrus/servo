@@ -204,7 +204,7 @@ async fn a_page_of_blocks_stands_among_the_changes_to_them() {
 
     let viewed = fanout.view(VIEW_LIMIT);
     let opened = Done {
-        then: Then::FollowView(viewed.changes, viewed.pages),
+        then: Then::FollowView(None, viewed.changes, viewed.pages),
         ..answered::<ViewOpen>(2, Ok(viewed.moment))
     };
     assert!(served.finish(opened).is_none());

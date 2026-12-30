@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use servo_agent_core::{
     AgentOpen, AgentSetup, ChildHost, ChildRequest, CommandRule, CurrentSession, Hosting,
-    OpenedAgent, Place, RedactionBoundary, ResumeFindings, StoredLog,
+    OpenedAgent, Place, RedactionBoundary, ResumeFindings, SessionStore, StoredConversation,
+    StoredLog,
 };
 use servo_agent_sdk::protocol::connection::{ForAgent, Running};
 use servo_agent_sdk::redaction::PatternRedactor;
@@ -156,6 +157,18 @@ impl ChildHost for Team {
         Ok(logs
             .get(session)
             .map_or_else(Vec::new, |log| log.committed()))
+    }
+
+    /// From a file, as the log of a real session is one.
+    fn conversation(&self, session: &SessionId) -> Result<StoredConversation> {
+        let sessions = self.cwd.join("sessions");
+        let folder = sessions.join(session.as_str());
+        std::fs::create_dir_all(&folder).unwrap();
+        let line = |event: &Event| serde_json::to_string(event).unwrap() + "\n";
+        let log: String = self.stored(session)?.iter().map(line).collect();
+        std::fs::write(folder.join("events.jsonl"), log).unwrap();
+        let read = SessionStore::at(sessions).conversation(session);
+        read.map_err(|error| Error::Other(error.to_string()))
     }
 }
 
@@ -366,6 +379,97 @@ async fn an_agent_is_watched_from_the_middle_of_its_reply_to_its_end() {
     assert_eq!((ended.task.as_str(), ended.requests), ("look around", 1));
 }
 
+/// The texts of the replies among `blocks`.
+fn said_in(blocks: &serde_json::Value) -> Vec<&str> {
+    let blocks = blocks.as_array().expect("blocks").iter();
+    let replies = blocks.filter(|block| block["kind"] == "reply");
+    replies.map(|it| it["markdown"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn an_agents_conversation_is_blocks_while_it_works_and_after_it() {
+    let tree = Tree::new();
+    let agent = tree.agent("look around", 0).await;
+    agent.model.reply(0).await;
+    let mut raw = Raw::over(tree.host.accept());
+    raw.greet().await;
+    let agents = |more: serde_json::Value| {
+        let mut params = serde_json::json!({"agent": "1"});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        params
+    };
+    let one = || agents(serde_json::json!({}));
+
+    let early = raw.call(2, "view.history", one()).await;
+    assert_eq!(early["error"]["data"]["code"], "invalid", "{early}");
+    let opened = raw.call(3, "view.open", one()).await;
+    let first = &opened["result"]["blocks"][0];
+    assert_eq!(first["message"], "look around", "{opened}");
+    assert_eq!(said_in(&opened["result"]["blocks"]), [""; 0]);
+
+    agent.model.say(0, "all quiet").await;
+    let mut replies = Vec::new();
+    loop {
+        let told = soon("a change", raw.message()).await.expect("it goes on");
+        match told["method"].as_str() {
+            Some("view.agent") => {
+                assert_eq!(told["params"]["agent"], "1");
+                let block = &told["params"]["change"]["block"];
+                if block["kind"] == "reply" {
+                    replies.push(block["markdown"].as_str().unwrap().to_owned());
+                }
+            }
+            Some("agent.closed") => break,
+            Some("view.block" | "view.text") => panic!("not the session's: {told}"),
+            _ => {}
+        }
+    }
+    assert_eq!(replies.last().map(String::as_str), Some("all quiet"));
+
+    // What it has open can still be read, and so can one that is opened now.
+    let page = raw.call(4, "view.history", one()).await;
+    assert_eq!(said_in(&page["result"]["blocks"]), ["all quiet"], "{page}");
+    let again = raw.call(5, "view.open", one()).await;
+    assert_eq!(again["result"]["blocks"], page["result"]["blocks"]);
+    let last = agents(serde_json::json!({"limit": 1}));
+    let last = raw.call(6, "view.history", last).await;
+    assert_eq!(last["result"]["older"], true, "{last}");
+
+    assert!(raw.call(7, "view.close", one()).await["result"].is_object());
+    let closed = raw.call(8, "view.history", one()).await;
+    assert_eq!(closed["error"]["data"]["code"], "invalid", "{closed}");
+    let nobody = serde_json::json!({"agent": "9"});
+    let nobody = raw.call(9, "view.open", nobody).await;
+    assert_eq!(nobody["error"]["data"]["code"], "invalid", "{nobody}");
+}
+
+#[tokio::test]
+async fn the_blocks_of_an_agent_end_with_the_session() {
+    let tree = Tree::new();
+    let agent = tree.agent("look around", 0).await;
+    agent.model.reply(0).await;
+    let mut raw = Raw::over(tree.host.accept());
+    raw.greet().await;
+    for (id, params) in [
+        (2, serde_json::json!({})),
+        (3, serde_json::json!({"agent": "1"})),
+    ] {
+        let opened = raw.call(id, "view.open", params).await;
+        assert!(opened["result"]["blocks"].is_array(), "{opened}");
+    }
+    let stop = r#"{"jsonrpc":"2.0","id":4,"method":"stop","params":{}}"#;
+    raw.write(stop).await;
+    let mut said = Vec::new();
+    while let Some(told) = soon("its end", raw.message()).await {
+        said.extend(told["method"].as_str().map(str::to_owned));
+    }
+    let closed = said.iter().filter(|method| *method == "agent.closed");
+    assert_eq!(closed.count(), 1, "{said:?}");
+}
+
 #[tokio::test]
 async fn the_session_and_several_of_its_agents_are_open_at_once() {
     let tree = Tree::new();
@@ -536,7 +640,7 @@ async fn a_call_that_is_not_for_an_agent_is_refused_when_it_names_one() {
         for agent in [serde_json::json!("1"), serde_json::json!(1)] {
             // Also what each call needs, so that nothing else is wrong with it.
             let params = serde_json::json!({
-                "agent": agent, "protocol": 3, "version": "x", "client": "script",
+                "agent": agent, "protocol": 4, "version": "x", "client": "script",
                 "command": "touch made", "name": "new", "args": "", "source": "prompt",
             });
             let refused = raw.call(2, call, params).await;

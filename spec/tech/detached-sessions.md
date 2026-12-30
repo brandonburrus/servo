@@ -134,6 +134,10 @@ read, is `This session is not done yet`. A slash command counts as a command whe
 Quitting with `Ctrl+C` follows the same rule. While another surface is attached, quitting only leaves, and
 says `Still open in another terminal, so nothing was ended.` before how to come back.
 
+Quitting can come before a session is on screen: while Servo starts, or right after `/fork` or `/sessions`
+opened one. That session is ended too when it is empty and no other surface shows it. Otherwise it goes on
+without a question, since nobody was told what runs in it.
+
 ### When the terminal is lost
 
 A closed window, a dropped SSH connection, a killed client, or a signal to it is not a `/quit`, and never
@@ -518,8 +522,18 @@ effort, or a permission mode is refused, as is one from the terminal that shows 
 refusal names the session to open.
 
 **Before a session exists**, the client does what needs answers first: trusting the project and setting
-up a provider. The terminal draws, settles both beside its loop, and only then starts a host. A key that
-the owner pastes goes to the keychain and never over the connection.
+up a provider. The terminal draws, settles both beside its loop, and only then tells a host what to open.
+A key that the owner pastes goes to the keychain and never over the connection.
+
+**The host of a terminal's first session starts with the terminal**, so that the two starts overlap. It
+stops at step 1: it knows of no project, opens no file of its folder, and takes no lock until it is told.
+What it does while it waits only saves time: it compiles the patterns of secrets, and lists the names on
+`PATH` and those below its folder, to know later whether a subdirectory has context files. On macOS it also
+follows the links to the paths of the home that the [sandbox](executors.md) names. The session uses those
+when they are less than 2 seconds old, as if it had started that much earlier. It is used when
+the terminal is still in the folder that it was started in, and only for a session that opens on screen. It
+ends when its standard input closes, with the terminal at the latest, or as soon as the session turns out to
+run in another host.
 
 The host of the first session is told how the project's config is to be read and where its trust files
 are, so that the project is [walked once](config.md). It is told nothing of what is in them. It reads

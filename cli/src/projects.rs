@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_core::ProjectConfigPolicy;
+use servo_agent_core::{LoadedConfig, ProjectConfigPolicy, Sources};
 
 use crate::app::{self, Given};
 use crate::args::Fail;
@@ -66,15 +66,34 @@ impl Projects {
     }
 
     /// Settle what the project of `dir` may bring to a session there, or give back what its
-    /// owner has to be asked first.
+    /// owner has to be asked first. The whole project is searched for that.
     pub(crate) fn settle(&self, dir: &Path) -> Result<Option<Question>, Fail> {
         let policy = ProjectConfigPolicy::RequireTrust;
         let sources = app::sources_at(Some(dir), policy, &self.given)?;
-        let question = trust::inspect(&sources)?.question;
-        if question.is_none() {
-            self.treat(dir, policy);
-        }
-        Ok(question.map(Question::about_a_session))
+        Ok(self.settle_of(dir, &sources)?.err())
+    }
+
+    /// The same for a session that an app starts, which may look for the project's files where
+    /// an earlier start found them. What is read then says what is left to search.
+    pub(crate) fn settle_start(&self, dir: &Path) -> Result<Result<LoadedConfig, Question>, Fail> {
+        let policy = ProjectConfigPolicy::RequireTrust;
+        let sources = app::sources_at(Some(dir), policy, &self.given)?;
+        self.settle_of(dir, &sources.of_a_start())
+    }
+
+    fn settle_of(
+        &self,
+        dir: &Path,
+        sources: &Sources,
+    ) -> Result<Result<LoadedConfig, Question>, Fail> {
+        let found = trust::inspect(sources)?;
+        Ok(match found.question {
+            Some(question) => Err(question.about_a_session()),
+            None => {
+                self.treat(dir, sources.project_config);
+                Ok(found.loaded)
+            }
+        })
     }
 
     fn settled(&self) -> MutexGuard<'_, Settled> {

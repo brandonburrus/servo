@@ -154,9 +154,11 @@ impl OpenSession {
             let existed = fs::symlink_metadata(&dir).is_ok();
             ensure_private_dir(&dir).map_err(|error| StoreError::io(&dir, error))?;
             if !existed {
-                sync_dir(&self.dir)?;
+                durable::sync_dir_before_log(&self.dir)
+                    .map_err(|error| StoreError::io(&self.dir, error))?;
             }
-            durable::atomic_write(&path, bytes).map_err(|error| StoreError::io(&path, error))?;
+            durable::atomic_write_before_log(&path, bytes)
+                .map_err(|error| StoreError::io(&path, error))?;
         }
         Ok(BlobRef::new(format!("sha256:{}", hash.as_str())))
     }
