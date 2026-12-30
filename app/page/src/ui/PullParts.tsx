@@ -2,8 +2,9 @@ import type * as Servo from "servo-protocol";
 import { type ReactNode, useContext, useMemo } from "react";
 import type { Remark } from "../model/attach";
 import { colored } from "../model/colors";
-import type { Conversation, ToFix } from "../model/conversation";
+import type { Conversation } from "../model/conversation";
 import { languageOf } from "../model/diff";
+import type { Request } from "../model/fixes";
 import { type PullMark, type Thread, type Tone, codeOf, countOf, isOpen, lookOf, named } from "../model/pulls";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
@@ -69,13 +70,10 @@ export const remarkOf = (pull: number, { place, first, replies }: Thread): Remar
 });
 
 /** The request about what reviewers wrote. */
-export const askAbout = (pull: number, threads: Thread[]): ToFix => ({
-  words: threads.length === 1 ? `Fix what was said in the review of #${pull}:` : `Fix what was said in the review of #${pull}, each of these:`,
-  remarks: threads.map((it) => remarkOf(pull, it)),
-});
+export const askAbout = (pull: number, threads: Thread[]): Request => ({ pull, all: threads.map((it) => ({ is: "comment", remark: remarkOf(pull, it) })) });
 
 /** Sends the request right away, once until Servo is done with it. */
-export function AskToFix({ at, ask, isPlain = false, name = "Ask to fix" }: { at: Conversation; ask: ToFix; isPlain?: boolean; name?: string }) {
+export function AskToFix({ at, ask, isPlain = false, name = "Ask to fix" }: { at: Conversation; ask: Request; isPlain?: boolean; name?: string }) {
   const isAsked = useStore(at).hasAsked(ask);
   return <button type="button" className={isPlain ? "tx tink" : "ch sml"} disabled={isAsked} onClick={() => at.asksToFix(ask)}>{isAsked ? "Asked" : name}</button>;
 }

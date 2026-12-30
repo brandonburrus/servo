@@ -1,7 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { Browser } from "./browser/browser";
 import { FROM, type Mark, Marks, joined, loadFor, readBeside, split } from "./browser/marks";
-import { type Attached, Attachments, type Given, type Remark } from "./attach";
+import { type Attached, Attachments, FROM_GITHUB, type Given, type Remark } from "./attach";
 import { Branches } from "./branches";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
 import { Changes } from "./changes";
@@ -9,6 +9,7 @@ import type { Desk } from "./desk";
 import { Files, isElsewhere, plainPath } from "./files";
 import { Find } from "./find";
 import { FindInFile } from "./find-in-file";
+import { ASKED, type Request, type ToFix, keyOf, readBack, written } from "./fixes";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import { Jobs } from "./jobs";
@@ -47,15 +48,6 @@ export type Stage =
 /** What a message sent during a turn does. */
 export type Way = "steer" | "queue";
 export const otherWay = (way: Way): Way => (way === "steer" ? "queue" : "steer");
-
-/** What a button beside a pull request asks Servo to do, with what others wrote about it. */
-export interface ToFix {
-  words: string;
-  remarks: Remark[];
-}
-const keyOf = ({ words, remarks }: ToFix) => JSON.stringify([words, remarks]);
-/** How the ID of a message starts that such a button sent. It stays with the message, so the app knows it again. */
-export const ASKED = "tauri-fix-";
 
 interface Letter {
   id: string;
@@ -830,7 +822,6 @@ export class Conversation extends Store {
       if (was !== this.isWorking) this.read();
       if (was && !this.isWorking) {
         this.keepUnsent();
-        this.forgetsAsk((id) => !this.isUnread(id));
         this.refresh();
         this.closeIfIdle();
         this.browser?.marks.ended(state.activity.last_turn?.reason === "completed");
@@ -1239,29 +1230,96 @@ export class Conversation extends Store {
     this.write(`${this.draft}${this.draft && !this.draft.endsWith("\n") ? "\n" : ""}${note} ${tag} `.replace(/(^|\n) /, "$1"));
   }
 
-  /** What was asked for with a button and is not done yet, with the ID of its message. */
-  private toFix = new Map<string, string>();
-  /** Send what a button beside a pull request asks for, in the owner's name. What is in the field stays there. */
-  asksToFix(ask: ToFix) {
+  /** What was asked for with a button, with the ID of its message, or `null` until that is made. */
+  private asksSent = new Map<string, string | null>();
+  /** The requests that this window sent, by the ID of their message. */
+  private requests = new Map<string, Request>();
+  /** Those that wait until one before them can take them in. */
+  private later: Request[] = [];
+  /** One that takes the place of a message in the line, which Servo is giving back. */
+  joining: { id: string; request: Request } | null = null;
+
+  /**
+   * Send what a button beside a pull request asks for, in the owner's name. What is in the field stays there.
+   * During a turn it waits for the next one, together with others about the same pull request.
+   */
+  asksToFix({ pull, all }: Request) {
     const to = this.inside?.of ?? this;
-    if (to.hasAsked(ask)) return;
-    const own = to.noneYet();
-    const tags = ask.remarks.map((it) => own.addRemark(it));
-    const text = tags.length > 1 ? `${ask.words}\n${tags.map((it) => `- ${it}`).join("\n")}` : [ask.words, ...tags].join(" ");
+    const fresh = all.filter((it) => !to.isAskedFor(pull, it));
+    if (!fresh.length) return;
+    for (const it of fresh) to.asksSent.set(keyOf(pull, it), null);
+    to.later.push({ pull, all: fresh });
+    to.joins();
+    to.changed();
+  }
+  /** Whether Servo has still to do all of it, or is at it. */
+  hasAsked({ pull, all }: Request): boolean {
+    return all.every((it) => this.isAskedFor(pull, it));
+  }
+  private isAskedFor(pull: number, it: ToFix): boolean {
+    const id = this.asksSent.get(keyOf(pull, it));
+    if (id === undefined) return false;
+    if (id === null || this.sending.some((one) => one.id === id) || this.queue.some((one) => one.id === id)) return true;
+    // It was read, so it is done once a turn has ended after it.
+    const isOpen = this.transcript.lastBlock((block) =>
+      block.kind === "turn_end" || block.kind === "failure" ? false : block.kind === "user" && block.queue_id === id ? true : undefined);
+    return isOpen ?? this.isWorking;
+  }
+  private forgets(id: string) {
+    for (const [key, one] of this.asksSent) if (one === id) this.asksSent.delete(key);
+    this.requests.delete(id);
+  }
+
+  /** Send what waits in `later`, or put it to a request that waits for its turn. */
+  private joins() {
+    while (!this.joining) {
+      const { pull } = this.later[0] ?? {};
+      if (pull === undefined) return;
+      const isOne = ({ id }: { id: string }) => this.requests.get(id)?.pull === pull;
+      const old = this.queue.find((it) => !it.steering && isOne(it));
+      // It is on its way to Servo, and comes into the line in a moment.
+      if (!old && this.isWorking && this.sending.some((it) => it.waits && isOne(it))) return;
+      const all = this.later.filter((it) => it.pull === pull).flatMap((it) => it.all);
+      this.later = this.later.filter((it) => it.pull !== pull);
+      if (!old || !this.handle) {
+        this.sendsRequest({ pull, all });
+        continue;
+      }
+      const before = this.requests.get(old.id)!;
+      this.joining = { id: old.id, request: { pull, all: [...before.all, ...all] } };
+      this.server.callIn(this.handle, "queue.take", { queue_id: old.id }, (it) => {
+        const { request } = this.joining!;
+        this.joining = null;
+        if (!(it instanceof Problem)) this.queue = this.queue.filter((one) => one.id !== old.id);
+        // It can have been read just now, and then only the new ones go.
+        this.sendsRequest(it instanceof Problem ? { pull, all } : request);
+        this.joins();
+        this.changed();
+      });
+    }
+  }
+  private sendsRequest(request: Request) {
     const id = `${ASKED}${crypto.randomUUID()}`;
-    to.toFix.set(keyOf(ask), id);
-    void to.post(text, to.usualWay, own, undefined, [], id);
+    this.requests.set(id, request);
+    for (const it of request.all) this.asksSent.set(keyOf(request.pull, it), id);
+    void this.post(written(request).text, "queue", this.noneYet(), undefined, [], id);
   }
-  /** Whether Servo has still to do it, or is at it. */
-  hasAsked(ask: ToFix): boolean {
-    const id = this.toFix.get(keyOf(ask));
-    return !!id && (this.isWorking || this.isUnread(id));
+  /** What a message asks for, when a button sent it. */
+  requestOf(id: string | null | undefined, order?: number): Request | null {
+    if (!id?.startsWith(ASKED)) return null;
+    return this.requests.get(id) ?? (order === undefined ? null : readBack(this.besideOf(order).get(FROM_GITHUB)));
   }
-  private isUnread(id: string) {
-    return this.sending.some((it) => it.id === id) || this.queue.some((it) => it.id === id);
+  /** Whether the block at `order` is what went with such a message, which shows it. */
+  isOfRequest(order: number): boolean {
+    return !!this.transcript.lastBlock((it, at) =>
+      at >= order || it.kind === "outside" ? undefined : it.kind === "user" && this.requestOf(it.queue_id, at) !== null);
   }
-  private forgetsAsk(is: (id: string) => boolean) {
-    for (const [key, id] of this.toFix) if (is(id)) this.toFix.delete(key);
+  /** Show in the panel what a request is about, or all of its pull request. */
+  opensToFix(pull: number, it: ToFix | null) {
+    if (!this.repository.isShown) return;
+    this.showPanel(true, "Pull requests");
+    this.pulls.show(pull, it?.is === "comment" ? "files" : it?.is === "check" ? "checks" : "talk");
+    if (it?.is === "comment") this.pulls.choose(it.remark.path);
   }
 
   // Saying
@@ -1371,6 +1429,7 @@ export class Conversation extends Store {
     for (const id of ids) if (!this.queue.some((it) => it.id === id)) this.sent.delete(id);
     if (this.sending.some((it) => ids.includes(it.id)))
       this.sending = this.sending.filter((it) => !ids.includes(it.id));
+    this.joins();
   }
 
   /** What Servo took but never showed, such as when a hook refused it, does not stay here. */
@@ -1410,6 +1469,7 @@ export class Conversation extends Store {
       else this.fail(problem);
     } finally {
       this.isPumping = false;
+      this.joins();
       this.changed();
     }
   }
@@ -1435,7 +1495,9 @@ export class Conversation extends Store {
   readonly pictures = new Pictures((asked) => this.server.ask("sessions.blob", { id: this.session!, ...asked }));
 
   /** Give Servo the files of a message. It takes them once, so each time that it is sent they go again. */
-  private async upload(handle: string, { text, attached, marks }: Letter) {
+  private async upload(handle: string, { id, text, attached, marks }: Letter) {
+    const request = this.requests.get(id);
+    if (request) return { beside: [{ from: FROM_GITHUB, text: written(request).beside }] };
     await attached.look(text);
     const { files, excerpts, expand, beside: printed } = attached.loadOf(text);
     const attachments: string[] = [];
@@ -1470,7 +1532,8 @@ export class Conversation extends Store {
     for (const it of outbox.reverse()) this.letterBack(it);
   }
   private letterBack({ id, line, text, own, attached, marks }: Letter) {
-    this.forgetsAsk((it) => it === id);
+    // Nobody typed it, so it does not go into the field. Its button is there again.
+    if (this.requests.has(id)) return this.forgets(id);
     this.browser?.marks.back(marks);
     this.comesBack(line ?? (marks.length ? split(text).text : text), own ?? attached);
   }
@@ -1532,6 +1595,10 @@ export class Conversation extends Store {
       if (it instanceof Problem) return this.fail(it);
       const mine = this.sent.get(id);
       this.sent.delete(id);
+      if (id.startsWith(ASKED)) {
+        this.forgets(id);
+        return this.changed();
+      }
       if (!mine) {
         const own = this.noneYet();
         const { text, notes } = split(it.text);

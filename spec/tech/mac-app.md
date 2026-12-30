@@ -754,9 +754,13 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 - **`Files changed` is the view of `Changes`**, with the same tree, code, search, and menu, and the open comments under their lines. A comment whose lines are gone stands over the code.
 - **`Ask to fix` sends its request at once**, as a message of the owner, and what is typed in the field stays there. It is beside a failed check, a conflict, and a comment,
   and there only for the pull request of the session's branch, since the session has no other one's files. The request names the check, or the file and lines of the comment.
-  What the reviewer wrote goes along as outside text, never as the owner's words. During a turn it goes the way that messages do then. Until Servo is done with it the
-  button says `Asked`, so a second click sends nothing. A request that can't be sent comes back into the field, before what is typed. The ID of such a message
-  starts with `tauri-fix-`, so the app knows it again after a restart.
+  What the reviewer wrote goes along as outside text, never as the owner's words.
+- **Its message is a card**: a pull request's icon, a title such as `Fix 2 review comments and a failed check`, and the pull request's number, then each thing by itself. A comment has its
+  file and line, who wrote it, and up to 3 lines of it. A click on it opens its place in the panel. What went along holds all of that, and the ID of such a message starts with
+  `tauri-fix-`, so the card is there after a restart too.
+- **During a turn it waits as `Next`**, whatever is set for messages that are typed. More requests about the same pull request join the one that waits. `Take back` drops it, and
+  so does Servo when it can't be sent: nothing goes into the field, since nobody typed it.
+- **The button says `Asked`** until the turn that has the request ends, or the request is dropped, so a second click sends nothing. Then it can be asked again.
 - **Lines that the owner picks in `Files changed`** go into the field instead, with their note, and nothing is sent.
 - **`Comment in Changes`** goes to `Changes`, with the view of the branch, when it is this session's.
 - **`Start a session`** is on one that is not this session's. It is [`Create from…`](#the-sidebar) with that pull request. Servo
@@ -1116,7 +1120,7 @@ are there at first.
 | New session | Each kind of target; lines attached first; a chat, its folder gone after it is deleted; a chat made a project, with and without Git, into a folder that exists, with a `.servo.json` that the chat wrote, and stopped halfway |
 | Panel | Closed at first, opened by a first change, closed by the owner and left so, for each session; in the whole window and back, with comments under way; the tree left, right, above, and folded; a folder of 10,000 files |
 | Terminals | Two at once in two sessions; a full-screen program; 100 MB of output; closed with something running, each choice; quitting; sequences that ask for the clipboard, a title, or a link; output attached with and without the shell's marks, with a secret in it; nothing of it in a log |
-| Pull requests | Each group empty and full; both orders; rows that roll up and open; a review with every comment settled; every state of a check and a review; a comment on a line that is gone; `Ask to fix` with text in the field, twice, during a turn, and when it can't be sent; another one's pull request; signed out while it shows; GitHub slow, gone, and out of requests |
+| Pull requests | Each group empty and full; both orders; rows that roll up and open; a review with every comment settled; every state of a check and a review; a comment on a line that is gone; `Ask to fix` with text in the field, twice, several during a turn, taken back, after a restart, and when it can't be sent; another one's pull request; signed out while it shows; GitHub slow, gone, and out of requests |
 | Failed turns | Each cause and its buttons; a key fixed, then tried again; tried again after a restart; one that fails again |
 | Files | 100,000 files; an ignored, a denied, and a binary one; a link that leads out; a file that changes while it is open; lines attached, then changed |
 | Inspector | Each view and form; a hash that does not match; an entered agent; a compaction; 10,000 steps |
