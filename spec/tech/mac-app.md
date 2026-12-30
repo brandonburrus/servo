@@ -43,7 +43,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, reading (`S1021`, built) | All that a command printed, `⌘F` in a conversation and in an output, and `mermaid` diagrams |
 | 2, notifications (`S724`, built but for approving) | What the owner is told and with which words and answers, their settings, and the offer in the window. |
 | 3, finding and managing sessions (`S1022`, `S979`, `S872`, built) | Pinning, renaming, archiving, exporting, and deleting a session, how the sidebar is grouped, sorted, and filtered, the card beside a row, the page with all sessions, `⌘K`, and a workspace's name, icon, and color |
-| 2, everyday work | `servo app` |
+| 2, everyday work (`S358`, built) | [`servo app`](#servo-app) |
 | 2, agents and jobs (`S1014`, built) | The tree of agents in the panel, the conversation of one with messages and stop, and the background jobs with their output |
 | 3, files and workspaces | Chats, new projects |
 | 3, pull requests (`S883`, `S978`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, `Create from…`, and signing in to GitHub |
@@ -125,7 +125,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **It is there once there is a session.** Until then the window has no sidebar, and the button for the settings
   is at its bottom left.
 - **It shows what belongs to the app**: the workspaces that the owner opened in it, and in those the sessions that were started or
-  continued there, or by an [automation](automations.md). A folder is opened with `Open folder…`, on the first start, or by `servo app`.
+  continued there, or by an [automation](automations.md). A folder is opened with `Open folder…`, on the first start, or by [`servo app`](#servo-app).
 - **The terminal's sessions are hidden at first.** `Show terminal sessions` in the [settings](#settings) shows them in the same
   workspaces. Nothing else in the app says that there are some. What is hidden is also left out
   of `Needs you`, [all sessions](#all-sessions), the search, the menu bar, and notifications. One that the owner
@@ -1033,11 +1033,24 @@ switches in the settings hold for the terminal as well. Whether the text is show
   rules of [versions and updates](detached-sessions.md#versions-and-updates).
 - **`servo update` leaves the app's copy alone** and says to update the app, since changing a file
   in it would break its signature.
-- **`servo app`** opens the app on the current folder, and says where to get it when there is none.
+- **[`servo app`](#servo-app)** opens the app from a terminal.
 - **The environment of a terminal** is missing in an app that Finder starts, so tools could not be
   found and keys in variables would be gone. On its first start, and when asked, the app runs the
   owner's login shell once, for at most 10 seconds, to read its environment. It keeps it in memory
   only. What it could not read is named in the settings.
+
+### `servo app`
+
+`servo app` opens the app from a terminal on the current folder, as `Open Folder…` does with it: the folder is
+in the sidebar, and a new session in it is in view. Text typed for a new session goes along.
+
+- **It works whether the app runs or not.** The command has macOS open the folder with the app, by the app's identifier. The `servo` inside
+  an app opens that app.
+- **On the first start** the folder is the one that the app would ask for. Once the owner has chosen one, the folder is opened after that.
+- **It grants nothing.** A folder that is not trusted [is asked about](#being-asked) as always. The app takes only folders, and does not offer
+  itself for them in Finder.
+- **Without the app** it says how to get it. On another system it says that the app is for macOS. Both exit `2`.
+- **It is not shown yet.** The help and shell completions leave it out, as with [`servo web`](web.md#what-is-built), until the owner makes the app public.
 
 ## Getting and updating it
 
