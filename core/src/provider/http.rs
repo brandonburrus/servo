@@ -134,7 +134,13 @@ pub(super) async fn send<D: Decoder>(
             },
         )
         .body(wire.body);
-    let response = headers(request, url, &cancel, secrets, timeouts.first_byte).await?;
+    // The headers of a whole reply come when the model is done with it.
+    let limit = if stream {
+        timeouts.first_byte
+    } else {
+        timeouts.request
+    };
+    let response = headers(request, url, &cancel, secrets, limit).await?;
     let status = response.status();
     let retry_after_ms = retry_after_ms(response.headers(), jiff::Timestamp::now());
     if !status.is_success() {
@@ -544,8 +550,8 @@ fn is_said(item: &Result<ModelDelta>) -> bool {
 /// slow model is not a failure, and the user can always cancel.
 const REQUEST_TIMEOUT_S: u64 = 600;
 
-/// How long the endpoint has to send response headers. Streaming headers are
-/// mandatory even when the first token takes a while.
+/// How long the endpoint has to send the response headers of a stream, which come even when
+/// the first token takes a while.
 const FIRST_BYTE_TIMEOUT_S: u64 = 120;
 
 /// How long a stream may go without sending another chunk. A slow stream that

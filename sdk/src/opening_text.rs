@@ -13,8 +13,9 @@ use crate::session::SessionOps;
 /// the text and lost it, to a compaction for example. Neither a resume nor a text that
 /// changed meanwhile adds it twice.
 ///
-/// It is recorded as a `hook.context`, in the same role as what a configured hook adds: the
-/// words of nobody the model answers to, which allow nothing.
+/// It is recorded as a `hook.context`, in the same role as what a configured hook adds, which
+/// allows nothing. The model reads that it is not a message from the user, so the text itself
+/// says how far to go by it.
 #[async_trait]
 pub trait OpeningText: Send + Sync + 'static {
     /// What the text is known by in the log and to the model, such as `memory`: letters,

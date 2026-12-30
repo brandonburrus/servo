@@ -239,7 +239,7 @@ Context files load regardless of project trust.
 ## `memory`
 
 Settings of the [`memory`](/reference/built-in-plugins/memory/) plugin, which keeps short notes from one session
-to the next. Both are user-only.
+to the next. All are user-only.
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -250,6 +250,7 @@ to the next. Both are user-only.
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `approve` | string | `"none"` | `"model"` holds each change of the model until you approve it in [`/memory`](/reference/slash-commands/memory/), `"reflection"` those learned from a [finished session](/reference/built-in-plugins/reflection/), and `"both"` all of them. |
+| `remind` | boolean | `true` | Whether the model is [reminded to save](/reference/built-in-plugins/memory/#the-reminder-to-save) in a long session. |
 | `disabled` | boolean | `false` | Turns the plugin off. The notes stay on disk. |
 
 ## `reflection`

@@ -15,7 +15,7 @@ from servo_bench.series import run_all
 
 def test_each_task_runs_as_often_with_both_agents() -> None:
     found = public.trials()
-    assert len(found) == 18 * 2 * 3
+    assert len(found) == 17 * 2 * 3
     assert len({trial.key for trial in found}) == len(found)
     assert [trial.arm for trial in found[:4]] == ["opencode", "servo"] * 2
 
@@ -41,6 +41,30 @@ def test_both_agents_get_the_same_model_time_and_effort(tmp_path: Path) -> None:
     assert servo["env"] == {public.KEY: "${OPENCODE_API_KEY}"}
     assert servo["kwargs"]["servo_config"]["default_reasoning_effort"] == "high"
     assert other["kwargs"]["reasoning_effort"] == "high"
+
+
+def test_another_build_takes_the_place_of_opencode(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["run", "--out", "x", "--servo-bin", "x", "--total-usd", "1", "--month-share", "5"]
+    parsed = cli._parser().parse_args(
+        [*args, "--base-servo-bin", "y", "--task", "html-js-filter", "--repeats", "1"]
+    )
+    trials = cli._trials(["public"], parsed)
+    assert [(trial.arm, trial.limit_usd) for trial in trials] == [("base", 0.4), ("servo", 0.4)]
+
+    setup = public.PublicSetup(tmp_path, tmp_path / "new", None, base=tmp_path / "old")
+    old, new = (setup.agent(trial) for trial in trials)
+    assert old["kwargs"].pop("servo_bin") == str(tmp_path / "old")
+    assert new["kwargs"].pop("servo_bin") == str(tmp_path / "new")
+    assert old == new
+
+    record = {"suite": "public", "task": "html-js-filter", "score": 1.0, "error": None}
+    record |= {"counts": {}, "cost_usd": 0.1, "seconds": 60}
+    lines = (json.dumps(record | {"key": trial.key, "arm": trial.arm}) for trial in trials)
+    write_files(tmp_path, {"trials.jsonl": "\n".join(lines)})
+    cli._report(tmp_path)
+    assert "**servo** against base" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -89,7 +113,7 @@ def test_a_run_says_what_it_is_missing(
 ) -> None:
     servo = tmp_path / "servo"
     servo.write_text("")
-    args = ["run", "--out", str(tmp_path / "out"), "--servo-bin", str(servo), "--total-usd", "1"]
+    args = ["run", "--out", str(tmp_path / "out"), "--servo-bin", str(servo), "--total-usd", "2"]
     args += ["--month-share", "5", "--suite"]
     monkeypatch.setenv(public.KEY, "k")
     assert cli.main([*args, "public"]) == 2

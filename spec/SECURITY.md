@@ -87,7 +87,7 @@ Each of these is worth having, and none is a boundary. Never justify removing a 
 | Redaction of secrets | A secret that is encoded, split up, or not known to Servo yet |
 | Refusing the model some `servo` commands (`SERVO_BASH`) | A command that removes the variable |
 | Write protection of git hooks and `.servo.json` | A folder built elsewhere and moved into the project |
-| Who may write a [memory](tech/memory.md), and that it has no authority | The model saves something false that it read, and a later session believes it. Without the sandbox, a command can also edit the files |
+| Who may write a [memory](tech/memory.md), and that it permits nothing | The model saves something false that it read, and a later session believes it. Without the sandbox, a command can also edit the files |
 | Checkpoints | Anything outside the project's files, and what has left the computer |
 
 ## When Servo may interrupt
