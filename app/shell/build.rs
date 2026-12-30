@@ -21,6 +21,11 @@ fn main() {
             "open_settings",
             "settings_changed",
             "quit",
+            "browser_start",
+            "browser_open",
+            "browser_send",
+            "browser_place",
+            "browser_close",
         ]),
     ))
     .expect("the app can be built");

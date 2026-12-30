@@ -1,0 +1,52 @@
+name: Mac app browser
+# Chromium inside of the Mac app, on a Mac: it starts, stays in its sandbox, and asks nobody for anything
+# that no page wanted. A new Chromium can bring a new service to switch off.
+on:
+  pull_request:
+    paths:
+      - app/shell/**
+      - scripts/app-chromium.py
+      - .github/workflows/mac-browser.yml
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mac-browser-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    name: Browser in the app
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      CEF_PATH: ${{ github.workspace }}/cef
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          cache-workspaces: app/shell
+      - name: Build it
+        run: |
+          command -v ninja || brew install --quiet ninja
+          mkdir -p app/page/dist && echo > app/page/dist/index.html
+          cargo build --manifest-path app/shell/Cargo.toml --release --locked --example browser --bin chromium-helper
+      - name: Put Chromium into an app
+        run: |
+          mkdir -p Try.app/Contents/MacOS
+          cp app/shell/target/release/examples/browser Try.app/Contents/MacOS/Try
+          python3 - <<'END'
+          import pathlib, plistlib
+          about = {"CFBundleName": "Try", "CFBundleIdentifier": "dev.getservo.try", "CFBundleExecutable": "Try",
+                   "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "0.0.0", "CFBundleVersion": "1",
+                   "LSMinimumSystemVersion": "26.0", "NSHighResolutionCapable": True}
+          pathlib.Path("Try.app/Contents/Info.plist").write_bytes(plistlib.dumps(about))
+          END
+          python3 scripts/app-chromium.py Try.app app/shell/target/release
+      - name: Hold it to what was promised
+        run: python3 app/shell/test/browser.py Try.app 300
