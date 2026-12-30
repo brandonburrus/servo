@@ -36,6 +36,19 @@ export function plainPath(path: string): string {
   return `/${names.join("/")}`;
 }
 
+/** The tabs of a session as the app keeps them, so that they are there after its next start. */
+export interface KeptTabs {
+  root: string;
+  files: Open[];
+  /** The one that was shown. */
+  at: string | null;
+}
+/** Where they are kept. */
+export interface TabStore {
+  read(): KeptTabs | null;
+  write(it: KeptTabs): void;
+}
+
 /** What is not in the project: a file elsewhere, by its whole path, or something that only a message has. */
 export const isElsewhere = (path: string) => path.startsWith("/");
 const HELD = "//";
@@ -167,6 +180,8 @@ export class Files extends Store {
   /** What messages have that is on no disk, by the paths that stand for it here. */
   private readonly held = new Map<string, { id: object | string; read: () => Promise<Content> }>();
   private lastHeld = 0;
+  /** Tabs from before the start whose files may be gone. */
+  private unsure = new Set<string>();
   private reading = 0;
   private contentOf = 0;
   private hash: string | null = null;
@@ -176,6 +191,7 @@ export class Files extends Store {
     private readonly server: () => Server, private readonly branches: Branches, readonly edits = new Edits(server),
     /** Whether Servo can be who changes a file now. */
     private readonly isAtWork = () => false,
+    private readonly store: TabStore | null = null,
   ) {
     super();
   }
@@ -210,10 +226,12 @@ export class Files extends Store {
     }
     const isOther = place.root !== this.root;
     if (isOther) {
+      const kept = this.root === null ? this.store?.read() : null;
       this.root = place.root;
       this.folders.clear();
       this.open.clear();
       this.forget();
+      if (kept?.root === this.root) this.restore(kept);
     }
     if (this.wanted) this.find(this.wanted);
     try {
@@ -224,6 +242,7 @@ export class Files extends Store {
           if (path === "") throw error;
           this.open.delete(path);
         })));
+      const gone = await this.gone(next);
       if (mine !== this.reading) return;
       // One that was opened since is in what was there.
       for (const path of this.open) {
@@ -232,9 +251,12 @@ export class Files extends Store {
       }
       this.folders = next;
       this.problem = null;
+      if (gone.size) this.without(gone);
+      this.unsure.clear();
       const first = this.hasBegun || this.path !== null ? null : this.first();
       this.hasBegun = true;
       if (first !== null) this.turnTo(first);
+      this.keepTabs();
     } catch (error) {
       if (mine !== this.reading) return;
       const problem = Problem.of(error);
@@ -261,6 +283,42 @@ export class Files extends Store {
     this.hit = { path, lines, isShown: false };
     // Only the source has them.
     if (isMarkdown(path)) this.asSource.set(path, true);
+  }
+
+  /** The tabs are there at once, and each file is read when it is shown. */
+  private restore({ files, at }: KeptTabs) {
+    this.tabs = files;
+    this.unsure = new Set(files.map((it) => it.path).filter((it) => !isElsewhere(it) && !this.edits.isStuck(this.root, it)));
+    this.path = files.some((it) => it.path === at) ? at : null;
+    // The owner closed all of them.
+    this.hasBegun = !files.length;
+  }
+  /** Which of the unsure files are gone, as their folders say. `known` are those that were just read. */
+  private async gone(known: ReadonlyMap<string, Folder>): Promise<Set<string>> {
+    const above = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+    const folders = new Map(known);
+    await Promise.all([...new Set([...this.unsure].map(above))].filter((it) => !folders.has(it)).map((path) =>
+      this.list(path).then((it) => folders.set(path, it), (error: unknown) => {
+        if (Problem.of(error).code === "not_found") folders.set(path, { entries: [], hasMore: false });
+      })));
+    return new Set([...this.unsure].filter((path) => {
+      const folder = folders.get(above(path));
+      return !!folder && !folder.hasMore && !folder.entries.some((it) => join(above(path), it.name) === path && it.kind === "file");
+    }));
+  }
+  /** Take the tabs of `gone` away. The next one that is left takes the place of the one that was shown. */
+  private without(gone: ReadonlySet<string>) {
+    const at = this.tabs.findIndex((it) => it.path === this.path);
+    const isLeft = (it: Open) => !gone.has(it.path);
+    const next = [...this.tabs.slice(Math.max(0, at)), ...this.tabs.slice(0, Math.max(0, at)).reverse()].find(isLeft);
+    this.tabs = this.tabs.filter(isLeft);
+    if (this.path !== null && gone.has(this.path)) this.turnTo(next?.path ?? null);
+  }
+  /** Have the app keep them. What only a message has is on no disk, so it can't come back. */
+  keepTabs() {
+    if (this.root === null || !this.hasBegun) return;
+    const files = this.tabs.filter((it) => !isHeld(it.path)).map((it) => ({ path: it.path, isKept: this.isKept(it) }));
+    this.store?.write({ root: this.root, files, at: this.path !== null && isHeld(this.path) ? null : this.path });
   }
 
   private forget() {
@@ -305,6 +363,7 @@ export class Files extends Store {
   keep(path: string) {
     if (!this.tabs.some((it) => it.path === path && !it.isKept)) return;
     this.tabs = this.tabs.map((it) => (it.path === path ? { path, isKept: true } : it));
+    this.keepTabs();
     this.changed();
   }
 
@@ -314,8 +373,10 @@ export class Files extends Store {
     if (at < 0) return;
     this.tabs = this.tabs.filter((it) => it.path !== path);
     this.leave(path);
-    if (this.path !== path) return this.changed();
-    this.turnTo((this.tabs[at] ?? this.tabs[at - 1])?.path ?? null);
+    const isShown = this.path === path;
+    if (isShown) this.turnTo((this.tabs[at] ?? this.tabs[at - 1])?.path ?? null);
+    this.keepTabs();
+    if (!isShown) return this.changed();
     this.changed();
     this.hear();
     void this.show();
@@ -443,6 +504,7 @@ export class Files extends Store {
   choose(path: string) {
     if (path === this.path) return;
     this.turnTo(path);
+    this.keepTabs();
     this.changed();
     this.hear();
     void this.show();
