@@ -195,6 +195,8 @@ export class Conversation extends Store {
   private beganHere = false;
   /** Where a new session works, as the owner or a command wants it. */
   private worktree: Servo.WorktreeChoice | null = null;
+  /** The branch of the pull request that it was started from, until Servo has written that down. */
+  fromPull: string | null = null;
   /** The branch that its worktree starts from, when that is not the one its folder is on. */
   private base: string | null = null;
 
@@ -944,12 +946,13 @@ export class Conversation extends Store {
   /** Begin in a new worktree, or in the folder as it is. */
   toggleWorktree() {
     this.worktree = this.makesWorktree ? null : { new: null };
-    this.base = null;
+    this.base = this.fromPull = null;
     this.changed();
   }
 
   /** Go to `branch`, or have the new worktree start from it. */
   async chooseBranch(branch: string, isNew = false) {
+    if (this.isNew) this.fromPull = null;
     if (this.makesWorktree) {
       this.base = branch === this.branches.now?.current ? null : branch;
       return this.changed();
@@ -965,8 +968,9 @@ export class Conversation extends Store {
   }
 
   /** Begin in a new worktree of the project that starts from `base`, or in the worktree at `cwd` that is there already. */
-  startsFrom(at: { base: string } | { cwd: string }) {
+  startsFrom(at: { base: string } | { cwd: string }, pull: string | null = null) {
     if (!this.isNew) return;
+    this.fromPull = pull;
     if ("cwd" in at) {
       this.worktree = this.base = null;
       this.worksIn(at.cwd);
@@ -1203,8 +1207,13 @@ export class Conversation extends Store {
   get me() {
     return this.desk.me;
   }
-  /** The pull request of its branch. */
+  /** Its own pull request: of a branch that it worked on, or the one it was started from. */
   get pull(): PullMark | null {
+    const worked = this.session ? this.desk.row(this.session)?.worked : undefined;
+    return this.repository.ofWork([...(this.fromPull ? [this.fromPull] : []), ...(worked ?? [])]);
+  }
+  /** The pull request of the branch that its folder is on, whoever worked there. */
+  get pullHere(): PullMark | null {
     return this.repository.of(this.branch ?? this.branches.now?.current ?? null);
   }
   /** What auto-merge does about `number`, when it is one of the session's. */

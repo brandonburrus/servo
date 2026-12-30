@@ -144,7 +144,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **`Chats` is the first group.** A [chat](#chats) belongs to no workspace.
 - **A row is a title with a mark on each side.** The one at the right edge says whether the session needs
   the owner, works, is finished, or has failed, and is not there when it has nothing to do. The one at the
-  left is the [pull request](#pull-requests) of its branch. A name has the whole width, until the time shows under the pointer, and then [a card](#a-card-about-a-session).
+  left is [its pull request](#pull-requests). A name has the whole width, until the time shows under the pointer, and then [a card](#a-card-about-a-session).
 - **A workspace shows its 10 latest sessions**, with one that works always among
   them, and the rest on a click. One without a session says so, and one whose only sessions are under `Needs you` says how many.
 - **A workspace's name opens [its sessions](#all-sessions)**, its icon folds it, and a double click on the name changes it in place: `Return`
@@ -194,8 +194,9 @@ A card beside a row says what the session is about without opening it. It has at
 
 ### Pull requests
 
-A session whose branch has a pull request on GitHub shows that at the left of its row, with an icon for each
-state: draft, open, merged, and closed. The newest one counts when a branch has several. The number and state are on
+A session with a pull request on GitHub shows that at the left of its row, with an icon for each
+state: draft, open, merged, and closed. It is one of a [branch that holds its work](github.md#the-branches-of-a-session): the session or an agent of it committed there, pushed it, or opened the
+pull request, or the session was started from it. The branch that its folder is on does not count, since others work there too. When several have one, the last branch counts, and the newest one of it. The number and state are on
 [the session's card](#a-card-about-a-session).
 
 Servo [asks GitHub](github.md#pull-requests-by-branch) for them, for trusted projects only, once the owner has
@@ -652,7 +653,7 @@ shown, the oldest first, with `1 of 3` when more wait.
   and the branch. The changed files stand in a tree, each with a mark for
   new, changed, or deleted, and beside it is the chosen one with its changes, in one column or two, colored, with the name of each part of the file, and pictures side by side. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
   lines, and comments on them or attaches them. The comments go to the field as they do in the terminal, each as a mention such as `@limit.rs:24`.
-  What reviewers of the branch's pull request wrote stands under its line too, with `Ask to fix`. A menu goes back
+  What reviewers of the session's pull request wrote stands under its line too, while its folder is on that branch, with `Ask to fix`. A menu goes back
   to an earlier state with [`Undo`](#undo). An agent that works in its own worktree has its changes in the same menu
   of views.
 - **The changes are read again** after each command, when the window gets the focus, and when the owner comes back to `Changes`. Reading them takes about a second in a repository of 60,000 files, so nothing reads them at intervals.
@@ -744,7 +745,7 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 
 `Pull requests` has those of the session's repository. It is there when the owner is [signed in](#github) and Servo can see the repository.
 
-- **The list has three groups**: the one of this session's branch, those that wait for the owner's review, and the others that are open. A row has the state's
+- **The list has three groups**: this session's own, those that wait for the owner's review, and the others that are open. A row has the state's
   icon, the title, the number, who opened it, when it last changed, how many comments it has, and a mark for its checks.
 - **While checks run, the mark has a count**, those that are done out of all, such as `3/5`. Under the pointer a card names the ones that failed and those
   that still run, with their time. When all are done only the mark is left.
@@ -759,7 +760,7 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 - **`Checks` has the failed ones first**, then those that run and those that passed. Each opens on GitHub.
 - **`Files changed` is the view of `Changes`**, with the same tree, code, search, and menu, and the open comments under their lines. A comment whose lines are gone stands over the code.
 - **`Ask to fix` sends its request at once**, as a message of the owner, and what is typed in the field stays there. It is beside a failed check, a conflict, and a comment,
-  and there only for the pull request of the session's branch, since the session has no other one's files. The request names the check, or the file and lines of the comment.
+  and there only for the session's own pull request, since the session has no other one's files. The request names the check, or the file and lines of the comment.
   What the reviewer wrote goes along as outside text, never as the owner's words.
 - **Its message is a card**: a pull request's icon, a title such as `Fix 2 review comments and a failed check`, and the pull request's number, then each thing by itself. A comment has its
   file and line, who wrote it, and up to 3 lines of it. A click on it opens its place in the panel. What went along holds all of that, and the ID of such a message starts with

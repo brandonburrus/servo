@@ -43,6 +43,7 @@ const row = (
 ): Servo.SessionRow => ({
   api: "messages", branch, created_at: ago(30 * DAY), cwd: root(space), id, model: "claude-opus-5-6",
   provider: "anthropic", root: root(space), servo_version: "0.0.0", status: "idle", title, updated_at: ago(minutes),
+  worked: branch && branch !== "main" ? [branch] : [],
   running: running && { agents: 0, attended: false, since: ago(minutes), state: "idle", surfaces: 0, ...running },
 });
 const event = (kind: Servo.LastEventKind) => ({ event: { at: ago(1), kind, line: "" } });

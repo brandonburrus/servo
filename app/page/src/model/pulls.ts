@@ -93,11 +93,11 @@ export class Pulls extends Store {
   }
 
   /** What the sidebar shows, unless that was read just now. */
-  readBranches(again = false) {
-    if (!again && Date.now() - this.branchesAt < BRANCHES_LAST) return;
+  readBranches(again = false, refresh = false) {
+    if (!again && !refresh && Date.now() - this.branchesAt < BRANCHES_LAST) return;
     this.branchesAt = Date.now();
     const mine = this.since;
-    this.server().call("workspaces.pulls", { root: this.root }, (it) => {
+    this.server().call("workspaces.pulls", { root: this.root, ...(refresh ? { refresh } : {}) }, (it) => {
       if (mine !== this.since) return;
       // It is asked again at the next chance, and nothing is said about it here.
       if (it instanceof Problem) return void (this.branchesAt = 0);
@@ -184,6 +184,15 @@ export class Pulls extends Store {
   private says() {
     this.changed();
     this.told();
+  }
+
+  /** The one of a session that `worked` on these branches, the last one last. */
+  ofWork(worked: readonly string[] | undefined): PullMark | null {
+    for (const branch of [...(worked ?? [])].reverse()) {
+      const it = this.of(branch);
+      if (it) return it;
+    }
+    return null;
   }
 
   /** The newest one of `branch`, by whatever was read last. */

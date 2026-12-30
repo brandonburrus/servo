@@ -5039,6 +5039,10 @@
     "ListPulls": {
       "description": "Find the pull request of each branch of a project.",
       "properties": {
+        "refresh": {
+          "description": "Ask GitHub now, and do not take what it said within the last 5 minutes.",
+          "type": "boolean"
+        },
         "root": {
           "description": "As [`Workspace::root`] has it, or a worktree of one.",
           "type": "string"
@@ -10214,6 +10218,13 @@
             "string",
             "null"
           ]
+        },
+        "worked": {
+          "description": "As [`SessionRow::worked`].",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -10747,6 +10758,13 @@
         },
         "updated_at": {
           "type": "string"
+        },
+        "worked": {
+          "description": "The branches that hold its work, the last one last: that of the pull request it was\nstarted from, and those that it or an agent of it committed to, pushed, or opened a\npull request for. Their pull requests are the session's.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -11160,6 +11178,23 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "StartFromPull": {
+      "description": "Say that a session was started from a pull request, which is then its own. Only the app knows\nthat, and the session has to be stored.",
+      "properties": {
+        "branch": {
+          "description": "The branch of the pull request.",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "id",
+        "branch"
+      ],
       "type": "object"
     },
     "StartSession": {
@@ -13460,6 +13495,15 @@
       "from": "app",
       "params": {
         "$ref": "#/$defs/SeeSession"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "sessions.started_from": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/StartFromPull"
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"

@@ -44,7 +44,9 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
   const [hasTree, flipTree] = useTree();
   const [menu, setMenu] = useState(false);
   const all = useStore(at.repository);
-  const number = at.pull && (at.pull.state === "open" || at.pull.state === "draft") ? at.pull.number : null;
+  // Its lines are those of the files here only while the folder is on its branch.
+  const mine = at.pull?.number === at.pullHere?.number ? at.pull : null;
+  const number = mine && (mine.state === "open" || mine.state === "draft") ? mine.number : null;
   // What reviewers wrote on the session's pull request stands under the lines here too.
   useEffect(() => (canRead && number !== null ? all.watch(number) : undefined), [all, number, canRead]);
   const pull = number === null ? null : all.page(number).pull;

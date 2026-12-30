@@ -93,7 +93,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 
 | Method | Params | Answer |
 |---|---|---|
-| `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, `archived`, `kept`, `ended`, what its work came to until the owner has seen it, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due while no surface had it in view, and `attended`, whether any surface has it in view |
+| `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, the branches that hold its work as `worked`, `archived`, `kept`, `ended`, what its work came to until the owner has seen it, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due while no surface had it in view, and `attended`, whether any surface has it in view |
 | `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | `blocks`, `older`, and `newer`, as [below](#the-conversation-as-blocks), from the log of the session. It starts no host, asks no trust, and runs nothing. What the log of a session that nobody has open leaves unfinished is shown as stopped |
 | `sessions.blob` | `id`, `blob`, `offset?` | A part of a file that was sent in the session, as `blob.read` answers it, from the store. It starts no host |
@@ -159,6 +159,9 @@ Also for the [Mac app](mac-app.md):
 - **`sessions.pin`** takes `id` and `pinned`, and a row says `pinned`. It is only for
   showing: `keep` is what protects a session from [trimming](storage.md). It is kept beside the log, as
   `keep` is, so pinning does not count as using a session.
+- **`worked`** names the [branches whose pull requests are the session's](github.md#the-branches-of-a-session), the last one last. `branch` is only what its folder is on now. What
+  `sessions.watch` tells of has it too.
+- **`sessions.started_from`** takes `id` and the `branch` of the pull request that the session was started from, which is then in `worked`. Only the app knows it, and the session has to be stored.
 - **`base` of `new`** is the branch that a new worktree starts from, in place of the one that the project is on. It is refused with
   `invalid` when the session gets no new worktree.
 - **`sessions.move_to_worktree`** takes the `id` of a stored session, and answers the `root` of its new worktree, the `cwd` in it, its `branch`,
@@ -209,7 +212,7 @@ A workspace is such a `root` with what the owner calls it.
 - **`workspaces.references`** takes `root` and the `typed` digits, and answers what `complete` does in a session for a `#`, for a message that starts one. It answers at once with
   what is known, and an app asks again while `reading` is there. A project that is not trusted has none.
 - **`workspaces.pulls`** takes `root` and answers `pulls`, the newest one of each branch: `branch`, `number`, `title`,
-  `state` (`draft`, `open`, `merged`, or `closed`), and `url`. The [`github` plugin](github.md#pull-requests-by-branch) looks them up. It is empty when
+  `state` (`draft`, `open`, `merged`, or `closed`), and `url`. An answer is kept for 5 minutes, and `refresh` asks again before that. The [`github` plugin](github.md#pull-requests-by-branch) looks them up. It is empty when
   the plugin is inactive there. The answer also has `repository`, as `owner/name`, and with no pull requests `why`: `off`, `untrusted`,
   `no_repository`, `signed_out`, `not_visible` for one that GitHub does not show to this sign-in, or `failed` with the `reason`.
 - **`pulls.list`** takes `root` and answers `pulls`, the open ones, at most 100, the one that changed last first. Each has `number`, `title`, `state`, `url`, `branch`, `fork` for one from another repository,

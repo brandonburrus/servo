@@ -28,6 +28,9 @@ pub(crate) struct Record {
     /// Whether the person pinned it, which only says where a list shows it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) pinned: bool,
+    /// The branch of the pull request that it was started from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) from_branch: Option<String>,
     /// What was removed, by kind.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) trimmed: BTreeMap<String, Trimmed>,

@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type * as Servo from "servo-protocol";
 import { describe, expect, test } from "vitest";
 import { Attachments, FROM_GITHUB } from "../src/model/attach";
@@ -8,6 +11,8 @@ import { Pulls, PullsView, activityOf, checksSay, codeOf, gatesOf, hunksOf, line
 import { Problem, type Server } from "../src/model/server";
 import { VIEW, listsOf } from "../src/model/sidebar";
 import { fromBranch, fromPull } from "../src/model/starts";
+import { Place } from "../src/model/place";
+import { SERVO, World, until } from "./world";
 
 const text = (it: string): Servo.PullText => ({ text: it });
 const summary = (more: Partial<Servo.OpenPull> = {}): Servo.OpenPull => ({
@@ -213,4 +218,73 @@ describe("signing in to GitHub", () => {
     github.cancel();
     expect(calls.length).toBe(1);
   });
+});
+
+/** The app's state against a real `servo rpc`, and a `gh` that knows two pull requests. */
+describe.skipIf(!SERVO)("the pull request of a session", { timeout: 60_000 }, () => {
+  const found = (number: number, ref: string, merged_at: string | null) => ({
+    number, title: `The pull request of ${ref}`, state: merged_at ? "closed" : "open", draft: false, merged_at,
+    head: { ref, repo: { id: 1 } }, base: { ref: "main", repo: { id: 1 } },
+  });
+  const commit = "git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty";
+
+  test("is one that it worked on, whatever branch the folder that it shares with others is on", () =>
+    World.with(
+      [
+        { to: "Look around", run: ["git log --oneline"] }, { to: "Look around", text: "Looked." },
+        { to: "Limit each key", run: [`${commit} -m Limit`] }, { to: "Limit each key", text: "Limited." },
+        { to: "Go on", text: "Went on." },
+      ],
+      "all",
+      async (world) => {
+        const git = (...args: string[]) => execFileSync("git", args, { cwd: world.project, stdio: "ignore", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } });
+        git("init", "-b", "main");
+        execFileSync("sh", ["-c", `${commit} -m Begin`], { cwd: world.project });
+        git("remote", "add", "origin", "https://github.com/acme/api.git");
+        // Somebody's work that was merged, on the branch that the folder is still on.
+        git("switch", "-c", "limit");
+        execFileSync("sh", ["-c", `${commit} -m Before`], { cwd: world.project });
+        const bin = join(world.home, "bin");
+        mkdirSync(bin);
+        const gh = join(bin, "gh");
+        writeFileSync(join(world.home, "pulls.json"), JSON.stringify([found(7, "limit", "2026-12-01T00:00:00Z"), found(8, "sheds", null)]));
+        writeFileSync(gh, `#!/bin/sh\ncase "$*" in *'pulls?state=all'*) cat '${world.home}/pulls.json';; *) echo '{}';; esac\n`);
+        chmodSync(gh, 0o755);
+        world.env.PATH = `${bin}:${world.env.PATH}`;
+        await new Promise((done) => setTimeout(done, 1100));
+
+        const desk = await world.desk();
+        const place = new Place(desk);
+        const root = await desk.add(world.project);
+        const begins = async (text: string, last: string, pull: string | null = null) => {
+          if (pull) place.newFrom(root, { cwd: world.project }, pull);
+          else place.new(root);
+          const it = place.conversation!;
+          place.view!.write(text);
+          place.view!.send();
+          await until("it is open or asks", () => it.stage.is !== "new" && it.stage.is !== "opening");
+          if (it.stage.is === "needs" && it.stage.need.kind === "trust") it.again({ trust: { accept: true, digest: it.stage.need.digest } });
+          await until(`${last} is said`, () => it.transcript.rows.some((row) => row.kind !== "fold" && row.block.kind === "reply" && row.block.markdown === last));
+          await until("it is listed", () => !!it.session && !!desk.item(it.session));
+          return it;
+        };
+        const reads = await begins("Look around", "Looked.");
+        const works = await begins("Limit each key", "Limited.");
+        const shown = () => [reads, works].map((it) => [it.pull?.number, desk.item(it.session!)?.pull?.number]);
+        await until("the pull request is there", () => works.pull !== null);
+        expect(shown()).toEqual([[undefined, undefined], [7, 7]]);
+        // The menu of branches is about the branch.
+        expect(reads.pullHere?.number).toBe(7);
+
+        // It stays when the folder goes back.
+        git("switch", "main");
+        await desk.list();
+        expect(shown()).toEqual([[undefined, undefined], [7, 7]]);
+
+        const from = await begins("Go on", "Went on.", "sheds");
+        await desk.list();
+        expect([from.pull?.number, desk.item(from.session!)?.pull?.number]).toEqual([8, 8]);
+        await until("Servo has written it down", () => desk.row(from.session!)?.worked?.[0] === "sheds");
+      },
+    ));
 });

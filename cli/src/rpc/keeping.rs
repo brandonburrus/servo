@@ -10,8 +10,8 @@ use servo_agent_core::{SessionStore, storage};
 use servo_agent_sdk::protocol::rpc::{
     ArchiveSession, DeleteSession, ExportSession, ForkAnswer, ForkSession, ForkTaken, FoundRow,
     FoundSessions, KeepSession, NewFork, PinSession, ReadDeletion, ReadForkChanges, ReadForkFile,
-    RenameSession, SearchSessions, SeeSession, SessionExported, SessionRenamed, TakeFork,
-    TellOwner, UntakeFork,
+    RenameSession, SearchSessions, SeeSession, SessionExported, SessionRenamed, StartFromPull,
+    TakeFork, TellOwner, UntakeFork,
 };
 use servo_agent_sdk::{
     Deleted, Deletion, EmptyResult, Error, ErrorCode, ExportRequest, FileDiff, ForkChanges,
@@ -120,6 +120,15 @@ pub(super) async fn pin(app: Arc<App>, asked: PinSession) -> Result<EmptyResult>
     beside(move || {
         let store = SessionStore::new(&app.home);
         done(storage::pin(&store, &asked.id, asked.pinned).map_err(stored::refused))
+    })
+    .await
+}
+
+pub(super) async fn started_from(app: Arc<App>, asked: StartFromPull) -> Result<EmptyResult> {
+    beside(move || {
+        let store = SessionStore::new(&app.home);
+        let said = storage::start_from(&store, &asked.id, &asked.branch);
+        done(said.map_err(stored::refused))
     })
     .await
 }

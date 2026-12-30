@@ -289,6 +289,7 @@ export class Desk extends Store implements Listener {
       for (const row of running) this.put(row);
       // One may have been named while it was read.
       for (const it of this.conversations.values()) if (it.handle && it.title) this.marksTitle(it);
+      for (const it of this.conversations.values()) this.startedFrom(it);
       this.workspaces = workspaces;
       this.problem = null;
       this.isListed = true;
@@ -320,6 +321,17 @@ export class Desk extends Store implements Listener {
     this.regroup();
   }
 
+  /** Have Servo write down which pull request a session was started from, now that it is stored. */
+  private startedFrom(it: Conversation) {
+    const { session: id, fromPull: branch } = it;
+    const row = id && this.rows.get(id);
+    if (!row || !branch) return;
+    if (row.worked?.includes(branch)) return void (it.fromPull = null);
+    // Its row shows it at once. It is said again with the next list when that did not work.
+    this.rows.set(id, { ...row, worked: [branch, ...(row.worked ?? [])] });
+    this.server.call("sessions.started_from", { id, branch }, () => {});
+  }
+
   /** Whether the row is known. One that is not has to be listed. */
   private put(running: Servo.RunningRow): boolean {
     const row = this.rows.get(running.id);
@@ -328,7 +340,7 @@ export class Desk extends Store implements Listener {
     const open = this.conversations.get(running.id);
     this.rows.set(running.id, {
       ...row, running: running.running, title: (open?.handle ? open.title : null) ?? running.title ?? row.title ?? null, cwd: running.cwd,
-      root: running.root ?? row.root ?? null,
+      root: running.root ?? row.root ?? null, worked: running.worked ?? [],
       // Going on in one brings it back, and what it came to before is no news any more.
       archived: false, ended: null,
     });
@@ -337,6 +349,7 @@ export class Desk extends Store implements Listener {
 
   private sessionsChanged(change: Servo.SessionsChanged) {
     // One can end before the list had it, such as a short one of a terminal.
+    const isOver = change.changed.some((it) => it.worked?.length && it.running.state === "idle" && this.rows.get(it.id)?.running?.state !== "idle");
     const isAllKnown = change.changed.map((it) => this.put(it)).every(Boolean) && change.removed.every((id) => this.rows.has(id));
     for (const id of change.removed) {
       const row = this.rows.get(id);
@@ -351,6 +364,8 @@ export class Desk extends Store implements Listener {
     }
     if (isAllKnown) this.regroupSoon();
     else void this.list();
+    // The turn may have opened a pull request, or changed one.
+    if (isOver) for (const it of change.changed) if (it.worked?.length) this.pullsOf(it.root ?? it.cwd).readBranches(true, true);
     for (const row of change.changed) {
       const shown = this.conversations.get(row.id);
       if (!shown) continue;
@@ -540,7 +555,7 @@ export class Desk extends Store implements Listener {
     this.regroupSoon();
   }
   private pullIn = (row: Servo.SessionRow): Item["pull"] => {
-    const it = this.repositories.get(rootOf(row))?.of(row.branch ?? null);
+    const it = this.repositories.get(rootOf(row))?.ofWork(row.worked);
     return it ? { ...it, isMerging: !!this.conversations.get(row.id)?.mergeOf(it.number)?.on } : null;
   };
 

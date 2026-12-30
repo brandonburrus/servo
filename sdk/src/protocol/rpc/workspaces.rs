@@ -88,13 +88,21 @@ impl Workspace {
 pub struct ListPulls {
     /// As [`Workspace::root`] has it, or a worktree of one.
     pub root: PathBuf,
+    /// Ask GitHub now, and do not take what it said within the last 5 minutes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refresh: bool,
 }
 
 impl ListPulls {
     #[must_use]
     pub fn new(root: PathBuf) -> Self {
-        Self { root }
+        Self {
+            root,
+            refresh: false,
+        }
     }
+
+    with_fields!(with_refresh => refresh: bool);
 }
 
 /// Find the issues and pull requests that finish a number, as `complete` does in a session, for

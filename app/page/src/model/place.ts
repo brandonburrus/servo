@@ -156,9 +156,9 @@ export class Place extends Store {
     this.toField();
   }
   /** A new session in `root` that goes on from what is there: a branch, a pull request, or a worktree. */
-  newFrom(root: string, at: From) {
+  newFrom(root: string, at: From, pull: string | null = null) {
     this.new(root);
-    this.conversation?.startsFrom(at);
+    this.conversation?.startsFrom(at, pull);
     this.toField();
   }
   /** The same from the branch of a pull request, when this computer has it. */
@@ -167,7 +167,7 @@ export class Place extends Store {
     try {
       const from = fromPull(await desk.server.ask("workspaces.branches", { folder: root }), pull);
       if ("why" in from) desk.manage.tell(from.why);
-      else this.newFrom(root, from);
+      else this.newFrom(root, from, pull.branch);
     } catch (error) {
       desk.manage.fails(error);
     }

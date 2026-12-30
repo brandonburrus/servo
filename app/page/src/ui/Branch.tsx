@@ -49,7 +49,7 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
     place.toField();
   };
   const here = at.branchHere;
-  const pull = at.isNew ? null : at.pull;
+  const pull = at.isNew ? null : at.pullHere;
   const rows: Servo.BranchRow[] = now?.branches ?? [];
   // The branch that the folder is on comes first, also when the new worktree starts from another.
   const all = [...(now?.current ? [{ name: now.current, age: "", remote: false }] : []), ...rows];
