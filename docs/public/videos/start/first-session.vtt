@@ -1,0 +1,46 @@
+WEBVTT
+
+00:00.400 --> 00:02.590
+Ready for your first session with Servo?
+
+00:02.590 --> 00:03.962
+Let's go through it together.
+
+00:04.610 --> 00:07.373
+Open a terminal in your project, and start Servo.
+
+00:07.820 --> 00:10.990
+The first time, it asks if you trust this project.
+
+00:10.990 --> 00:12.614
+If you know the code, say yes.
+
+00:13.220 --> 00:14.750
+Now ask for something.
+
+00:14.750 --> 00:17.890
+A question about your code is a good, safe way to start.
+
+00:18.340 --> 00:20.970
+While Servo works, you can see what it's doing.
+
+00:20.970 --> 00:23.201
+Then you get your answer, in plain language.
+
+00:25.140 --> 00:26.430
+Curious what it ran?
+
+00:26.430 --> 00:28.825
+Press Ctrl+O, go up, and open the step.
+
+00:30.420 --> 00:32.670
+When you're finished, type /quit.
+
+00:32.670 --> 00:35.290
+Servo saves your session, so nothing is lost.
+
+00:35.890 --> 00:38.725
+To pick up where you left off, run servo -r.
+
+00:39.690 --> 00:42.176
+That's all you need to get going. Have fun building!

@@ -1,0 +1,43 @@
+WEBVTT
+
+00:00.400 --> 00:03.448
+Servo needs a model to think with, so let's connect one.
+
+00:04.100 --> 00:06.010
+Servo doesn't come with a model.
+
+00:06.010 --> 00:09.130
+You bring one, from a provider you already use.
+
+00:09.130 --> 00:11.519
+Start Servo, and it walks you through the setup.
+
+00:11.970 --> 00:13.760
+First, pick your provider.
+
+00:13.760 --> 00:16.978
+If Servo finds a key on your computer, it points that out.
+
+00:17.430 --> 00:18.880
+Then confirm the key.
+
+00:18.880 --> 00:21.671
+Servo checks that it works, and that costs you nothing.
+
+00:22.120 --> 00:23.670
+Next, choose a model.
+
+00:23.670 --> 00:27.147
+Don't worry about getting it perfect. You can switch at any time.
+
+00:27.590 --> 00:30.680
+Last, decide who checks commands before they run.
+
+00:30.680 --> 00:33.166
+If you're not sure, go with the recommended one.
+
+00:33.770 --> 00:36.916
+And that's it. Say something short, to see that it answers.
+
+00:38.720 --> 00:41.480
+Servo is ready. Next up: your first session.

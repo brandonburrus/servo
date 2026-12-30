@@ -1,0 +1,518 @@
+---
+title: Sandbox
+description: "The base sandbox plugin: a sandbox-exec executor on macOS, loopback egress broker, denial audit, and sandbox status."
+order: 40
+---
+
+`sandbox` is the base sandbox plugin. Its first executor is `macos`, which runs
+each command under `/usr/bin/sandbox-exec` with a generated Seatbelt profile,
+and is the default executor on macOS.
+
+## Contributions
+
+- The `macos` executor factory, registered under the id `macos` and selected by
+  `sandbox.mode` (available only on macOS).
+- Detection of what a command was refused, and grants that widen the profile for
+  one command.
+- A loopback HTTP/CONNECT egress broker for sessions whose effective
+  `sandbox.network.mode` is `allowlist`.
+- Metadata-only network denial audit records with redacted host, reason, and
+  command id: a `plugin.event` session event with `kind: "network.denied"` and
+  lines in `<servo_home>/logs/network-denials.jsonl`, written to a private
+  `0700` directory and `0600` file without following symlinks. A failed append
+  emits a `warning` event with code `sandbox.audit` carrying a redacted message.
+
+The [`/sandbox`](/reference/slash-commands/sandbox/) slash command, which shows
+these limits, belongs to the `commands` plugin, so it stays when `sandbox` is
+disabled.
+
+## Availability
+
+The executor is available when the host is macOS and `/usr/bin/sandbox-exec`
+exists. Otherwise its availability check reports one of:
+
+- `the macos executor runs only on macOS`
+- `/usr/bin/sandbox-exec` is not installed
+
+`servo sandbox status` and session startup show that reason. On other platforms
+the default `sandbox.mode` is `none`, so the plugin sits idle.
+
+## Confinement
+
+The generated profile starts from `(deny default)` and then allows:
+
+- reading files generally, except the protected paths below and
+  `sandbox.read_deny`, which are denied for reads; protected paths are denied
+  for both reads and writes;
+- writing the workspace, the current command's private session scratch
+  directory `<session>/tmp/` (exported as `TMPDIR`), linked-worktree Git history
+  where a commit needs it, [package caches](#package-caches), and `/dev/null`. Other temporary directories,
+  including shared `/private/tmp`, and `/dev/tty` are not writable;
+- process creation, signalling only processes in the same sandbox, and the
+  system services commands need to start: `sysctl-read` and a fixed
+  `mach-lookup` allowlist for the system logger, notification center,
+  preferences, and Open Directory services, and in an open network for the two
+  services that check certificates. `/dev/random` and `/dev/urandom`
+  are readable;
+- looking into processes in the same sandbox only (see
+  [Other processes](#other-processes));
+- network according to `sandbox.network` (below).
+
+### Protected paths
+
+Protected paths are denied for read and write. The user's home (`HOME`, falling
+back to the account home when unset or empty) contributes `~/.ssh`, `~/.gnupg`,
+and `~/Library/Keychains`; the Servo home (`SERVO_HOME`, defaulting to
+`~/.servo`) contributes `secrets.json`, `credentials.json`, `deleted`, `run`,
+`locks`, `packages-data`, and every `*.lock` file directly in it.
+
+Three kinds of file in `~/.ssh` can be read, because `ssh` and git read them before they
+ask for a key: `config`, `known_hosts`, and public keys (`*.pub`). The folder cannot be
+listed.
+
+These can be read and never written, whatever a rerun grants:
+
+- In the Servo home: `config.json`, `keybinds.json`, `trust.json`, `trust-files.json`,
+  `grants.json`, `workspaces.json`, `sessions`, `usage`, `history`, `logs`,
+  `automations`, and `plugins`, which holds [memory](/reference/built-in-plugins/memory/).
+  Lock files in these folders cannot be read.
+- The resolved user config file, wherever `SERVO_CONFIG` points. The `.lock` file beside it
+  cannot be read.
+- The shared user config, `~/.agents/servo.json`.
+
+A hard link to one of them is refused too. An entry of `sandbox.read_deny` that names one,
+or `~/.ssh`, closes it for reading. The session's own directory stays readable.
+
+`sandbox.read_deny` adds read-denied paths. The
+[defaults](/reference/configuration/sandbox-and-permissions/#sandbox) are credential files,
+shell and prompt histories, and the folders of common browsers. Setting it replaces those
+defaults; project layers append, and protected paths remain denied whatever the list says.
+
+A `read_deny` path, anything under it, and the folders above it cannot be moved
+or removed, though a command can still write to it in place where writes are
+allowed. A folder that holds a protected or `read_deny` path cannot be cloned
+with `clonefile`; cloning any other readable file or folder works. Files copied,
+cloned, or linked elsewhere outside the sandbox are not covered.
+
+A symbolic link on the way to a protected or `read_deny` path cannot be moved,
+removed, or replaced. A link inside a listed folder is not followed, so what it
+leads to needs its own entry.
+
+Paths are canonicalized through their longest existing prefix, so an absent
+protected path is still denied, then deduplicated. The current command's own
+session directory is readable after the protected denies, except its host-owned
+state (`blobs`, `outputs`, `bin`, `run`, `jobs`, `plugins`, `meta.json`,
+`meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `usage.json`, `usage.json.tmp`, `lock`, `dropped`,
+`dropped.tmp`, `reaped`, `reaped.tmp`, `unsaved`, and `storage.json`), which
+stays write-denied. Its `lock` cannot be read either.
+
+The whole Servo home is write-denied except that private session scratch and the
+session's own worktree, so `cache` (the models.dev prices a cost limit is
+computed from) cannot be written, renamed, or replaced even when the Servo home
+is inside the workspace.
+
+The worktree exception applies when the working directory is in a linked worktree
+under `<servo_home>/worktrees` that its repository points back at. It covers the
+working directory only, and the protections on that directory still hold. A
+linked worktree anywhere else in the Servo home, and the `worktrees` folders
+above one, stay read-only.
+
+Servo will not resume or reload a session when a symbolic link has taken the place
+of its directory or a folder above it, because commands would then write wherever
+the link leads. Links in `/`, such as `/tmp` and `/var`, do not count. Remove a
+link you did not make. If you moved the directory yourself, start a new session
+where it is now.
+
+### Package caches
+
+While the network mode is `open`, commands can also write what a package manager keeps of
+its downloads. No other mode, no read-only session, and no
+[run that starts without a network](/reference/built-in-plugins/automations/#what-a-run-gets) gets this.
+
+| Tool | Where it writes | Set through |
+|---|---|---|
+| npm, npx | `<servo_home>/package-cache/npm` | `npm_config_cache` |
+| pip | `<servo_home>/package-cache/pip` | `PIP_CACHE_DIR` |
+| uv, uvx | `<servo_home>/package-cache/uv` | `UV_CACHE_DIR` |
+| Go | `<servo_home>/package-cache/go/pkg/mod` and `go-build` | `GOMODCACHE`, `GOCACHE` |
+| Bun | `<servo_home>/package-cache/bun` | `BUN_INSTALL_CACHE_DIR` |
+| Deno | `<servo_home>/package-cache/deno` | `DENO_DIR` |
+
+All sessions share `package-cache`, and nothing outside the sandbox uses it. The usual cache
+of each tool, such as `~/.npm`, stays read-only, because an MCP server that starts with `npx`
+runs what it finds there. You can delete the folder at any time.
+
+Cargo has no cache of its own in the sandbox. Commands can read `~/.cargo` and not write it, so a
+build whose crates are already there runs without a question. When it needs a new crate, Servo asks
+once. Allowing it lets that one command write `~/.cargo/registry` and the lock file
+`~/.cargo/.package-cache`. For a crate from a Git repository, Servo asks to run the command without
+the sandbox. You can run `cargo fetch` in your own terminal first to avoid either question.
+
+If `package-cache` is a symbolic link, it stays closed. pnpm, Gradle, Maven, and tools that install
+programs for you, such as `cargo install`, write elsewhere, so Servo asks for them.
+
+### Git metadata
+
+Writes to Git metadata (`config`, `config.worktree`, `hooks`, and `commondir`)
+are denied under every granted root's `.git` entries, nested repositories and
+submodules, and a worktree's resolved `gitdir` and `commondir` targets.
+
+A linked worktree workspace also allows writes to its own git directory and the
+repository's `objects`, `refs`, `logs`, and `packed-refs`, when the repository
+points back at the workspace. In any checkout, the `worktrees` directory and its
+entries cannot be created, renamed, or removed, and each worktree's `config`,
+`config.worktree`, `hooks`, `commondir`, and `gitdir` are write-denied.
+
+So a commit works in a linked worktree, while the main checkout's index and other
+worktrees stay read-only. `git worktree add`, `git worktree remove`, and `git gc` are
+refused there.
+
+### Project files and session state
+
+Literal entry denies keep protected paths, own-session state, and their writable
+ancestors from being renamed, removed, or replaced even when the surrounding
+path would otherwise allow them. Host-side session and audit file opens refuse
+symlinks.
+
+`.servo.json` files from the project root to the working directory, the `.mcp.json` of the
+project root, and files of either name anywhere under the working directory are
+write-protected. So a sandboxed command cannot add project configuration that Servo would
+later act on outside the sandbox.
+`.zed/settings.json` files are protected the same way, because an editor can read MCP
+servers from one and [send them to Servo](/reference/commands/acp/#mcp-servers).
+
+Each of these files in a folder from the nearest directory holding `.git` down to the
+working directory (the working directory alone outside a repository) gets a
+literal write deny, whether or not the file exists, as the root's `.mcp.json` does. A
+regex deny covers `.servo.json`, `.mcp.json`, and `.zed/settings.json` at any depth below
+the working directory.
+
+The denies come after every allow, so a grant does not lift them. A file with a
+different name, such as `x.servo.json`, is not protected. Moving a whole
+directory that already holds one into the working directory is not stopped.
+
+### Environment
+
+Before a `bash` command starts, Servo passes only inherited environment variables matching
+`sandbox.env_allow`; provider credentials named by `api_key_env` and
+`bash.env_strip` names are removed after the filter. Servo then sets its own
+variables, including the session-private `TMPDIR`. This filter applies in every sandbox
+mode. See [configuration](/reference/configuration/sandbox-and-permissions/#sandbox) for the default
+list and project narrowing.
+
+### Sockets
+
+In every mode, including `open`, the profile allows a connection to the
+dispatcher's Unix socket (`SERVO_SOCKET`) when the command has that variable, so
+command shims can call back into Servo. That is not external network access.
+
+The socket lives under the write-denied `$SERVO_HOME/run/servo-<uid>/`, or in
+`/tmp/servo-<uid>/` when the primary path is too long, unavailable, or lacks a
+UTF-8 servo home. The socket path itself is write-denied; when it is in shared
+`/tmp`, the per-user directory is write-denied as both a path and a literal so a
+command cannot unlink or replace it.
+
+`open` mode also allows the macOS DNS socket (`/private/var/run/mDNSResponder`),
+so commands can resolve host names.
+
+### File entries
+
+The profile also denies the files named by the `ask` and `deny` entries of
+[`permissions.files`](/reference/configuration/sandbox-and-permissions/#command-and-file-globs),
+so a script that no entry sees cannot reach them either:
+
+- The denies are patterns, so a file made later is covered, and they come after
+  every allow. They add to `sandbox.read_deny` and the protected paths, and
+  remove neither.
+- A matched file cannot be renamed, removed, or hard-linked, and neither can a
+  named folder that leads to it. For `db/**/*.sql`, no folder below `db` can be
+  moved out.
+- A glob that starts with `**` holds in every place the command can write, the
+  session's `tmp/` included. One that names everything, such as `**`, leaves
+  `tmp/` to temporary files.
+- A `read` entry covers what a file holds. Listing its folder still works.
+- A command that runs in another checkout is held to the entries as read from
+  both that checkout and the session's.
+- A file allowed for one line, or for the session, is left out of its `ask` deny
+  for that run. It is never added as an allow, so the rest of the policy still
+  decides.
+- A command typed with `!` runs without these denies.
+
+An entry the sandbox cannot hold, such as one longer than 1024 bytes, stops the
+session from starting with
+`the macos sandbox cannot hold the file rule <glob>: <reason>`.
+
+## Other processes
+
+Each command has a sandbox of its own. The profile denies reading process
+arguments and environment (`sysctl-read` of `kern.procargs*`) and process
+details (`process-info-pidinfo`), then allows the second again for processes in
+the same sandbox. Both denies are needed, because macOS answers for the
+arguments when either rule allows.
+
+| From inside a command | Result |
+|---|---|
+| Arguments and environment of a process it started | Readable |
+| Those of Servo, your programs, or another command | Refused |
+| `lsof` and other tools that look into processes | List only what the command started, so `lsof` can print nothing for a port that is in use |
+| `netstat -anv` | Still names the process behind a port |
+| `launchctl print` | Refused, so `launchctl setenv` values stay hidden |
+
+Without a sandbox none of this holds. A command can then read the environment of your
+other programs, Servo included, so keeping a key out of the command's own environment
+does not hide it. That covers `sandbox.mode: "none"` and a rerun without the sandbox.
+
+`ps` and `top` do not run inside the sandbox, because they are setuid.
+
+## Denial detection
+
+Every deny rule of a command's profile, `(deny default)` included, carries a
+random tag, which macOS writes to the unified log with each refusal. Each
+session's executor follows one `/usr/bin/log stream` filtered to sandbox
+messages carrying its tag, started before its first command.
+
+After a command fails, or succeeds while an `ask` file entry exists, the executor
+causes a tagged refusal of its own and reads the stream until that appears, so
+earlier refusals have been read. Only file and network refusals count, and a
+refused `/dev/tty` does not. A refused process lookup is never asked about. In
+`allowlist` mode, the destinations the broker refused are tracked against the
+command's proxy credential and reported without the log.
+
+If the log stream cannot be started or stops, the executor emits one `warning`
+with code `sandbox.audit` and reports no kernel refusal for the rest of the
+session. Servo then offers no rerun for file or direct network refusals, and commands
+stay confined. Reading the log has been verified for an administrator account only.
+
+## Reruns
+
+When a command fails and the sandbox refused something while it ran, Servo can run the
+whole command once more with more access. In a session it asks you first, for a command
+you typed with `!` too. It asks only when the command exits unsuccessfully on its own,
+so not after a timeout or an interrupt, and not when the command succeeded despite a
+refusal.
+
+The question lists what was refused and shows the whole sanitized command in a box
+that scrolls with `PageUp` and `PageDown`.
+
+| Choice | Effect |
+|---|---|
+| `Deny` | The command is not run again. It comes first, so a stray `Enter` grants nothing. |
+| `Allow once: ...` | It runs again with a [narrow grant](#what-a-narrow-grant-adds). |
+| `Run once without the sandbox` | It runs again with no confinement, including access to protected paths. |
+
+`Run once without the sandbox` is withheld until you scroll through a command that does
+not fit. It is not offered at all when a file that a `deny` entry of `permissions.files`
+guards is among the refusals.
+
+A command is rerun at most once, and an approval never applies to a later command.
+Anything the command did before the refusal happens a second time. The model sees one
+result, which starts with a note that says what was refused and what the second run was
+given.
+
+`permissions.commands` entries do not answer this question. A stop at a file that an
+`ask` entry guards gets [its own question](/docs/use/permissions/#when-file-rules-are-checked)
+first, and each such file is asked about in turn.
+
+When a rerun with a grant or without the sandbox ends, Servo kills its process group, so
+a background process does not keep the access. A process that detaches into a new
+session with `setsid` outlives that.
+
+### What a narrow grant adds
+
+- **A refused write** normally makes its parent folder writable, so lock and temporary
+  files written beside it are covered. Only the refused path itself is added when that
+  folder is or holds home or a writable, protected, or write-denied root, or when it
+  holds `.git` or `.servo.json`.
+- **A refused destination in `allowlist` mode** is added to that command's proxy
+  credential, which is revoked when the command ends. It must name a host and an
+  explicit port and not be a wildcard, and no hostname deny rule may be configured.
+  This reaches proxy-aware HTTP and HTTPS clients only.
+- **The network is never opened.** A direct connection that the sandbox refused,
+  including every connection while `network.mode` is `off`, has no narrow grant.
+
+Added write paths are placed before the profile's write allows, and every protection
+and write deny comes after them. Protected paths, host-owned state, `.servo.json`, and
+Git metadata in a granted folder stay closed.
+
+### When no narrow grant is offered
+
+One of these among the refusals withholds the narrow choice:
+
+- A protected path, a file read, or a clone of a folder that holds something unreadable.
+- A write to a `read_deny` path, or moving or removing a folder that holds one.
+- Git metadata, `.servo.json`, or anywhere in shared temporary space.
+- A write inside a protected, writable, or write-denied root, such as Git hooks and
+  configuration in the workspace.
+- A direct network connection, or a destination that a deny rule covers.
+- Another program's Unix socket.
+
+In the terminal it is also withheld when it would name more than three paths and hosts.
+The question then says how many there are.
+
+A file that a `deny` entry guards is never part of a grant. A narrow choice can still
+cover the other refusals. When there is none, Servo asks nothing and the command is not
+rerun.
+
+### Reruns with nobody to ask
+
+`servo run` without `--detach` never waits for an answer, and an agent's refusals are
+not asked about either. `permissions.approval.headless` decides:
+
+| Policy | Effect |
+|---|---|
+| `never` (default) | The command is not rerun. |
+| `always` | The command is rerun once with the narrow grant, only when every folder it would write is inside `permissions.approval.roots` and every host is covered by `permissions.approval.hosts`. It never runs unsandboxed or opens the network. |
+
+- Both lists start empty and cover nothing, so `always` alone approves nothing.
+- `servo run --approve never|always` sets the policy for one run and uses the same
+  lists. `--approve always` is refused from a command the model runs.
+- The policy never answers a permission question or opens a file that
+  `permissions.files` guards.
+- A project file cannot set the policy or the lists.
+- An agent follows the policy and lists of the session that started it.
+
+[Headless reruns](/reference/configuration/sandbox-and-permissions/#headless-reruns) shows the
+settings, and [`/sandbox`](/reference/slash-commands/sandbox/) shows the policy, the
+lists, and every rerun the session was allowed.
+
+### Lines that read a secret
+
+Commands in the sandbox cannot reach the keychain, so a `!` line that names
+`servo secret get` would fail to read. In a pipeline it would not even fail: the status
+is the last program's, and that program would receive nothing. Servo asks before such a
+line runs:
+
+| Choice | Effect |
+|---|---|
+| `Deny` | Nothing runs. |
+| `Run once without the sandbox` | The whole line runs with no confinement, including any script it calls. |
+
+Servo reads the words of the line, so it does not ask about a read hidden in a script, a
+variable, or an alias.
+
+## Network policy
+
+| `network.mode` | Behavior |
+|---|---|
+| `off` (alias `deny`) | Deny all IP network except the dispatcher socket. |
+| `allowlist` | Deny direct egress; start a loopback HTTP/CONNECT broker and allow connections to it only, plus the dispatcher socket. |
+| `open` (default) | Allow direct inbound and outbound IP network with no host filter, plus the DNS and dispatcher sockets. User configuration only; combining it with deny rules is a configuration error. |
+
+When `mode` is not set, the policy is `open`, or `allowlist` if `allow` or `deny` has a
+rule. That holds for a rule in a project's file too.
+
+Rules take `host`, `host:port`, or `[ipv6]:port`. A leading `*.` matches strict
+subdomains, and port `0` is rejected.
+
+`sandbox.network.listen` and `sandbox.network.connect` are user-only lists of local ports.
+A job that names a listen port with `job start --port` may bind and accept on it once
+allowed, and a server others could reach is ended with its reason. In `open` mode any
+command may listen; a command may connect
+to a connect-listed port in `off` and `allowlist` modes, through the broker where one runs.
+Deny rules still win, and Servo's own port is always refused.
+
+In `allowlist` mode the broker binds `127.0.0.1:0` for the session. On each
+command spawn, the executor mints a fresh 24-byte random credential scoped to
+that command, sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lowercase
+forms to `http://servo:<token>@127.0.0.1:<port>`, replaces inherited values, and
+removes every `no_proxy` /`NO_PROXY` variant; it never sets `NO_PROXY`, because
+a proxy bypass would escape the allowlist. Requests without a valid credential
+get `407`.
+
+A destination outside the effective allowlist or inside the deny list is refused
+and audited; deny rules win over allow rules. IP literals are canonicalized,
+treating IPv4-mapped IPv6 addresses as IPv4.
+
+The broker caps active handlers at 128 (returning `503` and closing beyond the
+cap), limits request headers to 32 KiB, and applies a 30-second read/write
+timeout to handler I/O. Upstream connections share a 30-second dial deadline,
+dialled in short slices that observe shutdown, and transient accept errors are
+retried with bounded backoff while stopping on shutdown.
+
+HTTPS goes through a `CONNECT` tunnel, which needs an allow rule with an
+explicit port, such as `api.github.com:443`. A rule without a port does not open
+a tunnel, so `CONNECT` to that host is refused with `403` and audited.
+
+A deny rule that names a host (not an IP address) makes Servo refuse every HTTPS
+connection with `403`, because it cannot check the hostname inside the encrypted
+tunnel. IP-literal deny rules are checked against every resolved address before
+connecting.
+
+Plain HTTP accepts only `http://` absolute-form, origin-form, or `*` targets
+with a valid `Host`. It rejects other targets and malformed headers with `400`,
+validates the authority, and rewrites `Host` to the checked destination.
+
+It strips hop-by-hop headers (including `Connection`-listed tokens) and client
+proxy headers, forwards `Content-Length` or chunked bodies, and rejects
+conflicting or unsupported framing.
+
+It supports `Expect: 100-continue` by sending the `100 Continue` interim response
+before relaying the body. Other expectations get `417`, and `Expect` is stripped
+upstream. Each connection handles one request with `Connection: close` before
+relaying the response body.
+
+DNS and raw non-HTTP egress from a command are not proxied and fail closed.
+
+`servo sandbox status` reports `egress broker: per-session loopback` in
+`allowlist` mode without starting a broker or minting credentials; a running
+session's posture reports the actual `127.0.0.1:<port>` address. An executor
+that does not override `posture()` reports its info with an `open` policy and
+empty rules, no broker, and `hosted_boundary_outside_containment` equal to its
+sandboxed flag; `none` reports the workspace and `false`.
+
+Denial records carry only metadata: timestamp, destination host, destination
+port, reason, and the session and command ids when known. Host, reason, and
+command id are redacted with the session's redactor before the event or audit
+line is written. Paths, query strings, headers, and bodies are never recorded.
+
+Audit lines live at `<servo_home>/logs/network-denials.jsonl` in a real `0700`
+directory, opened as a `0600` file without following symlinks. When the file
+reaches 5 MiB it becomes `network-denials.jsonl.1`, in place of the one before it,
+so the two take at most 10 MiB.
+
+A failed append emits a `warning` event with code `sandbox.audit`; a sink-less
+executor prints the redacted warning to stderr.
+
+## Hosted commands
+
+Commands executed inside the harness run in the sandbox. Hosted plugin commands
+that the harness invokes over its hosted boundary run outside this containment;
+`servo sandbox status` and `/sandbox` both say so. `servo sandbox status` opens
+no session, so it always reports `escalation_grants: 0`; `/sandbox` lists what a
+session was granted. File entries do not hold for hosted commands.
+
+## Limits
+
+- Reads are broadly allowed outside the protected and `read_deny` paths. The sandbox
+  restricts writes, credential and history paths, process signalling, and egress where
+  `network.mode` limits it. It is
+  not a file confidentiality boundary for the rest of the home directory, and in the
+  default `open` mode a command can send what it reads to any address.
+- A project's stdio MCP servers and command hooks run in the sandbox, unless your user
+  config lets one out. Your own MCP servers and hooks run on the host with your user's
+  rights, and requests to a remote server leave from the host instead of
+  through the proxy, so `sandbox.network` governs neither.
+- `SERVO_BASH`, which hides `servo secret` from commands the model starts and not from
+  one you run with `!`, is a guardrail rather than a security boundary. The executor's
+  confinement and the OS keychain's access controls are the boundary.
+- Disabling the `sandbox` plugin while `sandbox.mode` still resolves to `macos` makes
+  startup fail. Set `mode: "none"` in user configuration to opt out.
+
+## Settings
+
+`sandbox` is a shared block between the host and the plugin. The host owns
+`mode`, `network`, `read_deny`, and `env_allow` (user-level, with the
+project-narrowing rules in [config.json](/reference/configuration/sandbox-and-permissions/#sandbox)),
+and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys.
+The plugin declares no settings of its own, and unknown keys are rejected. See
+[config.json](/reference/configuration/sandbox-and-permissions/#sandbox).
+
+## Related
+
+- [Sandbox](/docs/use/sandbox/)
+- [How Sandboxing and Trust Work](/docs/understand/sandboxing-and-trust/)
+- [Harness Built-ins](/reference/built-in-plugins/)
+- [servo sandbox](/reference/commands/sandbox/)
+- [`/sandbox`](/reference/slash-commands/sandbox/)
+- [Configuration](/reference/configuration/sandbox-and-permissions/#sandbox)
+- [Servo SDK: providers and executors](/reference/plugin-sdk/providers/)

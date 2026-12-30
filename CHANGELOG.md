@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-30
+
+### Added
+
+- **A GitHub Action.** `getservo/servo-action` runs a Servo task in a workflow: on a button, on a
+  schedule, or when a member opens an issue. You get the answer, the cost, and the changes back,
+  and a second job without a model can post them as a comment or a draft pull request.
+- **Learn from finished sessions.** With reflection on, Servo reads a session again once it has
+  rested for three hours, and saves corrections, rules, and facts you typed as memories for the
+  next one. `/reflect` shows what it learned, and `u` undoes it. Reflection is experimental and
+  off by default. Your sessions go to a model, for at most $1 a day unless you change that. Turn
+  it on with `/reflect setup`.
+- **Approve what reflection learns.** Set `memory.approve` to `reflection` to have each of its
+  changes wait for you in `/memory`, or to `both` to hold those of the model as well.
+- **Take a provider's key from a file.** `SERVO_API_KEY_FILE` names a file that Servo reads once
+  when it starts and then removes. The key stays in its memory, and no command gets it. To use
+  it, set `api_key_env` of the provider to `SERVO_API_KEY`.
+- **Videos in the docs.** Each of the four Getting Started pages has a short video, with captions.
+  `servo docs` links to them.
+
+### Changed
+
+- **Breaking: plugins must be rebuilt for 0.28.** Plugins and applications built against
+  `servo-agent-sdk` 0.27 need to depend on 0.28 and be rebuilt to work with this release. Code
+  that builds `PermissionAnswer::Deny` also has to set its new field `keyed`.
+- **`servo github sign-in` opens the page for you.** GitHub's page opens in your browser, and
+  Servo says that it waits and for how long. Over `ssh` or in a script, open it yourself.
+
+### Fixed
+
+- **The GitHub sign-in lasts.** It could stop working after 8 hours, and Servo then said that it
+  couldn't reach GitHub. If yours has stopped, sign in once more with `servo github sign-in`.
+- **GitHub errors say what went wrong.** The message names the cause, such as a proxy or a
+  sign-in that ended. `servo github status` no longer shows an ended sign-in as working.
+- **A pull is no longer your change.** In `/diff`, the views of the turn and the session leave
+  out what a pull, a merge, a rebase, or a branch switch brought in. `/undo` leaves those files
+  as they are and takes back only edits.
+- **Workflows appear once in `/help`.** They were listed as two topics.
+
+### Security
+
+- **Servo's memory is closed on Linux.** Other programs of the same user can no longer read the
+  memory of a running Servo, where your keys are. Attaching a debugger to it now needs root.
+
 ## [0.27.0] - 2026-12-30
 
 ### Added
@@ -2526,7 +2570,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/brandonburrus/servo/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/brandonburrus/servo/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/brandonburrus/servo/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/brandonburrus/servo/compare/v0.25.0...v0.26.0

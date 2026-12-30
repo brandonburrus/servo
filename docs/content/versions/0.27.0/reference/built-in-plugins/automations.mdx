@@ -1,0 +1,402 @@
+---
+title: Automations
+description: "The automations built-in plugin: the file of an automation, its times, checks, and limits, the automation command, the background service, and what is stored."
+order: 34
+---
+
+`automations` starts tasks at set times or when something new turns up, each in a session of its own. It gives the model the
+`automation` command, and you [`/automation`](/reference/slash-commands/automation/) and
+[`servo automation`](/reference/commands/automation/). The
+[guide](/docs/use/automations/) shows how to make one.
+
+## The file
+
+Each automation is one Markdown file, `~/.servo/automations/<name>.md`. A name has 1 to 64 lowercase
+letters, digits, hyphens, and underscores, and does not start with a hyphen. A file has at most
+64 KiB. A project cannot bring automations.
+
+```markdown title="~/.servo/automations/new-issues.md"
+---
+description: Say which new issues need me
+cwd: ~/project
+on:
+  - cron: "0 9 * * 1-5"
+limits: { cost: 1 }
+---
+Read the issues that were opened since yesterday. Say which ones need me.
+```
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `description` | What it does, in one line | Required |
+| `cwd` | The folder a run works in, absolute or starting with `~/` | Required |
+| `on` | A list of [times](#times) and [checks](#checks) | Required |
+| `goes_to` | `new`, `continue`, or `dispatch`. See [Where a run goes](#where-a-run-goes) | `new` |
+| `session` | The ID of a session to go on in, with `goes_to: continue` | None |
+| `worktree` | `true` for a git worktree of its own for each run | `false` |
+| `on_ask` | What a question does: `wait`, `refuse`, or a time after which it is refused, such as `30m` | `24h` |
+| `model` | The model, as `provider/model` | Your default |
+| `effort` | The model's reasoning level | Your default |
+| `agent` | The [agent definition](/reference/built-in-plugins/agents/) a run works as | None |
+| `workflow` | A [workflow](#starting-a-workflow) to start in place of a task | None |
+| `inputs` | What that workflow is given | None |
+| `permissions` | `manual`, `auto`, or `all` | Your mode, with `manual` in place of `auto`, so `manual` when you set none |
+| `limits` | See [Limits](#limits) | See there |
+| `missed` | `once` or `skip`, for times at which the computer was off or asleep | `once` |
+| `tell` | `always`, `problems`, or `never`. A question always notifies you, and so does a branch that is [given up on](#when-a-fix-fails-too) | `problems` |
+
+The text below the settings is the task. With `workflow` there is none. An unknown setting or a value that cannot be read turns the
+automation off, and `servo automation show` names it.
+
+## Starting a workflow
+
+An automation can start a [workflow](/reference/built-in-plugins/workflows/) without asking a model first:
+
+```markdown title="~/.servo/automations/review.md"
+---
+description: Review each pull request that asks for me
+cwd: ~/news
+on:
+  - github: { repo: ada/news, event: review_requested }
+workflow: review
+inputs: { url: "{{item.url}}" }
+---
+```
+
+- `{{item.title}}`, `{{item.text}}`, `{{item.url}}`, and `{{item.id}}` are what a check found. They can fill
+  an input that is a text, a number, a `yes/no`, or a choice, and never a file. A run fails when what was found
+  has no such field.
+- The page that you approve shows its steps and limits. When a file of the workflow changes, the automation
+  is turned off until you approve it again.
+- The workflow has to be one of yours, or one of the project in `cwd` that you trust.
+- When it has ended, the session gets its results and answers. `agent`, `model`, and `effort` are for that
+  session and not for the steps.
+- The limits of the automation and those of the workflow both hold. A step with `ask` waits for you as
+  `on_ask` says.
+- A workflow that does not finish makes the run a failed one, and you are told.
+- `goes_to` can only be `new`.
+
+## Times
+
+| Entry | Starts a run |
+|---|---|
+| `cron: "0 9 * * 1-5"` | At each time the line names: minute, hour, day of the month, month, and weekday |
+| `every: 2h` | Again and again after this time, counted from when it was turned on. At least `5m` |
+| `once: 2030-01-31T09:00` | One time |
+
+All are in the time zone of the computer. A `cron` line with both a day of the month and a weekday
+runs when either fits. An automation whose times are all over is turned off after its last run.
+
+## Checks
+
+A check looks again and again for something new, and each new thing starts one run.
+
+| Entry | Starts a run |
+|---|---|
+| `git: { branch: main }` | When the branch in `cwd` has new commits. All that came since the last look are one run |
+| `files: { paths: ["docs/**"] }` | When files in `cwd` that match were added, changed, or deleted, once they have been still for 10 seconds |
+| `session: { ends: true }` | When a session of yours in `cwd` has ended |
+| `check: watch-prices.py` | For each new item that [a script](#check-scripts) prints |
+| `github: { repo: owner/name, event: ci_failed }` | For each new [event on GitHub](#github) |
+
+They look every 5 minutes. Write `every` beside one to change that, from `1m` to `1d`:
+
+```yaml
+on:
+  - git: { branch: main }
+    every: 15m
+```
+
+- **What is there at first starts nothing.** The first check after you turn an automation on only takes
+  note of it. When it was off for less than a day, it goes on from what it knew.
+- **What an automation did starts nothing.** That is a commit or a changed file in the folder where a run
+  worked, up to a minute after it worked, and the end of a run's session. The log lists what was
+  passed over as `ignored`.
+- **One check takes at most 20 new things.** The others are new again at the next one.
+
+`git` looks at the branch in your own repository and does not fetch. In `paths`, `*` matches within a
+folder and `**` across folders. Nothing in `.git` counts.
+
+`servo automation test <name>` [looks once](/reference/commands/automation/#servo-automation-test-name---json)
+and says what it found.
+
+## GitHub
+
+```yaml
+on:
+  - github: { repo: ada/news, event: labeled, label: bug }
+```
+
+| Setting | Meaning |
+|---|---|
+| `repo` | The repository on github.com, as `owner/name`. Required |
+| `event` | What to look for. Required |
+| `label` | The name of the label, for `labeled` |
+| `mine` | `true` for only the issues and pull requests that you opened. Not for `review_requested` |
+| `by` | `anyone` lets a run read what people wrote who cannot write to the repository |
+
+| `event` | Starts a run |
+|---|---|
+| `ci_failed` | For each commit whose checks have failed, at the end of an open pull request or, without `mine`, of the default branch |
+| `review_requested` | When your review of an open pull request is asked for, or that of a team of yours |
+| `assigned` | When an open issue or pull request is assigned to you, also by yourself |
+| `labeled` | When an issue or pull request gets the label |
+| `commented` | For each comment, review, and comment on a line |
+
+Servo asks with the login of your [GitHub CLI](https://cli.github.com), `gh`, also when you signed in with `/github`. The program that is on your
+`PATH` when you turn the automation on is the one that is used, and it must not be in a folder that
+commands can write. Without a login the check waits an hour and tries again. That turns nothing off.
+
+- **It looks at the 50 issues and pull requests that changed last.** What happens on others is not seen.
+- **Whose words count.** A run gets the title and text only when the author can write to the repository.
+  For `ci_failed` that is the author of the pull request, because it brings its own checks along. Otherwise
+  the run is told that they were left out. `by: anyone` lifts this, and is refused where there is no sandbox.
+- **A long text is cut** at 16 KiB.
+- **What came from your login while a run worked starts nothing**, because a run writes on GitHub as you.
+- **A newer commit takes the place of an older one** of the same branch that still waits in line. When the
+  checks have passed since, nothing starts.
+
+### When a fix fails too
+
+A commit that a run made can fail as well. Its session then gets the new failure, up to two more times for
+one branch. After that the branch gets no more runs, and you are told once, also with `tell: never`. The
+count begins again when the checks pass, when a commit of yours that no run made is at the end of the
+branch, or when you turn the automation on again.
+
+## Check scripts
+
+A script decides for itself what is new. It is a Python or Node file beside the automation, in
+`~/.servo/automations/`, and the entry names it without a folder:
+
+```yaml
+on:
+  - check: watch-prices.py
+    every: 15m
+    hosts: [api.shop.example]
+    secrets: [shop-token]
+```
+
+It prints one JSON object on a line for each thing that is there now:
+
+```json
+{"id": "order-4182", "title": "Price fell below 40", "text": "It is 38.90.", "url": "https://shop.example/4182"}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | Tells one thing from the others. A run starts for each `id` that was not there before. Required |
+| `title` | One line that says what it is. Required |
+| `text`, `url` | More that the run is told |
+
+A line has at most 16 KiB, and a script prints at most 1,000 things. Servo remembers the last 1,000.
+
+The name ends in `.py`, `.js`, `.mjs`, or `.cjs`, and the first line says what runs the script, such as
+`#!/usr/bin/env python3`. Python or Node must not be in a folder that commands can write.
+
+| Setting | What it gives the script | Default |
+|---|---|---|
+| `reads` | Files and folders that it can read, absolute or starting with `~/` | None |
+| `hosts` | Hosts that it can reach at port 443. It can send them anything it can read | None |
+| `secrets` | [Stored secrets](/reference/commands/secret/), each in a variable with its name in capitals: `shop-token` is `SHOP_TOKEN` | None |
+
+On macOS a sandbox holds the script to that. It can read the system, its own notes, and what `reads`
+names, and it can write only its notes. Modules installed with `pip` or `npm` are not there. Without a
+sandbox, as on Linux, a script can do everything that you can. The model cannot propose one there, and the
+page says so when you turn on one that you wrote.
+
+- Its working folder is for its notes and stays from one check to the next. `SERVO_AUTOMATION_STATE` has
+  its path.
+- From your environment it gets `PATH`, `HOME`, `LANG`, and `TZ`.
+- It has 60 seconds. What it leaves running is stopped.
+- After 5 failures in a row the automation is turned off, and you are told why. A failure is an exit status
+  other than `0`, a line that cannot be read, or no answer in time. No network is not a failure.
+
+## Where a run goes
+
+| `goes_to` | A run goes to |
+|---|---|
+| `new` | A new session |
+| `continue` | The session of the run before it. With `session`, the one that you name |
+| `dispatch` | A session that a small model picks for what a check found |
+
+**A run in a session that is there** adds the task and what was found to it as a message. The limits,
+`on_ask`, and `tell` are those of the automation, and hold for that run alone. What you allowed for the rest of the session
+does not count in it. The stricter of the two permission modes holds.
+
+- While the session is at work, the run waits in line.
+- While it waits for your answer, the run waits as long as `on_ask` says, and then goes to a new session.
+- When the session was deleted, the run goes to a new one.
+- `continue` begins a new session when you change `cwd`, `worktree`, `model`, `effort`, `agent`, or
+  `permissions`.
+- `session` needs one that works in the folder `cwd`. It has a model and folder already, so `worktree`,
+  `model`, `effort`, and `agent` are refused beside it.
+
+**`dispatch`** asks a small model for each thing that a check found. It sees the task, what was found, and the
+title, state, and start of the last answer of the last 20 sessions of this automation. It picks one of them, a
+new session, or nothing to do. The log says why. It is asked at most 100 times a day, and what it costs counts
+toward the day. When it cannot be asked, the run goes to a new session. The model is
+`model.decision`, or else `model.summarizer`. A run for a time always goes to a new session.
+
+## Limits
+
+```yaml
+limits: { cost: 2, day_cost: 10, day_runs: 20, time: 1h }
+```
+
+| Limit | Meaning | Default |
+|---|---|---|
+| `cost` | US dollars for one run, with its agents | `2` |
+| `day_cost` | US dollars for the automation in a day | `10` |
+| `tokens`, `day_tokens` | The same in tokens. Both are required for a model without a known price | None |
+| `day_runs` | Runs that start in a day | `20` |
+| `time` | How long a run may work, without the time it waits for you | `1h` |
+
+A run that reaches one stops, and its work stays. The limits of a day hold until midnight. A run sets
+its whole `cost` aside from the day when it starts, and gives back what it did not use when it ends, so
+several small runs can wait for one that has not ended.
+
+When you start a run yourself and a limit of the day is reached, Servo asks whether to run it anyway.
+That run still stops at its own `cost`, `tokens`, and `time`, and counts toward the day.
+
+One run of an automation works at a time. Up to 10 others wait in line, and when one more comes, the
+oldest is dropped. A run that waits for your answer does not hold up the line, but while five of them
+wait, no other starts.
+
+## What a run gets
+
+- The task, as if you had typed it.
+- The last answer of the run before it, up to 4 KiB, marked as something you did not write. When a stranger had a say in that run, only a run without the
+  network gets it.
+- What a check found, marked in the same way.
+- With `permissions: auto`, a [reviewer](/docs/use/permissions/) for the commands that no rule decides. It does
+  not take what a check found for something you asked for. What the reviews cost counts toward the run.
+- What a session in that folder gets: its context files, skills, config, and hooks, as they are then.
+  A project that you do not [trust](/docs/customize/configuration-and-trust/) refuses the run.
+- Your permission rules and sandbox. A project can make the mode stricter, never looser.
+- No network for its commands, whatever your config allows, when the check has `by: anyone` or a
+  script with `hosts`, or when what it found is by somebody who cannot write to the repository. The
+  sandbox enforces this, so it does not hold where there is none. MCP servers cannot be called either.
+  Later runs in the same session have no network, whatever they are about. The network is back once
+  the run ends and you go on in its session.
+- The environment of your login shell.
+- The [`notify`](#the-notify-command) command.
+
+When a run ends, the agents and jobs it started end too. A run cannot propose an automation.
+
+## What you approved
+
+Turning an automation on records its whole file, its script with the program that runs it, the `gh` that it
+asks GitHub with, and the agent definition it names. When one of them is different later, whoever changed it, the automation stops with the state `changed`. Turning it on
+again shows the difference. An upgrade within one Homebrew package, such as `python@3.14`, changes
+nothing.
+
+| State | Meaning |
+|---|---|
+| `on` | It runs at its times, and its checks look. |
+| `off` | You turned it off, or never turned it on. |
+| `changed` | It is not what you approved. |
+| `broken` | Its file cannot be read. |
+
+## The `automation` command
+
+The model has these in its `bash` tool:
+
+| Command | What it does |
+|---|---|
+| `automation propose <file>` | Shows you the automation in the file, with the script beside it that it names, and waits for your answer. A file with the name of one that exists is a change to it. |
+| `automation enable <name>` | Asks you to turn on one that is off or was changed, and waits for your answer. |
+| `automation ls [--json]` | Lists them. |
+| `automation show <name> [--json]` | Prints one with its settings, its task, its script, and its last runs. |
+
+`propose` and `enable` work in a session that you are in. They are refused in an agent, in a run of an
+automation, and where nobody can be asked. The question shows the whole file, or what is different since
+you approved it. `No` is selected, and the other answers can be chosen once you have seen the end.
+
+| Exit | Meaning |
+|---|---|
+| `0` | It was saved, turned on, or listed. |
+| `1` | You said no, or it failed. |
+| `2` | Bad usage, or a file that is refused. The message says why. |
+
+## The `notify` command
+
+`notify <text>` shows you a system notification. Its title is `Automation` and the automation's name.
+The text is one line of at most 200 characters, without your secrets.
+
+Only a run has it, not its agents and no other session. In a session that a run goes on in, it is there until
+the run ends.
+`tui.notifications.detached` set to `"off"` turns it off, with the other system notifications.
+
+| Exit | Meaning |
+|---|---|
+| `0` | Servo handed it to the system. Nothing tells Servo whether it was shown. |
+| `2` | There was no text. |
+
+## What ran while you were away
+
+Starting `servo` shows one line under the prompt when scheduled runs ended since the last start:
+
+```text
+4 automation runs since last time, 1 did not finish. See them with /automation
+```
+
+A run that failed or was stopped did not finish. Runs that you started yourself and times that were
+skipped are not counted. The line goes away when you send a message.
+
+Other sessions that are open get no line when a run fails or finishes. A run that waits for your answer
+is part of the count of sessions that need you, and [notifications](/reference/configuration/terminal/)
+follow `tell`.
+
+## The service
+
+The first automation that is on installs a background service for your user: a LaunchAgent on macOS,
+and a systemd user unit on Linux. It runs `servo automation serve`, and goes with the last automation
+that is on. [`servo uninstall`](/reference/commands/uninstall/) removes it as well.
+
+It runs while you are logged in. The sessions it starts have processes of their own and go on when it
+stops. After an update of Servo it goes on with the new version.
+
+| System | File |
+|---|---|
+| macOS | `~/Library/LaunchAgents/dev.getservo.automations.plist` |
+| Linux | `~/.config/systemd/user/servo-automations.service` |
+
+With `SERVO_HOME` set to another folder, that home has a service of its own, with eight more characters
+in its name. [`servo doctor`](/reference/commands/doctor/) says whether the service runs.
+
+## Files
+
+| Path | Holds |
+|---|---|
+| `~/.servo/automations/<name>.md` | The automation |
+| `~/.servo/automations/<name>.new.md` | A change that is saved and not turned on |
+| `~/.servo/automations/<script>` | A check script, and with `.new` after its name a change that waits |
+| `~/.servo/automations/checks/` | What each check found before, and the notes of the scripts |
+| `~/.servo/automations/state.json` | What you approved, what runs, and what today cost. Without it every automation is off |
+| `~/.servo/automations/log/<name>.jsonl` | The last 1,000 runs, and why others did not start |
+| `~/.servo/logs/automations.log` | Problems of the service, on macOS. On Linux they are in the journal |
+
+In the [sandbox](/reference/built-in-plugins/sandbox/#protected-paths), commands of the model can read the
+automations and their scripts, but not the other files, and can't write any of them.
+
+## Settings
+
+| Key | Type | Default | Set in | Meaning |
+|---|---|---|---|---|
+| `automations.day_cost` | number | `25` | Your config only | What all automations together may cost in a day, in US dollars. |
+
+```jsonc title="~/.servo/config.json"
+{
+  "automations": { "day_cost": 40 }
+}
+```
+
+Setting `automations.disabled` to `true` removes `automation`, `/automation`, and `servo automation`, and
+no run starts. The service stays until you remove it, so turn your automations off first.
+
+## Related
+
+- [Automations guide](/docs/use/automations/)
+- [`servo automation`](/reference/commands/automation/)
+- [`/automation`](/reference/slash-commands/automation/)
+- [Built-in Plugins](/reference/built-in-plugins/)

@@ -14,6 +14,7 @@ import TuiTurn from '../components/TuiTurn.astro';
 import TuiReply from '../components/TuiReply.astro';
 import TuiOutput from '../components/TuiOutput.astro';
 import TuiCommand from '../components/TuiCommand.astro';
+import Video from '../components/Video.astro';
 
 export const mdxComponents = {
   Blocks,
@@ -32,4 +33,5 @@ export const mdxComponents = {
   TuiReply,
   TuiOutput,
   TuiCommand,
+  Video,
 };
