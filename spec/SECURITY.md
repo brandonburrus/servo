@@ -135,7 +135,8 @@ A new one is added here, with what it protects:
 - **Trust is asked about in a repository that brings nothing to trust**, where a yes gives nothing new any power.
 - **The trust question does not say what changed**, except in a linked worktree, so the owner cannot tell a new hook from a new skill.
 - **Only the questions about commands can be turned off for good.** The others have no setting for it.
-- **Only macOS has a sandbox.** Linux containment (`F39`) is planned. Until then, Linux has few questions and little protection.
+- **Only macOS has a sandbox by default.** On Linux the owner can [turn one on](tech/executors.md#linux-containment), which does not hold host rules yet.
+  Making it the default is planned (`F39`). Until then, Linux has few questions and little protection.
 
 ## What the owner still carries
 

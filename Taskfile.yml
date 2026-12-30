@@ -137,6 +137,13 @@ tasks:
       # A command line is read before it runs, and the `bash` of macOS is an older one.
       - cargo nextest run {{.SELECTED}} --no-fail-fast -E 'package(servo-agent-plugin-sandbox) | (package(servo-agent-core) & test(/^permissions::tests::/))'
 
+  test:native:linux:
+    desc: Try what a command can do in the Linux sandbox (needs bubblewrap)
+    env:
+      SERVO_TEST_BUBBLEWRAP: 1
+    cmds:
+      - cargo nextest run -p servo-agent-plugin-sandbox --lib --locked --no-fail-fast -E 'test(/^linux::/)'
+
   test:native:cli:
     desc: Run the native tests of the CLI
     cmds:

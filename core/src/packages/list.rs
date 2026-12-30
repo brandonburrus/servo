@@ -6,9 +6,12 @@ use super::source::{Address, Ref, whole_commit};
 use super::{PackageError, contents, files};
 
 /// Where a repository can have one, the first that is there.
-const PLACES: [&str; 2] = [
+const PLACES: [&str; 5] = [
     ".claude-plugin/marketplace.json",
     ".agents/plugins/marketplace.json",
+    ".github/plugin/marketplace.json",
+    ".plugin/marketplace.json",
+    "marketplace.json",
 ];
 
 /// The packages that a repository offers.
@@ -70,10 +73,7 @@ impl List {
             .get("metadata")
             .and_then(|metadata| metadata.get("pluginRoot"))
             .and_then(Value::as_str)
-            .map(|folder| match folder.starts_with('.') {
-                true => files::path_within(folder),
-                false => files::path_within(&format!("./{folder}")),
-            })
+            .map(files::path_named)
             .transpose()?;
         Ok(Self {
             // One that is broken does not take the others with it.
@@ -128,24 +128,15 @@ impl List {
             Some(_) => Err(format!("its {key} is not text")),
         };
         let kind = text("source")?.unwrap_or_default();
-        let (address, folder) = match kind {
-            "github" => {
-                let repo = text("repo")?.ok_or("it has no repo")?;
-                (Address::github(repo), String::new())
-            }
-            "url" => (
-                Address::parse(text("url")?.ok_or("it has no url")?),
-                String::new(),
-            ),
+        let folder = text("path")?;
+        let address = match kind {
+            "github" => Address::github(text("repo")?.ok_or("it has no repo")?),
+            "url" => Address::parse(text("url")?.ok_or("it has no url")?),
             "git-subdir" => {
-                let path = text("path")?.ok_or("it has no path")?;
-                let path = match path.starts_with('.') {
-                    true => files::path_within(path)?,
-                    false => files::path_within(&format!("./{path}"))?,
-                };
+                folder.ok_or("it has no path")?;
                 // Written as `owner/repo` too.
                 let url = text("url")?.ok_or("it has no url")?;
-                (Address::parse(url).or_else(|_| Address::github(url)), path)
+                Address::parse(url).or_else(|_| Address::github(url))
             }
             kind => return Err(format!("Servo does not have the source {kind}")),
         };
@@ -159,7 +150,10 @@ impl List {
                 None => Ref::Default,
             },
             commit: commit.transpose()?,
-            folder,
+            folder: folder
+                .map(files::path_named)
+                .transpose()?
+                .unwrap_or_default(),
         }))
     }
 
@@ -168,13 +162,10 @@ impl List {
         if path == "." || path.starts_with("./") {
             return files::path_within(path);
         }
-        // A bare name is one only below the folder that the list gives for those.
-        match &self.folder {
-            Some(folder) => {
-                files::path_within(&format!("./{path}")).map(|path| files::join(folder, &path))
-            }
-            None => Err(format!("the path {path} does not start with ./")),
-        }
+        // A bare name is below the folder that the list gives for those.
+        let path = files::path_named(path)?;
+        let folder = self.folder.as_deref().unwrap_or_default();
+        Ok(files::join(folder, &path))
     }
 }
 

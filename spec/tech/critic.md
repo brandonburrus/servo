@@ -44,7 +44,7 @@ to check it. Put what blocks the work first. If you find nothing that matters, s
 one line. Don't praise, don't restate the work, and don't suggest style.
 ```
 
-**It needs a sandbox** that enforces `read_only`, as every read-only agent does, so today it works on macOS only. Elsewhere it is refused with the reason, unless the owner set `agents.allow_unenforced_read_only`.
+**It needs a sandbox** that enforces `read_only`, as every read-only agent does, so it works with the `macos` and `linux` executors. Elsewhere it is refused with the reason, unless the owner set `agents.allow_unenforced_read_only`.
 
 **It changes a rule.** [Subagents](subagents.md) leaves built-in agents out, because they would steer how the owner works. This one does nothing until the owner calls it, and that line changes when this is built.
 

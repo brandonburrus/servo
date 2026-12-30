@@ -1,6 +1,7 @@
-//! Host-process sandbox executors, starting with macOS containment through `sandbox-exec`.
+//! Host-process sandbox executors: macOS containment through `sandbox-exec`, and Linux
+//! containment through bubblewrap.
 //!
-//! Commands run under a generated seatbelt profile that permits writes only to
+//! On macOS, commands run under a generated seatbelt profile that permits writes only to
 //! the workspace, the session directory, and temporary storage, denies reads of
 //! protected user paths, and enforces the session network policy. The process
 //! group guard and reap machinery comes from the SDK, so a confined command is
@@ -16,6 +17,8 @@ mod file_rules;
 pub mod fuzz_api;
 mod grant;
 mod layout;
+#[cfg(target_os = "linux")]
+mod linux;
 mod listen;
 mod profile;
 
@@ -77,13 +80,15 @@ impl Plugin for Sandbox {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "Limits what commands can touch on macOS.",
+            "Limits what commands can touch on macOS and Linux.",
         )
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         registry.executor(Arc::new(MacosExecutorFactory));
+        #[cfg(target_os = "linux")]
+        registry.executor(Arc::new(linux::LinuxExecutorFactory));
         Ok(())
     }
 

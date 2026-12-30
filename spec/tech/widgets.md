@@ -64,7 +64,7 @@ A [hook](plugin-system.md#hooks) stays the way to refuse a command or to tell th
 
 - Whether an [Agent Plugin](agent-plugins.md) may carry a widget. The answer is no until widgets have been in use for a while.
 - Whether a page of a widget and a [panel](canvases.md#panels) of the Mac app become one thing. A panel is a web page, and a widget's page is rows.
-- The sandbox exists on macOS only today, so widgets do as well.
+- They start on macOS only at first. The [`linux` executor](executors.md) refuses a list of what may be read and a list of sites, and a widget needs both.
 
 ## Testing
 

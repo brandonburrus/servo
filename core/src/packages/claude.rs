@@ -46,13 +46,6 @@ const MAX_FOLDERS: usize = 8;
 /// The most files of one kind that are looked at.
 const MAX_PARTS: usize = 2_000;
 
-/// The variables that Servo fills in for this format.
-pub(crate) const OWN_VARIABLES: [&str; 3] = [
-    "CLAUDE_PLUGIN_ROOT",
-    "CLAUDE_PLUGIN_DATA",
-    "CLAUDE_PROJECT_DIR",
-];
-
 /// The manifest at `root`, when there is one.
 pub(super) fn manifest(root: &Path) -> Result<Option<Map<String, Value>>, PackageError> {
     contents::read_object(root, MANIFEST).map_err(|problem| unreadable(MANIFEST, &problem))
@@ -73,19 +66,7 @@ pub(super) fn read(
         ));
     }
     let (manifest, added) = joined(manifest, entry)?;
-    let written = manifest.get("name").and_then(Value::as_str);
-    let name = written.unwrap_or(fallback);
-    let name = names::package_name(name).ok_or_else(|| {
-        unreadable(
-            MANIFEST,
-            &format!("{name} cannot be the name of an Agent Plugin"),
-        )
-    })?;
-    let mut contents = Contents::new(name, Format::Claude);
-    let text = |key: &str| manifest.get(key).and_then(Value::as_str).map(str::to_owned);
-    contents.version = text("version");
-    contents.description = text("description");
-    contents.author = contents::author(&manifest);
+    let mut contents = described(&manifest, Format::Claude, MANIFEST, fallback)?;
 
     let reader = Reader {
         root,
@@ -95,10 +76,33 @@ pub(super) fn read(
     reader.skills(&mut contents);
     reader.commands(&mut contents);
     reader.agents(&mut contents);
-    reader.servers(&mut contents);
+    reader.servers(Some(SERVERS), &mut contents);
     reader.hooks(&mut contents);
     reader.unknown(&mut contents);
     contents.programs_and_dependencies(root);
+    Ok(contents)
+}
+
+/// A package of `format` with nothing in it yet but what `manifest`, the file at `place`, says
+/// of it.
+pub(super) fn described(
+    manifest: &Fields,
+    format: Format,
+    place: &str,
+    fallback: &str,
+) -> Result<Contents, PackageError> {
+    let text = |key: &str| manifest.get(key).and_then(Value::as_str);
+    let name = text("name").unwrap_or(fallback);
+    let name = names::package_name(name).ok_or_else(|| {
+        unreadable(
+            place,
+            &format!("{name} cannot be the name of an Agent Plugin"),
+        )
+    })?;
+    let mut contents = Contents::new(name, format);
+    contents.version = text("version").map(str::to_owned);
+    contents.description = text("description").map(str::to_owned);
+    contents.author = contents::author(manifest);
     Ok(contents)
 }
 
@@ -116,7 +120,7 @@ fn has_layout(root: &Path) -> bool {
 type Fields = Map<String, Value>;
 
 /// The manifest that counts, and the fields that the entry adds to it.
-fn joined(
+pub(super) fn joined(
     manifest: Option<Map<String, Value>>,
     entry: Option<&Map<String, Value>>,
 ) -> Result<(Fields, Fields), PackageError> {
@@ -147,16 +151,17 @@ fn joined(
     Ok((manifest, added))
 }
 
-struct Reader<'a> {
-    root: &'a Path,
-    manifest: &'a Map<String, Value>,
+/// Finds the parts of a package by its manifest.
+pub(super) struct Reader<'a> {
+    pub(super) root: &'a Path,
+    pub(super) manifest: &'a Map<String, Value>,
     /// What the entry of the list adds.
-    added: &'a Map<String, Value>,
+    pub(super) added: &'a Map<String, Value>,
 }
 
 impl Reader<'_> {
     /// What the manifest and the entry have at `key`, in that order.
-    fn values(&self, key: &str) -> Vec<&Value> {
+    pub(super) fn values(&self, key: &str) -> Vec<&Value> {
         [self.manifest, self.added]
             .into_iter()
             .filter_map(|fields| fields.get(key))
@@ -164,7 +169,12 @@ impl Reader<'_> {
     }
 
     /// The paths that `values` give, skipping what is none.
-    fn paths(&self, key: &str, values: &[&Value], contents: &mut Contents) -> Vec<String> {
+    pub(super) fn paths(
+        &self,
+        key: &str,
+        values: &[&Value],
+        contents: &mut Contents,
+    ) -> Vec<String> {
         let mut paths = Vec::new();
         let entries = values.iter().flat_map(|value| match value {
             Value::Array(entries) => entries.iter().collect(),
@@ -172,7 +182,7 @@ impl Reader<'_> {
         });
         for entry in entries {
             let path = match entry {
-                Value::String(path) => files::path_within(path),
+                Value::String(path) => files::path_named(path),
                 _ => Err("it is not a path".to_owned()),
             };
             match path {
@@ -194,6 +204,11 @@ impl Reader<'_> {
             self.skill("", contents);
         }
         folders.extend(self.paths("skills", &values, contents));
+        self.skills_in(folders, contents);
+    }
+
+    /// The skills that `folders` are, or that are in them.
+    pub(super) fn skills_in(&self, folders: Vec<String>, contents: &mut Contents) {
         let mut seen = BTreeSet::new();
         for folder in folders {
             if !seen.insert(folder.clone()) {
@@ -213,7 +228,7 @@ impl Reader<'_> {
     }
 
     /// The skill in the folder `path`, when it is one.
-    fn skill(&self, path: &str, contents: &mut Contents) {
+    pub(super) fn skill(&self, path: &str, contents: &mut Contents) {
         let file = files::join(path, SKILL_FILE);
         match files::read_text(self.root, &file) {
             Ok(None) => {}
@@ -224,7 +239,7 @@ impl Reader<'_> {
 
     /// The Markdown files that the paths at `key` lead to, or those in the folder `key`.
     /// Each is with the folders between it and the one it was found from.
-    fn markdown(
+    pub(super) fn markdown(
         &self,
         key: &str,
         values: &[&Value],
@@ -280,10 +295,28 @@ impl Reader<'_> {
 
     fn agents(&self, contents: &mut Contents) {
         for (path, folders) in self.markdown("agents", &self.values("agents"), contents) {
-            match files::read_text(self.root, &path) {
-                Ok(text) => contents.agent(&path, &folders, &text.unwrap_or_default()),
-                Err(problem) => contents.skip(path, problem),
-            }
+            self.agent(&path, &folders, false, contents);
+        }
+    }
+
+    /// The agent in the file `path`, written for GitHub Copilot or for Claude Code.
+    pub(super) fn agent(
+        &self,
+        path: &str,
+        folders: &[String],
+        for_copilot: bool,
+        contents: &mut Contents,
+    ) {
+        match files::read_text(self.root, path) {
+            Ok(text) => contents.agent(path, folders, &text.unwrap_or_default(), for_copilot),
+            Err(problem) => contents.skip(path, problem),
+        }
+    }
+
+    pub(super) fn command(&self, path: &str, folders: &[String], contents: &mut Contents) {
+        match files::read_text(self.root, path) {
+            Ok(text) => contents.command_file(path, folders, &text.unwrap_or_default()),
+            Err(problem) => contents.skip(path, problem),
         }
     }
 
@@ -293,10 +326,7 @@ impl Reader<'_> {
             values.iter().copied().partition(|value| value.is_object());
         if maps.is_empty() || !paths.is_empty() {
             for (path, folders) in self.markdown("commands", &paths, contents) {
-                match files::read_text(self.root, &path) {
-                    Ok(text) => contents.command_file(&path, &folders, &text.unwrap_or_default()),
-                    Err(problem) => contents.skip(path, problem),
-                }
+                self.command(&path, &folders, contents);
             }
         }
         for (name, command) in maps.iter().filter_map(|map| map.as_object()).flatten() {
@@ -337,11 +367,14 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn servers(&self, contents: &mut Contents) {
+    /// The servers in the file `place`, and those of the manifest.
+    pub(super) fn servers(&self, place: Option<&str>, contents: &mut Contents) {
         let mut servers: BTreeMap<String, Value> = BTreeMap::new();
-        match contents::read_object(self.root, SERVERS) {
-            Ok(file) => servers.extend(unwrapped(file.unwrap_or_default())),
-            Err(problem) => contents.skip(SERVERS, problem),
+        if let Some(place) = place {
+            match contents::read_object(self.root, place) {
+                Ok(file) => servers.extend(unwrapped(file.unwrap_or_default())),
+                Err(problem) => contents.skip(place, problem),
+            }
         }
         let given = match self.manifest.get("mcpServers") {
             Some(Value::Array(entries)) => entries.iter().collect(),
@@ -355,7 +388,7 @@ impl Reader<'_> {
                     contents.skip(path.clone(), "Servo does not load MCP bundles");
                 }
                 Value::String(path) => {
-                    let file = files::path_within(path)
+                    let file = files::path_named(path)
                         .and_then(|path| contents::read_object(self.root, &path));
                     match file {
                         Ok(Some(file)) => servers.extend(unwrapped(file)),
@@ -377,7 +410,7 @@ impl Reader<'_> {
                     for key in ignored {
                         contents.skip(format!("{key} of {what}"), "Servo does not read it");
                     }
-                    let variables = variables_of(&transport);
+                    let variables = variables_of(&transport, contents.format);
                     let before = contents.servers.len();
                     contents.server(name, transport);
                     if contents.servers.len() > before {
@@ -412,7 +445,7 @@ impl Reader<'_> {
                     Value::Object(inline) => hooks::add_claude(contents, inline),
                     Value::String(path) => {
                         // The usual file may be named too, and has been read.
-                        let file = files::path_within(path).and_then(|path| match &*path {
+                        let file = files::path_named(path).and_then(|path| match &*path {
                             HOOKS => Ok(Some(Map::new())),
                             path => contents::read_object(self.root, path),
                         });
@@ -496,7 +529,8 @@ fn transport(root: &Path, server: &Value) -> Result<(Transport, Vec<String>), St
         Some(_) => return Err("its type is not text".to_owned()),
     };
     let (transport, read): (_, &[&str]) = match kind {
-        "stdio" => {
+        // The second is what GitHub Copilot calls it.
+        "stdio" | "local" => {
             let command = server.get("command").and_then(Value::as_str);
             let command = command.filter(|command| !command.trim().is_empty());
             let command = command.ok_or("it has no command")?;
@@ -544,12 +578,16 @@ fn transport(root: &Path, server: &Value) -> Result<(Transport, Vec<String>), St
         kind => return Err(format!("Servo does not have the transport {kind}")),
     };
     let ignored = server.keys().filter(|key| !read.contains(&key.as_str()));
-    let ignored = ignored.filter(|key| *key != "description").cloned();
+    // Every tool is what a server gives without a list of them.
+    let says_nothing = |key: &str| {
+        key == "description" || (key == "tools" && server[key] == serde_json::json!(["*"]))
+    };
+    let ignored = ignored.filter(|key| !says_nothing(key)).cloned();
     Ok((transport, ignored.collect()))
 }
 
 /// The variables in `transport` that are not Servo's own, each with whether it has a default.
-fn variables_of(transport: &Transport) -> Vec<(String, bool)> {
+fn variables_of(transport: &Transport, format: Format) -> Vec<(String, bool)> {
     let texts: Vec<&String> = match transport {
         Transport::Stdio(stdio) => [&stdio.command]
             .into_iter()
@@ -564,7 +602,7 @@ fn variables_of(transport: &Transport) -> Vec<(String, bool)> {
     };
     let found = texts.into_iter().flat_map(|text| placeholders(text));
     found
-        .filter(|placeholder| !OWN_VARIABLES.contains(&placeholder.name))
+        .filter(|placeholder| !format.own_variables().contains(&placeholder.name))
         .map(|placeholder| (placeholder.name.to_owned(), placeholder.default.is_some()))
         .collect()
 }

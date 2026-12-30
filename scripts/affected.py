@@ -7,7 +7,8 @@ split into the jobs of ``GROUPS``, and drives the ``servo`` binary when a crate 
 is built from is affected, which is any of them.
 
 The macOS parts run only for a pull request that touches what they are there to try
-(``NATIVE_PATHS``), because GitHub runs five Mac jobs at a time for all of them.
+(``NATIVE_PATHS``), because GitHub runs five Mac jobs at a time for all of them. The
+Linux sandbox is tried on each supported Ubuntu for the same changes.
 
 For the rest, the selection errs towards running too much: a path that nothing here knows runs
 everything, and so does every run that is not for a pull request (``main``, above
@@ -38,8 +39,9 @@ OTHERS = "sdk and plugins"
 # Its tests need the binaries built, so they are not part of the unit run.
 E2E_CRATE = "servo-agent-e2e"
 CLI_CRATE = "servo-agent"
+SANDBOX_CRATE = "servo-agent-plugin-sandbox"
 # The macOS unit part runs the tests of the first, and the permission tests of the second.
-NATIVE_CRATES = {"servo-agent-plugin-sandbox", "servo-agent-core"}
+NATIVE_CRATES = {SANDBOX_CRATE, "servo-agent-core"}
 # A pull request that changes none of these leaves the macOS parts to `main` and to the
 # release's own pull request. They are the sandbox, which only a Mac enforces, the
 # permissions, which read a command line as the older `bash` of macOS does, and what
@@ -243,6 +245,7 @@ def outputs(selection: Selection, crates: Workspace) -> dict[str, str]:
         "unit": json.dumps(unit),
         "e2e": json.dumps(e2e),
         "macos": json.dumps(macos),
+        "linux_sandbox": json.dumps(selection.native and SANDBOX_CRATE in selection.affected),
         "lint": json.dumps(selection.lint),
         "app": json.dumps(selection.app),
         "floors": " ".join(floors),

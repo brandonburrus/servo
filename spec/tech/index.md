@@ -12,7 +12,7 @@ the topic that owns the contract you are changing.
 * [GitHub Copilot](copilot.md) - The copilot plugin: Copilot's models and Copilot Fusion through GitHub's own runtime, how a conversation is kept and rebuilt, what reaches Servo from each Fusion step, sign-in, cost, and failures.
 * [ChatGPT plans](chatgpt-plans.md) - The planned sign-in with a ChatGPT plan: how OpenAI lets local tools use a person's plan, how it would fit Servo's providers, and what the plan can't do.
 * [Provider setup and backup models](provider-setup.md) - The guided setup, built-in provider presets, local server detection, key storage, the servo provider and /provider commands, the /model picker, and backup models.
-* [Executors and sandboxing](executors.md) - The Executor seam, the default `none` and `macos` executors, network policy and denial audit, and the planned Linux and Docker sandboxes.
+* [Executors and sandboxing](executors.md) - The Executor seam, the `none`, `macos`, and `linux` executors, network policy and denial audit, and the planned Docker sandbox.
 * [Sessions and storage](sessions.md) - Session filesystem layout, the authoritative event log, crash recovery and resume, and the SessionHandle API a frontend drives.
 * [Configuration](config.md) - Config layering, provider definitions, model resolution, environment overrides, and the keys only user config may set.
 
@@ -20,7 +20,7 @@ the topic that owns the contract you are changing.
 
 * [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: `servo run`, the TUI, and the session host.
 * [Plugin system](plugin-system.md) - Harness plugins and the `servo-agent-sdk` contract they are written against: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
-* [Agent Plugins](agent-plugins.md) - Support for Agent Plugins, built: installing plugins made for coding agents, in the format of the Agent Plugins specification and in Claude Code's, their approval and updates, and how their skills, MCP servers, hooks, agents, and commands run.
+* [Agent Plugins](agent-plugins.md) - Support for Agent Plugins, built: installing plugins made for coding agents, in the format of the Agent Plugins specification, Claude Code's, and GitHub Copilot's, their approval and updates, and how their skills, MCP servers, hooks, agents, and commands run.
 * [Other harnesses](other-harnesses.md) - The planned support for the files of other coding agents: which project files Servo reads beside AGENTS.md, and /import, which copies a person's own setup from six other tools once.
 * [MCP client](mcp.md) - The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces.
 * [GitHub references](github.md) - The github plugin on gh's login: composer #<number> references, the completion list of the repository's issues and PRs, the bounded reference text the model reads, and what the harness does without it. Signing in to GitHub from an app, and pull requests by branch.

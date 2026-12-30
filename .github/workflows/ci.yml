@@ -58,6 +58,7 @@ jobs:
       unit: ${{ steps.plan.outputs.unit }}
       e2e: ${{ steps.plan.outputs.e2e }}
       macos: ${{ steps.plan.outputs.macos }}
+      linux_sandbox: ${{ steps.plan.outputs.linux_sandbox }}
       lint: ${{ steps.plan.outputs.lint }}
       app: ${{ steps.plan.outputs.app }}
       floors: ${{ steps.plan.outputs.floors }}
@@ -353,6 +354,12 @@ jobs:
           tool: cargo-nextest@0.9.152,cargo-llvm-cov@0.9.4
       - name: Add llvm-tools
         run: rustup component add llvm-tools-preview
+      # The tests of the Linux sandbox do nothing without it.
+      - name: Allow bubblewrap
+        if: contains(matrix.group.packages, 'servo-agent-plugin-sandbox')
+        run: |
+          scripts/allow-bubblewrap.sh
+          echo SERVO_TEST_BUBBLEWRAP=1 >> "$GITHUB_ENV"
       # `--no-fail-fast` keeps the whole suite running after a failure, so the
       # profile data covers it; this step writes no report, which is what lets
       # the report still be produced when a test fails.
@@ -376,10 +383,46 @@ jobs:
           if-no-files-found: warn
           overwrite: true
 
+  # The kernel, bubblewrap, and AppArmor differ between these, and each decides what the
+  # Linux sandbox can hold.
+  linux-sandbox:
+    name: Linux sandbox (${{ matrix.os }})
+    needs: plan
+    if: needs.plan.outputs.linux_sandbox == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Task
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
+        with:
+          version: 3.53.1
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          cache-on-failure: false
+          cache-key: ${{ matrix.os }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Allow bubblewrap
+        run: scripts/allow-bubblewrap.sh
+      - name: Try to break out of the sandbox
+        run: task test:native:linux
+
   # Required on `main`.
   coverage:
     name: Test
-    needs: [plan, test]
+    needs: [plan, test, linux-sandbox]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -415,7 +458,12 @@ jobs:
           PLAN: ${{ needs.plan.result }}
           WANTED: ${{ needs.plan.outputs.unit != '[]' }}
           RESULT: ${{ needs.test.result }}
-        run: test "$PLAN" = success && { test "$WANTED" = false || test "$RESULT" = success; }
+          SANDBOX_WANTED: ${{ needs.plan.outputs.linux_sandbox }}
+          SANDBOX: ${{ needs.linux-sandbox.result }}
+        run: >-
+          test "$PLAN" = success &&
+          { test "$WANTED" = false || test "$RESULT" = success; } &&
+          { test "$SANDBOX_WANTED" = false || test "$SANDBOX" = success; }
 
   # The end-to-end suite drives the published `servo` binary alongside the
   # test-only `servo-fixture` binary. Their features differ, so each compiles the
@@ -495,6 +543,10 @@ jobs:
         with:
           name: e2e-servo
           path: target/debug
+      - name: Allow bubblewrap
+        run: |
+          scripts/allow-bubblewrap.sh
+          echo SERVO_TEST_BUBBLEWRAP=1 >> "$GITHUB_ENV"
       - name: Run end-to-end tests
         run: |
           # An uploaded file loses its mode.

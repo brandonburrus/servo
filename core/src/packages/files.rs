@@ -535,7 +535,15 @@ pub(super) fn read_text(root: &Path, path: &str) -> Result<Option<String>, Strin
     match fs::metadata(&full) {
         Ok(meta) if !meta.is_file() => return Err("it is not a file".to_owned()),
         Ok(_) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        // The second is a file where the path has a folder.
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(None);
+        }
         Err(error) => return Err(format!("it could not be read: {error}")),
     }
     let mut bytes = Vec::new();
@@ -583,6 +591,14 @@ pub(super) fn path_within(written: &str) -> Result<String, String> {
         }
     }
     Ok(names.join("/"))
+}
+
+/// [`path_within`] for a manifest or a list that may leave out the `./`.
+pub(super) fn path_named(written: &str) -> Result<String, String> {
+    if written == "." || written.starts_with("./") || written.starts_with('/') {
+        return path_within(written);
+    }
+    path_within(&format!("./{written}"))
 }
 
 /// `name` in the folder `path`.
