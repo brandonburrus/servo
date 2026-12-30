@@ -56,7 +56,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S741** — Ask the owner about each site a page wants, for that page and session, with entries in config.
   - [ ] **S742** — Put what a page says at the message field as the page's own, and let the owner point at something and add a note.
 - [ ] **F164 — Browser canvas** (M17) (P3) (after `F68`, `F166`) ([ADR-0086](../../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [ADR-0112](../../adr/0112-the-browser-is-a-part-of-the-mac-app.md), [spec](../../tech/browser.md))
-  - [ ] **S743** — Show in a prototype that Chromium works inside the Tauri app with its sandbox on and sends nothing by itself. [What it showed](../../tech/browser.md#what-the-prototype-showed): it does, and it cannot be kept beside the app. Typing in Japanese, VoiceOver, dragging, menus, and scrolling are left to try by hand.
+  - [x] **S743** — Show in a prototype that Chromium works inside the Tauri app with its sandbox on and sends nothing by itself. [What it showed](../../tech/browser.md#what-the-prototype-showed): it does, and it cannot be kept beside the app. The owner tried it by hand and everything worked.
   - [ ] **S187** — Drive embedded Chromium (CEF) with `browser`: open, read, click, type, wait, console, and network, in a tab of the Mac app that the owner sees and can take over, in the sessions that were started or resumed there.
   - [ ] **S744** — Open a session's own servers freely and ask about every other site, held by the app and by a proxy, with passwords, files, and scripts left to the owner.
   - [ ] **S745** — Give the model pictures from a command, over every provider API.

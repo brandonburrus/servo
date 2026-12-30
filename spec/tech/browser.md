@@ -360,7 +360,9 @@ on the other, driven through the developer protocol in the app's own process.
 | Does it send anything to Google? | No, in 10 minutes with filled-in forms and a failed address, with everything switched off. Without that, it asked seven of Google's services |
 | What does a crash do? | A page, the graphics, and the network each come back, and the app goes on. A crash in Chromium's main part would take the app along, since it runs in it |
 
-By hand it still has to be tried: typing in Japanese, VoiceOver, dragging, menus, and scrolling.
+The owner then tried it by hand on their Mac, on 2026-12-29, with a page for typing, dragging, menus, VoiceOver, and
+scrolling. Everything worked, also text that several keys compose. What was tried was not recorded one by one, so the
+browser's own tests by hand (`S187`) repeat typing in Japanese and VoiceOver.
 
 ## Failure modes
 
