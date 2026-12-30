@@ -1,10 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Browser, Leaf } from "../model/browser/browser";
+import { CHROMIUM, daysOld, isOld } from "../model/browser/age";
+import { type Download, LARGEST } from "../model/browser/downloads";
 import type { Tool } from "../model/browser/marks";
 import type { Conversation } from "../model/conversation";
 import type { Host } from "../model/host";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { sized } from "../model/words";
 import type icons from "../design/ui.json";
 import { MarkList, Marking, Picture, Tools, countOf } from "./Annotate";
 import { Again } from "./Coming";
@@ -32,10 +35,18 @@ export function Web({ at, browser, host, isInView, isWide, flipWide }: {
   const { shown, canMark } = browser;
   const tool = canMark ? browser.tool : null;
   const [hasMenu, setMenu] = useState(false);
-  const { ways, isLoading, sized } = shown?.tab ?? { ways: { back: false, forward: false }, isLoading: false, sized: null };
+  const [saysAge, setSaysAge] = useState(false);
+  const { ways, isLoading, sized: narrow } = shown?.tab ?? { ways: { back: false, forward: false }, isLoading: false, sized: null };
   const { address = "" } = shown ?? {};
-  useEffect(() => setMenu(false), [shown, isInView]);
+  useEffect(() => {
+    setMenu(false);
+    setSaysAge(false);
+  }, [shown, isInView]);
   useEffect(() => void browser.recalls(), [browser, at.session]);
+  const { hasNewBrowser } = at;
+  useEffect(() => {
+    if (isInView && hasNewBrowser) at.sawBrowser();
+  }, [at, isInView, hasNewBrowser]);
   const isAsleep = !!shown?.isAsleep && isInView;
   useEffect(() => {
     if (isAsleep) void browser.stirs(shown!);
@@ -59,20 +70,36 @@ export function Web({ at, browser, host, isInView, isWide, flipWide }: {
           <Again name="Loading the page" isReading={isLoading} size={15} />
         </button>
         <Address key={shown?.id ?? ""} address={address} icon={!address ? "globe" : browser.sites.own(address) ? "server" : address.startsWith("https:") ? "lock-keyhole" : "globe"} go={(it) => void browser.goes(it)} />
+        {isOld() && (
+          <button type="button" className="wold" aria-expanded={saysAge} title="The browser is old" onClick={() => setSaysAge(!saysAge)}>
+            <Ui of="newer" size={14} />{daysOld()} days old
+          </button>
+        )}
         <button type="button" className={`ib sm ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} disabled={!shown?.tab} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
       </div>
       <div className="wmid">
         <div className="wview">
           <Page at={at} browser={browser} leaf={shown} isInView={isInView} tool={tool} />
+          {shown?.download && <Loads browser={browser} leaf={shown} of={shown.download} host={host} />}
           <Foot at={at} browser={browser} leaf={shown} tool={tool} />
         </div>
         {isWide && at.marks.length > 0 && <MarkList at={at} sent={() => { flipWide(); at.send(); }} />}
       </div>
+      {saysAge && (
+        <>
+          <div className="veil" style={{ position: "fixed", inset: 0, zIndex: 4 }} onClick={() => setSaysAge(false)} />
+          <div className="glass pop tr on wop" role="dialog" aria-label="The age of the browser">
+            <b>This browser is {daysOld()} days old</b>
+            <p>{`Chromium ${CHROMIUM.major}, from ${CHROMIUM.from.toLocaleDateString("en-US", { month: "short", day: "numeric" })}. Security holes found since then are still open in it. A new version of Servo brings a newer one.`}</p>
+          </div>
+        </>
+      )}
       {hasMenu && shown?.tab && (
         <More close={() => setMenu(false)} items={[
-          ["phone", sized ? "Full width" : "Phone width", () => void browser.flipPhone(shown)],
+          ["phone", narrow ? "Full width" : "Phone width", () => void browser.flipPhone(shown)],
           ["external-link", "Open in your browser", () => host.openLink(address)],
           ["cookie", "Clear cookies and sign-ins", () => void browser.clears(shown)],
+          ["settings", "Browser settings", () => host.openSettings(`browser/${at.root}`)],
         ]} />
       )}
     </div>
@@ -80,7 +107,7 @@ export function Web({ at, browser, host, isInView, isWide, flipWide }: {
 }
 
 /** Without what goes without saying. A page of another computer that isn't encrypted says so. */
-const short = (address: string, isOwn = /^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(address)) =>
+export const short = (address: string, isOwn = /^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(address)) =>
   address.replace(isOwn ? "http://" : "https://", "").replace(/^([^/]+)\/$/, "$1");
 
 function Address({ address, icon, go }: { address: string; icon: keyof typeof icons; go: (typed: string) => void }) {
@@ -122,6 +149,37 @@ function More({ items, close }: { items: [keyof typeof icons, string, () => void
       </div>
     </>
   );
+}
+
+/** The file that the page gives, over that row. */
+function Loads({ browser, leaf, of, host }: { browser: Browser; leaf: Leaf; of: Download; host: Host }) {
+  const { is, name, got, size, path } = of;
+  const said = is === "large" ? `Stopped, it is larger than ${sized(LARGEST)}` : is === "done" ? `${sized(size ?? got)}, downloaded` : howFar(got, size);
+  return (
+    <div className="wdl" role="group" aria-label="Download">
+      {is === "large" ? <span style={{ display: "flex", color: "var(--bad)" }}><Icon of="CROSS" /></span>
+      : is === "done" ? <span style={{ display: "flex", color: "var(--ok)" }}><Icon of="CHECK" /></span>
+      : <Ui of="download" size={15} color="var(--dim)" />}
+      <b className="cut" title={spelled(name)}>{spelled(name)}</b>
+      <span className={is === "loading" ? "num" : "num cut"} role={is === "loading" ? undefined : "status"}>{said}</span>
+      {is === "loading" ? (
+        <span className="wdb" role="progressbar" aria-label={`Downloading ${spelled(name)}`} {...(size ? { "aria-valuenow": Math.round((got / size) * 100) } : {})}>
+          {size && <i style={{ width: `${Math.min(100, (got / size) * 100)}%` }} />}
+        </span>
+      ) : <span style={{ flex: 1 }} />}
+      {is === "loading" && <button type="button" className="ch sml" onClick={() => browser.dropsDownload(leaf)}>Cancel</button>}
+      {is === "done" && path && !host.isAway && <button type="button" className="ch sml" onClick={() => host.reveal(path)}>Show in Finder</button>}
+      {is !== "loading" && <button type="button" className="ib sm" aria-label="Close" title="Close" onClick={() => browser.dropsDownload(leaf)}><Icon of="X" /></button>}
+    </div>
+  );
+}
+
+/** `12 of 48 MB`, with one unit where both have the same. */
+function howFar(got: number, size: number | null): string {
+  if (!size) return sized(got);
+  const [some, all] = [sized(got), sized(size)];
+  const unit = all.slice(all.indexOf(" "));
+  return `${some.endsWith(unit) ? some.slice(0, -unit.length) : some} of ${all}`;
 }
 
 /** The row under the page: sharing it, annotating it, and then what is said about it or what it is annotated with. */
@@ -321,7 +379,7 @@ const Says = ({ text, act, press }: { text: string; act?: string; press?: () => 
 );
 
 /** The icon that a site gives itself, or a globe. */
-function SiteIcon({ of }: { of: Blob | null }) {
+export function SiteIcon({ of, size = 14 }: { of: Blob | null; size?: number }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     const made = of && URL.createObjectURL(of);
@@ -330,7 +388,7 @@ function SiteIcon({ of }: { of: Blob | null }) {
       if (made) URL.revokeObjectURL(made);
     };
   }, [of]);
-  return url ? <img className="wfav" src={url} alt="" onError={() => setUrl(null)} /> : <Ui of="globe" size={13} color="var(--dim)" />;
+  return url ? <img className="wfav" src={url} alt="" onError={() => setUrl(null)} style={{ width: size, height: size }} /> : <Ui of="globe" size={size === 14 ? 13 : size} {...(size === 14 ? { color: "var(--dim)" } : {})} />;
 }
 
 /** What there is to open. */

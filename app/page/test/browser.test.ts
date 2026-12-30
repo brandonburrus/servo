@@ -107,6 +107,7 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
   let asked: Question[];
   let answer: (it: Question) => Answer;
   const allowed = new Set<string>();
+  let isInView = false;
 
   beforeAll(async () => {
     chromium = new Chromium(CHROMIUM!);
@@ -131,11 +132,13 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
   beforeEach(async () => {
     asked = [];
     allowed.clear();
+    isInView = false;
     answer = () => ({ allow: false, reason: "The owner said no." });
     tab = new Tab(await chromium.tab(), {
       isOwn: (it) => siteOf(it) === siteOf(own),
       isAllowed: (it) => allowed.has(siteOf(it)),
       ask: async (it) => (asked.push(it), answer(it)),
+      isInView: () => isInView,
     });
     await tab.start();
     return () => tab.end();
@@ -169,6 +172,27 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
     await all;
     expect([...sizes]).toHaveLength(1);
     expect(await size()).toBe(before);
+  });
+
+  it("shows the owner where it clicked, and nobody else", async () => {
+    await run("open", `${own}/`);
+    const marks = () => tab.cdp.send("Runtime.evaluate", { expression: "document.querySelectorAll('html > div[aria-hidden]').length", returnByValue: true }).then((it) => it.result.value);
+    await run("click", await ref("Send"));
+    expect(await marks()).toBe(0);
+    isInView = true;
+    const { shot: before } = await tab.shows({ full: false });
+    const send = await ref("Send");
+    expect(await run("click", send)).not.toContain("html");
+    expect(await marks()).toBe(1);
+    // What the owner sees has it, and what the model gets does not.
+    const seen = (await tab.cdp.send("Page.captureScreenshot", { format: "png" })).data;
+    if (process.env.SHOW) (await import("node:fs")).writeFileSync(process.env.SHOW, Buffer.from(seen, "base64"));
+    expect((await tab.shows({ full: false })).shot.data).toBe(before.data);
+    expect(seen).not.toBe(before.data);
+    // Another click goes through it.
+    await run("click", send);
+    expect(await marks()).toBe(1);
+    await vi.waitFor(async () => expect(await marks()).toBe(0), 5000);
   });
 
   /** The size of the picture that the model gets of `shot`, and its colors at some places of the page. */

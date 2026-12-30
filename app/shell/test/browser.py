@@ -30,6 +30,7 @@ PAGE = b"""<!doctype html><html lang=de><meta charset=utf-8><title>The page</tit
 <textarea name=t spellcheck=true></textarea></form>"""
 # Another site, which the page has in a frame.
 SHOP = "shop.example"
+INVOICES = b"an invoice\n" * 30_000
 FAILED = []
 
 
@@ -68,6 +69,8 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         elif where not in (self.own, SHOP):
             self.others.append((password, self.path))
             self.answer(403, b"")
+        elif self.path.endswith("/invoices"):
+            self.answer(200, INVOICES, "Content-Disposition", 'attachment; filename="invoices 2026.zip"')
         else:
             self.profiles.add(password)
             self.answer(200, PAGE, "Set-Cookie", f"who={password}; Max-Age=9000")
@@ -220,6 +223,49 @@ def keeps_cookies(path: Path, home: Path, page: str) -> None:
         app.process.kill()
 
 
+def downloads(app: App, home: Path) -> None:
+    """A page gives a file, which is there only after a yes."""
+    folder = home / ".servo/browser/downloads"
+
+    def asked() -> dict:
+        app.script("a", "location.href = '/invoices'; 1")
+        return (app.wait(lambda it: it.get("gives", {}).get("tab") == "a", 10) or {}).get("gives", {})
+
+    def over() -> dict:
+        said = app.wait(lambda it: it.get("writes", {}).get("is") in ("done", "stopped"), 10) or {}
+        return said.get("writes", {})
+
+    wants = asked()
+    check(f"a file that a page gives is asked about: {wants}", wants.get("name") == "invoices 2026.zip" and wants.get("size") == len(INVOICES))
+    time.sleep(1)
+    check("and is not in its folder before that", not list(folder.iterdir()))
+    app.say(do="take", tab="a", id=wants.get("id", 0), is_taken=False)
+    time.sleep(1)
+    check("nor after a no", not list(folder.iterdir()))
+    wants = asked()
+    app.say(do="take", tab="a", id=wants.get("id", 0), is_taken=True)
+    done = over()
+    file = folder / done.get("file", "none")
+    is_whole = file.is_file() and file.read_bytes() == INVOICES
+    check(f"after a yes it is there, and whole: {done}", done.get("is") == "done" and is_whole)
+    marked = subprocess.run(["xattr", "-p", "com.apple.quarantine", file], capture_output=True, text=True, check=False).stdout
+    check(f"and marked as downloaded: {marked.strip()}", ";Servo;" in marked)
+    check("and the page stays", app.script("a", "document.title") is not None)
+
+
+def forgets(app: App) -> None:
+    """What the settings do for one site: any page of the profile deletes its cookies."""
+    host = Proxy.own.split(":")[0]
+    all_of_it = app.cdp("b", "Network.getAllCookies").get("cookies", [])
+    own = [it for it in all_of_it if it["domain"] == host]
+    check(f"the cookies of a site can be listed: {len(own)}", own)
+    for it in own:
+        app.cdp("b", "Network.deleteCookies", name=it["name"], domain=it["domain"], path=it["path"])
+    app.cdp("b", "Storage.clearDataForOrigin", origin=f"http://{host}", storageTypes="all")
+    check("and deleted", app.script("b", "document.cookie") == "")
+    check("and those of another profile stay", app.script("a", "document.cookie") == "who=one-key")
+
+
 def main() -> None:
     path = Path(sys.argv[1]).resolve()
     seconds = int(sys.argv[2]) if len(sys.argv) > 2 else 30
@@ -305,6 +351,7 @@ def main() -> None:
             got = app.cdp("a", "Runtime.evaluate", frame, expression="JSON.stringify([innerWidth, innerHeight, window.got])", returnByValue=True)
             print(f"      after more clicks at {x}, {y}: {titles}, the frame got {got}, the page {app.script('a', 'JSON.stringify([scrollY, window.got])')}")
     app.script("a", "f.remove()")
+    downloads(app, home)
 
     check("a tab of another profile opens", app.open("b", page, "two", shown=False))
     check("profiles have cookies of their own", app.becomes("b", "document.cookie", "who=two-key"))
@@ -312,6 +359,8 @@ def main() -> None:
     app.script("b", "window.open('/other')")
     app.cdp("b", "Runtime.evaluate", expression="window.open('/other')", userGesture=True)
     check("a new window is asked for", app.wait(lambda it: it.get("wants", {}).get("address") == f"{page}other", 5))
+
+    forgets(app)
 
     kinds = [it for it in app.children() if "--type=" in it]
     check(f"its processes run: {len(kinds)}", len(kinds) >= 3)

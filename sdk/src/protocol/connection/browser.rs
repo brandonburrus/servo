@@ -5,11 +5,15 @@ use serde::{Deserialize, Serialize};
 use crate::protocol::{GrantDecision, GrantRequest};
 
 /// This client has a browser that the session's commands can use, for as long as it is
-/// connected.
+/// connected or until it takes it back.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
-pub struct OfferBrowser {}
+pub struct OfferBrowser {
+    /// The browser was turned off, so the commands lose it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_withdrawn: bool,
+}
 
 /// Run one `browser` command in the browser of this client.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
