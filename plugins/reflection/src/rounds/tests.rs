@@ -2,6 +2,7 @@ use serde_json::json;
 use servo_agent_sdk::{EndReason, SessionInfo, Sha256Hex};
 
 use super::*;
+use crate::suggest::Does;
 use crate::testing::{HOUR, World, settings, typed};
 
 fn nothing(world: &World, times: usize) {
@@ -16,6 +17,32 @@ fn read(world: &World) -> Vec<String> {
 
 fn work() -> Vec<servo_agent_sdk::PastPart> {
     vec![typed(1, "do it")]
+}
+
+#[test]
+fn suggestions_are_told_of_once() {
+    let world = crate::suggest::tests::world("");
+    assert!(!world.reflection.has_news());
+    let add = |text: &str| {
+        let does = Does::Line {
+            line: text.to_owned(),
+            folder: None,
+            instead_of: None,
+        };
+        let from = crate::kept::Shown::Said(Vec::new());
+        let one = crate::suggest::new("one", 0, does, &from);
+        let project = &world.reflection.project;
+        let kept = &world.reflection.kept;
+        kept.change_suggestions(project, |there| there.push(one))
+            .unwrap();
+    };
+    add("Use pnpm");
+    let off = world.set(settings());
+    assert!(!off.has_news(), "that kind is off");
+    assert!(world.reflection.has_news());
+    assert!(!world.reflection.has_news());
+    add("Be kind");
+    assert!(world.reflection.has_news());
 }
 
 #[tokio::test]
