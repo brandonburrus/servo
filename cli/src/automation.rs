@@ -20,6 +20,7 @@ use crate::{sessions, style};
 
 mod commits;
 pub(crate) mod host;
+#[cfg(any(test, not(target_os = "linux")))]
 mod links;
 mod runner;
 mod script;

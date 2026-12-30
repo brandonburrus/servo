@@ -435,10 +435,11 @@ on macOS 15 and 26. All of them work with this:
 
 - **Servo works out the files at each start**: the program, every library that it and its extension
   modules link to, its standard library without `site-packages`, and the links on the way to each. A
-  Homebrew upgrade moves these, so a list from the approval would go stale. Servo reads the links from
-  the program itself, because `otool` is not on every Mac.
-- **Of the system** it reads the folder `/` itself, the time zones, `/dev/null`, and the random devices.
-- **Servo brings the certificates**, macOS's own roots in one file that `SSL_CERT_FILE` names. Without it
+  Homebrew upgrade moves these, so a list from the approval would go stale. On macOS Servo reads the links from
+  the program itself, because `otool` is not on every Mac, and on Linux it asks `ldd`.
+- **Of the system** it reads the folder `/` itself, the time zones, `/dev/null`, and the random devices. [On Linux](executors.md#linux-containment)
+  it reads `/usr` and the libraries too.
+- **Servo brings the certificates**, the system's own roots in one file that `SSL_CERT_FILE` names. Without it
   most kinds of Python find none. Apple's Python asks the service `com.apple.TrustEvaluationAgent`
   instead, which only it may reach.
 - **`TMPDIR` is a folder in the notes**, and `OPENSSL_CONF` is `/dev/null`, since Homebrew's Node does not
@@ -499,9 +500,9 @@ outside. A message with terms is refused as `busy` while anything is at work. Th
 
 ## Security
 
-- **The model cannot make one alone.** The `macos` sandbox keeps commands from writing to Servo's home and the folders of
-  launchd, also when the workspace holds them, and `automation propose` asks the owner.
-- **Without a sandbox, as on Linux until `F39`, that is not so.** A command there can write these
+- **The model cannot make one alone.** The sandbox keeps commands from writing to Servo's home and the folders of
+  launchd and systemd, also when the workspace holds them, and `automation propose` asks the owner.
+- **Without a sandbox, as on Linux where the owner has not turned it on, that is not so.** A command there can write these
   files, turn an automation on, or install a service of its own, as it can do anything else that the
   owner can. What is left is that the owner sees each run in the lists. The docs say this before
   they say how to turn one on there.

@@ -269,12 +269,13 @@ has the rules for each setting.
 3. Run `servo sandbox status`. It shows `containment: sandboxed`, or why bubblewrap cannot
    run.
 
-Commands then get the limits in the table above, with four differences:
+Commands then get the limits in the table above, with these differences:
 
-- The network is open or `off`. Servo does not start with `allowlist`.
 - A blocked command fails, and Servo does not ask to run it again.
 - `/tmp` is the session's private temporary folder, so a command does not see the files
   that other programs keep there.
+- With `off` or `allowlist`, what a command leaves running in the background has no
+  network once the command ends.
 - A command can make a `.servo.json` or a git hook folder where there was none. Servo shows
   a warning that names it.
 

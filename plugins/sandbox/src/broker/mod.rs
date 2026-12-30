@@ -34,6 +34,16 @@ pub(crate) struct Credential {
     refused: Vec<Denial>,
 }
 
+/// Where programs look for a proxy.
+const PROXY_VARIABLES: [&str; 6] = [
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+];
+
 /// The refusals kept for one spawn, at most.
 pub(crate) const REFUSALS_PER_CREDENTIAL: usize = 32;
 
@@ -179,6 +189,24 @@ impl Broker {
                     refused: Vec::new(),
                 },
             );
+        Ok(token)
+    }
+
+    /// Name the broker in `env` as the proxy of one spawn, with a credential of its own, which
+    /// this returns.
+    pub(crate) fn name_in(
+        &self,
+        env: &mut Vec<(String, String)>,
+        command_id: Option<&str>,
+        extra_allow: Vec<HostPort>,
+    ) -> Result<String> {
+        let token = self.credential(command_id, extra_allow)?;
+        env.retain(|(key, _)| !key.eq_ignore_ascii_case("no_proxy"));
+        for name in PROXY_VARIABLES {
+            env.retain(|(key, _)| key != name);
+            let address = format!("http://servo:{token}@127.0.0.1:{}", self.port);
+            env.push((name.to_owned(), address));
+        }
         Ok(token)
     }
 
