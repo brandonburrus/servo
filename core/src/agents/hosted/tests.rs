@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentOutcome, AgentSent, AgentState, Assigner, Assignment, ChildSpec, EventPayload,
-    HandBackError, HostedWork, WakeTrigger,
+    HandBackError, HostedWork, Invocation, WakeTrigger,
 };
 
 use super::super::tests::{Top, World, eventually, in_state};
@@ -47,7 +47,7 @@ impl Assigner for Boss {
         None
     }
 
-    fn hand_back(&self, words: &[String], _: Option<&[u8]>) -> Result<String, HandBackError> {
+    async fn hand_back(&self, words: &[String], _: &Invocation) -> Result<String, HandBackError> {
         Ok(words.join(" "))
     }
 
@@ -143,8 +143,8 @@ async fn news_without_words_is_one_message() {
 async fn whoever_stops_jobs_stops_it_and_the_end_of_the_session_lets_go_of_it() {
     let top = Top::new().await;
     let (work, post) = hosted(&top).await;
-    assert!(!top.model.stop_job("9").await.unwrap());
-    assert!(top.model.stop_job(&post.id()).await.unwrap());
+    assert!(!top.model.stop_job("9", false).await.unwrap());
+    assert!(top.model.stop_job(&post.id(), false).await.unwrap());
     assert_eq!(work.stops(), [JobStop::Asked]);
     let table = top.agents();
     top.closer
@@ -244,6 +244,8 @@ async fn a_message_of_the_owner_brings_how_the_work_stands_until_it_is_over() {
     };
     assert_eq!(stated(&top.events()), 1);
 
+    post.stands(WorkflowState::Limited, None);
+    assert_eq!(table.beside_message(), [STANDS], "it can go on");
     post.stands(WorkflowState::Finished, None);
     assert!(table.beside_message().is_empty());
     top.session.ask("said and now").await.expect("a turn");
@@ -278,9 +280,34 @@ async fn a_surface_hosts_and_stops_work_as_a_command_does() {
         assert!(notice.contains(note), "{notice}");
     }
 
-    assert!(!top.session.stop_job("9").await.unwrap());
-    assert!(top.session.stop_job(&post.id()).await.unwrap());
-    assert_eq!(work.stops(), [JobStop::Asked]);
+    assert!(!top.session.stop_job("9", false).await.unwrap());
+    assert!(top.session.stop_job(&post.id(), true).await.unwrap());
+    assert_eq!(work.stops(), [JobStop::ByOwner]);
+}
+
+#[tokio::test]
+async fn work_that_goes_on_has_what_it_used_before_and_its_limits_can_change() {
+    let top = Top::new().await;
+    let requests = |most| {
+        let mut limits = SpendLimits::default();
+        limits.requests = Some(most);
+        limits
+    };
+    let job = HostedJob::new("workflows", "sort-issues", Arc::new(Work::default()))
+        .with_limits(requests(4))
+        .with_before(JobSpent::new(3, 900, Some(1_500)));
+    let post = top.session.host_job(job).await.expect("hosted");
+    let spent = post.spent();
+    assert_eq!(
+        (spent.requests, spent.tokens, spent.cost_micros),
+        (3, 900, Some(1_500))
+    );
+    assert!(spent.reached.is_none());
+    post.limit(requests(3));
+    let reached = post.spent().reached.expect("its limit");
+    assert_eq!(reached.to_string(), "3 of 3 requests");
+    post.limit(SpendLimits::default());
+    assert!(post.spent().reached.is_none());
 }
 
 /// What a line and a start need comes from the session, which gave nothing here.
@@ -305,5 +332,26 @@ async fn neither_side_runs_or_starts_work_before_the_session_is_set_up() {
     for refused in refused {
         let error = refused.expect_err("nothing is set up").to_string();
         assert!(error.contains("has not started yet"), "{error}");
+    }
+}
+
+/// A session of an embedder has no git worktrees to give, and says so to both sides.
+#[tokio::test]
+async fn a_host_without_worktrees_says_so() {
+    let top = Top::new().await;
+    let refused = [
+        top.session.start_worktree("convert").await.map(drop),
+        top.model.start_worktree("convert").await.map(drop),
+    ];
+    for refused in refused {
+        let error = refused.expect_err("there are none").to_string();
+        assert!(error.contains("makes no worktrees"), "{error}");
+    }
+    let gone = servo_agent_sdk::AgentWorktree::new("/nowhere", "agents/convert", "abc", None);
+    for left in [
+        top.session.end_worktree(&gone).await,
+        top.model.end_worktree(&gone).await,
+    ] {
+        assert_eq!(left, servo_agent_sdk::WorktreeLeft::default());
     }
 }

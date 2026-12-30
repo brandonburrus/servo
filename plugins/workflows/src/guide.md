@@ -41,10 +41,14 @@ Fix these problems in {{file}}: {{Evaluate.findings}}
 - `inputs`: what a run is given, one line each: `name (type): what it is`. After the type,
   `optional` or `default <value>` lets it be left out.
 - `limits`: what the run may use: `cost` in US dollars, `tokens`, `requests`, `time` as `2h`.
+- `progress`: how often you are told how a run is going that needs nothing, as `10 steps`. Without
+  it, never. For long runs only.
 - `uses`: agent definitions and skills from outside the folder: `{ agents: [a], skills: [b] }`.
 
-Types: `text`, `file`, `number`, `yes/no`, `one of bug, feature`, `list`, and
-`list of title, risk (one of low, high)`, whose entries have fields. `file` is only for inputs.
+Types: `text`, `file`, `image`, `number`, `yes/no`, `one of bug, feature`, `list`, and
+`list of title, risk (one of low, high)`, whose entries have fields. A result
+that is a `file` or an `image` is given by its path, and later steps get the path of a copy that
+they can only read. An agent also sees an image, if its model takes images.
 
 ## Kinds of step
 
@@ -53,6 +57,10 @@ Types: `text`, `file`, `number`, `yes/no`, `one of bug, feature`, `list`, and
 - A command: `run: npm test`. It gives `passed`, `output`, and `lines`, the lines that it
   printed. It exits with an error code, and the step has failed, unless something reads `passed`.
   With `outputs`, it prints one JSON object with a value for each.
+- A question to the user: `ask: go ahead, change it` with 2 to 20 choices, and the question as its
+  text, which can have values in it. It gives `answer`, one of the choices, and `comment`, what the
+  user typed beside it. Its only other setting is `if`. The steps after it wait for the answer.
+  It is the only way to ask during a run: an agent cannot ask the user anything.
 - A group: headings below it. It gives the results of its steps.
 
 ## Settings
@@ -60,6 +68,12 @@ Types: `text`, `file`, `number`, `yes/no`, `one of bug, feature`, `list`, and
 - `outputs: score (number), findings (list)`: the results of the step.
 - `agent: reviewer`, `model: provider/model`, `effort: high`, `skills: a, b`, `read only`: how
   its agent is set up.
+- `keep agent`: in a loop, one agent does every round and remembers the ones before. Leave it out
+  for a judge, which should look with fresh eyes.
+- `worktree`: work in a git worktree on a new branch, so that parallel steps do not touch the same
+  files. On a group, its steps share one. It gives `branch` when the step or group is over. Nobody
+  commits for an agent, so have the text say to commit. Files that git ignores, such as installed
+  packages, are not in it. It is not for a command, a `read only` step, or inside another one.
 - `for each: task in Plan.tasks`: once for each entry, all at the same time. `{{task}}` is the
   entry, and `{{task.title}}` one of its fields. A list can be written out: `angle in security, speed`.
 - `repeat: 3 times`, `repeat: 3 times, in parallel`, or on a group
@@ -98,3 +112,9 @@ several with `and` or with `or`, never both. A result with many entries needs `a
 - `agents/<name>.md` and `skills/<name>/SKILL.md` are only for this workflow.
 - A link to a file in `references/` or `assets/`, as `[the rules](references/rules.md)`, becomes its
   path in the task.
+
+## While it runs
+
+`workflow show` names the run's own copy of the folder. To change steps that have not started,
+edit that copy and run `workflow change`. `workflow save` keeps the changed workflow for the next
+time. A run that a limit or a restart paused goes on with `workflow resume`.

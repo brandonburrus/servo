@@ -531,6 +531,9 @@ extension Servo {
         /// The branch it is on. Servo removes a branch by this name and never by its
         /// shape, so one the owner made is left alone.
         public var branch: Swift.String
+        /// Whether it belongs to a run of a plugin, whose agents and commands share it. None of
+        /// them removes it when it ends.
+        public var shared: Swift.Bool
         /// The checkout it was made from, as an absolute path to its root.
         public var source: Swift.String
         /// The commit its work starts after.
@@ -539,11 +542,13 @@ extension Servo {
         public init(
             base: Swift.String? = nil,
             branch: Swift.String,
+            shared: Swift.Bool = false,
             source: Swift.String,
             start: Swift.String
         ) {
             self.base = base
             self.branch = branch
+            self.shared = shared
             self.source = source
             self.start = start
         }
@@ -551,8 +556,27 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case base
             case branch
+            case shared
             case source
             case start
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            base = try box.decodeIfPresent(Swift.String.self, forKey: .base)
+            branch = try box.decode(Swift.String.self, forKey: .branch)
+            shared = try box.decodeIfPresent(Swift.Bool.self, forKey: .shared) ?? false
+            source = try box.decode(Swift.String.self, forKey: .source)
+            start = try box.decode(Swift.String.self, forKey: .start)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(base, forKey: .base)
+            try box.encode(branch, forKey: .branch)
+            if shared != false { try box.encode(shared, forKey: .shared) }
+            try box.encode(source, forKey: .source)
+            try box.encode(start, forKey: .start)
         }
     }
 
@@ -5548,6 +5572,8 @@ extension Servo {
         public var id: Swift.String
         /// The group that it is in, by its place.
         public var inside: Swift.Int?
+        /// What does its work, which its Mermaid shows by the shape.
+        public var kind: Servo.DiagramKind?
         /// The line at its top.
         public var name: Swift.String
         /// The line under that, such as how it stands. A space goes between two cells.
@@ -5558,6 +5584,7 @@ extension Servo {
             actions: [Servo.PageAction] = [],
             id: Swift.String,
             inside: Swift.Int? = nil,
+            kind: Servo.DiagramKind? = nil,
             name: Swift.String,
             state: [Servo.BrowserCell] = []
         ) {
@@ -5565,6 +5592,7 @@ extension Servo {
             self.actions = actions
             self.id = id
             self.inside = inside
+            self.kind = kind
             self.name = name
             self.state = state
         }
@@ -5574,6 +5602,7 @@ extension Servo {
             case actions
             case id
             case inside
+            case kind
             case name
             case state
         }
@@ -5584,6 +5613,7 @@ extension Servo {
             actions = try box.decodeIfPresent([Servo.PageAction].self, forKey: .actions) ?? []
             id = try box.decode(Swift.String.self, forKey: .id)
             inside = try box.decodeIfPresent(Swift.Int.self, forKey: .inside)
+            kind = try box.decodeIfPresent(Servo.DiagramKind.self, forKey: .kind)
             name = try box.decode(Swift.String.self, forKey: .name)
             state = try box.decodeIfPresent([Servo.BrowserCell].self, forKey: .state) ?? []
         }
@@ -5594,6 +5624,7 @@ extension Servo {
             if actions != [] { try box.encode(actions, forKey: .actions) }
             try box.encode(id, forKey: .id)
             try box.encodeIfPresent(inside, forKey: .inside)
+            try box.encodeIfPresent(kind, forKey: .kind)
             try box.encode(name, forKey: .name)
             if state != [] { try box.encode(state, forKey: .state) }
         }
@@ -5654,6 +5685,34 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case inside
             case title
+        }
+    }
+
+    /// What does the work of a box.
+    public enum DiagramKind: RawRepresentable, Codable, Hashable, Sendable {
+        case agent
+        case command
+        /// It asks the owner.
+        case question
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "agent": self = .agent
+            case "command": self = .command
+            case "question": self = .question
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .agent: "agent"
+            case .command: "command"
+            case .question: "question"
+            case .newer(let word): word
+            }
         }
     }
 
@@ -8701,6 +8760,9 @@ extension Servo {
                 public var decline: Swift.String?
                 /// The choice that is selected first, counted from 0.
                 public var first: Swift.Int
+                /// Whether it waits on when the turn that runs beside it ends, because no call of that
+                /// turn asked it. The host says so.
+                public var isBeside: Swift.Bool
                 public var multiple: Swift.Bool
                 /// Whether a free-form answer is one line.
                 public var oneLine: Swift.Bool
@@ -8731,6 +8793,7 @@ extension Servo {
                     choices: [Swift.String] = [],
                     decline: Swift.String? = nil,
                     first: Swift.Int = 0,
+                    isBeside: Swift.Bool = false,
                     multiple: Swift.Bool = false,
                     oneLine: Swift.Bool = false,
                     onlyChoices: Swift.Bool = false,
@@ -8751,6 +8814,7 @@ extension Servo {
                     self.choices = choices
                     self.decline = decline
                     self.first = first
+                    self.isBeside = isBeside
                     self.multiple = multiple
                     self.oneLine = oneLine
                     self.onlyChoices = onlyChoices
@@ -8773,6 +8837,7 @@ extension Servo {
                     case choices
                     case decline
                     case first
+                    case isBeside = "is_beside"
                     case multiple
                     case oneLine = "one_line"
                     case onlyChoices = "only_choices"
@@ -8796,6 +8861,7 @@ extension Servo {
                     choices = try box.decodeIfPresent([Swift.String].self, forKey: .choices) ?? []
                     decline = try box.decodeIfPresent(Swift.String.self, forKey: .decline)
                     first = try box.decodeIfPresent(Swift.Int.self, forKey: .first) ?? 0
+                    isBeside = try box.decodeIfPresent(Swift.Bool.self, forKey: .isBeside) ?? false
                     multiple = try box.decodeIfPresent(Swift.Bool.self, forKey: .multiple) ?? false
                     oneLine = try box.decodeIfPresent(Swift.Bool.self, forKey: .oneLine) ?? false
                     onlyChoices = try box.decodeIfPresent(Swift.Bool.self, forKey: .onlyChoices) ?? false
@@ -8819,6 +8885,7 @@ extension Servo {
                     if choices != [] { try box.encode(choices, forKey: .choices) }
                     try box.encodeIfPresent(decline, forKey: .decline)
                     if first != 0 { try box.encode(first, forKey: .first) }
+                    if isBeside != false { try box.encode(isBeside, forKey: .isBeside) }
                     if multiple != false { try box.encode(multiple, forKey: .multiple) }
                     if oneLine != false { try box.encode(oneLine, forKey: .oneLine) }
                     if onlyChoices != false { try box.encode(onlyChoices, forKey: .onlyChoices) }
@@ -17672,18 +17739,23 @@ extension Servo {
             public var about: [Swift.String]
             /// What they are asked.
             public var question: Swift.String
+            /// The same in parts, when it is a workflow.
+            public var workflow: Servo.WorkflowStart?
 
             public init(
                 about: [Swift.String],
-                question: Swift.String
+                question: Swift.String,
+                workflow: Servo.WorkflowStart? = nil
             ) {
                 self.about = about
                 self.question = question
+                self.workflow = workflow
             }
 
             private enum CodingKeys: Swift.String, CodingKey {
                 case about
                 case question
+                case workflow
             }
         }
 
@@ -19953,6 +20025,9 @@ extension Servo {
         public var decline: Swift.String?
         /// The choice that is selected first, counted from 0.
         public var first: Swift.Int
+        /// Whether it waits on when the turn that runs beside it ends, because no call of that
+        /// turn asked it. The host says so.
+        public var isBeside: Swift.Bool
         public var multiple: Swift.Bool
         /// Whether a free-form answer is one line.
         public var oneLine: Swift.Bool
@@ -19987,6 +20062,7 @@ extension Servo {
             choices: [Swift.String] = [],
             decline: Swift.String? = nil,
             first: Swift.Int = 0,
+            isBeside: Swift.Bool = false,
             multiple: Swift.Bool = false,
             oneLine: Swift.Bool = false,
             onlyChoices: Swift.Bool = false,
@@ -20008,6 +20084,7 @@ extension Servo {
             self.choices = choices
             self.decline = decline
             self.first = first
+            self.isBeside = isBeside
             self.multiple = multiple
             self.oneLine = oneLine
             self.onlyChoices = onlyChoices
@@ -20031,6 +20108,7 @@ extension Servo {
             case choices
             case decline
             case first
+            case isBeside = "is_beside"
             case multiple
             case oneLine = "one_line"
             case onlyChoices = "only_choices"
@@ -20055,6 +20133,7 @@ extension Servo {
             choices = try box.decodeIfPresent([Swift.String].self, forKey: .choices) ?? []
             decline = try box.decodeIfPresent(Swift.String.self, forKey: .decline)
             first = try box.decodeIfPresent(Swift.Int.self, forKey: .first) ?? 0
+            isBeside = try box.decodeIfPresent(Swift.Bool.self, forKey: .isBeside) ?? false
             multiple = try box.decodeIfPresent(Swift.Bool.self, forKey: .multiple) ?? false
             oneLine = try box.decodeIfPresent(Swift.Bool.self, forKey: .oneLine) ?? false
             onlyChoices = try box.decodeIfPresent(Swift.Bool.self, forKey: .onlyChoices) ?? false
@@ -20079,6 +20158,7 @@ extension Servo {
             if choices != [] { try box.encode(choices, forKey: .choices) }
             try box.encodeIfPresent(decline, forKey: .decline)
             if first != 0 { try box.encode(first, forKey: .first) }
+            if isBeside != false { try box.encode(isBeside, forKey: .isBeside) }
             if multiple != false { try box.encode(multiple, forKey: .multiple) }
             if oneLine != false { try box.encode(oneLine, forKey: .oneLine) }
             if onlyChoices != false { try box.encode(onlyChoices, forKey: .onlyChoices) }
@@ -27382,6 +27462,117 @@ extension Servo {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encode(step, forKey: .step)
             if waits != false { try box.encode(waits, forKey: .waits) }
+        }
+    }
+
+    /// An input of a `WorkflowStart`.
+    public struct WorkflowGiven: Codable, Hashable, Sendable {
+        /// Whether the value names files, each as `@path`.
+        public var isFile: Swift.Bool
+        public var name: Swift.String
+        public var value: Swift.String
+
+        public init(
+            isFile: Swift.Bool = false,
+            name: Swift.String,
+            value: Swift.String
+        ) {
+            self.isFile = isFile
+            self.name = name
+            self.value = value
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case isFile = "is_file"
+            case name
+            case value
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            isFile = try box.decodeIfPresent(Swift.Bool.self, forKey: .isFile) ?? false
+            name = try box.decode(Swift.String.self, forKey: .name)
+            value = try box.decode(Swift.String.self, forKey: .value)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if isFile != false { try box.encode(isFile, forKey: .isFile) }
+            try box.encode(name, forKey: .name)
+            try box.encode(value, forKey: .value)
+        }
+    }
+
+    /// A workflow that would begin, in the parts that a surface lays out for its owner.
+    public struct WorkflowStart: Codable, Hashable, Sendable {
+        public var description: Swift.String
+        /// The same steps as a Mermaid flowchart.
+        public var diagram: Swift.String
+        public var inputs: [Servo.WorkflowGiven]
+        /// What it may use, as a sentence without its full stop.
+        public var limits: Swift.String
+        /// Its steps, a line each, with those of a group below it and two spaces further in.
+        public var steps: [Swift.String]
+        /// When the session looks in on it, when it does.
+        public var updates: Swift.String?
+        /// What the owner has to know before a yes.
+        public var warning: Swift.String?
+        /// Its name, as its file has it.
+        public var workflow: Swift.String
+
+        public init(
+            description: Swift.String,
+            diagram: Swift.String,
+            inputs: [Servo.WorkflowGiven] = [],
+            limits: Swift.String,
+            steps: [Swift.String],
+            updates: Swift.String? = nil,
+            warning: Swift.String? = nil,
+            workflow: Swift.String
+        ) {
+            self.description = description
+            self.diagram = diagram
+            self.inputs = inputs
+            self.limits = limits
+            self.steps = steps
+            self.updates = updates
+            self.warning = warning
+            self.workflow = workflow
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case description
+            case diagram
+            case inputs
+            case limits
+            case steps
+            case updates
+            case warning
+            case workflow
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            description = try box.decode(Swift.String.self, forKey: .description)
+            diagram = try box.decode(Swift.String.self, forKey: .diagram)
+            inputs = try box.decodeIfPresent([Servo.WorkflowGiven].self, forKey: .inputs) ?? []
+            limits = try box.decode(Swift.String.self, forKey: .limits)
+            steps = try box.decode([Swift.String].self, forKey: .steps)
+            updates = try box.decodeIfPresent(Swift.String.self, forKey: .updates)
+            warning = try box.decodeIfPresent(Swift.String.self, forKey: .warning)
+            workflow = try box.decode(Swift.String.self, forKey: .workflow)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(description, forKey: .description)
+            try box.encode(diagram, forKey: .diagram)
+            if inputs != [] { try box.encode(inputs, forKey: .inputs) }
+            try box.encode(limits, forKey: .limits)
+            try box.encode(steps, forKey: .steps)
+            try box.encodeIfPresent(updates, forKey: .updates)
+            try box.encodeIfPresent(warning, forKey: .warning)
+            try box.encode(workflow, forKey: .workflow)
         }
     }
 

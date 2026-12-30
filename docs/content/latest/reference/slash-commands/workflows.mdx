@@ -9,7 +9,7 @@ start. It comes from the [workflows plugin](/reference/built-in-plugins/workflow
 only while that plugin is enabled.
 
 ```text
-/workflows [list | start <name> [input=value]... [text] | stop | visualize [name]]
+/workflows [list | start <name> [input=value]... [text] | save [name] [--global] | resume | stop | visualize [name]]
 ```
 
 `/help workflows` shows the full usage.
@@ -88,6 +88,22 @@ you filled in back into the prompt.
 
 `/<name>` gives way to a slash command or a skill of the same name. Start the workflow with
 `/workflows start <name>` then.
+
+## Saving and resuming
+
+`/workflows save` writes the workflow of the current or last run, with the changes made to it, to
+`.servo/workflows/`. A name after `save` gives it another one, and `--global` writes it to your own
+workflows, for every project.
+
+`/workflows resume` goes on with a run that was interrupted when Servo exited or that reached a
+limit. Finished steps stay finished. A limit has to be raised first.
+
+## Questions of a workflow
+
+A step with `ask` shows its question over the prompt, as other questions of Servo do. Pick a
+choice, and type beside it when you want to say more. The run waits for as long as you need, and
+steps that do not need the answer go on. When you close the question, the step has failed, and
+`r` asks again.
 
 ## The check before a start
 

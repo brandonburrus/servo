@@ -48,3 +48,12 @@
 {"seq":48,"ts":"2026-12-28T10:00:48.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.started","data":{"workflow":"improve","run":1,"steps":["Improve","Show"]}}
 {"seq":49,"ts":"2026-12-28T10:00:49.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.step_failed","data":{"workflow":"improve","run":1,"step":"Judge#2","reason":"it timed out"}}
 {"seq":50,"ts":"2026-12-28T10:00:50.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.ended","data":{"workflow":"improve","run":1,"state":"stopped","ms":14000,"by_owner":true}}
+{"seq":51,"ts":"2026-12-28T10:00:51.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.question","data":{"workflow":"improve","run":2,"step":"Approve","question":"Merge the\nfiles?"}}
+{"seq":52,"ts":"2026-12-28T10:00:52.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.answered","data":{"workflow":"improve","run":2,"step":"Approve","question":"Merge the\nfiles?","answer":"go ahead: as one commit"}}
+{"seq":53,"ts":"2026-12-28T10:00:53.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.question","data":{"workflow":"improve","run":2,"step":"Publish","question":"Publish it?"}}
+{"seq":54,"ts":"2026-12-28T10:00:54.000Z","type":"session.notice","kind":"compaction","message":"Compacted"}
+{"seq":55,"ts":"2026-12-28T10:00:55.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.answered","data":{"workflow":"improve","run":2,"step":"Publish","question":"Publish it?","answer":"not yet"}}
+{"seq":56,"ts":"2026-12-28T10:00:56.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.paused","data":{"workflow":"improve","run":2,"state":"interrupted","reason":"Servo exited"}}
+{"seq":57,"ts":"2026-12-28T10:00:57.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.changed","data":{"workflow":"improve","run":2,"what":["Publish","limits"]}}
+{"seq":58,"ts":"2026-12-28T10:00:58.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.resumed","data":{"workflow":"improve","run":2,"by_owner":true}}
+{"seq":59,"ts":"2026-12-28T10:00:59.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.paused","data":{"workflow":"improve","run":2,"state":"limited","reason":"it has reached its limit of 2h"}}

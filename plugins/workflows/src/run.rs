@@ -18,9 +18,13 @@ use crate::plan::{Plan, at_once_many, in_turn};
 use crate::value::Value;
 
 mod advance;
+mod change;
+mod keep;
 mod repair;
 mod see;
+mod tree;
 
+pub(crate) use change::{Changes, settings};
 pub(crate) use see::{Seen, whole, with_defaults};
 
 /// The most steps that one run starts.
@@ -34,12 +38,28 @@ pub enum State {
     Running,
     /// Only a repair lets it go on.
     Blocked,
+    /// It was cut off, and goes on when somebody says so.
+    Interrupted,
+    /// A limit holds it up. It goes on when somebody says so.
+    Limited,
     /// Every step has ended.
     Finished,
     /// A step failed that the run ends with.
     Failed,
     /// Somebody stopped it.
     Stopped,
+}
+
+impl State {
+    /// Whether steps start by themselves.
+    pub(crate) fn goes_on(self) -> bool {
+        matches!(self, Self::Running | Self::Blocked)
+    }
+
+    /// Whether it waits to be [resumed](Run::resume).
+    pub(crate) fn is_paused(self) -> bool {
+        matches!(self, Self::Interrupted | Self::Limited)
+    }
 }
 
 /// How far a step is.
@@ -50,6 +70,8 @@ pub(crate) enum Progress {
     Waiting,
     /// It works.
     Running,
+    /// It was cut off, and starts again when the run goes on.
+    Interrupted,
     /// It has ended and gave its results.
     Finished,
     /// It has ended without them.
@@ -67,6 +89,8 @@ pub enum Action {
     Start(usize),
     /// Stop it. How it ends does not matter any more.
     Stop(usize),
+    /// End the worktree that began with it, and say what is [left](Run::closed).
+    Close(usize),
 }
 
 /// How an agent or a command ended.
@@ -101,6 +125,22 @@ pub(crate) struct Lane {
     pub(crate) ran_out: bool,
     /// Whether it met `keep if`.
     pub(crate) kept: Option<bool>,
+    /// How far its worktree is.
+    #[serde(default)]
+    pub(crate) tree: Tree,
+}
+
+/// How far the worktree of a lane is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Tree {
+    /// It is there as soon as a step needs it, if the lane has one at all.
+    #[default]
+    Open,
+    /// The work has ended, and the worktree is being looked at.
+    Closing,
+    /// It is over, with the branch that has its commits.
+    Closed(Option<String>),
 }
 
 /// A value, and whether a step had a part in it.
@@ -204,6 +244,18 @@ impl Run {
     /// The heading at place `step` of the file.
     pub(crate) fn heading(&self, step: usize) -> &Step {
         Plan::new(&self.workflow).nodes[step].step
+    }
+
+    /// Whether `work` is a question to the owner.
+    pub(crate) fn is_question(&self, work: usize) -> bool {
+        matches!(self.step(work).kind, Kind::Ask { .. })
+    }
+
+    /// The questions that wait for the owner.
+    pub(crate) fn questions(&self) -> Vec<usize> {
+        let mut working = self.working();
+        working.retain(|work| self.is_question(*work));
+        working
     }
 
     /// The step that `work` is one time of.
@@ -311,7 +363,15 @@ impl Run {
         Plan::new(&self.workflow).readers(result).contains(&step)
     }
 
-    /// The agents and commands that work now.
+    /// How many agents and commands have ended by themselves.
+    pub(crate) fn ended_steps(&self) -> usize {
+        let works = self.record.works.iter();
+        let leaves = works.filter(|work| work.stages.is_empty());
+        let ended = [Progress::Finished, Progress::Failed];
+        leaves.filter(|work| ended.contains(&work.state)).count()
+    }
+
+    /// The agents and commands that work now, and the questions that wait.
     #[must_use]
     pub fn working(&self) -> Vec<usize> {
         let works = self.record.works.iter().enumerate();

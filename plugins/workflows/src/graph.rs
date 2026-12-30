@@ -26,6 +26,7 @@ pub(crate) fn json(moment: &Moment) -> Json {
         let step = run.heading(stage.step);
         let kind = match step.kind {
             Kind::Agent { .. } => "agent",
+            Kind::Ask { .. } => "ask",
             Kind::Command { .. } => "command",
             Kind::Group { .. } => "group",
         };

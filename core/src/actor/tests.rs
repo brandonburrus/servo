@@ -1796,6 +1796,7 @@ mod through_a_driver {
     /// A driven session, with what a test needs to watch it.
     struct Driven {
         session: Arc<dyn SessionHandle>,
+        driver: std::sync::Weak<crate::actor::Driven>,
         closer: Closer,
         stream: servo_agent_sdk::EventStream,
         keeps: Arc<Kept>,
@@ -1947,6 +1948,7 @@ mod through_a_driver {
         let hosted = Arc::new(Unused(provider.id().to_owned(), selector));
         let started = start(session, hosted, Children::new(), fanout);
         Driven {
+            driver: Arc::downgrade(&started.driver),
             session: started.session,
             closer: started.closer,
             stream,
@@ -2898,6 +2900,42 @@ mod through_a_driver {
             .close(EndReason::Completed)
             .await
             .expect("the session closes");
+    }
+
+    /// What a plugin does through the session it was handed reaches that session's own work.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_driven_session_passes_on_what_a_plugin_asks_of_it() {
+        let provider = Scripted::new([]);
+        let driven = driven(provider, Arc::new(Ended::default()));
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let limit = Duration::from_secs(5);
+        let line = servo_agent_sdk::PluginLine::new("workflows", "true", "Test", "/nowhere", limit);
+        let ran = driven.session.run_line(line, &cancel).await;
+        assert!(ran.is_err(), "it may not run in a folder of somebody else");
+        assert!(driven.session.start_worktree("convert").await.is_err());
+        let gone = servo_agent_sdk::protocol::AgentWorktree::new("/no", "agents/a", "abc", None);
+        let left = driven.session.end_worktree(&gone).await;
+        assert_eq!(left, servo_agent_sdk::WorktreeLeft::default());
+        let closed = driven.closer.close(EndReason::Completed).await;
+        closed.expect("the session closes");
+    }
+
+    /// A message for an agent leaves out a file that its model cannot take, and still arrives.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_message_for_an_agent_arrives_without_files_its_model_does_not_take() {
+        let provider = Scripted::new([Reply::Answers]);
+        let driven = driven(Arc::clone(&provider), Arc::new(Ended::default()));
+        let started = crate::actor::Started {
+            session: Arc::clone(&driven.session),
+            closer: driven.closer.clone(),
+            driver: driven.driver.upgrade().expect("it runs"),
+        };
+        let files = vec![crate::Attachment::new("what.bin", vec![0, 1, 2])];
+        assert!(started.tell("listen", files).await.expect("it is told"));
+        driven.session.wait_idle().await.expect("it answers");
+        assert_eq!(latest_user_text(&provider.requests()[0]), "listen");
+        let closed = driven.closer.close(EndReason::Completed).await;
+        closed.expect("the session closes");
     }
 
     /// The handle a session is hosted on refuses every turn it is asked for

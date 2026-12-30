@@ -3,7 +3,7 @@
 
 use crate::condition::Condition;
 use crate::file::{Count, Entries, Kind, Problem, Repeat, Step, Workflow};
-use crate::plan::{From, Plan};
+use crate::plan::{From, Plan, at_once_many, in_turn};
 use crate::template::Piece;
 use crate::value::Type;
 
@@ -90,7 +90,43 @@ impl Check<'_> {
         if let Some(condition) = &step.stop_when {
             self.condition(at, condition, From::Inside(at, true), "stop when");
         }
+        if matches!(step.kind, Kind::Agent { keep: true, .. }) {
+            self.keeps(at);
+        }
+        if step.worktree {
+            let has_one = |above: &usize| self.plan.nodes[*above].step.worktree;
+            let outer = self.plan.around(at).skip(1).find(has_one);
+            if let Some(outer) = outer {
+                let text = format!(
+                    "`worktree` cannot stand inside `{}`, which has one; put it on one of them",
+                    self.plan.nodes[outer].step.name
+                );
+                self.wrong(at, step.line, text);
+            }
+        }
         self.text(at);
+    }
+
+    /// One agent for every round needs rounds that follow each other, and one agent in each.
+    fn keeps(&mut self, at: usize) {
+        let line = self.plan.nodes[at].step.line;
+        for around in self.plan.around(at).collect::<Vec<_>>() {
+            let step = self.plan.nodes[around].step;
+            if in_turn(step) {
+                return;
+            }
+            if at_once_many(step) {
+                let text = format!(
+                    "`keep agent` needs one agent in each round, and `{}` starts several; put \
+                     the loop inside it",
+                    step.name
+                );
+                self.wrong(at, line, text);
+                return;
+            }
+        }
+        let text = "`keep agent` is for a step in a loop, such as a group with `repeat`";
+        self.wrong(at, line, text);
     }
 
     /// The names that the step makes: its entry, and its results.

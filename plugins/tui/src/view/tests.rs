@@ -9717,6 +9717,21 @@ fn a_checked_workflow_is_joined_to_the_answer() {
     assert_eq!(answer.style, palette.style(Role::Prose));
 }
 
+#[test]
+fn an_answer_is_joined_to_the_question_of_its_workflow() {
+    let news = WorkflowNews::answered("fix-tests", 1, "Approve", "Merge them?", "yes", "squash");
+    let lines = news_rows(news, 120);
+    assert_eq!(
+        plain_rows(&lines),
+        [
+            " ❯  Fix Tests workflow asks: Merge them?",
+            " └→ yes: squash"
+        ]
+    );
+    let answer = lines[1].spans.last().expect("the answer");
+    assert_eq!(answer.style, Palette::default().style(Role::Prose));
+}
+
 /// The line that starts a run and the two rows about it are one block: a line goes down the
 /// gutter from the mark and ends in an arrow at the last remark.
 #[test]

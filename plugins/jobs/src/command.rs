@@ -251,7 +251,7 @@ impl Command for JobCommand {
                     }
                     Ok(said)
                 }
-                Ok(None) if session.stop_job(&id).await? => {
+                Ok(None) if session.stop_job(&id, false).await? => {
                     Ok("stopped (the same as workflow stop)\n".to_owned())
                 }
                 Ok(None) => match manager::kill(&host, &id, invocation.call_id.as_ref()).await {

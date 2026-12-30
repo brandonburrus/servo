@@ -31,6 +31,7 @@ fn report(id: &str, words: &str) -> Report {
         facts: vec![format!("agent {id} finished"), "on branch x".to_owned()],
         words: words.to_owned(),
         wakes: true,
+        is_look: false,
     }
 }
 
@@ -69,6 +70,7 @@ fn a_note_and_a_quiet_report_wait_without_waking_anyone() {
     mail.note("The owner stopped agent 2.");
     drop(mail.post(Report {
         wakes: false,
+        is_look: false,
         ..report("2", "")
     }));
     assert_eq!(bell.held.load(Ordering::SeqCst), 0);
@@ -156,6 +158,7 @@ fn an_agent_that_ends_without_an_answer_is_not_waited_for_any_longer() {
             false => mail.over("2"),
             true => mail.post(Report {
                 wakes: false,
+                is_look: false,
                 ..report("2", "")
             }),
         });
@@ -195,4 +198,25 @@ fn letting_go_of_an_older_hold_leaves_the_newer_one() {
     mail.let_go(newer, &ids);
     assert!(mail.waiting());
     assert_eq!(counts(&bell), (0, 0), "letting go rings nobody");
+}
+
+#[test]
+fn how_a_job_stands_is_only_told_once_and_not_beside_its_other_news() {
+    let mail = Mail::default();
+    let look = |words: &str| Report {
+        is_look: true,
+        ..report("1", words)
+    };
+    for (id, words) in [("2", "other"), ("1", "failed")] {
+        drop(mail.post(report(id, words)));
+    }
+    drop(mail.post(look("10 steps")));
+    drop(mail.post(look("20 steps")));
+    let words = |mail: &Mail| -> Vec<String> {
+        let held = mail.held();
+        held.reports.iter().map(|it| it.words.clone()).collect()
+    };
+    assert_eq!(words(&mail), ["other", "failed", "20 steps"]);
+    drop(mail.post(report("1", "the end")));
+    assert_eq!(words(&mail), ["other", "failed", "the end"]);
 }

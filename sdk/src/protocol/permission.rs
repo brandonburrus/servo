@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::id_type;
+use crate::protocol::{WorkflowStart, id_type};
 
 id_type! {
     /// Identifies one permission question, so an answer applies to that question
@@ -209,6 +209,9 @@ pub enum PermissionCause {
         question: String,
         /// What would begin, a line each.
         about: Vec<String>,
+        /// The same in parts, when it is a workflow.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workflow: Option<Box<WorkflowStart>>,
     },
     /// The mode is `auto`, and the reviewer did not let it run.
     #[non_exhaustive]
@@ -242,6 +245,21 @@ impl PermissionCause {
         Self::Start {
             question: question.into(),
             about,
+            workflow: None,
+        }
+    }
+
+    /// The same, about a workflow in parts.
+    #[must_use]
+    pub fn start_workflow(
+        question: impl Into<String>,
+        about: Vec<String>,
+        workflow: Option<Box<WorkflowStart>>,
+    ) -> Self {
+        Self::Start {
+            question: question.into(),
+            about,
+            workflow,
         }
     }
 

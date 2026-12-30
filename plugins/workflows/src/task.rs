@@ -59,11 +59,43 @@ pub(crate) fn write(pieces: &[(Piece, Option<Seen>)], folder: &Path, token: &str
     task
 }
 
-/// Whether a value from a step cannot say anything: a number, a choice that the file has, or
-/// a short word such as a commit.
+/// The files and images that `pieces` name, each once.
+pub(crate) fn files(pieces: &[(Piece, Option<Seen>)]) -> Vec<Value> {
+    let mut files = Vec::new();
+    let seen = pieces.iter().filter_map(|(_, seen)| seen.as_ref());
+    for given in seen.flat_map(Seen::each) {
+        let is_file = matches!(given.value, Value::File(_) | Value::Image(_));
+        if is_file && !files.contains(&given.value) {
+            files.push(given.value.clone());
+        }
+    }
+    files
+}
+
+/// The text of `pieces` for a person, who sees each value where it stands.
+pub(crate) fn plain(pieces: &[(Piece, Option<Seen>)]) -> String {
+    let mut out = String::new();
+    for (piece, seen) in pieces {
+        match (piece, seen) {
+            (Piece::Text(text), _) => out.push_str(text),
+            (_, Some(seen)) => {
+                if let Some(given) = seen.clone().joined() {
+                    out.push_str(&given.value.text());
+                }
+            }
+            (_, None) => {}
+        }
+    }
+    out.trim().to_owned()
+}
+
+/// Whether a value from a step cannot say anything: a number, a choice that the file has, the
+/// path of a file, or a short word such as a commit.
 fn is_plain(value: &Value) -> bool {
     match value {
         Value::Number(_) | Value::YesNo(_) | Value::Choice(_) => true,
+        // Servo chose the path of what a step gave.
+        Value::File(_) | Value::Image(_) => true,
         Value::Text(text) => {
             text.chars().count() <= PLAIN_MAX
                 && text

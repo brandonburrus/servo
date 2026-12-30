@@ -7732,6 +7732,36 @@ fn a_question_that_follows_a_turn_outlives_its_outcome() {
     }
 }
 
+/// A step of a workflow can ask while a turn runs, and waits when that is over.
+#[test]
+fn a_question_that_no_call_asked_outlives_the_turn() {
+    let mut app = app();
+    started_turn(&mut app, "t1");
+    app.apply(started("call_1"));
+    for (id, text) in [("q1", "Which color?"), ("q2", "Which size?")] {
+        let mut asked = owner_question(id, text);
+        let StreamItem::Event { event, .. } = &mut asked else {
+            unreachable!()
+        };
+        if let EventPayload::QuestionRequested { look, .. } = &mut event.payload {
+            look.is_beside = true;
+        }
+        app.apply(asked);
+    }
+    app.apply(finished("call_1", Some(0), "ok\n"));
+    finished_turn(&mut app, "t1", TurnReason::Completed);
+    app.finished(&over());
+    let up = app.question.as_ref().expect("it still waits");
+    assert_eq!(up.text, "Which color?");
+    started_turn(&mut app, "t2");
+    finished_turn(&mut app, "t2", TurnReason::Interrupted);
+    app.apply(question_resolved(
+        "q1",
+        servo_agent_sdk::QuestionOutcome::Answered,
+    ));
+    assert_eq!(app.question.as_ref().expect("the next").text, "Which size?");
+}
+
 fn question_resolved(id: &str, outcome: servo_agent_sdk::QuestionOutcome) -> StreamItem {
     event(CommittedPayload::QuestionResolved {
         question_id: QuestionId::from(id.to_owned()),

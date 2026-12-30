@@ -6846,6 +6846,11 @@ fn workflow_plan(
     chrome: crate::markdown::Chrome,
 ) -> Option<Vec<Line<'static>>> {
     let down = source.replacen("flowchart LR", "flowchart TB", 1);
+    // A command, whose shape has the tone of an agent elsewhere.
+    let chrome = crate::markdown::Chrome {
+        agent: chrome.accent,
+        ..chrome
+    };
     let drawn = [source, &down]
         .into_iter()
         .find_map(|source| crate::markdown::diagram(source, width, chrome))?;
@@ -6911,7 +6916,7 @@ fn workflow_lines(out: &mut Vec<Line<'static>>, news: &WorkflowNews, width: usiz
             Ordering::Greater => gutter("", ink.dim),
         };
         let style = match news {
-            WorkflowNews::Checked { .. } => ink.prose,
+            WorkflowNews::Checked { .. } | WorkflowNews::Answered { .. } => ink.prose,
             _ => ink.dim,
         };
         line.push(Span::styled(text, style));

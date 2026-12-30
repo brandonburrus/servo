@@ -1326,6 +1326,15 @@ the line already ran once and was stopped at a guarded file.
   is edited in place, and the row under it says whether it still covers the command. `Always` also
   shows the entry it will add. An invalid glob cannot be accepted. One that no longer covers the
   command can, with the warning on screen.
+- **A [workflow that the model starts](tech/workflows.md#when-the-model-starts-one)** has the same box
+  under `Start <Name> workflow?`, with the name in bold `WORKFLOW`. Quiet labels stand at the left:
+  `Description`, `Inputs`, `Steps`, `Limits`, and `Updates`, with a blank row between them. A warning is
+  in `WARN` under the description. The names of the inputs are in `WORKFLOW`, their `=` is `DIM`, and a
+  file is an `@path` in `STEER`. The steps are a diagram: an agent's name is in `STEER`, a command's in
+  `ACCENT`, and a question's in `WARN`. A label stands over its part where the box is narrow.
+  The answers are `Start`, which is selected, `Start, and always allow Servo to run this workflow`, and
+  `Cancel`. They are there before all of the box has been on screen, no glob is asked for, and
+  the status line says `Esc Cancel`.
 - **Several wait their turn**, oldest first, and the top edge counts them (`1 of 3`). A sandbox
   rerun and the question before leaving come before them, and an owner question after. Whatever is
   behind keeps what was typed into it.

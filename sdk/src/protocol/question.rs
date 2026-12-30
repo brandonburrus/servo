@@ -193,6 +193,10 @@ pub struct QuestionLook {
     /// The workflow that the title begins with, as it is written there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow: Option<String>,
+    /// Whether it waits on when the turn that runs beside it ends, because no call of that
+    /// turn asked it. The host says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_beside: bool,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]

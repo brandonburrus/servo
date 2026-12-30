@@ -1204,6 +1204,11 @@ is a run, the number of the `run`:
 | `workflow.checked` | What was found `wrong` before the start, and the `answer` you chose. |
 | `workflow.started` | `steps`, the names of the steps outside any group, and `diagram?`, the whole plan as a Mermaid flowchart. |
 | `workflow.step_failed` | The `step`, the `entry?` it worked on, and the `reason`. |
+| `workflow.question` | The `step` that asks you, and the `question`. |
+| `workflow.answered` | The `step`, the `question`, and your `answer` with what you typed beside it. |
+| `workflow.paused` | The `state`, `interrupted` or `limited`, and the `reason`. |
+| `workflow.resumed` | `by_owner?`, when you resumed it and not the model. |
+| `workflow.changed` | `what` differs in the new version: names of steps and settings. |
 | `workflow.repaired` | The `step`, and `how`: `redo` or `skip`. |
 | `workflow.ended` | The `state`, the `reason?`, `ms`, `cost_micros?`, and `by_owner?`. |
 

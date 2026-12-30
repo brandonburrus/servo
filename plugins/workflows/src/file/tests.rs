@@ -169,7 +169,9 @@ fn what_is_wrong_with_a_setting_is_told_on_its_line() {
             "is not a setting; if this list is part of the task",
         ),
         ("model:", "`model` needs a value"),
-        ("worktree", "`worktree` does not work in this version"),
+        ("ask: yes", "`ask` needs 2 to 20 choices"),
+        ("ask: yes, yes", "twice"),
+        ("worktree: yes", "stands alone"),
         ("effort: very high", "single token"),
         ("skills: a,,b", "a name is missing"),
         ("outputs: Score (number)", "`Score` cannot be a name"),
@@ -214,6 +216,16 @@ fn settings_that_do_not_go_together_are_refused() {
             "# A\n- run: ls\n- model: opus\n",
             "a command cannot have `model`",
         ),
+        ("# A\n- ask: yes, no\n", "which is what the user is asked"),
+        (
+            "# A\n- ask: yes, no\n- for each: a in b, c\n\nGo on?\n",
+            "a question to the user cannot have `for each`",
+        ),
+        (
+            "# A\n- ask: yes, no\n- run: ls\n\nGo on?\n",
+            "a question to the user cannot have `run`",
+        ),
+        ("# A\n- ask: yes, no\n## B\nLook.\n", "cannot have `ask`"),
         (
             "# A\nLook.\n## B\nLook.\n",
             "is a step with headings below it",
@@ -349,4 +361,22 @@ fn everything_wrong_is_told_at_once_in_the_order_of_the_file() {
     let lines: Vec<u32> = problems.iter().map(|problem| problem.line).collect();
     assert_eq!(lines, [6, 7, 10]);
     assert_eq!(problems[2].step.as_deref(), Some("B"));
+}
+
+#[test]
+fn only_a_step_that_changes_something_gets_a_worktree() {
+    for (setting, why) in [
+        ("read only", "changes nothing"),
+        ("ask: a, b", "cannot have `worktree`"),
+        ("run: ls", "cannot have `worktree`"),
+    ] {
+        let text = format!(
+            "---\nname: sample\ndescription: A sample\n---\n# A\n- worktree\n- {setting}\n\nDo it.\n"
+        );
+        let wrong = parse(&text).unwrap_err();
+        let told = wrong
+            .iter()
+            .any(|wrong| wrong.line == 6 && wrong.text.contains(why));
+        assert!(told, "{wrong:?}");
+    }
 }

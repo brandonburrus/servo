@@ -17,12 +17,15 @@ use crate::words::{HEADING_MAX, is_heading, is_name, listed, nearest};
 const NAME_MAX: usize = 32;
 
 /// The settings that a heading can have, and those that only a later version reads.
-const SETTINGS: [&str; 16] = [
+const SETTINGS: [&str; 19] = [
+    "ask",
     "agent",
     "model",
     "effort",
     "skills",
     "read only",
+    "keep agent",
+    "worktree",
     "outputs",
     "run",
     "steps",
@@ -35,17 +38,16 @@ const SETTINGS: [&str; 16] = [
     "retry",
     "time limit",
 ];
-const LATER: [&str; 7] = [
-    "ask",
-    "workflow",
-    "with",
-    "next",
+const LATER: [&str; 4] = ["workflow", "with", "next", "inputs"];
+const FIELDS: [&str; 6] = [
+    "name",
+    "description",
     "inputs",
-    "worktree",
-    "keep agent",
+    "uses",
+    "limits",
+    "progress",
 ];
-const FIELDS: [&str; 5] = ["name", "description", "inputs", "uses", "limits"];
-const LATER_FIELDS: [&str; 2] = ["setup", "progress"];
+const LATER_FIELDS: [&str; 1] = ["setup"];
 
 /// Something wrong with a file.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -73,6 +75,8 @@ pub struct Workflow {
     pub skills: Vec<String>,
     /// What a run may use.
     pub limits: Limits,
+    /// After how many steps the coordinator looks in on a run that goes well.
+    pub progress: Option<u32>,
     /// The steps at the top, in order.
     pub steps: Vec<Step>,
 }
@@ -128,6 +132,8 @@ pub struct Step {
     pub retry: Option<Retry>,
     /// How long it may take.
     pub time_limit: Option<Duration>,
+    /// Whether it works in a git worktree, which the steps of a group share.
+    pub worktree: bool,
 }
 
 /// What a step does.
@@ -149,11 +155,22 @@ pub enum Kind {
         skills: Vec<String>,
         /// Whether it can only read.
         read_only: bool,
+        /// Whether one agent does every round of the loop that it is in.
+        keep: bool,
     },
     /// A command runs.
     Command {
         /// The command line, with names in it.
         line: String,
+    },
+    /// The owner is asked something.
+    Ask {
+        /// The question, with names in it.
+        question: String,
+        /// The line that the question begins on.
+        question_line: u32,
+        /// What they can choose.
+        choices: Vec<String>,
     },
     /// The steps below it run.
     Group {
@@ -379,6 +396,14 @@ impl Reader {
         }
         let (agents, skills) = self.uses(front.get("uses"), at("uses"));
         let limits = self.limits(front.get("limits"), at("limits"));
+        let progress = front.get("progress").and_then(|given| {
+            let read = plain(given).and_then(|given| step_count(&given));
+            if read.is_none() {
+                let text = "`progress` needs a number of steps, as in `10 steps`";
+                self.wrong(at("progress"), None, text);
+            }
+            read
+        });
         Some(Workflow {
             name,
             description,
@@ -386,6 +411,7 @@ impl Reader {
             agents,
             skills,
             limits,
+            progress,
             steps: Vec::new(),
         })
     }
@@ -589,25 +615,57 @@ impl Reader {
         let has_text = !written.text.is_empty();
         let group = !inside.is_empty();
         let command = found.run.is_some();
+        let ask = found.ask.is_some();
 
-        let refused: &[&str] = match (group, command) {
+        let refused: &[&str] = match (group, command || ask) {
             (true, _) => &[
+                "ask",
                 "agent",
                 "model",
                 "effort",
                 "skills",
                 "read only",
+                "keep agent",
                 "outputs",
                 "run",
                 "time limit",
             ],
-            (false, true) => &["agent", "model", "effort", "skills", "read only", "steps"],
+            (false, true) if ask => &[
+                "run",
+                "agent",
+                "model",
+                "effort",
+                "skills",
+                "read only",
+                "keep agent",
+                "worktree",
+                "outputs",
+                "steps",
+                "for each",
+                "repeat",
+                "at once",
+                "keep if",
+                "stop when",
+                "retry",
+                "time limit",
+            ],
+            (false, true) => &[
+                "agent",
+                "model",
+                "effort",
+                "skills",
+                "read only",
+                "keep agent",
+                "worktree",
+                "steps",
+            ],
             (false, false) => &["steps"],
         };
-        let what = match (group, command) {
-            (true, _) => "a step with headings below it",
-            (false, true) => "a command",
-            (false, false) => "a step without headings below it",
+        let what = match (group, command, ask) {
+            (true, ..) => "a step with headings below it",
+            (false, _, true) => "a question to the user",
+            (false, true, false) => "a command",
+            (false, false, false) => "a step without headings below it",
         };
         for key in refused.iter().filter(has) {
             self.wrong(
@@ -616,11 +674,15 @@ impl Reader {
                 format!("{what} cannot have `{key}`"),
             );
         }
-        if has_text && (group || command) {
+        if has_text && (group || (command && !ask)) {
             let text = format!("no agent is told this text, because `{name}` is {what}");
             self.wrong(written.text_line, Some(name), text);
         }
-        if !has_text && !group && !command {
+        if !has_text && !group && ask {
+            let text = "this step has no text below its settings, which is what the user is asked";
+            self.wrong(section.line, Some(name), text);
+        }
+        if !has_text && !group && !command && !ask {
             let text = "this step has no text that says what to do, and no `run`";
             self.wrong(section.line, Some(name), text);
         }
@@ -632,6 +694,10 @@ impl Reader {
             let text =
                 "a step can have `for each` or `repeat`; put one of them on a group around it";
             self.wrong(line_of("repeat"), Some(name), text);
+        }
+        if found.worktree && found.read_only {
+            let text = "a step that is `read only` changes nothing, so it needs no `worktree`";
+            self.wrong(line_of("worktree"), Some(name), text);
         }
         let many = found.each.is_some()
             || matches!(
@@ -653,8 +719,8 @@ impl Reader {
             self.wrong(line_of("stop when"), Some(name), text);
         }
 
-        let kind = match (group, found.run) {
-            (true, _) => Kind::Group {
+        let kind = match (group, found.ask, found.run) {
+            (true, ..) => Kind::Group {
                 parallel: if found.parallel {
                     Parallel::Yes
                 } else {
@@ -662,8 +728,13 @@ impl Reader {
                 },
                 steps: inside,
             },
-            (false, Some(line)) => Kind::Command { line },
-            (false, None) => Kind::Agent {
+            (false, Some(choices), _) => Kind::Ask {
+                question: written.text,
+                question_line: written.text_line,
+                choices,
+            },
+            (false, None, Some(line)) => Kind::Command { line },
+            (false, None, None) => Kind::Agent {
                 task: written.text,
                 task_line: written.text_line,
                 agent: found.agent,
@@ -671,6 +742,7 @@ impl Reader {
                 effort: found.effort,
                 skills: found.skills,
                 read_only: found.read_only,
+                keep: found.keep_agent,
             },
         };
         Step {
@@ -686,6 +758,7 @@ impl Reader {
             stop_when: found.stop_when,
             retry: found.retry,
             time_limit: found.time_limit,
+            worktree: found.worktree,
         }
     }
 
@@ -727,11 +800,14 @@ impl Reader {
 /// The settings of one heading.
 #[derive(Default)]
 struct Found {
+    ask: Option<Vec<String>>,
     agent: Option<String>,
     model: Option<String>,
     effort: Option<ReasoningEffort>,
     skills: Vec<String>,
     read_only: bool,
+    keep_agent: bool,
+    worktree: bool,
     outputs: Vec<Field>,
     run: Option<String>,
     parallel: bool,
@@ -748,17 +824,29 @@ struct Found {
 impl Found {
     fn read(&mut self, key: &str, value: &str) -> Result<(), String> {
         let about = |why: String| format!("`{key}`: {why}");
-        if key == "read only" {
+        let alone = match key {
+            "read only" => Some(&mut self.read_only),
+            "keep agent" => Some(&mut self.keep_agent),
+            "worktree" => Some(&mut self.worktree),
+            _ => None,
+        };
+        if let Some(alone) = alone {
             if !value.is_empty() {
-                return Err("`read only` stands alone, without a value".to_owned());
+                return Err(format!("`{key}` stands alone, without a value"));
             }
-            self.read_only = true;
+            *alone = true;
             return Ok(());
         }
         if SETTINGS.contains(&key) && value.is_empty() {
             return Err(format!("`{key}` needs a value"));
         }
         match key {
+            // The rules are those of a fixed choice, and only the name differs.
+            "ask" => match Type::read(&format!("one of {value}")) {
+                Ok(Type::OneOf(choices)) => self.ask = Some(choices),
+                Ok(_) => return Err(about("write it as `go ahead, change it`".to_owned())),
+                Err(why) => return Err(why.replace("`one of`", "`ask`")),
+            },
             "agent" => self.agent = Some(value.to_owned()),
             "model" => self.model = Some(value.to_owned()),
             "effort" => {
@@ -818,7 +906,15 @@ fn opened(line: &str) -> Option<&str> {
     (count >= 3).then(|| &line[..count])
 }
 
-fn is_workflow_name(name: &str) -> bool {
+/// The number in `10 steps`, from 1.
+pub(crate) fn step_count(text: &str) -> Option<u32> {
+    let mut words = text.split_whitespace();
+    let count: u32 = words.next()?.parse().ok()?;
+    let is_right = matches!(words.next(), None | Some("step" | "steps")) && words.next().is_none();
+    Some(count).filter(|count| is_right && *count > 0)
+}
+
+pub(crate) fn is_workflow_name(name: &str) -> bool {
     name.len() <= NAME_MAX
         && name.starts_with(|c: char| c.is_ascii_lowercase())
         && name
@@ -1032,6 +1128,11 @@ impl Step {
             Kind::Agent {
                 task, task_line, ..
             } => Some((Template::read(task), *task_line)),
+            Kind::Ask {
+                question,
+                question_line,
+                ..
+            } => Some((Template::read(question), *question_line)),
             Kind::Command { line } => Some((Template::read(line), self.line)),
             Kind::Group { .. } => None,
         }

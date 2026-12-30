@@ -3,17 +3,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::condition::{Condition, Operand};
-use crate::file::{Repeat, Step, Then};
+use crate::file::{Kind, Repeat, Step, Then};
 use crate::plan::{From, Plan, at_once_many};
 use crate::value::Value;
 
 use super::see::{Place, View, by_entry};
-use super::{Action, Given, Lane, Progress, Record, Run, STEPS_MAX, State, Work, together};
+use super::{Action, Given, Lane, Progress, Record, Run, STEPS_MAX, State, Tree, Work, together};
 
 impl Run {
     /// Start everything that can start, and get what has to be done for it.
     pub fn advance(&mut self) -> Vec<Action> {
-        if matches!(self.record.state, State::Running | State::Blocked) {
+        if self.record.state.goes_on() {
             let plan = Plan::new(&self.workflow);
             let mut next = Next {
                 plan: &plan,
@@ -31,7 +31,7 @@ impl Run {
         let both = |work: usize| stopped.contains(&work) && started.contains(&work);
         let mut actions = actions;
         actions.retain(|action| {
-            let (Action::Start(work) | Action::Stop(work)) = action;
+            let (Action::Start(work) | Action::Stop(work) | Action::Close(work)) = action;
             !both(*work)
         });
         actions
@@ -42,13 +42,48 @@ impl Run {
         self.end(State::Stopped, reason)
     }
 
-    /// End it as failed, for a reason that no step gave.
-    pub(crate) fn fail(&mut self, reason: &str) -> Vec<Action> {
-        self.end(State::Failed, reason)
+    /// Cut off everything that works, so that the run can go on later.
+    pub(crate) fn pause(&mut self, state: State, reason: &str) -> Vec<Action> {
+        if !self.record.state.goes_on() {
+            return Vec::new();
+        }
+        self.record.state = state;
+        self.record.reason = Some(reason.to_owned());
+        let working = self.working();
+        for work in &working {
+            self.record.cut(*work, Progress::Interrupted);
+        }
+        working.into_iter().map(Action::Stop).collect()
+    }
+
+    /// Go on after a [`pause`](Self::pause): what was cut off starts again, as the same time
+    /// that its step ran.
+    ///
+    /// # Errors
+    ///
+    /// When the run is not paused.
+    pub(crate) fn resume(&mut self) -> Result<Vec<Action>, String> {
+        if !self.record.state.is_paused() {
+            return Err("it is not interrupted, so there is nothing to resume".to_owned());
+        }
+        self.record.state = State::Running;
+        self.record.reason = None;
+        let works = 0..self.record.works.len();
+        let cut = works.filter(|at| self.record.works[*at].state == Progress::Interrupted);
+        let cut: Vec<usize> = cut.collect();
+        for work in &cut {
+            self.record.cut(*work, Progress::Running);
+        }
+        self.actions.extend(cut.into_iter().map(Action::Start));
+        // Nobody may be looking at these any more.
+        let lanes = self.record.stages.iter_mut().flat_map(|it| &mut it.lanes);
+        let closing = lanes.filter(|lane| lane.tree == Tree::Closing);
+        self.actions.extend(closing.filter_map(Lane::close));
+        Ok(self.advance())
     }
 
     fn end(&mut self, state: State, reason: &str) -> Vec<Action> {
-        if matches!(self.record.state, State::Running | State::Blocked) {
+        if self.record.state.goes_on() || self.record.state.is_paused() {
             let stopped = self.record.end(state, reason);
             return stopped.into_iter().map(Action::Stop).collect();
         }
@@ -59,18 +94,26 @@ impl Run {
 fn starts(action: &Action) -> Option<usize> {
     match action {
         Action::Start(work) => Some(*work),
-        Action::Stop(_) => None,
+        Action::Stop(_) | Action::Close(_) => None,
     }
 }
 
 fn stops(action: &Action) -> Option<usize> {
     match action {
         Action::Stop(work) => Some(*work),
-        Action::Start(_) => None,
+        Action::Start(_) | Action::Close(_) => None,
     }
 }
 
 impl Record {
+    /// Say of an agent or command, and of the lane that it is in, that it was cut off or that
+    /// it works again.
+    fn cut(&mut self, work: usize, state: Progress) {
+        let Work { stage, lane, .. } = self.works[work];
+        self.works[work].state = state;
+        self.stages[stage].lanes[lane].state = state;
+    }
+
     /// End the run, and get the agents and commands that worked.
     pub(super) fn end(&mut self, state: State, reason: &str) -> Vec<usize> {
         self.state = state;
@@ -97,7 +140,8 @@ impl Record {
     fn leave_lane(&mut self, stage: usize, lane: usize, reason: &str) -> Vec<usize> {
         let at = &mut self.stages[stage].lanes[lane];
         // One that has failed and waits for a repair stays as it is, so that it is not hidden.
-        if matches!(at.state, Progress::Waiting | Progress::Running) {
+        let open = [Progress::Waiting, Progress::Running, Progress::Interrupted];
+        if open.contains(&at.state) {
             at.state = Progress::LeftOut;
         }
         let last = at.tries.last().and_then(|rounds| rounds.last()).copied();
@@ -105,14 +149,16 @@ impl Record {
     }
 
     pub(super) fn leave_work(&mut self, at: usize, reason: &str) -> Vec<usize> {
-        if self.works[at].state != Progress::Running {
+        let state = self.works[at].state;
+        if !matches!(state, Progress::Running | Progress::Interrupted) {
             return Vec::new();
         }
         self.works[at].state = Progress::LeftOut;
         self.works[at].reason = Some(reason.to_owned());
         let stages = self.works[at].stages.clone();
         if stages.is_empty() {
-            return vec![at];
+            // Nothing of one that was cut off works any more.
+            return Vec::from_iter((state == Progress::Running).then_some(at));
         }
         let inner = stages.into_iter();
         inner.flat_map(|stage| self.leave(stage, reason)).collect()
@@ -142,7 +188,7 @@ impl Next<'_> {
     }
 
     fn ended(&self) -> bool {
-        !matches!(self.record.state, State::Running | State::Blocked)
+        !self.record.state.goes_on()
     }
 
     fn settle(&mut self) {
@@ -159,8 +205,11 @@ impl Next<'_> {
         let works = self.record.works.iter();
         let working = works
             .filter(|work| work.stages.is_empty())
-            .any(|work| work.state == Progress::Running);
-        self.record.state = if working {
+            .filter(|work| work.state == Progress::Running)
+            .any(|work| !matches!(self.step(work.stage).kind, Kind::Ask { .. }));
+        let mut lanes = self.record.stages.iter().flat_map(|stage| &stage.lanes);
+        let is_closing = lanes.any(Lane::is_closing);
+        self.record.state = if working || is_closing {
             State::Running
         } else {
             State::Blocked
@@ -209,14 +258,17 @@ impl Next<'_> {
                 return false;
             }
         }
+        // One whose worktree is looked at has done its work, which is not thrown away.
+        let is_closing = self.record.stages[at].lanes.iter().any(Lane::is_closing);
         if let Some(condition) = stop_when
             && !all
+            && !is_closing
             && self.holds_over(at, &condition)
         {
             let left = self.record.leave(at, "it was not needed any more");
             self.actions.extend(left.into_iter().map(Action::Stop));
-            if !many {
-                self.finish_group(at);
+            if !many && !self.finish_group(at) {
+                return false;
             }
             (all, early) = (true, true);
         }
@@ -227,13 +279,21 @@ impl Next<'_> {
         all
     }
 
-    /// A group that was ended early has finished with what its steps gave.
-    fn finish_group(&mut self, stage: usize) {
-        let lane = &mut self.record.stages[stage].lanes[0];
+    /// A group that was ended early has finished with what its steps gave. It says no while
+    /// its worktree is looked at.
+    fn finish_group(&mut self, stage: usize) -> bool {
+        let has_tree = self.step(stage).worktree;
+        let at = &mut self.record.stages[stage];
+        let lane = &mut at.lanes[0];
         lane.state = Progress::Finished;
         if let Some(work) = lane.tries.last().and_then(|rounds| rounds.last()) {
             self.record.works[*work].state = Progress::Finished;
         }
+        if has_tree {
+            at.state = Progress::Running;
+            self.actions.extend(lane.close());
+        }
+        !has_tree
     }
 
     fn holds_over(&self, stage: usize, condition: &Condition) -> bool {
@@ -298,6 +358,14 @@ impl Next<'_> {
                 Progress::Waiting | Progress::Running => {}
                 Progress::Failed => return at.passed_over,
                 _ => return true,
+            }
+            match at.tree {
+                Tree::Open => {}
+                Tree::Closing => return false,
+                Tree::Closed(_) => {
+                    self.finish_lane(stage, lane);
+                    return true;
+                }
             }
             let last = at.tries.last().and_then(|rounds| rounds.last()).copied();
             let Some(work) = last else {
@@ -390,7 +458,7 @@ impl Next<'_> {
         let judged = if together || *in_a_row > 1 {
             stages.len()
         } else {
-            self.named(at, until) + 1
+            self.named(work, until) + 1
         };
         if self.record.works[work].held.is_none() {
             if !self.stages(&stages[..judged], together) {
@@ -426,9 +494,14 @@ impl Next<'_> {
         }
     }
 
-    /// The last of the steps directly below `at` that `condition` names, or has below it.
-    fn named(&self, at: usize, condition: &Condition) -> usize {
-        let below = &self.plan.nodes[at].below;
+    /// The last of the steps directly in the group `work` that `condition` names, or has below
+    /// it.
+    fn named(&self, work: usize, condition: &Condition) -> usize {
+        let stages = &self.record.works[work].stages;
+        let below: Vec<usize> = stages
+            .iter()
+            .map(|at| self.record.stages[*at].step)
+            .collect();
         let terms = condition.terms.iter();
         let named = terms.filter_map(|term| match &term.left {
             Operand::Result(reference) => {
@@ -489,9 +562,15 @@ impl Next<'_> {
     }
 
     fn finish_lane(&mut self, stage: usize, lane: usize) {
-        let keep_if = self.step(stage).keep_if.clone();
-        self.record.stages[stage].lanes[lane].state = Progress::Finished;
+        let step = self.step(stage);
+        let (has_tree, keep_if) = (step.worktree, step.keep_if.clone());
         self.changed = true;
+        let at = &mut self.record.stages[stage].lanes[lane];
+        if has_tree && at.tree == Tree::Open {
+            self.actions.extend(at.close());
+            return;
+        }
+        at.state = Progress::Finished;
         let Some(condition) = keep_if else {
             return;
         };
@@ -556,7 +635,12 @@ impl Lane {
             passed_over: false,
             ran_out: false,
             kept: None,
+            tree: Tree::Open,
         }
+    }
+
+    fn is_closing(&self) -> bool {
+        self.state == Progress::Running && self.tree == Tree::Closing
     }
 }
 

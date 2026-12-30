@@ -11,6 +11,7 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+use crate::assignment::Assignment;
 use crate::protocol::{AgentState, Event, SessionId, SpendLimits};
 use crate::session::{EventStream, HistoryPage, Viewed, WatchFrom, Watched};
 use crate::{ReasoningEffort, Result};
@@ -245,6 +246,19 @@ pub trait ChildHandle: Send + Sync {
     /// Refused for an agent whose limit still holds, one that is open in another
     /// process, and one whose own parent has ended.
     async fn send(&self, message: &str) -> Result<AgentSent>;
+
+    /// Say what an agent that has ended works for when it is sent a message next, and which
+    /// hosted job its spending counts for. Without this it goes on for what it was started for,
+    /// and after a restart for nobody.
+    ///
+    /// # Errors
+    ///
+    /// When it works, because that work is for somebody already.
+    async fn assign(&self, _assignment: Assignment, _job: Option<String>) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this agent cannot be given other work".to_owned(),
+        ))
+    }
 
     /// Stop it and everything it started, and wait until they have. One that has
     /// ended is left as it is.

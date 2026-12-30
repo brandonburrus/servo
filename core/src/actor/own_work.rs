@@ -162,6 +162,7 @@ impl OwnWork {
         look.warning = look.warning.take().map(|said| redaction.redact_text(&said));
         let _asking = StayOpen::counted(&self.asking);
         // It belongs to no call, and its record has to name one.
+        question.look.is_beside = true;
         let call_id = CallId::from(ids.next("call"));
         match ask_owner(&owner, emitter, ids, &call_id, question).await {
             Asked::Answered(reply) => Ok(Some(reply)),

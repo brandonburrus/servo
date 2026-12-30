@@ -25,4 +25,12 @@ note: Compacted
 user: /improve file=src/a.rs
 note: Started Improve workflow: Improve, Show
 note: Improve workflow: Judge #2 failed. It timed out
-note: You stopped the Improve workflow after 14s
+note: Improve workflow stopped by you after 14s
+note: Improve workflow asks: Merge the files?\ngo ahead: as one commit
+note: Improve workflow asks: Publish it?
+note: Compacted
+note: Improve workflow asks: Publish it?\nnot yet
+note: Improve workflow was interrupted. Servo exited
+note: Improve workflow changed: Publish, limits
+note: You resumed the Improve workflow
+note: Improve workflow stopped at a limit. It has reached its limit of 2h

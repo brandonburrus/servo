@@ -1,16 +1,20 @@
 //! Where workflows are, and the copy that a run has of its own.
 
-use std::collections::BTreeSet;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::hash::{Hash, Hasher};
+use std::io::{self, Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
 use nix::dir::{Dir, Type};
-use nix::fcntl::{OFlag, open, openat};
-use nix::sys::stat::Mode;
+use nix::fcntl::{OFlag, open, openat, renameat};
+use nix::sys::stat::{Mode, mkdirat};
+use nix::unistd::{UnlinkatFlags, unlinkat};
 use servo_agent_sdk::{HostContext, SESSION_TMP_DIR, SessionRef};
 
 use crate::file::{Kind, Problem, Step, Workflow, parse};
@@ -78,6 +82,19 @@ impl Place {
             root: fs::canonicalize(folder)?,
             below: PathBuf::new(),
         })
+    }
+
+    /// A folder that a run gets in Servo's own files.
+    pub(crate) fn of_new(folder: &Path) -> Self {
+        Self {
+            root: folder.parent().unwrap_or(folder).to_path_buf(),
+            below: folder.file_name().map(PathBuf::from).unwrap_or_default(),
+        }
+    }
+
+    /// The folder `below` in `root`, which need not be there yet.
+    pub(crate) fn new(root: PathBuf, below: PathBuf) -> Self {
+        Self { root, below }
     }
 
     pub(crate) fn path(&self) -> PathBuf {
@@ -193,6 +210,15 @@ impl Shelves {
             Scope::User => Some(self.home.as_ref()?.join("workflows")),
             Scope::Session => None,
         }
+    }
+
+    /// Where a workflow called `name` is written down, for the project or for its owner.
+    pub(crate) fn place(&self, scope: Scope, name: &str) -> Option<Place> {
+        Some(match scope {
+            Scope::Project => Place::new(self.project.clone()?, Path::new(PROJECT).join(name)),
+            Scope::User => Place::new(self.home.clone()?, Path::new("workflows").join(name)),
+            Scope::Session => return None,
+        })
     }
 
     fn on(&self, scope: Scope, name: &str) -> Option<Found> {
@@ -352,6 +378,13 @@ fn file_in(folder: &OwnedFd, name: &OsStr) -> io::Result<File> {
     Ok(file)
 }
 
+fn new_file(folder: &OwnedFd, name: &OsStr) -> io::Result<File> {
+    let flags =
+        OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    let file = openat(folder, name, flags, Mode::from_bits_truncate(0o666))?;
+    Ok(File::from(file))
+}
+
 fn told(error: nix::Error, name: &OsStr) -> io::Error {
     match error {
         nix::Error::ELOOP | nix::Error::ENOTDIR | nix::Error::EMLINK => io::Error::other(format!(
@@ -402,16 +435,128 @@ impl Closed {
 /// # Errors
 ///
 /// Says what cannot be copied, as a sentence.
-pub(crate) fn copy(from: &Place, to: &Path, closed: &Closed) -> Result<(), String> {
+pub(crate) fn copy(from: &Place, to: &Place, closed: &Closed) -> Result<(), String> {
+    copy_with(from, to, closed, None)
+}
+
+/// [`copy`], with `text` in its `WORKFLOW.md` when there is one.
+fn copy_with(from: &Place, to: &Place, closed: &Closed, text: Option<&str>) -> Result<(), String> {
     let mut copy = Copy {
         closed,
         bytes: 0,
         files: 0,
     };
-    let folder = opened(from).map_err(|error| error.to_string())?;
     let shown = from.path();
-    copy.folder(&folder, &shown, to)
-        .map_err(|error| format!("{} cannot be copied: {error}", shown.display()))
+    let copied = opened(from).and_then(|folder| {
+        let (shelf, name) = made(to)?;
+        let new = new_folder(&shelf, &name)?;
+        copy.folder(&folder, &shown, &new, text)
+    });
+    copied.map_err(|error| {
+        format!(
+            "{} cannot be copied to {}: {error}",
+            shown.display(),
+            to.path().display()
+        )
+    })
+}
+
+/// Write the workflow in `from` down in `to` as `name`, in place of one that is there.
+///
+/// # Errors
+///
+/// Says why it cannot be written, as a sentence. What was there is still there then.
+pub(crate) fn save(from: &Place, to: &Place, name: &str) -> Result<(), String> {
+    let text = read_text(from).map_err(|error| error.to_string())?;
+    let text = named(&text, name);
+    let beside = |end: &str| Place {
+        root: to.root.clone(),
+        below: to.below.with_file_name(format!(".{name}.{end}")),
+    };
+    let (new, old) = (beside("new"), beside("old"));
+    let put = || -> io::Result<()> {
+        let (shelf, last) = made(to)?;
+        let (new, old) = (part(&new)?, part(&old)?);
+        remove(&shelf, &old)?;
+        match renameat(&shelf, &*last, &shelf, &*old) {
+            Ok(()) | Err(nix::Error::ENOENT) => {}
+            Err(error) => return Err(error.into()),
+        }
+        if let Err(error) = renameat(&shelf, &*new, &shelf, &*last) {
+            let _ = renameat(&shelf, &*old, &shelf, &*last);
+            return Err(error.into());
+        }
+        remove(&shelf, &old)
+    };
+    let clear = || made(&new).and_then(|(shelf, name)| remove(&shelf, &name));
+    let saved = clear()
+        .map_err(|error| error.to_string())
+        .and_then(|()| copy_with(from, &new, &Closed::default(), Some(&text)))
+        .and_then(|()| put().map_err(|error| error.to_string()));
+    if saved.is_err() {
+        let _ = clear();
+    }
+    saved
+}
+
+/// The text of a `WORKFLOW.md` with another name in it.
+fn named(text: &str, name: &str) -> String {
+    let mut is_front = false;
+    let mut is_done = false;
+    let lines = text.split_inclusive('\n').map(|line| {
+        if line.trim_end() == "---" {
+            is_done |= is_front;
+            is_front = true;
+        }
+        if is_done || !line.starts_with("name:") {
+            return line.to_owned();
+        }
+        is_done = true;
+        format!("name: {name}\n")
+    });
+    lines.collect()
+}
+
+fn part(at: &Place) -> io::Result<OsString> {
+    let name = at.below.file_name().map(OsStr::to_owned);
+    name.ok_or_else(|| io::ErrorKind::InvalidInput.into())
+}
+
+/// Make the folders above `at` that are not there yet, and get the last of them with the name
+/// that `at` has in it.
+fn made(at: &Place) -> io::Result<(OwnedFd, OsString)> {
+    let mut held = open(&at.root, FOLDER, Mode::empty())?;
+    for part in at.below.parent().into_iter().flat_map(Path::components) {
+        let Component::Normal(name) = part else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        match mkdirat(&held, name, Mode::from_bits_truncate(0o777)) {
+            Ok(()) | Err(nix::Error::EEXIST) => {}
+            Err(error) => return Err(error.into()),
+        }
+        held = folder_in(&held, name)?;
+    }
+    Ok((held, part(at)?))
+}
+
+fn new_folder(shelf: &OwnedFd, name: &OsStr) -> io::Result<OwnedFd> {
+    mkdirat(shelf, name, Mode::from_bits_truncate(0o777))?;
+    folder_in(shelf, name)
+}
+
+/// Remove what is called `name` in `shelf`, with everything in it, following no link.
+fn remove(shelf: &OwnedFd, name: &OsStr) -> io::Result<()> {
+    match unlinkat(shelf, name, UnlinkatFlags::NoRemoveDir) {
+        Ok(()) | Err(nix::Error::ENOENT) => return Ok(()),
+        // Linux and macOS each have their own word for a folder.
+        Err(nix::Error::EISDIR | nix::Error::EPERM) => {}
+        Err(error) => return Err(error.into()),
+    }
+    let folder = folder_in(shelf, name)?;
+    for (inner, _) in everything(&folder)? {
+        remove(&folder, &inner)?;
+    }
+    Ok(unlinkat(shelf, name, UnlinkatFlags::RemoveDir)?)
 }
 
 struct Copy<'a> {
@@ -421,8 +566,13 @@ struct Copy<'a> {
 }
 
 impl Copy<'_> {
-    fn folder(&mut self, folder: &OwnedFd, shown: &Path, to: &Path) -> io::Result<()> {
-        fs::create_dir(to)?;
+    fn folder(
+        &mut self,
+        folder: &OwnedFd,
+        shown: &Path,
+        to: &OwnedFd,
+        text: Option<&str>,
+    ) -> io::Result<()> {
         for (name, kind) in entries(folder)? {
             self.files += 1;
             if self.files > FILES_MAX {
@@ -430,7 +580,7 @@ impl Copy<'_> {
                     "it has more than {FILES_MAX} files"
                 )));
             }
-            let (from, to) = (shown.join(&name), to.join(&name));
+            let from = shown.join(&name);
             if self.closed.has(&from) {
                 return Err(io::Error::other(format!(
                     "this session's commands may not read {}",
@@ -443,17 +593,19 @@ impl Copy<'_> {
                 None => fs::symlink_metadata(&from)?.is_dir(),
             };
             if is_folder {
-                self.folder(&folder_in(folder, &name)?, &from, &to)?;
+                let new = new_folder(to, &name)?;
+                self.folder(&folder_in(folder, &name)?, &from, &new, None)?;
+            } else if let Some(text) = text.filter(|_| name == FILE) {
+                new_file(to, &name)?.write_all(text.as_bytes())?;
             } else {
-                self.file(file_in(folder, &name)?, &to)?;
+                self.file(file_in(folder, &name)?, new_file(to, &name)?)?;
             }
         }
         Ok(())
     }
 
-    fn file(&mut self, from: File, to: &Path) -> io::Result<()> {
+    fn file(&mut self, from: File, mut out: File) -> io::Result<()> {
         let permissions = from.metadata()?.permissions();
-        let mut out = File::create_new(to)?;
         // One byte more than there is room for tells that it is too much.
         let room = FOLDER_MAX - self.bytes;
         self.bytes += io::copy(&mut from.take(room + 1), &mut out)?;
@@ -505,6 +657,27 @@ pub(crate) fn shown(at: &Place) -> io::Result<(Vec<Shown>, usize)> {
     Ok((shown.collect(), left_out))
 }
 
+/// Every file in `at` with a number for what is in it, to tell which ones differ.
+pub(crate) fn marks(at: &Place) -> io::Result<BTreeMap<String, u64>> {
+    let mut names = Vec::new();
+    names_in(&opened(at)?, Path::new(""), &mut names)?;
+    let mut marks = BTreeMap::new();
+    for name in names {
+        let folder = Place {
+            root: at.root.clone(),
+            below: at.below.join(name.parent().unwrap_or(Path::new(""))),
+        };
+        let file = file_in(&opened(&folder)?, name.file_name().unwrap_or_default())?;
+        let mut hasher = DefaultHasher::new();
+        file.metadata()?.permissions().mode().hash(&mut hasher);
+        let mut bytes = Vec::new();
+        file.take(FOLDER_MAX).read_to_end(&mut bytes)?;
+        bytes.hash(&mut hasher);
+        marks.insert(name.display().to_string(), hasher.finish());
+    }
+    Ok(marks)
+}
+
 /// The file at `path`, which a definition or a skill is in, by a name that says where.
 pub(crate) fn shown_outside(path: &Path, name: String) -> Shown {
     let text = File::open(path).and_then(|file| contents(file, &mut SHOWN_ALL.clone()));
@@ -548,12 +721,17 @@ fn names_in(folder: &OwnedFd, below: &Path, names: &mut Vec<PathBuf>) -> io::Res
 
 /// What is in a folder, without what tools leave behind.
 fn entries(folder: &OwnedFd) -> io::Result<Vec<(OsString, Option<Type>)>> {
+    let mut entries = everything(folder)?;
+    entries.retain(|(name, _)| !LEFT_BEHIND.iter().any(|it| name == *it));
+    Ok(entries)
+}
+
+fn everything(folder: &OwnedFd) -> io::Result<Vec<(OsString, Option<Type>)>> {
     let mut entries = Vec::new();
     for entry in Dir::from_fd(folder.try_clone()?)?.iter() {
         let entry = entry?;
         let name = OsStr::from_bytes(entry.file_name().to_bytes()).to_owned();
-        let is_part = name != "." && name != ".." && !LEFT_BEHIND.iter().any(|it| name == *it);
-        if is_part {
+        if name != "." && name != ".." {
             entries.push((name, entry.file_type()));
         }
     }
@@ -591,6 +769,7 @@ pub(crate) fn missing(workflow: &Workflow, folder: &Path) -> Vec<Problem> {
                         wrong(step.line, format!("there is no `scripts/{script}`"));
                     }
                 }
+                Kind::Ask { .. } => {}
                 Kind::Group { steps, .. } => each(steps, folder, problems),
             }
         }

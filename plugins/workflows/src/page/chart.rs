@@ -7,11 +7,11 @@ use std::sync::Arc;
 
 use servo_agent_sdk::protocol::workflow_title;
 use servo_agent_sdk::{
-    BrowserCell, Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramLink, PageAction, PageKey,
-    Role,
+    BrowserCell, Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramKind, DiagramLink,
+    PageAction, PageKey, Role,
 };
 
-use super::{FOLD, OPEN, REDO, SKIP, STOP, Screen, definition, end_of, id, mark, printed};
+use super::{Does, FOLD, OPEN, REDO, SKIP, STOP, Screen, definition, end_of, id, mark, printed};
 use crate::file::{Count, Kind, Repeat, Step, Workflow};
 use crate::live::Moment;
 use crate::run::{Progress, together};
@@ -25,9 +25,10 @@ const BOXES_MAX: usize = 20;
 const KIND_MAX: usize = 30;
 
 /// The states in the order that a folded box counts them.
-const COUNTED: [Progress; 5] = [
+const COUNTED: [Progress; 6] = [
     Progress::Finished,
     Progress::Running,
+    Progress::Interrupted,
     Progress::Failed,
     Progress::Skipped,
     Progress::LeftOut,
@@ -259,11 +260,18 @@ impl Chart<'_> {
             (None, _) => {
                 let what = match &step.kind {
                     Kind::Command { line } => show::brief(line, KIND_MAX),
+                    Kind::Ask { .. } => "asks you".to_owned(),
                     _ => "agent".to_owned(),
                 };
                 let notes = notes(step).into_iter().next();
                 let what = notes.filter(|_| step.each.is_some()).unwrap_or(what);
+                let kind = match &step.kind {
+                    Kind::Command { .. } => DiagramKind::Command,
+                    Kind::Ask { .. } => DiagramKind::Question,
+                    _ => DiagramKind::Agent,
+                };
                 DiagramBox::new(own, &step.name)
+                    .with_kind(kind)
                     .with_state(vec![BrowserCell::new(
                         show::brief(&what, KIND_MAX),
                         Role::Dim,
@@ -289,20 +297,21 @@ impl Chart<'_> {
         let text = match &step.kind {
             Kind::Agent { task, .. } => task,
             Kind::Command { line } => line,
+            Kind::Ask { question, .. } => question,
             Kind::Group { .. } => return String::new(),
         };
         self.screen.clean(&show::brief(text, 200))
     }
 
     fn counted(&self, own: String, step: &Step, lanes: &[Lane], none: Progress) -> DiagramBox {
-        let is_command = matches!(step.kind, Kind::Command { .. });
+        let does = Does::of(&step.kind);
         let states = lanes.iter().filter_map(|(stage, lane)| {
             Some(self.moment?.run.record.stages[*stage].lanes[*lane].state)
         });
         let states: Vec<Progress> = states.collect();
         let counts = COUNTED.iter().filter_map(|state| {
             let many = states.iter().filter(|other| *other == state).count();
-            let (sign, _) = mark(*state, is_command);
+            let (sign, _) = mark(*state, does);
             let text = format!("{}{many}", sign.text);
             (many > 0 && lanes.len() > 1).then(|| BrowserCell::new(text, sign.tone))
         });
@@ -313,7 +322,7 @@ impl Chart<'_> {
                 [_] => states.first().copied().unwrap_or(none),
                 _ => none,
             };
-            cells.push(mark(state, is_command).0);
+            cells.push(mark(state, does).0);
             cells.push(BrowserCell::new(show::state(state), Role::Dim));
         } else {
             about = "f shows each of them in a box of its own.".to_owned();
@@ -328,11 +337,15 @@ impl Chart<'_> {
         let run = &moment.run;
         let screen = self.screen;
         let step = run.step(work);
-        let is_command = matches!(step.kind, Kind::Command { .. });
+        let does = Does::of(&step.kind);
+        let is_command = does == Does::Command;
         let state = run.record.stages[stage].lanes[lane].state;
         let waits = self.repairs.contains(&work);
         let time = screen.took(moment, work);
+        let asks = does == Does::Owner && state == Progress::Running;
+        let tone = if asks { Role::Warn } else { Role::Dim };
         let says = match (state, time) {
+            _ if asks => "needs your input".to_owned(),
             (Progress::Running | Progress::Finished, Some(time)) => time,
             (state, _) => show::state(state).to_owned(),
         };
@@ -346,7 +359,7 @@ impl Chart<'_> {
             actions.push(PageAction::new(OPEN, Some(PageKey::Enter), "Open"));
         }
         if waits {
-            let redo = PageAction::new(REDO, Some(PageKey::Letter('r')), "Run again");
+            let redo = PageAction::new(REDO, Some(PageKey::Letter('r')), does.redo());
             let skip = PageAction::new(SKIP, Some(PageKey::Letter('s')), "Skip");
             actions.extend([redo, skip]);
         }
@@ -363,10 +376,7 @@ impl Chart<'_> {
         };
         let about = BrowserCell::new(screen.clean(&about.text), about.tone);
         DiagramBox::new(id(moment, Some(work)), screen.clean(&name))
-            .with_state(vec![
-                mark(state, is_command).0,
-                BrowserCell::new(says, Role::Dim),
-            ])
+            .with_state(vec![mark(state, does).0, BrowserCell::new(says, tone)])
             .with_about(about)
             .with_actions(actions)
     }
