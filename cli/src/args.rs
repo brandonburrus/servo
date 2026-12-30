@@ -87,9 +87,7 @@ pub(crate) enum Command {
         setup: bool,
     },
     /// The web interface, at `port` when one was named.
-    Web {
-        port: Option<u16>,
-    },
+    Web(WebArgs),
     Update(UpdateArgs),
     Uninstall(UninstallArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
@@ -1086,6 +1084,9 @@ pub(crate) enum HelpTopic {
     Rpc,
     Acp,
     Web,
+    WebPassword,
+    WebStatus,
+    WebForget,
     Update,
     Uninstall,
     Docs,
@@ -1841,8 +1842,27 @@ pub(crate) fn acp_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     Ok(Command::Acp { setup })
 }
 
+/// What `servo web` does.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum WebArgs {
+    Serve {
+        port: Option<u16>,
+    },
+    /// Set the access password, or take it away.
+    Password {
+        remove: bool,
+    },
+    Status {
+        json: bool,
+    },
+    /// Sign out the browsers with this name or ID, or all of them.
+    Forget {
+        browser: Option<String>,
+    },
+}
+
 /// `servo web [--port N]`.
-pub(crate) fn web_args(line: &mut Line<'_>) -> Result<Command, Fail> {
+pub(crate) fn web(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut port = None;
     while let Some(arg) = line.parser.next()? {
         match arg {
@@ -1856,10 +1876,74 @@ pub(crate) fn web_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     )
                 })?);
             }
+            Value(value) if port.is_none() => {
+                let sub = value.to_string_lossy();
+                let Some(verb) = verbs::resolve(line.verb.topic, &sub) else {
+                    return Err(Fail::new(
+                        format!("web {sub} is not a sub-command"),
+                        "servo web --help lists what there is",
+                    ));
+                };
+                return line.run(verb);
+            }
             other => return Err(other.unexpected().into()),
         }
     }
-    Ok(Command::Web { port })
+    Ok(Command::Web(WebArgs::Serve { port }))
+}
+
+/// `servo web password [--remove]`.
+pub(crate) fn web_password(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut remove = false;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("remove") => remove = true,
+            Value(_) => {
+                return Err(Fail::new(
+                    "the password is not given on the command line, where other programs can read it",
+                    "run servo web password, and type it when it asks",
+                ));
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Web(WebArgs::Password { remove }))
+}
+
+/// `servo web status [--json]`.
+pub(crate) fn web_status(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut json = false;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Short('j') | Long("json") => json = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Web(WebArgs::Status { json }))
+}
+
+/// `servo web forget <browser> | --all`.
+pub(crate) fn web_forget(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let (mut browser, mut all) = (None, false);
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("all") => all = true,
+            Value(value) if browser.is_none() => {
+                browser = Some(value.to_string_lossy().into_owned());
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    if browser.is_some() == all {
+        return Err(Fail::new(
+            "servo web forget takes one browser, or --all",
+            "servo web status lists them",
+        ));
+    }
+    Ok(Command::Web(WebArgs::Forget { browser }))
 }
 
 /// `servo trust revoke [<path>]`.
@@ -4622,6 +4706,9 @@ Exits 2 when the editor sends something that is not JSON-RPC.
 
 pub(crate) const WEB_HELP: &str = "\
 Usage: servo web [options]
+       servo web password [--remove]
+       servo web status [--json]
+       servo web forget <browser> | --all
 
 Show Servo in a browser on this computer, until Ctrl+C. It prints a link that signs
 one browser in, once, within 5 minutes. After that the browser is known, and
@@ -4631,11 +4718,53 @@ While it runs, `servo web` in another terminal prints a new link.
 
 It listens on this computer only. Whoever is signed in can run commands as you.
 
+Commands:
+  password           Set a password that is asked for on top of the link
+  status             Say where it runs, and which browsers are signed in
+  forget             Sign a browser out, and those that it let in
+
 Options:
       --port <N>         Listen on this port instead of 5470. A browser signs in for
                          one port. 0 takes any free one
 
 Exits 1 when the port is taken.
+";
+
+pub(crate) const WEB_PASSWORD_HELP: &str = "\
+Usage: servo web password [--remove]
+
+Set an access password for the web interface, of at least 8 characters. A browser
+gives it after its link, and again when it was away for 12 hours. After 5 wrong ones
+in a row it is signed out and needs a new link. Browsers that are signed in are asked
+for it at once.
+
+It is typed here and does not show. Without a terminal it is read from stdin. Run this
+again to set another one, also when you forgot it.
+
+Options:
+      --remove           Ask for no password. A new browser still needs a link
+";
+
+pub(crate) const WEB_STATUS_HELP: &str = "\
+Usage: servo web status [--json]
+
+Say where the web interface runs, whether an access password is set, and which
+browsers are signed in.
+
+Options:
+  -j, --json             Print it as JSON
+
+Exits 1 when the web interface is not running.
+";
+
+pub(crate) const WEB_FORGET_HELP: &str = "\
+Usage: servo web forget <browser> | --all
+
+Sign out a browser, by its name or ID from `servo web status`, together with those
+that it let in. Its open pages end at once. What it told Servo to do is not undone.
+
+Options:
+      --all              Sign out every browser
 ";
 
 pub(crate) const COMPLETIONS_HELP: &str = "\

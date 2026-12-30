@@ -227,7 +227,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Web { port } => match web::run(port, &overrides) {
+        Command::Web(args) => match web::run(args, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },

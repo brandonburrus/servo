@@ -45,7 +45,29 @@ pub enum Answer {
     Welcome {
         browser: String,
     },
+    /// Its key is good, and it has to give the password. It is not in yet.
+    Password {
+        browser: String,
+        /// How many it can try.
+        left: u32,
+        /// Whether it gave this one before and was away since.
+        away: bool,
+    },
     Refused(Refused),
+}
+
+/// What a browser says to [`Answer::Password`].
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Gives {
+    password: String,
+}
+
+impl Gives {
+    pub(crate) fn read(said: &str) -> Option<String> {
+        let gives = (said.len() <= SAID_MOST).then(|| serde_json::from_str::<Self>(said).ok());
+        gives.flatten().map(|it| it.password)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -55,6 +77,8 @@ pub enum Refused {
     Code,
     /// The browser is not known, or not at this address, or did not sign.
     Browser,
+    /// It gave too many wrong passwords, and is forgotten.
+    Password,
     /// What it said could not be read.
     Unreadable,
     /// It would be let in, and could not be kept.
@@ -157,6 +181,14 @@ impl Door {
                 let key = base64::decode(&known.key).ok_or(Refused::Browser)?;
                 if known.address != self.address || !signed(Does::Connect).is_by(&key, &signature) {
                     return Err(Refused::Browser);
+                }
+                // One that has to give the password was not there before it did, or it would
+                // only have to come twice.
+                if browsers.asks(&known.id, now.1).is_some() {
+                    return Ok(Known {
+                        browser: known,
+                        is_new: false,
+                    });
                 }
                 // It can have been forgotten a moment ago.
                 match browsers.see(&known.id, now.1) {

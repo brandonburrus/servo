@@ -32,9 +32,10 @@ as signing in, gets a mock first (`S735`).
 
 ## What is built
 
-`servo web [--port N]` with signing in, the page, and a second run that prints a new link. Not yet:
-`start`, `stop`, `status`, `forget`, the password, the setting for the port, Tailscale, phones,
-notifications, a line that says that the connection is lost, and the preview of a hidden page.
+`servo web [--port N]` with signing in, the page, a second run that prints a new link, the password,
+`status`, `forget`, and the signed-in browsers in the settings. Not yet: `start`, `stop`, the setting
+for the port, Tailscale, phones, notifications, a line that says that the connection is lost, and
+the preview of a hidden page.
 
 `servo --help` and the completions leave it out until commands in the sandbox are [kept off its
 port](#security) and the released binaries hold the page. Until then `task mac:page` builds the page
@@ -48,6 +49,7 @@ servo web start [--port N] [--tailscale[=PORT]]    keep it on, also after a rest
 servo web stop                                     end it, and do not start it again
 servo web status [--json]                          address, how it runs, and who is signed in
 servo web forget <browser> | --all                 sign a browser out for good
+servo web password [--remove]                      ask for a password on top of the link
 ```
 
 ```
@@ -190,9 +192,11 @@ bytes are base64url without padding.
 |---|---|
 | Servo | `{"challenge", "servo"}` |
 | Page | `{"do": "sign-in", "code", "key", "name", "signature"}` or `{"do": "connect", "browser", "signature"}` |
+| Servo | `{"password": {"browser", "left", "away"}}` when [one is asked for](#an-access-password), with the tries that are left and whether it was away |
+| Page | `{"password"}` |
 | Servo | `{"welcome": {"browser"}}`, or `{"refused": <why>}` and the end |
 
-- **Why** is `code`, `browser`, `unreadable`, `failed` (it could not be kept), or `full`.
+- **Why** is `code`, `browser`, `password` (the last try was wrong), `unreadable`, `failed` (it could not be kept), or `full`.
 - **What is signed** is these parts, each after its length as 8 bytes, the highest first: `servo web
   1`, `sign-in` or `connect`, Servo's ID, the address, the challenge, and for `sign-in` the code as it
   was sent and the public half as an uncompressed point. The signature is the 64 bytes that WebCrypto
@@ -200,19 +204,24 @@ bytes are base64url without padding.
 - **After the welcome** the connection carries lines as a pipe does, and a message is any part of
   them. The page sends at most 1 MiB at once and cuts longer lines. Servo sends binary messages of
   at most 64 KiB.
+- **`/browsers` has the same door**, and behind it the page's settings ask for `{"do": "list"}`,
+  `{"do": "link"}`, or `{"do": "forget", "browser"}`. The answer is `{"browsers", "password"}`, with
+  whether there is a password, `{"link"}`, or `{"failed": <why>}`. A page cannot set the password.
 
 ### An access password
 
 The owner can set a password that is asked for **on top of** the link, never in its place
-([ADR-0159](../adr/0159-an-access-password-comes-on-top-of-the-link.md)). It is planned.
+([ADR-0159](../adr/0159-an-access-password-comes-on-top-of-the-link.md)).
 
 - **It is asked for** right after a browser signs in with a link, and when a signed-in one comes back
   after 12 hours away. A page that stays connected is not asked again.
 - **`servo web password`** sets it, from the terminal only, with at least 8 characters, typed twice
-  and not shown. `--remove` takes it away. It is never an argument, and both are refused for the
-  agent.
-- **Five wrong ones** and the browser is forgotten. Only a browser that a link let in can try, so
-  nobody else can guess or lock the owner out.
+  and not shown. `--remove` takes it away. Setting one closes every open page, and all browsers are
+  asked for it. It is never an argument, and both are refused for the agent.
+- **Five wrong ones** and the browser is forgotten, with those it let in. A try is counted and kept
+  before it is checked, so that cutting the connection gains nothing. A page has 5 minutes to give
+  the password. Only a browser that a link let in can try, so nobody else can guess or lock the
+  owner out.
 - **Servo keeps** a salted PBKDF2 hash with 600,000 rounds in `~/.servo/web/`.
 - **It does not help** against a program that runs as the owner outside the sandbox, nor on a
   connection that is not encrypted.

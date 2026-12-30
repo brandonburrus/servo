@@ -6,19 +6,22 @@ use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::server::Web;
+use crate::browsers::Browsers;
+use crate::password::Password;
+use crate::server::{Seen, Web, seen};
 
 const SOCKET: &str = "control.sock";
 /// How long either side has to say its part.
 const PATIENCE: Duration = Duration::from_secs(5);
-/// How long an answer can be.
-const SAID_MOST: u64 = 4096;
+/// How long what either says can be.
+const SAID_MOST: u64 = 256 * 1024;
 
 /// How a browser gets in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +30,90 @@ pub struct Link {
     pub address: String,
     /// A new code, which works once.
     pub code: String,
+}
+
+/// What a terminal wants of the web interface.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Request {
+    Link,
+    Status,
+    /// Set the password, or take it away.
+    Password(Option<Password>),
+    /// Sign out the browsers with these IDs, and those they let in.
+    Forget(Vec<String>),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reply {
+    Link(Link),
+    Status {
+        /// Where the page is, while one runs.
+        address: Option<String>,
+        has_password: bool,
+        browsers: Vec<Seen>,
+    },
+    /// How many browsers it was about.
+    Done(usize),
+    Failed(String),
+}
+
+impl Reply {
+    fn of(done: io::Result<usize>) -> Self {
+        done.map_or_else(|error| Self::Failed(error.to_string()), Self::Done)
+    }
+}
+
+/// Have the web interface that keeps its browsers in `folder` do as `request` says: the server
+/// that runs, or this process when there is none.
+///
+/// # Errors
+///
+/// When the folder cannot be read, or the one that runs does not answer in a way that is
+/// understood. A link without a server is [`io::ErrorKind::NotFound`].
+pub async fn tell(folder: &Path, request: Request) -> io::Result<Reply> {
+    let browsers = match Browsers::open(folder) {
+        Ok(browsers) => browsers,
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+            return ask(folder, &request).await;
+        }
+        Err(error) => return Err(error),
+    };
+    let now = SystemTime::now();
+    Ok(match request {
+        Request::Link => return Err(io::ErrorKind::NotFound.into()),
+        Request::Status => Reply::Status {
+            address: None,
+            has_password: browsers.has_password(),
+            browsers: seen(browsers.list(now), "", &|_| false),
+        },
+        Request::Password(password) => Reply::of(browsers.set_password(password, now)),
+        Request::Forget(all) => Reply::of(
+            all.iter()
+                .map(|it| browsers.forget(it).map(|gone| gone.len()))
+                .sum(),
+        ),
+    })
+}
+
+fn answer(web: &Web, address: &str, request: Request) -> Reply {
+    match request {
+        Request::Link => match web.code() {
+            Ok(code) => Reply::Link(Link {
+                address: address.to_owned(),
+                code,
+            }),
+            Err(error) => Reply::Failed(error.to_string()),
+        },
+        Request::Status => Reply::Status {
+            address: Some(address.to_owned()),
+            has_password: web.has_password(),
+            browsers: web.known(""),
+        },
+        Request::Password(password) => Reply::of(web.set_password(password)),
+        Request::Forget(all) => Reply::of(all.iter().map(|it| web.forget(it)).sum()),
+    }
 }
 
 /// Listens for another `servo web`.
@@ -56,7 +143,7 @@ impl Control {
         Ok(made)
     }
 
-    /// Give a new link to each that asks, until this is dropped.
+    /// Do what each that connects asks for, until this is dropped.
     pub async fn serve(&self, web: Arc<Web>, address: &str) {
         let Ok(owner) = fs::metadata(&self.socket).map(|it| it.uid()) else {
             return;
@@ -70,16 +157,28 @@ impl Control {
             if asks.peer_cred().map(|it| it.uid()).ok() != Some(owner) {
                 continue;
             }
-            let Ok(code) = web.code() else {
-                continue;
-            };
-            let address = address.to_owned();
-            let Ok(link) = serde_json::to_vec(&Link { address, code }) else {
-                continue;
-            };
-            let _ = tokio::time::timeout(PATIENCE, asks.write_all(&link)).await;
+            let (web, address) = (Arc::clone(&web), address.to_owned());
+            // One that says nothing keeps nobody else waiting.
+            tokio::spawn(tokio::time::timeout(PATIENCE, async move {
+                let request = hear(&mut asks).await?;
+                let answers = move || answer(&web, &address, request);
+                let reply = tokio::task::spawn_blocking(answers).await?;
+                say(&mut asks, &reply).await
+            }));
         }
     }
+}
+
+/// Send `what` whole, and nothing more after it.
+async fn say(to: &mut UnixStream, what: &impl Serialize) -> io::Result<()> {
+    to.write_all(&serde_json::to_vec(what)?).await?;
+    to.shutdown().await
+}
+
+async fn hear<T: DeserializeOwned>(from: &mut UnixStream) -> io::Result<T> {
+    let mut said = Vec::new();
+    from.take(SAID_MOST).read_to_end(&mut said).await?;
+    Ok(serde_json::from_slice(&said)?)
 }
 
 impl Drop for Control {
@@ -88,17 +187,11 @@ impl Drop for Control {
     }
 }
 
-/// Ask the `servo web` that runs for a link.
-///
-/// # Errors
-///
-/// When none answers, or not in a way that is understood.
-pub async fn ask(folder: &Path) -> io::Result<Link> {
+async fn ask(folder: &Path, request: &Request) -> io::Result<Reply> {
     let asked = async {
-        let web = UnixStream::connect(folder.join(SOCKET)).await?;
-        let mut said = Vec::new();
-        web.take(SAID_MOST).read_to_end(&mut said).await?;
-        serde_json::from_slice(&said).map_err(io::Error::from)
+        let mut web = UnixStream::connect(folder.join(SOCKET)).await?;
+        say(&mut web, request).await?;
+        hear(&mut web).await
     };
     tokio::time::timeout(PATIENCE, asked)
         .await
@@ -114,23 +207,78 @@ mod tests {
         Arc::new(Web::new(folder, &[], pipe, |_| {}).expect("a server"))
     }
 
-    #[tokio::test]
-    async fn a_second_one_gets_a_new_link_and_then_nobody_is_there() {
-        let home = tempfile::tempdir().expect("a folder");
-        ask(home.path()).await.expect_err("nobody is there");
-        let web = web(home.path());
-        let control = Control::listen(home.path()).expect("a socket");
+    /// Tell the one that runs `requests`, and give its replies.
+    async fn told(home: &Path, web: &Arc<Web>, requests: Vec<Request>) -> Vec<Reply> {
+        let control = Control::listen(home).expect("a socket");
         let mode = fs::metadata(&control.socket).expect("it is there").mode();
         assert_eq!(mode & 0o777, 0o600);
-        let first = web.code().expect("a code");
-        let asked = tokio::select! {
-            asked = ask(home.path()) => asked.expect("a link"),
-            () = control.serve(Arc::clone(&web), "http://localhost:1") => unreachable!(),
+        let serving = control.serve(Arc::clone(web), "http://localhost:1");
+        let telling = async {
+            let mut replies = Vec::new();
+            for it in requests {
+                replies.push(tell(home, it).await.expect("a reply"));
+            }
+            replies
         };
-        assert_eq!(asked.address, "http://localhost:1");
-        assert_ne!(asked.code, first);
-        drop(control);
-        ask(home.path()).await.expect_err("it is over");
+        tokio::select! {
+            replies = telling => replies,
+            () = serving => unreachable!(),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_one_that_runs_is_told() {
+        let home = tempfile::tempdir().expect("a folder");
+        let web = web(home.path());
+        let first = web.code().expect("a code");
+        let password = Password::with("correct horse", 10).expect("random bytes");
+        let requests = vec![
+            Request::Link,
+            Request::Password(Some(password)),
+            Request::Forget(vec!["none".into()]),
+            Request::Status,
+        ];
+        let replies = told(home.path(), &web, requests).await;
+        let [Reply::Link(link), Reply::Done(0), Reply::Done(0), status] = &replies[..] else {
+            panic!("{replies:?}");
+        };
+        assert_eq!(link.address, "http://localhost:1");
+        assert_ne!(link.code, first);
+        assert!(web.has_password());
+        let Reply::Status {
+            address,
+            has_password: true,
+            browsers,
+        } = status
+        else {
+            panic!("{status:?}");
+        };
+        assert_eq!(address.as_deref(), Some("http://localhost:1"));
+        assert!(browsers.is_empty());
+        let hangs = tell(home.path(), Request::Link).await;
+        hangs.expect_err("it has the browsers, and does not listen any more");
+    }
+
+    #[tokio::test]
+    async fn without_one_that_runs_it_is_done_here() {
+        let home = tempfile::tempdir().expect("a folder");
+        let password = Password::with("correct horse", 10).expect("random bytes");
+        let done = tell(home.path(), Request::Password(Some(password))).await;
+        assert!(matches!(done, Ok(Reply::Done(0))));
+        let status = tell(home.path(), Request::Status).await;
+        let Ok(Reply::Status {
+            address: None,
+            has_password: true,
+            ..
+        }) = status
+        else {
+            panic!("{status:?}");
+        };
+        let link = tell(home.path(), Request::Link).await;
+        assert_eq!(
+            link.expect_err("nobody is there").kind(),
+            io::ErrorKind::NotFound
+        );
     }
 
     #[tokio::test]

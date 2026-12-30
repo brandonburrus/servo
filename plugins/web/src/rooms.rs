@@ -24,7 +24,7 @@ pub(crate) struct Rooms(Mutex<All>);
 #[derive(Debug)]
 pub(crate) struct Room {
     rooms: Arc<Rooms>,
-    number: u64,
+    pub(crate) number: u64,
     /// Told when the connection has to end.
     pub(crate) ends: CancellationToken,
 }
@@ -46,6 +46,14 @@ impl Rooms {
             rooms: Arc::clone(self),
             number,
             ends,
+        }
+    }
+
+    /// Put a page back at the door, where it is nobody's and can still be told why it goes.
+    pub(crate) fn show_out(&self, number: u64) {
+        let mut all = self.all();
+        if let Some((_, ends)) = all.pages.remove(&number) {
+            all.door.insert(number, ends);
         }
     }
 
@@ -134,7 +142,13 @@ mod tests {
         assert!(one.enter("a") && other.enter("b"));
         rooms.end(&BTreeSet::from(["a".to_owned()]));
         assert!(one.ends.is_cancelled() && !other.ends.is_cancelled());
+        let shown_out = rooms.wait();
+        assert!(shown_out.enter("a"));
+        rooms.show_out(shown_out.number);
+        rooms.end(&BTreeSet::from(["a".to_owned()]));
+        assert!(!shown_out.ends.is_cancelled());
         rooms.end_all();
+        assert!(shown_out.ends.is_cancelled());
         assert!(other.ends.is_cancelled());
     }
 }

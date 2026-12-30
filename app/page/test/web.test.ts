@@ -1,11 +1,13 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { webcrypto } from "node:crypto";
 import type * as Servo from "servo-protocol";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { nameOfBrowser, pickOf } from "../src/host/browser";
 import { bytesOf, encoded } from "../src/host/key";
 import { Shared } from "../src/host/tabs";
+import { Browsers, type SignedIn } from "../src/model/browsers";
 import { Folders } from "../src/model/folders";
+import { browserGroups } from "../src/model/pages";
 import { Problem, type Server } from "../src/model/server";
 import { CHROMIUM, Chromium } from "./chromium";
 import { SERVO, World, until } from "./world";
@@ -53,6 +55,34 @@ test("two tabs keep what each of them changed", () => {
   expect(JSON.parse(one.heard("own", JSON.stringify({ roots: ["/a"], sessions: ["1", "2", "3", "4"] })))).toEqual(now());
   one.write("own", JSON.stringify({ roots: ["/b"], sessions: ["4"] }));
   expect(now()).toEqual({ roots: ["/b"], sessions: ["4"] });
+});
+
+test("the settings list the browsers, and show a link only while it is asked for", async () => {
+  const seen = { address: "http://localhost:5470", since: 0, seen: Date.now() / 1000 - 7200, is_here: false, is_own: false };
+  const all: SignedIn = { password: true, browsers: [{ ...seen, id: "a", name: "Safari on Mac", is_here: true, is_own: true }, { ...seen, id: "b", name: "Firefox on Mac", by: "Safari on Mac" }] };
+  let isThere = true;
+  const it = new Browsers({
+    list: async () => {
+      if (!isThere) throw Problem.gone();
+      return all;
+    },
+    link: async () => "http://localhost:5470/#7K3M-Q9TX-4HBC",
+    forget: async (id) => ({ ...all, browsers: all.browsers.filter((one) => one.id !== id) }),
+  }, () => {});
+  const rows = () => browserGroups(it).flatMap((group) => group.rows.map((row) => `${row.label}: ${row.help}`));
+  expect(rows()).toEqual([]);
+  await it.read();
+  expect(rows().slice(0, 2)).toEqual(["Safari on Mac: localhost:5470, now", "Firefox on Mac: localhost:5470, 2h ago, let in by Safari on Mac"]);
+  expect(browserGroups(it)[0]!.rows.map((row) => row.act?.name)).toEqual([undefined, "Forget"]);
+  await it.asksLink();
+  expect(rows().at(3)).toContain("http://localhost:5470/#7K3M-Q9TX-4HBC: Or open localhost:5470 there and type 7K3M-Q9TX-4HBC.");
+  await it.asksLink();
+  expect(rows()).toHaveLength(4);
+  await it.forget("b");
+  // While Servo is away, what was read stays.
+  isThere = false;
+  await it.read();
+  expect(rows()).toHaveLength(3);
 });
 
 describe("a folder", () => {
@@ -203,6 +233,71 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
         web = await serves(world, port);
         await own.shows("Still here.");
 
+      } finally {
+        await web.end();
+      }
+    }), 60_000);
+
+  const says = (world: World, args: string[], input = "") => execFileSync(SERVO!, ["web", ...args], { env: world.env, input, encoding: "utf8" });
+
+  test("asks for the password after the link, and signs a browser out that guesses", () =>
+    World.with([], "all", async (world) => {
+      expect(says(world, ["password"], "correct horse\n")).toContain("✓ The access password is set.");
+      const web = await serves(world);
+      try {
+        const own = await tab();
+        const gives = async (text: string) => {
+          await own.run(`document.querySelector("input[type=password]").focus()`);
+          await own.type(text);
+          await own.enter();
+        };
+        await own.go(web.link);
+        await own.shows("The link was right. This Servo also has a password.");
+        await gives("wrong one");
+        await own.shows("That isn’t the password. 4 more tries");
+        expect(web.said).not.toContain("signed in.");
+        // The link is used up, and what counts is that the browser is known.
+        await own.go("about:blank");
+        await own.go(web.address);
+        await own.shows("This Servo asks for a password now.");
+        await gives("correct horse");
+        await own.shows("Where is your code?");
+        await until("the terminal says so", () => web.said.includes("signed in."));
+
+        // Another password is asked for at once, and the page that was open is gone.
+        expect(says(world, ["password"], "another horse\n")).toContain("The signed-in browser is asked for it now.");
+        await own.shows("Access password");
+        for (const more of ["4 more tries", "3 more tries", "2 more tries", "One more try"]) {
+          await gives("correct horse");
+          await own.shows(more);
+        }
+        await gives("correct horse");
+        await own.shows("This browser was signed out");
+        await own.press("I have a code");
+        await own.shows("Sign in to Servo");
+        expect(JSON.parse(says(world, ["status", "--json"]))).toMatchObject({ address: web.address, password: true, browsers: [] });
+      } finally {
+        await web.end();
+      }
+    }), 60_000);
+
+  test("lets another browser in from the settings, and signs it out", () =>
+    World.with([], "all", async (world) => {
+      const web = await serves(world);
+      try {
+        const own = await tab();
+        await own.go(web.link);
+        await own.shows("Where is your code?");
+        await own.go(`${web.address}/?settings=browsers`);
+        await own.shows("This browser");
+        await own.press("Show link");
+        await own.shows("Only one browser can use it.");
+        const link = String(await own.run("document.body.innerText.match(/http:\\S+#[0-9A-Z-]+/)[0]"));
+        // Chromium has one set of keys for all of its tabs, so another address stands for another browser.
+        expect(link).toMatch(new RegExp(`^${web.address}/#[0-9A-Z-]{14}$`));
+        expect(says(world, ["status"])).toMatch(/Chrome on \w+ .*open now/);
+        expect(says(world, ["forget", "--all"])).toContain("✓ Signed out 1 browser.");
+        await own.shows("Sign in to Servo");
       } finally {
         await web.end();
       }

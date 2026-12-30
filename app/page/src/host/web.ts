@@ -4,11 +4,18 @@ import type { Given } from "../model/attach";
 import type { Look, LookChange } from "../model/look";
 import { Problem } from "../model/server";
 import { type Asked, connects, forget, keep, kept, type Kept, signsIn } from "./key";
+import type { SignedIn } from "../model/browsers";
 import { nameOfBrowser, pickOf } from "./browser";
 import { Shared } from "./tabs";
 
-type Answer = { welcome: { browser: string } } | { refused: Refused };
-export type Refused = "code" | "browser" | "unreadable" | "failed" | "full";
+/** What Servo asks a browser for whose key is good. `away` says that it gave the same one before. */
+export interface Asks {
+  browser: string;
+  left: number;
+  away: boolean;
+}
+type Answer = { welcome: { browser: string } } | { password: Asks } | { refused: Refused };
+export type Refused = "password" | "code" | "browser" | "unreadable" | "failed" | "full";
 
 /** How long to wait before each try to reach Servo again. The last one goes on. */
 const WAITS = [0, 1000, 2000, 5000, 10_000];
@@ -31,8 +38,13 @@ export class WebHost implements Host {
   /** Asks the owner for a folder of the computer that Servo runs on. */
   folders: Folders | null = null;
 
+  /** Asks the owner for the access password. Without it, a page that needs one starts over. */
+  asks: ((it: Asks, isNew: boolean) => Promise<string>) | null = null;
+
   private readonly address = location.origin;
   private known: Kept | undefined;
+  /** Whether it signed in with a code since the page was opened. */
+  private isNew = false;
   /** The connection that signing in made, until `start` takes it. */
   private ready: WebSocket | null = null;
   private socket: WebSocket | null = null;
@@ -67,31 +79,63 @@ export class WebHost implements Host {
   }
 
   async signIn(code: string) {
+    this.isNew = true;
     let key: CryptoKey | undefined;
-    const [socket, asked, browser] = await this.greet(async (asked) => {
+    let servo = "";
+    this.ready = await this.greet(async (asked) => {
       const made = await signsIn(asked, this.address, code, nameOfBrowser(navigator.userAgent));
-      key = made.key;
+      ({ key } = made);
+      ({ servo } = asked);
       return made.says;
+    }, async (browser) => {
+      // The code is used up, so this also counts when the owner leaves without the password.
+      this.known = { browser, servo, key: key! };
+      await keep(this.known);
     });
-    this.known = { browser, servo: asked.servo, key: key! };
-    await keep(this.known);
-    this.ready = socket;
   }
 
-  private async reach() {
+  private reach(path?: string) {
     const known = this.known!;
-    const [socket] = await this.greet((asked) => {
+    return this.greet(async (asked) => {
       // It signs for no other Servo, which could pass the signature on.
       if (asked.servo !== known.servo) throw new Out("browser");
       return connects(asked, this.address, known);
-    });
-    return socket;
+    }, async () => {}, path);
+  }
+
+  /** This browser is a new one from now on. */
+  async forgets() {
+    this.known = undefined;
+    await forget();
+  }
+
+  /** What the settings show of the browsers that are signed in. */
+  readonly browsers = {
+    list: () => this.tell<SignedIn>({ do: "list" }),
+    link: async () => (await this.tell<{ link: string }>({ do: "link" })).link,
+    forget: (browser: string) => this.tell<SignedIn>({ do: "forget", browser }),
+  };
+  private async tell<T>(what: object): Promise<T> {
+    const socket = await this.reach("/browsers");
+    try {
+      const said = await new Promise<string>((done, fail) => {
+        socket.onmessage = ({ data }) => done(data as string);
+        socket.onclose = () => fail(Problem.gone());
+        socket.send(JSON.stringify(what));
+      });
+      const answer = JSON.parse(said) as T & { failed?: string };
+      if (answer.failed) throw new Problem(answer.failed);
+      return answer;
+    } finally {
+      socket.onclose = null;
+      socket.close();
+    }
   }
 
   /** Open a connection, answer what it asks, and wait to be let in. */
-  private greet(answer: (asked: Asked) => Promise<object>): Promise<[WebSocket, Asked, string]> {
+  private greet(answer: (asked: Asked) => Promise<object>, named: (browser: string) => Promise<unknown>, path = "/connect"): Promise<WebSocket> {
     return new Promise((done, fail) => {
-      const socket = new WebSocket(`${this.address.replace(/^http/, "ws")}/connect`);
+      const socket = new WebSocket(`${this.address.replace(/^http/, "ws")}${path}`);
       socket.binaryType = "arraybuffer";
       const fails = (error: unknown) => {
         clearTimeout(hangs);
@@ -99,8 +143,14 @@ export class WebHost implements Host {
         socket.close();
         fail(error);
       };
-      const hangs = setTimeout(() => fails(new Out("away")), HANGS);
+      let hangs = setTimeout(() => fails(new Out("away")), HANGS);
       let asked: Asked | null = null;
+      let isNamed = false;
+      const isKnown = async (browser: string) => {
+        if (isNamed) return;
+        isNamed = true;
+        await named(browser);
+      };
       socket.onclose = () => fails(new Out("away"));
       socket.onmessage = ({ data }) => {
         const said = JSON.parse(data as string) as Asked | Answer;
@@ -109,8 +159,25 @@ export class WebHost implements Host {
           void (async () => socket.send(JSON.stringify(await answer(asked))))().catch(fails);
         } else if ("welcome" in said) {
           clearTimeout(hangs);
-          socket.onmessage = socket.onclose = null;
-          done([socket, asked, said.welcome.browser]);
+          // What comes before the next one listens would be lost, and nothing does before it is asked.
+          socket.onmessage = null;
+          void isKnown(said.welcome.browser).then(() => {
+            socket.onclose = null;
+            done(socket);
+          }, fails);
+        } else if ("password" in said) {
+          clearTimeout(hangs);
+          const { asks } = this;
+          // What the page shows is not for whoever sits here now, so it goes before they are asked.
+          if (!asks) return location.reload();
+          // Servo doesn't wait forever.
+          socket.onclose = () => location.reload();
+          void (async () => {
+            await isKnown(said.password.browser);
+            const password = await asks(said.password, this.isNew);
+            hangs = setTimeout(() => fails(new Out("away")), HANGS);
+            socket.send(JSON.stringify({ password }));
+          })().catch(fails);
         } else fails(new Out((said as { refused: Refused }).refused));
       };
     });

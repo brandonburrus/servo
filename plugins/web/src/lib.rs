@@ -13,14 +13,16 @@ mod control;
 mod door;
 mod listen;
 mod page;
+mod password;
 mod rooms;
 mod server;
 mod signed;
 
 pub use browsers::{Browser, Browsers};
 #[cfg(unix)]
-pub use control::{Control, Link, ask};
+pub use control::{Control, Link, Reply, Request, tell};
 pub use door::{Answer, Asked, Refused};
 pub use listen::{Listeners, listen};
 pub use page::PAGE;
-pub use server::{File, Pipe, Web};
+pub use password::{PASSWORD_LEAST, Password};
+pub use server::{File, Pipe, Seen, Web};

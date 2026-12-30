@@ -37,14 +37,55 @@ export function SignIn({ looks, first, enter }: { looks: Looks; first: string | 
   );
 }
 
+const WORDS = {
+  new: ["Access password", "The link was right. This Servo also has a password."],
+  set: ["Access password", "This Servo asks for a password now."],
+  away: ["Welcome back", "You were away for a while. Type the access password to go on."],
+} as const;
+
+/** What a browser shows that Servo knows, before it is let in. `said` is why the last password didn't do. */
+export function Password({ looks, why, said, give }: { looks: Looks; why: keyof typeof WORDS; said: string | null; give: (password: string) => void }) {
+  const root = rootOf(useStore(looks).now, useLight());
+  const [text, setText] = useState("");
+  const [given, setGiven] = useState<typeof said | undefined>();
+  // Each answer says something else, so what was given waits until then.
+  const isBusy = given !== undefined && given === said;
+  return (
+    <Front {...{ root }}>
+      <h1 className="big1">{WORDS[why][0]}</h1>
+      <p className="lead">{WORDS[why][1]}</p>
+      <form
+        style={{ marginTop: 22 }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!text || isBusy) return;
+          setGiven(said);
+          setText("");
+          give(text);
+        }}
+      >
+        <input
+          type="password" className="well codef pass" autoFocus aria-label="Password" placeholder="Password" maxLength={1000} autoComplete="current-password"
+          value={text} onChange={(event) => setText(event.target.value)}
+        />
+        <div className="acts1">
+          <span className="p2" style={{ flex: 1 }}>Forgot it? <code>servo web password</code> sets another.</span>
+          <button type="submit" className="ch go" disabled={!text || isBusy}>Continue</button>
+        </div>
+      </form>
+      {said && !isBusy && <div className="says" role="alert"><span className="dot" style={{ background: "var(--bad)", marginTop: 6 }} /><Said text={said} /></div>}
+    </Front>
+  );
+}
+
 /** Something that keeps the page from starting. */
-export function Stopped({ looks, title, text }: { looks: Looks; title: string; text: string }) {
+export function Stopped({ looks, title, text, act = "Try again", go = () => location.reload() }: { looks: Looks; title: string; text: string; act?: string; go?: () => void }) {
   const root = rootOf(useStore(looks).now, useLight());
   return (
     <Front {...{ root }}>
       <h1 className="big1">{title}</h1>
-      <p className="lead">{text}</p>
-      <div className="acts1"><button type="button" className="ch go" onClick={() => location.reload()}>Try again</button></div>
+      <p className="lead"><Said text={text} /></p>
+      <div className="acts1"><button type="button" className="ch go" onClick={go}>{act}</button></div>
     </Front>
   );
 }

@@ -1,5 +1,6 @@
 import type { Given } from "./attach";
 import type { Chromium } from "./browser/views";
+import type { BrowsersHost } from "./browsers";
 import type { Look, LookChange } from "./look";
 
 /**
@@ -9,6 +10,8 @@ import type { Look, LookChange } from "./look";
 export interface Host {
   /** Set in a browser: nothing can open on the computer that Servo runs on, and there is no window of its own. */
   readonly isAway?: boolean;
+  /** The browsers that are signed in, where this is one of them. */
+  readonly browsers?: BrowsersHost;
   /** Start a `servo rpc`. `heard` gets its lines, and `over` what it wrote to its standard error. */
   start(heard: (lines: string[]) => void, over: (said: string) => void): Promise<void>;
   send(line: string): void;

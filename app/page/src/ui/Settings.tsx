@@ -162,6 +162,7 @@ function Groups({ groups, go, none }: { groups: Group[]; go: (page: string) => v
         {group.rows.map((row) => <Setting key={row.id} row={row} go={go} />)}
         {group.adding && <Add key={group.adding.id} adding={group.adding} />}
       </div>
+      {group.note && <p className="p2" style={{ margin: "8px 14px 0" }}>{group.note}</p>}
     </section>
   ));
 }
@@ -171,6 +172,7 @@ function Setting({ row, go }: { row: Row; go: (page: string) => void }) {
   return (
     <div className="srow" role="group" aria-label={row.label}>
       {row.provider && <span className="tile"><Logo provider={row.provider} size={19} /></span>}
+      {row.icon && <Ui of={row.icon} size={17} color="var(--dim)" />}
       <span style={{ flex: 1, minWidth: 0 }}>
         <span className={`lb ${row.isCode ? "cd" : ""}`}>{row.label}</span>
         {row.help && <span className="hp">{row.help}</span>}

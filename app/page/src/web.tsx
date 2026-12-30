@@ -6,7 +6,7 @@ import type { Looks } from "./model/look";
 import type { Place } from "./model/place";
 import type { Server } from "./model/server";
 import { FolderLayer } from "./ui/FolderSheet";
-import { SignIn, Stopped } from "./ui/SignIn";
+import { Password, SignIn, Stopped } from "./ui/SignIn";
 
 /** What a browser does beside the page that it shares with the Mac app. */
 
@@ -20,11 +20,29 @@ export async function enters(host: WebHost, looks: Looks, root: Root) {
     root.render(<Stopped looks={looks} title={title} text={text} />);
     return new Promise<never>(() => {});
   };
+  let left = 0;
+  host.asks = (it, isNew) => new Promise((done) => {
+    const more = it.left === 1 ? "One more try" : `${it.left} more tries`;
+    const said = it.left < left ? `That isn’t the password. ${more}, then this browser is signed out.` : null;
+    ({ left } = it);
+    root.render(<Password looks={looks} why={isNew ? "new" : it.away ? "away" : "set"} said={said} give={done} />);
+  });
+  /** A browser that was wrong too often is a new one from then on. */
+  const isOut = async () => {
+    await host.forgets();
+    root.render(
+      <Stopped
+        looks={looks} title="This browser was signed out" act="I have a code" go={() => location.reload()}
+        text="The password was wrong five times. Run `servo web` on the computer that Servo is on for a new link."
+      />,
+    );
+    return new Promise<never>(() => {});
+  };
   if (!crypto.subtle || !("indexedDB" in window))
     return stops("This browser can’t sign in", "Servo needs a current version of Chrome, Edge, Firefox or Safari, and an address that begins with localhost.");
   try {
     const { isIn, hadLink } = await host.enter();
-    if (isIn) return;
+    if (isIn) return void (host.asks = null);
     await new Promise<void>((done) => {
       const enter = async (code: string) => {
         try {
@@ -32,20 +50,23 @@ export async function enters(host: WebHost, looks: Looks, root: Root) {
           done();
           return null;
         } catch (error) {
+          if (error instanceof Out && error.why === "password") return isOut();
           return error instanceof Out ? SAID[error.why] : String(error);
         }
       };
       root.render(<SignIn looks={looks} first={hadLink ? OLD : null} enter={enter} />);
     });
+    host.asks = null;
   } catch (error) {
+    if (error instanceof Out && error.why === "password") return isOut();
     if (!(error instanceof Out)) return stops("This browser can’t sign in", "It keeps no data for this page. A private window or a setting can be the reason.");
     if (error.why === "full") return stops("Too many pages are open", "Close Servo in another tab, then try again.");
-    return stops("Servo isn’t there", "Run servo web on the computer that Servo is on, then try again.");
+    return stops("Servo isn’t there", "Run `servo web` on the computer that Servo is on, then try again.");
   }
 }
 
 const SAID: Record<Out["why"], string> = {
-  code: WRONG, browser: WRONG, unreadable: WRONG,
+  password: WRONG, code: WRONG, browser: WRONG, unreadable: WRONG,
   failed: "Servo couldn’t write down this browser. Look at what `servo web` says in the terminal.",
   full: "Too many pages are open. Close Servo in another tab, then try again.",
   away: "Servo isn’t there. Run `servo web`, then try again.",
