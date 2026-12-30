@@ -218,9 +218,15 @@ A workspace is such a `root` with what the owner calls it.
 - **`pulls.list`** takes `root` and answers `pulls`, the open ones, at most 100, the one that changed last first. Each has `number`, `title`, `state`, `url`, `branch`, `fork` for one from another repository,
   `base`, `author`, `updated_at`, `comments`, `checks` (how many `passed`, `failed`, and `running`, with the `name` and start of each that failed or runs), and `asks_me`, whether it waits for a review of this login by its name. A request to a team does not count. `more` says that there are others,
   and `repository`, `why`, and `reason` are those of `workspaces.pulls`.
-- **`pulls.read`** takes `root` and `number` and answers one of them, whatever its state, [with the rest](github.md#one-pull-request): its text, commits, checks, reviews, comments, and files.
+- **`pulls.read`** takes `root` and `number` and answers one of them, whatever its state, [with the rest](github.md#one-pull-request): its text, commits, checks, reviews, comments, files, and artifacts.
   Neither call changes anything at GitHub. Both keep an answer for 1 minute, and ask again before that with `refresh`.
-- **They are kept in `~/.servo/workspaces.json`**, by root, with the fields of a later version kept. `icon` and `color` are
+- **`pulls.choices`** takes `root` and answers `people`, the logins that can be asked for a review, and `labels`, or `why` and `reason`. Teams are left out, since the sign-in may not list them.
+- **`pulls.change`** takes `root`, `number`, and any of `text`, `label` and `unlabel`, `ask` and `unask`, and `ready`, which ends a draft. `text` has the new text and `was`, the one that it was made from. It is refused with `changed` when
+  GitHub has another text now, and with `invalid` when what the owner saw was cut or had something hidden, since saving it would lose that.
+- **`pulls.log`** takes `root` and the `job` of a check, and answers the last 256 KiB of its log without times and colors, the `step` that failed, and `failed_line`. It goes through the redactor.
+- **`pulls.rerun`** takes `root` and `job`, and has GitHub Actions run it again.
+- **These write with the [sign-in that auto-merge uses](auto-merge.md#logins)**, for a trusted project, and only what the owner pressed ([ADR-0166](../adr/0166-the-app-changes-pull-requests-for-the-owner.md)).
+- **Workspaces are kept in `~/.servo/workspaces.json`**, by root, with the fields of a later version kept. `icon` and `color` are
   names that only the app knows, of at most 40 letters, digits, dots, and dashes. It shows the default for one that it doesn't know.
 - **No sandboxed command can [write the file](executors.md#macos-containment)**, so that none can give a folder
   the name of another.

@@ -28,6 +28,13 @@ pub trait AutoMerge: Send + Sync + 'static {
         asked: StartAutoMerge,
     ) -> Result<AutoMergeStarted, RpcError>;
 
+    /// Have the model open a pull request, in a turn of its own.
+    async fn open(
+        &self,
+        session: Arc<dyn SessionHandle>,
+        asked: OpenOwnPull,
+    ) -> Result<(), RpcError>;
+
     async fn set(
         &self,
         session: Arc<dyn SessionHandle>,
@@ -102,6 +109,27 @@ impl StartAutoMerge {
         with_settings => settings: Option<AutoMergeSettings>,
         with_agreed => agreed: Vec<String>,
     );
+}
+
+/// Have the model open a pull request for what the session did, in a turn of its own once the
+/// session has nothing else to do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct OpenOwnPull {
+    /// Whether it is a draft first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft: bool,
+    /// What auto-merge does for it. Without them that stays off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<AutoMergeSettings>,
+}
+
+impl OpenOwnPull {
+    #[must_use]
+    pub const fn new(draft: bool, settings: Option<AutoMergeSettings>) -> Self {
+        Self { draft, settings }
+    }
 }
 
 /// Whether auto-merge is on now.
@@ -256,7 +284,8 @@ pub struct AutoMergeStatus {
     /// What a pull request starts with, once the owner has chosen it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defaults: Option<AutoMergeSettings>,
-    /// Whether the model is opening a pull request, which auto-merge is on for then.
+    /// Whether the model was asked to open a pull request and has not done so yet. It may still do
+    /// so when the turn for it is over.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub opening: bool,
     /// Why GitHub can't be asked now. The rest is as it was before.

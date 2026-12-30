@@ -12,8 +12,8 @@ use serde_json::Value;
 use servo_agent_core::RedactionBoundary;
 use servo_agent_sdk::protocol::rpc::{
     CheckState, ClosedIssue, CommentPlace, NoPulls, OpenPull, OpenPulls, Pull, PullAnswer,
-    PullCheck, PullChecks, PullComment, PullCommit, PullFile, PullFileState, PullLabel,
-    PullLeftOut, PullReview, PullState, PullText, ReviewState,
+    PullArtifact, PullCheck, PullChecks, PullComment, PullCommit, PullFile, PullFileState,
+    PullLabel, PullLeftOut, PullReview, PullState, PullText, ReviewState,
 };
 use servo_agent_sdk::{GitHubProblem, GitHubReader, GitHubRepository, display_safe};
 
@@ -99,11 +99,11 @@ impl<T> Part<T> {
 }
 
 #[derive(Deserialize)]
-struct Named {
+pub(super) struct Named {
     login: Option<String>,
 }
 
-fn login(of: Option<Named>) -> Option<String> {
+pub(super) fn login(of: Option<Named>) -> Option<String> {
     of?.login.map(|login| title(&login))
 }
 
@@ -206,6 +206,9 @@ fn checks(checked: Option<Part<Checked>>) -> (Vec<PullCheck>, u64) {
         check.name = title(&raw.name);
         check.started_at = time(raw.started_at);
         check.ended_at = time(raw.completed_at);
+        check.job = raw
+            .database_id
+            .filter(|_| raw.details_url.as_deref().is_some_and(is_job));
         check.url = raw.details_url.filter(|url| is_page(url));
         check
     });
@@ -219,11 +222,17 @@ fn is_page(url: &str) -> bool {
         && url.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
+/// Whether the page of a check run is the one of a job of GitHub Actions, which has the number
+/// of the check run.
+fn is_job(url: &str) -> bool {
+    url.contains("/actions/runs/") && url.contains("/job/")
+}
+
 fn time(said: Option<String>) -> Option<String> {
     said.filter(|said| said.parse::<Timestamp>().is_ok())
 }
 
-fn text(said: &str) -> PullText {
+pub(super) fn text(said: &str) -> PullText {
     let said = display_safe(said);
     let mut text = PullText::default();
     let end = said.floor_char_boundary(TEXT_MOST);
@@ -328,9 +337,23 @@ struct Whole {
 }
 
 #[derive(Deserialize)]
-struct Label {
+pub(super) struct Label {
     name: String,
     color: String,
+    description: Option<String>,
+}
+
+impl Label {
+    pub(super) fn into_label(self) -> PullLabel {
+        let is_color = self.color.len() == 6 && self.color.bytes().all(|it| it.is_ascii_hexdigit());
+        let mut label = PullLabel::default();
+        // It is asked for by its name.
+        label.name = name(&self.name);
+        label.color = is_color.then_some(self.color);
+        let about = self.description.map(|about| title(&about));
+        label.about = about.filter(|about| !about.is_empty());
+        label
+    }
 }
 
 #[derive(Deserialize)]
@@ -567,12 +590,45 @@ fn file(raw: File) -> PullFile {
     file
 }
 
+/// Something that is attached, as REST has it.
+#[derive(Deserialize)]
+struct Artifact {
+    number: u64,
+    name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    body: String,
+    creator: Option<Named>,
+    updated_by_actor: Option<Named>,
+    commit_oid: Option<String>,
+    updated_at: Option<String>,
+}
+
+fn artifact(raw: Artifact) -> PullArtifact {
+    let mut artifact = PullArtifact::default();
+    artifact.number = raw.number;
+    artifact.name = title(&raw.name);
+    // One of a kind that is new can't be read as Markdown either.
+    artifact.page = raw.kind != "generic";
+    if !artifact.page {
+        artifact.text = text(&raw.body);
+    }
+    // REST names an app as a person would type it.
+    artifact.author = login(raw.updated_by_actor.or(raw.creator))
+        .map(|by| by.strip_suffix("[bot]").unwrap_or(&by).to_owned());
+    artifact.at = time(raw.updated_at);
+    artifact.commit = raw.commit_oid;
+    artifact
+}
+
 impl Whole {
     fn into_pull(
         self,
         me: Option<&str>,
         asked: Reviewers,
         files: Vec<File>,
+        artifacts: Vec<Artifact>,
         of: &GitHubRepository,
     ) -> Pull {
         let mut left_out = PullLeftOut::default();
@@ -583,14 +639,7 @@ impl Whole {
         pull.created_at = time(self.created_at);
         pull.closed_at = time(self.closed_at);
         pull.merged_by = login(self.merged_by);
-        let labels = Part::all(self.labels).into_iter().map(|raw| {
-            let is_color =
-                raw.color.len() == 6 && raw.color.bytes().all(|it| it.is_ascii_hexdigit());
-            let mut label = PullLabel::default();
-            label.name = title(&raw.name);
-            label.color = is_color.then_some(raw.color);
-            label
-        });
+        let labels = Part::all(self.labels).into_iter().map(Label::into_label);
         pull.labels = labels.collect();
         let closes = Part::all(self.closing_issues_references).into_iter();
         pull.closes = closes.filter_map(|raw| closed(raw, of)).collect();
@@ -620,6 +669,8 @@ impl Whole {
         pull.commits = commits.into_iter().map(commit).collect();
         left_out.files = self.changed_files.saturating_sub(files.len() as u64);
         pull.files = files.into_iter().map(file).collect();
+        pull.artifacts = artifacts.into_iter().map(artifact).collect();
+        pull.artifacts.sort_by_key(|one| Reverse(one.at.clone()));
         pull.left_out = left_out;
         pull
     }
@@ -637,7 +688,7 @@ fn closed(raw: Issue, of: &GitHubRepository) -> Option<ClosedIssue> {
 }
 
 /// What `said` holds, without the secrets that somebody left in it.
-fn read<T: DeserializeOwned>(
+pub(super) fn read<T: DeserializeOwned>(
     mut said: Value,
     hide: &RedactionBoundary,
 ) -> Result<T, GitHubProblem> {
@@ -684,6 +735,18 @@ async fn files(
     read(reader.get(&path).await?, hide)
 }
 
+/// What is attached to one. GitHub has this only for some, so without an answer there are none.
+async fn artifacts(
+    reader: &dyn GitHubReader,
+    hide: &RedactionBoundary,
+    number: u64,
+) -> Vec<Artifact> {
+    // The newest of each, whichever commit it is about.
+    let path = format!("pulls/{number}/artifacts?commit_oid=all&per_page=100");
+    let said = reader.get(&path).await;
+    said.and_then(|said| read(said, hide)).unwrap_or_default()
+}
+
 async fn whole(
     reader: &dyn GitHubReader,
     hide: &RedactionBoundary,
@@ -691,17 +754,18 @@ async fn whole(
     number: u64,
 ) -> Result<Pull, GitHubProblem> {
     let reviewers = format!("pulls/{number}/requested_reviewers");
-    let (asked, mut found, (me, one)) = tokio::try_join!(
+    let (asked, mut found, (me, one), artifacts) = tokio::try_join!(
         async { read::<Reviewers>(reader.get(&reviewers).await?, hide) },
         files(reader, hide, number, 1),
         query::<One>(reader, hide, ONE, Some(number)),
+        async { Ok(artifacts(reader, hide, number).await) },
     )?;
     let one = one.pull_request.ok_or(GitHubProblem::NoSuch)?;
     let pages = one.changed_files.div_ceil(FILES).min(FILE_PAGES);
     for at in 2..=pages {
         found.extend(files(reader, hide, number, at).await?);
     }
-    Ok(one.into_pull(me.as_deref(), asked, found, of))
+    Ok(one.into_pull(me.as_deref(), asked, found, artifacts, of))
 }
 
 pub(super) fn no_list(why: NoPulls, reason: Option<String>) -> OpenPulls {

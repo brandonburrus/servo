@@ -109,8 +109,10 @@ impl Writer {
         base: &str,
         title: &str,
         body: &str,
+        draft: bool,
     ) -> Result<u64, Refusal> {
-        let with = json!({ "head": branch, "base": base, "title": title, "body": body });
+        let with =
+            json!({ "head": branch, "base": base, "title": title, "body": body, "draft": draft });
         let answer = self.request(GitHubMethod::Post, "pulls", with).await?;
         let number = answer.get("number").and_then(Value::as_u64);
         number.ok_or_else(unreadable)
@@ -187,6 +189,8 @@ impl Writer {
                 let method = match method {
                     GitHubMethod::Post => "POST",
                     GitHubMethod::Put => "PUT",
+                    GitHubMethod::Patch => "PATCH",
+                    GitHubMethod::Delete => "DELETE",
                     _ => "GET",
                 };
                 self.run(program, folder, &["--method", method, &path], body)
