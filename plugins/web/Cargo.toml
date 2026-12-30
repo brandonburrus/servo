@@ -1,6 +1,6 @@
 [package]
 name = "servo-agent-plugin-web"
-description = "Placeholder for the Servo agent harness web plugin. No functionality yet."
+description = "Serves the web interface of the Servo agent harness, and signs browsers in."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,22 @@ authors.workspace = true
 repository.workspace = true
 publish = true
 license = "FSL-1.1-MIT"
+
+[dependencies]
+axum = { workspace = true, features = ["ws"] }
+futures.workspace = true
+getrandom.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-util.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite.workspace = true
 
 [lints]
 workspace = true

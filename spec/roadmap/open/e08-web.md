@@ -12,8 +12,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Index**: [Roadmap](../../ROADMAP.md)
 
 - [ ] **F71 — Browser surface** (M16) (P3) (after `F157`, `F36`) ([ADR-0084](../../adr/0084-the-web-interface-signs-in-with-a-key.md), [spec](../../tech/web.md))
-  - [ ] **S735** — Give the web interface a look of its own, approved by the owner before the first screen is built.
+  - [x] **S735** — Draw the screens that the Mac app's page does not have, such as signing in, and have the owner approve them before they are built.
   - [ ] **S192** — Let a browser in with a one-time code and know it by a key it cannot reveal, with nothing but the page's own files served to anyone else.
+  - [ ] **S1032** — Let the owner set an access password that is asked for on top of the link and after 12 hours away ([spec](../../tech/web.md#an-access-password), [ADR-0159](../../adr/0159-an-access-password-comes-on-top-of-the-link.md)).
   - [ ] **S193** — Verify that another site, port, user, tailnet member, or sandboxed command can neither read a session nor start a turn.
   - [ ] **S359** — Serve on loopback only with `servo web`, keep it on with `start` and `stop`, say who is signed in, forget a browser and those it let in, and offer it to the owner's devices through Tailscale.
   - [ ] **S194** — Show and drive every session and the whole conversation from blocks, with questions and approvals.

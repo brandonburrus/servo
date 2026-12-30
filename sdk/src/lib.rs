@@ -381,9 +381,9 @@ pub use paths::{
     RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE,
     SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSION_USAGE_FILE,
     SESSIONS_DIR, SHARED_CONFIG_FILE, SSH_DIR, SSH_READABLE, STORAGE_FILE, THEMES_DIR, TRUST_FILE,
-    TRUST_FILES_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR, WORKSPACES_FILE, WORKTREES_DIR,
-    attachment_read_denied, default_read_deny, follow_links, lock_beside, network_denials_path,
-    resolve_links, resolve_read_deny,
+    TRUST_FILES_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR, WEB_DIR, WORKSPACES_FILE,
+    WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links, lock_beside,
+    network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{

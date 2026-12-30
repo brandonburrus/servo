@@ -1,3 +1,20 @@
 //! Web: Servo's interface in a browser.
 //!
-//! A placeholder with no functionality yet.
+//! Whoever is let in can run commands as the owner, so a browser is let in once, with a code
+//! that works one time, and is known from then on by a signature. There is no cookie and no
+//! token, because every other port of this machine would be sent those too. The design is
+//! `spec/tech/web.md`.
+
+mod base64;
+mod browsers;
+mod code;
+mod door;
+mod listen;
+mod rooms;
+mod server;
+mod signed;
+
+pub use browsers::{Browser, Browsers};
+pub use door::{Answer, Asked, Refused};
+pub use listen::{Listeners, listen};
+pub use server::{File, Pipe, Web};
