@@ -29,6 +29,7 @@ use crate::view::{BlockPage, ReadBlocks};
 use crate::warning::Warning;
 
 mod agents;
+mod browser;
 mod github;
 mod inspecting;
 mod library;
@@ -43,6 +44,7 @@ pub use agents::{
     AgentText, AgentWritten, DefinedAgent, DefinedAgents, DeleteAgent, ListAgents, ReadAgent,
     WriteAgent,
 };
+pub use browser::{AdmitBrowser, BrowserAdmitted, BrowserRefusal, BrowserRefused, JobPort};
 pub use github::{
     CancelGitHubSignIn, GitHubCode, GitHubSignInProblem, GitHubSignedIn, GitHubStanding, GitHubVia,
     ReadGitHub, SignInToGitHub, SignOutOfGitHub,
@@ -228,6 +230,7 @@ methods! {
         StartVoice => "voice.start" -> EmptyResult,
         StopVoice => "voice.stop" -> EmptyResult,
         CancelVoice => "voice.cancel" -> EmptyResult,
+        AdmitBrowser => "browser.proxy" -> BrowserAdmitted,
         ListAgents => "agents.list" -> DefinedAgents,
         ReadAgent => "agents.read" -> AgentText,
         WriteAgent => "agents.write" -> AgentWritten,
@@ -257,6 +260,7 @@ methods! {
         FilesChanged => "files.changed",
         GitHubSignedIn => "github.signed_in",
         McpSignedIn => "mcp.signed_in",
+        BrowserRefused => "browser.refused",
         VoiceProgress => "voice.progress",
         VoiceText => "voice.text",
         VoiceLevel => "voice.level",

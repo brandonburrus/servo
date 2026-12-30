@@ -3824,6 +3824,7 @@ dependencies = [
  "crossterm",
  "flate2",
  "futures",
+ "getrandom 0.4.4",
  "insta",
  "jiff 1.1.1",
  "lexopt",

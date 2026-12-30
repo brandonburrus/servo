@@ -5752,6 +5752,8 @@ fn resolved_local_addresses_are_blocked_by_default() {
         "::1",
         "::ffff:127.0.0.1",
         "fe80::1",
+        "fd12:3456::1",
+        "64:ff9b::a00:1",
         "fc00::1",
     ] {
         let address = address.parse().expect("address");

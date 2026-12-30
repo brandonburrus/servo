@@ -68,6 +68,7 @@ base64.workspace = true
 boon.workspace = true
 flate2.workspace = true
 futures.workspace = true
+getrandom.workspace = true
 jiff.workspace = true
 lexopt.workspace = true
 reqwest.workspace = true
@@ -75,7 +76,7 @@ serde.workspace = true
 serde_json.workspace = true
 tar.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "signal", "io-std", "io-util", "process", "time", "sync"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "signal", "io-std", "io-util", "net", "process", "time", "sync"] }
 tokio-util = { workspace = true, features = ["rt"] }
 unicode-width.workspace = true
 

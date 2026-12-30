@@ -18,6 +18,9 @@ mod layout;
 mod listen;
 mod profile;
 
+pub use broker::upstream::reserved_address;
+pub use listen::listening;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
