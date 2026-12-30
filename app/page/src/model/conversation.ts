@@ -842,9 +842,9 @@ export class Conversation extends Store {
   get isPanelOpen() {
     return this.panel ?? this.hasChanged;
   }
-  /** What the panel shows. Before a session has begun nothing can have changed. */
+  /** What the panel shows: what was chosen here last, and the files before that. */
   get panelTab(): Tab {
-    return this.tab ?? (this.isBlank ? "Files" : "Changes");
+    return this.tab ?? "Files";
   }
   showPanel(is: boolean, tab: Tab | null = null) {
     this.panel = is;

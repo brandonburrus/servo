@@ -631,7 +631,7 @@ shown, the oldest first, with `1 of 3` when more wait.
 
 ## The panel
 
-- **It is closed until there is something to see.** It opens at the session's first changed file, with `Changes`. When the owner closes
+- **It is closed until there is something to see.** It opens at the session's first changed file. `Files` comes first, until the owner or a click about something else chooses another part, such as `/diff` with `Changes`. When the owner closes
   it, it stays closed for that session, and when they open it, it stays open. A new session starts without it, and it can be opened there for `Files`, `Terminal`, and `Pull requests`.
 - **`⌘1`, `⌘2`, and `⌘5` open `Changes`, `Files`, and `Pull requests`**, and `⌃` with the backtick key [the terminal](#terminals). All are in the menu `View`, with one that opens and closes the panel.
 - **Its own two buttons are at its top right**: one shows it in the whole window, and one closes it. While it is closed, the one that opens it is at the
