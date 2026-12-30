@@ -575,7 +575,7 @@ pub trait SessionOps: SessionRef {
     }
 
     /// Ask whether the model may do what `wants` says in the browser of an app: go to a site,
-    /// run a script, or give a page files.
+    /// run a script, give a page files, or take one from it.
     ///
     /// The configuration and the owner's earlier answers can settle it without a question.
     async fn ask_browser(

@@ -161,7 +161,7 @@ when its branch is gone. The worktree goes under
 
 The agent works in the same folder of its worktree as the session that started it
 works in of the checkout. A session started in `services/api` has an agent in
-`services/api` of the worktree, and the macOS sandbox lets it write that folder.
+`services/api` of the worktree, and the sandbox lets it write that folder.
 
 The agent starts from the current state of the checkout: `HEAD`, or a commit of your
 uncommitted changes. That commit holds staged, unstaged, and untracked files and leaves
@@ -169,7 +169,7 @@ out ignored ones. Your checkout, index, and stash are not touched. `agent start`
 how many untracked files were copied. They are in the first commit on the agent's branch, so
 pushing that branch pushes them. Servo tells the agent so.
 
-With the macOS sandbox, a start is refused when a
+In the sandbox, a start is refused when a
 [`permissions.files`](/docs/use/permissions/#protect-files) entry keeps the model from
 reading one of those files, because the commit would show it.
 
@@ -218,7 +218,7 @@ without write access to the project and its git history. Its temporary directory
 stays writable. No approval setting can grant the access back, and an agent it
 starts is read-only too.
 
-The sandbox enforces this, which the `macos` executor can and `none` cannot. Where it
+The sandbox enforces this, which the `macos` and `linux` executors can and `none` cannot. Where it
 cannot be enforced the start is refused, unless `agents.allow_unenforced_read_only`
 is `true` or the session that starts the agent is
 [read-only itself](/reference/commands/run/#keep-a-run-from-writing). The agent is then only told not to write, and lists mark it

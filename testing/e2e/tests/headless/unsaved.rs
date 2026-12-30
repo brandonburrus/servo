@@ -8,6 +8,7 @@ use serde_json::json;
 use servo_agent_e2e::common::agents::{
     COMMIT, Running, Workspace, asks, git, never, runs, says, stderr, to, wait_until,
 };
+use servo_agent_e2e::common::harness::process_of;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 
@@ -26,9 +27,7 @@ fn nothing_is_left(workspace: &Workspace) {
 
 /// Whether the process whose id is in `file` is there.
 fn alive(file: &Path) -> bool {
-    let pid = std::fs::read_to_string(file).expect("a process id");
-    let kill = Command::new("kill").args(["-0", pid.trim()]).output();
-    kill.expect("kill runs").status.success()
+    process_of(file).is_some()
 }
 
 /// Wait until `servo` has exited, which it has although nobody asked how yet.

@@ -98,7 +98,8 @@ export function saidOf(row: { title?: string | null; running: Servo.Now }, event
 function bodyOf(ask: Ask): string {
   if (ask.isRerun) return "Wants to run a command outside the sandbox. Open it to see all of it.";
   const title = /[.!?]$/.test(ask.title) ? ask.title : `${ask.title}${ask.dir ? ` in ${spelled(short(ask.dir))}` : ""}?`;
-  return ask.command ? `${title}\n${oneLine(ask.command)}` : title;
+  const about = ask.command ?? ask.page;
+  return about ? `${title}\n${oneLine(about)}` : title;
 }
 
 /**

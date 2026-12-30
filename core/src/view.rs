@@ -60,10 +60,7 @@ pub(crate) struct Wanted {
 enum One {
     /// It was still in memory.
     Made(Arc<Block>),
-    Again {
-        entry: Entry,
-        fact: Option<Fact>,
-    },
+    Again(Box<(Entry, Option<Fact>)>),
 }
 
 impl Wanted {
@@ -71,7 +68,8 @@ impl Wanted {
     pub(crate) fn events(&self) -> Vec<u64> {
         let mut seqs = BTreeSet::new();
         for one in &self.blocks {
-            if let One::Again { entry, .. } = one {
+            if let One::Again(again) = one {
+                let (entry, _) = &**again;
                 seqs.extend(entry.links.iter().map(|seq| u64::from(*seq)));
                 seqs.extend((entry.turn > 0).then_some(u64::from(entry.turn)));
             }
@@ -91,7 +89,7 @@ impl Wanted {
         }
         let blocks = self.blocks.into_iter().filter_map(|one| match one {
             One::Made(block) => Some(Arc::unwrap_or_clone(block)),
-            One::Again { entry, fact } => again.take(&entry, fact.as_ref()),
+            One::Again(one) => again.take(&one.0, one.1.as_ref()),
         });
         BlockPage::new(blocks.collect(), self.older, self.newer)
     }
@@ -142,10 +140,7 @@ impl Fold {
         let entry = &self.entries()[at];
         match self.in_memory(entry.order) {
             Some(block) => One::Made(Arc::new(block)),
-            None => One::Again {
-                entry: entry.clone(),
-                fact: self.fact(entry.order).cloned(),
-            },
+            None => One::Again(Box::new((entry.clone(), self.fact(entry.order).cloned()))),
         }
     }
 }

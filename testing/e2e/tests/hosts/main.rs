@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 
 use servo_agent_core::connection::{Client, Connected, RemoteSession};
 use servo_agent_core::host::{HostFile, HostFiles, HostRecord, ProgramCopies};
-use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::harness::{self, WHO, process_of};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Reply, ToolCall};
 use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
@@ -188,7 +188,12 @@ fn eventually(what: &str, mut so: impl FnMut() -> bool) {
 /// What a command printed, once it is known that it did not fail.
 fn printed(output: &Output) -> String {
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr);
+    // A computer that cannot run the sandbox hears so at each start.
+    let mut said = said
+        .lines()
+        .filter(|line| !line.starts_with("warning: no sandbox: "));
+    assert_eq!(said.next(), None, "{output:?}");
     String::from_utf8(output.stdout.clone()).expect("text")
 }
 

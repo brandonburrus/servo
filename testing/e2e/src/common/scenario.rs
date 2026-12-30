@@ -36,6 +36,14 @@ impl Scenario {
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("reading {}: {error}", path.display()));
         let text = text.replace("{version}", env!("CARGO_PKG_VERSION"));
+        let text = if text.contains("{outside}") {
+            text.replace(
+                "{outside}",
+                &super::harness::outside().display().to_string(),
+            )
+        } else {
+            text
+        };
         // Only a scenario that names the MCP fixture server needs it built.
         let text = if text.contains("{mcp_fixture}") {
             let server = super::harness::binary(super::harness::MCP_FIXTURE);

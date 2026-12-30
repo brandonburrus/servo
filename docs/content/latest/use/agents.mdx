@@ -145,8 +145,8 @@ starts can change your project:
   Have a read-only agent review the diff on this branch
 </Prompt>
 
-On macOS the sandbox enforces this, and a command that tries to write to the project
-fails. Where no sandbox can, such as on Linux, Servo refuses to start the agent.
+The sandbox enforces this, and a command that tries to write to the project
+fails. Where there is none, such as on Linux without bubblewrap, Servo refuses to start the agent.
 
 To start it anyway, set `agents.allow_unenforced_read_only` to `true` in your own
 config. The agent is then asked not to write, and nothing stops it if it does.

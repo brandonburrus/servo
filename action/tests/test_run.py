@@ -153,6 +153,14 @@ class RunTest(WorkflowTest):
             {"providers": {"anthropic": {"preset": "anthropic", "api_key_env": "SERVO_API_KEY"}}},
         )
 
+    def test_on_linux_the_action_stands_in_for_the_sandbox(self) -> None:
+        own = self.top / "own"
+        own.mkdir()
+        with mock.patch.object(platform, "system", return_value="Linux"):
+            run.configure(run.Inputs(), own)
+        config = json.loads((own / "config.json").read_text())
+        self.assertEqual(config["sandbox"], {"mode": "none"})
+
     def test_input_goes_beside_the_task(self) -> None:
         self.given(input="The cart is $(whoami) `wrong`\n::error::x")
         self.work()

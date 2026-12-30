@@ -1,20 +1,19 @@
 //! Chromium itself, through CEF. All of it is on the main thread.
 
-use super::{Open, Told, pump, quiet};
+use super::{Open, Told, downloads, pump, quiet};
 use cef::{
     App, AuthCallback, Browser, BrowserProcessHandler, BrowserSettings, CefString, Client,
     CommandLine, DevToolsMessageObserver, DictionaryValue, DownloadHandler, Frame, ImplApp,
     ImplAuthCallback, ImplBrowser, ImplBrowserHost, ImplBrowserProcessHandler, ImplClient,
-    ImplCommandLine, ImplDevToolsMessageObserver, ImplDownloadHandler, ImplLifeSpanHandler,
-    ImplPermissionHandler, ImplPreferenceManager, ImplRequestContextHandler, ImplRequestHandler,
-    ImplValue, LifeSpanHandler, LogSeverity, MediaAccessCallback, PermissionHandler,
-    PermissionPromptCallback, PopupFeatures, Rect, Registration, RequestContext,
-    RequestContextHandler, RequestContextSettings, RequestHandler, RuntimeStyle, Settings,
-    TerminationStatus, WindowInfo, WindowOpenDisposition, WrapApp, WrapBrowserProcessHandler,
-    WrapClient, WrapDevToolsMessageObserver, WrapDownloadHandler, WrapLifeSpanHandler,
-    WrapPermissionHandler, WrapRequestContextHandler, WrapRequestHandler, rc::Rc, wrap_app,
-    wrap_browser_process_handler, wrap_client, wrap_dev_tools_message_observer,
-    wrap_download_handler, wrap_life_span_handler, wrap_permission_handler,
+    ImplCommandLine, ImplDevToolsMessageObserver, ImplLifeSpanHandler, ImplPermissionHandler,
+    ImplPreferenceManager, ImplRequestContextHandler, ImplRequestHandler, ImplValue,
+    LifeSpanHandler, LogSeverity, MediaAccessCallback, PermissionHandler, PermissionPromptCallback,
+    PopupFeatures, Rect, Registration, RequestContext, RequestContextHandler,
+    RequestContextSettings, RequestHandler, RuntimeStyle, Settings, TerminationStatus, WindowInfo,
+    WindowOpenDisposition, WrapApp, WrapBrowserProcessHandler, WrapClient,
+    WrapDevToolsMessageObserver, WrapLifeSpanHandler, WrapPermissionHandler,
+    WrapRequestContextHandler, WrapRequestHandler, rc::Rc, wrap_app, wrap_browser_process_handler,
+    wrap_client, wrap_dev_tools_message_observer, wrap_life_span_handler, wrap_permission_handler,
     wrap_request_context_handler, wrap_request_handler,
 };
 use serde_json::Value as Json;
@@ -136,6 +135,7 @@ pub fn start(data: &Path, proxy: &str, heard: Channel<Told>) -> Result<(), Strin
         return Err("This build of the app has no browser".into());
     }
     std::fs::create_dir_all(data).map_err(|error| error.to_string())?;
+    downloads::start(data)?;
     let loader = cef::library_loader::LibraryLoader::new(&exe, false);
     if !loader.load() {
         return Err("The browser could not be loaded".into());
@@ -315,6 +315,7 @@ pub fn is_hidden(view: usize, is_hidden: bool) {
 }
 
 pub fn close(tab: &str) {
+    downloads::close(tab);
     let gone = TABS.with_borrow_mut(|all| all.remove(tab));
     if let Some(host) = gone.and_then(|it| it.browser.host()) {
         host.close_browser(1);
@@ -338,6 +339,7 @@ pub fn stop() {
         close_all();
         PROFILES.take();
         HEARD.take();
+        downloads::stop();
     });
     // Views close over a few turns of Chromium's loop.
     for _ in 0..50 {
@@ -374,7 +376,7 @@ wrap_client! {
             Some(Permissions::new())
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(Downloads::new())
+            Some(downloads::handler(self.tab.clone()))
         }
     }
 }
@@ -447,21 +449,6 @@ wrap_permission_handler! {
                 callback.cont(PermissionRequestResult::DENY);
             }
             1
-        }
-    }
-}
-
-// No download yet: it has to be asked about first.
-wrap_download_handler! {
-    struct Downloads {}
-    impl DownloadHandler {
-        fn can_download(
-            &self,
-            _browser: Option<&mut Browser>,
-            _address: Option<&CefString>,
-            _method: Option<&CefString>,
-        ) -> c_int {
-            0
         }
     }
 }

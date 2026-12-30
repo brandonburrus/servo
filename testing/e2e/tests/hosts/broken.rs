@@ -103,11 +103,12 @@ fn a_session_whose_process_is_killed_in_a_turn_goes_on_where_its_log_ends() {
     let (mut terminal, host) = answered(&home, &mock, home.path());
     terminal.type_at("work on it\r");
     let pid = home.path().join("pid");
+    let mut command = None;
     eventually("the command runs", || {
-        std::fs::read_to_string(&pid).is_ok_and(|pid| pid.ends_with('\n'))
+        command = process_of(&pid);
+        command.is_some()
     });
-    let command = std::fs::read_to_string(&pid).expect("a process id");
-    let command = command.trim().parse().expect("a process id");
+    let command = command.expect("a process");
     terminal.type_at("half a line");
     terminal.wait_for("half a line");
 

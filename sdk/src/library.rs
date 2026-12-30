@@ -1,6 +1,7 @@
 //! Every session there is, for a surface that lets a person choose among them: the ones that
 //! run, each in a process of its own, and the stored ones.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -115,6 +116,9 @@ pub struct StoredList {
     pub archived: Vec<SessionId>,
     /// The ones whose files the owner keeps from every cleanup.
     pub kept: Vec<SessionId>,
+    /// The project that each is part of, for sessions of another machine, where a surface
+    /// cannot look itself.
+    pub roots: Option<BTreeMap<SessionId, PathBuf>>,
 }
 
 impl StoredList {
@@ -132,6 +136,7 @@ impl StoredList {
         with_ended => ended: Vec<(SessionId, Ended)>,
         with_archived => archived: Vec<SessionId>,
         with_kept => kept: Vec<SessionId>,
+        with_roots => roots: Option<BTreeMap<SessionId, PathBuf>>,
     );
 }
 

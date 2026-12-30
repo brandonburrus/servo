@@ -220,3 +220,5 @@ header>.cap{padding:2px;flex:none}header>.cap .ib{width:26px;height:26px;border-
 .mcc,.mcn{display:flex;flex-direction:column;border-top:1px solid var(--hair);padding-top:10px}.mcc>i,.mcn>i{font-size:12px;line-height:17px}.mcg{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:4px}.mcg>span{display:flex;flex-direction:column}.mcg i{font-size:12px;line-height:17px}.mcg b{font-weight:500;font-size:14px;line-height:20px}
 .opt.hov{background:var(--fill)}
 .mcard{background:#221f2a}.light .mcard{background:#fffefa}
+/* The pictures that a command took, under it. */
+.shots{display:flex;flex-wrap:wrap;gap:8px;padding:6px 0 4px 22px}.sv .shots button{height:108px;max-width:100%;border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px var(--hair);background:var(--fill2)}.sv .shots button:is(:hover,:focus-visible){box-shadow:0 0 0 2px var(--accent)}.shots :is(img,span){display:block;height:100%;min-width:40px;max-width:100%;object-fit:cover}.shots span{width:170px}
