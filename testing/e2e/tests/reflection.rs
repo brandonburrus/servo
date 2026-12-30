@@ -27,7 +27,7 @@ fn configure(work: &Workspace, mock: &Mock, reflection: &Value) {
                 "pricing": {"input_per_mtok": 0.1, "output_per_mtok": 0.1}
             }}
         }},
-        "experimental": {"reflection": reflection},
+        "reflection": reflection,
     }));
 }
 
@@ -104,8 +104,8 @@ fn what_was_corrected_once_is_there_in_a_later_session() {
 
     let seen = json!({"lessons": [{
         "kind": "said", "quotes": [{"n": message, "text": CORRECTION}],
-        "failed": null, "passed": null, "memory": null,
-    }]});
+        "failed": null, "passed": null, "memory": null, "known": null, "costly": null,
+    }], "used": []});
     let written = json!({"notes": [{
         "id": 0, "keep": true, "name": "use-pnpm", "about": LESSON, "details": "",
         "all_said": true, "changes": "new",
@@ -130,7 +130,7 @@ fn what_was_corrected_once_is_there_in_a_later_session() {
     open.wait_for("Saved for all your projects");
     let config = std::fs::read_to_string(work.home.join("config.json")).expect("the config");
     let config: Value = serde_json::from_str(&config).expect("JSON");
-    assert_eq!(config["experimental"]["reflection"]["auto"], true);
+    assert_eq!(config["reflection"]["auto"], true);
     open.press("\x1b");
     open.wait_for("Nothing to look at yet");
     open.press("\x1b");

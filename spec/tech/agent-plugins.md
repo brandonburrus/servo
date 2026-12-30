@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Agent Plugins
-description: "Support for Agent Plugins, built: installing plugins made for coding agents, in the format of the Agent Plugins specification and in Claude Code's, how the owner approves and updates them, and how their skills, MCP servers, hooks, agents, and commands run in Servo."
+description: "Support for Agent Plugins, built: installing plugins made for coding agents, in the format of the Agent Plugins specification, Claude Code's, and GitHub Copilot's, how the owner approves and updates them, and how their skills, MCP servers, hooks, agents, and commands run in Servo."
 tags: [spec, tech, plugins, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
@@ -10,10 +10,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 # Agent Plugins
 
 **Status**: Approved by the owner on 2026-12-26. Built (`S842` to `S847`) · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F183`) · **Decisions**: [ADR-0103](../adr/0103-packages-in-the-formats-of-other-agents.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F183`, `F215`) · **Decisions**: [ADR-0103](../adr/0103-packages-in-the-formats-of-other-agents.md)
 
 An **Agent Plugin** is a folder of skills, MCP servers, hooks, agents, and commands that somebody published for a coding agent, in one of the
-two formats below. It is not a [harness plugin](plugin-system.md), which extends Servo itself. This document calls an Agent Plugin a *package*. Servo
+formats below. It is not a [harness plugin](plugin-system.md), which extends Servo itself. This document calls an Agent Plugin a *package*. Servo
 installs one from a git repository or a folder, shows what it would run, and loads the parts it knows. It defines no format of
 its own.
 
@@ -23,9 +23,14 @@ its own.
 |---|---|---|
 | [Agent Plugins specification](https://github.com/agentplugins/agent-plugins-spec) 1.0.0 and 1.1.0 | `plugin.json` in the root, with a `$schema` of that standard | `skills/`, `mcp.json`, `hooks.json` |
 | Claude Code | `.claude-plugin/plugin.json`, the plugin's entry in a list, or none | `skills/`, `.mcp.json`, `hooks/hooks.json`, `agents/`, `commands/`, `bin/`, and the paths that the manifest gives for them |
+| GitHub Copilot | `.plugin/plugin.json`, a root `plugin.json` without that `$schema`, or `.github/plugin/plugin.json` | `skills/`, `agents/`, `.mcp.json` or `.github/mcp.json`, and the paths that the manifest gives for them or for `commands` |
 
 - **The first that is there is read, in this order, and only that one.** A root `plugin.json` of an unknown version of the standard
   is passed over with a warning when the folder has Claude Code's manifest too, and is refused when it has not.
+- **A package of the standard can have parts for Copilot** in `com.github.copilot/`. Its `agents/` and `commands/` load, and its rules,
+  language servers, and extensions are named and skipped.
+- **A path that Copilot's manifest gives replaces the usual place**, and may leave out the `./`. Claude Code's manifest adds skills to
+  those in `skills/`.
 - **A folder without a manifest is a package** when it has a `skills`, `agents`, or `commands` folder, an `.mcp.json`, or a `SKILL.md`. It takes the name of its folder or
   repository.
 - **A path in a package never leaves it.** A package with a link that leads out, a device or a pipe, or two names that differ only
@@ -54,8 +59,8 @@ its own.
 - **A commit is pinned by its whole SHA**, of 40 or 64 hex digits. A shorter one is refused, because another commit can be made to
   match it. It has to be on a branch or a tag of the repository, because GitHub also serves the commits of forks under the
   address of the original. One that is not is refused.
-- **`<name>` picks one plugin from a list.** A repository with a `marketplace.json`, in `.claude-plugin/` or `.agents/plugins/`, can hold
-  many plugins or point to other repositories. Without a name, and with no plugin in the root, the command lists the names and
+- **`<name>` picks one plugin from a list.** A repository with a `marketplace.json`, in `.claude-plugin/`, `.agents/plugins/`, `.github/plugin/`, `.plugin/`, or the root,
+  the first that is there, can hold many plugins or point to other repositories. Without a name, and with no plugin in the root, the command lists the names and
   exits `2`. With `@`, it is the list that is pinned, and the plugin to the commit it led to then. A SHA in the list's
   entry is held to in any case. The approval and `ls` show both commits.
   An entry with a source other than a path, a git repository, or a folder in one is refused.
@@ -176,12 +181,13 @@ somebody who means it: such a command runs with the owner's rights, and could re
 prints a skill, an agent's text, or a command. The data folder is for programs on the host: it may hold a login, so commands in the
 sandbox can neither read nor write it. A skill that names `${CLAUDE_PLUGIN_DATA}` is named at approval.
 
-**MCP servers** run on the host, outside the sandbox. They start in the package's folder, in both formats. Claude Code starts its own in
+**MCP servers** run on the host, outside the sandbox. They start in the package's folder, in every format. Claude Code starts its own in
 the project, but then `npx` and Python take code from there, and opening a repository would run it. A server finds the project in
 `CLAUDE_PROJECT_DIR` or the [roots](mcp.md) that Servo advertises. One that needs to be started in it does not work. `streamable-http` is `http` here.
 
 **Agents** load as [files written for other tools](subagents.md) do. Their `tools` list is ignored, which the approval says, because a
-reviewer that must not write would otherwise seem to be held to it.
+reviewer that must not write would otherwise seem to be held to it. One for Copilot is called what its file is, because the name in it is
+for display. Its `model` is ignored, because it is a name of Copilot's such as `GPT-5`, and so are the `mcp-servers` and `hooks` of a single agent.
 
 **Commands** are prompts that only the owner can send, with a slash. They exist here for packages alone: Servo has no folder for them,
 because a skill does the same.
@@ -219,17 +225,18 @@ in the sandbox as any command does.
 - **Agents have them too**, but for `session_start`, `user_message`, and `pre_turn_end`, which are for the owner's session.
 - **A failing hook lets things go on**, as the owner's own does. `onFailure: "block"` is not followed, and the approval says so.
 - **A matcher that can only match tools that Servo lacks**, such as `Edit|Write`, is named at approval as a hook that never fires.
+- The hooks of Copilot's format are named and skipped.
 - Other events, and the handler types `http`, `prompt`, `agent`, and `mcp_tool`, are skipped. So is a hook for PowerShell, or with `${user_config.…}`. There is no `transcript_path`.
 
 ## Environment and secrets
 
 - **A program of a package starts with a cleared environment.** It gets the variables that [hook handlers](plugin-system.md#hooks) get, the folders of
   the package, and what `packages.overrides.<package>.env` grants. The folders are `PLUGIN_ROOT` and `PLUGIN_DATA`, and for Claude Code's format
-  the same with `CLAUDE_` in front and `CLAUDE_PROJECT_DIR`. The owner's environment may hold keys that are none of its business.
+  the same with `CLAUDE_` in front and `CLAUDE_PROJECT_DIR`. Copilot's has all of these, and the folders with `COPILOT_` in front. The owner's environment may hold keys that are none of its business.
 - **A grant is a value, a secret (`{ "secret": "<name>" }`), or a variable of the environment (`{ "env": "<name>" }`).** The approval offers to write the last
   kind for each variable that the package names and the environment has. `--yes` grants none, and `ls` names what is missing. A package
   chooses the names it asks for, so nothing is given because of its name alone.
-- `${NAME}` and `${NAME:-default}` in the MCP servers of Claude Code's format are filled from the grants, else from the default. A server
+- `${NAME}` and `${NAME:-default}` in the MCP servers of Claude Code's and Copilot's format are filled from the grants, else from the default. A server
   with one that has no value does not start, and says which. The names in these are what the package names. A hook's script can read a
   variable without saying so, and the owner then grants it by hand.
 - A package that needs `userConfig` loads without the parts that use it.
@@ -271,7 +278,7 @@ End-to-end tests cover each row, with repositories made in the test and no netwo
 | Area | Cases |
 |---|---|
 | Sources | Each kind; a short, a wrong, and a missing SHA, and one of a fork; a moved tag; a list with and without a name; an entry that points elsewhere, with a SHA; a private repository without credentials |
-| Formats | Both, both at once, neither, 1.0.0, 1.1.0, and an unknown version; a path and a link that lead out |
+| Formats | Each, several at once, none, 1.0.0, 1.1.0, and an unknown version; a path and a link that lead out |
 | Hostile repositories | A link out; names that differ in case; a filter, a hook, and a submodule; a ref and an address that look like options; an address with a token; one that the owner's git settings rewrite to `ssh` |
 | Names | A skill and a command of one name; two servers whose commands meet; 64 characters |
 | Approval | Yes, no, nobody to ask, `--yes`; a file changed after it; a hook that never fires; under `SERVO_BASH` |
@@ -287,3 +294,4 @@ End-to-end tests cover each row, with repositories made in the test and no netwo
 - A list of Servo's own, search, and signatures.
 - Packages of a project. A project's own skills and agents already load from its folders.
 - LSP servers, output styles, themes, monitors, workflows, channels, and mods.
+- Copilot's extensions, which are programs for its own SDK, and its rules.

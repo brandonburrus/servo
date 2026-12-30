@@ -20,6 +20,8 @@ use super::{PackageError, files};
 const MAX_LIST_BYTES: u64 = 64 * 1024 * 1024;
 /// The longest target of a link.
 const MAX_LINK_BYTES: u64 = 4096;
+/// How many links one after another are followed to a file.
+const MAX_LINKS: usize = 8;
 
 /// The one protocol that a repository is fetched over.
 const PROTOCOL: &str = "https";
@@ -373,7 +375,23 @@ impl Fetched {
     }
 
     /// The text of the file at `path`, or `None` when the commit has no such file.
+    ///
+    /// A link is followed to another file of the commit, because the list of one agent can be
+    /// a link to that of another.
     pub(super) fn read_text(&self, path: &str) -> Result<Option<String>, String> {
+        let mut path = path.to_owned();
+        for _ in 0..MAX_LINKS {
+            match self.read_entry(&path)? {
+                None => return Ok(None),
+                Some((false, text)) => return Ok(Some(text)),
+                Some((true, target)) => path = linked(&path, &target)?,
+            }
+        }
+        Err("it is a link that leads to more links".to_owned())
+    }
+
+    /// The text of the entry at `path`, and whether it is a link, whose text is its target.
+    fn read_entry(&self, path: &str) -> Result<Option<(bool, String)>, String> {
         let mut tree = self.git();
         tree.args(["ls-tree", "-z", "--full-tree", &self.commit, "--", path]);
         let listing = run_bytes(tree)?;
@@ -389,8 +407,9 @@ impl Fetched {
         }
         blob.read_to_end(&mut bytes)
             .map_err(|error| error.to_string())?;
+        let is_link = entry.mode == "120000";
         String::from_utf8(bytes)
-            .map(Some)
+            .map(|text| Some((is_link, text)))
             .map_err(|_| "it is not valid UTF-8".to_owned())
     }
 
@@ -438,6 +457,28 @@ impl Fetched {
         }
         writer.finish()
     }
+}
+
+/// Where the link at `path` leads that has `target` in it, when that is in the repository.
+fn linked(path: &str, target: &str) -> Result<String, String> {
+    let mut parts: Vec<&str> = path.split('/').collect();
+    parts.pop();
+    for part in target.split('/') {
+        let is_inside = match part {
+            "." => true,
+            ".." => parts.pop().is_some(),
+            // The start of an absolute path, too.
+            "" => false,
+            name => {
+                parts.push(name);
+                true
+            }
+        };
+        if !is_inside {
+            return Err("it is a link that leads out of the repository".to_owned());
+        }
+    }
+    Ok(parts.join("/"))
 }
 
 /// One line of `git ls-tree -z`.

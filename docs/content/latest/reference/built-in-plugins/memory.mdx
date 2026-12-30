@@ -61,7 +61,8 @@ The list has room for 8 KiB. When there is more, Servo fills it in this order:
 
 1. Notes you wrote or edited
 2. Notes marked as important, in at most 4 KiB
-3. The rest, those read or changed last first
+3. The rest. With [reflection](/reference/built-in-plugins/reflection/#which-memories-are-listed-first) on, those that
+   sessions needed most come first. The others follow, those read or changed last first
 
 About 800 bytes go to notes that would be left out otherwise: those saved in the last 14 days, then those that were
 listed longest ago. The last line says how many are missing, and `memory search` finds them.

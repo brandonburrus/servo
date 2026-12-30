@@ -17,6 +17,9 @@ docs/node_modules/
 docs/dist/
 docs/.astro/
 
+# docs videos, downloaded from the doc-videos branch by docs/scripts/videos.mjs
+docs/public/videos/**/*.mp4
+
 # editor / os
 .DS_Store
 .idea/

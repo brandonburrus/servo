@@ -4,6 +4,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readManifest, videosRequired } from './videos.mjs';
 
 const DOCS_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const IGNORED_SCHEMES = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
@@ -71,6 +72,12 @@ function verifyIndexing(dist, htmlFiles) {
 export function verifySite(dist, root = DOCS_ROOT, options = {}) {
   const archives = options.archives ?? process.env.SERVO_DOCS_ARCHIVES !== '0';
   const errors = [];
+  // A build that could not reach the videos is whole without them, unless it is deployed.
+  const optional = new Set(
+    (options.videosRequired ?? videosRequired()) || !existsSync(join(root, 'videos.json'))
+      ? []
+      : Object.keys(readManifest(root).files).map((file) => `/videos/${file}`),
+  );
   const htmlFiles = walk(dist).filter((file) => file.endsWith('.html'));
   if (htmlFiles.length === 0) errors.push('dist contains no HTML pages');
 
@@ -85,7 +92,7 @@ export function verifySite(dist, root = DOCS_ROOT, options = {}) {
         errors.push(`${page}: relative link "${raw}" (root-relative required)`);
         continue;
       }
-      if (!localTarget(dist, raw)) errors.push(`${page}: broken local link "${raw}"`);
+      if (!localTarget(dist, raw) && !optional.has(raw)) errors.push(`${page}: broken local link "${raw}"`);
     }
     // A copied command with a typographic dash or quote in it does not run.
     for (const [, text] of html.matchAll(/data-copy-text="([^"]*)"/g)) {

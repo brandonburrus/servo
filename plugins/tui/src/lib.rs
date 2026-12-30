@@ -93,5 +93,6 @@ mod written;
 pub use changelog::release_notes;
 pub use clipboard::copy_with_a_tool;
 pub use history::{add_prompt, forget, prompts};
+pub use opener::open as open_in_browser;
 pub use plugin::plugin;
 pub use view::run::{RunLook, RunOutput, RunStreams};

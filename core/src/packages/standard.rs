@@ -10,7 +10,7 @@ use reqwest::Url;
 use serde_json::{Map, Value};
 
 use super::contents::{self, Contents, Format, Http, SKILL_FILE, Stdio, Transport, unreadable};
-use super::{PackageError, files, frontmatter, hooks, names};
+use super::{PackageError, copilot, files, frontmatter, hooks, names};
 
 pub(super) const MANIFEST: &str = "plugin.json";
 const SERVERS: &str = "mcp.json";
@@ -40,6 +40,16 @@ pub(super) fn version_of(manifest: &str) -> Result<&'static str, String> {
         .ok_or_else(|| format!("Servo does not know its $schema, {schema}"))
 }
 
+/// Whether `manifest` is meant for this format, in whatever version. One that is no JSON
+/// object could be.
+pub(super) fn is_meant(manifest: &str) -> bool {
+    let schema = |manifest: Map<String, Value>| {
+        let schema = manifest.get("$schema").and_then(Value::as_str);
+        schema.is_some_and(|schema| schema.starts_with(SCHEMAS))
+    };
+    contents::object(manifest).map_or(true, schema)
+}
+
 fn schema_of(version: &str, file: &str) -> String {
     format!("{SCHEMAS}{version}/{file}.schema.json")
 }
@@ -64,6 +74,7 @@ pub(super) fn read(root: &Path, manifest: &str, version: &str) -> Result<Content
 
     read_skills(root, &mut contents);
     read_servers(root, version, &mut contents);
+    copilot::add_namespace(root, &mut contents);
     read_hooks(root, version, &mut contents);
     contents.programs_and_dependencies(root);
     // The format has no `bin/` for the shell, so those are files like any others.

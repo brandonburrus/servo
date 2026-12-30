@@ -152,8 +152,31 @@ pub(crate) fn run_acp(overrides: Vec<ConfigOverride>) -> Result<u8, Fail> {
     served.map(|()| 0)
 }
 
-/// How much is on its way between the two sides of `servo acp`.
+/// How much is on its way between the two sides of `servo acp`, and of a page.
 const PIPE: usize = 64 * 1024;
+
+/// One end of a pipe with a `servo rpc` at the other, for a page in a browser. The app goes on
+/// in `apps` until the end that is given out is dropped.
+#[cfg(feature = "web")]
+pub(crate) fn piped(
+    overrides: Vec<ConfigOverride>,
+    apps: &tokio_util::task::TaskTracker,
+) -> tokio::io::DuplexStream {
+    let (near, far) = tokio::io::duplex(PIPE);
+    match app(overrides) {
+        Ok(app) => {
+            apps.spawn(async move {
+                let (from_app, to_app) = tokio::io::split(far);
+                if let Err(fail) = app.serve(from_app, to_app).await {
+                    crate::style::say(fail);
+                }
+            });
+        }
+        // With the other end gone, so is the connection of the page.
+        Err(fail) => crate::style::say(fail),
+    }
+    near
+}
 
 fn app(overrides: Vec<ConfigOverride>) -> Result<Arc<App>, Fail> {
     let home = sessions::home()?;

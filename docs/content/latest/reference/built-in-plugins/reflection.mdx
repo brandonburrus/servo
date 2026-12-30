@@ -4,6 +4,10 @@ description: "The reflection built-in plugin: which finished sessions it reads, 
 order: 23
 ---
 
+<Callout type="warning" label="Experimental">
+Reflection is off by default, and how it works can still change.
+</Callout>
+
 `reflection` reads your finished sessions again in the background and saves what a later one should know as a
 [memory](/reference/built-in-plugins/memory/). It is off until you turn it on in
 [`/reflect setup`](/reference/slash-commands/reflect/#setup), or in your config:
@@ -15,7 +19,7 @@ order: 23
 ```
 
 [`/reflect`](/reference/slash-commands/reflect/) shows what came of each session. The guide is
-[Memory](/docs/use/memory/#learn-from-finished-sessions).
+[Reflection](/docs/use/reflection/).
 
 ## Which sessions are read
 
@@ -86,6 +90,27 @@ Some changes are never made:
 - What you undid, declined, or removed isn't saved again.
 - Memories for every project are left alone.
 
+## Which memories are listed first
+
+A session starts with a list of memories that has [room for 8 KiB](/reference/built-in-plugins/memory/#what-a-session-starts-with).
+The request that looks for lessons also finds out which memories the session needed. When not all of them fit in a
+later list, those needed most come first:
+
+| In a session | Points |
+|---|---|
+| A memory was not listed, and would have prevented a mistake or something you had to say again | 4 |
+| It was not listed, and the model found and used it | 2 |
+| It was listed and used | 1 |
+
+Servo looks up a command or a quote for each. A session counts once for a memory, and only when the memory was there at its
+start and still says the same. Points halve every 60 days and belong to the project. A memory that no session needed
+stays, and `memory search` finds it.
+
+When you type that forgetting something is costly, such as that it lost you a day, its memory is marked as
+important, at most one for each session. `/memory` then says `Marked: important by Reflection`. Press `i` to
+take the mark off, and it isn't set again. Memories you wrote yourself, and those for every project, are never
+marked.
+
 ## Limits
 
 | Limit | Value |
@@ -127,6 +152,6 @@ wait for you. With the `memory` plugin off, nothing is read.
 
 ## Related
 
+- [Reflection guide](/docs/use/reflection/)
 - [`/reflect`](/reference/slash-commands/reflect/)
 - [Memory plugin](/reference/built-in-plugins/memory/)
-- [Memory](/docs/use/memory/)

@@ -135,6 +135,16 @@ describe("what a message has attached", () => {
     expect([it.text, it.own.isReading]).toEqual(["", false]);
   });
 
+  it("takes the text of a file that a browser gives without its path", async () => {
+    const it = draft();
+    const bytes = new TextEncoder().encode("one\ntwo\n");
+    await it.add({ name: "a.rs", bytes }, { name: 'b".md', bytes });
+    expect(it.own.loadOf(it.text).excerpts).toEqual([
+      { path: "/uploaded/a.rs", first: 1, last: 2, text: "one\ntwo\n" }, { path: "/uploaded/b_.md", first: 1, last: 2, text: "one\ntwo\n" },
+    ]);
+    expect(it.own.loadOf(it.text).expand).toEqual([]);
+  });
+
   it("comes back with a message, beside what the draft has by now", async () => {
     const sent = draft();
     await sent.add({ name: "", bytes: png(1) });

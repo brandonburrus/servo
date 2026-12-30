@@ -2,6 +2,7 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -228,6 +229,22 @@ impl Resolver {
     pub(crate) fn system() -> Self {
         Self(Arc::new(|host, port| {
             (host, port).to_socket_addrs().map(Iterator::collect)
+        }))
+    }
+
+    /// One that finds nobody at the ports of the web interface on this computer. They are read
+    /// for each request, since the owner can choose another at any time.
+    pub(crate) fn without_web(servo_home: Option<PathBuf>) -> Self {
+        let system = Self::system();
+        Self(Arc::new(move |host, port| {
+            let mut found = system.resolve(host, port)?;
+            if servo_agent_sdk::web_ports(servo_home.as_deref()).contains(&port) {
+                found.retain(|at| {
+                    let ip = canonical_ip(at.ip());
+                    !ip.is_loopback() && !ip.is_unspecified()
+                });
+            }
+            Ok(found)
         }))
     }
 

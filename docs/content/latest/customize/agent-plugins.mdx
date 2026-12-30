@@ -6,7 +6,7 @@ order: 31
 
 An Agent Plugin is a folder of skills, slash commands, agents, hooks, and MCP
 servers that somebody published for a coding agent. Servo installs the ones made for
-Claude Code and the ones that follow the
+Claude Code or GitHub Copilot, and the ones that follow the
 [Agent Plugins specification](https://github.com/agentplugins/agent-plugins-spec),
 so you can use what others wrote without copying files by hand.
 
@@ -82,6 +82,13 @@ is in each. Add the one you want:
 servo plugin add acme/plugins team-tools
 ```
 
+GitHub's own list for Copilot keeps its finished plugins on a branch called
+`marketplace`, so name that branch:
+
+```sh
+servo plugin add github/awesome-copilot@marketplace gem-team
+```
+
 ## Use what it brought
 
 Everything has the name of the plugin in front, so nothing takes the place of
@@ -99,6 +106,16 @@ your own skills and commands:
 Commands are prompts that only you can send. Where one asks for the output of a
 shell command, the model runs that command itself, with your permissions and
 sandbox.
+
+## Plugins made for GitHub Copilot
+
+Their skills, agents, commands, and MCP servers work as above. These parts do not, and
+the list before you install names them under `Not loaded`:
+
+- Copilot extensions, such as canvases, which are small apps for Copilot itself. A plugin that has
+  nothing else cannot be installed.
+- Hooks, rules, and language servers.
+- The model an agent asks for. It runs on the model that you use.
 
 ## What its hooks can do
 

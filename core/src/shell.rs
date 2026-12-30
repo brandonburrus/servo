@@ -773,7 +773,7 @@ impl Shell {
 
     /// A shell over `executor`, with the environment servo was started with.
     pub fn new(executor: Arc<dyn Executor>, settings: ShellSettings) -> Self {
-        Self::with_env(executor, settings, crate::env::vars())
+        Self::with_env(executor, settings, crate::env::inherited())
     }
 
     /// A shell over `executor` with an explicit base environment.

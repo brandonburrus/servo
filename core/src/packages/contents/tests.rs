@@ -132,7 +132,7 @@ fn a_manifest_adds_to_the_skills_and_replaces_the_rest() {
         contents
             .skipped
             .iter()
-            .any(|it| it.why.contains("does not start with ./"))
+            .any(|it| it.why.contains("leads out of the package"))
     );
     assert!(why(&contents, "command bad").contains("source or a content"));
     assert!(why(&contents, "command lost").contains("not in the package"));

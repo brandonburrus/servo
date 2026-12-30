@@ -1891,15 +1891,47 @@
       "additionalProperties": false,
       "description": "Learns memories from finished sessions.",
       "properties": {
+        "auto": {
+          "default": false,
+          "description": "Whether Servo reads finished sessions again by itself. Only your own config can set it.",
+          "type": "boolean"
+        },
+        "day_cost": {
+          "default": 1.0,
+          "description": "What reflection may cost in a day in US dollars, over all sessions together. At the limit it waits for the next day. Only your own config can set it.",
+          "format": "double",
+          "type": "number"
+        },
         "disabled": {
           "default": false,
           "description": "Turns the plugin off.",
           "type": "boolean"
         },
+        "every_minutes": {
+          "default": 30,
+          "description": "How many minutes pass before Servo looks for sessions to read again, from 1 to 1,440. Only your own config can set it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "hook_timeout_s": {
           "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
           "minimum": 0,
           "type": "integer"
+        },
+        "idle_hours": {
+          "default": 3,
+          "description": "How many hours nothing has happened in a session before it is read, from 1 to 168. Only your own config can set it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "description": "The model that reads a session, as `provider/model`. Without it your own `model.summarizer` does, or else a small model of the provider that the session ran on. Only your own config can set it.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -1944,7 +1976,7 @@
           "type": "integer"
         },
         "mode": {
-          "description": "Executor id registered by an enabled plugin factory. `none` runs commands unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. An unknown or unavailable id is validated after plugins load and is an error naming the key and registered executors. Default: `\"macos\"` on macOS, `\"none\"` elsewhere.",
+          "description": "Executor id registered by an enabled plugin factory. `none` runs commands unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. `linux` runs them under bubblewrap; it is available only on Linux where bubblewrap is installed and can start, and does not take the network mode `allowlist`. An unknown or unavailable id is validated after plugins load and is an error naming the key and registered executors. Default: `\"macos\"` on macOS, `\"none\"` elsewhere.",
           "type": "string"
         },
         "network": {

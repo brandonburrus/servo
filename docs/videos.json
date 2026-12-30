@@ -1,0 +1,13 @@
+{
+  "commit": "8812664dcd32462d5a942bb176555fae9c9e02c5c2390b3a30640b9162942e20",
+  "files": {
+    "start/first-session-dark.mp4": "85f41d73174a4451eb95442c2737fbccc831c5ef4ae7f1930b131aefc7eadbf7",
+    "start/first-session-light.mp4": "110f6cdf056e2cda7b031cf3452854bde1ca4c172dfa625481c012360e65c917",
+    "start/install-dark.mp4": "3c491efd7fe303cfe23f86bf0586271fdd47f6bdc67703e90d17eff2fdf8959c",
+    "start/install-light.mp4": "31c6c642600eb6da67c5d7617180104cb23190dfd11b56bfef06417d97671cdc",
+    "start/setup-provider-dark.mp4": "af4127f2d3bac9250bdbec39f4cd276773fe1857d3ecd77acc714ba7cf8eaceb",
+    "start/setup-provider-light.mp4": "5068ba61f969338125b5067f93d6b08f763b233acf200e6683cfd8318497b365",
+    "start/what-is-servo-dark.mp4": "a51b51ebf7cb9ddb139158d41df0213f2665079fce46cbad6c43bfb0f92090bd",
+    "start/what-is-servo-light.mp4": "1e76a5844e46989afe90c3f68138dbfe82ee6f9b9dd759a48001914c6986ccef"
+  }
+}

@@ -135,6 +135,7 @@ fn with_the_network(tree: &Tree, offline: bool) -> String {
         TAG,
         offline.then_some(&grant),
         Own {
+            web: &[5470, 7612],
             offline,
             ..Own::default()
         },

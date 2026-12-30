@@ -1,0 +1,3 @@
+extend = "../ruff.toml"
+# The oldest Python on the runners that the action works on.
+target-version = "py310"

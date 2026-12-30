@@ -1,0 +1,305 @@
+//! What a mount has to name one by one, where macOS takes a pattern: the git directories and
+//! project files below the workspace, Servo's lock files, and what the owner's file rules
+//! guard.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use servo_agent_sdk::{
+    CONFIG_FILE, Error, ExecutorContext, FileAccess, FileRule, LOCK_FILE, LOCK_SUFFIX,
+    PROJECT_FILES, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict, Result,
+    SERVO_HOME_DIR, SpawnSpec, TURN_LOCK_FILE, follow_links, lock_beside,
+};
+
+use super::view::{Kind, View};
+use crate::file_rules::checkout_of;
+use crate::layout::{Layout, normalized, resolved_servo_home};
+
+/// The folders looked through for git directories and project files, the nearest first.
+const MOST_FOLDERS: usize = 5_000;
+
+/// How long what was found below the workspace counts.
+const STAYS: Duration = Duration::from_secs(10);
+
+/// The files that the owner's rules can guard at once. Each is a mount, and bubblewrap takes
+/// only so many arguments.
+const MOST_GUARDED: usize = 1_000;
+
+/// Holds what was fetched, not what somebody works on, and is most of a project's folders.
+const FETCHED: &str = "node_modules";
+
+/// What in a git directory decides which programs git runs.
+const STEERS: [&str; 4] = ["config", "config.worktree", "hooks", "commondir"];
+
+/// The same for the entry of a linked worktree, whose pointers count too.
+const WORKTREE_STEERS: [&str; 6] = [
+    "config",
+    "config.worktree",
+    "hooks",
+    "commondir",
+    "gitdir",
+    "locked",
+];
+
+pub(super) struct Places {
+    workspace: PathBuf,
+    /// Whether commands write in the workspace, and so in what is below it.
+    writes: bool,
+    checkout: PathBuf,
+    home: Option<PathBuf>,
+    rules: Vec<FileRule>,
+    /// Where Servo's lock files are, any of which ends in the same suffix.
+    lock_folders: Vec<PathBuf>,
+    /// The ones that are elsewhere.
+    locks: Vec<PathBuf>,
+    below: Mutex<Option<(Instant, Below)>>,
+}
+
+/// What is below a workspace.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Below {
+    git: Vec<PathBuf>,
+    project_files: Vec<PathBuf>,
+}
+
+impl Places {
+    pub(super) fn new(context: &ExecutorContext, layout: &Layout) -> Result<Self> {
+        let workspace = normalized(&context.workspace);
+        let home = resolved_servo_home(context);
+        // The names of the stored secrets stay in the default home when another is in use.
+        let default_home = context.home.as_ref().map(|home| home.join(SERVO_HOME_DIR));
+        let configs = home.as_ref().map(|home| home.join(CONFIG_FILE));
+        let configs = configs.iter().chain(&context.user_config);
+        let mut locks: Vec<PathBuf> = configs
+            .map(|config| follow_links(&lock_beside(&follow_links(config).0)).0)
+            .collect();
+        if let Some(session) = &layout.own_session {
+            locks.extend([LOCK_FILE, TURN_LOCK_FILE].map(|lock| session.join(lock)));
+        }
+        let mut rules = context.file_rules.clone();
+        rules.retain(|rule| rule.verdict != PermissionVerdict::Allow);
+        let places = Self {
+            checkout: checkout_of(&workspace).unwrap_or_else(|| workspace.clone()),
+            workspace,
+            writes: !context.read_only,
+            home: context.home.clone(),
+            rules,
+            lock_folders: home
+                .iter()
+                .chain(&default_home)
+                .map(|folder| follow_links(folder).0)
+                .collect(),
+            locks,
+            below: Mutex::default(),
+        };
+        // Here rather than at the first command, so that a rule nothing can hold stops the
+        // session.
+        places.guarded(&layout.writable, &places.checkout, &[])?;
+        Ok(places)
+    }
+
+    /// Add these to the view of one command, and say which protected names nothing has yet.
+    pub(super) fn add_to(
+        &self,
+        view: &mut View,
+        layout: &Layout,
+        spec: &SpawnSpec,
+    ) -> Result<Vec<PathBuf>> {
+        for folder in &self.lock_folders {
+            for name in names_in(folder) {
+                if name.ends_with(LOCK_SUFFIX) {
+                    view.set(&folder.join(name), Kind::Closed);
+                }
+            }
+        }
+        for lock in &self.locks {
+            view.set(lock, Kind::Closed);
+        }
+        let mut missing = Vec::new();
+        if self.writes {
+            let below = self.below();
+            for git in &below.git {
+                hold_git(view, git, &mut missing);
+            }
+            for file in &below.project_files {
+                view.set(file, Kind::Fixed);
+            }
+            let denied = layout.write_denied.iter();
+            missing.extend(denied.filter(|path| !path.exists()).cloned());
+            let root = self.workspace.clone();
+            missing.extend(PROJECT_FILES.map(|name| root.join(name)));
+            missing.retain(|path| {
+                path.symlink_metadata().is_err() && view.nearest(path) == Some(Kind::Open)
+            });
+            missing.sort();
+            missing.dedup();
+        }
+        let FileAccess::Enforced { approved, .. } = &spec.files else {
+            return Ok(missing);
+        };
+        let mut checkouts = vec![self.checkout.clone()];
+        checkouts.extend(checkout_of(&normalized(&spec.cwd)).filter(|root| *root != self.checkout));
+        for checkout in checkouts {
+            for (path, access) in self.guarded(&layout.writable, &checkout, approved)? {
+                let kind = match access {
+                    PermissionAccess::Read => Kind::Closed,
+                    _ => Kind::Fixed,
+                };
+                view.set(&path, kind);
+            }
+        }
+        Ok(missing)
+    }
+
+    /// The files that the owner's rules name, read against `checkout`, without the `approved`
+    /// ones that a rule asks about.
+    fn guarded(
+        &self,
+        writable: &[PathBuf],
+        checkout: &Path,
+        approved: &[FileRule],
+    ) -> Result<Vec<(PathBuf, PermissionAccess)>> {
+        let places = PathPlaces::new(checkout, self.home.as_deref(), writable);
+        let mut found = Vec::new();
+        for rule in &self.rules {
+            let matcher = rule.pattern.resolve(&places)?;
+            let mut let_past: Vec<PathMatcher> = Vec::new();
+            for other in approved {
+                if rule.verdict == PermissionVerdict::Ask && other.access == rule.access {
+                    let_past.push(other.pattern.resolve(&places)?);
+                }
+            }
+            for start in matcher.starts() {
+                each_file(start, &mut |path| {
+                    if matcher.is_match(path) && !let_past.iter().any(|past| past.is_match(path)) {
+                        found.push((path.to_path_buf(), rule.access));
+                    }
+                    found.len() <= MOST_GUARDED
+                });
+            }
+            if found.len() > MOST_GUARDED {
+                return Err(Error::Invalid(format!(
+                    "the linux sandbox cannot hold the file rule {:.100}: with the ones before \
+                     it, it names more than {MOST_GUARDED} files. Name fewer, or close a whole \
+                     folder with sandbox.read_deny",
+                    rule.pattern.as_str()
+                )));
+            }
+        }
+        Ok(found)
+    }
+
+    fn below(&self) -> Below {
+        let mut below = self.below.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((found, below)) = &*below
+            && found.elapsed() < STAYS
+        {
+            return below.clone();
+        }
+        let found = Below::of(&self.workspace);
+        *below = Some((Instant::now(), found.clone()));
+        found
+    }
+}
+
+impl Below {
+    fn of(workspace: &Path) -> Self {
+        let mut found = Self::default();
+        let mut folders = VecDeque::from([workspace.to_path_buf()]);
+        let mut looked = 0;
+        while let Some(folder) = folders.pop_front() {
+            looked += 1;
+            if looked > MOST_FOLDERS {
+                break;
+            }
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                let name = entry.file_name();
+                let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                let path = entry.path();
+                if name.to_string_lossy().ends_with(".git") {
+                    found.git.push(path);
+                } else if is_dir {
+                    if name != FETCHED {
+                        folders.push_back(path);
+                    }
+                } else if PROJECT_FILES.iter().any(|file| path.ends_with(file)) {
+                    found.project_files.push(path);
+                }
+            }
+        }
+        found
+    }
+}
+
+/// Keep a git directory where it is, and what steers git in it as it is. The names of those
+/// that are not there go to `missing`.
+fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
+    if !git.is_dir() {
+        // A pointer to one.
+        view.set(git, Kind::Fixed);
+        return;
+    }
+    view.set(git, Kind::Open);
+    for name in STEERS {
+        view.set(&git.join(name), Kind::Fixed);
+        // A folder that only ends like one has none of these, and needs none.
+        if git.join("HEAD").exists() {
+            missing.push(git.join(name));
+        }
+    }
+    let worktrees = git.join("worktrees");
+    view.set(&worktrees, Kind::Fixed);
+    for name in names_in(&worktrees) {
+        let entry = worktrees.join(name);
+        view.set(&entry, Kind::Open);
+        for name in WORKTREE_STEERS {
+            view.set(&entry.join(name), Kind::Fixed);
+        }
+    }
+    // A submodule can have a path for a name, and submodules of its own.
+    let mut folders = vec![git.join("modules")];
+    while let Some(folder) = folders.pop() {
+        for name in names_in(&folder) {
+            let entry = folder.join(name);
+            if entry.join("HEAD").is_file() {
+                hold_git(view, &entry, missing);
+            } else if entry.is_dir() {
+                folders.push(entry);
+            }
+        }
+    }
+}
+
+/// Call `with` for `path`, or for each file below it, until it says to stop. Links are not
+/// followed, and neither is what the kernel makes up.
+fn each_file(path: &Path, with: &mut impl FnMut(&Path) -> bool) -> bool {
+    let Ok(found) = path.symlink_metadata() else {
+        return true;
+    };
+    if !found.is_dir() {
+        return found.is_symlink() || with(path);
+    }
+    if ["/proc", "/sys", "/dev", "/run"]
+        .iter()
+        .any(|made_up| path == Path::new(made_up))
+    {
+        return true;
+    }
+    let entries = std::fs::read_dir(path).into_iter().flatten().flatten();
+    entries
+        .map(|entry| entry.path())
+        .all(|path| each_file(&path, with))
+}
+
+/// The names in `folder` that are text.
+pub(super) fn names_in(folder: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

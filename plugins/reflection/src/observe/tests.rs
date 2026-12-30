@@ -48,6 +48,8 @@ fn a_correction_stands_with_all_that_was_typed() {
             later: vec!["thanks".to_owned()],
         },
         memory: None,
+        known: None,
+        costly: false,
     };
     assert_eq!(checked.lessons, [lesson]);
 }
@@ -177,7 +179,7 @@ fn the_call_knows_the_notes_and_what_was_declined() {
             save("tabs", "Use tabs"),
             MemoryChange::new("npm", gone),
         ]);
-    let input: Value = serde_json::from_str(&input(&text(0), &memories)).unwrap();
+    let input: Value = serde_json::from_str(&input(&text(0), &memories, &[])).unwrap();
     assert_eq!(
         input["memories"],
         json!([
@@ -195,4 +197,71 @@ fn the_call_knows_the_notes_and_what_was_declined() {
     for kind in kinds.as_array().unwrap() {
         assert!(INSTRUCTIONS.contains(&format!("`{}`", kind.as_str().unwrap())));
     }
+}
+
+#[test]
+fn a_note_is_of_use_only_where_the_session_shows_it() {
+    let used = |name: &str, n: u64, text: Value| json!({ "name": name, "n": n, "text": text });
+    let answer = json!({ "lessons": [], "used": [
+        used("tests", 3, Value::Null),
+        used("tests", 8, Value::Null),
+        used("port", 4, json!("wrong about the port")),
+        used("unquoted", 4, Value::Null),
+        used("made-up", 4, json!("I looked it up")),
+        used("typed", 5, json!("staging moved")),
+        used("nowhere", 40, Value::Null),
+    ] });
+    let checked = check(&answer.to_string(), &text(0)).unwrap();
+    assert_eq!(checked.used, ["tests", "port"]);
+}
+
+#[test]
+fn only_typed_words_say_that_something_is_costly() {
+    let costly = |n: u64, text_: &str| {
+        let lesson = json!({
+            "kind": "said", "quotes": quote(5, "it is on port 8443"), "failed": null,
+            "passed": null, "memory": null, "known": "port",
+            "costly": { "n": n, "text": text_ },
+        });
+        let answer = json!({ "lessons": [lesson], "used": [] }).to_string();
+        let lessons = check(&answer, &text(0)).unwrap().lessons;
+        assert_eq!(lessons[0].known.as_deref(), Some("port"));
+        lessons[0].costly
+    };
+    assert!(costly(5, "staging moved"));
+    assert!(!costly(6, "always deploy"));
+    assert!(!costly(5, "it cost us a day"));
+}
+
+#[test]
+fn of_the_notes_that_were_not_listed_the_call_gets_those_that_fit_the_session() {
+    let note = |name: String, about: &str| KeptMemory::new(name, about, MemoryBy::Model, "d");
+    let mut notes = vec![
+        note("listed".into(), "Nothing alike"),
+        note("found".into(), "Nothing alike"),
+        note("later".into(), "Nothing alike"),
+        note("apart".into(), "Nothing alike"),
+        note("close".into(), "Staging moved to port 8443"),
+    ];
+    let mut start = vec![
+        SessionMemory::new("listed").with_listed(true),
+        SessionMemory::new("found").with_opened(true),
+        SessionMemory::new("apart"),
+        SessionMemory::new("close"),
+    ];
+    for at in 0..30 {
+        notes.push(note(format!("n{at}"), "About staging"));
+        start.push(SessionMemory::new(format!("n{at}")));
+    }
+    let input = input(&text(0), &Memories::new(notes), &start);
+    let input: Value = serde_json::from_str(&input).unwrap();
+    let given = input["memories"].as_array().unwrap();
+    let named: Vec<&str> = given.iter().filter_map(|it| it["name"].as_str()).collect();
+    assert_eq!(named[..4], ["listed", "found", "later", "close"]);
+    assert_eq!(named.len(), 3 + UNSEEN);
+    let listed: Vec<&Value> = given[..4].iter().map(|it| &it["was_listed"]).collect();
+    assert_eq!(
+        listed,
+        [&json!(true), &json!(false), &Value::Null, &json!(false)]
+    );
 }

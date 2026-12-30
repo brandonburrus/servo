@@ -51,6 +51,7 @@ Breaking one of these is a vulnerability.
   for its exact definition. Context files such as `AGENTS.md` load without trust, because the model could read them anyway.
 - **Provider keys are not written in plain text by Servo**, and are removed from the environment of the model's commands and
   of hooks and a project's MCP servers. The owner's own MCP server inherits Servo's environment.
+  On Linux Servo also closes its own process, so that a program of the same user cannot read a key from it.
 - **Nobody to ask never means yes.** `servo run` refuses what would need an answer, unless the owner allowed it in advance. A detached session waits.
 - **Servo sends no usage data to its makers.** Tracing is off until the owner names a collector. By itself Servo only asks GitHub for a newer
   version and models.dev for model facts, and both can be turned off.
@@ -134,7 +135,8 @@ A new one is added here, with what it protects:
 - **Trust is asked about in a repository that brings nothing to trust**, where a yes gives nothing new any power.
 - **The trust question does not say what changed**, except in a linked worktree, so the owner cannot tell a new hook from a new skill.
 - **Only the questions about commands can be turned off for good.** The others have no setting for it.
-- **Only macOS has a sandbox.** Linux containment (`F39`) is planned. Until then, Linux has few questions and little protection.
+- **Only macOS has a sandbox by default.** On Linux the owner can [turn one on](tech/executors.md#linux-containment), which does not hold host rules yet.
+  Making it the default is planned (`F39`). Until then, Linux has few questions and little protection.
 
 ## What the owner still carries
 

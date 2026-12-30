@@ -553,6 +553,7 @@ fn executor_with_broker() -> MacosExecutor {
         broker: Some(broker),
         read_only: false,
         home: None,
+        servo_home: None,
         watcher: Arc::new(watcher(None).expect("watcher")),
         reads_denials: true,
         grants: AtomicU32::new(0),
@@ -6301,6 +6302,95 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
     assert!(rendered.contains("(allow network-outbound (remote ip \"localhost:3000\"))"));
     assert!(!rendered.contains("localhost:5432"));
     assert!(!rendered.contains("localhost:5470"));
+}
+
+#[test]
+fn what_was_allowed_gives_nobody_a_port_of_the_web_interface() {
+    let own = Own {
+        listen: &[5173, 7612],
+        web: &[5470, 7612],
+        ..Own::default()
+    };
+    let network = NetworkPolicy::default().with_connect(vec![3000, 7612]);
+    let rendered = Profile {
+        layout: Layout::from_context(&ExecutorContext::new(
+            PathBuf::from("/work"),
+            None,
+            None,
+            None,
+            PathBuf::from("/tmp/s"),
+        )),
+        policy: network,
+        broker_port: None,
+    }
+    .render(None, "t", None, own);
+    assert!(rendered.contains("localhost:5173") && rendered.contains("localhost:3000"));
+    assert!(!rendered.contains("7612"), "{rendered}");
+}
+
+#[test]
+fn the_broker_finds_nobody_at_a_port_of_the_web_interface() {
+    let home = tempfile::tempdir().expect("a folder");
+    let resolver = Resolver::without_web(Some(home.path().to_owned()));
+    let finds = |host: &str, port| !resolver.resolve(host, port).expect("resolved").is_empty();
+    assert!(finds("127.0.0.1", 7612));
+    let folder = home.path().join(servo_agent_sdk::WEB_DIR);
+    std::fs::create_dir(&folder).expect("made");
+    std::fs::write(folder.join(servo_agent_sdk::WEB_PORTS_FILE), "[7612]").expect("written");
+    for host in [
+        "localhost",
+        "127.0.0.1",
+        "::1",
+        "::ffff:127.0.0.1",
+        "0.0.0.0",
+    ] {
+        assert!(!finds(host, 7612) && !finds(host, 5470), "{host}");
+    }
+    assert!(finds("127.0.0.1", 7613) && finds("192.0.2.1", 7612));
+}
+
+/// With the whole network, which lets every command listen and connect.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn no_command_is_at_a_port_of_the_web_interface() {
+    let root = home_scratch("web-ports");
+    let work = root.path().join("work");
+    let folder = root
+        .path()
+        .join("home/.servo")
+        .join(servo_agent_sdk::WEB_DIR);
+    std::fs::create_dir_all(&work).expect("work");
+    std::fs::create_dir_all(&folder).expect("home");
+    let context = context_in(root.path(), &work)
+        .with_policy(NetworkPolicy::default().with_mode(NetworkMode::Open));
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+
+    let on = TcpListener::bind(("127.0.0.1", 0)).expect("a server");
+    let port = on.local_addr().expect("address").port();
+    let connects = |host: &str| format!("/usr/bin/nc -z -w 2 {host} {port}");
+    let (is_let, said) = shell(&executor, &work, &connects("127.0.0.1")).await;
+    assert!(is_let, "before the port is Servo's: {said}");
+
+    // It is read for each command, so one that starts later is kept off.
+    let [free] = free_ports();
+    std::fs::write(
+        folder.join(servo_agent_sdk::WEB_PORTS_FILE),
+        format!("[{port},{free}]"),
+    )
+    .expect("written");
+    for refused in [
+        connects("127.0.0.1"),
+        connects("::ffff:127.0.0.1"),
+        format!("/usr/bin/nc -l 127.0.0.1 {free}"),
+        format!("/usr/bin/nc -l ::1 {free}"),
+        format!("/usr/bin/nc -l {free}"),
+    ] {
+        let run = shell(&executor, &work, &refused);
+        let (is_let, _) = tokio::time::timeout(std::time::Duration::from_secs(20), run)
+            .await
+            .unwrap_or_else(|_| panic!("`{refused}` was let through"));
+        assert!(!is_let, "`{refused}` was let through");
+    }
 }
 
 /// A spawn of `line` that may listen on `ports`.

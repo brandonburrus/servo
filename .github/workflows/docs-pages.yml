@@ -44,6 +44,8 @@ jobs:
         run: npm ci
       - name: Build and verify every docs edition
         working-directory: docs
+        env:
+          SERVO_DOCS_VIDEOS: required
         run: npm run check
 
   # The build runs npm install scripts, so it holds read access only. The job
@@ -80,6 +82,8 @@ jobs:
         run: npm ci
       - name: Check docs site
         working-directory: docs
+        env:
+          SERVO_DOCS_VIDEOS: required
         run: npm run check
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5

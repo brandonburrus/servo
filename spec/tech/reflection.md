@@ -25,7 +25,8 @@ who has to correct the same thing two or three times is frustrated already.
 |---|---|
 | Rounds in the background, `/reflect` with what came of them, and `/reflect setup` | `/reflect files`, `/reflect review`, and the attention line |
 | Lessons from typed words, from commands, and from what the model took back in words | The other rows of [what counts as evidence](#what-counts-as-evidence), and everything that takes two times |
-| Memories that are added, corrected, and removed, undone, and declined for good | Joining two that say the same, the mark, and [which ones were needed](#which-memories-were-needed) |
+| Memories that are added, corrected, and removed, undone, and declined for good | Joining two that say the same |
+| [Which memories a session needed](#which-memories-were-needed), and the mark of an important one | A stronger kind of change after a mistake in spite of a listed memory. The lesson is dropped until then |
 | Three calls that word a lesson, one for each kind of evidence, so that the model's words never stand beside the owner's | Every [kind of change](#which-kind-of-change) but a memory, and `changes` |
 
 Until the end of a [background job](long-commands.md) can be told from the log, a command that became one proves nothing.
@@ -81,7 +82,7 @@ sessions, the newest first, and tries at most six. A session is read when all of
 }
 ```
 
-Until the feature is released, this stands under [`experimental`](config.md#experimental-settings), and `/reflect setup` writes it there. These and `reflection.disabled` are user-only, and as with the
+`/reflect setup` writes these. They stand at the root of the file, and the docs call reflection experimental while it is off by default. These and `reflection.disabled` are user-only, and as with the
 [reviewer](auto-permissions.md#the-reviewing-model) a project's `model.*` does not count here. What a pass costs is recorded with the purpose `reflection` and shown by `/usage` for all sessions.
 
 `day_cost` counts everything of the day in UTC, over all running Servos and projects. It does not count toward the limit of any session. **The most that a whole pass can cost has to fit in what is left before anything is
@@ -419,13 +420,13 @@ A session starts with a list of memories, and [not all of them may fit](memory.m
 was needed, and code makes the order**, because a model that sorted the list would do it differently each time and could not say why.
 
 - **It is part of the call that observes**, and no request of its own. That call gets the lines that were listed, and up to 20 that were not: code picks those that share the most words with what the owner sent and the
-  commands that ran.
+  commands that ran. It gets those too that the model opened, and those that were saved or changed after the session started, so that nothing is learned twice.
 - **Code knows what the session was given and what it opened.** The model says which memories were of use, and names a quote or a command for each. Code looks these up, as for a lesson.
 - **A mistake that an unlisted memory would have prevented counts most.** The lesson is known already, so it is not saved again, and the memory moves up. The evidence is the same as for a [correction](#enough-to-go-on).
 - **For "listed and used", a reply is evidence too.** A wrong answer moves one memory up a little, and saves nothing. A memory can also be of use without a trace, so one that seems unused loses nothing.
-- **A mistake in spite of a listed memory gives no points.** The rank was not the problem, so the lesson goes on, and a line or a stronger kind can come of it.
+- **A mistake in spite of a listed memory gives no points.** The rank was not the problem, so the lesson is to go on, and a line or a stronger kind can come of it.
 - **Reflection marks a memory as important** when the owner typed that forgetting it is costly, which code checks as any quote. It marks at most one for each session, this project's memories only, not
-  the owner's own, and never again one where the owner took the mark off. `/memory` says that reflection set it.
+  the owner's own, and never again one where the owner took the mark off. A memory that the same lesson just saved can be the one. `/memory` says that reflection set it.
 
 ## Upkeep of context files
 

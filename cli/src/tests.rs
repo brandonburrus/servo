@@ -33,6 +33,14 @@ fn dispatched_child() {
     writeln!(stdout, "\n{MARK}{code:?}").expect("stdout");
 }
 
+/// Any program of the same user could otherwise read a provider's key from `/proc`.
+#[cfg(target_os = "linux")]
+#[test]
+fn servo_closes_its_process_to_other_programs() {
+    super::close_to_other_programs();
+    assert!(!nix::sys::prctl::get_dumpable().expect("prctl"));
+}
+
 /// What one command line printed and exited with.
 pub(crate) struct Ran {
     pub(crate) code: String,

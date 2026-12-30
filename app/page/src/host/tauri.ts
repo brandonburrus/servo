@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import type { Given } from "../model/attach";
 import type { Chromium, Told } from "../model/browser/views";
 import type { Host, Notice, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
@@ -47,13 +48,13 @@ export class TauriHost implements Host {
   chooseSave(name: string) {
     return invoke<string | null>("choose_save", { name });
   }
-  chooseFiles() {
-    return invoke<string[]>("choose_files");
+  async chooseFiles() {
+    return (await invoke<string[]>("choose_files")).map((path) => ({ path }));
   }
   copiedFiles() {
     return invoke<string[]>("copied_files");
   }
-  drops(heard: (paths: string[]) => void, over: (isOver: boolean) => void) {
+  drops(heard: (files: Given[]) => void, over: (isOver: boolean) => void) {
     const view = getCurrentWebviewWindow();
     const stops = [
       // Text that is dragged comes without paths.
@@ -61,7 +62,7 @@ export class TauriHost implements Host {
       view.listen("tauri://drag-leave", () => over(false)),
       view.listen<{ paths: string[] }>("tauri://drag-drop", (it) => {
         over(false);
-        heard(it.payload.paths);
+        heard(it.payload.paths.map((path) => ({ path })));
       }),
     ];
     return () => stops.forEach((stop) => void stop.then((it) => it()));

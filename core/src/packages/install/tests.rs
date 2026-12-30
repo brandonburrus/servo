@@ -282,6 +282,71 @@ fn a_list_gives_its_names_and_each_kind_of_entry() {
 }
 
 #[test]
+fn a_list_for_copilot_is_read() {
+    let world = World::new();
+    let sha = "a".repeat(40);
+    let list = json!({ "plugins": [
+        { "name": "bare", "source": "plugins/bare" },
+        { "name": "root", "source": "/plugins/bare" },
+        { "name": "far", "source":
+          { "source": "github", "repo": "a/b", "path": "tools/x", "sha": sha } },
+    ] })
+    .to_string();
+    let bare = ("plugins/bare/skills/a/SKILL.md", "a");
+    for place in [
+        ".github/plugin/marketplace.json",
+        ".plugin/marketplace.json",
+        "marketplace.json",
+    ] {
+        let name = place.replace(['/', '.'], "-");
+        let (source, _) = world.repository(&name, &[(place, &list), bare]);
+        let found = world.candidate(&source, Some("bare"));
+        assert_eq!(found.contents().skills[0].name, "bare:a", "{place}");
+        let error = world.find(&source, Some("root")).unwrap_err();
+        assert!(error.problem().contains("./"), "{error}");
+    }
+    let read = |path: &str| Ok((path == ".github/plugin/marketplace.json").then(|| list.clone()));
+    let list = List::read(&read).unwrap().unwrap();
+    let place = list.place(list.find("far").unwrap()).unwrap();
+    let Place::Elsewhere(place) = place else {
+        panic!("{place:?}");
+    };
+    assert_eq!(place.folder, "tools/x");
+    assert_eq!(place.commit, Some(sha));
+}
+
+#[test]
+fn a_list_can_be_a_link_to_another() {
+    let world = World::new();
+    let list = json!({ "plugins": [{ "name": "p", "source": "./p" }] }).to_string();
+    let link = |name: &str, target: &str| {
+        let folder = world.at(name);
+        write(
+            &folder,
+            &[
+                (".github/plugin/list.json", &list),
+                ("p/skills/a/SKILL.md", "a"),
+            ],
+        );
+        std::fs::create_dir_all(folder.join(".claude-plugin")).unwrap();
+        let from = folder.join(".claude-plugin/marketplace.json");
+        std::os::unix::fs::symlink(target, from).unwrap();
+        world.repository(name, &[]).0
+    };
+    let source = link("linked", "./../.github/plugin/list.json");
+    assert_eq!(world.candidate(&source, Some("p")).contents().name, "p");
+    for (name, target, problem) in [
+        ("out", "../../secret", "leads out of the repository"),
+        ("absolute", "/etc/passwd", "leads out of the repository"),
+        ("circle", "marketplace.json", "leads to more links"),
+    ] {
+        let source = link(name, target);
+        let error = world.find(&source, Some("p")).unwrap_err();
+        assert!(error.problem().contains(problem), "{error}");
+    }
+}
+
+#[test]
 fn a_list_in_a_folder_leads_only_to_what_is_in_it() {
     let world = World::new();
     let list = json!({ "plugins": [

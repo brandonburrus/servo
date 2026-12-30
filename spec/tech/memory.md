@@ -212,16 +212,14 @@ cannot show that it is needed. What fits in no group's room is left out, the las
 | It was not needed | 0 |
 
 - **Only a note that existed when the session started**, with the text it has now, gets points from it. Else a note that was saved because of a mistake would count as one that could have prevented it.
-- **Points halve every 60 days.** A note loses its place only when others are needed more, and never because a single session had no use for it.
+- **Points halve every 60 days**, and less than a twentieth of one counts as none. A note loses its place only when others are needed more, and never because a single session had no use for it.
 - **Without reflection there are no points**, so the notes that were read or changed last are listed. This is also so for a new project.
 - **No model sorts the list.** The same notes and points always give the same list, and `/memory` can say why a note is in it.
 - **Points belong to a project**, also those of a note for every project. What one repository needs does not change the list of another.
-- **A note keeps its points when its text changes.** One that was joined from two has the points of both, each session counted once.
+- **A note keeps its points when its text changes**, when it moves to every project or back, and when its folder is taken over by another project. One that was joined from two is to have the points of both, each session counted once.
 - **An order is no edit**, and neither is a mark. They change no text and remove nothing, so `memory.approve` does not hold them, a marked note is not the owner's for that, and they are not among the changes that a session is told of.
 
 The points, the 60 days, and the two shares of the room are first guesses, to be set with real sessions.
-
-Points, marks of reflection, and the reasons that speak of them wait for a later part of [reflection](reflection.md). Until then rows are listed by when they were read or changed.
 
 ## Configuration
 
@@ -306,7 +304,7 @@ A [page to look through](../DESIGN.md#a-page-to-look-through):
 **`e` opens the note in the owner's editor**, the fact on the first line and the details after it. When the note changed meanwhile, the page shows both and asks.
 
 **When not all notes fit, the details say why this one is listed or not:** `Listed: yours`, `Listed: important`, `Listed: needed in 4 sessions, last on Dec 20`, `Listed: read on Dec 20`, `Listed: new`,
-`Listed: not seen for a while`, or `Not listed: others were needed more`.
+`Listed: not seen for a while`, or `Not listed: others were needed more`. A mark of reflection's says so: `Marked: important by Reflection`.
 
 Removing asks nothing, since `u` undoes it. A group `Removed` at the end of the list holds what was removed. What was replaced or removed is kept for 90 days, however many changes come after it.
 
@@ -354,7 +352,9 @@ It is no wall between built-in plugins.
 - **`undo`** takes back the last change to a note, when that was reflection's.
 - **What the owner undid, declined, or removed is in `declined.jsonl`** next to `changes.jsonl`, and is kept for good. The same words for the same change are refused.
 
-Planned with a later part of [reflection](reflection.md): the mark, and what a session needed.
+- **`at_start`** gives the notes that were there when a session started and still say the same, with whether each was listed and whether the model read it. The plugin keeps that in the session's own folder, so it goes with the session, and one that an older Servo started has none.
+- **`needed`** takes which notes a session went by, and which would have prevented a mistake. The points follow from that and from what the plugin kept, so a caller cannot give more than the table.
+- **`mark`** marks a note of the project as important. It leaves the owner's notes alone, and any where somebody said whether it is important.
 
 ## Out of scope
 

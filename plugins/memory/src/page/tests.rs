@@ -459,6 +459,9 @@ fn every_reason_and_every_trouble_has_words() {
     let says = |why| said(why, today).unwrap_or_default();
     assert_eq!(says(Why::Yours), "yours");
     assert_eq!(says(Why::Important), "important");
+    let needed = |sessions| says(Why::Needed { sessions, at: 0 });
+    assert!(needed(1).starts_with("needed in 1 session, on "));
+    assert!(needed(4).starts_with("needed in 4 sessions, last on "));
     assert!(says(Why::Lately { read: true, at: 0 }).starts_with("read on "));
     assert!(says(Why::Lately { read: false, at: 0 }).starts_with("changed on "));
     assert_eq!(
@@ -476,4 +479,16 @@ fn every_reason_and_every_trouble_has_words() {
     ] {
         assert!(!trouble(&problem).is_empty());
     }
+}
+
+#[tokio::test]
+async fn the_page_says_that_reflection_marked_a_note() {
+    let home = tempfile::tempdir().unwrap();
+    let memory = memory(&home);
+    let change = Change::Save(note("No releases until January", ""));
+    memory.store.change(&here("freeze"), &change, None).unwrap();
+    memory.store.mark_reflected(&here("freeze")).unwrap();
+    let look = look(&memory);
+    let said = beside(&look, "is:freeze").join("\n");
+    assert!(said.contains("Marked: important by Reflection"), "{said}");
 }

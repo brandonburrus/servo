@@ -267,7 +267,7 @@ impl Call<'_> {
     /// The model read `entries`.
     fn loaded(&self, entries: &[Entry]) {
         let sessions = &self.memory.sessions;
-        sessions.saw(self.session, entries);
+        sessions.opened(self.session, entries);
         let call = self.invocation.call_id.as_ref();
         for entry in entries {
             let did = (MemoryDid::Loaded, false);

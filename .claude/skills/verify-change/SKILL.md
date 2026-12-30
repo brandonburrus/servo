@@ -25,6 +25,7 @@ Prove a change with the smallest set of local checks that can fail because of it
 | A manifest, `Cargo.lock`, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/` | `task verify:changed`, which adds the audits and `task invariants` |
 | Signals, resume, sandboxing, or what a terminal user sees | also `task test:e2e`, with a filter for the behavior: `task test:e2e -- -E 'test(resume)'` |
 | The macOS sandbox | also `task test:native` |
+| The Linux sandbox | also `task test:native:linux`, which needs bubblewrap |
 | Wire types in `sdk/src/protocol/` | also `task schema:check` |
 | A config key | `task docs:config`, then commit what it rewrote |
 | `README.md`, or a crate's name, license, or description | `task readmes`, then commit what it rewrote |
@@ -50,7 +51,7 @@ For a user-facing change, a green suite is not the evidence. Build the binary (`
 2. Rerun that one test alone: `cargo nextest run -p <crate> -E 'test(<name>)'`, or for an end-to-end test `task test:e2e -- -E 'test(<name>)' --retries 0`. A pass on this Mac does not clear a failure on Linux.
 3. If it fails alone, it is real: fix it.
 4. If it passes alone, look at what it waits on before calling it load. The pty tests in `testing/e2e/tests/tui.rs`, `external_command` in core, and the sandbox egress tests are the ones known to lose races on a busy machine. An end-to-end test that failed on CI already failed three times in a row, so treat it as real or as a timing bug to fix, not as noise.
-5. A CI job that times out is too slow, not unlucky. 8 minutes is the soft cap and 10 the hard one: optimize or split the job, never raise the limit. The build and compile jobs of `release.yml` have 15, and the nightly CodeQL scan 30.
+5. A CI job that times out is too slow, not unlucky. 8 minutes is the soft cap and 10 the hard one: optimize or split the job, never raise the limit. The jobs of `release.yml` that compile a binary have 15, and the nightly CodeQL scan 30.
 
 ## Gotchas
 

@@ -64,6 +64,7 @@ impl std::fmt::Debug for Broker {
 }
 
 impl Broker {
+    #[cfg(test)]
     pub(crate) fn start(
         policy: NetworkPolicy,
         audit_path: Option<PathBuf>,

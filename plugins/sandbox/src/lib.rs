@@ -1,6 +1,7 @@
-//! Host-process sandbox executors, starting with macOS containment through `sandbox-exec`.
+//! Host-process sandbox executors: macOS containment through `sandbox-exec`, and Linux
+//! containment through bubblewrap.
 //!
-//! Commands run under a generated seatbelt profile that permits writes only to
+//! On macOS, commands run under a generated seatbelt profile that permits writes only to
 //! the workspace, the session directory, and temporary storage, denies reads of
 //! protected user paths, and enforces the session network policy. The process
 //! group guard and reap machinery comes from the SDK, so a confined command is
@@ -16,6 +17,8 @@ mod file_rules;
 pub mod fuzz_api;
 mod grant;
 mod layout;
+#[cfg(target_os = "linux")]
+mod linux;
 mod listen;
 mod profile;
 
@@ -39,6 +42,7 @@ use servo_agent_sdk::{
 };
 
 use crate::broker::Broker;
+use crate::broker::upstream::Resolver;
 use crate::denials::Watcher;
 use crate::file_rules::FileRules;
 use crate::grant::{Rules, narrow_grant};
@@ -76,13 +80,15 @@ impl Plugin for Sandbox {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "Limits what commands can touch on macOS.",
+            "Limits what commands can touch on macOS and Linux.",
         )
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         registry.executor(Arc::new(MacosExecutorFactory));
+        #[cfg(target_os = "linux")]
+        registry.executor(Arc::new(linux::LinuxExecutorFactory));
         Ok(())
     }
 
@@ -143,12 +149,13 @@ impl ExecutorFactory for MacosExecutorFactory {
                     resolved_servo_home(context)
                         .map(|home| servo_agent_sdk::network_denials_path(&home))
                 });
-                Some(Arc::new(Broker::start(
+                Some(Arc::new(Broker::start_with(
                     context.policy.clone(),
                     audit_path,
                     context.audit.clone(),
                     context.session_id.clone(),
                     context.redactor.clone(),
+                    Resolver::without_web(resolved_servo_home(context)),
                 )?))
             } else {
                 None
@@ -168,6 +175,7 @@ impl ExecutorFactory for MacosExecutorFactory {
                 files,
                 read_only: context.read_only,
                 home: context.home.as_deref().map(normalized),
+                servo_home: resolved_servo_home(context),
                 broker,
                 watcher,
                 reads_denials: context.reads_denials,
@@ -336,6 +344,7 @@ struct MacosExecutor {
     files: FileRules,
     read_only: bool,
     home: Option<PathBuf>,
+    servo_home: Option<PathBuf>,
     broker: Option<Arc<Broker>>,
     watcher: Arc<Watcher>,
     /// Whether anything asks for the refusals, which the watcher takes a while to start for.
@@ -569,6 +578,7 @@ impl Executor for MacosExecutor {
             Own {
                 state: own_state.as_deref(),
                 listen: &listen,
+                web: &servo_agent_sdk::web_ports(self.servo_home.as_deref()),
                 offline: spec.offline,
             },
         );

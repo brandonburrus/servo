@@ -52,6 +52,9 @@ A call that was interrupted records no point of its own, because its
 last checkpoint when the next call is about to run, or when you run `/undo` and
 there is no point to pick yet.
 
+A pull, a merge, a rebase, or a branch switch makes no point by itself. When a call
+also edits files, its point covers only those edits.
+
 ## What `/diff` compares
 
 The plugin also keeps the files as they were before the session's first turn, and
