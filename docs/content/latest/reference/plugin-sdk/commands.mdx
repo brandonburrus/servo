@@ -153,6 +153,13 @@ message; question text, title, and choices are redacted before they reach the
 event or surface, and the answer and context return to the model only as command
 output.
 
+`CommandIo::picture(name, bytes)` shows the model a picture along with the
+command's output. It takes PNG, JPEG, GIF, and WebP files, up to four for each
+`bash` call. Scale a picture to at most 1,568 pixels a side first: a larger one
+costs more tokens, and some providers refuse it. The call fails for a model that
+takes no images, in a background job, and outside a `bash` call. Print the
+error's message, so that the model reads why it sees nothing.
+
 `cancel` fires when the call is interrupted, the shim disconnects, or the
 session shuts down. A command that starts child work should watch it, stop that
 work, and return; the host gives the command 3 seconds after cancellation before

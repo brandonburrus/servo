@@ -3,6 +3,33 @@ import type { Attached } from "./attach";
 
 export const bytesOf = (base64: string) => Uint8Array.from(atob(base64), (it) => it.charCodeAt(0));
 
+/** No side of a picture for the model is longer, since its provider would only make it smaller. */
+export const PICTURE_MOST = 1568;
+
+/** A picture of `box` on a page as a PNG, and the places in it that nobody else may see. */
+export interface Shot {
+  data: string;
+  box: { x: number; y: number; width: number; height: number };
+  covers: { x: number; y: number; width: number; height: number }[];
+}
+
+/** `shot` in base64 without what nobody else may see, no larger than a model takes, and with what `draws` on it. */
+export async function covered({ data, box, covers }: Shot, type: "image/png" | "image/jpeg", draws?: (ink: CanvasRenderingContext2D) => void): Promise<string> {
+  const image = await createImageBitmap(new Blob([bytesOf(data)], { type: "image/png" }));
+  const fits = Math.min(1, PICTURE_MOST / Math.max(image.width, image.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.width * fits));
+  canvas.height = Math.max(1, Math.round(image.height * fits));
+  const ink = canvas.getContext("2d")!;
+  ink.drawImage(image, 0, 0, canvas.width, canvas.height);
+  image.close();
+  ink.scale(canvas.width / box.width, canvas.height / box.height);
+  ink.fillStyle = "#777";
+  for (const it of covers) ink.fillRect(it.x, it.y, it.width, it.height);
+  draws?.(ink);
+  return canvas.toDataURL(type, 0.85).replace(/^[^,]*,/, "");
+}
+
 /** The addresses of pictures that this window holds. They go when nothing has the picture any more. */
 const urls = new WeakMap<Attached, string>();
 const gone = new FinalizationRegistry<string>((url) => URL.revokeObjectURL(url));

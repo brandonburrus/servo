@@ -88,7 +88,7 @@ const FOLDERS: &[Folder] = &[
         name == "log" || name.ends_with(".md") || of_any(name, &["state.json"])
     }),
     ("app", |name| name == "chats"),
-    (BROWSER_DIR, |name| name == "chromium"),
+    (BROWSER_DIR, |name| matches!(name, "chromium" | "tabs")),
     ("mcp", |name| name == "pids"),
     ("models", |name| name == "voice"),
     (WEB_DIR, |name| {
@@ -96,7 +96,7 @@ const FOLDERS: &[Folder] = &[
     }),
 ];
 
-fn is_session(name: &str) -> bool {
+pub(crate) fn is_session(name: &str) -> bool {
     // How a session is named: 26 letters and digits that start with the time.
     name.len() == 26
         && name.starts_with(|first: char| ('0'..='7').contains(&first))

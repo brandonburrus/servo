@@ -341,7 +341,11 @@ def goes_through(app: App, theme: str, address: str) -> None:
     write("Another color here")
     key(RETURN)
     time.sleep(1.5)
-    check(says("the area is in the message, with a picture"), "Another color here" in (said := app.says()) and "without a picture" not in said)
+    is_in = "Another color here" in (said := app.says()) and "without a picture" not in said
+    check(says("the area is in the message, with a picture"), is_in)
+    if not is_in:
+        time.sleep(5)
+        print(f"      then: {said[-1500:]}\n      5 seconds later: {app.says()[-1500:]}", flush=True)
     with Steady(says("Annotate stops"), page):
         key(M, COMMAND | SHIFT)
     seen(says("the page is there after annotating"), lambda count, at: count > 40_000 and is_about(at, page))

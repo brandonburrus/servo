@@ -324,6 +324,8 @@ For an app that has a [browser](browser.md#how-it-is-held-to-this), whose reques
 | Method | Takes | Answers |
 |---|---|---|
 | `browser.proxy` | A profile: `project`, or a `server` of a `session`, such as `localhost:5173`. What it may reach: `allow`, `deny`, and the `ports` of the session's jobs, each with its `pid`. `address?`, where an earlier process had the proxy | The name of the `profile`, the `address` of the proxy, which is the same for all, and the `password` by which it knows the profile |
+| `browser.keep` | `id`, a session, and what to have `kept`: its `tabs`, each with its `id`, `address`, `title?`, `is_shared?`, `is_driven?`, and `is_shown?`, how many `names` its pages gave, and how many tabs it `opened` | Nothing. The tabs of sessions that are gone are dropped |
+| `browser.tabs` | `id` | What was kept, or nothing |
 
 A second call for a profile takes the place of the first, and its password stays. `browser.refused` says that a page of a `profile` was kept
 from a `site`, and `why`: `not_allowed`, `denied`, `nearby`, `not_the_job`, or `chromium`. It comes once for each site, until what the profile may reach changes.

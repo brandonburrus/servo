@@ -1650,6 +1650,64 @@
         }
       ]
     },
+    "BrowserTab": {
+      "description": "One tab of a session's browser.",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "id": {
+          "description": "What the model calls it, such as `t1`.",
+          "type": "string"
+        },
+        "is_driven": {
+          "description": "Whether the steps of the model go to it.",
+          "type": "boolean"
+        },
+        "is_shared": {
+          "description": "Whether the model may see it.",
+          "type": "boolean"
+        },
+        "is_shown": {
+          "description": "Whether the owner looked at it last.",
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "address"
+      ],
+      "type": "object"
+    },
+    "BrowserTabs": {
+      "description": "The tabs of a session's browser.",
+      "properties": {
+        "names": {
+          "default": 0,
+          "description": "How many short names the things on its pages had. None of them is given again, so that one\nthat the model remembers never means something else.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "opened": {
+          "default": 0,
+          "description": "How many tabs it had.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tabs": {
+          "items": {
+            "$ref": "#/$defs/BrowserTab"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "BrowserView": {
       "description": "One way to look at the rows.",
       "properties": {
@@ -5417,6 +5475,13 @@
                 "null"
               ]
             },
+            "parts": {
+              "description": "The pictures that its commands handed to the model, which reads them after the\noutput.",
+              "items": {
+                "$ref": "#/$defs/ContentPart"
+              },
+              "type": "array"
+            },
             "shell": {
               "description": "Its name.",
               "type": [
@@ -8805,6 +8870,22 @@
       "required": [
         "port",
         "pid"
+      ],
+      "type": "object"
+    },
+    "KeepBrowserTabs": {
+      "description": "Keep the tabs that a session has, in place of those before.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "kept": {
+          "$ref": "#/$defs/BrowserTabs"
+        }
+      },
+      "required": [
+        "id",
+        "kept"
       ],
       "type": "object"
     },
@@ -13977,6 +14058,18 @@
       },
       "type": "object"
     },
+    "ReadBrowserTabs": {
+      "description": "Read the tabs that a session had, for when the app was started again.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
     "ReadCard": {
       "description": "Read what a card about a session says beyond its row. It starts no host and does not mark\nthe session as seen.",
       "properties": {
@@ -17834,6 +17927,15 @@
         "$ref": "#/$defs/AgentWritten"
       }
     },
+    "browser.keep": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/KeepBrowserTabs"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
     "browser.proxy": {
       "from": "app",
       "params": {
@@ -17847,6 +17949,15 @@
       "from": "servo",
       "params": {
         "$ref": "#/$defs/BrowserRefused"
+      }
+    },
+    "browser.tabs": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadBrowserTabs"
+      },
+      "reply": {
+        "$ref": "#/$defs/BrowserTabs"
       }
     },
     "bye": {

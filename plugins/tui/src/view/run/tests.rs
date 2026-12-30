@@ -163,6 +163,7 @@ fn done(id: &str, code: i32, printed: &str) -> Event {
                 .with_exit_code(Some(code))
                 .with_output_bytes(printed.len() as u64)
                 .with_output_lines(printed.lines().count() as u64),
+            parts: Vec::new(),
             annotations: Vec::new(),
         },
     )

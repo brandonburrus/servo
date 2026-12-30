@@ -175,3 +175,41 @@ async fn the_proxy_starts_where_an_earlier_one_was() {
     let wrong = other.call("browser.proxy", wrong).await;
     assert!(wrong["error"]["message"].is_string(), "{wrong}");
 }
+
+#[tokio::test]
+async fn tabs_are_kept_for_as_long_as_their_session() {
+    let root = tempfile::tempdir().expect("a folder");
+    let app = app(root.path());
+    let session = app.home.join("sessions").join(STORED);
+    std::fs::create_dir_all(&session).expect("a session");
+    let mut other = Other::greeting(&app).await;
+    let none = other.call("browser.tabs", json!({"id": STORED})).await["result"].clone();
+    assert_eq!(none, json!({"names": 0, "opened": 0}));
+    let kept = json!({"names": 7, "opened": 2, "tabs": [
+        {"id": "t2", "address": "http://localhost:5173/", "title": "Shop", "is_shared": true},
+    ]});
+    let keep = json!({"id": STORED, "kept": kept});
+    let done = other.call("browser.keep", keep.clone()).await;
+    assert_eq!(done["result"], json!({}), "{done}");
+    let read = other.call("browser.tabs", json!({"id": STORED})).await["result"].clone();
+    assert_eq!(read, kept);
+    let folder = app.home.join("browser/tabs");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let file = std::fs::metadata(folder.join(format!("{STORED}.json"))).expect("a file");
+        assert_eq!(
+            file.permissions().mode() & 0o077,
+            0,
+            "only the owner reads it"
+        );
+    }
+
+    let outside = json!({"id": "../tabs", "kept": kept});
+    other.call("browser.keep", outside).await;
+    assert_eq!(std::fs::read_dir(&folder).expect("the folder").count(), 1);
+
+    std::fs::remove_dir_all(&session).expect("deleted");
+    other.call("browser.keep", keep).await;
+    assert_eq!(std::fs::read_dir(folder).expect("the folder").count(), 0);
+}

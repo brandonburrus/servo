@@ -85,6 +85,7 @@ fn finished(call_id: &str) -> CommittedPayload {
             .with_output_bytes(5)
             .with_output_lines(1)
             .with_binary(false),
+        parts: Vec::new(),
         annotations: Vec::new(),
     }
 }

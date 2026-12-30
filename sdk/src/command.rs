@@ -10,6 +10,7 @@ use tokio::io::AsyncWrite;
 
 use crate::CancellationToken;
 use crate::Result;
+use crate::attachment::Attachment;
 use crate::protocol::{Asked, CallId, QuestionRequest};
 use crate::session::SessionOps;
 
@@ -578,11 +579,21 @@ pub trait QuestionHost: Send + Sync {
     fn waits_for_answer(&self) {}
 }
 
+/// The host service that hands a command's pictures to the model.
+///
+/// The dispatcher supplies one for a model bash call. Command authors reach it through
+/// [`CommandIo::picture`], not by building this trait themselves.
+pub trait PictureHost: Send + Sync {
+    /// Take one picture, or say why not.
+    fn picture(&self, picture: Attachment) -> Result<()>;
+}
+
 #[non_exhaustive]
 pub struct CommandIo {
     stdout: Box<dyn AsyncWrite + Send + Unpin>,
     stderr: Box<dyn AsyncWrite + Send + Unpin>,
     question_host: Option<Arc<dyn QuestionHost>>,
+    picture_host: Option<Arc<dyn PictureHost>>,
 }
 
 impl CommandIo {
@@ -595,6 +606,29 @@ impl CommandIo {
             stdout: Box::new(stdout),
             stderr: Box::new(stderr),
             question_host: None,
+            picture_host: None,
+        }
+    }
+
+    /// Supply the host service that hands pictures to the model.
+    #[must_use]
+    pub fn with_picture_host(mut self, host: Arc<dyn PictureHost>) -> Self {
+        self.picture_host = Some(host);
+        self
+    }
+
+    /// Hand the model a picture together with this command's output.
+    ///
+    /// It is a PNG, JPEG, GIF, or WebP file, told by its first bytes. The command makes it
+    /// small enough first: what is over 1,568 pixels wide or high costs tokens or is refused.
+    /// Fails, with a reason that the model can be shown, for a model that takes no pictures,
+    /// in a job, outside a bash call, and for more than four in one call.
+    pub fn picture(&self, name: impl AsRef<str>, bytes: Vec<u8>) -> Result<()> {
+        match &self.picture_host {
+            Some(host) => host.picture(Attachment::new(name.as_ref(), bytes)),
+            None => Err(crate::Error::Invalid(
+                "no model can see a picture from this command".to_owned(),
+            )),
         }
     }
 

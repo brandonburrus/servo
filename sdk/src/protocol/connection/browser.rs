@@ -46,6 +46,9 @@ pub struct BrowserDone {
     pub stdout: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub stderr: String,
+    /// The picture for the model that it took, as base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
 }
 
 impl BrowserDone {
@@ -55,7 +58,15 @@ impl BrowserDone {
             exit,
             stdout: stdout.into(),
             stderr: stderr.into(),
+            picture: None,
         }
+    }
+
+    /// The same, with a picture in base64.
+    #[must_use]
+    pub fn with_picture(mut self, picture: impl Into<String>) -> Self {
+        self.picture = Some(picture.into());
+        self
     }
 }
 

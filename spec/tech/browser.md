@@ -28,16 +28,13 @@ with the owner on any site, the command, and that the web interface shows only w
 
 Everything on this page but these is built:
 
-- [Pictures for the model](#pictures-for-the-model), and with them `browser picture`.
 - The mark at the place that the model clicked.
-- What a page shows of an allowed site in a frame. For now, every frame of another site is left out of what the model reads.
 - Downloads, which are refused.
-- The mark for an old Chromium, and the workflow that takes a new one.
+- The mark for an old Chromium.
 - In the settings: turning it off, and the list of projects with their size, cookies, and sites. A tab's menu clears the
   cookies and sign-ins of its profile.
 - Opening a session as a preview when the model uses the browser. The command works while the app has the session open.
-- Freezing tabs that are out of view, keeping tabs over a restart of the app, and every
-  [performance target](#performance-targets).
+- Measuring the [performance targets](#performance-targets) on a Mac.
 
 ## What the owner sees
 
@@ -85,7 +82,7 @@ browser type <ref> <text> [--clear] [--enter]
 browser press <key>                   such as Enter, Escape, Control+A
 browser scroll <ref>|up|down
 browser wait --text T | --gone T | --address A | --idle [--timeout S]
-browser picture [<ref>] [--full]      a picture, for a model that can see
+browser picture [<ref>] [--full]      what the tab shows, one thing, or the whole page as a picture
 browser console [--errors]            browser network [<id>] [--failed]
 browser size <width>x<height>|full    browser back|forward|reload
 browser tabs                          browser close [<tab>]
@@ -108,8 +105,8 @@ browser hand-over <why>               let the owner do something, and wait
   everywhere.
 - **What it prints is [redacted](visibility.md)** like all output. A password field is never read out,
   and neither are fields for cards and one-time codes.
-- **A picture needs something new**, because a command can give the model only text today:
-  [below](#pictures-for-the-model).
+- **`picture` is for a model that can see**, and for how a page looks. What it covers is [below](#pictures-for-the-model).
+  Of a longer page `--full` holds the first 3,136 pixels, and says so, since nobody could read one made smaller.
 - **Exit codes**: `0` done, `1` failed, refused, or answered with no, `2` used wrongly.
 - **Only the model's own line can use it.** A script, a job, or a program in the sandbox that runs
   `browser` is refused, or a package without a network could send something through a site that is
@@ -181,7 +178,9 @@ only what happens there.
   [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached). A session that should
   not wait needs its sites in config.
 - **A site inside a page**, such as a sign-in in a frame, is left out of what the model reads and can
-  click unless it is allowed as well.
+  click unless it is allowed as well. Such a frame has a process of its own in Chromium, which the app talks to apart.
+  A field for a password, a card, or a code in it is the owner's to fill in, also when the page around it is the
+  session's own, and a file is asked about for the frame's site.
 
 **Whose server it is** follows from the job that named the port. Each time a connection is made,
 Servo looks whether that job still runs and whether the program that listens there belongs to it. If
@@ -244,6 +243,18 @@ The question about the site is where that is decided, so it says so.
   says where it is then. The time it waits does not count for the shell's limit.
 - **The model never moves the keyboard's focus** in the app. Its typing goes to the page, wherever the
   owner is typing.
+
+### Tabs that rest
+
+- **A tab that nobody looked at or used for 5 minutes stops**, and after 30 its page is closed. It stays in the row with
+  its name, and loads again when the owner looks at it or the model uses it.
+- **One that would lose something goes on**: where something was typed and not sent, where something plays, or which the
+  owner took over from the model.
+- **After a restart of the app all tabs are there like that.** `servo rpc` keeps [their addresses](rpc.md#the-browser)
+  below `~/.servo/browser`, which no command can read, since the model does not see a tab that was not shared with it.
+  They go with the session.
+- **No short name is given twice in a session**, in any of its tabs and also after a restart. What the model remembers of
+  a page that was closed is gone, and never something else.
 
 ### What lies over the page
 
@@ -325,7 +336,7 @@ model -- bash -- session's host -- session connection -- Mac app -- Chromium
 | Call | Holds | Answer |
 |---|---|---|
 | `browser.offer`, from the app | Nothing. It has a browser for this session, for as long as it is connected | None |
-| `browser.run`, from the host | `run`, a number, `args`, `cwd` | `exit`, `stdout`, `stderr` |
+| `browser.run`, from the host | `run`, a number, `args`, `cwd` | `exit`, `stdout`, `stderr`, `picture?`, in base64 |
 | `browser.cancel`, from the host | `run`. Sent when the command is interrupted or runs out of time | None |
 | `browser.ask`, from the app | `run`, and what it `wants`: a `site` with the address, a `script`, or an `upload` with the files | `decision`, one of `deny`, `once`, `session`, and `project`; the `reason` when it may not; and the `files` as they were checked, which are the ones to give |
 | `browser.proxy`, of [`servo rpc`](rpc.md#the-browser) | A profile and what it may reach | The proxy's `address`, and the profile's name and `password` |
@@ -354,16 +365,15 @@ A site that the owner opens can still load from Google itself.
 
 ### Pictures for the model
 
-`CommandIo` gains `picture(media_type, bytes)`. The picture belongs to the `bash` call that the
-command ran in, and is stored as an attached file is.
+A command hands one over with `CommandIo::picture(name, bytes)`. Its first bytes say whether it is a PNG, JPEG, GIF, or
+WebP file, and any other is refused. The picture belongs to the `bash` call that the command ran in, and is stored as an
+attached file is.
 
-- **`tool.finished` gains `parts`**, which holds it by its ID, and the message for the model gets it
-  after the text. The provider sends it with the result where its [API](provider-apis.md) takes
-  pictures there, and right after the result where it does not.
-- **At most 4 for each call**, each made smaller to fit 1,568 pixels. More are refused with a line
-  that says so.
+- **`tool.finished` holds it in `parts`** by its ID, and the message for the model has it after the text. The provider sends
+  it [with the result, or right after it](provider-apis.md#rules-for-every-encoder) where the API takes only text there.
+- **At most 4 for each call.** More are refused with a line that says so. The command makes each fit 1,568 pixels.
 - **Fields for passwords, cards, and one-time codes are covered**, as `read` leaves them out, before
-  the picture is kept or sent. The same holds for the picture in an [annotation](canvases.md#notes). Servo
+  the picture is kept or sent, and so is a frame of a site that is not allowed. The same holds for the picture in an [annotation](canvases.md#notes). Servo
   looks up where they are before and after it takes the picture, and takes it again when they moved.
   After the third time the command fails and says why. What a page shows as ordinary text cannot be
   told apart, here or in `read`.
@@ -383,8 +393,9 @@ A dev server has to listen on a port, and the sandbox refuses that for an ordina
   it: Chromium's sandbox lets its processes read only the app that started them, so they cannot load it from elsewhere.
 - **It adds about 110 MB to the download** and 340 MB on disk, and there is one download for each processor.
 - **It is signed and notarized with the app**, as macOS wants for all that the app loads.
-- **A fix for Chromium is a new version of the app.** A workflow looks for a new stable CEF once a day and opens a pull
-  request that takes it. The owner approves the release as any other.
+- **A fix for Chromium is a new version of the app.** Dependabot looks for a new version of the package once a day, which
+  follows each stable CEF by a few days, and opens a pull request for it alone. That runs the browser's tests on a Mac,
+  as a new Chromium can bring something new that asks Google. The owner approves the release as any other.
 - **It is behind Chrome.** On 2026-12-29 the newest stable CEF 158 was from 2026-12-03. From 14 days on the tab has a mark,
   and the question about a site says how old it is.
 - **Its own sandbox stays on.** Servo never starts Chromium without it.
@@ -415,7 +426,7 @@ browser's own tests by hand (`S187`) repeat typing in Japanese and VoiceOver.
 
 | What happens | What is seen |
 |---|---|
-| The Mac app is not running, or quits | The command fails and says so. The tabs come back with their addresses, and load when they are shown |
+| The Mac app is not running, or quits | The command fails and says so. The tabs [come back](#tabs-that-rest) with their addresses, and load when they are shown or used |
 | A page's process crashes | The tab says so with a button, and the step fails. Other tabs go on |
 | Chromium itself crashes | The app may go with it. Sessions go on in their hosts, and the app opens again where it was |
 | A page never finishes loading | A step waits up to 10 seconds, then answers with what is there and says that it still loads |
@@ -426,7 +437,10 @@ browser's own tests by hand (`S187`) repeat typing in Japanese and VoiceOver.
 
 ## Performance targets
 
-None of these is measured yet.
+Two were measured, on 2026-12-30 with an ordinary Chromium on a Linux machine with 4 processors in the cloud, where
+`SPEED=1 npx vitest run test/browser.test.ts -t "as quick"` in `app/page` does it again: a click to its answer takes 120 ms,
+and `read` of 2,000 buttons 331 ms, of which Chromium takes about 290 for its accessibility tree. That is over the target
+there. No Mac was measured yet.
 
 | Metric | Target | Measured by |
 |---|---|---|
@@ -435,7 +449,7 @@ None of these is measured yet.
 | `read` of a page with 2,000 elements | p95 at most 300 ms, at most 4,000 tokens | The same |
 | Added to a request by the proxy | p95 at most 5 ms, and 60 ms for the first to a local port | Criterion bench |
 | Memory with no tab open | None: Chromium is not started | Interface test |
-| A tab that is not in view for 5 minutes | Frozen, and unloaded after 30 | Interface test |
+| A tab that is not in view for 5 minutes | [Frozen, and unloaded after 30](#tabs-that-rest) | Interface test |
 
 At most 8 tabs are open for each session.
 

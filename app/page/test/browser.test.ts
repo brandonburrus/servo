@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { siteOf } from "../src/model/browser/reading";
 import { isOfClipboard, keyFor, pressed } from "../src/model/browser/keys";
 import { stepOf } from "../src/model/browser/step";
+import { type Shot, bytesOf, covered } from "../src/model/pictures";
 import { type Answer, type Question, Tab, changesOf } from "../src/model/browser/tab";
 import { CHROMIUM, Chromium } from "./chromium";
 
@@ -73,6 +74,18 @@ const PAGES: Record<string, string> = {
   "/drifts": `<script>setTimeout(() => location.href = '/go?all=secret', 2200)</script><a href="http://localhost:OTHER/next">Over</a>`,
   "/long": `<ul>${Array.from({ length: 2000 }, (_, at) => `<li><button>Row ${at} of a long list</button></li>`).join("")}</ul>`,
   "/shadow": `<div id=h></div><script>h.attachShadow({ mode: 'open' }).innerHTML = '<label>Inner <input></label><button>Deep</button>'</script>`,
+  "/looks": `<title>Looks</title><style>body{margin:0;height:9000px;background:#fff}*{position:absolute;border:0;padding:0}html,body{position:static}</style>
+    <input type=password value=hunter2 style="left:300px;top:100px;width:200px;height:50px;background:#0f0">
+    <iframe src="http://127.0.0.1:OTHER/frame" style="left:300px;top:200px;width:200px;height:100px;background:#0f0"></iframe>
+    <button style="left:100px;top:1500px;width:300px;height:60px;background:#f00">Low</button>
+    <button style="display:none">Gone</button>`,
+  "/shop": `<title>Shop</title><style>body{margin:0;background:#fff}</style><p>Your order</p><button onclick="veil.style.display='block'">Cover</button>
+    <button onclick="pay.src='/frame'">Come home</button>
+    <iframe id=pay src="http://localhost:OTHER/pay" style="position:absolute;left:150px;top:1200px;width:400px;height:300px;border:7px solid red;padding:11px"></iframe>
+    <div id=veil class=veil style="display:none;position:fixed;inset:0"></div>`,
+  "/pay": `<style>body{margin:0;height:900px}*{box-sizing:border-box}</style><iframe srcdoc="<p>Inner text</p>" style="height:60px"></iframe>
+    <p style="margin-top:300px"><button onclick="out.textContent='Paid by ' + n.value; console.log('paid it')">Pay now</button></p>
+    <label>Holder <input id=n></label> <label>Code <input id=c autocomplete=one-time-code></label><p id=out></p>`,
   "/swap": `<div id=x><button>Save</button></div><button onclick="x.innerHTML='<button>Delete all</button>'">Swap</button>
     <button onclick="x.firstChild.textContent='Delete all'">Rename</button>`,
 };
@@ -158,6 +171,70 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
     expect(await size()).toBe(before);
   });
 
+  /** The size of the picture that the model gets of `shot`, and its colors at some places of the page. */
+  const drawn = async (shot: Shot, ...places: [x: number, y: number][]) => {
+    const script = `(async () => {
+      const PICTURE_MOST = 1568, bytesOf = ${bytesOf}, covered = ${covered};
+      const { box, ...shot } = ${JSON.stringify(shot)};
+      const image = await createImageBitmap(new Blob([bytesOf(await covered({ box, ...shot }, "image/jpeg"))]));
+      const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+      const ink = canvas.getContext("2d");
+      ink.drawImage(image, 0, 0);
+      const by = image.width / box.width;
+      const at = ([x, y]) => [...ink.getImageData((x - box.x) * by, (y - box.y) * by, 1, 1).data].slice(0, 3).map((it) => Math.round(it / 17).toString(16)).join("");
+      return [image.width + "x" + image.height, ...${JSON.stringify(places)}.map(at)];
+    })()`;
+    const { result, exceptionDetails } = await tab.cdp.send("Runtime.evaluate", { expression: script, awaitPromise: true, returnByValue: true });
+    return exceptionDetails ? expect.fail(exceptionDetails.exception.description) : result.value;
+  };
+  const shows = (...args: string[]) => tab.shows(stepOf(["picture", ...args]) as { ref?: string; full: boolean });
+
+  it("shows the model what is in view, without what is not for it", async () => {
+    await run("open", `${own}/looks`);
+    const { shot, said } = await shows();
+    expect(said).toMatch(/A picture of what the tab shows, \d+ by \d+, at .*\/looks/);
+    expect(said).toContain("grey");
+    const [size, ...colors] = await drawn(shot, [350, 125], [400, 250], [600, 125]);
+    expect(size).toBe(`${shot.box.width}x${shot.box.height}`);
+    expect(colors).toEqual(["777", "777", "fff"]);
+    // Once its site is allowed, the frame is a part of the page like any other.
+    allowed.add(siteOf(other));
+    expect((await shows()).shot.covers).toHaveLength(1);
+  });
+
+  it("shows one thing, wherever it is on the page, and what is in view after that", async () => {
+    await run("open", `${own}/looks`);
+    const { shot, said } = await shows(await ref("Low"));
+    expect(said).toContain('A picture of "Low", 316 by 76');
+    expect(said).not.toContain("grey");
+    expect(await drawn(shot, [250, 1505], [95, 1500])).toEqual(["316x76", "f00", "fff"]);
+    const after = await shows();
+    expect(after.shot.box.y).toBeGreaterThan(800);
+    expect(await drawn(after.shot, [250, 1505])).toEqual([expect.anything(), "f00"]);
+    await expect(shows("e99")).rejects.toThrow(/browser read/);
+  });
+
+  it("shows the whole page, and says so when that is too much", async () => {
+    await run("open", `${own}/next`);
+    expect((await shows("--full")).said).not.toContain("only the first");
+    await run("open", `${own}/looks`);
+    const { shot, said } = await shows("--full");
+    expect(said).toMatch(/It is \d+ by 9000, and only the first \d+ by 3136 are in the picture/);
+    const [size, ...colors] = await drawn(shot, [250, 1505], [400, 250]);
+    expect(size).toMatch(/^\d+x1568$/);
+    expect(colors).toEqual(["f00", "777"]);
+  });
+
+  it("shows nothing while the owner has it, or of a site that is not allowed any more", async () => {
+    await run("open", `${own}/looks`);
+    tab.take();
+    await expect(shows()).rejects.toThrow(/owner has the browser/);
+    tab.giveBack();
+    await elsewhere("/next");
+    allowed.clear();
+    await expect(shows()).rejects.toThrow(/said no/);
+  });
+
   it("reads a page as a screen reader would", async () => {
     expect(await run("open", `${own}/`)).toMatch(/Opened .*\/\nTitle: Billing\n`browser read` gives its \d+ lines/);
     const page = await run("read");
@@ -209,6 +286,57 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
   it("clicks in a frame of the same page", async () => {
     await run("open", `${own}/`);
     expect(await run("click", await ref("In a frame"))).toContain('Clicked "In a frame"');
+  });
+
+  it.runIf(process.env.SPEED)("is as quick as the spec wants", { timeout: 120_000 }, async () => {
+    const p95 = async (n: number, act: () => Promise<unknown>) => {
+      const took: number[] = [];
+      for (let at = 0; at < n; at += 1) {
+        const start = performance.now();
+        await act();
+        took.push(performance.now() - start);
+      }
+      return Math.round(took.sort((a, b) => a - b)[Math.ceil(n * 0.95) - 1]!);
+    };
+    await run("open", `${own}/`);
+    const send = await ref('"Send"');
+    const click = await p95(40, () => run("click", send));
+    await run("open", `${own}/long`);
+    const reading = await p95(40, () => run("read"));
+    console.info(`click to its answer: ${click} ms, read of 2,000 rows: ${reading} ms`);
+    expect(click).toBeLessThan(400);
+    expect(reading).toBeLessThan(300);
+  });
+
+  it("reads and uses what an allowed site shows in a frame", async () => {
+    const shop = `localhost:${siteOf(other).split(":")[1]}`;
+    await run("open", `${own}/shop`);
+    const before = await run("read");
+    expect(before).toContain(`[a frame of ${shop}, which is not read]`);
+    expect(before).not.toContain("Pay now");
+    allowed.add(shop);
+    expect(await run("read")).toMatch(/Inner text\n.*button "Pay now" e\d+/s);
+    await run("type", await ref('"Holder"'), "Ada");
+    expect(await run("click", await ref("Pay now"))).toBe('Clicked "Pay now".\n+ Paid by Ada');
+    expect(await run("console")).toContain("paid it");
+    expect(await run("network")).toMatch(/200  GET http:\/\/localhost:\d+\/pay/);
+    // What only the owner types stays theirs, also when the focus gets there by itself.
+    await expect(run("type", await ref('"Code"'), "123456")).rejects.toThrow(/only the owner types/);
+    await run("click", await ref('"Holder"'));
+    await run("press", "Tab");
+    await expect(run("press", "1")).rejects.toThrow(/only the owner types/);
+    // A picture of the frame's button is where the button is.
+    const { shot, said } = await tab.shows({ ref: await ref("Pay now"), full: false });
+    expect(said).toContain('A picture of "Pay now"');
+    expect(shot.box.x).toBe(150 + 7 + 11 - 8);
+    // And the frame has a field for a code, so all of it is covered.
+    expect(shot.covers).toHaveLength(1);
+    const button = await ref("Pay now");
+    await run("click", await ref('"Cover"'));
+    await expect(run("click", button)).rejects.toThrow(/"Pay now" is covered by .*veil/);
+    await run("open", `${own}/shop`);
+    await expect(run("click", button)).rejects.toThrow(/not on the page any more/);
+    expect(await run("click", await ref("Come home"))).toContain('+ button "Foreign"');
   });
 
   it("fills in a form with real keys", async () => {

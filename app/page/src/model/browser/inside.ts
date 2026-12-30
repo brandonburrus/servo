@@ -10,6 +10,10 @@ function inside() {
   const were = new WeakSet<Element>();
   let changedAt = performance.now();
   let picture: HTMLImageElement | null = null;
+  /** Something was typed or chosen and not sent, which is lost with the page. */
+  let hasInput = false;
+  addEventListener("input", (it) => (hasInput ||= it.isTrusted), true);
+  addEventListener("submit", () => (hasInput = false), true);
   const watch = new MutationObserver((all) => {
     changedAt = performance.now();
     for (const it of all) if (it.oldValue?.toLowerCase() === "password") were.add(it.target as Element);
@@ -167,6 +171,8 @@ function inside() {
     isFocusSecret: () => document.hasFocus() && isSecret(focused()),
     /** How long nothing changed, in milliseconds. */
     quiet: () => performance.now() - changedAt,
+    hasInput: () => hasInput,
+    isPlaying: () => [...document.querySelectorAll<HTMLMediaElement>("video,audio")].some((it) => !it.paused && !it.muted),
     isThere: (it: Element) => it.isConnected,
     /** Put the caret at the end, or take all of it, so that what is typed goes there. It says whether text can be typed. */
     enter(it: HTMLElement, all: boolean): boolean {

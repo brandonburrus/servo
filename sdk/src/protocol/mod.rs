@@ -44,6 +44,7 @@ mod session;
 mod snapshot;
 mod text;
 mod tool;
+mod tool_pictures;
 pub(crate) mod transcript;
 #[cfg(feature = "plugin")]
 pub mod view;

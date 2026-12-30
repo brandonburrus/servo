@@ -1,6 +1,8 @@
 //! The `browser` command, which an app carries out.
 
 use async_trait::async_trait;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use servo_agent_sdk::{
     Audience, BrowserDone, BrowserLink, Command, CommandEffect, CommandIo, CommandSpec, Error,
     Invocation, Result, WorkOrigin,
@@ -93,12 +95,32 @@ impl Command for BrowserCommand {
             Ok(done) => done,
             Err(error) => BrowserDone::new(1, "", problem(&error)),
         };
+        let done = match done.picture.as_deref().map(|it| hand_over(&io, it)) {
+            Some(Err(error)) => BrowserDone::new(1, "", unseen(&error)),
+            _ => done,
+        };
         let out = io.stdout().write_all(done.stdout.as_bytes()).await;
         let err = io.stderr().write_all(done.stderr.as_bytes()).await;
         out.and(err)
             .map_err(|error| Error::Other(format!("could not write the output: {error}")))?;
         Ok(i32::from(done.exit))
     }
+}
+
+/// Give the model `picture`, which came as base64.
+fn hand_over(io: &CommandIo, picture: &str) -> Result<()> {
+    let bytes = STANDARD
+        .decode(picture)
+        .map_err(|error| Error::Other(format!("the app sent a broken picture: {error}")))?;
+    io.picture("page.jpg", bytes)
+}
+
+/// What the model reads instead of a picture that it cannot get.
+fn unseen(error: &Error) -> String {
+    format!(
+        "error: {}\nhint: `browser read` gives the page as text\n",
+        error.message()
+    )
 }
 
 /// What the model reads when the browser could not be used at all.

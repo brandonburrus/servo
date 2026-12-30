@@ -120,6 +120,7 @@ fn printed(text: &str) -> Event {
                 .with_output_bytes(text.len() as u64)
                 .with_output_lines(1)
                 .with_binary(false),
+            parts: Vec::new(),
             annotations: Vec::new(),
         },
     )
@@ -559,6 +560,7 @@ fn failed_command() -> Event {
             .with_output_bytes(19)
             .with_output_lines(1)
             .with_binary(false),
+            parts: Vec::new(),
             annotations: Vec::new(),
         },
     )
