@@ -183,3 +183,17 @@ span.tx.why:hover{background:none}
 .tls .tl{flex:none;width:calc(12px/var(--zoom));height:calc(12px/var(--zoom));position:relative;left:calc(26px/var(--zoom) - 26px)}
 /* `.crumb` says how it is laid out, which would keep the project's name in a narrow conversation, where the title needs the room. */
 @container (max-width:520px){.crumb.hide-s{display:none!important}}
+/* In dark what is chosen, and a button that is not the one to press next, are gray, as in the settings. */
+.sv{--fill:rgba(255,255,255,.12);--hov:rgba(255,255,255,.06);--thumb:rgba(255,255,255,.22)}
+/* Replies are as bright as the owner's messages. */
+.p,.md{color:var(--ink)}
+/* The buttons over the conversation have a soft ground without a rim, so that the message field stands out. */
+header .glass:is(.cap,.br){background:var(--msg);box-shadow:none}header button.br:hover{background:var(--fill)}
+/* The time takes its room from a session's name only while it shows. */
+.rw .tm{display:none}.rw .tm.on,.rw:hover .tm,.rw .row:focus-visible .tm{display:block}
+/* In the sidebar icons start at 10 and names at 35, also while a name is typed. */
+.wfo{padding-left:10px!important}.wsh .renm{margin-left:-3px}
+/* What is on a card keeps to one edge at each side. */
+.ask .rule{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 10px;align-items:center;padding:0}.ask .rule label{display:contents}.ask .rule p{grid-column:2;padding:0}.ask .ports{padding:0}
+/* A box in a list is in the middle of its line. */
+.li .bx{margin-top:calc((1lh - 15px)/2)}
