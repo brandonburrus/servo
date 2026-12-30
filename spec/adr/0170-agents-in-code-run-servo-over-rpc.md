@@ -30,7 +30,7 @@ Servo is made for an owner at their own computer. The users of such an agent can
 5. **An agent has its own home** and reads nothing of the owner's Servo. Its sessions end with the program.
 6. **The SDKs are MIT and the program stays FSL-1.1-MIT.** An SDK and the program have the same minor version until 1.0.
 
-1, 2, and 6 and the order of the languages are the owner's decisions. 4 is a proposal: the owner asked for a type with "strictly just the bash tool", and has not said what it reaches.
+1, 2, 4, and 6 and the order of the languages are the owner's decisions of 2026-12-30.
 
 ## Alternatives Considered
 

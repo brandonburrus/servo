@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Building agents in code
 
-**Status**: Planned. The owner approved the direction, the order of the languages, and the two types on 2026-12-30. Nothing is built · **Owner**: @brandonburrus
+**Status**: Planned. The owner approved the direction, the order of the languages, the two types, and what `bash` reaches by default on 2026-12-30. Nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F226`, `F227`, `F228`) · **Decisions**: [ADR-0170](../adr/0170-agents-in-code-run-servo-over-rpc.md)
 
 A developer builds an agent of their own as a part of their program: a support agent, a report writer, a bot. It has the developer's
