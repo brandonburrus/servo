@@ -86,7 +86,7 @@ export function Under({ at, desk, place, offers, load }: {
     calls.current = asked.calls;
     setOpen(asked.kind);
     setLast(asked.kind);
-    setPointed(null);
+    setLit(null);
     setWords("");
     setOpened(new Set());
     if (asked.kind === "Model") load();
