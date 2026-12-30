@@ -158,12 +158,19 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
     }));
 
   test("goes to another branch, and says why it does not", () =>
-    inRepository([{ text: "Hello." }], async (world, git) => {
+    inRepository([{ run: ["touch began; while [ ! -e go ]; do sleep 0.02; done; rm began go"] }, { text: "Hello." }], async (world, git) => {
       git("branch", "other");
       const it = await begin(world);
       expect(it.branchLabel).toBe("main");
       expect(it.branches.now?.branches?.map((one) => one.name)).toEqual(["other"]);
-      await work(it, "Hello");
+      const done = work(it, "Hello");
+      await until("it works", () => existsSync(join(world.project, "began")), 15_000);
+      await it.chooseBranch("other");
+      expect(it.notice?.message).toContain("is at work in");
+      expect(git("branch", "--show-current")).toBe("main");
+      writeFileSync(join(world.project, "go"), "");
+      await done;
+      // It is done as soon as it says so.
       await it.chooseBranch("other");
       expect(git("branch", "--show-current")).toBe("other");
       expect(it.branchLabel).toBe("other");

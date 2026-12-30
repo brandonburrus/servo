@@ -58,6 +58,7 @@ export function Under({ at, desk, place, offers, load }: {
   const bar = useRef<HTMLDivElement>(null);
   const [pointed, setPointed] = useState<string | null>(null);
   const toggle = (kind: Kind) => () => {
+    if (kind === "Model" && hasNone) return desk.setUp(at);
     const next = open === kind ? null : kind;
     setOpen(next);
     setPointed(null);
@@ -77,14 +78,16 @@ export function Under({ at, desk, place, offers, load }: {
     if (asked.kind === "Model") load();
   }, [asked?.calls]);
 
-  const current = (at.isNew ? at.chosen.model : null) ?? at.modelName ?? offers?.current ?? null;
+  const current = (at.isNew ? at.chosen.model : null) ?? at.modelName ?? (offers?.current || null);
+  /** No provider is set up, so there is nothing to choose from. */
+  const hasNone = at.isNew && offers?.providers.length === 0;
   const known = offers?.providers
     .flatMap((it) => it.models.map((model) => ({ provider: it, model, name: `${it.name}/${model.id}` })))
     .find((it) => it.name === current);
   const provider = known?.provider.name ?? current?.split("/")[0] ?? "";
-  const modelName = known?.model.display_name ?? current?.split("/").slice(1).join("/") ?? "Model";
+  const modelName = known?.model.display_name ?? current?.split("/").slice(1).join("/") ?? (hasNone ? "Choose a model" : "Model");
   const { levels: efforts, current: effort } = at.efforts(offers);
-  const mode = MODES.find(([id]) => id === (at.isNew ? at.chosen.mode : at.mode));
+  const mode = MODES.find(([id]) => id === (at.isNew ? (at.chosen.mode ?? at.usualMode) : at.mode));
 
   const options = (kind: Kind): Option[] => {
     switch (kind) {

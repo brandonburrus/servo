@@ -392,9 +392,7 @@ impl Places {
         };
         let sources = app::sources_at(folder, policy, self.projects.given());
         let sources = sources.map_err(|fail| failure(&fail))?;
-        let setup = load_sandbox_config(&sources).map_err(|error| {
-            RpcError::of(ErrorCode::Other, error.to_string(), "fix the config first")
-        })?;
+        let setup = load_sandbox_config(&sources).map_err(|error| failure(&error.into()))?;
         Ok(app::read_denied(
             &sources.env,
             Some(&self.home),

@@ -11,7 +11,7 @@ use servo_agent_sdk::protocol::rpc::{
 };
 use servo_agent_sdk::{AgentWorktree, Error, ErrorCode, RpcError, SessionId};
 
-use super::projecting::refuse_busy;
+use super::projecting::{is_at_work, refuse_busy};
 use super::workspaces::{Places, Result, beside, whole};
 use super::{App, failure, refusal};
 use crate::agent::Ground;
@@ -104,35 +104,41 @@ pub(super) async fn list(app: Arc<App>, asked: ListBranches) -> Result<Branches>
 }
 
 pub(super) async fn switch(app: Arc<App>, asked: SwitchBranch) -> Result<Branches> {
-    let places = Arc::clone(&app.places);
-    beside(move || {
-        let place = Place::of(&places, &asked.folder)?;
-        let Some(checkout) = &place.checkout else {
+    let (places, folder) = (Arc::clone(&app.places), asked.folder.clone());
+    let top = beside(move || {
+        let place = Place::of(&places, &folder)?;
+        let Some(checkout) = place.checkout else {
             let folder = place.root.display();
             return Err(invalid(format!("{folder} is not in a git repository")));
         };
-        let top = &checkout.root;
         // The hooks and filters of the project run.
-        if !places.is_trusted(top) {
+        if !places.is_trusted(&checkout.root) {
             return Err(RpcError::of(
                 ErrorCode::Untrusted,
-                format!("the project in {} is not trusted", top.display()),
+                format!("the project in {} is not trusted", checkout.root.display()),
                 "open a session there and trust it first",
             ));
         }
-        refuse_worked_in(places.home(), top)?;
+        Ok(checkout.root)
+    })
+    .await?;
+    refuse_worked_in(&app, top.clone()).await?;
+
+    let places = Arc::clone(&app.places);
+    beside(move || {
         if asked.new {
-            git::create(top, &asked.branch).map_err(from_git)?;
+            git::create(&top, &asked.branch).map_err(from_git)?;
         } else {
-            let is_on = checkout.branch() == Some(&asked.branch);
-            if !is_on && !git::has_branch(top, &asked.branch).map_err(from_git)? {
+            let checkout = Checkout::detect(&top);
+            let is_on = checkout.is_some_and(|it| it.branch() == Some(&asked.branch));
+            if !is_on && !git::has_branch(&top, &asked.branch).map_err(from_git)? {
                 return Err(RpcError::of(
                     ErrorCode::NotFound,
                     format!("there is no branch {}", asked.branch),
                     "list the branches again",
                 ));
             }
-            git::switch(top, &asked.branch).map_err(from_git)?;
+            git::switch(&top, &asked.branch).map_err(from_git)?;
         }
         Place::of(&places, &asked.folder)?.read(&places, true)
     })
@@ -140,25 +146,34 @@ pub(super) async fn switch(app: Arc<App>, asked: SwitchBranch) -> Result<Branche
 }
 
 /// Fail when a session is at work in the checkout at `root`, whose files would change under it.
-fn refuse_worked_in(home: &Path, root: &Path) -> Result<()> {
-    let found = HostFiles::new(home).list();
-    let found = found.map_err(|error| failure(&running::unread(&error)))?;
-    let at_work = found.hosts.into_iter().find(|host| {
-        matches!(host.state, HostState::Working | HostState::NeedsYou)
-            && Checkout::detect(&host.cwd).is_some_and(|checkout| checkout.root == root)
-    });
-    let Some(host) = at_work else {
-        return Ok(());
-    };
-    let name = host.title.map_or_else(
-        || format!("session {}", host.session),
-        |title| format!("“{title}”"),
-    );
-    Err(RpcError::of(
-        ErrorCode::Busy,
-        format!("{name} is at work in {}", root.display()),
-        "wait until it is done, or work in a new worktree",
-    ))
+async fn refuse_worked_in(app: &App, root: PathBuf) -> Result<()> {
+    let (home, top) = (app.places.home().to_owned(), root.clone());
+    let hosts = beside(move || {
+        let found = HostFiles::new(&home).list();
+        let mut hosts = found
+            .map_err(|error| failure(&running::unread(&error)))?
+            .hosts;
+        hosts.retain(|host| Checkout::detect(&host.cwd).is_some_and(|it| it.root == top));
+        Ok(hosts)
+    })
+    .await?;
+    for host in hosts {
+        // One that does not answer is taken at what it wrote down last.
+        let was = matches!(host.state, HostState::Working | HostState::NeedsYou);
+        if !is_at_work(app, &host.session).await.unwrap_or(was) {
+            continue;
+        }
+        let name = host.title.map_or_else(
+            || format!("session {}", host.session),
+            |title| format!("“{title}”"),
+        );
+        return Err(RpcError::of(
+            ErrorCode::Busy,
+            format!("{name} is at work in {}", root.display()),
+            "wait until it is done, or work in a new worktree",
+        ));
+    }
+    Ok(())
 }
 
 pub(super) async fn relocate(app: Arc<App>, asked: MoveToWorktree) -> Result<MovedToWorktree> {
