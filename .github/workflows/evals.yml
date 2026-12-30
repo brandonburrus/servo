@@ -205,7 +205,9 @@ jobs:
         run: |
           mkdir results
           # Each part starts from all that the earlier run did, so lines can come twice.
-          cat parts/*/trials.jsonl | awk '!seen[$0]++' > results/trials.jsonl
+          # One part alone is unpacked without a folder of its own.
+          find parts -name trials.jsonl -print0 | xargs -0 cat | awk '!seen[$0]++' > results/trials.jsonl
+          test -s results/trials.jsonl
           uv run --locked --project evals/benchmark python -m servo_bench report results \
             | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep all records

@@ -6107,6 +6107,70 @@ async fn a_call_naming_another_tool_is_refused_and_never_runs() {
     );
 }
 
+/// A model that calls a command as if it were a tool is told how to run it, because
+/// "unknown tool" makes it give up on a command that is there.
+#[tokio::test]
+async fn a_call_naming_a_command_says_how_to_run_it() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let keeps = Keeps::default();
+    let provider = Plays::new([
+        vec![
+            Ok(ModelDelta::ToolCall {
+                index: 0,
+                id: Some(CallId::from("call_1")),
+                name: Some("job".to_owned()),
+                arguments: Some(r#"{"action":"list"}"#.to_owned()),
+                opaque: None,
+            }),
+            finishing(FinishReason::TOOL_CALLS),
+        ],
+        saying("sorry", FinishReason::STOP),
+    ]);
+    let mut session = session_with(cwd.path(), &keeps, provider);
+    let job = servo_agent_sdk::RegisteredCommand::from_command(
+        "test",
+        0,
+        servo_agent_sdk::Command::spec(&Job),
+        Arc::new(Job),
+    );
+    let dispatcher = crate::dispatch::Dispatcher::start(
+        None,
+        Some(cwd.path().join("bin")),
+        &[job],
+        Emitter::new(Arc::new(DiscardEvents)),
+        None,
+    )
+    .expect("a dispatcher starts");
+    session.settings.dispatcher = Some(Arc::new(dispatcher));
+    session
+        .send("go", &CancellationToken::new())
+        .await
+        .expect("a call that never ran is not a failed turn");
+
+    let results = committed_of(&keeps, on_result);
+    let [
+        servo_agent_sdk::EventPayload::ToolFinished {
+            outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+            ..
+        },
+    ] = &results[..]
+    else {
+        panic!("one result: {results:?}");
+    };
+    assert_eq!(
+        output_inline,
+        "Not run: `job` is a command, not a tool. Call the `bash` tool with `job <arguments>` as \
+         its `command`. `job --help` lists the arguments."
+    );
+    assert!(
+        committed(&keeps).iter().all(|event| !matches!(
+            event.payload,
+            servo_agent_sdk::EventPayload::ToolStarted { .. }
+        )),
+        "a command called as a tool never ran"
+    );
+}
+
 /// A call that leaves `description` blank is a call with no label, and the
 /// label is the part of the call a person reads. The key is required, so an
 /// omitted one never parses; a blank one parses, and is refused here rather

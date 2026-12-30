@@ -5690,15 +5690,27 @@ impl Session {
         if self.tools_disabled || self.tools_refused {
             Err("tools are disabled in this session; reply in text".to_owned())
         } else if call.name != BASH_TOOL_NAME {
-            Err(format!(
-                "unknown tool {}; only {BASH_TOOL_NAME} is available",
-                call.name
-            ))
+            Err(self.not_a_tool(&call.name))
         } else {
             serde_json::from_str::<BashArgs>(&call.arguments_raw)
                 .map_err(|error| format!("invalid arguments: {error}"))
                 .and_then(described)
                 .and_then(|args| named_well(&args).map(|()| args))
+        }
+    }
+
+    /// What the model is told of a call to a tool it was not offered. A model that is
+    /// told only that there is no such tool takes the command of that name for missing
+    /// too, and goes on without it.
+    fn not_a_tool(&self, name: &str) -> String {
+        let dispatcher = self.settings.dispatcher.as_ref();
+        if dispatcher.is_some_and(|dispatcher| dispatcher.hosts(name)) {
+            format!(
+                "Not run: `{name}` is a command, not a tool. Call the `{BASH_TOOL_NAME}` tool with \
+                 `{name} <arguments>` as its `command`. `{name} --help` lists the arguments."
+            )
+        } else {
+            format!("unknown tool {name}; only {BASH_TOOL_NAME} is available")
         }
     }
 

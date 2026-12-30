@@ -71,7 +71,7 @@ def git(work: Path, *args: str) -> None:
 
 
 def prepare(trial: Trial, place: Place, config: Mapping[str, Any]) -> None:
-    for folder in (place.work, place.home, place.root / "user"):
+    for folder in (place.work, place.home, place.user):
         folder.mkdir(parents=True)
     (place.home / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     write_files(place.home, trial.arm.home)
@@ -87,9 +87,23 @@ def reset(work: Path) -> None:
     git(work, "clean", "-ffdxq")
 
 
+def set_aside(place: Place) -> None:
+    """Take the sessions so far out of the model's reach, or it reads there what it was told."""
+    aside = place.root / "sessions"
+    aside.mkdir(exist_ok=True)
+    for session in (place.home / "sessions").glob("*"):
+        session.rename(aside / session.name)
+
+
+def bring_back(place: Place) -> None:
+    """For ``servo usage``, which counts what is in the home."""
+    for session in (place.root / "sessions").glob("*"):
+        session.rename(place.home / "sessions" / session.name)
+
+
 def run_message(place: Place, prompt: str, *, limit: float, seconds: int, number: int) -> None:
     """One session of ``servo run``, until it ends by itself or at a limit."""
-    args = ["run", "--json", "--no-stream", "--trust", "--permissions", "all"]
+    args = ["run", "--json", "--trust", "--permissions", "all"]
     args += ["--max-cost", f"{limit:.4f}", "--max-time", f"{seconds}s", "--", prompt]
     with (
         (place.root / f"events-{number}.jsonl").open("wb") as out,
@@ -221,6 +235,7 @@ def run_trial(trial: Trial, setup: Setup, folder: Path) -> dict[str, Any]:
         for number, prompt in enumerate(task.prompts, 1):
             if number > 1:
                 reset(place.work)
+                set_aside(place)
             left = max(1, int(until - time.monotonic()))
             says = trial.arm.says(prompt)
             if trial.arm.drive == "goal":
@@ -237,6 +252,7 @@ def run_trial(trial: Trial, setup: Setup, folder: Path) -> dict[str, Any]:
     record["seconds"] = round(time.monotonic() - started, 1)
     if prepared:
         try:
+            bring_back(place)
             used = usage_of(place)
         except (OSError, subprocess.SubprocessError):
             used = None

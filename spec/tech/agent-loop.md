@@ -239,6 +239,8 @@ Rules:
 - Names match `^[a-z][a-z0-9-]{1,31}$`.
 - Index order is plugin priority, then name. The index is rendered into the system prompt after a sentence that introduces it, as `- <name>: <summary>`.
 
+A model sometimes calls a command as if it were a tool, as `fetch` with a `url`. Nothing runs, and the result says that it is a command and how to run it through `bash`. It is not run on the model's behalf: the arguments are ones the model made up, and the conversation would keep an example of a second tool ([ADR-0001](../adr/0001-single-bash-tool-progressive-disclosure.md)). Any other unknown name is answered with the name of the one tool there is.
+
 The `mcp` plugin adapts MCP servers: one command per server with tools as subcommands, so the index grows per server, not per tool ([MCP client](mcp.md)). `@tool` functions are a planned adapter. See [plugin-system.md](plugin-system.md#adapters).
 
 ## System prompt
@@ -250,8 +252,8 @@ You are servo, a helpful coding agent.
 
 Keep going until the task is done, and check your work by running it. Do what was asked and no more. In your last message, say what changed and name anything you could not finish or check.
 
-The commands below are installed on PATH for this session. Run `<name> --help`
-before first use.
+The commands below are installed on PATH for this session. Run them with the `bash` tool,
+and run `<name> --help` before first use.
 
 {command_index}
 
@@ -269,6 +271,7 @@ Four blocks make it up, and the split is what lets a plugin place its own:
 - `core.environment` — the `Environment:` list, which the builder writes after every contribution, what an agent is told about itself included. All before it is the same in every checkout of the project, so a new session or agent in another worktree finds it in the provider's cache ([ADR-0155](../adr/0155-the-prompt-names-the-folder-last.md)). A base that an agent's definition brings replaces this block too.
 - The closing line is written by the builder after that and counted toward `core.base`, so the per-contribution byte counts add up to the prompt's size exactly. Each contribution's token count is its own `bytes / 4`, which is an estimate per block rather than a share of the total, so the counts do not sum to `total_tokens`.
 
+- The introduction of the command list says that they run with the `bash` tool, because a model that is only told they are installed can take them for tools of their own. An open session keeps the words it has, since the [comparison](#a-prompt-that-changes) looks at the commands and not at the words around them.
 - The base prompt says nothing about how `bash` works. The tool description carries that, so it is written once, next to the schema it applies to. A one-line introduction and three sentences on how to work are a deliberate bet: how the model behaves is a benchmark question, not a wording question, and these are the cheapest things to tune later.
 - Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block. The architecture sits beside the operating system on one line, as `macos (aarch64)`. The `cwd` value is bounded to 120 bytes with a leading ellipsis, keeping the tail, so a long but valid checkout path costs little. It is not held to the budget of the base.
 - The prompt names nothing that changes by itself and nothing the model can ask for: no date, which `date` prints, and no shell, which the tool's name already says. A session resumed on a later day renders the same bytes, so it keeps the provider's prompt cache ([ADR-0076](../adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)). What does change it is [told in a message](#a-prompt-that-changes).
