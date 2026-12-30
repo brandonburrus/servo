@@ -731,6 +731,8 @@ A click into a text file in `Files` puts the caret there. The editor is [CodeMir
 - **It scrolls back 10,000 lines**, in memory only. Nothing of a terminal is stored, and after a restart there are none.
 - **The libraries** are [`ghostty-web`](https://github.com/coder/ghostty-web), which draws it with the terminal of Ghostty, compiled to WebAssembly, and `portable-pty`, which runs the shell. Both are under the MIT license. The page
   loads the first only when a terminal opens. For it the page's policy allows WebAssembly (`'wasm-unsafe-eval'`), and still no JavaScript that is made from text.
+- **Its colors are the app's**, in light and in dark. In dark they have their full strength, where the app's icons have them softened, and black is darker than the page, so that a prompt with colored grounds looks as in
+  another terminal.
 - **On a Mac, `⌥` types the characters of the keyboard**, such as `@` or `|` on a German one, and is no `Meta` key.
 
 A `!` line in the field is something else: it [runs one command](surfaces.md), and the model gets its output. `Open in Terminal`, in the

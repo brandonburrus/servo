@@ -330,9 +330,17 @@ function face() {
   return { fontFamily: style.getPropertyValue("--code").trim(), fontSize: POINTS * (Number(style.getPropertyValue("--cz")) || 1) };
 }
 
-const COLORS = {
-  red: "--c5", green: "--c7", yellow: "--c6", blue: "--c2", magenta: "--c4", cyan: "--c11",
+const LIGHT = {
+  red: "var(--c5)", green: "var(--c7)", yellow: "var(--c6)", blue: "var(--c2)", magenta: "var(--c4)", cyan: "var(--c11)",
 } as const;
+/**
+ * In dark, the app's own colors are softened for its icons, and whole grounds of them looked washed out beside a real
+ * terminal. These are the same hues at full strength. Black is darker than the page, so that words on a color stand out.
+ */
+const DARK = {
+  red: "#ff5858", green: "#82cb4d", yellow: "#ffb52e", blue: "#01a7ff", magenta: "#f850cc", cyan: "#2ad8f5",
+} as const;
+const DARK_BLACK = "#100e14";
 
 /** The colors of the app as it is now. A canvas takes no variables, and the ones that let something through are laid over what is there. */
 export function theme(): ITheme {
@@ -348,18 +356,18 @@ export function theme(): ITheme {
     return `#${[...pen.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((it) => it.toString(16).padStart(2, "0")).join("")}`;
   };
   const ground = ["var(--sheet)"];
-  const mixed = (name: string, other: string, share: number) => over(...ground, `color-mix(in srgb,var(${name}) ${share}%,${other})`);
+  const mixed = (color: string, other: string, share: number) => over(...ground, `color-mix(in srgb,${color} ${share}%,${other})`);
   const [ink, dim] = [over(...ground, "var(--ink)"), over(...ground, "var(--dim)")];
   const isLight = own.classList.contains("light");
   const strong = isLight ? "#000" : "#fff";
-  const colors = Object.entries(COLORS).flatMap(([name, from]) => [
-    [name, over(...ground, `var(${from})`)], [`bright${name[0]!.toUpperCase()}${name.slice(1)}`, mixed(from, strong, 80)],
+  const colors = Object.entries(isLight ? LIGHT : DARK).flatMap(([name, from]) => [
+    [name, over(...ground, from)], [`bright${name[0]!.toUpperCase()}${name.slice(1)}`, mixed(from, strong, 80)],
   ]);
   const now: ITheme = {
     ...Object.fromEntries(colors), background: over(...ground), foreground: ink, cursor: over(...ground, "var(--accent)"),
     selectionBackground: over(...ground, "var(--sel)"), selectionForeground: ink,
-    black: isLight ? ink : mixed("--dim", "#000", 35), brightBlack: dim,
-    white: isLight ? mixed("--dim", "#fff", 45) : mixed("--ink", "#000", 85), brightWhite: isLight ? mixed("--dim", "#fff", 20) : "#ffffff",
+    black: isLight ? ink : DARK_BLACK, brightBlack: dim,
+    white: isLight ? mixed("var(--dim)", "#fff", 45) : mixed("var(--ink)", "#000", 85), brightWhite: isLight ? mixed("var(--dim)", "#fff", 20) : "#ffffff",
   };
   probe.remove();
   return now;

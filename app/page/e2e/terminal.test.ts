@@ -258,3 +258,21 @@ test("what is lit reaches as far to the right as to the left, and nothing shows 
       }
   });
 });
+
+test("in dark, a color is as strong as in another terminal, and black is darker than the page", async () => {
+  await inApp({}, async (app) => {
+    await terminal(app);
+    await runs(app, "printf '\\033[44m%20s\\n\\033[42m%20s\\n\\033[40m%20s\\n\\033[0m'", 2);
+    // The window follows the system, which is light here. Another zoom has the terminal look at the colors again.
+    await app.page.run(() => document.querySelector(".sv")!.classList.remove("light"));
+    app.shell.menu("zoom-in");
+    const colors = () => app.page.run((rows) => {
+      const it = document.querySelector<HTMLCanvasElement>(".tscr canvas")!;
+      const copy = Object.assign(document.createElement("canvas"), { width: it.width, height: it.height }).getContext("2d")!;
+      copy.drawImage(it, 0, 0);
+      return [1, 2, 3].map((n) => [...copy.getImageData(30, Math.round(((n + 0.5) * it.height) / rows), 1, 1).data.slice(0, 3)]);
+    }, app.shell.size!.rows);
+    await wait(500);
+    expect(await colors()).toEqual([[0x01, 0xa7, 0xff], [0x82, 0xcb, 0x4d], [0x10, 0x0e, 0x14]]);
+  });
+});
