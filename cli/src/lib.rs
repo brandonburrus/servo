@@ -101,6 +101,7 @@ use verbs::{Load, Needs, Verb};
 /// Each session of a terminal runs in a process of its own, which is started from the
 /// program that calls this.
 pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
+    servo_agent_plugin_sandbox::enter();
     host::use_hosts();
     run_in_process(program, plugins)
 }

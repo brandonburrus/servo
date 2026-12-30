@@ -5,6 +5,7 @@ use std::fs;
 use std::net::ToSocketAddrs as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "linux"))]
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -321,10 +322,9 @@ impl Folder {
         Ok(folder)
     }
 
-    /// The certificates that macOS trusts, in a file. The programs of a script cannot ask the
-    /// keychain for them.
+    /// The certificates that the system trusts, in a file. The programs of a script cannot ask
+    /// the keychain of macOS for them, or read the folder where Linux has them.
     fn roots(&self) -> Result<PathBuf, Fail> {
-        const KEYCHAIN: &str = "/System/Library/Keychains/SystemRootCertificates.keychain";
         let file = self.whole.join(ROOTS_FILE);
         let written = fs::metadata(&file).and_then(|meta| meta.modified());
         let age = written
@@ -333,14 +333,33 @@ impl Folder {
         if age.is_some_and(|age| age < ROOTS_LAST) {
             return Ok(file);
         }
-        let asked = Command::new("/usr/bin/security")
-            .args(["find-certificate", "-a", "-p", KEYCHAIN])
-            .stdin(Stdio::null())
-            .output();
-        let asked = asked.map_err(|error| no_folder(&file, &error))?;
-        write(&file, &asked.stdout).map_err(|error| no_folder(&file, &error))?;
+        let trusted = trusted().map_err(|error| no_folder(&file, &error))?;
+        write(&file, &trusted).map_err(|error| no_folder(&file, &error))?;
         Ok(file)
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn trusted() -> std::io::Result<Vec<u8>> {
+    const KEYCHAIN: &str = "/System/Library/Keychains/SystemRootCertificates.keychain";
+    let asked = Command::new("/usr/bin/security")
+        .args(["find-certificate", "-a", "-p", KEYCHAIN])
+        .stdin(Stdio::null())
+        .output()?;
+    Ok(asked.stdout)
+}
+
+#[cfg(target_os = "linux")]
+fn trusted() -> std::io::Result<Vec<u8>> {
+    // Debian and Arch, Fedora, openSUSE, and Alpine.
+    const FILES: [&str; 4] = [
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/ca-bundle.pem",
+        "/etc/ssl/cert.pem",
+    ];
+    let file = FILES.into_iter().find(|file| Path::new(file).is_file());
+    fs::read(file.unwrap_or(FILES[0]))
 }
 
 /// Copy the files and folders of `from` into `to`, without links.

@@ -9,6 +9,7 @@
 //! namespaces, as Ubuntu does, allows them to programs that it knows by their path.
 
 mod confine;
+pub(crate) mod door;
 mod places;
 mod view;
 
@@ -25,11 +26,13 @@ use nix::unistd::Pid;
 use servo_agent_sdk::{
     AuditSink, Denial, Error, ExecChild, Executor, ExecutorContext, ExecutorFactory, ExecutorInfo,
     ExitStatus, Grant, Listener, NetworkMode, NetworkPolicy, ProcessExecutor, ProcessSignal,
-    ReadScope, Reaped, Result, SandboxPosture, Signal, SpawnSpec,
+    Reaped, Result, SandboxPosture, Signal, SpawnSpec,
 };
 
-use crate::layout::Layout;
-use crate::{check_listen, layout, validate_policy};
+use crate::broker::Broker;
+use crate::layout::{Layout, resolved_servo_home};
+use crate::{broker, check_listen, layout, validate_policy};
+use door::{Door, Ports};
 use places::Places;
 use view::View;
 
@@ -70,9 +73,9 @@ fn bubblewrap() -> Result<&'static Path> {
     let tried = TRIED.get_or_init(|| {
         let program = installed()
             .ok_or("bubblewrap is not installed. Install your system's package `bubblewrap`")?;
-        let mut args = view::ALWAYS.map(str::to_owned).to_vec();
-        args.extend(["--perms", "0111", "--tmpfs", "/tmp"].map(str::to_owned));
-        args.extend(["--", "/bin/sh", "-c", ":"].map(str::to_owned));
+        let mut args = view::always();
+        args.extend(["--perms", "0111", "--tmpfs", "/tmp"].map(OsString::from));
+        args.extend(["--", "/bin/sh", "-c", ":"].map(OsString::from));
         // As every command is, since one that is installed to run as root cannot be.
         let started = confine::apart(|| {
             let mut command = std::process::Command::new(program);
@@ -101,31 +104,6 @@ fn refused(said: &str) -> String {
     format!("this system does not let bubblewrap make a sandbox ({said})")
 }
 
-/// What this executor cannot hold, before anything runs under it.
-fn check(context: &ExecutorContext) -> Result<()> {
-    let policy = &context.policy;
-    validate_policy(policy)?;
-    if policy.mode == NetworkMode::Allowlist {
-        return Err(Error::Invalid(
-            "the linux sandbox cannot hold rules for hosts. Set sandbox.network.mode to open or \
-             off, and remove sandbox.network.allow and deny"
-                .to_owned(),
-        ));
-    }
-    if policy.mode == NetworkMode::Off && !policy.connect_ports().is_empty() {
-        return Err(Error::Invalid(
-            "the linux sandbox cannot open sandbox.network.connect while the network is off"
-                .to_owned(),
-        ));
-    }
-    if context.reads != ReadScope::Open {
-        return Err(Error::Invalid(
-            "the linux sandbox cannot limit reads to a list".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
 pub(crate) struct LinuxExecutorFactory;
 
 impl ExecutorFactory for LinuxExecutorFactory {
@@ -141,8 +119,12 @@ impl ExecutorFactory for LinuxExecutorFactory {
         true
     }
 
+    fn enforces_read_scope(&self) -> bool {
+        true
+    }
+
     fn create(&self, context: &ExecutorContext) -> Result<Arc<dyn Executor>> {
-        check(context)?;
+        validate_policy(&context.policy)?;
         let program = bubblewrap()?;
         let mut layout = layout(context)?;
         layout.caches.make();
@@ -163,14 +145,26 @@ impl ExecutorFactory for LinuxExecutorFactory {
                 said: Mutex::default(),
             }),
             grants: AtomicU32::new(0),
+            broker: broker(context)?,
+            servo_home: resolved_servo_home(context),
+            helper: std::env::current_exe()
+                .map_err(|error| Error::Process(format!("could not find servo: {error}")))?,
         }))
     }
 
     fn posture(&self, context: &ExecutorContext) -> Result<SandboxPosture> {
-        check(context)?;
+        validate_policy(&context.policy)?;
         bubblewrap()?;
         let layout = layout(context)?;
-        Ok(posture(&layout, &context.policy, context.read_only, 0))
+        let broker = (context.policy.mode == NetworkMode::Allowlist)
+            .then(|| "per-session loopback".to_owned());
+        Ok(posture(
+            &layout,
+            &context.policy,
+            context.read_only,
+            0,
+            broker,
+        ))
     }
 }
 
@@ -179,6 +173,7 @@ fn posture(
     policy: &NetworkPolicy,
     read_only: bool,
     grants: u32,
+    broker: Option<String>,
 ) -> SandboxPosture {
     SandboxPosture::new(
         EXECUTOR_ID.to_owned(),
@@ -189,7 +184,7 @@ fn posture(
         layout.writable.clone(),
         layout.protected.clone(),
         policy.clone(),
-        None,
+        broker,
         true,
         grants,
     )
@@ -208,6 +203,10 @@ struct LinuxExecutor {
     notices: Arc<Notices>,
     /// Spawns run without the sandbox.
     grants: AtomicU32,
+    broker: Option<Arc<Broker>>,
+    servo_home: Option<PathBuf>,
+    /// This program, which is also the helper of a command that gets a [`Door`].
+    helper: PathBuf,
 }
 
 /// Says once for each path that a command made something the sandbox could not refuse.
@@ -250,11 +249,13 @@ impl Executor for LinuxExecutor {
 
     fn posture(&self) -> SandboxPosture {
         let grants = self.grants.load(Ordering::Relaxed);
-        posture(&self.layout, &self.policy, self.read_only, grants)
+        let broker = self.broker.as_ref();
+        let broker = broker.map(|broker| format!("127.0.0.1:{}", broker.port));
+        posture(&self.layout, &self.policy, self.read_only, grants, broker)
     }
 
     fn listening(&self, ports: &[u16]) -> Result<Vec<Listener>> {
-        crate::listen::listening(ports)
+        crate::listen::listened_on(ports)
     }
 
     fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
@@ -262,25 +263,30 @@ impl Executor for LinuxExecutor {
         // Nobody can lift read-only, and any other grant leaves the command confined.
         if let Some(Grant::Unsandboxed) = spec.grant.take()
             && !self.read_only
+            && self.layout.only.is_none()
         {
             let child = self.inner.spawn(spec)?;
             self.grants.fetch_add(1, Ordering::Relaxed);
             return Ok(child);
         }
         let online = !spec.offline && self.policy.mode == NetworkMode::Open;
-        if !online && !spec.listen.is_empty() {
-            return Err(Error::Invalid(
-                "a job cannot listen on a port in the linux sandbox while the network is off"
-                    .to_owned(),
-            ));
-        }
+        let ports = self.ports(&spec, online);
+        let door = (!ports.is_empty())
+            .then(|| Door::open(&ports))
+            .transpose()?;
         let own_state = spec.own_state.take();
         let own_state = own_state
             .as_deref()
             .map(|own| self.layout.plugin_state(own))
             .transpose()?;
-        let mut view = View::new(&self.layout, &spec, own_state.as_deref(), online);
-        let watched = self.places.add_to(&mut view, &self.layout, &spec)?;
+        let (mut view, watched) = match &self.layout.only {
+            Some(only) => (View::closed(&self.layout, only), Vec::new()),
+            None => {
+                let mut view = View::new(&self.layout, &spec, own_state.as_deref(), online);
+                let watched = self.places.add_to(&mut view, &self.layout, &spec)?;
+                (view, watched)
+            }
+        };
         view.cover_sockets(&view::named_sockets());
         if !spec.offline {
             self.layout.caches.name_in(&mut spec.env);
@@ -290,7 +296,8 @@ impl Executor for LinuxExecutor {
         // Open until the command has started.
         let mut copies = Vec::new();
         for path in view::included_by_ssh() {
-            if view.nearest(&path).is_none()
+            if self.layout.only.is_none()
+                && view.nearest(&path).is_none()
                 && let Ok(text) = std::fs::read(&path)
             {
                 let copy = confine::handed_over(&text)?;
@@ -298,6 +305,9 @@ impl Executor for LinuxExecutor {
                 shown.extend([copy.as_raw_fd().to_string().into(), path.into()]);
                 copies.push(copy);
             }
+        }
+        if let Some(door) = &door {
+            shown.extend(door.shown(&self.helper));
         }
         let mut args = Vec::new();
         let cwd = ["--chdir".into(), spec.cwd.clone().into_os_string()];
@@ -313,14 +323,27 @@ impl Executor for LinuxExecutor {
             "--seccomp".to_owned(),
             filter.as_raw_fd().to_string(),
             "--".to_owned(),
-            spec.program,
         ];
+        match &door {
+            Some(door) => of_bwrap.extend(door.before(spec.program)),
+            None => of_bwrap.push(spec.program),
+        }
         of_bwrap.append(&mut spec.args);
         spec.program = self.program.to_string_lossy().into_owned();
         spec.args = of_bwrap;
+        // Last before the spawn, so that no credential outlives one that failed before.
+        let credential = match self.broker.as_ref().filter(|_| !spec.offline) {
+            Some(broker) => Some(Credential {
+                token: broker.name_in(&mut spec.env, spec.command_id.as_deref(), Vec::new())?,
+                broker: Arc::clone(broker),
+            }),
+            None => None,
+        };
         let child = confine::apart(|| self.inner.spawn(spec))?;
         Ok(Box::new(ConfinedChild {
             inner: child,
+            door,
+            _credential: credential,
             watched,
             notices: Arc::clone(&self.notices),
         }))
@@ -331,8 +354,52 @@ impl Executor for LinuxExecutor {
     }
 }
 
+impl LinuxExecutor {
+    /// What a command without the network of the computer reaches there all the same.
+    fn ports(&self, spec: &SpawnSpec, online: bool) -> Ports {
+        if online {
+            return Ports::default();
+        }
+        let web = servo_agent_sdk::web_ports(self.servo_home.as_deref());
+        let mut out = Vec::new();
+        if !spec.offline {
+            out = self.policy.connect_ports();
+            out.retain(|port| !web.contains(port));
+            out.extend(self.broker.as_ref().map(|broker| broker.port));
+        }
+        let mut into = spec.listen.clone();
+        into.retain(|port| !web.contains(port));
+        // A job listens there itself, in its own network, where the helper would have the port.
+        out.retain(|port| !into.contains(port));
+        Ports { out, into }
+    }
+}
+
+impl Drop for LinuxExecutor {
+    fn drop(&mut self) {
+        if let Some(broker) = &self.broker {
+            broker.stop();
+        }
+    }
+}
+
+/// What a command shows the broker. It ends with the command's child, or something left in the
+/// background would keep it.
+struct Credential {
+    broker: Arc<Broker>,
+    token: String,
+}
+
+impl Drop for Credential {
+    fn drop(&mut self) {
+        self.broker.revoke(&self.token);
+    }
+}
+
 struct ConfinedChild {
     inner: Box<dyn ExecChild>,
+    door: Option<Door>,
+    _credential: Option<Credential>,
     /// Names that the sandbox protects and that nothing had when the command started.
     watched: Vec<PathBuf>,
     notices: Arc<Notices>,
@@ -375,6 +442,8 @@ impl ExecChild for ConfinedChild {
 
     async fn wait(&mut self) -> Result<ExitStatus> {
         let status = self.inner.wait().await;
+        // Or its helper would keep the command's output open.
+        self.door = None;
         for path in self.watched.drain(..) {
             if path.symlink_metadata().is_ok() {
                 self.notices.made(&path);
