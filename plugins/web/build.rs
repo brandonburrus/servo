@@ -14,8 +14,12 @@ use flate2::write::GzEncoder;
 
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=page");
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("page");
+    // Cargo counts a watched path that is missing as changed, and would compile this crate and
+    // `servo` again on every build. The crate's own directory holds the link, and Cargo sees
+    // there when the page has been built.
+    let watched = if root.is_dir() { "page" } else { "." };
+    println!("cargo:rerun-if-changed={watched}");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap_or_default());
     let mut files = Vec::new();
     if root.is_dir() {
