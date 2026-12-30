@@ -301,7 +301,8 @@ export class Desk extends Store implements Listener {
   }
 
   private sessionsChanged(change: Servo.SessionsChanged) {
-    const isAllKnown = change.changed.map((it) => this.put(it)).every(Boolean);
+    // One can end before the list had it, such as a short one of a terminal.
+    const isAllKnown = change.changed.map((it) => this.put(it)).every(Boolean) && change.removed.every((id) => this.rows.has(id));
     for (const id of change.removed) {
       const row = this.rows.get(id);
       if (!row) continue;
