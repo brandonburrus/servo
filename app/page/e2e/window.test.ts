@@ -102,6 +102,8 @@ test("the first start leads from a folder to an answer", () =>
   inApp({ hasProject: false, replies: [{ text: "Welcome." }] }, async (app) => {
     app.shell.chosen = app.world.project;
     await app.click("button", "Choose a folder");
+    // Nobody is signed in to GitHub here, and it can be left for later.
+    await app.click("button", "Not now");
     await app.box(FIELD);
     await app.send("Hi");
     await app.says("Welcome.");

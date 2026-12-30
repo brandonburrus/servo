@@ -200,8 +200,11 @@ export class Start extends Store {
 
   /** The provider is there, so what is left is optional. */
   private async toGitHub() {
-    if (this.from || !this.asksGitHub) return this.finish();
+    if (this.from) return this.finish();
+    // What was asked at the start may not be answered yet, and the step must not depend on that.
     await this.github.read([this.folder!]);
+    this.asksGitHub = this.github.standing?.via === "none";
+    if (!this.asksGitHub) return this.finish();
     this.step = "GitHub";
     this.changed();
   }
