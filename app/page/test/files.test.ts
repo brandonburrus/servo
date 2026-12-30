@@ -40,14 +40,15 @@ describe("the files of a project", () => {
     const { at, it } = world(["src/ui/deep/a.ts", "src/ui/deep/b.ts", "target/x!", ".env?", "Cargo.toml", "README.md"]);
     it.watch();
     await until("a file is there", () => it.content !== null);
-    expect(rows(it)).toEqual(["src/ui/deep/", "target/ dim", ".env dim", "Cargo.toml", "README.md"]);
+    expect(rows(it)).toEqual(["src/", "target/ dim", ".env dim", "Cargo.toml", "README.md"]);
     expect(it.path).toBe("README.md");
     expect(at.watched).toEqual(["README.md", ""]);
-    await it.fold("src/ui/deep");
-    expect(rows(it).slice(0, 3)).toEqual(["src/ui/deep/", " a.ts", " b.ts"]);
-    expect(at.watched).toEqual(["README.md", "", "src/ui/deep"]);
-    await it.fold("src/ui/deep");
-    expect(at.watched).toEqual(["README.md", ""]);
+    await it.fold("src");
+    await it.fold("src/ui");
+    expect(rows(it).slice(0, 4)).toEqual(["src/", " ui/", "  deep/", "target/ dim"]);
+    expect(at.watched).toEqual(["README.md", "", "src", "src/ui"]);
+    await it.fold("src");
+    expect(at.watched).toEqual(["README.md", "", "src/ui"]);
   });
 
   test("are read again when Servo says so, and only what is different", async () => {

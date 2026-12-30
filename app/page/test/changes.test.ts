@@ -116,11 +116,11 @@ describe("a change", () => {
   });
 });
 
-test("a tree has folders first, and one row for folders that hold only one", () => {
+test("a tree has folders first, each in a row of its own", () => {
   const paths = ["z.md", "src/ui/deep/b.ts", "src/ui/deep/a10.ts", "src/ui/deep/a9.ts", "app/x.ts", "app/lib/y.ts"];
   const rows = (shut: string[]) => treeOf(paths, new Set(shut)).map((it) => `${" ".repeat(it.depth)}${it.name}${it.kind === "folder" ? "/" : ""}`);
-  expect(rows([])).toEqual(["app/", " lib/", "  y.ts", " x.ts", "src/ui/deep/", " a9.ts", " a10.ts", " b.ts", "z.md"]);
-  expect(rows(["app", "src/ui/deep"])).toEqual(["app/", "src/ui/deep/", "z.md"]);
+  expect(rows([])).toEqual(["app/", " lib/", "  y.ts", " x.ts", "src/", " ui/", "  deep/", "   a9.ts", "   a10.ts", "   b.ts", "z.md"]);
+  expect(rows(["app", "src/ui"])).toEqual(["app/", "src/", " ui/", "z.md"]);
   expect(firstOf(paths)).toBe("app/lib/y.ts");
 });
 

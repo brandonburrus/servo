@@ -609,7 +609,7 @@ shown, the oldest first, with `1 of 3` when more wait.
   setting says which comes first. In both a part can be picked and attached: a paragraph, a list, or a table of the
   formatted file stands for its lines.
 - **Files are always a tree, as they are in the project**, in `Changes`, `Files`, and a [pull request](#the-pull-requests-view): folders with their files, and never
-  only a flat list or a menu. The tree is left of the code, and above it when the panel is narrow. A button folds it away, and the setting `File tree` puts it at the right or above. A folder that holds only one folder shares its line.
+  only a flat list or a menu. The tree is left of the code, and above it when the panel is narrow. A button folds it away, and the setting `File tree` puts it at the right or above. Each folder has a row of its own, and what is in it stands further in.
 - **`Agents`** has the tree of [`/agents`](subagents.md) with what each does and costs. One opens in
   the place of the conversation, where it can be messaged and stopped, and the toolbar shows the way
   back.

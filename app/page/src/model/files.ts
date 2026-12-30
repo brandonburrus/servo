@@ -21,8 +21,6 @@ interface Folder {
 
 /** How many of its files a folder shows, which is far more than anybody looks through. */
 const ENTRIES_MOST = 4000;
-/** How many folders in a folder are read with it, to know which of them share a line with the one inside. */
-const AHEAD_MOST = 60;
 /** Servo watches this many files and folders. */
 const WATCHED_MOST = 200;
 
@@ -105,16 +103,14 @@ export class Files extends Store {
     }
     try {
       const wanted = ["", ...this.open];
-      const before = this.folders;
       const next = new Map<string, Folder>();
       await Promise.all(wanted.map((path) =>
-        this.load(path, next).catch((error: unknown) => {
+        this.list(path).then((it) => next.set(path, it), (error: unknown) => {
           if (path === "") throw error;
           this.open.delete(path);
         })));
       if (mine !== this.reading) return;
-      // What was read ahead stays until it is read again.
-      this.folders = new Map([...before, ...next]);
+      this.folders = next;
       this.problem = null;
       if (this.path === null) this.path = this.first();
     } catch (error) {
@@ -153,33 +149,17 @@ export class Files extends Store {
     return { entries, hasMore: !!page.more };
   }
 
-  /** Read a folder into `folders`, and as far into those in it as they hold only one folder. */
-  private async load(path: string, folders: Map<string, Folder>): Promise<void> {
-    const own = await this.list(path);
-    folders.set(path, own);
-    const inside = own.entries.filter((it) => it.kind === "folder" && !it.ignored && !it.denied).slice(0, AHEAD_MOST);
-    await Promise.all(inside.map(async (it) => {
-      for (let at: string | null = join(path, it.name); at !== null; ) {
-        const next: Folder | null = await this.list(at).catch(() => null);
-        if (!next) return;
-        folders.set(at, next);
-        const only: Servo.FileEntry | null = onlyFolder(next);
-        at = only ? join(at, only.name) : null;
-      }
-    }));
-  }
-
   get isRead() {
     return this.folders.has("");
   }
 
-  /** The rows of the tree. A folder that holds only one folder shares its row. */
+  /** The rows of the tree. */
   get nodes(): Node[] {
     const rows: Node[] = [];
     const walk = (folder: string, depth: number) => {
       const own = this.folders.get(folder);
       for (const it of inOrder(own?.entries ?? [])) {
-        let path = join(folder, it.name);
+        const path = join(folder, it.name);
         const isDim = !!it.ignored || !!it.denied;
         if (it.kind !== "folder" || it.denied) {
           const shut = it.denied ? "Servo keeps this from being read"
@@ -187,13 +167,8 @@ export class Files extends Store {
           rows.push({ kind: "file", path, name: it.name, depth, isDim, ...(shut ? { shut } : {}) });
           continue;
         }
-        let name = it.name;
-        for (let only = onlyFolder(this.folders.get(path)); only; only = onlyFolder(this.folders.get(path))) {
-          name += `/${only.name}`;
-          path = join(path, only.name);
-        }
         const isShut = !this.open.has(path);
-        rows.push({ kind: "folder", path, name, depth, isShut, isDim });
+        rows.push({ kind: "folder", path, name: it.name, depth, isShut, isDim });
         if (!isShut) walk(path, depth + 1);
       }
       if (own?.hasMore) rows.push({ kind: "file", path: join(folder, "…"), name: "More files are not shown", depth, isDim: true, shut: "" });
@@ -209,9 +184,7 @@ export class Files extends Store {
     }
     try {
       // It opens with what is in it, so that no row comes later than the others.
-      const next = new Map<string, Folder>();
-      await this.load(folder, next);
-      for (const [path, it] of next) this.folders.set(path, it);
+      this.folders.set(folder, await this.list(folder));
       this.open.add(folder);
     } catch (error) {
       this.content = { is: "failed", problem: Problem.of(error) };
@@ -297,11 +270,6 @@ export class Files extends Store {
     else if (this.path && paths.includes(this.path)) void this.show();
   }
 }
-
-const onlyFolder = (it: Folder | undefined): Servo.FileEntry | null => {
-  const [only, other] = it?.entries ?? [];
-  return only && !other && only.kind === "folder" && !only.denied && !only.ignored ? only : null;
-};
 
 function contentOf(it: Servo.FileContent, path: string): Content {
   switch (it.kind) {
