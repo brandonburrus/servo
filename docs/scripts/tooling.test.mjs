@@ -261,6 +261,13 @@ test('verifySite follows llms.txt into the index of each part', (t) => {
   assert.deepEqual(about(), []);
   part(`- [Install](https://getservo.dev/docs/install.md)${' '.repeat(11 * 1024)}`);
   assert.match(about()[0], /^llms\/guides\.txt: \d+ bytes, over the 10240/);
+
+  part('- [Install](https://getservo.dev/docs/install.md)\n');
+  writeFileSync(join(dist, 'docs', 'quiet.md'), '');
+  assert.deepEqual(about(), ['llms.txt: no index lists "/docs/quiet.md"']);
+  mkdirSync(join(root, 'content/latest'), { recursive: true });
+  writeFileSync(join(root, 'content/latest/quiet.mdx'), '---\ntitle: Quiet\nhidden: true\n---\n');
+  assert.deepEqual(about(), []);
 });
 
 function indexingErrors(t, files) {

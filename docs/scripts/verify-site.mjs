@@ -36,8 +36,14 @@ function localTarget(dist, raw) {
 /** The most a fetched index may take of a model's context. */
 const MAX_INDEX_BYTES = 10 * 1024;
 
+/** A page that says `hidden: true` is in no sidebar, so no index lists it either. */
+function isHidden(root, page) {
+  const source = join(root, 'content/latest', page.replace(/^\/docs\//, '/').replace(/\.md$/, '.mdx'));
+  return existsSync(source) && /^---\n(?:(?!---).*\n)*?hidden: true\n/.test(readFileSync(source, 'utf8'));
+}
+
 /** `llms.txt` and the indexes it links to are small, their links work, and they miss no page. */
-function verifyMarkdownIndex(dist) {
+function verifyMarkdownIndex(dist, root) {
   if (!existsSync(join(dist, 'llms.txt'))) return ['missing llms.txt'];
   const errors = [];
   const listed = new Set(['/llms.txt']);
@@ -60,7 +66,7 @@ function verifyMarkdownIndex(dist) {
     if (!existsSync(folder)) continue;
     for (const file of readdirSync(folder, { recursive: true })) {
       const page = `/${section}/${file.replaceAll('\\', '/')}`;
-      if (page.endsWith('.md') && !listed.has(page)) errors.push(`llms.txt: no index lists "${page}"`);
+      if (page.endsWith('.md') && !listed.has(page) && !isHidden(root, page)) errors.push(`llms.txt: no index lists "${page}"`);
     }
   }
   return errors;
@@ -142,7 +148,7 @@ export function verifySite(dist, root = DOCS_ROOT, options = {}) {
   }
   if (!existsSync(join(dist, 'pagefind', 'pagefind.js'))) errors.push('missing Pagefind index');
   if (!existsSync(join(dist, 'sitemap-index.xml'))) errors.push('missing sitemap');
-  errors.push(...verifyMarkdownIndex(dist));
+  errors.push(...verifyMarkdownIndex(dist, root));
   errors.push(...verifyIndexing(dist, htmlFiles));
 
   return { htmlFiles: htmlFiles.length, errors };
