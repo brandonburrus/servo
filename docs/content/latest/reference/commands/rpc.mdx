@@ -138,7 +138,11 @@ has a `root`, the project it belongs to. All worktrees of a repository belong to
 | `workspaces.create` | Makes an empty folder, optionally as a git repository, and trusts it |
 | `workspaces.pulls` | Finds the newest pull request of each branch, through [the GitHub plugin](/reference/built-in-plugins/github) |
 | `pulls.list` | Lists the open pull requests of a project, with their checks |
-| `pulls.read` | Reads one pull request: its text, checks, reviews, comments, commits, and files |
+| `pulls.read` | Reads one pull request: its text, checks, reviews, comments, commits, files, and artifacts |
+| `pulls.choices` | Lists who you can ask for a review, and the labels of the repository |
+| `pulls.change` | Changes the text, the labels, or the reviewers of a pull request, or marks a draft as ready |
+| `pulls.log` | Reads the log of a GitHub Actions job |
+| `pulls.rerun` | Runs a GitHub Actions job again |
 | `folders.list` | Lists the folders inside a folder, for an app without a file dialog |
 | `folders.open` | Lets the app read a folder that you chose |
 | `folders.trust` | Says what a folder needs your trust for, and saves your answer |
@@ -148,8 +152,8 @@ has a `root`, the project it belongs to. All worktrees of a repository belong to
 | `files.write` | Saves a text file that you edited in the app, unless it changed since the app read it |
 | `files.watch` | Reports when files or folders change |
 
-These calls only read, except for `files.write`, `workspaces.set`, and `workspaces.create`. Except for the three that read pull requests, they never follow a link or run `git` on a project.
-Those three only ask GitHub about a project you trust.
+These calls only read, except for `files.write`, `workspaces.set`, `workspaces.create`, `pulls.change`, and `pulls.rerun`. Except for the calls about pull requests, they never follow a link or run `git` on a project.
+The calls about pull requests ask GitHub only about a project you trust.
 A file that [the sandbox protects](/reference/built-in-plugins/sandbox) is listed, but an app can't read it.
 A hidden project comes back when you start a session there.
 
@@ -175,6 +179,7 @@ An app can do what [`/auto-merge`](/reference/slash-commands/auto-merge/) does, 
 |---|---|
 | `session.auto_merge.status` | Shows the session's pull requests, then reports each change |
 | `session.auto_merge.start` | Turns auto-merge on for a pull request, or has the model open one |
+| `session.auto_merge.open` | Has the model open a pull request, as a draft and with auto-merge if you like |
 | `session.auto_merge.set` | Changes what auto-merge does for a pull request |
 | `session.auto_merge.stop`, `session.auto_merge.continue` | Turns auto-merge off, or goes on after a pause |
 | `session.auto_merge.merge` | Merges a pull request, if its newest commit is still the one you saw |

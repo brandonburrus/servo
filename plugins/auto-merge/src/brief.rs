@@ -543,9 +543,13 @@ pub(crate) fn checks_say(pull: &Pull) -> String {
 }
 
 /// The turn that prepares a pull request.
-pub(crate) fn to_open(repository: &GitHubRepository, base: &str) -> String {
+pub(crate) fn to_open(repository: &GitHubRepository, base: &str, merges: bool) -> String {
+    let asked = match merges {
+        true => "ran /auto-merge",
+        false => "asked for a pull request",
+    };
     format!(
-        "The user ran /auto-merge, and this session has no pull request yet. Prepare one for \
+        "The user {asked}, and this session has no pull request yet. Prepare one for \
          {repository} that goes into its default branch, {}:\n\
          1. Make a branch with a fitting name if the default branch is checked out.\n\
          2. Commit the work of this session that belongs in it, and nothing else.\n\
