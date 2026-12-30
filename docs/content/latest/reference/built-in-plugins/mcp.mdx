@@ -562,8 +562,7 @@ MCP servers run on the host, outside the session's executor and its sandbox:
 - A project's stdio server runs with the limits and the environment of the commands
   the model runs, plus `env`. With no sandbox to run it in, it does not start. The
   user-only `outside_sandbox` lets one out: an object of lists of server names by
-  project folder. A linked git worktree counts as its main checkout. For now the setting
-  works only under [`experimental`](/reference/configuration/config-json/#experimental).
+  project folder. A linked git worktree counts as its main checkout.
 - Any other stdio server is an ordinary program with your user's rights. It inherits
   Servo's own environment, plus `env`, in full. That includes variables the
   `bash` tool strips from commands it runs, such as the key named by a

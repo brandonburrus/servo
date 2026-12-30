@@ -901,7 +901,7 @@ async fn a_server_that_the_sandbox_stops_says_how_to_let_it_out() {
 
     let held = problem(true).await;
     assert!(held.contains("refusing to start"), "{held}");
-    assert!(held.contains("experimental.mcp.outside_sandbox"), "{held}");
+    assert!(held.contains("in mcp.outside_sandbox"), "{held}");
     let free = problem(false).await;
     assert!(free.contains("refusing to start"), "{free}");
     assert!(!free.contains("outside_sandbox"), "{free}");

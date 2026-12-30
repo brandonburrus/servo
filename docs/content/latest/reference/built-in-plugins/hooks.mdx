@@ -72,8 +72,7 @@ A command handler of a project runs with the session's
 sandbox executor to run it in, it fails without running. `outside_sandbox` lets a program
 out: an object of lists of `command` paths by project folder, such as
 `{ "~/work/api": ["/usr/local/bin/audit"] }`. A folder is absolute or starts with `~/`, and
-a linked git worktree counts as its main checkout. For now the setting works only under
-[`experimental`](/reference/configuration/config-json/#experimental).
+a linked git worktree counts as its main checkout.
 
 Handler ids are `command#<index>` or `http#<index>`, numbered across the merged
 handler list.
