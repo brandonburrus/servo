@@ -19,6 +19,8 @@ pub(crate) struct Safe {
     kept: Mutex<BTreeMap<String, String>>,
     /// Whether it refuses everything.
     is_locked: bool,
+    /// Whether it gives what it has, and takes nothing.
+    is_read_only: bool,
 }
 
 impl Safe {
@@ -59,6 +61,12 @@ impl SecretStore for Safe {
 
     fn set(&self, name: &str, value: &SecretValue) -> servo_agent_sdk::Result<()> {
         self.locked()?;
+        if self.is_read_only {
+            return Err(servo_agent_sdk::Error::Secret {
+                problem: "the keychain takes nothing".to_owned(),
+                hint: "allow it".to_owned(),
+            });
+        }
         let value = value.expose_secret().to_owned();
         let mut kept = self.kept.lock().expect("a lock");
         kept.insert(name.to_owned(), value);
@@ -259,11 +267,88 @@ async fn a_renewal_that_is_refused_signs_out_and_one_that_fails_does_not() {
     safe.sign_in(Some(0));
     let away = Server::start(|_| (502, String::new(), "<html>".to_owned())).await;
     let token = account(&safe, &away, home.path()).token(None).await;
-    assert_eq!(token, Err(Problem::Unreachable));
+    let why = "GitHub's answer couldn't be read".to_owned();
+    assert_eq!(token, Err(Problem::NotRenewed(why)));
+    assert!(safe.holds().is_some());
+    let odd = github(&[r#"{"error":"unverified_user_email"}"#]).await;
+    let token = account(&safe, &odd, home.path()).token(None).await;
+    let why = "GitHub answered with an error (unverified_user_email)".to_owned();
+    assert_eq!(token, Err(Problem::NotRenewed(why)));
     assert!(safe.holds().is_some());
 
-    let server = github(&[r#"{"error":"bad_refresh_token"}"#]).await;
+    // The second is what GitHub says about one that was used before.
+    for over in [
+        &[r#"{"error":"bad_refresh_token"}"#],
+        &[r#"{"error":"incorrect_client_credentials"}"#],
+    ] {
+        safe.sign_in(Some(0));
+        let server = github(over).await;
+        let account = account(&safe, &server, home.path());
+        assert_eq!(account.via(home.path()).await, Via::Nobody);
+        assert!(safe.holds().is_none());
+        assert_eq!(account.token(None).await, Ok(None));
+    }
+}
+
+/// The old token is worth nothing once GitHub gave a new one, so that one has to be kept.
+#[tokio::test]
+async fn nothing_is_renewed_when_it_could_not_be_kept() {
+    let home = tempfile::tempdir().expect("a folder");
+    let server = github(&[TOKENS]).await;
+    let safe = Arc::new(Safe {
+        is_read_only: true,
+        ..Safe::default()
+    });
+    safe.sign_in(Some(0));
     let token = account(&safe, &server, home.path()).token(None).await;
-    assert_eq!(token, Ok(None));
-    assert!(safe.holds().is_none());
+    let problem = token.expect_err("it is refused").to_string();
+    assert!(problem.contains("the keychain takes nothing"), "{problem}");
+    assert!(server.got().is_empty());
+    assert!(safe.holds().is_some());
+}
+
+/// Two homes have two locks, and one keychain.
+#[tokio::test]
+async fn a_sign_in_that_another_servo_renewed_first_is_used() {
+    let home = tempfile::tempdir().expect("a folder");
+    let safe: Arc<Safe> = Arc::default();
+    safe.sign_in(Some(0));
+    let other = Arc::clone(&safe);
+    let server = Server::start(move |_| {
+        let kept = json!({"login": "you", "access": "ghu_other", "until": null,
+            "refresh": "ghr_other"});
+        let mut all = other.kept.lock().expect("a lock");
+        all.insert(SECRET.to_owned(), kept.to_string());
+        json_of(r#"{"error":"incorrect_client_credentials"}"#)
+    });
+    let server = server.await;
+    let token = account(&safe, &server, home.path()).token(None).await;
+    assert_eq!(token, Ok(Some("ghu_other".to_owned())));
+    assert_eq!(safe.holds().expect("it is kept")["refresh"], "ghr_other");
+}
+
+/// A Servo that ends while GitHub answers used to lose the sign-in.
+#[test]
+fn the_end_of_the_runtime_does_not_lose_the_new_token() {
+    let home = tempfile::tempdir().expect("a folder");
+    let runtime = || {
+        let mut builder = tokio::runtime::Builder::new_multi_thread();
+        builder.enable_all().build().expect("a runtime")
+    };
+    let away = runtime();
+    let (asked, was_asked) = std::sync::mpsc::channel();
+    let server = away.block_on(Server::start(move |_| {
+        asked.send(()).expect("somebody waits");
+        std::thread::sleep(Duration::from_millis(300));
+        json_of(TOKENS)
+    }));
+    let safe: Arc<Safe> = Arc::default();
+    safe.sign_in(Some(0));
+    let account = account(&safe, &server, home.path());
+    let here = runtime();
+    here.spawn(async move { account.token(None).await });
+    was_asked.recv().expect("GitHub is asked");
+    here.shutdown_background();
+    crate::settle(Duration::from_secs(20));
+    assert_eq!(safe.holds().expect("it is kept")["refresh"], "ghr_new");
 }

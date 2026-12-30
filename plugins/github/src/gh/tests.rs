@@ -86,11 +86,25 @@ async fn a_failure_is_said_in_words_of_our_own() {
         ),
         (
             "echo 'gh: Server Error (HTTP 502)' >&2; exit 1",
-            unreachable,
+            "GitHub answered with an error (HTTP 502)",
         ),
-        ("exit 1", unreachable),
+        (
+            "echo 'Get \"https://api.github.com/\": tls: failed to verify certificate' >&2; exit 1",
+            "the server that answered couldn't prove to be GitHub: a proxy or VPN may be in between",
+        ),
+        (
+            "echo 'gh: Your token has not been granted the required scopes' >&2; exit 1",
+            "gh couldn't ask GitHub: run gh auth status to see why",
+        ),
+        (
+            "exit 1",
+            "gh couldn't ask GitHub: run gh auth status to see why",
+        ),
         // More than is taken, which is not read to its end.
-        ("head -c 17000000 /dev/zero", unreachable),
+        (
+            "head -c 17000000 /dev/zero",
+            "GitHub's answer couldn't be read",
+        ),
     ] {
         let problem = ask(folder.path(), script).await.expect_err("it failed");
         assert_eq!(problem.to_string(), words, "{script}");

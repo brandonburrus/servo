@@ -62,6 +62,11 @@ impl Api {
         }
     }
 
+    /// The same GitHub with connections of its own, for work on another runtime.
+    pub(crate) fn apart(&self) -> Self {
+        Self::at(&self.web, &self.rest)
+    }
+
     fn client(&self) -> Result<&Client, Problem> {
         let secure = self.rest.starts_with("https:");
         let build = || {
@@ -164,7 +169,7 @@ impl Api {
         let problem = match status.as_u16() {
             401 => Problem::NotSignedIn(GITHUB.to_owned()),
             429 => Problem::RateLimit,
-            500.. => Problem::Unreachable,
+            500.. => Problem::Status(status.as_u16()),
             _ => Problem::NoSuch,
         };
         Err(GitHubRefusal::new(problem, Some(status.as_u16()), answer))
@@ -191,7 +196,7 @@ impl Api {
                     .and_then(|to| to.to_str().ok());
                 let there = there.and_then(|to| Url::parse(to).ok());
                 // The address is good for a minute by itself, and the token stays here.
-                good(sent(client.get(there.ok_or(Problem::Unreachable)?)).await?).await?
+                good(sent(client.get(there.ok_or(Problem::Unreadable)?)).await?).await?
             } else {
                 good(first).await?
             };
@@ -214,7 +219,20 @@ fn signed(request: RequestBuilder, token: &str) -> RequestBuilder {
 
 async fn sent(request: RequestBuilder) -> Result<Response, Problem> {
     let request = request.header(USER_AGENT, "servo");
-    request.send().await.map_err(|_| Problem::Unreachable)
+    request.send().await.map_err(|error| not_sent(&error))
+}
+
+/// Why there is no answer. The words of the error are only looked at.
+fn not_sent(error: &reqwest::Error) -> Problem {
+    if error.is_timeout() {
+        return Problem::TimedOut;
+    }
+    let causes = std::iter::successors(std::error::Error::source(error), |it| it.source());
+    let mut words = causes.map(|cause| cause.to_string().to_ascii_lowercase());
+    match words.any(|it| it.contains("certificate")) {
+        true => Problem::NotGitHub,
+        false => Problem::Unreachable,
+    }
 }
 
 async fn within<T>(
@@ -230,7 +248,7 @@ async fn whole(mut response: Response) -> Result<Vec<u8>, Problem> {
     let mut read = Vec::new();
     while let Some(piece) = response.chunk().await.map_err(|_| Problem::Unreachable)? {
         if (read.len() + piece.len()) as u64 > ANSWER_MAX {
-            return Err(Problem::Unreachable);
+            return Err(Problem::Unreadable);
         }
         read.extend_from_slice(&piece);
     }
@@ -252,7 +270,7 @@ async fn good(response: Response) -> Result<Response, Problem> {
         403 | 429 if is_spent => Problem::RateLimit,
         // Issues can be turned off, deleted, or behind a sign-in of an organization.
         403 | 404 | 410 | 451 => Problem::NoSuch,
-        _ => Problem::Unreachable,
+        status => Problem::Status(status),
     })
 }
 
@@ -265,8 +283,22 @@ fn answered(said: Vec<u8>) -> Result<Vec<u8>, Problem> {
     Err(match error["type"].as_str() {
         Some("NOT_FOUND" | "FORBIDDEN") => Problem::NoSuch,
         Some("RATE_LIMITED" | "RATE_LIMIT") => Problem::RateLimit,
-        _ => Problem::Unreachable,
+        _ => {
+            let kind = error["type"].as_str();
+            let kind = kind.or_else(|| error.pointer("/extensions/code")?.as_str());
+            Problem::Failed(name_of(kind.unwrap_or_default()))
+        }
     })
+}
+
+/// The name that GitHub has for an error, such as `RESOURCE_LIMITS_EXCEEDED`. Nothing else that
+/// stands there is told.
+pub(crate) fn name_of(kind: &str) -> String {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    match (1..=60).contains(&kind.len()) && kind.bytes().all(plain) {
+        true => kind.to_owned(),
+        false => "without a name".to_owned(),
+    }
 }
 
 #[cfg(test)]
