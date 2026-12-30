@@ -123,6 +123,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
 - **The `+` at the top opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
   The `+` of a workspace starts a session there at once.
+- **A double click on a session's name changes it in place**, here and in the toolbar, with `Return` and `Esc` as above. The first click opens the session at once.
 - **`Needs you` is first**, with every shown session that waits for the owner, whatever its workspace and however the rest is
   grouped. The one that waits longest is on top. A row has its workspace's icon and the line of what it asks. The session is
   only there meanwhile, and goes back to its place once it is answered. A filter does not hide it. Without such a session the

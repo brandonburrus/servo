@@ -214,6 +214,7 @@ export function Sidebar({ desk, place, hide, search }: {
               open={() => { hover.hide(); place.open(it.item.id); }}
               openMenu={(x, top) => { hover.hide(); setMenu({ item: it.item, x, y: top }); }}
               over={(row) => hover.over(it.item.id, row)} out={hover.out} hide={hover.hide}
+              beginName={() => { hover.hide(); manage.rename(it.item.id); }}
               rename={manage.renames?.id === it.item.id && manage.renames.at === "sidebar" ? (name) => void manage.renamed(it.item.id, name) : null}
             />
           ))}
@@ -315,10 +316,10 @@ function Space({ group, y, isOpen, isAlert, isChosen, desk, place, openMenu }: {
   );
 }
 
-function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime, open, openMenu, over, out, hide, rename }: {
+function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime, open, openMenu, over, out, hide, beginName, rename }: {
   item: Item; group: Group | undefined; y: number; h: number; where: string; isApart: boolean; isOff: boolean;
   isChosen: boolean; showsTime: boolean; open: () => void; openMenu: (x: number, y: number) => void;
-  over: (row: Element) => void; out: () => void; hide: () => void; rename: ((name: string | null) => void) | null;
+  over: (row: Element) => void; out: () => void; hide: () => void; beginName: () => void; rename: ((name: string | null) => void) | null;
 }) {
   const title = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
@@ -344,7 +345,7 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
       style={at(y, { left: 0, right: 0, height: h })}
     >
       <button
-        type="button" className="row" data-id={item.id} aria-current={isChosen} onClick={open} onBlur={leave}
+        type="button" className="row" data-id={item.id} aria-current={isChosen} onClick={open} onDoubleClick={beginName} onBlur={leave}
         // Only the keyboard asks for the card this way. A click opens the session.
         onFocus={(event) => (event.currentTarget.matches(":focus-visible") ? enter(event) : slide(title.current))}
         onKeyDown={(event) => event.key === "Escape" && hide()}

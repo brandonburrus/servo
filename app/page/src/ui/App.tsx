@@ -8,6 +8,7 @@ import { Hall } from "./Hall";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Loading } from "./Loading";
 import { ManageSheet } from "./ManageSheet";
+import { isNaming, NameField } from "./NameField";
 import { NewMenu } from "./NewMenu";
 import { ProjectSheet } from "./ProjectSheet";
 import { Palette } from "./Palette";
@@ -260,6 +261,9 @@ function Header({ desk, place, hasSide, show, showPanel }: {
 
 function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["conversation"]>; place: Place }) {
   useStore(at);
+  const manage = useStore(desk.manage);
+  const id = at.isBlank ? null : at.session;
+  const renames = id !== null && manage.renames?.id === id && manage.renames.at === "title";
   const space = desk.space(at.root);
   const name = at.title ?? "New session";
   return (
@@ -270,7 +274,23 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
           {desk.nameOf(at.root)}
         </button>
         <span className="hide-s" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
-        <h1 className="cut" title={name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{name}</h1>
+        {renames ? (
+          <span style={{ position: "relative", display: "flex", width: 280, minWidth: 0 }}>
+            <NameField name={name} label="Name of the session" done={(next) => {
+              const isByKey = isNaming();
+              void manage.renamed(id!, next);
+              // Return and Escape go back to the message. A click went where it wanted.
+              if (isByKey) requestAnimationFrame(() => place.toField());
+            }} />
+          </span>
+        ) : (
+          <h1
+            className="cut" title={id ? `${name}\nDouble-click to rename` : name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}
+            {...(id ? { onDoubleClick: () => manage.rename(id, "title") } : {})}
+          >
+            {name}
+          </h1>
+        )}
       </nav>
       {at.branch && (
         <span className="glass br" title={`The branch it works on: ${at.branch}`} aria-label={`Branch ${at.branch}`}>

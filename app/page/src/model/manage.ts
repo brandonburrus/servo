@@ -49,7 +49,7 @@ export class Manage extends Store {
   toast: Toast | null = null;
   sheet: ExportSheet | DeleteSheet | null = null;
   /** The session whose name is being changed, and where its field is. */
-  renames: { id: string; at: "sidebar" | "all" } | null = null;
+  renames: { id: string; at: "sidebar" | "all" | "title" } | null = null;
   /** The session is not to be in view any more. The window sets this. */
   leaves: (ids: string[]) => void = () => {};
   /** Show a session, because its question needs more than a button. The window sets this. */
@@ -109,7 +109,7 @@ export class Manage extends Store {
     return this.change(id, { pinned }, () => this.server.ask("sessions.pin", { id, pinned }));
   }
 
-  rename(id: string, at: "sidebar" | "all" = "sidebar") {
+  rename(id: string, at: "sidebar" | "all" | "title" = "sidebar") {
     this.renames = { id, at };
     this.changed();
   }
