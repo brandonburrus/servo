@@ -218,6 +218,21 @@ page says so when you turn on one that you wrote.
 
 ## Where a run goes
 
+This automation goes on in one session, so it knows what it said before:
+
+```markdown title="~/.servo/automations/release-watch.md"
+---
+description: Tell me when a dependency has a new release
+cwd: ~/projects/todo-api
+on:
+  - cron: "0 8 * * 1"
+goes_to: continue
+limits: { cost: 0.5 }
+tell: always
+---
+Look for new releases of our dependencies. Say what changed since last week.
+```
+
 | `goes_to` | A run goes to |
 |---|---|
 | `new` | A new session |

@@ -14,6 +14,21 @@ Where a table has an **Applies** column, it says when a change reaches a running
 
 The `tui` block is shared by the terminal surface and the `servo run` stream.
 
+A few settings people often change:
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": {
+    "transcript_verbosity": "full",
+    "bash_verbosity": "output",
+    "submit_while_running": "queue",
+    "editing_mode": "vim",
+    "max_width": "full",
+    "logo": "still"
+  }
+}
+```
+
 {/* config:tui */}
 
 | Key | User-only | Type | Default | Meaning | Applies |

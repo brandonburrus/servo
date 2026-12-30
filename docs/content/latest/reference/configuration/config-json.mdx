@@ -42,6 +42,26 @@ A project file cannot set user-only keys. For the rest:
 - Plugin blocks apply only when the canonical project root is trusted.
 - Settings a plugin declares narrow-only may only be kept or tightened.
 
+A project file that a team might share:
+
+```jsonc title=".servo.json"
+{
+  "sandbox": {
+    "read_deny": ["~/.config/acme"]
+  },
+  "permissions": {
+    "commands": { "terraform apply": "ask" },
+    "files": { "migrations/**": "ask" }
+  },
+  "budgeting": {
+    "limits": { "cost": 5 }
+  },
+  "github": { "repo": "acme/api" }
+}
+```
+
+It asks before two risky changes, hides one more folder, and stops a session at $5.
+
 ### Where your own files are
 `~/.agents/servo.json` is for settings you share between tools or computers. It counts as
 your own config, so it may set user-only keys. Servo reads it and never writes it, and the
@@ -160,6 +180,14 @@ read it, and a project `.servo.json` that sets it needs no trust for it.
 
 ## `budgets`
 
+To hear about a long system prompt later than by default:
+
+```jsonc title="~/.servo/config.json"
+{
+  "budgets": { "system_prompt_warn_limit": 15000 }
+}
+```
+
 {/* config:budgets */}
 
 | Key | User-only | Type | Default | Meaning | Applies |
@@ -171,6 +199,19 @@ read it, and a project `.servo.json` that sets it needs no trust for it.
 ## `telemetry`
 
 An absent `telemetry.otlp` disables tracing and exports nothing.
+
+To send traces to a collector on your computer:
+
+```jsonc title="~/.servo/config.json"
+{
+  "telemetry": {
+    "otlp": {
+      "endpoint": "http://localhost:4317",
+      "protocol": "grpc"
+    }
+  }
+}
+```
 
 {/* config:telemetry */}
 
@@ -191,6 +232,14 @@ Local diagnostic log at `<servo_home>/logs/servo.log`. Servo begins a new file
 each day, and when one reaches 25 MiB. It keeps up to six earlier days as
 `servo.log.<date>`, at most 50 MiB in all, and drops the oldest lines first.
 
+To log more while you look for a problem:
+
+```jsonc title="~/.servo/config.json"
+{
+  "logging": { "level": "debug" }
+}
+```
+
 {/* config:logging */}
 
 | Key | User-only | Type | Default | Meaning | Applies |
@@ -201,6 +250,14 @@ each day, and when one reaches 25 MiB. It keeps up to six earlier days as
 {/* /config */}
 
 ## `update`
+
+To have Servo install new versions by itself:
+
+```jsonc title="~/.servo/config.json"
+{
+  "update": { "auto": true }
+}
+```
 
 {/* config:update */}
 
@@ -218,6 +275,20 @@ conversation. [`servo update`](/reference/commands/update/) installs it, and so 
 [`/update auto on`](/reference/slash-commands/update/#automatic-updates) turns on `auto` for you.
 
 ## `session`
+
+To keep stored sessions small:
+
+```jsonc title="~/.servo/config.json"
+{
+  "session": {
+    "storage": {
+      "limit": "8GiB",
+      "session_limit": "500MiB",
+      "trim_after_days": 14
+    }
+  }
+}
+```
 
 {/* config:session */}
 
@@ -290,6 +361,14 @@ detached run, [`--on-ask`](/reference/commands/run/#questions-in-a-detached-run)
 ## `trust`
 
 `trust` is user-only; project layers reject every key under it.
+
+To open a project you did not trust anyway, without its settings:
+
+```jsonc title="~/.servo/config.json"
+{
+  "trust": { "deny_behavior": "no_config" }
+}
+```
 
 {/* config:trust */}
 

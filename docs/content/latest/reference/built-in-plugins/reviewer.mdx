@@ -181,6 +181,22 @@ Setting `reviewer.disabled` to `true` leaves `auto` without a reviewer. Starting
 `auto` or switching to it is then an error. With no `permissions.mode` set, sessions start in
 `all`.
 
+A model, and advice for it:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": { "permissions": "anthropic/claude-sonnet-5-6" },
+  "permissions": {
+    "mode": "auto",
+    "auto": {
+      "context": "scripts",
+      "allow": ["Pushing to feature branches"],
+      "flag": ["Anything that touches the production database"]
+    }
+  }
+}
+```
+
 ## Related
 
 - [Permissions](/docs/use/permissions/#have-a-model-review-commands)

@@ -10,6 +10,24 @@ What the APIs themselves do differently is on [Provider APIs](/reference/configu
 
 ## `model`
 
+A strong model for the work, and small ones for the rest:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "anthropic/claude-opus-5-6",
+    "summarizer": "anthropic/claude-haiku-5-5",
+    "decision": "anthropic/claude-haiku-5-5"
+  },
+  "providers": {
+    "anthropic": {
+      "preset": "anthropic",
+      "api_key_env": "ANTHROPIC_API_KEY"
+    }
+  }
+}
+```
+
 Model roles are `<provider>/<model-id>` or a bare `<model-id>`.
 
 | Role | Required | Purpose |
@@ -47,6 +65,17 @@ configured stay where they are.
 
 ### The reviewer
 
+To choose the reviewer yourself:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "anthropic/claude-opus-5-6",
+    "permissions": "anthropic/claude-sonnet-5-6"
+  }
+}
+```
+
 In the `auto` [permission mode](/reference/configuration/sandbox-and-permissions/#permissions), a model reviews the commands that your
 rules leave open. Servo uses the first of these that there is:
 
@@ -78,7 +107,9 @@ does not change the reviewer.
   "providers": {
     "openai": {
       "models": {
-        "gpt-5-mini": { "backup": ["google/gemini-flash-latest"] }
+        "gpt-5-mini": {
+          "backup": ["google/gemini-flash-latest"]
+        }
       }
     }
   }
@@ -320,6 +351,27 @@ for an API that no model is asked over is an error.
 
 ### Reasoning effort
 
+To say which levels a model takes, and which one new sessions start on:
+
+```jsonc title="~/.servo/config.json"
+{
+  "providers": {
+    "work": {
+      "base_url": "https://llm.example.com/v1",
+      "api_key_env": "WORK_LLM_KEY",
+      "models": {
+        "large": {
+          "capabilities": {
+            "reasoning": { "efforts": ["low", "medium", "high"] }
+          },
+          "default_reasoning_effort": "medium"
+        }
+      }
+    }
+  }
+}
+```
+
 - `capabilities.reasoning.efforts` (provider and model) declares the levels the
   model accepts as free-form single-token strings: non-empty, trimmed, with no
   whitespace or control characters. Declared order is preserved and duplicates
@@ -391,6 +443,20 @@ can carry one, so `markers` is opt-in on `chat_completions`.
 
 #### How long the cache is kept
 
+To keep Servo from ever paying for an hour:
+
+```jsonc title="~/.servo/config.json"
+{
+  "providers": {
+    "anthropic": {
+      "preset": "anthropic",
+      "api_key_env": "ANTHROPIC_API_KEY",
+      "caching": { "ttl": "5m" }
+    }
+  }
+}
+```
+
 `caching.ttl` is how long the `messages` API keeps what a marker wrote:
 
 | Value | What happens |
@@ -419,6 +485,25 @@ which is what Anthropic charges. If your provider charges something else, set
   implicit cache, so leave those endpoints on `prefix`.
 
 ### Attachments
+
+To say that a provider's models take images, except for one that takes only text:
+
+```jsonc title="~/.servo/config.json"
+{
+  "providers": {
+    "work": {
+      "base_url": "https://llm.example.com/v1",
+      "api_key_env": "WORK_LLM_KEY",
+      "capabilities": { "parts": ["text", "image"] },
+      "models": {
+        "small": {
+          "capabilities": { "parts": ["text"] }
+        }
+      }
+    }
+  }
+}
+```
 
 `capabilities.parts` (provider and model) declares which kinds of input the
 model takes, as an array of `"text"`, `"image"`, `"pdf"`, and `"audio"`.
@@ -450,6 +535,19 @@ Anything else is refused at load, with the accepted names in the message.
 - Declarations are user-only and rejected in project files.
 
 ### Context window
+
+```jsonc title="~/.servo/config.json"
+{
+  "providers": {
+    "ollama": {
+      "preset": "ollama",
+      "models": {
+        "qwen3-coder": { "context_window": 32768 }
+      }
+    }
+  }
+}
+```
 
 `models.<id>.context_window` is the model's context window as a positive whole
 number of tokens, for example `200000`. Zero, a negative or fractional number, and

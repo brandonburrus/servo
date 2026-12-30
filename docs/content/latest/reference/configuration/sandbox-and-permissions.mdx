@@ -72,6 +72,21 @@ cannot read. Add them if they hold a login:
 - `~/.m2/settings.xml`
 - `~/.gradle/gradle.properties`
 
+Your list replaces this one, so repeat the entries you want to keep:
+
+```jsonc title="~/.servo/config.json"
+{
+  "sandbox": {
+    "read_deny": [
+      "~/.aws",
+      "~/.config/gh",
+      "~/.netrc",
+      "~/.gradle/gradle.properties"
+    ]
+  }
+}
+```
+
 ### Default env_allow list
 
 | For | Variables |
@@ -95,6 +110,16 @@ In every sandbox mode, a command's environment is made in this order:
 
 Provider credentials named by `api_key_env` are always stripped.
 
+Your list replaces this one too. A short one for a Node.js project:
+
+```jsonc title="~/.servo/config.json"
+{
+  "sandbox": {
+    "env_allow": ["HOME", "PATH", "LANG", "LC_*", "TERM", "NVM_DIR"]
+  }
+}
+```
+
 ### Network policy
 
 | Mode | What a command can reach |
@@ -108,6 +133,36 @@ with a non-empty `network.deny` is a configuration error.
 
 In every mode, the macOS profile still allows the dispatcher's Unix socket when
 `SERVO_SOCKET` is set, so command shims can call back.
+
+Two common policies. Commands have no network, but can reach a database on your computer:
+
+```jsonc title="~/.servo/config.json"
+{
+  "sandbox": {
+    "network": {
+      "mode": "off",
+      "connect": [5432]
+    }
+  }
+}
+```
+
+Commands can install npm packages and clone from GitHub, and reach nothing else:
+
+```jsonc title="~/.servo/config.json"
+{
+  "sandbox": {
+    "network": {
+      "mode": "allowlist",
+      "allow": [
+        "registry.npmjs.org:443",
+        "github.com:443",
+        "codeload.github.com:443"
+      ]
+    }
+  }
+}
+```
 
 #### The allowlist broker
 
@@ -182,6 +237,17 @@ An executor that does not
 override `posture()` reports `open` with empty rules, and `none` reports `open`
 with the workspace and no hosted boundary outside containment.
 
+With your own network open, a project can still ask for less:
+
+```jsonc title=".servo.json"
+{
+  "sandbox": {
+    "network": { "mode": "off" },
+    "read_deny": ["~/.config/acme"]
+  }
+}
+```
+
 ## `permissions`
 
 `mode`, `commands`, `files`, and `read_only_commands` decide whether a command may
@@ -247,6 +313,23 @@ A `files` key names files:
 - `allow` has no effect of its own on a file, because a file no entry names is
   never asked about. It does not open a path the sandbox protects.
 
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "commands": {
+      "npm run *": "allow",
+      "git push *--force*": "deny",
+      "docker": "ask"
+    },
+    "files": {
+      "src/**/*.sql": "ask",
+      "~/notes/*.md": "deny",
+      "**/.env": { "read": "ask", "write": "deny" }
+    }
+  }
+}
+```
+
 ### How layers combine
 
 The user file and `-c` merge like any other key. A project's entries are added
@@ -279,6 +362,17 @@ An [agent](/reference/built-in-plugins/agents/#permission) follows what decides 
 commands of the session that started it. The config of the directory it works in
 cannot loosen that.
 
+A project that wants more care than you ask for elsewhere:
+
+```jsonc title=".servo.json"
+{
+  "permissions": {
+    "mode": "manual",
+    "commands": { "npm publish": "deny" }
+  }
+}
+```
+
 ### Headless reruns
 
 ```jsonc title="~/.servo/config.json"
@@ -303,6 +397,17 @@ with an error that names the key. `permissions.rules` is refused with a hint to
 write each command as a key of `permissions.commands`.
 
 ## `bash`
+
+To give slow builds more time, and keep one variable from every command:
+
+```jsonc title="~/.servo/config.json"
+{
+  "bash": {
+    "default_timeout_s": 300,
+    "env_strip": ["CI"]
+  }
+}
+```
 
 Limits for the single `bash` tool.
 

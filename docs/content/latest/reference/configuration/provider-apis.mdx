@@ -43,6 +43,21 @@ accepted strings.
 A reply's reasoning is read from `reasoning_content`, else `reasoning`, and
 `reasoning_details` is kept verbatim whichever field carries the text.
 
+```jsonc title="~/.servo/config.json"
+{
+  "providers": {
+    "work": {
+      "base_url": "https://llm.example.com/v1",
+      "api_key_env": "WORK_LLM_KEY",
+      "capabilities": {
+        "system_role": "developer",
+        "reasoning": { "echo": "reasoning_content" }
+      }
+    }
+  }
+}
+```
+
 #### Request knobs
 `models.<id>.request` sets the knobs Servo sends with every request to that model.
 An absent key sends nothing, and a knob here wins over the same key in `extra_body`.

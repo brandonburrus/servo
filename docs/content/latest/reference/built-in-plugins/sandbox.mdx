@@ -388,6 +388,20 @@ not asked about either. `permissions.approval.headless` decides:
 settings, and [`/sandbox`](/reference/slash-commands/sandbox/) shows the policy, the
 lists, and every rerun the session was allowed.
 
+To let a scripted run write to one build folder and reach one host:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "approval": {
+      "headless": "always",
+      "roots": ["/Users/you/build"],
+      "hosts": ["registry.npmjs.org:443"]
+    }
+  }
+}
+```
+
 ### Lines that read a secret
 
 Commands in the sandbox cannot reach the keychain, so a `!` line that names
@@ -554,6 +568,17 @@ project-narrowing rules in [config.json](/reference/configuration/sandbox-and-pe
 and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys.
 The plugin declares no settings of its own, and unknown keys are rejected. See
 [config.json](/reference/configuration/sandbox-and-permissions/#sandbox).
+
+```jsonc title="~/.servo/config.json"
+{
+  "sandbox": {
+    "network": {
+      "mode": "allowlist",
+      "allow": ["registry.npmjs.org:443"]
+    }
+  }
+}
+```
 
 ## Related
 

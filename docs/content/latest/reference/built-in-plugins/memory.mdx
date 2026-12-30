@@ -108,6 +108,14 @@ included, and change nothing there. Without a sandbox, a command can change thes
 
 ## Settings
 
+To approve what the model wants to remember, before it counts:
+
+```jsonc title="~/.servo/config.json"
+{
+  "memory": { "approve": "model" }
+}
+```
+
 | Key | Type | Default | Set in | Meaning |
 |---|---|---|---|---|
 | `memory.approve` | string | `none` | Your config only | Whose changes wait until you approve them in `/memory`: `none`, `model`, `reflection` for those learned from a [finished session](/reference/built-in-plugins/reflection/), or `both`. |

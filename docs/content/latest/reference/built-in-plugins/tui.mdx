@@ -332,6 +332,21 @@ The `tui` config block is shared with the `servo run` stream. See
 [config.json](/reference/configuration/terminal/#tui) for full types and
 validation rules.
 
+To see everything a turn does, and hear a bell when Servo needs you:
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": {
+    "transcript_verbosity": "full",
+    "bash_verbosity": "output",
+    "notifications": {
+      "method": "bell",
+      "on": ["needs_you", "error"]
+    }
+  }
+}
+```
+
 | Key | Default | Behavior |
 |---|---|---|
 | `bash_verbosity` | `"command"` | How much of a command block appears by default: `description`, `command`, or `output`. Failed commands always show output. `servo run --bash-verbosity LEVEL` overrides this for one run. |

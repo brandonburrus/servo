@@ -181,6 +181,29 @@ When a service asks for a wait of 10 seconds or less, Servo waits and tries once
 
 ## Settings
 
+To search with Tavily, with the key in an environment variable:
+
+```jsonc title="~/.servo/config.json"
+{
+  "search": {
+    "strategy": "tavily",
+    "tavily": { "api_key_env": "TAVILY_API_KEY" }
+  }
+}
+```
+
+Or with a SearXNG server of your own:
+
+```jsonc title="~/.servo/config.json"
+{
+  "search": {
+    "strategy": "searxng",
+    "searxng": { "url": "https://search.example.com" },
+    "page_service": false
+  }
+}
+```
+
 | Key | Type | Default | Set in |
 |---|---|---|---|
 | `search.strategy` | string | none | Your config only |
