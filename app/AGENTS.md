@@ -19,7 +19,6 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 - **A command that the page may call is named in `shell/build.rs` and in `shell/capabilities/main.json`.**
 - **Nothing may flicker or jump.** A row keeps its identity while it changes, what is above the view keeps its place, and
   sending a message does not scroll.
-
 - **The panel over other apps has no `servo rpc`.** It holds the quick window and the menu of the item in the menu bar (`ui/Quick.tsx`, `shell/src/quick.rs`). The main window's page
   knows and does all of it (`model/quick.ts`), so that page has to go on while its window is closed.
 
