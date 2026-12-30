@@ -109,12 +109,13 @@ sandbox.
 
 ## Plugins made for GitHub Copilot
 
-Their skills, agents, commands, and MCP servers work as above. These parts do not, and
+Their skills, agents, commands, hooks, and MCP servers work as above. These parts do not, and
 the list before you install names them under `Not loaded`:
 
 - Copilot extensions, such as canvases, which are small apps for Copilot itself. A plugin that has
   nothing else cannot be installed.
-- Hooks, rules, and language servers.
+- Rules and language servers.
+- Hooks for an event that Servo does not have, and hooks for Windows only.
 - The model an agent asks for. It runs on the model that you use.
 
 ## What its hooks can do
@@ -126,6 +127,11 @@ never approve a command that you would have been asked about.
 Some hooks want more than that: to ask you first, or to change the command. Servo
 then does not run the command, and the model reads what the hook wanted. Running
 the command unchanged would skip a check that the plugin was made for.
+
+When a hook made for GitHub Copilot fails before a command, Servo does not run the
+command, as Copilot does not. If a plugin's hook is broken, this stops every command
+until you turn the plugin off with `servo plugin disable`. One that takes too long lets
+the command run.
 
 Plugins made for Claude Code often have hooks for its other tools, such as `Edit`.
 Servo has only a shell, so those would never run. The list before you install names

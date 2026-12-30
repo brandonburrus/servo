@@ -76,6 +76,8 @@ pub(super) fn read(root: &Path, manifest: &str, version: &str) -> Result<Content
     read_servers(root, version, &mut contents);
     copilot::add_namespace(root, &mut contents);
     read_hooks(root, version, &mut contents);
+    // After the others, whose approval goes by their order.
+    copilot::add_hooks(root, &mut contents);
     contents.programs_and_dependencies(root);
     // The format has no `bin/` for the shell, so those are files like any others.
     contents.programs.clear();
