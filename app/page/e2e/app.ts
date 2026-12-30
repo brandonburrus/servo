@@ -74,12 +74,13 @@ export class App {
     await this.host.gone;
     this.shell.close();
   }
-  /** Load the page anew, as when the app is opened again. */
-  async again() {
+  /** Load the page anew, as when the app is opened again. `early` runs before the app shows anything. */
+  async again(early?: () => Promise<void>) {
     await this.page.go("about:blank");
     await this.host.close();
     await this.host.gone;
     await this.page.go(this.url);
+    await early?.();
     await this.box(FIELD);
   }
   /** Show the window for the settings, which is the same page, in place of the main one. */

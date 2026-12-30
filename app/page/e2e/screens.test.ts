@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { look, wait } from "./app";
 import { covered, crooked } from "./level";
@@ -27,11 +28,12 @@ async function open(query: string) {
   await wait(400);
 }
 /** Click on the first `css` in view. It is there soon, or the test fails. */
-async function click(css: string) {
-  for (let n = 0; ; n += 1) {
-    const at = await page.run(look, css, null, true);
+async function click(css: string, text: string | null = null) {
+  const giveUp = Date.now() + 10_000;
+  for (;;) {
+    const at = await page.run(look, css, text, true);
     if (at) return page.click(at);
-    if (n > 100) throw new Error(`never: a click reaches ${css}`);
+    if (Date.now() > giveUp) throw new Error(`never: a click reaches ${css}`);
     await wait(20);
   }
 }
@@ -75,10 +77,30 @@ test("each part of the side panel", async () => {
     if (scene === "files") await click('button[aria-label="Show the side panel"]');
     else if (await page.run(look, 'button[aria-label="Show the side panel"]', null, false)) await click('button[aria-label="Show the side panel"]');
     for (const n of [1, 2, 3]) {
-      await click(`aside .segs .sg:nth-child(${n})`);
+      await click(`aside .segs .sg:nth-of-type(${n})`);
       await isLevel(`part ${n} of the panel in ${scene}`);
     }
   }
+});
+
+// The browser comes with a branch of its own.
+const HAS_BROWSER = existsSync(new URL("../src/ui/Web.tsx", import.meta.url));
+test.skipIf(!HAS_BROWSER)("the browser in the side panel", async () => {
+  await open("scene=page");
+  await click('button[aria-label="Show the side panel"]');
+  await click("aside .segs .sg", "Browser");
+  await isLevel("what there is to open");
+  await click(".wnew .lrow", "localhost");
+  await isLevel("a page");
+  await click('.wad button[aria-label="More"]');
+  await isLevel("the menu of a page", true);
+  await page.press("Escape");
+  await click(".wad .wcm");
+  await isLevel("a page that is annotated");
+  await click('aside button[aria-label="New tab"]');
+  await isLevel("two tabs");
+  await click('button[aria-label="Browse in the whole window"]');
+  await isLevel("the browser in the whole window");
 });
 
 test("each page of the settings", async () => {

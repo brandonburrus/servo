@@ -4,22 +4,21 @@ import { covered } from "./level";
 
 const SIDEBAR = 'nav[aria-label="Sessions"] [data-id]';
 
-test("every button in view can be clicked, at each size of the window", () =>
-  inApp({ replies: [{ run: ["echo hello"] }, { text: "Hello." }], files: { "a.md": "# A\n" } }, async (app) => {
-    await app.send("Hi");
-    await app.says("Hello.");
-    for (const panel of [false, true]) {
+for (const panel of [false, true]) {
+  test(`every button in view can be clicked, at each size of the window${panel ? " with the panel" : ""}`, () =>
+    inApp({ replies: [{ run: ["echo hello"] }, { text: "Hello." }], files: { "a.md": "# A\n" } }, async (app) => {
+      await app.send("Hi");
+      await app.says("Hello.");
       if (panel) app.shell.menu("files");
       for (const width of [1500, 1280, 1000, 780]) {
         await app.page.size(width, 760);
         await app.frames(25);
-        expect(await app.page.run(covered), `at ${width}${panel ? " with the panel" : ""}`).toEqual([]);
+        expect(await app.page.run(covered), `at ${width}`).toEqual([]);
         const [all, own] = await app.page.run(() => [document.documentElement.scrollWidth, innerWidth]);
         expect(all, `the page fits at ${width}`).toBeLessThanOrEqual(own!);
       }
-      await app.page.size(1280, 860);
-    }
-  }));
+    }));
+}
 
 test("each menu opens with a click, and closes with Escape and with a click beside it", () =>
   inApp({ replies: [{ text: "Hello." }] }, async (app) => {
