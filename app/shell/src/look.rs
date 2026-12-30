@@ -29,6 +29,7 @@ const LEAST_BLUR: f64 = 0.06;
 /// The names of the windows.
 pub const MAIN: &str = "main";
 pub const SETTINGS: &str = "settings";
+const SETTINGS_TITLE: &str = "Settings";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -87,25 +88,35 @@ impl Look {
         });
     }
 
-    /// How strong the blur is. It goes away with the ground that the owner takes from the window.
-    fn blur(&self) -> f64 {
-        let (all, usual) = if self.glass {
+    /// How strong the blur is by itself, and how solid the window then is.
+    fn usual(&self) -> (f64, f64) {
+        if self.glass {
             (UNDER_GLASS, SOLID.0)
         } else {
             (1.0, SOLID.1)
-        };
+        }
+    }
+
+    /// How strong the blur is. It goes away with the ground that the owner takes from the window.
+    fn blur(&self) -> f64 {
+        let (all, usual) = self.usual();
         let solid = self.page.get("solid").and_then(Value::as_f64);
         (all * (solid.unwrap_or(usual) / usual).min(1.0)).max(LEAST_BLUR)
     }
 
-    /// Give the blur of every window its strength, which Tauri has no way to say.
+    /// Give the blur of every window its strength, which Tauri has no way to say. The settings keep all
+    /// of theirs, since they stand over the main window, whose text would show through.
     fn fade(&self, app: &AppHandle) -> tauri::Result<()> {
-        let strength = self.blur();
+        let (strength, usual) = (self.blur(), self.usual().0);
         app.run_on_main_thread(move || {
             let Some(main) = MainThreadMarker::new() else {
                 return;
             };
             for window in NSApplication::sharedApplication(main).windows() {
+                let strength = match window.title().to_string() == SETTINGS_TITLE {
+                    true => usual,
+                    false => strength,
+                };
                 for view in window.contentView().iter().flat_map(|it| it.subviews()) {
                     if let Ok(blur) = view.downcast::<NSVisualEffectView>() {
                         blur.setAlphaValue(strength);
@@ -200,7 +211,7 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
         SETTINGS,
         WebviewUrl::App(format!("index.html?settings={page}").into()),
     )
-    .title("Settings")
+    .title(SETTINGS_TITLE)
     .inner_size(940.0, 780.0)
     .min_inner_size(780.0, 480.0)
     .maximizable(false)
