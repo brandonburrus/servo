@@ -239,8 +239,9 @@ host you did not configure.
   a conversation. `openrouter`, `opencode`, and `opencode-go` serve Jev too, and ask it
   over [`systemone`](/reference/configuration/provider-apis/#the-systemone-api) without `api_by_model`.
 - **`opencode-go` is the OpenCode Go subscription**, and `opencode` is billed by use.
-  OpenCode Go wants to know which session a request belongs to, so Servo sends the
-  session's ID in `x-opencode-session`. A value under `headers` replaces it.
+  Both use the session a request belongs to for routing and caching, so Servo sends the
+  session's ID in `x-opencode-session`. A fork sends the ID of the session it was forked
+  from, to use the same cache. A value under `headers` replaces it.
 - **`copilot` needs no key.** It uses the sign-in of the
   [Copilot CLI](/reference/built-in-plugins/copilot/), which has to be installed. A key the
   entry names is used in its place.

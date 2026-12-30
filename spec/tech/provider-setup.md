@@ -49,8 +49,10 @@ request.
 
 `zai` and `zai-coding` are two choices, "Z.ai" and "Z.ai Coding Plan", because the keys do not
 work on each other's URL. `opencode` and `opencode-go`, "OpenCode" and "OpenCode Go", are two as well: the first is
-billed by use and the second is the subscription. OpenCode Go refuses a request without an
-`x-opencode-session` header, so Servo sends the session's ID in it, unless `headers` sets another value.
+billed by use and the second is the subscription. OpenCode [routes and caches](https://opencode.ai/docs/go/) by the
+`x-opencode-session` header, and OpenCode Go refuses a request without it. So Servo sends both the session's ID in it, unless
+`headers` sets another value. A fork sends the ID of the session its conversation began in (`forked_from.first`, else its
+source), because the start of its requests is cached there. The same goes for an agent started with `--fork` (`S1029`).
 
 **A gateway uses the API of the model's maker**, so a model keeps its own thinking and
 caching: Claude models use `messages`, GPT and Grok models use `responses`, and everything

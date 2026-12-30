@@ -602,7 +602,8 @@ fn a_factory_error_does_not_carry_the_credentials_it_was_handed() {
     assert!(!said.contains("Bearer [redacted]"), "{said}");
 }
 
-/// The OpenCode subscription refuses a request that does not name its conversation.
+/// OpenCode goes by the conversation to find its cache, and its subscription refuses a
+/// request that names none.
 #[test]
 fn a_provider_that_asks_which_conversation_it_is_gets_told() {
     let mut endpoint = crate::config::Endpoint {
@@ -623,6 +624,8 @@ fn a_provider_that_asks_which_conversation_it_is_gets_told() {
     assert_eq!(sent(&endpoint).as_deref(), Some("mine"));
     endpoint.headers.clear();
     endpoint.base_url = "https://opencode.ai/inference/anthropic/v1".to_owned();
+    assert_eq!(sent(&endpoint).as_deref(), Some("ses_1"));
+    endpoint.base_url = "https://api.anthropic.com/v1".to_owned();
     assert_eq!(sent(&endpoint), None);
 }
 

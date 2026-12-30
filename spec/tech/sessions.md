@@ -418,7 +418,8 @@ worktree there, after the source prefix is resolved the way a resume resolves on
 - **Lineage** is `forked_from` on the fork's `session.created` and in its `meta.json`,
   where a rebuild of the cache finds it the way it finds `parent_id`. A listing marks
   the fork `(forked)` after its title and leaves where it came from to `forked_from`
-  in `--json`. The record is shown to a person and followed by nothing: a fork has no `parent_id` and a `depth` of 0, and
+  in `--json`. The record is shown to a person, and otherwise only names the conversation to [a provider that
+  asks](provider-setup.md#defaults-by-provider): a fork has no `parent_id` and a `depth` of 0, and
   a resume reads only the fork's own log.
 
 ## Ephemeral forks

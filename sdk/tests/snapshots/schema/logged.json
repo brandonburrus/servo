@@ -4156,6 +4156,17 @@
       "description": "Where a fork was cut from: the session it copied and the turn it ends on.\n\nThe fork holds its own copy of everything before the cut, so this is lineage\nto show a person, not a reference a resume follows: a fork whose source is\ngone still resumes.",
       "type": "object",
       "properties": {
+        "first": {
+          "description": "The session the whole line of forks began with, when the source is a fork too.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "seq": {
           "description": "The `seq` of the last record copied from the source.",
           "type": "integer",

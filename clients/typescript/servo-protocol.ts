@@ -3858,6 +3858,8 @@ export type ForkedFiles =
  * gone still resumes.
  */
 export interface ForkedFrom {
+  /** The session the whole line of forks began with, when the source is a fork too. */
+  first?: SessionId | null;
   /** The `seq` of the last record copied from the source. */
   seq: number;
   /** The session the fork was copied from. */

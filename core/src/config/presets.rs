@@ -36,7 +36,8 @@ pub struct Preset {
     /// Whether `chat_completions` there takes a key that names the conversation a
     /// prompt cache belongs to.
     pub(crate) chat_cache_key: bool,
-    /// The header that has to name the conversation in each request, when it asks for one.
+    /// The header that names the conversation in each request, when it goes by one. The
+    /// OpenCode ones choose by it where a request goes, and with that what is cached.
     pub(crate) session_header: Option<&'static str>,
     /// Whether it is reached through a program that holds a sign-in of its own, so that
     /// a key is optional.
@@ -276,6 +277,7 @@ pub static PRESETS: &[Preset] = &[
         ],
         jev: OPENCODE_JEV,
         small: OPENCODE_SMALL,
+        session_header: Some("x-opencode-session"),
         ..hosted(
             "opencode",
             "OpenCode",

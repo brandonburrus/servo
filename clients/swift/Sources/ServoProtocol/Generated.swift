@@ -10825,6 +10825,8 @@ extension Servo {
     /// to show a person, not a reference a resume follows: a fork whose source is
     /// gone still resumes.
     public struct ForkedFrom: Codable, Hashable, Sendable {
+        /// The session the whole line of forks began with, when the source is a fork too.
+        public var first: Servo.SessionId?
         /// The `seq` of the last record copied from the source.
         public var seq: Swift.UInt64
         /// The session the fork was copied from.
@@ -10836,11 +10838,13 @@ extension Servo {
         public var workspace: Servo.ForkWorkspace?
 
         public init(
+            first: Servo.SessionId? = nil,
             seq: Swift.UInt64,
             sessionId: Servo.SessionId,
             turn: Swift.Int,
             workspace: Servo.ForkWorkspace? = nil
         ) {
+            self.first = first
             self.seq = seq
             self.sessionId = sessionId
             self.turn = turn
@@ -10848,6 +10852,7 @@ extension Servo {
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case first
             case seq
             case sessionId = "session_id"
             case turn

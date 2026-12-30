@@ -497,7 +497,9 @@ impl SessionPlan {
         // by the same role, so a child's prompt index names only what it can run.
         // Every provider built from this plan seeds the one boundary as it
         // resolves its key, so nothing reads a credential to set the session up.
-        let providers = prepared.providers().for_session(open.meta().id.as_str());
+        let providers = prepared
+            .providers()
+            .for_session(conversation(&open).as_str());
         let redaction = providers.redaction();
         if let Some(parent) = &parent_redaction {
             redaction.inherit_from(parent);
@@ -803,6 +805,16 @@ pub(crate) struct WireInput<'a> {
     pub(crate) offline: Arc<AtomicBool>,
 }
 
+/// The session that a provider is told the requests of `open` belong to: for a copy, the
+/// one the conversation began in, since that is where its cache is.
+pub(crate) fn conversation(open: &OpenSession) -> SessionId {
+    let meta = open.meta();
+    match &meta.forked_from {
+        Some(from) => from.began_in().clone(),
+        None => meta.id,
+    }
+}
+
 /// Recompute what a session with `role` would be wired with from `prepared`.
 pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
     let WireInput {
@@ -820,7 +832,9 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         read_only,
         offline,
     } = input;
-    let providers = prepared.providers().for_session(open.meta().id.as_str());
+    let providers = prepared
+        .providers()
+        .for_session(conversation(open).as_str());
     let redaction = providers.redaction();
     let configured = &prepared.config.permissions;
     let file_rules = if permissions.own {
