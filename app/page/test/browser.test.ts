@@ -288,6 +288,26 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
     expect(await run("click", await ref("In a frame"))).toContain('Clicked "In a frame"');
   });
 
+  it.runIf(process.env.SPEED)("is as quick as the spec wants", { timeout: 120_000 }, async () => {
+    const p95 = async (n: number, act: () => Promise<unknown>) => {
+      const took: number[] = [];
+      for (let at = 0; at < n; at += 1) {
+        const start = performance.now();
+        await act();
+        took.push(performance.now() - start);
+      }
+      return Math.round(took.sort((a, b) => a - b)[Math.ceil(n * 0.95) - 1]!);
+    };
+    await run("open", `${own}/`);
+    const send = await ref('"Send"');
+    const click = await p95(40, () => run("click", send));
+    await run("open", `${own}/long`);
+    const reading = await p95(40, () => run("read"));
+    console.info(`click to its answer: ${click} ms, read of 2,000 rows: ${reading} ms`);
+    expect(click).toBeLessThan(400);
+    expect(reading).toBeLessThan(300);
+  });
+
   it("reads and uses what an allowed site shows in a frame", async () => {
     const shop = `localhost:${siteOf(other).split(":")[1]}`;
     await run("open", `${own}/shop`);

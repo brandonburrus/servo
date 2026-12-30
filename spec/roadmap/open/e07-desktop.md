@@ -65,7 +65,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S187** — Drive embedded Chromium (CEF) with `browser`: open, read, click, type, wait, console, and network, in a tab of the Mac app that the owner sees and can take over, in the sessions that were started or resumed there. Built and tested on a Mac of GitHub's. Left are the [parts that are not built](../../tech/browser.md#not-built-yet), and trying Japanese typing and VoiceOver by hand.
   - [x] **S744** — Open a session's own servers freely and ask about every other site, held by the app and by a proxy, with passwords, files, and scripts left to the owner.
   - [x] **S745** — Give the model [pictures from a command](../../tech/browser.md#pictures-for-the-model), over every provider API, and with them `browser picture`.
-  - [ ] **S746** — Ship Chromium inside the app, open a pull request for each new stable CEF, and say when it is old ([spec](../../tech/browser.md#delivering-chromium)).
+  - [ ] **S746** — Ship Chromium inside the app and say when it is old. The daily look for a new stable CEF, with a pull request for it, is there ([spec](../../tech/browser.md#delivering-chromium)).
 - [ ] **F165 — Panels** (M17) (P3) (after `F68`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md#panels))
   - [ ] **S747** — Show the pages of MCP servers (MCP Apps), with their calls decided by the permission rules.
   - [ ] **S748** — Let a plugin add a panel through the SDK that calls the plugin, follows the session, and keeps data.

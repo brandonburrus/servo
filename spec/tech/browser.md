@@ -30,11 +30,11 @@ Everything on this page but these is built:
 
 - The mark at the place that the model clicked.
 - Downloads, which are refused.
-- The mark for an old Chromium, and the workflow that takes a new one.
+- The mark for an old Chromium.
 - In the settings: turning it off, and the list of projects with their size, cookies, and sites. A tab's menu clears the
   cookies and sign-ins of its profile.
 - Opening a session as a preview when the model uses the browser. The command works while the app has the session open.
-- Every [performance target](#performance-targets) is still to be measured.
+- Measuring the [performance targets](#performance-targets) on a Mac.
 
 ## What the owner sees
 
@@ -393,8 +393,9 @@ A dev server has to listen on a port, and the sandbox refuses that for an ordina
   it: Chromium's sandbox lets its processes read only the app that started them, so they cannot load it from elsewhere.
 - **It adds about 110 MB to the download** and 340 MB on disk, and there is one download for each processor.
 - **It is signed and notarized with the app**, as macOS wants for all that the app loads.
-- **A fix for Chromium is a new version of the app.** A workflow looks for a new stable CEF once a day and opens a pull
-  request that takes it. The owner approves the release as any other.
+- **A fix for Chromium is a new version of the app.** Dependabot looks for a new version of the package once a day, which
+  follows each stable CEF by a few days, and opens a pull request for it alone. That runs the browser's tests on a Mac,
+  as a new Chromium can bring something new that asks Google. The owner approves the release as any other.
 - **It is behind Chrome.** On 2026-12-29 the newest stable CEF 158 was from 2026-12-03. From 14 days on the tab has a mark,
   and the question about a site says how old it is.
 - **Its own sandbox stays on.** Servo never starts Chromium without it.
@@ -436,7 +437,10 @@ browser's own tests by hand (`S187`) repeat typing in Japanese and VoiceOver.
 
 ## Performance targets
 
-None of these is measured yet.
+Two were measured, on 2026-12-30 with an ordinary Chromium on a Linux machine with 4 processors in the cloud, where
+`SPEED=1 npx vitest run test/browser.test.ts -t "as quick"` in `app/page` does it again: a click to its answer takes 120 ms,
+and `read` of 2,000 buttons 331 ms, of which Chromium takes about 290 for its accessibility tree. That is over the target
+there. No Mac was measured yet.
 
 | Metric | Target | Measured by |
 |---|---|---|
