@@ -409,7 +409,8 @@ It answers on standard output with one of these:
 
 ### The Python helper
 
-Scripts can import `servo_workflow`, which reads the state and writes the answer:
+Scripts can import `servo_workflow`, which reads the state and writes the answer. It comes with Servo, and is
+[on PyPI](distribution.md#the-python-package) for editors:
 
 ```python
 from servo_workflow import run
