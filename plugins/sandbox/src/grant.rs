@@ -8,6 +8,7 @@ use servo_agent_sdk::{
     PROJECT_FILES,
 };
 
+use crate::caches::Caches;
 use crate::layout::is_shared_temp;
 
 /// The operation of a refusal the egress broker made, whose target is
@@ -30,6 +31,7 @@ pub(crate) struct Rules<'a> {
     pub write_denied_entries: &'a [PathBuf],
     pub read_deny: &'a [PathBuf],
     pub home: Option<&'a Path>,
+    pub caches: &'a Caches,
     pub policy: &'a NetworkPolicy,
 }
 
@@ -58,9 +60,17 @@ pub(crate) fn narrow_grant(rules: &Rules<'_>, denials: &[Denial]) -> Option<Capa
             if touches_unreadable(rules, operation, target) {
                 return None;
             }
-            let path = writable_folder(rules, target)?;
-            if !grant.write.contains(&path) {
-                grant.write.push(path);
+            let paths = match rules.caches.for_a_crate(target) {
+                Some(of_crate) => {
+                    let paths = of_crate?.map(|path| path.to_str().map(str::to_owned));
+                    paths.into_iter().collect::<Option<Vec<_>>>()?
+                }
+                None => vec![writable_folder(rules, target)?],
+            };
+            for path in paths {
+                if !grant.write.contains(&path) {
+                    grant.write.push(path);
+                }
             }
         } else if operation.starts_with("network-") {
             // An open network is never auto-granted: the kernel cannot narrow

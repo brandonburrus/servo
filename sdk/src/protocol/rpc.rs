@@ -29,6 +29,9 @@ mod agents;
 mod github;
 mod inspecting;
 mod library;
+mod mcp;
+mod packages;
+mod pulls;
 mod settings;
 mod voice;
 mod workspaces;
@@ -47,6 +50,20 @@ pub use library::{
     ForkSession, ForkTaken, FoundRow, FoundSessions, KeepSession, NewFork, PinSession, ReadCard,
     ReadDeletion, ReadForkChanges, ReadForkFile, RenameSession, SearchSessions, SeeSession,
     SessionCard, SessionExported, SessionRenamed, TakeFork, UntakeFork,
+};
+pub use mcp::{
+    CancelMcpSignIn, CheckMcpServer, ListMcpServers, McpArgument, McpCheckState, McpChecked,
+    McpPrompt, McpResource, McpServerInfo, McpServerRemoved, McpServerState, McpServers,
+    McpSignInPage, McpSignedIn, McpTool, RemoveMcpServer, SaveMcpServer, SignInToMcp, SignOutOfMcp,
+};
+pub use packages::{
+    ApprovePackage, ChangePackage, FindPackage, FindPackageUpdate, InstalledPackages, ListPackages,
+    PackageFinding, PackageUpdateFinding, RemovePackage, SeenPackage, SeenPackageUpdate,
+};
+pub use pulls::{
+    CheckState, ClosedIssue, CommentPlace, ListOpenPulls, OpenPull, OpenPulls, Pull, PullAnswer,
+    PullCheck, PullChecks, PullComment, PullCommit, PullFile, PullFileState, PullLabel,
+    PullLeftOut, PullReview, PullText, ReadPull, ReviewState,
 };
 pub use settings::{
     AddPrompt, AppSettings, Changelog, CheckStatus, DoctorCheck, DoctorReport, ListPrompts,
@@ -168,6 +185,8 @@ methods! {
         SetWorkspace => "workspaces.set" -> EmptyResult,
         CreateWorkspace => "workspaces.create" -> FolderRoot,
         ListPulls => "workspaces.pulls" -> BranchPulls,
+        ListOpenPulls => "pulls.list" -> OpenPulls,
+        ReadPull => "pulls.read" -> PullAnswer,
         ReadGitHub => "github.status" -> GitHubStanding,
         SignInToGitHub => "github.sign_in" -> GitHubCode,
         CancelGitHubSignIn => "github.cancel" -> EmptyResult,
@@ -203,6 +222,19 @@ methods! {
         ReadAgent => "agents.read" -> AgentText,
         WriteAgent => "agents.write" -> AgentWritten,
         DeleteAgent => "agents.delete" -> EmptyResult,
+        ListPackages => "packages.list" -> InstalledPackages,
+        FindPackage => "packages.find" -> PackageFinding,
+        FindPackageUpdate => "packages.find_update" -> PackageUpdateFinding,
+        ApprovePackage => "packages.approve" -> EmptyResult,
+        ChangePackage => "packages.set" -> EmptyResult,
+        RemovePackage => "packages.remove" -> EmptyResult,
+        ListMcpServers => "mcp.list" -> McpServers,
+        CheckMcpServer => "mcp.check" -> McpChecked,
+        SaveMcpServer => "mcp.save" -> ConfigChange,
+        RemoveMcpServer => "mcp.remove" -> McpServerRemoved,
+        SignInToMcp => "mcp.sign_in" -> McpSignInPage,
+        CancelMcpSignIn => "mcp.cancel" -> EmptyResult,
+        SignOutOfMcp => "mcp.sign_out" -> EmptyResult,
     }
     tells_servo {
         Bye => "bye",
@@ -214,6 +246,7 @@ methods! {
         WorkspacesChanged => "workspaces.changed",
         FilesChanged => "files.changed",
         GitHubSignedIn => "github.signed_in",
+        McpSignedIn => "mcp.signed_in",
         VoiceProgress => "voice.progress",
         VoiceText => "voice.text",
         VoiceLevel => "voice.level",

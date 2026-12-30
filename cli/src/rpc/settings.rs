@@ -64,7 +64,7 @@ impl App {
     }
 
     /// Set `key` in the project at `cwd`, or take it out.
-    fn change_project(
+    pub(super) fn change_project(
         &self,
         cwd: Option<&Path>,
         key: &str,

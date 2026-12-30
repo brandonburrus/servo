@@ -346,6 +346,9 @@ pub struct RunItem {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// Whether somebody with no say in the project wrote it, or what it is about.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_stranger: bool,
 }
 
 impl RunItem {
@@ -356,6 +359,7 @@ impl RunItem {
             title: title.into(),
             text: None,
             url: None,
+            by_stranger: false,
         }
     }
 
@@ -368,6 +372,12 @@ impl RunItem {
     #[must_use]
     pub fn with_url(mut self, url: impl Into<String>) -> Self {
         self.url = Some(url.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_by_stranger(mut self, by_stranger: bool) -> Self {
+        self.by_stranger = by_stranger;
         self
     }
 
