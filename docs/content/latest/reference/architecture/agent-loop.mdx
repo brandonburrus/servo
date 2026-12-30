@@ -142,12 +142,13 @@ Limits apply per command:
   its bytes are still counted, while the result names the cap warning.
 - Binary output is detected and reported rather than pasted into the transcript.
 
-A call that would leave a process running is not run. That is one that uses
-`nohup`, or that sends something to the background with `&` and has no `wait`,
-`kill`, `pkill`, or `killall` later in the line. The model is told to use
-[`job start`](/reference/built-in-plugins/jobs/#the-job-command), whose processes Servo
-lists, logs, and stops with the session. Commands you run yourself are never turned
-down this way, and neither is anything when the jobs plugin is off.
+A call that would leave a process running is not run. That is one that uses `nohup`, or that sends
+something to the background with `&` and has no `wait`, `kill`, `pkill`, or `killall` later in the
+line. The model is told to use [`job start`](/reference/built-in-plugins/jobs/#the-job-command), whose
+processes Servo lists, logs, and stops with the session.
+
+Commands you run yourself are never turned down this way, and neither is anything when the jobs plugin
+is off.
 
 Timed-out, interrupted, and signalled commands are recorded as failures with the
 outcome named. Every call starts a fresh `bash -c` process, so the working
@@ -201,11 +202,13 @@ Variables that Servo or the sandbox sets, such as `SESSION`, `PAGER`, and `TMPDI
 set again for every command, and the session's own commands stay first on `PATH`. A
 withheld key stays withheld even when a command exports it.
 
-Some variables are never kept because they can run code before the command or change how
-it is read: `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_COMPAT`,
-`POSIXLY_CORRECT`, `PS4`, `CDPATH`, `LOCPATH`, and every `LD_*` and `DYLD_*` variable.
-`LC_ALL`, `LC_CTYPE`, and `LANG` are kept only when they are empty, `C`, `POSIX`, or
-name UTF-8, such as `en_US.UTF-8`.
+Some variables are never kept because they can run code before the command or change how it is read:
+
+`BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_COMPAT`, `POSIXLY_CORRECT`, `PS4`, `CDPATH`, `LOCPATH`,
+`LD_*`, `DYLD_*`
+
+`LC_ALL`, `LC_CTYPE`, and `LANG` are kept only when they are empty, `C`, `POSIX`, or name UTF-8, such as
+`en_US.UTF-8`.
 
 ## What a plugin can change
 

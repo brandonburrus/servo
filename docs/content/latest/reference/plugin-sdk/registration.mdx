@@ -202,20 +202,20 @@ pub struct SettingsLayer {
 }
 ```
 
-`ConfigScope::as_str()` returns `user` or `project`. `file` is the file that
-supplied the layer, and `settings` is the plugin's block in that file without
-the keys the host reserves (`disabled`, `hook_timeout_s`, `command`, and
-`args`). Project layers appear only for a trusted project. The host attaches
-layers with `PluginConfig::with_extension(layers)`, which a test can use the same
-way with the `host` feature.
+- `ConfigScope::as_str()` returns `user` or `project`.
+- `file` is the file that supplied the layer.
+- `settings` is the plugin's block in that file without the keys the host reserves (`disabled`, `hook_timeout_s`, `command`, and
+  `args`).
 
-`HostContext` says where the session is: `cwd()`, `project_root()`,
-`project_trusted()`, `home()`, and `servo_home()`. Each location is optional,
-and a plugin given none should contribute as if nothing were there. Read the
-workspace from it, never from the process: a resumed or child session runs
-somewhere other than where the process started. `project_trusted()` is the trust
-store's answer for the project root and its current content digest; register
-content from the project's own files only when it is true.
+Project layers appear only for a trusted project. The host attaches layers with `PluginConfig::with_extension(layers)`, which a
+test can use the same way with the `host` feature.
+
+`HostContext` says where the session is: `cwd()`, `project_root()`, `project_trusted()`, `home()`, and `servo_home()`. Each
+location is optional, and a plugin given none should contribute as if nothing were there. Read the workspace from it, never from
+the process: a resumed or child session runs somewhere other than where the process started.
+
+`project_trusted()` is the trust store's answer for the project root and its current content digest. Register content from the
+project's own files only when it is true.
 
 `project_identity()` is the folder to keep a project's data under: the main checkout of a repository, for every
 worktree that the repository lists, and otherwise the project's own folder. `project_refused()` is true when
@@ -249,24 +249,25 @@ unpriced one. A price stated in config replaces the catalog's for that model
 entirely, and the cache rates stated under `caching` refine whichever price is
 returned.
 
-A `Pricing` is a base set of `Rates` and a list of `Tier` s. `Rates` holds
-`input_micros_per_mtok` and `output_micros_per_mtok`, whole micro-USD per
-million tokens, and optional `cache_read_micros_per_mtok` and
-`cache_write_micros_per_mtok`; `cache_read_micros()` and `cache_write_micros()`
-give the rate that applies, the input rate when the cache rate is `None`.
+A `Pricing` is a base set of `Rates` and a list of `Tier`s. `Rates` holds whole micro-USD per million tokens:
+
+- `input_micros_per_mtok` and `output_micros_per_mtok`
+- optional `cache_read_micros_per_mtok` and `cache_write_micros_per_mtok`
+
+`cache_read_micros()` and `cache_write_micros()` give the rate that applies, the input rate when the cache rate is `None`.
 
 A `Tier` has `over_input_tokens` and the `Rates` a request pays when its
 `input_tokens` is more than that, for every token of the request.
 `Pricing::rates_for(input_tokens)` returns the rates that apply to a request,
 `rates()` the base rates, and `tiers()` the tiers in ascending order.
 
-`Pricing::per_mtok(input_usd, output_usd)` builds a flat one and returns a
-`PricingError` for a negative, non-finite, or too-large rate, `with_tiers` and
-`with_cache_rates` (taking `CacheRates`) add the rest, and
-`cost_usd(input_tokens, output_tokens)` prices a reply with every input token at
-the input rate; a plugin that prices the cache splits `input_tokens` itself, as
-the budgeting plugin does. `Pricing` is `Clone` and not `Copy`, because the
-tiers are shared.
+- `Pricing::per_mtok(input_usd, output_usd)` builds a flat one, and returns a `PricingError` for a negative, non-finite, or
+  too-large rate.
+- `with_tiers` and `with_cache_rates` (taking `CacheRates`) add the rest.
+- `cost_usd(input_tokens, output_tokens)` prices a reply with every input token at the input rate. A plugin that prices the cache
+  splits `input_tokens` itself, as the budgeting plugin does.
+
+`Pricing` is `Clone` and not `Copy`, because the tiers are shared.
 
 `PriceCatalog` is the shared, cheap-to-clone set of catalog prices that
 `PriceTable::with_catalog` takes. The table is taken when the plugin registers,
@@ -377,12 +378,12 @@ to repeat and must not rely on being called once per process. Within a session
 Servo registers the same plugin instance again, so a plugin can hand something
 from one registration to the next.
 
-`warning` reports something about this plugin's contributions without failing
-startup, such as a configured item it skipped, and takes both the message and a
-specific hint for resolving it. The host prints startup warnings as
-`<id> plugin: <message>` and carries each warning's hint with it; a reload
-carries the warning into its report. Keep it to one line per kind of problem; a
-plugin's own listing is the place for detail.
+`warning` reports something about this plugin's contributions without failing startup, such as a configured item it skipped. It
+takes both the message and a specific hint for resolving it. Keep it to one line per kind of problem; a plugin's own listing is the
+place for detail.
+
+The host prints startup warnings as `<id> plugin: <message>` and carries each warning's hint with it; a reload carries the warning
+into its report.
 
 A provider factory registers the `api` id that `providers.*.api` selects:
 

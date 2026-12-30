@@ -133,10 +133,14 @@ the provider's cache, as after a compaction.
 | `system_prompt_sha256`, `system_prompt_blob` | The new system prompt. |
 | `system_prompt_layout` | What it is made of: `cwd`, `sections` as `{id, start, end}` byte ranges of the text, and `parts`. |
 
-Each part is `{block, kind?, name, hash?}`. `kind` is what the part is, such as `skill`, and is
-absent for a whole block. `hash` is the first 16 hex digits of its text's SHA-256, or `entries`
-for a block that is compared by its entries. In the `prompt_changes` of a message, the kind
-`working folder` names the folder the session now works in, and the one it left without a `hash`.
+Each part is `{block, kind?, name, hash?}`:
+
+- `kind` is what the part is, such as `skill`, and is absent for a whole block.
+- `hash` is the first 16 hex digits of its text's SHA-256, or `entries` for a block that is compared by its
+  entries.
+
+In the `prompt_changes` of a message, the kind `working folder` names the folder the session now works in,
+and the one it left without a `hash`.
 
 #### `session.renamed`
 
@@ -717,9 +721,14 @@ recorded about a result. `plugin` is the plugin whose hook recorded the entry.
 }
 ```
 
-A call of `memory` records the kind `notes`. Its `data` is a list with one entry for each note it touched: `did`
-(`loaded`, `saved`, `changed`, or `removed`), `name`, `about`, and `true` in `everywhere` for a note of
-every project and in `waits` for a change that waits for your approval.
+A call of `memory` records the kind `notes`. Its `data` is a list with one entry for each note it touched:
+
+| Field | Value |
+|---|---|
+| `did` | `loaded`, `saved`, `changed`, or `removed` |
+| `name`, `about` | The note's name and what it is about |
+| `everywhere` | `true` for a note of every project |
+| `waits` | `true` for a change that waits for your approval |
 
 Strings in `data` are redacted. One call records at most 16 KiB of annotations as JSON. An
 entry that does not fit is left out, with a `session.warning` under the plugin's ID.
@@ -963,13 +972,15 @@ An answer was taken back. It has `kind?`, `pattern?`, and `access?`, as in
 
 #### Local port grants
 
-`grant.requested` carries `grant_id`, optional `call_id`, a typed `request` (`{type: "listen",
-ports, command}`, with the command redacted), and optional `agent`. `grant.resolved` carries
-`grant_id`, the `decision` (`deny`, `once`, `session`, or `project`), and `by` (`user`, `policy`,
-or `hook`). A session answer is folded from its request and resolution and is left out of a
-fork's copied records; a project answer lives in `~/.servo/grants.json`. An unanswered request
-is closed `deny` by `policy` on resume or fork. `grant.forgotten` has `port?`, absent when every
-session grant was taken back.
+| Event | Fields |
+|---|---|
+| `grant.requested` | `grant_id`, optional `call_id`, a typed `request` (`{type: "listen", ports, command}`, with the command redacted), and optional `agent` |
+| `grant.resolved` | `grant_id`, the `decision` (`deny`, `once`, `session`, or `project`), and `by` (`user`, `policy`, or `hook`) |
+| `grant.forgotten` | `port?`, absent when every session grant was taken back |
+
+A session answer is folded from its request and resolution and is left out of a fork's copied records. A
+project answer lives in `~/.servo/grants.json`. An unanswered request is closed `deny` by `policy` on resume
+or fork.
 
 #### What let a line run
 
