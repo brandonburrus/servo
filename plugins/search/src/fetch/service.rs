@@ -32,7 +32,7 @@ impl Reads for Pages {
         let access = self.0.access(session.as_ref(), &held).await?.ok()?;
         let service = access.service();
         let request = page_request(&access, address.as_str());
-        if matches!(access, Access::Server(_)) {
+        if matches!(access, Access::Server(_) | Access::Trial) {
             return None;
         }
         let name = service.name();
@@ -46,7 +46,7 @@ impl Reads for Pages {
                 let why = match failure {
                     Failure::Limit => "its limit is reached".to_owned(),
                     Failure::Key => "it did not accept the key".to_owned(),
-                    Failure::NoJson => "its reply could not be read".to_owned(),
+                    Failure::NoJson | Failure::Network => "its reply could not be read".to_owned(),
                     Failure::NoAnswer(why) => {
                         return Some(Err(format!("{name} was asked too, but {why}.")));
                     }
@@ -102,7 +102,7 @@ fn read(service: Service, reply: &Value) -> Option<(Option<String>, String)> {
             let page = first()?;
             (page, "text", page.get("title"))
         }
-        Service::Searxng => return None,
+        Service::Searxng | Service::Trial => return None,
     };
     // Firecrawl reads the page of an error too, and says so beside it.
     let status = page.pointer("/metadata/statusCode").and_then(Value::as_u64);

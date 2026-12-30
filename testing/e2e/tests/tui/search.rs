@@ -1,5 +1,6 @@
-//! The first web search of a session: Servo asks for a service, searches with it, and keeps
-//! it, or stops search when the owner wants none.
+//! The first web search of a session: Servo asks how to search, sets a service up, and keeps
+//! it, or stops search when the owner wants none. No test takes the free trial, which would ask
+//! the real one.
 
 use std::io::{BufRead as _, BufReader};
 use std::net::TcpListener;
@@ -64,7 +65,10 @@ fn the_first_search_sets_a_service_up_that_later_sessions_have() {
     let mut surface = open(&workspace, &mock);
     surface.type_at("look axum up\r");
     surface.wait_for("The model wants to search for: axum shutdown");
+    surface.wait_for("use them to train models.");
     surface.wait_for("Esc Not in this session");
+    answer(&mut surface, "\x1b[B\r");
+    surface.wait_for("Choose the service that gets your searches.");
     answer(&mut surface, "\x1b[B\x1b[B\x1b[B\r");
     surface.wait_for("Set up web search: SearXNG");
     surface.wait_for("Enter Check");
@@ -111,7 +115,9 @@ fn a_key_is_masked_and_esc_goes_back_and_then_stops_search() {
     workspace.succeeds(&mock, &["trust", "grant"]);
     let mut surface = open(&workspace, &mock);
     surface.type_at("look axum up\r");
-    surface.wait_for("Set up web search");
+    surface.wait_for("The model wants to search for: axum");
+    answer(&mut surface, "\x1b[B\r");
+    surface.wait_for("Choose the service that gets your searches.");
     answer(&mut surface, "\r");
     surface.wait_for("Make a key at https://app.tavily.com and paste it here.");
     surface.wait_for("Paste it here");
@@ -119,6 +125,8 @@ fn a_key_is_masked_and_esc_goes_back_and_then_stops_search() {
     surface.wait_for("21 characters");
     assert!(!surface.screen.text().contains("pasted-key"));
     surface.type_at("\x1b");
+    surface.wait_for("Choose the service that gets your searches.");
+    answer(&mut surface, "\x1b");
     surface.wait_for("The model wants to search for: axum");
     answer(&mut surface, "\x1b");
     surface.wait_for("I could not look it up.");

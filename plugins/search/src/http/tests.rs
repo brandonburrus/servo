@@ -237,6 +237,8 @@ async fn a_service_with_a_key_is_only_asked_over_https() {
     for service in [Service::Tavily, Service::Firecrawl, Service::Exa] {
         assert!(service.address().starts_with("https://"));
     }
-    let client = web.client("https://a.com").expect("a client");
-    assert!(client.get("http://127.0.0.1:9/").send().await.is_err());
+    for service in [Service::Exa, Service::Trial] {
+        let client = web.client(service, "https://a.com").expect("a client");
+        assert!(client.get("http://127.0.0.1:9/").send().await.is_err());
+    }
 }

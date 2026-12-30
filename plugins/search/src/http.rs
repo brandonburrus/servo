@@ -1,16 +1,17 @@
 //! Asking a service, and what can go wrong.
 
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER};
 use reqwest::{Client, RequestBuilder, Response, StatusCode, redirect};
-
 use serde_json::Value;
 
 use crate::arguments::Query;
 use crate::services::{self, Access, Request, Sends, Service};
 use crate::text::Found;
+use crate::trial;
 
 /// How long a service has for one reply, from the connection to its last byte.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -27,6 +28,8 @@ const AGENT: &str = concat!("servo-agent/", env!("CARGO_PKG_VERSION"));
 pub(crate) enum Failure {
     /// The allowance is used up, or searches come too fast.
     Limit,
+    /// The free trial does not work from this network.
+    Network,
     /// The key was not accepted.
     Key,
     /// The SearXNG server does not give JSON.
@@ -41,23 +44,32 @@ pub(crate) struct Web {
     /// One client for `https` alone, and one that also takes `http`.
     secure: OnceLock<Option<Client>>,
     open: OnceLock<Option<Client>>,
+    /// The one for the free trial, which refuses some networks over IPv6.
+    trial: OnceLock<Option<Client>>,
     /// Where every service with a key is, in a test.
     #[cfg(test)]
     pub(crate) stand_in: Option<String>,
 }
 
 impl Web {
-    fn client(&self, address: &str) -> Option<&Client> {
+    fn client(&self, service: Service, address: &str) -> Option<&Client> {
         let secure = address.starts_with("https:");
         let build = || {
-            Client::builder()
+            let client = Client::builder()
                 .https_only(secure)
                 .redirect(redirect::Policy::none())
-                .user_agent(AGENT)
-                .build()
-                .ok()
+                .user_agent(AGENT);
+            let client = match service {
+                Service::Trial => client.local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
+                _ => client,
+            };
+            client.build().ok()
         };
-        let kept = if secure { &self.secure } else { &self.open };
+        let kept = match (service, secure) {
+            (Service::Trial, _) => &self.trial,
+            (_, true) => &self.secure,
+            (_, false) => &self.open,
+        };
         kept.get_or_init(build).as_ref()
     }
 
@@ -79,12 +91,20 @@ impl Web {
         query: &Query,
     ) -> Result<Vec<Found>, Failure> {
         let request = services::request(access, query).ok_or(Failure::Key)?;
-        let reply = self.ask(access, request).await?;
-        services::results(access.service(), &reply, query.limit).ok_or_else(unreadable)
+        let body = self.send(access, request).await?;
+        let service = access.service();
+        if service == Service::Trial {
+            return trial::results(&body, query.limit);
+        }
+        services::results(service, &read(&body)?, query.limit).ok_or_else(unreadable)
     }
 
     /// The reply to `request`, which is one for the service of `access`.
     pub(crate) async fn ask(&self, access: &Access, request: Request) -> Result<Value, Failure> {
+        read(&self.send(access, request).await?)
+    }
+
+    async fn send(&self, access: &Access, request: Request) -> Result<Vec<u8>, Failure> {
         let service = access.service();
         let address = self.address(access);
         let (patience, most) = match request.is_page {
@@ -92,13 +112,14 @@ impl Web {
             false => (PATIENCE, REPLY_MAX),
         };
         let client = self
-            .client(&address)
+            .client(service, &address)
             .ok_or_else(|| Failure::NoAnswer("Servo could not start a connection".to_owned()))?;
         let address = format!("{address}{}", request.path);
         let mut call = match &request.sends {
             Sends::Json(body) => client
                 .post(address)
                 .header(CONTENT_TYPE, "application/json")
+                .header(ACCEPT, "application/json, text/event-stream")
                 .body(body.to_string()),
             Sends::Parameters(parameters) => client.get(address).query(parameters),
         };
@@ -107,7 +128,9 @@ impl Web {
         }
         let again = call.try_clone();
         let (mut status, mut wait, mut body) = answer(call, patience, most).await?;
-        if status == StatusCode::TOO_MANY_REQUESTS
+        // The trial's limit does not pass in seconds.
+        if service != Service::Trial
+            && status == StatusCode::TOO_MANY_REQUESTS
             && let Some(wait) = wait.take()
             && let Some(again) = again
         {
@@ -116,17 +139,24 @@ impl Web {
         }
         match status.as_u16() {
             200 => {}
+            403 if service == Service::Trial => return Err(Failure::Network),
             403 if service == Service::Searxng => return Err(Failure::NoJson),
             // A page can be one that the service does not open.
             403 if request.is_page => {
                 return Err(Failure::NoAnswer("it refused this page".to_owned()));
             }
-            401 | 403 if service != Service::Searxng => return Err(Failure::Key),
+            401 | 403 if !matches!(service, Service::Searxng | Service::Trial) => {
+                return Err(Failure::Key);
+            }
             code if service.is_limit(code) => return Err(Failure::Limit),
             code => return Err(Failure::NoAnswer(format!("it answered with HTTP {code}"))),
         }
-        serde_json::from_slice(&body).map_err(|_| unreadable())
+        Ok(body)
     }
+}
+
+fn read(body: &[u8]) -> Result<Value, Failure> {
+    serde_json::from_slice(body).map_err(|_| unreadable())
 }
 
 fn unreadable() -> Failure {

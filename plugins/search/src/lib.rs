@@ -1,7 +1,9 @@
 //! Web search: pages that match a query, through a service that the owner chose.
 //!
-//! The model has two commands. `fetch` reads one page, and needs nothing. `search` finds them. The first search of an owner who chose no service
-//! asks for one, and for its key, and then runs. A search goes to that service and to no
+//! The model has two commands. `fetch` reads one page, and needs nothing. `search` finds
+//! them. The first search of an owner who chose no service offers Exa's free trial, or to set
+//! up a service of their own, and then runs. When the limit of the trial is reached, the search
+//! waits until they set one up or go on without. A search goes to the chosen service and to no
 //! other, and what comes back is data that nobody vouches for.
 
 use std::sync::Arc;
@@ -26,6 +28,7 @@ mod settings;
 mod setup;
 mod state;
 mod text;
+mod trial;
 
 /// The plugin id, which is also the config entry it is switched off under.
 pub const ID: &str = "search";
