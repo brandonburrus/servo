@@ -14,6 +14,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0076](0076-the-prompt-states-nothing-that-changes-by-itself.md)
 **Amends**: [ADR-0101](0101-a-change-made-in-a-session-applies-at-once.md)
+**Amended by**: [ADR-0154](0154-a-session-keeps-its-prompt-in-another-folder.md)
 
 ## Context
 

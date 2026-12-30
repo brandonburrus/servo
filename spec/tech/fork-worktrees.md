@@ -126,8 +126,8 @@ has, and that ignored files were not copied.
 
 - With the `macos` sandbox the source folder is not writable from the fork. Without one, only this
   message keeps the model away from it.
-- The system prompt names the new folder, so the first request reads nothing from the cache, and
-  newer Claude models lose [earlier thinking](provider-apis.md#thinking). `--here` avoids both.
+- The fork keeps its source's system prompt, and [a message](agent-loop.md#a-prompt-that-changes) names the new folder. So its
+  first request reads the conversation from the cache, and Claude's [earlier thinking](provider-apis.md#thinking) stays.
 - Permission answers are not copied, and the mode is, as [permissions](permissions.md) says.
 
 ## Bringing work back

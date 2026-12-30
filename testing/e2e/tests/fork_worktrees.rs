@@ -131,6 +131,18 @@ fn a_fork_gets_a_worktree_with_the_files_as_they_are_now() {
     assert!(result.contains(&worktree.display().to_string()), "{result}");
     assert!(result.contains("unstaged\ntwo\nuntracked\n"), "{result}");
     work.succeeds(&mock, &["run", &resume, "and again"]);
+    // What its source sent comes first and unchanged, so the provider has it cached.
+    let (sources, forks) = (mock.requests_to("start"), mock.requests_to("another way"));
+    let (first, next) = (&sources[0], &forks[0]);
+    assert_eq!(first["tools"], next["tools"]);
+    assert_eq!(first["prompt_cache_key"], next["prompt_cache_key"]);
+    assert!(messages(next).starts_with(messages(first)), "{next}");
+    let moved = format!("You now work in {}.", worktree.display());
+    let after: Vec<String> = messages(next)[messages(first).len()..]
+        .iter()
+        .map(text)
+        .collect();
+    assert!(after.iter().any(|said| said.contains(&moved)), "{after:?}");
     let requests = mock.requests_to("and again");
     let told: Vec<String> = messages(&requests[0])
         .iter()

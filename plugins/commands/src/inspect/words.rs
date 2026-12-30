@@ -498,10 +498,15 @@ pub(super) fn said(step: &InspectedStep, task: bool, agent: impl Fn(&str) -> Str
 }
 
 /// The names of what a message says has changed in the system prompt.
-fn changed(parts: &[PromptPart]) -> String {
-    let named = parts.iter().filter(|part| part.kind.is_some());
+pub(super) fn changed(parts: &[PromptPart]) -> String {
+    let folder = |part: &PromptPart| part.kind.as_deref() == Some(PromptPart::FOLDER);
+    // Where it worked before is not gone, and the message itself says it.
+    let named = parts
+        .iter()
+        .filter(|part| part.kind.is_some() && !(folder(part) && part.hash.is_none()));
     let mut names: Vec<String> = named
         .map(|part| match part.hash {
+            Some(_) if folder(part) => format!("now works in {}", display_safe(&part.name)),
             Some(_) => display_safe(&part.name).into_owned(),
             None => format!("{} (removed)", display_safe(&part.name)),
         })

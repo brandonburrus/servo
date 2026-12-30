@@ -135,7 +135,8 @@ the provider's cache, as after a compaction.
 
 Each part is `{block, kind?, name, hash?}`. `kind` is what the part is, such as `skill`, and is
 absent for a whole block. `hash` is the first 16 hex digits of its text's SHA-256, or `entries`
-for a block that is compared by its entries.
+for a block that is compared by its entries. In the `prompt_changes` of a message, the kind
+`working folder` names the folder the session now works in, and the one it left without a `hash`.
 
 #### `session.renamed`
 
@@ -1238,7 +1239,7 @@ warning without one is shown as a plain message.
 | `hook_continue_limit` | `pre_turn_end` hooks had kept a turn going five times, and one of them still was not satisfied. |
 | `mention_unread` | Files named with `@` could not be read. Right after the `user.message`, with each name and reason. |
 | `plugin`, `telemetry.export`, `logging.file` | A child session's startup warnings, in the child's log. The last two also when telemetry or the log file fails later. |
-| `prompt_cache` | A resume starts the provider's prompt cache cold. Or the endpoint's `system_fingerprint` changed between two replies, in a session whose caching mode is not `none`. |
+| `prompt_cache` | The first request after a resume cannot use the provider's prompt cache. The message says why. Or the endpoint's `system_fingerprint` changed between two replies, in a session whose caching mode is not `none`. |
 | `reasoning_effort` | A level is sent that no source lists for the model, once per model. Or the endpoint rejected one, and the session went back to the level before it. |
 | `refusal` | The reply ended as a refusal. |
 | `review_kept` | What a [permission review](#permissionreviewed) was asked could not be saved. |

@@ -8320,9 +8320,8 @@ async fn a_resume_on_another_prompt_says_the_cache_starts_cold() {
         panic!("one warning: {said:?}");
     };
     assert!(
-        message.contains("system prompt differs")
-            && message.contains("invalidated in full")
-            && message.contains("cache miss"),
+        message.starts_with("the system prompt changed, so")
+            && message.contains("cannot use the provider's prompt cache"),
         "{message}"
     );
 }
@@ -8378,27 +8377,27 @@ fn a_new_encoder_version_is_a_cause_only_for_the_same_api() {
             },
         )
     };
-    let prompt = crate::hash::sha256_hex(b"p");
-    let causes = |events: &[servo_agent_sdk::Event], api: &str, version: Option<u32>| {
-        super::resume_cache_causes(events, None, &prompt, api, version)
+    let encoded = |events: &[servo_agent_sdk::Event], api: &str, version: Option<u32>| {
+        let mut set = settings(std::path::Path::new("/w"));
+        set.api = api.to_owned();
+        let reopened =
+            super::StandingPrompt::reopen(reload_prompt("p"), events, None, &set, version);
+        !reopened
+            .cold
+            .contains(&super::standing_prompt::ENCODER_CHANGED)
     };
     let log = [request("chat_completions", 3)];
-    let moved = causes(&log, "chat_completions", Some(4));
-    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert!(!encoded(&log, "chat_completions", Some(4)));
+    assert!(encoded(&log, "chat_completions", Some(3)));
     assert!(
-        moved[0].contains("version 4") && moved[0].contains("not the 3"),
-        "{moved:?}"
-    );
-    assert!(causes(&log, "chat_completions", Some(3)).is_empty());
-    assert!(
-        causes(&log, "chat_completions", None).is_empty(),
+        encoded(&log, "chat_completions", None),
         "an unresolved provider has no encoder version to compare yet"
     );
     assert!(
-        causes(&log, "messages", Some(9)).is_empty(),
+        encoded(&log, "messages", Some(9)),
         "another dialect has no version to compare"
     );
-    assert!(causes(&[], "chat_completions", Some(4)).is_empty());
+    assert!(encoded(&[], "chat_completions", Some(4)));
     assert_eq!(super::cache_reset_note(&[]), None);
 }
 
@@ -8445,7 +8444,9 @@ async fn a_reload_that_changes_the_prompt_says_the_cache_is_invalidated_in_full(
     };
     assert!(
         note.message.starts_with("the system prompt changed, so")
-            && note.message.contains("invalidated in full")
+            && note
+                .message
+                .contains("cannot use the provider's prompt cache")
             && !note.hint.is_empty(),
         "{note:?}"
     );

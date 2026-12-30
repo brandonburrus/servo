@@ -999,6 +999,9 @@ pub struct PromptPart {
 }
 
 impl PromptPart {
+    /// The [`kind`](Self::kind) of the part whose name is the folder the session works in.
+    pub const FOLDER: &'static str = "working folder";
+
     /// The part `name` of `block`.
     #[must_use]
     pub fn new(

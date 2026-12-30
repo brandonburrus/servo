@@ -1945,3 +1945,20 @@ fn a_hooks_text_names_the_hook() {
         assert_eq!(row.title.as_deref(), Some(title));
     }
 }
+
+#[test]
+fn a_change_of_folder_names_the_new_one_and_calls_nothing_removed() {
+    use servo_agent_sdk::protocol::PromptPart;
+    let part = |kind: &str, name: &str, hash: Option<&str>| {
+        PromptPart::new("b", Some(kind.to_owned()), name, hash.map(str::to_owned))
+    };
+    let parts = [
+        part(PromptPart::FOLDER, "/trees/otter", Some("1")),
+        part("skill", "deploy", None),
+        part(PromptPart::FOLDER, "/repo", None),
+    ];
+    assert_eq!(
+        super::words::changed(&parts),
+        "now works in /trees/otter, deploy (removed)"
+    );
+}

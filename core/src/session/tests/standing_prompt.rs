@@ -347,15 +347,105 @@ async fn a_message_that_an_edit_took_out_is_told_again() {
 }
 
 #[tokio::test]
-async fn a_session_in_another_directory_gets_a_prompt_that_names_it() {
+async fn a_session_in_another_directory_keeps_its_prompt_and_is_told_the_directory() {
+    let mut bench = Bench::new(prompt_in("/one", ONE));
+    let first = bench.send("hello").await;
+    bench.resume(prompt_in("/two", TWO));
+    let second = bench.send("go on").await;
+    assert!(goes_on(&first, &second));
+    let [text] = told(&second)[..] else {
+        panic!("one message: {second:?}");
+    };
+    assert!(
+        text.contains("You now work in /two.") && text.contains("no longer work in /one:"),
+        "{text}"
+    );
+    assert!(text.ends_with("New skill:\n- b: two"), "{text}");
+
+    // It is told once, and what was told is in the log.
+    bench.resume(prompt_in("/two", TWO));
+    let third = bench.send("and on").await;
+    assert!(goes_on(&second, &third));
+    assert_eq!(told(&third).len(), 1);
+
+    // Back where it was, which the prompt says and the last message does not.
+    bench.resume(prompt_in("/one", TWO));
+    let fourth = bench.send("back").await;
+    assert!(goes_on(&third, &fourth));
+    let [_, text] = told(&fourth)[..] else {
+        panic!("two messages: {fourth:?}");
+    };
+    assert!(
+        text.contains("You now work in /one.") && text.contains("no longer work in /two:"),
+        "{text}"
+    );
+    assert_eq!(
+        bench.count(|it| matches!(
+            it,
+            EventPayload::Warning { .. } | EventPayload::PromptRenewed { .. }
+        )),
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_compaction_in_another_directory_writes_a_prompt_that_names_it() {
     let mut bench = Bench::new(prompt_in("/one", ONE));
     bench.send("hello").await;
-    bench.reload(prompt_in("/one", TWO)).await;
+    bench.resume(prompt_in("/two", ONE));
     bench.send("go on").await;
-    bench.resume(prompt_in("/two", TWO));
+    bench.compact();
     let request = bench.send("and on").await;
-    assert_eq!(request.system_prompt, prompt_in("/two", TWO).text());
+    assert_eq!(request.system_prompt, prompt_in("/two", ONE).text());
     assert!(told(&request).is_empty(), "{:?}", told(&request));
+}
+
+/// A person can do nothing with a warning that names the wrong cause.
+#[tokio::test]
+async fn a_resume_that_cannot_keep_the_prompt_says_why() {
+    let warned = |bench: &Bench| {
+        let events = bench.events();
+        let said = events.iter().find_map(|event| match &event.payload {
+            EventPayload::Warning { code, message, .. } if code == "prompt_cache" => {
+                Some(message.clone())
+            }
+            _ => None,
+        });
+        said.expect("a warning")
+    };
+    let mut bench = Bench::new(prompt_with(ONE));
+    bench.send("hello").await;
+    bench.blobs = Arc::default();
+    bench.resume(prompt_with(TWO));
+    let said = warned(&bench);
+    assert!(said.starts_with("the stored system prompt"), "{said}");
+
+    let mut bench = Bench::new(prompt_with(ONE));
+    bench.send("hello").await;
+    let reopened = |caching, encoder| {
+        let mut set = settings(bench.cwd.path());
+        set.reasoning.caching = caching;
+        let events = bench.events();
+        let recorded = servo_agent_sdk::Transcript::from_events_ref(events.iter());
+        crate::session::StandingPrompt::reopen(
+            prompt_with(ONE),
+            &events,
+            recorded.session(),
+            &set,
+            encoder,
+        )
+        .cold
+    };
+    use crate::config::CacheMode::{Markers, Prefix};
+    assert_eq!(
+        reopened(Markers, None),
+        ["the cache markers were turned on or off"]
+    );
+    assert_eq!(
+        reopened(Prefix, Some(u32::MAX)),
+        ["this version of Servo writes requests in another way"]
+    );
+    assert!(reopened(Prefix, None).is_empty());
 }
 
 /// A log from before layouts were kept cannot say what its prompt was made of.

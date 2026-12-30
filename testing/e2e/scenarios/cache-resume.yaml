@@ -38,8 +38,8 @@ expect:
     - exit: 0
       stdout_contains:
         - '"code":"prompt_cache"'
-        - the system prompt differs from the one the last request sent
-        - invalidated in full
+        - the `job` command was turned on or off
+        - "cannot use the provider's prompt cache"
         - no jobs
     - exit: 0
       stdout_contains: ["session.resumed", "no cache to lose"]

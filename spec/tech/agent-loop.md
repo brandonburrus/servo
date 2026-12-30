@@ -284,21 +284,22 @@ The plugin-system spec owns the ordering rule, the duplicate-name and reserved-n
 
 ### A prompt that changes
 
-A session goes on with the prompt it has when a `/reload`, a change in `/config` or `/plugin`, or a resume renders another one
-([ADR-0142](../adr/0142-a-session-keeps-its-prompt-and-is-told-what-changed.md)). A new prompt would lose the provider's cache of the whole
+A session goes on with the prompt it has when a `/reload`, a change in `/config` or `/plugin`, or a resume renders another one, also in another folder
+([ADR-0142](../adr/0142-a-session-keeps-its-prompt-and-is-told-what-changed.md), [ADR-0154](../adr/0154-a-session-keeps-its-prompt-in-another-folder.md)). A new prompt would lose the provider's cache of the whole
 conversation, and [Claude's earlier thinking](provider-apis.md#on-messages-nothing-before-it-may-change) with it.
 
 - **The difference is one message.** Before each request the session compares what the model knows with what a prompt rendered now would say. If they
   differ, it commits a `developer.message` with `quiet` and `prompt_changes`, ahead of the message that opens the turn. A plugin's
   [entries](plugin-system.md) are listed as new, changed, or gone. A context file or a rule that always applies is sent whole, and so is a
-  block without entries or one that was not there.
+  block without entries or one that was not there. A session that was moved, or forked into a worktree, is told its folder first.
 - **What the model knows** is the parts of the prompt in force, from the newest `system_prompt_layout` in the log, and then the `prompt_changes` of each
   message after it that no context edit took out. Two changes that cancel out before the next message are not mentioned.
-- **The words around the entries are not compared**, and `core.base` is not either, the closing line included. A session keeps those it began with. The user's own `session.output_instructions` are compared.
+- **The words around the entries are not compared**, and `core.base` is not either, the closing line included, except for the folder it names, which the layout has as `cwd`. A session keeps those it began with. The user's own `session.output_instructions` are compared.
 - **The prompt is written anew** when nothing before the conversation or in it can be kept: the first reply that the last request carried was summarized or
-  dropped, as a compaction does; the cache markers were turned on or off; the definition of `bash` changed; or, on a resume, the encoder version or
-  the folder is another, `job` came or went (which changes `bash`), or the log holds no layout or no text of the prompt. While a session runs this is a `prompt.renewed`, and on a resume it is
+  dropped, as a compaction does; the cache markers were turned on or off; the definition of `bash` changed; or, on a resume, the encoder version is
+  another, `job` came or went (which changes `bash`), or the log holds no layout or no text of the prompt. While a session runs this is a `prompt.renewed`, and on a resume it is
   part of `session.resumed`. Messages with `prompt_changes` that the model still reads are dropped with it.
 - **A session that has asked nothing yet** takes the new prompt at once. So does one whose prompt somebody else rendered, as an agent started with a copy of its parent's conversation has.
 - **A `/btw` copy asks with the prompt in force** and tells its model nothing new.
-- Nothing is shown to the person. [`/inspect`](surfaces.md) has the message as `Servo told the agent what changed`, and `servo session export` leaves it out.
+- **A cache that is lost all the same is a warning** (`prompt_cache`), unless the caching mode is `none`. It names the cause: the cache markers, the encoder, `job`, or a log that lacks the prompt or its layout.
+- Nothing else is shown to the person. [`/inspect`](surfaces.md) has the message as `Servo told the agent what changed`, and `servo session export` leaves it out.
