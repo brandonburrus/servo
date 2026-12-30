@@ -301,8 +301,8 @@ export function Tools({ browser, tool }: { browser: Browser; tool: Tool }) {
           </button>
         ))}
       </Segments>
-      <span className="wsaid cut" style={{ color: "var(--dim)" }}>{TOOLS.find(([it]) => it === tool)![3]}</span>
-      <button type="button" className="ch sml wdn" data-clear onClick={() => browser.marksWith(null)}>Done</button>
+      <span className="wsaid whint cut" style={{ color: "var(--dim)" }}>{TOOLS.find(([it]) => it === tool)![3]}</span>
+      <button type="button" className="ch sml" data-clear onClick={() => browser.marksWith(null)}>Done</button>
     </>
   );
 }

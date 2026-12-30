@@ -124,7 +124,7 @@ function Foot({ at, browser, leaf, tool }: { at: Conversation; browser: Browser;
   if (!it && !canMark) return null;
   return (
     <div className={`wbar ${it?.isNeed && !tool ? "need" : ""}`}>
-      {leaf && isUnseen(leaf) && <button type="button" className="ch sml wshare" onClick={() => browser.share(leaf)}><Ui of="eye" size={15} />Share with Servo</button>}
+      {leaf && isUnseen(leaf) && <button type="button" className="ch sml wshare" onClick={() => browser.share(leaf)}>Share with Servo</button>}
       {canMark && (
         <button type="button" className={`ch sml wcm ${tool ? "on" : ""}`} aria-pressed={!!tool} title="Annotate the page  ⇧⌘M" onClick={() => browser.marksWith(tool ? null : "element")}>
           <Ui of="mouse-pointer-2" size={15} />Annotate

@@ -137,7 +137,7 @@ test.skipIf(!HAS_BROWSER)("the row under a page has its buttons first, and what 
   const row = () => page.run(() => {
     const row = document.querySelector<HTMLElement>(".wbar")!;
     const { left, right } = row.getBoundingClientRect();
-    const seen = [...row.querySelectorAll<HTMLElement>("button,.wsaid")].filter((it) => it.checkVisibility() && it.offsetWidth);
+    const seen = [...row.querySelectorAll<HTMLElement>("button,.wsaid")].filter((it) => it.checkVisibility({ visibilityProperty: true }) && it.offsetWidth);
     return {
       has: seen.map((it) => it.innerText.trim() || it.title),
       isInside: seen.every((it) => it.getBoundingClientRect().left >= left && it.getBoundingClientRect().right <= right),
@@ -145,7 +145,7 @@ test.skipIf(!HAS_BROWSER)("the row under a page has its buttons first, and what 
       annotate: Math.round(row.querySelector(".wcm")!.getBoundingClientRect().left - left),
     };
   });
-  for (const width of [700, 540, 400]) {
+  for (const width of [800, 700, 600, 540, 400]) {
     await open("scene=page");
     await page.run((width) => localStorage.setItem("panel", String(width)), width);
     await open("scene=page");
@@ -156,15 +156,16 @@ test.skipIf(!HAS_BROWSER)("the row under a page has its buttons first, and what 
     const before = await row();
     expect(before.has, `at ${width}`).toEqual(["Share with Servo", "Annotate", "Only you see this tab"]);
     expect(before.isInside, `at ${width}`).toBe(true);
-    expect(before.cut.every((it) => it.includes("wsaid"))).toBe(true);
+    expect(before.cut, `nothing is cut at ${width}`).toEqual([]);
     await isLevel(`the row under a page at ${width}`);
     await click(".wbar .wcm");
     await wait(300);
     const during = await row();
     expect(during.isInside, `annotating at ${width}`).toBe(true);
-    expect(during.has.slice(0, 3), `annotating at ${width}`).toEqual([...(width > 500 ? ["Share with Servo"] : []), "Annotate", "Element", "Area"].slice(0, 3));
-    if (width > 500) expect(during.annotate, "it stays under the pointer").toBe(before.annotate);
-    expect(during.cut.every((it) => it.includes("wsaid"))).toBe(true);
+    expect(during.has.slice(0, 3), `annotating at ${width}`).toEqual([...(width > 550 ? ["Share with Servo"] : []), "Annotate", "Element", "Area"].slice(0, 3));
+    if (width > 550) expect(during.annotate, "it stays under the pointer").toBe(before.annotate);
+    expect(during.has.at(-1)).toBe("Done");
+    expect(during.cut, `nothing is cut at ${width}`).toEqual([]);
     await isLevel(`the row while annotating at ${width}`);
   }
   await page.run(() => localStorage.removeItem("panel"));
