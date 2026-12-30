@@ -732,8 +732,6 @@ programs, in [`hosts/`](../../testing/e2e/tests/hosts/main.rs), and combinations
 
 ## Out of scope
 
-- **Attaching from another computer** (`F137`). The same connection can run over SSH, with no new
-  server and no new login.
 - **Cloud sessions** (`F138`). They also need a machine, credentials, and a way to move files.
 - **Schedules and triggers** (`F100`). They start sessions with what is defined here.
 - **A surface that can only watch.** `servo session wait --progress` follows a run in plain text. A screen

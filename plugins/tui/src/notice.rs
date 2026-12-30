@@ -14,6 +14,7 @@ use std::io::IsTerminal;
 use std::sync::OnceLock;
 
 use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::{Machine, SessionId};
 
 use crate::view::plain_feedback;
 
@@ -34,22 +35,29 @@ pub(crate) fn hint(palette: &Palette, text: impl Display) -> String {
 /// The parting line: `Resume with:` and the command to type, the command and the
 /// id it carries in the accent, because the one thing a reader has to copy should
 /// not be the least marked thing on the line.
-pub(crate) fn resume(palette: &Palette, id: impl Display) -> String {
-    naming(
-        palette,
-        "Resume with: ",
-        format_args!("servo session resume {id}"),
+pub(crate) fn resume(palette: &Palette, id: &SessionId, machine: Option<&Machine>) -> String {
+    naming(palette, "Resume with: ", resumes(id, machine))
+}
+
+/// The command that opens the session `id` again, which is on `machine` if it is not on this
+/// one.
+fn resumes(id: &SessionId, machine: Option<&Machine>) -> String {
+    machine.map_or_else(
+        || format!("servo session resume {id}"),
+        |machine| machine.comes_back(id),
     )
 }
 
 /// The parting line for a session that goes on: `words`, how to come back to it, and the
 /// command to type, marked as [`resume`] marks it.
-pub(crate) fn come_back(palette: &Palette, words: &str, id: impl Display) -> String {
-    naming(
-        palette,
-        &format!("{words} Come back with: "),
-        format_args!("servo session resume {id}"),
-    )
+pub(crate) fn come_back(
+    palette: &Palette,
+    words: &str,
+    id: &SessionId,
+    machine: Option<&Machine>,
+) -> String {
+    let words = format!("{words} Come back with: ");
+    naming(palette, &words, resumes(id, machine))
 }
 
 /// A line that ends by naming a command to type: the prose stays plain and the

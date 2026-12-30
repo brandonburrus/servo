@@ -29,8 +29,8 @@ use ratatui::widgets::Clear;
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{
     AgentInfo, AgentSent, AgentState, BrowserSource as _, CommandLevel, Error, Event, EventPayload,
-    HelpEntry, ModelNames, PageAct, PageAnswer, PageChoice, PageField, PagePart, PageQuestion,
-    Result, SessionId, StreamItem, TranscriptVerbosity, read_only_mark,
+    HelpEntry, Machine, ModelNames, PageAct, PageAnswer, PageChoice, PageField, PagePart,
+    PageQuestion, Result, SessionId, StreamItem, TranscriptVerbosity, read_only_mark,
 };
 use tokio::sync::oneshot;
 
@@ -163,6 +163,8 @@ pub(crate) struct Screen {
     transcript: TranscriptVerbosity,
     look: Look,
     names: ModelNames,
+    /// The machine they work on, when it is not this one.
+    machine: Option<Arc<Machine>>,
 }
 
 /// Now, in milliseconds since the Unix epoch, which is the clock agents are timed on.
@@ -198,6 +200,7 @@ impl Screen {
             transcript: app.transcript,
             look: app.look.clone(),
             names: app.names.clone(),
+            machine: app.machine.clone(),
         }
     }
 
@@ -573,6 +576,7 @@ impl Screen {
         app.transcript = self.transcript;
         app.look = self.look.clone();
         app.names = self.names.clone();
+        app.machine = self.machine.clone();
         self.opened = Some(Opened {
             id: agent.id.clone(),
             app: Box::new(app),

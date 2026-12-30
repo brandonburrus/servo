@@ -217,8 +217,6 @@ fn tui() -> Vec<Arc<dyn Plugin>> {
 
 /// A surface this build can start, and the slash commands it can offer.
 pub(crate) struct Surface {
-    /// The frontend id the surface started under.
-    pub(crate) id: String,
     /// The frontend registered under the requested id.
     pub(crate) frontend: Arc<dyn Frontend>,
     /// Every slash command the build's plugins registered, in load order.
@@ -259,7 +257,6 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
         .find(|registered| registered.item().id() == id)
         .cloned()
         .map(|registered| Surface {
-            id: id.to_owned(),
             frontend: registered.into_item(),
             commands,
             prompt_adornments,

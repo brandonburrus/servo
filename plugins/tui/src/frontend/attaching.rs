@@ -9,7 +9,9 @@ use std::task::Poll;
 use std::time::Duration;
 
 use futures::FutureExt as _;
-use servo_agent_sdk::{Attachment, Input, SessionHandle, Warning, display_safe, grouped, joined};
+use servo_agent_sdk::{
+    Attachment, Input, Machine, SessionHandle, Warning, display_safe, grouped, joined,
+};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -153,7 +155,15 @@ impl Reading {
 }
 
 /// Where `session` says that a file may be read from.
-fn places(session: &dyn SessionHandle) -> Places {
+fn places(session: &dyn SessionHandle, machine: Option<&Machine>) -> Places {
+    if let Some(machine) = machine {
+        // A name that starts in the session's folder is none of this machine's.
+        return Places {
+            folder: None,
+            denied: Some(machine.read_denied.clone()),
+            home: std::env::home_dir(),
+        };
+    }
     Places {
         folder: session.cwd(),
         denied: session.read_denied(),
@@ -173,7 +183,7 @@ impl Attended<'_> {
         for (read, wanted) in wanted {
             match wanted {
                 Wanted::Paths(paths) => {
-                    let places = places(&**self.session);
+                    let places = places(&**self.session, app.machine.as_deref());
                     self.reading.paths(read, paths, places);
                 }
                 Wanted::Clipboard => match Tool::choose(&Surroundings::read(&on_path)) {
@@ -197,6 +207,7 @@ impl Attended<'_> {
             return self.send_on(outgoing);
         }
         let read = mentions.clone();
+        let machine = self.shared.app().machine.clone();
         self.begins(
             Job::Attach {
                 outgoing: Some(outgoing),
@@ -207,7 +218,7 @@ impl Attended<'_> {
         self.on_a_thread(
             |_| Ran::Attached(Vec::new()),
             |_, session| async move {
-                let places = places(&*session);
+                let places = places(&*session, machine.as_deref());
                 let read = read.iter().map(|mention| find(mention, &places));
                 Ran::Attached(read.collect())
             },

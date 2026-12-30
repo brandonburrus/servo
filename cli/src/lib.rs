@@ -21,6 +21,7 @@ mod deleting;
 mod docs;
 mod doctor;
 mod driver;
+mod far;
 mod forks;
 mod github_cmd;
 mod hint;
@@ -76,7 +77,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_core::{ConfigOverride, LoadedConfig, ProjectConfigPolicy, TuiConfig, TuiStart};
+use servo_agent_core::{
+    ConfigOverride, LoadedConfig, ProjectConfigPolicy, ProjectWalk, TuiConfig, TuiStart,
+    load_sandbox_config,
+};
 use servo_agent_sdk::{
     ConfigAdmin, Error, Frontend, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable,
     ResumeTarget, SessionControl, SessionId, SessionSource, SessionSurfaces, Sessions,
@@ -811,6 +815,10 @@ fn surface(
     needs: Needs,
     mut overrides: Vec<ConfigOverride>,
 ) -> ExitCode {
+    if let Some(machine) = &terminal.on {
+        let ran = surface_on(machine, id, &terminal, absent, needs, overrides);
+        return ran.map_or_else(usage, ExitCode::from);
+    }
     if terminal.sessions && !lists_on_screen() {
         return usage(Fail::new(
             "the list of sessions needs a terminal",
@@ -875,22 +883,11 @@ fn surface(
     {
         start.news = automation::news();
     }
-    // The commands go in before the surface can accept a typed line, so a
-    // `/name` line always has somewhere to go.
-    chosen.frontend.install(chosen.commands.clone());
-    chosen
-        .frontend
-        .install_prompt_adornments(chosen.prompt_adornments);
-    chosen
-        .frontend
-        .install_snippet_readers(chosen.snippet_readers);
-    let own = host::Own::of(&chosen.commands, &chosen.statuses, &chosen.dictations);
-    chosen.frontend.install_statuses(chosen.statuses);
-    chosen.frontend.install_dictations(chosen.dictations);
+    let (frontend, own) = installed(chosen);
     let manager = Arc::new(
         manager::Manager::for_surface(
             manager::Launch {
-                frontend: chosen.id,
+                frontend: id.to_owned(),
                 resume: start.resume.clone(),
             },
             overrides,
@@ -914,8 +911,7 @@ fn surface(
         _ => None,
     });
     let daily = storage::Daily::start(manager.given().overrides.clone(), opens);
-    let frontend = chosen.frontend.as_ref();
-    let ran = attend(runtime, &manager, frontend, own, start);
+    let ran = attend(runtime, &manager, frontend.as_ref(), own, start);
     daily.say(false);
     if let Some(copy) = copy.filter(|_| !manager.has_opened()) {
         sessions::drop_fork(&copy, &given);
@@ -926,15 +922,94 @@ fn surface(
         // that refusal has its own hint.
         Err(error) => match manager.unsettled_by(&error) {
             Some(fail) => usage(fail),
-            None => {
-                let said = match error {
-                    Error::Invalid(refused) => refused,
-                    other => other.to_string(),
-                };
-                usage(Fail::read(&said, "the session could not be started"))
-            }
+            None => usage(not_started(error)),
         },
     }
+}
+
+fn not_started(error: Error) -> Fail {
+    let said = match error {
+        Error::Invalid(refused) => refused,
+        other => other.to_string(),
+    };
+    Fail::read(&said, "the session could not be started")
+}
+
+/// Give the frontend what the plugins of this build contribute to it, and keep what it shows
+/// beside the contributions of a session.
+fn installed(chosen: plugins::Surface) -> (Arc<dyn Frontend>, host::Own) {
+    let frontend = chosen.frontend;
+    // The commands go in before the surface can accept a typed line, so a
+    // `/name` line always has somewhere to go.
+    frontend.install(chosen.commands.clone());
+    frontend.install_prompt_adornments(chosen.prompt_adornments);
+    frontend.install_snippet_readers(chosen.snippet_readers);
+    let own = host::Own::of(&chosen.commands, &chosen.statuses, &chosen.dictations);
+    frontend.install_statuses(chosen.statuses);
+    frontend.install_dictations(chosen.dictations);
+    (frontend, own)
+}
+
+/// Run the frontend `id` on the sessions of `machine`, which SSH reaches.
+///
+/// Nothing here reads the folder that servo was started in, and no session is opened on this
+/// machine.
+fn surface_on(
+    machine: &str,
+    id: &str,
+    terminal: &TerminalArgs,
+    absent: Fail,
+    needs: Needs,
+    overrides: Vec<ConfigOverride>,
+) -> Result<u8, Fail> {
+    let theirs = |setting: &&ConfigOverride| {
+        let first = setting.key.first().map_or("", String::as_str);
+        !matches!(first, "tui" | "theme")
+    };
+    if let Some(setting) = overrides.iter().find(theirs) {
+        return Err(Fail::new(
+            format!("-c {} cannot be used with --on", setting.key.join(".")),
+            format!("only tui and theme are set here; set it in the config on {machine}"),
+        ));
+    }
+    let attachments = run::read_attachments(&terminal.attach)?;
+    fits_one_line(&attachments)?;
+    let given = Given::from(overrides);
+    let runtime = runtime(needs)?;
+    let (chosen, tui) = frontend_for(id, absent, needs, &given)?;
+    style::adopt(&tui.theme);
+    let sources = app::sources_at(None, ProjectConfigPolicy::UserOnly, &given)?;
+    let sandbox = load_sandbox_config(&sources)?.sandbox;
+    let denied = app::read_denied(
+        &sources.env,
+        sources.servo_home().as_deref(),
+        sources.user_config.as_deref(),
+        &sandbox.read_deny,
+    );
+    // While `ssh` may still ask for something, and before anything is drawn.
+    let attached = runtime.block_on(far::Attached::to(machine, terminal))?;
+    let policy = ProjectConfigPolicy::UserOnly;
+    let (names, _) = app::names_at_policy(None, policy, &given, ProjectWalk::default());
+    let presentation = manager::presentation_of(&tui);
+    let start = FrontendStart::default()
+        .with_resume(attached.resume.clone())
+        .with_model(terminal.model.clone())
+        .with_effort(terminal.effort.clone())
+        .with_prompt(terminal.prompt.clone())
+        .with_attachments(attachments)
+        .with_presentation(presentation.clone())
+        .with_theme(tui.theme)
+        .with_machine(Some(attached.machine.clone().with_read_denied(denied)));
+    let (frontend, own) = installed(chosen);
+    let launch = manager::Launch {
+        frontend: id.to_owned(),
+        resume: None,
+    };
+    let manager = Arc::new(manager::Manager::for_surface(launch, given));
+    let host = attached.host(own, presentation, names, manager);
+    let ran = runtime.block_on(frontend.run(host, start));
+    see_out(FINISHING, || drop(runtime));
+    ran.map_err(not_started)
 }
 
 /// Sees to what a killed servo left running, and to the runs that were not to be saved, as

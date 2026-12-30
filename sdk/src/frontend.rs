@@ -174,6 +174,44 @@ pub struct FrontendStart {
     /// Whether to set up a provider when there is none, and to end after that without a
     /// session.
     pub setup: bool,
+    /// The machine that the sessions work on, when it is not this one.
+    pub machine: Option<Machine>,
+}
+
+/// Another machine, whose sessions a frontend shows. No path that such a session names is one
+/// of this machine, so the frontend reads none of them here.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Machine {
+    /// What the person calls it, as they typed it.
+    pub name: String,
+    /// The home folder there, which `~` stands for.
+    pub home: Option<PathBuf>,
+    /// What may never be attached to a message of the files of this machine, which no session
+    /// there can say.
+    pub read_denied: Vec<PathBuf>,
+}
+
+impl Machine {
+    /// The machine that the person calls `name`.
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_home => home: Option<PathBuf>,
+        with_read_denied => read_denied: Vec<PathBuf>,
+    );
+
+    /// The command that opens the session `id` of this machine again.
+    #[must_use]
+    pub fn comes_back(&self, id: &SessionId) -> String {
+        format!("servo --on {} -r {id}", self.name)
+    }
 }
 
 impl FrontendStart {
@@ -191,6 +229,7 @@ impl FrontendStart {
         with_news => news: Vec<BrowserCell>,
         with_sessions => sessions: bool,
         with_setup => setup: bool,
+        with_machine => machine: Option<Machine>,
     );
 }
 
