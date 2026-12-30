@@ -216,6 +216,86 @@ pub struct RunRequest {
     pub agent: Option<String>,
     /// The mode that is asked for. Absent for the owner's, with `manual` for `auto`.
     pub permissions: Option<PermissionMode>,
+    /// The workflow that it begins with, in place of a message.
+    pub workflow: Option<RunWorkflow>,
+}
+
+/// A workflow that a run begins with. No model starts it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct RunWorkflow {
+    pub name: String,
+    pub inputs: Vec<RunInput>,
+    /// The digest of the files that the owner approved. A run by others does not start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<Sha256Hex>,
+}
+
+impl RunWorkflow {
+    #[must_use]
+    pub fn new(name: impl Into<String>, inputs: Vec<RunInput>) -> Self {
+        Self {
+            name: name.into(),
+            inputs,
+            sha256: None,
+        }
+    }
+
+    with_fields!(with_sha256 => sha256: Option<Sha256Hex>);
+}
+
+/// What a workflow is given for one of its inputs.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct RunInput {
+    pub name: String,
+    /// One value, or the entries of a list.
+    pub values: Vec<String>,
+    /// Whether an item fills a part of it, which counts as coming from outside then. Before
+    /// there is an item, the values stand for what it will be.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_item: bool,
+}
+
+impl RunInput {
+    #[must_use]
+    pub fn new(name: impl Into<String>, values: Vec<String>) -> Self {
+        Self {
+            name: name.into(),
+            values,
+            from_item: false,
+        }
+    }
+
+    with_fields!(with_from_item => from_item: bool);
+}
+
+/// What a workflow comes to that a run would begin with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WorkflowOutlook {
+    /// The digest of its files, and of those of the workflows that it uses.
+    pub sha256: Sha256Hex,
+    /// Its steps as an outline, a line for each.
+    pub steps: Vec<String>,
+    /// Its own limits, in words.
+    pub limits: String,
+    /// When the session looks in while it runs, in words, unless it does not.
+    pub progress: Option<String>,
+}
+
+impl WorkflowOutlook {
+    #[must_use]
+    pub fn new(sha256: Sha256Hex, steps: Vec<String>, limits: impl Into<String>) -> Self {
+        Self {
+            sha256,
+            steps,
+            limits: limits.into(),
+            progress: None,
+        }
+    }
+
+    with_fields!(with_progress => progress: Option<String>);
 }
 
 impl RunRequest {
@@ -230,6 +310,7 @@ impl RunRequest {
             effort: None,
             agent: None,
             permissions: None,
+            workflow: None,
         }
     }
 
@@ -240,6 +321,7 @@ impl RunRequest {
         with_effort => effort: Option<ReasoningEffort>,
         with_agent => agent: Option<String>,
         with_permissions => permissions: Option<PermissionMode>,
+        with_workflow => workflow: Option<RunWorkflow>,
     );
 }
 
@@ -262,6 +344,8 @@ pub struct RunOutlook {
     pub reviewer: Option<String>,
     /// The model that [`RunHost::ask_model`] asks.
     pub small_model: String,
+    /// The workflow that it would begin with.
+    pub workflow: Option<WorkflowOutlook>,
 }
 
 impl RunOutlook {
@@ -276,6 +360,7 @@ impl RunOutlook {
             agent_sha256: None,
             reviewer: None,
             small_model: String::new(),
+            workflow: None,
         }
     }
 
@@ -286,6 +371,7 @@ impl RunOutlook {
         with_agent_sha256 => agent_sha256: Option<Sha256Hex>,
         with_reviewer => reviewer: Option<String>,
         with_small_model => small_model: String,
+        with_workflow => workflow: Option<WorkflowOutlook>,
     );
 }
 
@@ -296,7 +382,7 @@ pub struct StartRun {
     pub session: RunRequest,
     /// What lists call it.
     pub title: String,
-    /// The owner's words.
+    /// The owner's words. Empty for one that begins with a workflow.
     pub task: String,
     /// What starts it, for the log of the session.
     pub automation: AutomationRun,

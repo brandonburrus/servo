@@ -11,7 +11,7 @@
 //! read.
 //!
 //! After an `@` a name can also be one that a plugin [reads](servo_agent_sdk::NameSource),
-//! such as a resource of an MCP server. It goes where a file's text does. A `#` and a
+//! such as an agent. What it stands for goes where a file's text does. A `#` and a
 //! number are always a plugin's, such as an issue, and what they stand for goes after the
 //! files. With no plugin that knows them they are only words.
 //!

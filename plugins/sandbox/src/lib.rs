@@ -364,6 +364,10 @@ impl ExecChild for SandboxedChild {
         self.inner.output()
     }
 
+    fn errors(&mut self) -> Option<Box<dyn tokio::io::AsyncRead + Send + Unpin>> {
+        self.inner.errors()
+    }
+
     fn process_id(&self) -> Option<u32> {
         self.inner.process_id()
     }

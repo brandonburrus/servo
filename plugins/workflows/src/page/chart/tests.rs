@@ -137,7 +137,7 @@ async fn a_loop_has_an_arrow_back() {
         "\
 flowchart LR
   b2[\"Search<br/>for each of docs, issues\"]
-  b3[\"Count<br/>wc -l notes.md\"]
+  b3{{\"Count<br/>wc -l notes.md\"}}
   subgraph g0[\"Improve: up to 5 times\"]
     b0[\"Judge<br/>agent\"]
     b1[\"Fix<br/>agent\"]

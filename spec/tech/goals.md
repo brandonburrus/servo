@@ -129,7 +129,7 @@ What a goal waits for can go away without a turn, such as a wake that the owner 
 | `Met`, `Ended` | Nothing. The goal is over |
 
 It needs input when the model runs `goal blocked`, after the two idle turns above, and when the model was wrong about being done three times in a row. It sends the [notification](visibility.md)
-`Needs you: the goal needs input`. A session that was closed while it worked pauses the goal, and says so when it is opened again.
+`Needs you: the goal needs input`. A session that was closed while it worked, or while Servo asked at a limit, pauses the goal, and says so when it is opened again.
 
 ## Limits
 

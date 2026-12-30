@@ -270,6 +270,11 @@ export interface AgentWorktree {
    * shape, so one the owner made is left alone.
    */
   branch: string;
+  /**
+   * Whether it belongs to a run of a plugin, whose agents and commands share it. None of
+   * them removes it when it ends.
+   */
+  shared?: boolean;
   /** The checkout it was made from, as an absolute path to its root. */
   source: string;
   /** The commit its work starts after. */
@@ -1996,6 +2001,8 @@ export interface Counts {
   skills?: number;
   /** Time spent thinking. */
   thought_ms?: number;
+  /** Web pages that were read with `fetch`. */
+  web_pages?: number;
 }
 
 /**
@@ -2156,6 +2163,8 @@ export interface DiagramBox {
   id: string;
   /** The group that it is in, by its place. */
   inside?: number | null;
+  /** What does its work, which its Mermaid shows by the shape. */
+  kind?: DiagramKind;
   /** The line at its top. */
   name: string;
   /** The line under that, such as how it stands. A space goes between two cells. */
@@ -2182,6 +2191,14 @@ export interface DiagramGroup {
   /** What stands in its edge. */
   title: string;
 }
+
+/** What does the work of a box. */
+export type DiagramKind =
+  | "agent"
+  | "command"
+  /** It asks the owner. */
+  | "question"
+  | NewerWord;
 
 /** An arrow. */
 export interface DiagramLink {
@@ -3317,6 +3334,11 @@ export interface EventQuestionRequested {
   decline?: string | null;
   /** The choice that is selected first, counted from 0. */
   first?: number;
+  /**
+   * Whether it waits on when the turn that runs beside it ends, because no call of that
+   * turn asked it. The host says so.
+   */
+  is_beside?: boolean;
   multiple?: boolean;
   /** Whether a free-form answer is one line. */
   one_line?: boolean;
@@ -6386,6 +6408,8 @@ export interface PermissionCauseStart {
   about: string[];
   /** What they are asked. */
   question: string;
+  /** The same in parts, when it is a workflow. */
+  workflow?: WorkflowStart | null;
 }
 
 /** The mode is `auto`, and the reviewer did not let it run. */
@@ -7270,6 +7294,11 @@ export interface QuestionBlock {
   decline?: string | null;
   /** The choice that is selected first, counted from 0. */
   first?: number;
+  /**
+   * Whether it waits on when the turn that runs beside it ends, because no call of that
+   * turn asked it. The host says so.
+   */
+  is_beside?: boolean;
   multiple?: boolean;
   /** Whether a free-form answer is one line. */
   one_line?: boolean;
@@ -10160,6 +10189,32 @@ export interface WorkflowAt {
   step: string;
   /** Whether a step waits for a decision. */
   waits?: boolean;
+}
+
+/** An input of a `WorkflowStart`. */
+export interface WorkflowGiven {
+  /** Whether the value names files, each as `@path`. */
+  is_file?: boolean;
+  name: string;
+  value: string;
+}
+
+/** A workflow that would begin, in the parts that a surface lays out for its owner. */
+export interface WorkflowStart {
+  description: string;
+  /** The same steps as a Mermaid flowchart. */
+  diagram: string;
+  inputs?: WorkflowGiven[];
+  /** What it may use, as a sentence without its full stop. */
+  limits: string;
+  /** Its steps, a line each, with those of a group below it and two spaces further in. */
+  steps: string[];
+  /** When the session looks in on it, when it does. */
+  updates?: string | null;
+  /** What the owner has to know before a yes. */
+  warning?: string | null;
+  /** Its name, as its file has it. */
+  workflow: string;
 }
 
 /** A repository or a folder with what its owner calls it. */

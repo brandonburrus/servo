@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use servo_agent_sdk::{
     BackgroundEntry, CommittedPayload, Error, HostedJob, HostedWork, JobNews, JobPost, JobSpent,
-    JobStop, LimitReached, ReportedAgent, Result, SessionId, WorkflowState,
+    JobStop, ReportedAgent, Result, SessionId, SpendLimits, WorkflowState,
 };
 
 use super::{AgentTable, Report, Stop, Table};
@@ -46,17 +46,17 @@ impl Hosted {
         (self.job.plugin == plugin).then(|| Arc::clone(&self.job.work))
     }
 
-    /// What it has to say beside a message of the owner, while it goes on.
+    /// What it has to say beside a message of the owner, until it is over.
     pub(super) fn beside_message(&self) -> Option<String> {
-        self.is_live()
-            .then(|| self.job.work.beside_message())
-            .flatten()
+        let is_over = self.stands().state.is_over();
+        (!is_over).then(|| self.job.work.beside_message()).flatten()
     }
 
     pub(super) async fn stop(&self, why: Stop) {
         let why = match why {
             Stop::ParentEnded => JobStop::SessionEnded,
             Stop::Exiting => JobStop::Exiting,
+            Stop::Owner => JobStop::ByOwner,
             _ => JobStop::Asked,
         };
         self.job.work.stop(why).await;
@@ -104,6 +104,8 @@ pub(crate) async fn host(lineage: &Lineage, job: HostedJob) -> Result<Arc<dyn Jo
     let account = account(hosting.id(), &hosted.number.to_string());
     let tree = hosting.place().tree.clone();
     tree.join(&account, Some(hosting.id()), hosted.job.limits.into());
+    let before = &hosted.job.before;
+    tree.carry(&account, before.requests, before.tokens, before.cost_micros);
     table.hosted().insert(hosted.number, Arc::clone(&hosted));
     Ok(Arc::new(Post {
         table: Arc::downgrade(&table.0),
@@ -160,10 +162,12 @@ impl JobPost for Post {
 
     fn spent(&self) -> JobSpent {
         let used = self.tree.used(&self.account);
-        let own =
-            |reached: &LimitReached| reached.above.as_ref().is_none_or(|it| *it == self.account);
         JobSpent::new(used.requests, used.tokens, used.cost_micros)
-            .with_reached(self.tree.limit_reached(&self.account).filter(own))
+            .with_reached(self.tree.limit_reached(&self.account))
+    }
+
+    fn limit(&self, limits: SpendLimits) {
+        self.tree.join(&self.account, None, limits.into());
     }
 
     fn stands(&self, state: WorkflowState, note: Option<String>) {
@@ -184,6 +188,7 @@ impl JobPost for Post {
                     facts: news.facts,
                     words: news.words.unwrap_or_default(),
                     wakes: news.wakes,
+                    is_look: news.is_look,
                 })
             });
         self.stand(state, note);

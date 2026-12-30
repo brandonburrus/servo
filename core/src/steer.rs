@@ -119,6 +119,17 @@ impl Accepted {
     }
 }
 
+/// Input that waits to be read, as [`Steering::next`] shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Next {
+    pub(crate) text: String,
+    /// What the person typed, which `text` can hold more than.
+    pub(crate) typed: String,
+    pub(crate) names: Names,
+    pub(crate) from: Option<String>,
+    pub(crate) queue_id: Option<QueueId>,
+}
+
 /// The hand-off point shared by the session and the task that drives it.
 #[derive(Clone, Default)]
 pub(crate) struct Steering {
@@ -244,14 +255,20 @@ impl Steering {
         Ok(turn)
     }
 
-    /// The words of the oldest input still waiting with what they name, where they came
-    /// from, and what it is listed as. It goes on waiting until it is [`read`](Self::read).
-    pub(crate) fn next(&self) -> Option<(String, Names, Option<String>, Option<QueueId>)> {
+    /// The oldest input still waiting. It goes on waiting until it is [`read`](Self::read).
+    pub(crate) fn next(&self) -> Option<Next> {
         let inbox = self.inbox();
         let waits = inbox.pending.front()?;
-        let Input { text, from, .. } = &waits.input;
-        let listed = waits.queue_id.clone();
-        Some((text.clone(), waits.names(), from.clone(), listed))
+        let Input {
+            text, from, typed, ..
+        } = &waits.input;
+        Some(Next {
+            text: text.clone(),
+            typed: typed.as_ref().unwrap_or(text).clone(),
+            names: waits.names(),
+            from: from.clone(),
+            queue_id: waits.queue_id.clone(),
+        })
     }
 
     /// Take the oldest input for the turn, if it is still the one listed as `id`: a

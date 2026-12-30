@@ -55,9 +55,10 @@ impl PromptAdornment for Line {
         // Only a session that a person started has a goal.
         if session.depth() == 0
             && let Some(ctx) = session.plugin_ctx(ID)
+            && let Some(track) = self.hub.shown(&ctx)
         {
             // One that was closed with a goal says so when it is opened again.
-            self.hub.track(&ctx).say_that_it_was_closed();
+            track.say_that_it_was_closed();
         }
     }
 

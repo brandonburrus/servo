@@ -582,6 +582,8 @@ pub(crate) mod testing {
         let output = Command::new("git")
             .arg("-C")
             .arg(dir)
+            // A commit starts upkeep that goes on by itself, with a lock file among the objects.
+            .args(["-c", "maintenance.auto=false"])
             .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")

@@ -327,11 +327,10 @@ that feature is delivered.
 - "The offline suite covers acceptance criteria"
   - Held by this page and its check.
 - "The benchmark runner uses a fixed task list"
-  - `evals/benchmark/tests/test_cli.py::test_build_job_config_uses_fixed_dataset_and_model`
-  - `evals/benchmark/tests/test_pricing_events.py::test_fixed_pricing_and_cached_clamp`
-  - `evals/benchmark/tests/test_adapter.py::test_run_command_records_servo_artifacts`
-  - `evals/benchmark/tests/test_compare.py::test_committed_baseline_template_matches_the_fixed_subset`
+  - `evals/benchmark/tests/test_public.py::test_each_task_runs_as_often_with_both_agents`
+  - `evals/benchmark/tests/test_public.py::test_both_agents_get_the_same_model_time_and_effort`
 - "Results include per-task"
-  - `evals/benchmark/tests/test_report.py::test_build_report_classifies_tasks_and_aggregates`
+  - `evals/benchmark/tests/test_public.py::test_harbor_runs_both_agents`
+  - `evals/benchmark/tests/test_features.py::test_a_clear_difference_is_told_and_a_single_run_is_not`
 - "Edge cases"
-  - `evals/benchmark/tests/test_report.py::test_report_records_harbor_exception_for_infra_failure`
+  - `evals/benchmark/tests/test_public.py::test_only_what_the_agent_did_is_graded`

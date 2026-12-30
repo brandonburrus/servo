@@ -1151,6 +1151,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "ego-tree"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7bd50d24b1b75aa817bb0339cb9f2e0e664bdfab1e160a69a0fda9145b77fab2"
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1557,6 +1563,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
  "digest 0.11.3",
+]
+
+[[package]]
+name = "htmd"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "501a40656eea1339ac031895b1a4b4d4bf89c9411228a3dafe01e3db68c0e593"
+dependencies = [
+ "ego-tree",
+ "html5ever",
+]
+
+[[package]]
+name = "html5ever"
+version = "0.40.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "456a1a377e608e555d22ddab27ac0114bc7a7b4199078108e34c2aeae6c9b130"
+dependencies = [
+ "log",
+ "markup5ever",
+ "memchr",
 ]
 
 [[package]]
@@ -2255,6 +2282,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
+name = "markup5ever"
+version = "0.40.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ab3dc68ac4a0f5719e560136778c1ee716e296030d75dbd4484e37e39e3a842"
+dependencies = [
+ "log",
+ "tendril",
+ "web_atoms",
+]
+
+[[package]]
 name = "matchit"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2357,6 +2395,12 @@ checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
 ]
+
+[[package]]
+name = "new_debug_unreachable"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nix"
@@ -2812,6 +2856,45 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
+name = "phf"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "010378780309880b08997fae13be7834dba947d36393bd372f2b1556deb2a2f6"
+dependencies = [
+ "phf_shared",
+ "serde",
+]
+
+[[package]]
+name = "phf_codegen"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b585a510fb76fdebead6897982ef2a03a21d8e6cbcca904999742a4afc6ffe"
+dependencies = [
+ "phf_generator",
+ "phf_shared",
+]
+
+[[package]]
+name = "phf_generator"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aeb62e0959d5a1bebc965f4d15d9e2b7cea002b6b0f5ba8cde6cc26738467100"
+dependencies = [
+ "fastrand",
+ "phf_shared",
+]
+
+[[package]]
+name = "phf_shared"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
+dependencies = [
+ "siphasher",
+]
+
+[[package]]
 name = "pin-project"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2915,6 +2998,12 @@ checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
 ]
+
+[[package]]
+name = "precomputed-hash"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "prettyplease"
@@ -3816,7 +3905,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3871,7 +3960,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-core"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3907,7 +3996,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-e2e"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "agent-client-protocol-schema",
  "async-trait",
@@ -3931,7 +4020,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-fixture-plugin"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3941,7 +4030,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-acp"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "agent-client-protocol-schema",
  "serde",
@@ -3952,7 +4041,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-agents"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3968,7 +4057,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-auto-merge"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3982,7 +4071,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-automations"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "globset",
@@ -4000,7 +4089,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-btw"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4011,7 +4100,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-budgeting"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4025,7 +4114,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-canvas"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "serde_json",
@@ -4035,7 +4124,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-checkpoints"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4049,7 +4138,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-commands"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4061,7 +4150,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-compaction"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4074,7 +4163,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-context"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4085,7 +4174,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-context-files"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4101,7 +4190,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-copilot"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4117,7 +4206,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-github"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "reqwest 0.12.28",
@@ -4131,7 +4220,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-goals"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4145,7 +4234,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-hooks"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4163,7 +4252,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-jobs"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4177,7 +4266,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-mcp"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4204,7 +4293,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-memory"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "jiff 1.1.1",
@@ -4220,11 +4309,11 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-reflection"
-version = "0.25.0"
+version = "0.26.0"
 
 [[package]]
 name = "servo-agent-plugin-reviewer"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "serde_json",
@@ -4234,7 +4323,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-sandbox"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4251,9 +4340,13 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-search"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
+ "encoding_rs",
+ "getrandom 0.4.4",
+ "htmd",
+ "html5ever",
  "jiff 1.1.1",
  "reqwest 0.12.28",
  "schemars 1.2.3",
@@ -4266,7 +4359,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-secrets"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "apple-native-keyring-store",
  "async-trait",
@@ -4283,7 +4376,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-skills"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4298,7 +4391,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-voice"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4321,11 +4414,11 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-web"
-version = "0.25.0"
+version = "0.26.0"
 
 [[package]]
 name = "servo-agent-plugin-workflows"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4335,13 +4428,14 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "servo-agent-sdk",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
 ]
 
 [[package]]
 name = "servo-agent-plugin-worktree"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4356,7 +4450,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-sdk"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4375,7 +4469,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-testkit"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4390,7 +4484,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-tui"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4551,6 +4645,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
 
 [[package]]
+name = "siphasher"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4606,6 +4706,30 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "string_cache"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ffa8a5dbe8b3f0bbe29d4c3225daafaeead63afdc1b65fc4c01a1384166038e6"
+dependencies = [
+ "new_debug_unreachable",
+ "parking_lot",
+ "phf_shared",
+ "precomputed-hash",
+]
+
+[[package]]
+name = "string_cache_codegen"
+version = "0.11.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "928dcdf75e47626b3617a976ec205d9f057584c371c1f23b782129268d0e6edc"
+dependencies = [
+ "phf_generator",
+ "phf_shared",
+ "proc-macro2",
+ "quote",
+]
 
 [[package]]
 name = "strsim"
@@ -4722,6 +4846,15 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tendril"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5fed54709c5b3a53d09bb1c113ea4f5ceafd1e772ddcb0030a82e1d56c087b08"
+dependencies = [
+ "new_debug_unreachable",
 ]
 
 [[package]]
@@ -5448,6 +5581,18 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "web_atoms"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7572660c8890448ba236b7376f27e389c6a7e1c70195622faced601f855c0ada"
+dependencies = [
+ "phf",
+ "phf_codegen",
+ "string_cache",
+ "string_cache_codegen",
 ]
 
 [[package]]

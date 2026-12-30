@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 **Date**: 2026-12-27
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0086](0086-a-browser-the-model-drives-asks-for-each-site.md) · [ADR-0088](0088-the-linux-app-is-electron-and-needs-no-server.md)
-**Amended by**: [ADR-0150](0150-the-mac-app-is-a-tauri-app.md) · [ADR-0153](0153-the-mac-app-has-one-crate-with-unsafe-code.md)
+**Amended by**: [ADR-0150](0150-the-mac-app-is-a-tauri-app.md) · [ADR-0156](0156-the-mac-app-has-one-crate-with-unsafe-code.md)
 **Builds on**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md)
 
 ## Context

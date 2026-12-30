@@ -56,6 +56,8 @@ pub(crate) struct Request {
     /// The header with the key.
     pub(crate) key: Option<(HeaderName, HeaderValue)>,
     pub(crate) sends: Sends,
+    /// Whether it is for a whole page, which takes longer and is longer.
+    pub(crate) is_page: bool,
 }
 
 #[derive(Debug)]
@@ -134,6 +136,52 @@ impl Service {
     }
 }
 
+fn bearer(key: &SecretValue) -> Option<(HeaderName, HeaderValue)> {
+    let value = secret_header(&format!("Bearer {}", key.expose_secret()))?;
+    Some((reqwest::header::AUTHORIZATION, value))
+}
+
+/// The request for the text of the page at `address`. `None` for a server and the free trial,
+/// which read none, and for a key that no header takes.
+pub(crate) fn page_request(access: &Access, address: &str) -> Option<Request> {
+    let Access::Key(service, key) = access else {
+        return None;
+    };
+    let (path, key, body) = match service {
+        Service::Tavily => (
+            "/extract",
+            bearer(key)?,
+            // The basic depth does not run the scripts of a page.
+            json!({ "urls": [address], "extract_depth": "advanced", "format": "markdown" }),
+        ),
+        Service::Firecrawl => (
+            "/v2/scrape",
+            bearer(key)?,
+            json!({
+                "url": address,
+                "formats": ["markdown"],
+                "onlyMainContent": true,
+                "storeInCache": false,
+            }),
+        ),
+        Service::Exa => (
+            "/contents",
+            (
+                HeaderName::from_static("x-api-key"),
+                secret_header(key.expose_secret())?,
+            ),
+            json!({ "urls": [address], "text": true }),
+        ),
+        Service::Searxng | Service::Trial => return None,
+    };
+    Some(Request {
+        path,
+        key: Some(key),
+        sends: Sends::Json(body),
+        is_page: true,
+    })
+}
+
 /// The day before which nothing is wanted.
 pub(crate) fn start(since: Since) -> String {
     let start = Timestamp::now() - SignedDuration::from_hours(24 * since.days());
@@ -142,10 +190,6 @@ pub(crate) fn start(since: Since) -> String {
 
 /// The request for `query`. `None` when the key cannot be one, since no header takes it.
 pub(crate) fn request(access: &Access, query: &Query) -> Option<Request> {
-    let bearer = |key: &SecretValue| {
-        let value = secret_header(&format!("Bearer {}", key.expose_secret()))?;
-        Some((reqwest::header::AUTHORIZATION, value))
-    };
     let words = &query.words;
     Some(match access {
         Access::Key(Service::Tavily, key) => {
@@ -162,6 +206,7 @@ pub(crate) fn request(access: &Access, query: &Query) -> Option<Request> {
                 path: "/search",
                 key: Some(bearer(key)?),
                 sends: Sends::Json(body),
+                is_page: false,
             }
         }
         Access::Key(Service::Firecrawl, key) => {
@@ -174,6 +219,7 @@ pub(crate) fn request(access: &Access, query: &Query) -> Option<Request> {
                 path: "/v2/search",
                 key: Some(bearer(key)?),
                 sends: Sends::Json(body),
+                is_page: false,
             }
         }
         Access::Key(_, key) => {
@@ -191,6 +237,7 @@ pub(crate) fn request(access: &Access, query: &Query) -> Option<Request> {
                 path: "/search",
                 key: Some((name, secret_header(key.expose_secret())?)),
                 sends: Sends::Json(body),
+                is_page: false,
             }
         }
         Access::Trial => trial::request(query),
@@ -203,6 +250,7 @@ pub(crate) fn request(access: &Access, query: &Query) -> Option<Request> {
                 path: "/search",
                 key: None,
                 sends: Sends::Parameters(parameters),
+                is_page: false,
             }
         }
     })

@@ -11,11 +11,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::file::parse;
-use crate::folder::FILE;
+use crate::file::Workflow;
+use crate::flows::read_copy;
 use crate::live::Moment;
 use crate::run::{Record, Run, State};
 use crate::value::Value;
+use servo_agent_sdk::SharedWorktree;
+use servo_agent_sdk::protocol::AgentWorktree;
 
 /// Why a run ended that was cut off.
 pub(crate) const EXITED: &str = "Servo exited";
@@ -37,6 +39,59 @@ pub(crate) struct Stored {
     pub(crate) requests: u64,
     pub(crate) tokens: u64,
     pub(crate) cost_micros: Option<u64>,
+    /// How long it has worked, without the time that it waited for its owner.
+    #[serde(default)]
+    pub(crate) worked_ms: u64,
+    /// How long it was interrupted before, and since when it is now.
+    #[serde(default)]
+    pub(crate) paused_ms: u64,
+    #[serde(default)]
+    pub(crate) paused_at_ms: Option<u64>,
+    /// Whether its read-only agents are only told not to write.
+    #[serde(default)]
+    pub(crate) only_told: bool,
+    /// Which copy of the workflow it goes by, counted up by every change.
+    #[serde(default)]
+    pub(crate) copy: u32,
+    /// After how many steps the session is told how the run stands, when it said so itself: 0
+    /// for never.
+    #[serde(default)]
+    pub(crate) progress: Option<u32>,
+    /// How many steps had ended when the session was last told anything.
+    #[serde(default)]
+    pub(crate) told_at: usize,
+    /// Where the workflow was when the run started.
+    #[serde(default)]
+    pub(crate) from: Option<PathBuf>,
+    /// The worktrees that are there, by the first step in each.
+    #[serde(default)]
+    pub(crate) trees: BTreeMap<usize, Tree>,
+    /// The prepared folder of each copy that has one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) prepared: BTreeMap<PathBuf, PathBuf>,
+    /// The end of what a `setup` printed that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) setup_said: Option<String>,
+    /// What is told of those that stay after they were over.
+    #[serde(default)]
+    pub(crate) left: Vec<String>,
+}
+
+/// A worktree of a run.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Tree {
+    pub(crate) worktree: AgentWorktree,
+    /// The folder in it that stands for that of the session.
+    pub(crate) dir: PathBuf,
+}
+
+impl From<SharedWorktree> for Tree {
+    fn from(made: SharedWorktree) -> Self {
+        Self {
+            worktree: made.worktree,
+            dir: made.dir,
+        }
+    }
 }
 
 /// One time that a step ran, beside what decides the order.
@@ -44,6 +99,12 @@ pub(crate) struct Stored {
 pub(crate) struct Told {
     /// The agent, as the session calls it.
     pub(crate) agent: Option<String>,
+    /// Whether it was started before, and cut off.
+    #[serde(default)]
+    pub(crate) is_again: bool,
+    /// The copy of the workflow that it was started by.
+    #[serde(default)]
+    pub(crate) copy: u32,
     /// What the agent was told to do.
     pub(crate) task: Option<String>,
     /// The command line, with its values.
@@ -76,6 +137,51 @@ impl Stored {
             requests: 0,
             tokens: 0,
             cost_micros: None,
+            worked_ms: 0,
+            paused_ms: 0,
+            paused_at_ms: None,
+            only_told: false,
+            copy: 0,
+            progress: None,
+            told_at: 0,
+            from: None,
+            trees: BTreeMap::new(),
+            prepared: BTreeMap::new(),
+            setup_said: None,
+            left: Vec::new(),
+        }
+    }
+
+    /// After how many steps the session is told how the run stands.
+    pub(crate) fn told_every(&self, workflow: &Workflow) -> Option<u32> {
+        self.progress
+            .or(workflow.progress)
+            .filter(|every| *every > 0)
+    }
+
+    /// Go on as `run`, by the copy with this number.
+    pub(crate) fn goes_by(&mut self, run: &Run, copy: u32) {
+        self.inputs = run.inputs().clone();
+        self.record = run.record.clone();
+        self.copy = copy;
+    }
+
+    /// How long the run has taken at `now`, without the time that it was interrupted.
+    pub(crate) fn lasted_ms(&self, now: u64) -> u64 {
+        let end = self.ended_ms.or(self.paused_at_ms).unwrap_or(now);
+        end.saturating_sub(self.started_ms)
+            .saturating_sub(self.paused_ms)
+    }
+
+    /// Say that it is interrupted from now on.
+    pub(crate) fn pause(&mut self) {
+        self.paused_at_ms.get_or_insert_with(now_ms);
+    }
+
+    /// Say that it goes on, or is over.
+    pub(crate) fn unpause(&mut self) {
+        if let Some(at) = self.paused_at_ms.take() {
+            self.paused_ms += now_ms().saturating_sub(at);
         }
     }
 }
@@ -93,9 +199,13 @@ pub(crate) fn runs(state: &Path) -> PathBuf {
     state.join("runs")
 }
 
-/// The copy of the workflow in the folder of a run.
-pub(crate) fn folder(run: &Path) -> PathBuf {
-    run.join("workflow")
+/// A copy of the workflow in the folder of a run. A change makes another one, and what works
+/// goes on by its own.
+pub(crate) fn folder(run: &Path, copy: u32) -> PathBuf {
+    match copy {
+        0 => run.join("workflow"),
+        copy => run.join(format!("workflow-{copy}")),
+    }
 }
 
 /// The numbers of the runs in `runs`, the oldest first.
@@ -133,20 +243,25 @@ pub(crate) fn save(run: &Path, stored: &Stored) -> io::Result<()> {
     fs::rename(new, run.join(STATE))
 }
 
-/// Read a run that is not going. One that was, when it was written, is over since Servo
-/// exited.
+/// Read a run that is not going. One that was, when it was written, has been interrupted since
+/// Servo exited.
 pub(crate) fn load(runs: &Path, number: u32) -> io::Result<Moment> {
     let dir = runs.join(number.to_string());
     let mut stored: Stored = serde_json::from_slice(&fs::read(dir.join(STATE))?)?;
     if stored.version != VERSION {
         return Err(io::Error::other("another version of Servo wrote it"));
     }
-    let text = fs::read_to_string(folder(&dir).join(FILE))?;
-    let workflow = parse(&text).map_err(|_| io::Error::other("its workflow cannot be read"))?;
+    let workflow = read_copy(&folder(&dir, stored.copy))?;
+    let workflow = workflow.map_err(|_| io::Error::other("its workflow cannot be read"))?;
     let mut run = Run::restored(workflow, stored.inputs.clone(), stored.record.clone());
-    if matches!(run.state(), State::Running | State::Blocked) {
-        run.stop(EXITED);
+    if run.state().goes_on() {
+        run.pause(State::Interrupted, EXITED);
         stored.record = run.record.clone();
+        stored.pause();
+        // Nobody wrote down when they were cut off.
+        for told in stored.steps.values_mut() {
+            told.ended_ms.get_or_insert(told.started_ms);
+        }
     }
     Ok(Moment {
         run,
@@ -156,18 +271,28 @@ pub(crate) fn load(runs: &Path, number: u32) -> io::Result<Moment> {
     })
 }
 
-/// Whether the newest run in `runs` was going when Servo exited. It is written down as over
-/// then, so the answer is yes once.
-pub(crate) fn was_cut_off(runs: &Path) -> Option<Moment> {
+/// The newest run in `runs`, with its folder.
+pub(crate) fn last(runs: &Path) -> Option<(PathBuf, Stored)> {
+    let number = *numbers(runs).last()?;
+    let stored = load(runs, number).ok()?.stored;
+    Some((runs.join(number.to_string()), stored))
+}
+
+/// The newest run in `runs`, when it is interrupted, and whether that is news: it was going
+/// when Servo exited without a word. It is written down then, so it is news once.
+pub(crate) fn interrupted(runs: &Path) -> Option<(Moment, bool)> {
     let number = *numbers(runs).last()?;
     let dir = runs.join(number.to_string());
-    let before: Stored = serde_json::from_slice(&fs::read(dir.join(STATE)).ok()?).ok()?;
-    if !matches!(before.record.state, State::Running | State::Blocked) {
+    let moment = load(runs, number).ok()?;
+    if !moment.run.state().is_paused() {
         return None;
     }
-    let moment = load(runs, number).ok()?;
-    save(&dir, &moment.stored).ok()?;
-    Some(moment)
+    let before: Stored = serde_json::from_slice(&fs::read(dir.join(STATE)).ok()?).ok()?;
+    let is_news = before.record.state.goes_on();
+    if is_news {
+        save(&dir, &moment.stored).ok()?;
+    }
+    Some((moment, is_news))
 }
 
 #[cfg(test)]

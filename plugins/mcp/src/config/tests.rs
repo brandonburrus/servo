@@ -916,3 +916,50 @@ fn an_entry_can_be_turned_off_without_changing_what_was_approved() {
     let fail = parse(json!({ "command": "gh-mcp", "disabled": "yes" })).expect_err("refused");
     assert!(fail.problem().contains("must be true or false"), "{fail:?}");
 }
+
+/// Which servers of the project `/repo` and of the owner run outside the sandbox.
+fn outside(user: serde_json::Value, project: serde_json::Value) -> Result<Vec<String>, McpError> {
+    let settings = |scope, file: &str, value: serde_json::Value| {
+        SettingsLayer::new(scope, file, value.as_object().cloned().unwrap())
+    };
+    let config = PluginConfig::new(Map::new())
+        .with_extension(vec![
+            settings(ConfigScope::User, "/home/me/.servo/config.json", user),
+            settings(ConfigScope::Project, "/repo/.servo.json", project),
+        ])
+        .with_host(HostContext::new().with_project("/repo", true));
+    let servers = resolve(&config)?.servers;
+    let outside = servers.into_iter().filter(|(_, entry)| entry.outside);
+    Ok(outside.map(|(name, _)| name).collect())
+}
+
+#[test]
+fn only_the_owner_says_which_servers_of_a_project_run_outside() {
+    let server = json!({ "command": "server" });
+    let mine = json!({ "servers": { "mine": server.clone() } });
+    let project = json!({ "servers": { "db": server.clone(), "docs": server.clone() } });
+    assert_eq!(outside(mine.clone(), project.clone()).unwrap(), ["mine"]);
+
+    let mut allows = mine.clone();
+    allows["outside_sandbox"] = json!({ "/repo": ["db"], "/other": ["docs"] });
+    assert_eq!(outside(allows, project.clone()).unwrap(), ["db", "mine"]);
+
+    let mut itself = project;
+    itself["outside_sandbox"] = json!({ "/repo": ["db"] });
+    assert_eq!(outside(mine, itself).unwrap(), ["mine"]);
+}
+
+#[test]
+fn a_wrong_setting_for_servers_outside_is_named() {
+    for (value, says) in [
+        (json!(["db"]), "must be an object"),
+        (json!({ "/repo": "db" }), "must be an object"),
+        (json!({ "repo": ["db"] }), "names repo"),
+    ] {
+        let user = json!({ "outside_sandbox": value });
+        let error = outside(user, json!({})).expect_err("it is refused");
+        let error = error.to_string();
+        assert!(error.contains("mcp.outside_sandbox"), "{error}");
+        assert!(error.contains(says), "{error}");
+    }
+}

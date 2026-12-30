@@ -520,7 +520,7 @@ async fn removing_a_server_is_asked_about_and_keeps_a_trusted_project_trusted() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_prompt_or_a_resource_starts_the_persons_message() {
+async fn a_prompt_starts_the_persons_message() {
     let desk = Desk::new(testing::resolved(&["docs"]), Fake::offering());
     desk.run(async {
         let id = "prompt docs review";

@@ -340,7 +340,14 @@ impl<'a> Filling<'a> {
                         "give the variable a plain value",
                     )
                 })?;
-                self.root.join(text)
+                let folder = self.root.join(text);
+                if !below(&folder, &self.root) && !below(&folder, &self.data) {
+                    return Err(PackageWarning::new(
+                        format!("it starts in {}, outside the plugin", folder.display()),
+                        "a server has to start in the plugin's own folder or its data folder",
+                    ));
+                }
+                folder
             }
         };
         let args = stdio.args.iter().map(|arg| self.fill(arg, format));
@@ -475,6 +482,14 @@ pub fn missing_variables(contents: &Contents, config: &PackagesConfig) -> BTreeS
         .filter(|(name, has_default)| !**has_default && !grants.contains_key(*name))
         .map(|(name, _)| name.clone())
         .collect()
+}
+
+/// Whether `path` is `folder` or in it, as both are written.
+fn below(path: &Path, folder: &Path) -> bool {
+    path.starts_with(folder)
+        && !path
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
 }
 
 #[cfg(test)]

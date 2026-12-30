@@ -218,3 +218,32 @@ fn an_app_reads_what_servo_says_about_itself() {
         },
     );
 }
+
+#[test]
+fn a_change_approves_no_server_that_a_nearer_file_defines() {
+    at_home(
+        "rpc::tests::settings::a_change_approves_no_server_that_a_nearer_file_defines",
+        |root| async move {
+            let (project, store) = trusted(&root);
+            let nearer = project.join("sub");
+            std::fs::create_dir(&nearer).expect("made");
+            let theirs = json!({"mcp": {"servers": {"docs": {"command": "theirs"}}}});
+            std::fs::write(nearer.join(".servo.json"), theirs.to_string()).expect("written");
+            let content = ProjectContent::resolve(&project).expect("read");
+            store.grant(&content).expect("granted");
+
+            let mut other = Other::greeting(&app(&root)).await;
+            let set = json!({
+                "key": "mcp.servers.docs", "value": {"command": "mine"},
+                "scope": "project", "cwd": nearer,
+            });
+            let set = other.call("config.set", set).await;
+            assert_eq!(set["result"]["changed"], true, "{set}");
+            let listed = other.call("mcp.list", json!({"cwd": nearer})).await;
+            assert_eq!(
+                listed["result"]["servers"][0]["state"], "needs_approval",
+                "{listed}"
+            );
+        },
+    );
+}

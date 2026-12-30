@@ -5,19 +5,25 @@
 //! and leaves the work itself to whoever holds it.
 
 mod ask;
+mod change;
 mod check;
 mod command;
 mod condition;
 mod file;
+mod files;
+mod flows;
 mod folder;
 mod given;
 mod graph;
+mod headless;
 mod live;
 mod outside;
 mod page;
 mod paint;
 mod plan;
+mod prepare;
 mod prompt;
+mod python;
 mod run;
 mod shell;
 mod show;
@@ -35,6 +41,7 @@ mod words;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use servo_agent_sdk::protocol::WorkflowNews;
 use servo_agent_sdk::{
     HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SessionCtx, SessionStartAnswer,
     SessionStartHook, SessionStartInput, SlashCommandOptions, WorkflowSupport,
@@ -43,9 +50,10 @@ use servo_agent_sdk::{
 pub use check::check;
 pub use condition::{Condition, Many, Operand, Reference, Sign, Term};
 pub use file::{
-    Count, Each, Entries, Input, Kind, Limits, Parallel, Problem, Repeat, Retry, Step, Then,
-    Workflow, parse,
+    Count, Each, Entries, Flow, Input, Kind, Limits, Next, Parallel, Problem, Repeat, Retry, Step,
+    Then, With, Workflow, parse,
 };
+pub use headless::{Ready, stands};
 pub use outside::{Answer, Ask, DrawTable, answer, workflows};
 pub use run::{Action, Ended, Run, State};
 pub use value::{Field, Type, Value};
@@ -110,7 +118,7 @@ impl Plugin for Workflows {
         }
         registry.snippet_reader(Arc::new(paint::Reader));
         registry.command(Arc::new(command::WorkflowCommand::new(workflows)));
-        registry.hook_session_start(Arc::new(TellOfCutOff));
+        registry.hook_session_start(Arc::new(TellOfInterrupted));
         Ok(())
     }
 
@@ -141,21 +149,30 @@ fn report(registry: &mut Registry, listed: &folder::Listed) {
     }
 }
 
-/// Tells the session of a run that was going when Servo exited.
-struct TellOfCutOff;
+/// Tells the session of a run that it was working on when Servo exited.
+struct TellOfInterrupted;
 
 #[async_trait]
-impl SessionStartHook for TellOfCutOff {
+impl SessionStartHook for TellOfInterrupted {
     async fn call(&self, _: SessionStartInput, ctx: &SessionCtx) -> Result<SessionStartAnswer> {
         if let Some(session) = ctx.session()
             && live::of(session.as_ref()).is_none()
             && let Some(state) = session.plugin_dir(ID)
-            && let Some(moment) = store::was_cut_off(&store::runs(&state))
+            && let Some((moment, is_news)) = store::interrupted(&store::runs(&state))
         {
+            let name = &moment.run.workflow().name;
+            let state = live::standing(moment.run.state());
+            let reason = moment.run.reason().unwrap_or_default();
+            if is_news {
+                let news = WorkflowNews::paused(name, moment.stored.number, state, reason);
+                let (kind, data) = news.event();
+                // The run can be resumed without the line.
+                let _ = session.log_event(ID, &kind, data);
+            }
             session.leave_note(&format!(
-                "The workflow {} stopped when Servo exited, with {}. `workflow show` has what its \
-                 steps gave; `workflow start` begins a new run.",
-                moment.run.workflow().name,
+                "The workflow {name} is {state}, because {reason}, with {}. `workflow show` has \
+                 what its steps gave, `workflow resume` goes on with it, and `workflow stop` ends \
+                 it. Do neither unless the user wants it.",
                 show::progress(&moment.run)
             ))?;
         }

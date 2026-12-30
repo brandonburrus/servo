@@ -1042,6 +1042,7 @@ async fn an_unsent_message_sent_behind_a_command_counts_from_when_it_is_sent() {
 fn an_answer_nobody_has_read_keeps_a_session_from_being_finished() {
     let watch = Watch::default();
     let report = |wakes| Report {
+        is_look: false,
         agent: ReportedAgent::new("1".to_owned(), None, None),
         facts: Vec::new(),
         words: String::new(),

@@ -94,7 +94,7 @@ fn a_copy_has_every_file_and_nothing_that_tools_left() {
     put(&home, "one/.DS_Store", "x");
     let found = shelves(root.path()).find("one").expect("a workflow");
     let to = root.path().join("copy");
-    copy(&found.at, &to, &Closed::default()).expect("a copy");
+    copy(&found.at, &Place::of_new(&to), &Closed::default()).expect("a copy");
     assert_eq!(
         fs::read_to_string(to.join("scripts/run.py")).expect("a script"),
         "print(1)"
@@ -111,11 +111,17 @@ fn a_copy_brings_in_nothing_that_the_session_could_not_read() {
     put(&home, "one/assets/key", "secret");
     let found = shelves(root.path()).find("one").expect("a workflow");
     let denied = Closed::new(vec![found.at.path().join("assets")], None);
-    let refused = copy(&found.at, &root.path().join("a"), &denied).expect_err("denied");
+    let refused =
+        copy(&found.at, &Place::of_new(&root.path().join("a")), &denied).expect_err("denied");
     assert!(refused.contains("may not read"), "{refused}");
     fs::remove_file(home.join("one/assets/key")).expect("gone");
     symlink("/etc/passwd", home.join("one/assets/key")).expect("a link");
-    let refused = copy(&found.at, &root.path().join("b"), &Closed::default()).expect_err("a link");
+    let refused = copy(
+        &found.at,
+        &Place::of_new(&root.path().join("b")),
+        &Closed::default(),
+    )
+    .expect_err("a link");
     assert!(refused.contains("key is a link"), "{refused}");
 }
 
@@ -125,7 +131,8 @@ fn only_the_sessions_own_folder_is_named_by_a_path() {
     let tmp = root.path().join("tmp");
     workflow(&tmp.join("plans"), "one", "New");
     workflow(root.path(), "two", "Not here");
-    let found = Found::written(&tmp.join("plans/one"), &tmp).expect("a workflow");
+    let found =
+        Found::written(&tmp.join("plans/one"), &tmp, &Shelves::default()).expect("a workflow");
     assert_eq!((found.scope, &*found.name), (Scope::Session, "one"));
     assert!(found.read.is_ok());
     symlink(root.path().join("two"), tmp.join("two")).expect("a link");
@@ -139,7 +146,7 @@ fn only_the_sessions_own_folder_is_named_by_a_path() {
         (tmp.join("plans"), "has no WORKFLOW.md"),
         (tmp.join("none"), "cannot be read"),
     ] {
-        let refused = Found::written(&at, &tmp).expect_err("no workflow");
+        let refused = Found::written(&at, &tmp, &Shelves::default()).expect_err("no workflow");
         assert!(refused.contains(why), "{refused}");
     }
 }
@@ -163,6 +170,21 @@ fn what_a_step_names_in_the_folder_has_to_be_there() {
     put(root.path(), "references/a.md", "a");
     put(root.path(), "scripts/measure.py", "a");
     assert_eq!(missing(&workflow, root.path()).len(), 1);
+}
+
+#[test]
+fn that_there_is_no_python_is_said_once() {
+    let root = tempfile::tempdir().expect("a folder");
+    let text = "---\nname: a\ndescription: b\nsetup: get.py\n---\n# Measure\n- run: measure.py\n\
+                # Test\n- run: ./b.sh\n";
+    let workflow = parse(text).expect("a workflow");
+    put(root.path(), "scripts/get.py", "a");
+    put(root.path(), "scripts/measure.py", "a");
+    let problems = missing_with(&workflow, root.path(), false);
+    let texts: Vec<_> = problems.iter().map(|it| it.text.as_str()).collect();
+    let wanted = "`get.py` needs `python3`, and there is none on the PATH";
+    assert_eq!(texts, [wanted]);
+    assert!(missing_with(&workflow, root.path(), true).is_empty());
 }
 
 #[test]

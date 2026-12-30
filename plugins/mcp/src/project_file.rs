@@ -191,6 +191,7 @@ fn entry(
         approved,
         given: None,
         fixed: true,
+        outside: false,
     };
     Ok((entry, ignored))
 }

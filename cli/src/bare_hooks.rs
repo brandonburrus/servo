@@ -3,21 +3,31 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_core::{HandlersRun, PluginSet, PromptSetup, RedactionBoundary, run_handlers};
+use servo_agent_core::{
+    HandlersRun, PluginSet, PromptSetup, RedactionBoundary, SandboxConfig, run_handlers,
+};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{HookPayload, HookPoint, RegisteredHook};
 
+use crate::args::Fail;
 use crate::assemble::effective_hook_timeouts;
 use crate::blocking::block_on;
+use crate::sandbox::{Bare, SandboxPaths};
 
 /// The hooks a config names, and what asking them takes.
 pub(crate) struct BareHooks {
     hooks: Vec<RegisteredHook>,
     timeouts: BTreeMap<String, Duration>,
     redaction: RedactionBoundary,
+    /// Makes what the programs of a project run in, for the folder it is given.
+    confines: Confines,
 }
+
+/// It is asked for only when there is a hook to run.
+pub(crate) type Confines = Box<dyn Fn(&Path) -> Result<Bare, Fail> + Send + Sync>;
 
 /// A worktree that is about to be removed.
 pub(crate) struct Removal<'a> {
@@ -41,13 +51,32 @@ pub(crate) enum Said {
 }
 
 impl BareHooks {
-    pub(crate) fn of(setup: &PromptSetup, plugins: &PluginSet) -> Self {
+    /// The hooks of `setup`. The programs of a project run in what `sandbox` describes, with
+    /// what may be handed on of `env`.
+    pub(crate) fn of(
+        setup: &PromptSetup,
+        plugins: &Arc<PluginSet>,
+        sandbox: SandboxConfig,
+        paths: SandboxPaths,
+        env: BTreeMap<String, String>,
+    ) -> Self {
+        let sensitive = setup.sensitive_values.clone();
+        let set = Arc::clone(plugins);
+        let confines = move |cwd: &Path| {
+            let cwd = cwd.to_path_buf();
+            let paths = SandboxPaths {
+                cwd,
+                ..paths.clone()
+            };
+            Bare::new(&set, &sandbox, &paths, &env, &sensitive)
+        };
         Self {
             hooks: plugins.hooks().to_vec(),
             timeouts: effective_hook_timeouts(plugins, &setup.plugins),
             redaction: plugins
                 .redaction()
                 .with_seeds(setup.sensitive_values.iter()),
+            confines: Box::new(confines),
         }
     }
 
@@ -68,6 +97,9 @@ impl BareHooks {
         payload.path = Some(removal.path.display().to_string());
         payload.root = removal.root.map(|root| root.display().to_string());
         payload.branch = removal.branch.map(str::to_owned);
+        // Without it a project's program does not run, and its handler says so.
+        let bare = (self.confines)(removal.cwd);
+        let confinement = bare.as_ref().ok().map(|bare| bare.confinement.clone());
         let asked = block_on(async {
             let mut signals = SignalWatcher::install();
             let told_to_stop = async {
@@ -82,6 +114,7 @@ impl BareHooks {
                 payload,
                 removal.cwd,
                 &self.redaction,
+                confinement,
             );
             // A hook runs in a process group of its own, so a Ctrl+C does not reach it.
             // Giving up on the answer ends it.
@@ -98,6 +131,9 @@ impl BareHooks {
         else {
             return Said::Interrupted;
         };
+        if let (Err(fail), false) = (&bare, failed.is_empty()) {
+            faults.push(fail.problem().to_owned());
+        }
         faults.extend(failed.into_iter().map(|fault| {
             format!(
                 "the {point} hook {} failed, so it had no say: {}",

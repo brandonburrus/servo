@@ -72,7 +72,9 @@ impl Findings {
         let wrong = self.wrong.iter().map(|problem| {
             let step = problem.step.as_ref();
             let step = step.map_or_else(String::new, |step| format!(" ({step})"));
-            format!("{FILE}, line {}{step}: {}", problem.line, problem.text)
+            let file = problem.of.as_ref();
+            let file = file.map_or_else(|| FILE.to_owned(), |of| format!("{of}/{FILE}"));
+            format!("{file}, line {}{step}: {}", problem.line, problem.text)
         });
         let mut lines: Vec<String> = wrong.collect();
         if !self.loose.is_empty() {

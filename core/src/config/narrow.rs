@@ -316,6 +316,12 @@ pub(super) fn narrow_project_network(
             .collect();
         network.insert("deny".to_owned(), Value::Array(combined));
     }
+    // Without a mode of its own the merged block gets one from its rules, and the project's
+    // replace the user's. So what is in effect is said.
+    if requested.is_none() && effective.mode != NetworkMode::Open {
+        let mode = Value::String(effective.mode.to_string());
+        network.insert("mode".to_owned(), mode);
+    }
     Ok(())
 }
 

@@ -152,6 +152,8 @@ async fn a_program_gets_nothing_of_the_environment_that_it_was_not_given() {
             secrets: &SecretsHandle::default(),
             stale: Arc::default(),
             elicitation: Arc::default(),
+            outside: true,
+            confinement: None,
         })
         .await;
     assert!(started.is_err(), "it speaks no MCP");

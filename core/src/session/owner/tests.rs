@@ -1,9 +1,10 @@
 use std::sync::Mutex as StdMutex;
 
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, CallId, Event, OnAsk, PermissionAccess, PermissionAnswer,
-    PermissionCause, PermissionId, PermissionItem, PermissionMode, PermissionPattern,
-    PermissionVerdict, QuestionId, QuestionReply, QuestionRequest, RunTerms,
+    ApprovalDecision, ApprovalId, CallId, CommittedPayload, Event, OnAsk, PermissionAccess,
+    PermissionAnswer, PermissionCause, PermissionId, PermissionItem, PermissionMode,
+    PermissionPattern, PermissionVerdict, QuestionId, QuestionOutcome, QuestionReply,
+    QuestionRequest, RunTerms,
 };
 use tokio::sync::oneshot;
 
@@ -18,6 +19,23 @@ impl EventSink for Recorded {
     fn write(&self, event: Event) -> std::io::Result<()> {
         self.0.lock().expect("recorded").push(event);
         Ok(())
+    }
+}
+
+/// The record that the question `id` was asked.
+fn requested(id: &str) -> CommittedPayload {
+    let asked = QuestionRequest::new("go on?");
+    CommittedPayload::QuestionRequested {
+        question_id: QuestionId::from(id),
+        call_id: CallId::from("call_1"),
+        question: asked.question,
+        title: asked.title,
+        choices: asked.choices,
+        multiple: asked.multiple,
+        allow_blank: asked.allow_blank,
+        own_words: asked.own_words,
+        look: asked.look,
+        page: asked.page,
     }
 }
 
@@ -372,7 +390,7 @@ fn an_answer_resolved_before_the_guard_settles_is_not_overwritten_by_cancellatio
     let recorded = Recorded::default();
     let releases = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&releases);
-    let (receiver, mut guard) = requests
+    let (receiver, guard) = requests
         .begin_question(
             QuestionId::from("q_1"),
             CallId::from("call_1"),
@@ -382,7 +400,7 @@ fn an_answer_resolved_before_the_guard_settles_is_not_overwritten_by_cancellatio
             })),
         )
         .expect("question registers");
-    guard.mark_requested();
+    assert!(guard.request(requested("q_1")));
 
     requests
         .resolve_question(
@@ -397,9 +415,9 @@ fn an_answer_resolved_before_the_guard_settles_is_not_overwritten_by_cancellatio
     assert_eq!(releases.load(Ordering::SeqCst), 1);
     assert_eq!(requests.pending_questions(), 0);
     let events = recorded.0.lock().unwrap();
-    assert_eq!(events.len(), 1);
+    assert_eq!(events.len(), 2);
     assert!(matches!(
-        events[0].payload,
+        events[1].payload,
         servo_agent_sdk::EventPayload::QuestionResolved {
             outcome: servo_agent_sdk::QuestionOutcome::Answered,
             ..
@@ -413,7 +431,7 @@ fn cancelling_a_call_removes_only_that_calls_unanswered_questions() {
     let recorded = Recorded::default();
     let call = CallId::from("call_1");
     let other = CallId::from("call_2");
-    let (first_receiver, mut first) = requests
+    let (first_receiver, first) = requests
         .begin_question(
             QuestionId::from("q_1"),
             call.clone(),
@@ -421,7 +439,7 @@ fn cancelling_a_call_removes_only_that_calls_unanswered_questions() {
             None,
         )
         .expect("first registers");
-    let (_answered_receiver, mut answered) = requests
+    let (_answered_receiver, answered) = requests
         .begin_question(
             QuestionId::from("q_2"),
             call.clone(),
@@ -429,7 +447,7 @@ fn cancelling_a_call_removes_only_that_calls_unanswered_questions() {
             None,
         )
         .expect("second registers");
-    let (_other_receiver, mut other_guard) = requests
+    let (_other_receiver, other_guard) = requests
         .begin_question(
             QuestionId::from("q_3"),
             other,
@@ -437,9 +455,9 @@ fn cancelling_a_call_removes_only_that_calls_unanswered_questions() {
             None,
         )
         .expect("other registers");
-    first.mark_requested();
-    answered.mark_requested();
-    other_guard.mark_requested();
+    assert!(first.request(requested("q_1")));
+    assert!(answered.request(requested("q_2")));
+    assert!(other_guard.request(requested("q_3")));
 
     requests
         .resolve_question(&QuestionId::from("q_2"), QuestionReply::Declined)
@@ -467,7 +485,7 @@ fn dropping_a_question_cancels_it_and_releases_once() {
     let recorded = Recorded::default();
     let releases = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&releases);
-    let (_receiver, mut guard) = requests
+    let (_receiver, guard) = requests
         .begin_question(
             QuestionId::from("q_1"),
             CallId::from("call_1"),
@@ -477,16 +495,16 @@ fn dropping_a_question_cancels_it_and_releases_once() {
             })),
         )
         .expect("question registers");
-    guard.mark_requested();
+    assert!(guard.request(requested("q_1")));
 
     drop(guard);
 
     assert_eq!(releases.load(Ordering::SeqCst), 1);
     assert_eq!(requests.pending_questions(), 0);
     let events = recorded.0.lock().unwrap();
-    assert_eq!(events.len(), 1);
+    assert_eq!(events.len(), 2);
     assert!(matches!(
-        events[0].payload,
+        events[1].payload,
         servo_agent_sdk::EventPayload::QuestionResolved {
             outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
             ..
@@ -623,7 +641,7 @@ struct OneOfEach {
 impl OneOfEach {
     fn of(requests: &std::sync::Arc<OwnerRequests>, n: u8) -> Self {
         let recorded = Recorded::default();
-        let (question, mut attempt) = requests
+        let (question, attempt) = requests
             .begin_question(
                 QuestionId::new(format!("q_{n}")),
                 CallId::from("call_1"),
@@ -631,7 +649,7 @@ impl OneOfEach {
                 None,
             )
             .expect("question registers");
-        attempt.mark_requested();
+        assert!(attempt.request(requested(&format!("q_{n}"))));
         Self {
             approval: requests.wait_for(ApprovalId::new(format!("apr_{n}")), true, true),
             permission: asked(requests, true).1,
@@ -692,4 +710,78 @@ fn a_request_made_as_the_owner_goes_does_not_wait() {
         requests.nobody_answers(true);
         asking.join().expect("it asks").are_refused();
     }
+}
+
+/// Whoever waits for the answer reads that there is none on a task of its own, which can
+/// run only after the log is closed.
+#[test]
+fn the_end_of_a_session_records_what_became_of_each_question() {
+    let requests = std::sync::Arc::new(OwnerRequests::default());
+    let recorded = Recorded::default();
+    let emitter = Emitter::new(std::sync::Arc::new(recorded.clone()));
+    let ask = |id: &str| {
+        requests
+            .begin_question(
+                QuestionId::from(id),
+                CallId::from("call_1"),
+                emitter.clone(),
+                None,
+            )
+            .map(|(_, asked)| asked)
+    };
+    let waits = ask("q_1").expect("it is asked");
+    assert!(waits.request(requested("q_1")));
+    let answered = ask("q_2").expect("it is asked");
+    assert!(answered.request(requested("q_2")));
+    requests
+        .resolve_question(
+            &QuestionId::from("q_2"),
+            QuestionReply::Answered("yes".to_owned()),
+        )
+        .expect("it is answered");
+    let being_asked = ask("q_3").expect("it is asked");
+
+    requests.cancel_all_questions();
+    emitter.release();
+
+    let ends = || -> Vec<(String, QuestionOutcome)> {
+        let events = recorded.0.lock().unwrap();
+        let ends = events.iter().filter_map(|event| match &event.payload {
+            servo_agent_sdk::EventPayload::QuestionResolved {
+                question_id,
+                outcome,
+            } => Some((question_id.to_string(), *outcome)),
+            _ => None,
+        });
+        ends.collect()
+    };
+    let expected = [
+        ("q_1".to_owned(), QuestionOutcome::Cancelled),
+        ("q_2".to_owned(), QuestionOutcome::Answered),
+    ];
+    assert_eq!(ends(), expected);
+    waits.finish(QuestionOutcome::Cancelled);
+    drop(answered);
+    drop(being_asked);
+    assert_eq!(ends(), expected, "each once");
+    assert!(emitter.failure().is_none(), "nothing came too late");
+    assert!(ask("q_4").is_err(), "a session that is over asks nothing");
+}
+
+#[test]
+fn a_question_that_the_end_met_first_is_never_asked() {
+    let requests = std::sync::Arc::new(OwnerRequests::default());
+    let recorded = Recorded::default();
+    let (_receiver, asked) = requests
+        .begin_question(
+            QuestionId::from("q_1"),
+            CallId::from("call_1"),
+            Emitter::new(std::sync::Arc::new(recorded.clone())),
+            None,
+        )
+        .expect("it is asked");
+    requests.cancel_all_questions();
+    assert!(!asked.request(requested("q_1")));
+    drop(asked);
+    assert!(recorded.0.lock().unwrap().is_empty());
 }

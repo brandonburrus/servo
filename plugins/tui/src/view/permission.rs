@@ -14,13 +14,14 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use servo_agent_sdk::PermissionDecision;
+use servo_agent_sdk::protocol::{WorkflowStart, workflow_title};
 
 use super::{
     FIELD_INSET, Hint, Palette, Role, View, cells, clip, field_edge, moving, prompt_cursor,
     prompt_lines, question_inner, runs, wrap_styled,
 };
 use crate::app::permission::glob::{Field, Fit};
-use crate::app::permission::{Ask, Read, Stage};
+use crate::app::permission::{Ask, Read, Stage, Starts};
 use crate::clicks::Press;
 use crate::keymap::KeyAction;
 use crate::palette_style::PaletteStyle;
@@ -139,7 +140,11 @@ pub(super) fn hints(view: &View<'_>, ask: &Ask) -> Vec<Hint> {
             verb: verb.into(),
         })
     };
-    let no = hint(KeyAction::ApprovalDeny, "Decline");
+    let starts = ask.begins();
+    let no = hint(
+        KeyAction::ApprovalDeny,
+        if starts { "Cancel" } else { "Decline" },
+    );
     let hints = match ask.stage {
         Stage::Answering => [
             moving(keys, KeyAction::ApprovalPrevious, KeyAction::ApprovalNext),
@@ -149,7 +154,10 @@ pub(super) fn hints(view: &View<'_>, ask: &Ask) -> Vec<Hint> {
         ],
         Stage::Reasoning => [
             None,
-            hint(KeyAction::ApprovalChoose, "Refuse"),
+            hint(
+                KeyAction::ApprovalChoose,
+                if starts { "Cancel with this" } else { "Refuse" },
+            ),
             tab("Answers"),
             no,
         ],
@@ -177,7 +185,7 @@ fn edge(view: &View<'_>, ask: &Ask, width: usize) -> Line<'static> {
         Stage::Remembering => "Allow for this session",
         Stage::Allowing => "Always allow",
         _ => match ask.starts() {
-            Some((question, _)) => question,
+            Some(starts) => starts.question,
             None if ask.rerun => "Run this command again?",
             None => "Run this command?",
         },
@@ -200,11 +208,23 @@ fn edge(view: &View<'_>, ask: &Ask, width: usize) -> Line<'static> {
     }
     let mut spans = vec![Span::styled("╭─", border)];
     if !label.is_empty() {
-        spans.extend([
-            Span::raw(" "),
-            Span::styled(label, view.palette.style(Role::Prose)),
-            Span::raw(" "),
-        ]);
+        let prose = view.palette.style(Role::Prose);
+        let workflow = ask.starts().and_then(|starts| starts.workflow);
+        let title = workflow.map(|start| workflow_title(&start.workflow));
+        let parts = title.as_ref().and_then(|title| label.split_once(title));
+        spans.push(Span::raw(" "));
+        match (parts, title.as_ref()) {
+            (Some((before, after)), Some(title)) => {
+                let name = view.palette.style(Role::Workflow);
+                spans.extend([
+                    Span::styled(before.to_owned(), prose),
+                    Span::styled(title.clone(), name.add_modifier(Modifier::BOLD)),
+                    Span::styled(after.to_owned(), prose),
+                ]);
+            }
+            _ => spans.push(Span::styled(label, prose)),
+        }
+        spans.push(Span::raw(" "));
     }
     let used: usize = spans.iter().map(|span| cells(&span.content)).sum();
     let rule = width.saturating_sub(used + cells(&place) + 1);
@@ -327,7 +347,11 @@ fn lay_out(ask: &Ask, inner: usize, palette: &Palette) -> Vec<Row> {
         ));
         hang(&mut rows, lead, said, inner, palette);
     }
-    if let Some((_, about)) = ask.starts() {
+    if let Some(start) = ask.starts().and_then(|starts| starts.workflow) {
+        rows.extend(workflow_rows(start, inner, palette));
+        return rows;
+    }
+    if let Some(Starts { about, .. }) = ask.starts() {
         for (index, text) in about.iter().enumerate() {
             let role = if index == 0 { Role::Prose } else { Role::Dim };
             hang(
@@ -383,6 +407,114 @@ fn lay_out(ask: &Ask, inner: usize, palette: &Palette) -> Vec<Row> {
                 text.extend(toned(&format!(" · {}", said.cause), dim));
                 hang(&mut rows, "- ", text, inner, palette);
             }
+        }
+    }
+    rows
+}
+
+/// The cells for the labels at the left of a workflow that would start, with the gap.
+const NAMED: usize = 13;
+
+/// The narrowest inside the box can be before each label stands over what it names.
+const BESIDE: usize = 48;
+
+/// What a workflow that would start does, is given, and may use.
+fn workflow_rows(start: &WorkflowStart, inner: usize, palette: &Palette) -> Vec<Row> {
+    let beside = inner >= BESIDE;
+    let width = if beside { inner - NAMED } else { inner };
+    let dim = palette.style(Role::Dim);
+    let prose = palette.style(Role::Prose);
+    let wrapped = |text: &str, role: Role| {
+        let mut rows = Vec::new();
+        hang(
+            &mut rows,
+            "",
+            toned(text, palette.style(role)),
+            width,
+            palette,
+        );
+        rows
+    };
+    let mut parts: Vec<(&'static str, Vec<Row>)> = Vec::new();
+    let mut description = wrapped(&start.description, Role::Prose);
+    if let Some(warning) = &start.warning {
+        description.extend(wrapped(warning, Role::Warn));
+    }
+    parts.push(("Description", description));
+    if !start.inputs.is_empty() {
+        parts.push(("Inputs", given(start, width, palette)));
+    }
+    let chrome = crate::markdown::Chrome::new(palette);
+    let drawn = |width| super::workflow_plan(&start.diagram, width, chrome);
+    // A diagram that has no room beside the label can still have some below it.
+    let mut is_over = false;
+    let steps = drawn(width).or_else(|| {
+        is_over = true;
+        drawn(inner)
+    });
+    let steps = match steps {
+        Some(rows) => rows.into_iter().map(|row| row.spans).collect(),
+        None => {
+            is_over = false;
+            let outline = start.steps.iter();
+            let steps = outline.flat_map(|step| wrapped(step, Role::Prose));
+            steps.collect()
+        }
+    };
+    parts.push(("Steps", steps));
+    parts.push(("Limits", wrapped(&start.limits, Role::Prose)));
+    if let Some(updates) = &start.updates {
+        parts.push(("Updates", wrapped(updates, Role::Prose)));
+    }
+    let mut rows = Vec::new();
+    for (label, part) in parts {
+        if !rows.is_empty() {
+            rows.push(Row::new());
+        }
+        if !beside || (label == "Steps" && is_over) {
+            rows.push(vec![Span::styled(clip(label, inner), dim)]);
+            rows.extend(part);
+            continue;
+        }
+        for (at, row) in part.into_iter().enumerate() {
+            let lead = if at == 0 { label } else { "" };
+            let mut line = vec![Span::styled(format!("{lead:<NAMED$}"), dim)];
+            line.extend(row);
+            rows.push(line);
+        }
+    }
+    // Text without a tone of its own reads as the rest of the box.
+    for span in rows.iter_mut().flatten() {
+        span.style = prose.patch(span.style);
+    }
+    rows
+}
+
+/// The inputs of a workflow that would start, with their values in one column.
+fn given(start: &WorkflowStart, width: usize, palette: &Palette) -> Vec<Row> {
+    let names = start.inputs.iter().map(|given| cells(&given.name));
+    let widest = names.max().unwrap_or(0).min(width / 3);
+    let mut rows = Vec::new();
+    for given in &start.inputs {
+        let name = format!("{:<widest$}", given.name);
+        let lead = cells(&name) + 3;
+        let role = if given.is_file {
+            Role::Steer
+        } else {
+            Role::Prose
+        };
+        let value = toned(&given.value, palette.style(role));
+        let wrapped = wrap_styled(&value, width.saturating_sub(lead).max(1));
+        for (at, part) in wrapped.into_iter().enumerate() {
+            let mut row = match at {
+                0 => vec![
+                    Span::styled(name.clone(), palette.style(Role::Workflow)),
+                    Span::styled(" = ", palette.style(Role::Dim)),
+                ],
+                _ => vec![Span::raw(" ".repeat(lead))],
+            };
+            row.extend(runs(&part));
+            rows.push(row);
         }
     }
     rows
@@ -525,6 +657,8 @@ fn answers(ask: &Ask, inner: usize, palette: &Palette, air: usize, whole: bool) 
     }
     let mut focus = 0..0;
     let mut answers = Vec::new();
+    let starts = ask.begins();
+    let whole = whole || starts;
     for (index, answer) in ask.answers.iter().enumerate() {
         if !whole && index > 0 {
             let said = match index {
@@ -540,7 +674,7 @@ fn answers(ask: &Ask, inner: usize, palette: &Palette, air: usize, whole: bool) 
             focus = rows.len()..rows.len() + 1;
         }
         rows.push(vec![Span::styled(
-            clip(label(*answer), inner),
+            clip(label(*answer, starts), inner),
             palette.style(Role::Prose),
         )]);
     }
@@ -578,8 +712,13 @@ fn answers(ask: &Ask, inner: usize, palette: &Palette, air: usize, whole: bool) 
     }
 }
 
-fn label(answer: PermissionDecision) -> &'static str {
+fn label(answer: PermissionDecision, starts: bool) -> &'static str {
     match answer {
+        PermissionDecision::Once if starts => "Start",
+        PermissionDecision::Always if starts => {
+            "Start, and always allow Servo to run this workflow"
+        }
+        PermissionDecision::Deny if starts => "Cancel",
         PermissionDecision::Once => "Once",
         PermissionDecision::Session => "This session",
         PermissionDecision::Always => "Always",

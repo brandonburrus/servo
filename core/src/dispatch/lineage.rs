@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-/// Nothing has said which process this is about, and nothing is going to.
+/// The process runs, and nothing can say which one it is.
 const UNREPORTED: u32 = u32::MAX;
-/// A process is starting, and its number is not known yet.
+/// No process has started, or its number is not known yet.
 const STARTING: u32 = 0;
 
 /// How long a process that started is waited on for its number. It is written as
@@ -28,11 +28,16 @@ pub(crate) struct Root(Arc<AtomicU32>);
 
 impl Default for Root {
     fn default() -> Self {
-        Self(Arc::new(AtomicU32::new(UNREPORTED)))
+        Self(Arc::new(AtomicU32::new(STARTING)))
     }
 }
 
 impl Root {
+    /// One that every process counts as started by.
+    pub(crate) fn any() -> Self {
+        Self(Arc::new(AtomicU32::new(UNREPORTED)))
+    }
+
     /// A process is about to be spawned.
     pub(crate) fn starting(&self) {
         self.0.store(STARTING, Ordering::SeqCst);
@@ -160,6 +165,13 @@ mod tests {
         let _ = child.wait();
         let _ = other.kill();
         let _ = other.wait();
+    }
+
+    #[tokio::test]
+    async fn nothing_belongs_to_a_process_that_has_not_started() {
+        let root = Root::default();
+        assert!(!root.started_by(Some(std::process::id())).await);
+        assert!(!root.started_by(None).await);
     }
 
     #[tokio::test]

@@ -13221,6 +13221,62 @@ impl servo_agent_sdk::UserMessageHook for WindowProbe {
     }
 }
 
+/// Writes down what a message came to, and what of it was typed.
+struct TypedProbe(Arc<Mutex<Vec<servo_agent_sdk::UserMessageInput>>>);
+
+#[async_trait]
+impl servo_agent_sdk::UserMessageHook for TypedProbe {
+    async fn call(
+        &self,
+        input: servo_agent_sdk::UserMessageInput,
+        _: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::UserMessageAnswer> {
+        self.0.lock().unwrap().push(input);
+        Ok(servo_agent_sdk::UserMessageAnswer::unchanged())
+    }
+}
+
+/// A plugin may act on what the owner asked for, and a file that they mention holds the
+/// words of somebody else.
+#[tokio::test]
+async fn a_hook_is_told_what_was_typed_apart_from_what_a_message_names() {
+    let home = tempfile::tempdir().expect("a folder");
+    std::fs::write(home.path().join("notes.txt"), "of somebody else").expect("a file");
+    let keeps = Keeps::default();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut set = settings(home.path());
+    set.hooks = vec![servo_agent_sdk::RegisteredHook::user_message(
+        "probe",
+        Arc::new(TypedProbe(Arc::clone(&seen))),
+    )];
+    let provider = Plays::new([
+        saying("one", FinishReason::STOP),
+        saying("two", FinishReason::STOP),
+    ]);
+    let mut session = session_with_settings(home.path(), &keeps, set, provider);
+    let at = 4..14;
+    let named = servo_agent_sdk::Input::new("see @notes.txt").with_expand([at].to_vec());
+    let expanded = servo_agent_sdk::Input::new("the text of a skill").typed_as("/skill");
+    for (turn, input) in [("turn_1", named), ("turn_2", expanded)] {
+        let message = crate::steer::Accepted::plain(input);
+        session
+            .send_accepted(
+                servo_agent_sdk::TurnId::from(turn),
+                message,
+                None,
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("a turn");
+    }
+
+    let seen = seen.lock().unwrap();
+    assert!(seen[0].input.contains("of somebody else"), "{seen:?}");
+    assert_eq!(seen[0].typed.as_deref(), Some("see @notes.txt"));
+    assert_eq!(seen[1].input, "the text of a skill");
+    assert_eq!(seen[1].typed.as_deref(), Some("/skill"));
+}
+
 /// Resolves any model to one with a window of 300 tokens, served by `Plays`.
 #[derive(Debug)]
 struct WindowModels(Arc<Plays>);
