@@ -191,7 +191,7 @@ A workspace is such a `root` with what the owner calls it.
 | Method | Params | Answer |
 |---|---|---|
 | `workspaces.list` | none | Each project of a stored session, and each that was named or made, the last used first: `root`, `name`, `icon`, `color`, `trusted`, and `missing` when the folder is gone. `warnings` says why the names could not be read |
-| `workspaces.set` | `root`, and `name?`, `icon?`, `color?`, `hidden?`. An empty string goes back to the default, and what is left out stays | `{}` |
+| `workspaces.set` | `root`, and `name?`, `icon?`, `color?`, `hidden?`. An empty string goes back to the default, and what is left out stays. The project is one of the list, or a folder that this connection opened with `folders.open` | `{}` |
 | `workspaces.create` | `path`, `name?`, and `git` | `root` |
 
 - **`trusted` says that the main checkout has a grant**, not that nothing changed there since, which would take a walk

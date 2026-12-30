@@ -242,7 +242,7 @@ impl App {
         if !self.places.may_read(root)? {
             return Err(RpcError::of(
                 ErrorCode::NotFound,
-                format!("{} is no project that a session worked in", root.display()),
+                format!("{} is no project of this owner", root.display()),
                 "start a session there, or open it with folders.open",
             ));
         }
