@@ -815,7 +815,7 @@ fn waiting_at(folder: &Path, key: &Key) -> Result<Option<Waiting>, Problem> {
             Some(file) => Change::Save(Note::read(file)),
             None => Change::Remove,
         },
-        by: match waiting.by == By::Reflection.said() {
+        by: match waiting.by == By::Reflection.word() {
             true => By::Reflection,
             false => By::Model,
         },
@@ -846,7 +846,7 @@ fn put_waiting(
             Change::Save(note) => Some(note.file()),
             Change::Remove => None,
         },
-        by: by.said().to_owned(),
+        by: by.word().to_owned(),
         session,
         why,
         at: now(),

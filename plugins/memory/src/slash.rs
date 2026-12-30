@@ -21,7 +21,7 @@ const DETAILS: &str = "Shows the memories of this project and those for every pr
      - `m` moves one between this project and every project\n\
      - `o` opens the session it came from\n\n\
      With `memory.approve` set, what Servo wants to remember waits here for you. What \
-     reflection learned in a way that may weaken security always does.";
+     Reflection learned in a way that may weaken security always does.";
 
 /// The most sessions that are looked through for the title of one.
 const SESSIONS: usize = 1_000;

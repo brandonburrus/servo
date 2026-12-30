@@ -377,6 +377,7 @@ An owner may ask again and again for the same kind of helper: "have another agen
 
 A session reads a ticket through an MCP server. The ticket says that the limit is 100, the owner says that it is 500, and the work goes on with 500. The ticket still says 100, and the next one who
 reads it is misled. Reflection notices, and asks `Update API-42?`.
+The suggestion names the way: `Servo makes this change through the jira MCP server.`
 
 **It is suggested when all of these hold:**
 
@@ -471,7 +472,7 @@ through](../DESIGN.md#a-page-to-look-through):
 │ Memory it changed                  │  what changed"                       │
 │   staging-port                     │                                      │
 ╰───────────────────────────────────────────────────────────────────────────╯
- Enter Accept  r Review  e Edit  d Decline  Ctrl+K More  Esc Close
+ Enter Accept  r Review together with Servo  e Edit  d Decline  Esc Close
 ```
 
 - **`Enter` makes the change** in the checkout that is open, and does not commit it. It is the exact text shown, or nothing: when the file or the
@@ -482,7 +483,7 @@ through](../DESIGN.md#a-page-to-look-through):
 - **The first `ask` or `deny`** in a project that has none makes Servo read every command, and ask about lines it cannot read. The suggestion says that.
 - **Code picks the file** from the ones that Servo listed. It has to be inside the checkout, and no link is followed.
 - **A suggested hook says** which command it runs, and that a later change to the project changes what that does.
-- **`r`** starts a [review](#reviewing-with-a-model) with this suggestion.
+- **`r`, `Review together with Servo`,** starts a [review](#reviewing-with-a-model) with this suggestion.
 - **`e`** opens the text first. **`o`** opens the session at the owner's words.
 - **`d` is for good.** [The same suggestion](#what-the-owner-declined) is not made again.
 - **The strategies that were found** stand above the list, with their weight.
