@@ -145,6 +145,9 @@ describe.skipIf(!SERVO)("the first start", { timeout: 30_000 }, () => {
       expect(setup.lacksKey).toBe(false);
       await first.add();
       expect([setup.problem, first.problem]).toEqual([null, null]);
+      // Nobody is signed in to GitHub here, and it can be left for later.
+      expect([first.step, first.canGoTo("Permissions"), ended]).toEqual(["GitHub", false, []]);
+      await first.finish();
       expect(desk.first).toBe(null);
       expect(ended).toEqual([world.project]);
       const config = configOf(world);

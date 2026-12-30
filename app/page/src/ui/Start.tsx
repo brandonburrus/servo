@@ -6,6 +6,7 @@ import { type Start, broughtBy } from "../model/start";
 import { useStore } from "../model/store";
 import { capital } from "../model/words";
 import { Checkers } from "./Checkers";
+import { GitHubStep } from "./GitHub";
 import { Icon, Ui } from "./icons";
 import { Told } from "./Rows";
 import { KeyAndModel, ProviderForm, Providers, Wrong, leadOf } from "./ProviderForm";
@@ -15,6 +16,7 @@ import { Lights } from "./Sidebar";
 export function StartPage({ start, server, isShellSilent }: { start: Start; server: Server; isShellSilent: boolean }) {
   useStore(start);
   useStore(start.setup);
+  useStore(start.github);
   useStore(server);
   const page = useRef<HTMLElement>(null);
   const { step, steps, setup, stands } = start;
@@ -56,7 +58,8 @@ export function StartPage({ start, server, isShellSilent }: { start: Start; serv
             <Title text={spelled(setup.at?.title ?? "")} />
             <KeyAndModel setup={setup} hasModels act="Continue" isBusy={start.isBusy} done={() => void start.toCheckers()} back={() => start.goTo("Provider")} />
           </>
-        ) : (
+        ) : step === "GitHub" ? <GitHubStep start={start} />
+        : (
           <>
             <Title text="Who checks commands?" />
             <p className="lead" style={{ textWrap: "pretty" }}>
@@ -124,8 +127,9 @@ function Trust({ start }: { start: Start }) {
 function Foot({ start }: { start: Start }) {
   const isShort = start.needsProvider === false;
   const next = {
-    Folder: isShort ? "" : "Next: a provider for your models", Trust: isShort ? "Next: your first session" : "Next: a provider for your models",
-    Provider: "Next: choose a model", Model: "Next: who checks commands", Permissions: "Last step",
+    Folder: isShort ? "" : "Next: a provider for your models", Trust: isShort ? (start.steps.includes("GitHub") ? "Next: GitHub, if you use it" : "Next: your first session") : "Next: a provider for your models",
+    Provider: "Next: choose a model", Model: "Next: who checks commands", Permissions: start.steps.includes("GitHub") ? "Next: GitHub, if you use it" : "Last step",
+    GitHub: start.github.isSignedIn ? "Last step" : "Last step, and you can leave it out",
   }[start.stands];
   return (
     <div className="next1" role="status">

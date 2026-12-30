@@ -9,6 +9,7 @@ import { Changes } from "./Changes";
 import { Files } from "./Files";
 import { dragEdge } from "./grip";
 import { Icon, Line, Ui } from "./icons";
+import { Pulls } from "./Pulls";
 import { Web } from "./Web";
 import { Segments } from "./Segments";
 import { SidePane } from "./Side";
@@ -23,7 +24,7 @@ const WIDE = "M10 2h4v4M14 2l-4.67 4.67M2 14l4.67 -4.67M6 14h-4v-4";
 const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33h4v4";
 
 /** The icon of each part. One that needs a place beside the conversation adds its name to `TABS`. */
-const ICONS = { Files: "files", Changes: "file-diff", Agents: "diamond", Browser: "globe" } as const satisfies Record<Tab, string>;
+const ICONS = { Files: "files", Changes: "file-diff", Agents: "diamond", Browser: "globe", "Pull requests": "git-pull-request" } as const satisfies Record<Tab, string>;
 
 /** The side panel, which can also take the whole window. The conversation keeps its place under it. */
 export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSide, opensFormatted, showsIgnored, showIgnored, flipWide, hide }: {
@@ -37,7 +38,8 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
   const own = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("panel")) || null);
   const { panelTab: tab, browser } = useStore(at);
-  const tabs = TABS.filter((it) => it !== "Browser" || browser);
+  const repository = useStore(at.repository);
+  const tabs = TABS.filter((it) => (it === "Browser" ? browser : it !== "Pull requests" || repository.isShown));
   const count = liveCount(at);
   // Once it was open, it stays drawn, so that it is still there while it slides away.
   const wasOpen = useRef(isOpen);
@@ -86,7 +88,11 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
               <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
                 <Segments label="Show">
                   {tabs.map((it) => (
-                    <button key={it} type="button" className={`sg ${tab === it ? "on" : ""}`} aria-pressed={tab === it} onClick={() => at.showPanel(true, it)}>
+                    <button key={it} type="button" className={`sg ${tab === it ? "on" : ""}`} aria-pressed={tab === it} onClick={() => {
+                      // Once more, and it goes from one of them to the list.
+                      if (it === "Pull requests" && it === tab) at.pulls.show(null);
+                      at.showPanel(true, it);
+                    }}>
                       <span style={{ display: "flex", marginRight: 5 }}><Ui of={ICONS[it]} size={14} /></span><span className="nm">{it}</span>
                       {it === "Agents" && count > 0 && <span className="cnt" style={{ marginLeft: 6 }}>{count}</span>}
                     </button>
@@ -102,6 +108,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
             </div>
             {tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} {...{ opensFormatted, showsIgnored, showIgnored }} />
             : tab === "Agents" ? <Agents at={at} place={place} isOpen={isOpen} leaveWide={() => isWide && flipWide()} />
+            : tab === "Pull requests" ? <Pulls {...{ at, place, host, isOpen, isWide }} />
             : tab === "Browser" && browser ? <Web at={at} browser={browser} host={host} isInView={isOpen && !isCovered && isClear} isWide={isWide} flipWide={flipWide} />
             : <Changes at={at} host={host} isWide={isWide} isOpen={isOpen} />}
           </>

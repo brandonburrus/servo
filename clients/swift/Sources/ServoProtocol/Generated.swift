@@ -2285,6 +2285,9 @@ extension Servo {
         /// The top of the checkout, which the calls about files take as their `root`. It is the
         /// folder itself outside of a repository, or when only that folder may be read.
         public var root: Swift.String
+        /// The other worktrees of the repository that are there, where a session can be started too.
+        /// The main checkout is never one of them.
+        public var worktrees: [Servo.WorktreeRow]
 
         public init(
             branches: [Servo.BranchRow] = [],
@@ -2292,7 +2295,8 @@ extension Servo {
             current: Swift.String? = nil,
             linked: Swift.Bool = false,
             repository: Swift.Bool = false,
-            root: Swift.String
+            root: Swift.String,
+            worktrees: [Servo.WorktreeRow] = []
         ) {
             self.branches = branches
             self.changed = changed
@@ -2300,6 +2304,7 @@ extension Servo {
             self.linked = linked
             self.repository = repository
             self.root = root
+            self.worktrees = worktrees
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
@@ -2309,6 +2314,7 @@ extension Servo {
             case linked
             case repository
             case root
+            case worktrees
         }
 
         public init(from decoder: any Decoder) throws {
@@ -2319,6 +2325,7 @@ extension Servo {
             linked = try box.decodeIfPresent(Swift.Bool.self, forKey: .linked) ?? false
             repository = try box.decodeIfPresent(Swift.Bool.self, forKey: .repository) ?? false
             root = try box.decode(Swift.String.self, forKey: .root)
+            worktrees = try box.decodeIfPresent([Servo.WorktreeRow].self, forKey: .worktrees) ?? []
         }
 
         public func encode(to encoder: any Encoder) throws {
@@ -2329,6 +2336,7 @@ extension Servo {
             if linked != false { try box.encode(linked, forKey: .linked) }
             if repository != false { try box.encode(repository, forKey: .repository) }
             try box.encode(root, forKey: .root)
+            if worktrees != [] { try box.encode(worktrees, forKey: .worktrees) }
         }
     }
 
@@ -28965,6 +28973,26 @@ extension Servo {
             case .newer(let it):
                 try it.encode(to: encoder)
             }
+        }
+    }
+
+    /// A worktree beside the main checkout of a repository.
+    public struct WorktreeRow: Codable, Hashable, Sendable {
+        /// The branch it is on. Nothing when it is on a commit that no branch was chosen for.
+        public var branch: Swift.String?
+        public var path: Swift.String
+
+        public init(
+            branch: Swift.String? = nil,
+            path: Swift.String
+        ) {
+            self.branch = branch
+            self.path = path
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case branch
+            case path
         }
     }
 

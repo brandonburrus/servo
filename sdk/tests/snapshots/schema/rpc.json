@@ -1015,6 +1015,13 @@
         "root": {
           "description": "The top of the checkout, which the calls about files take as their `root`. It is the\nfolder itself outside of a repository, or when only that folder may be read.",
           "type": "string"
+        },
+        "worktrees": {
+          "description": "The other worktrees of the repository that are there, where a session can be started too.\nThe main checkout is never one of them.",
+          "items": {
+            "$ref": "#/$defs/WorktreeRow"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -12460,6 +12467,25 @@
           "type": "object"
         }
       ]
+    },
+    "WorktreeRow": {
+      "description": "A worktree beside the main checkout of a repository.",
+      "properties": {
+        "branch": {
+          "description": "The branch it is on. Nothing when it is on a commit that no branch was chosen for.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
     },
     "WriteAgent": {
       "description": "Write the definition of this name in the owner's folder or a trusted project's. What the\nfile says beyond these fields stays as it is.",

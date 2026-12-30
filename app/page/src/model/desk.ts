@@ -4,6 +4,7 @@ import { Conversation } from "./conversation";
 import { Edits } from "./edits";
 import type { Host, StoreFile } from "./host";
 import { Notices } from "./notices";
+import { Pulls } from "./pulls";
 import type { Detail } from "./rows";
 import { setHome } from "./seen";
 import { type Listener, Problem, Server } from "./server";
@@ -59,6 +60,9 @@ export class Desk extends Store implements Listener {
   /** Whether sessions of a terminal are listed too, as the settings say. */
   showsTerminal = false;
 
+  /** Whose sign-in reaches GitHub, once Servo has said so. */
+  github: Servo.GitHubStanding | null = null;
+  private repositories = new Map<string, Pulls>();
   private rows = new Map<string, Servo.SessionRow>();
   private workspaces: Servo.Workspace[] = [];
   private seen = new Map<string, number>();
@@ -185,7 +189,9 @@ export class Desk extends Store implements Listener {
     if (this.server.state.is === "ready") setHome(this.server.state.welcome.user_home ?? "");
     this.notices.takeOver();
     // The owner chose these before. Servo only knows those that a session worked in.
-    for (const path of this.own.roots) this.server.call("folders.open", { path }, () => {});
+    // Their pull requests are asked for once each is known.
+    for (const path of this.own.roots) this.server.call("folders.open", { path }, () => this.pullsOf(path).readBranches(true));
+    this.readGitHub();
     void this.list();
     this.readSettings();
     for (const it of this.recent) {
@@ -215,6 +221,7 @@ export class Desk extends Store implements Listener {
   /** The owner changed Servo's settings here, so what is open takes them over, after its turn if it works. */
   takeSettings() {
     this.readSettings();
+    this.readGitHub();
     for (const one of this.recent)
       if (one.handle) this.server.callIn(one.handle, "apply", {}, () => {});
     this.changes += 1;
@@ -358,7 +365,7 @@ export class Desk extends Store implements Listener {
 
   private get known() {
     const inView = new Set([...this.conversations.keys()].filter(this.isShown));
-    return { seen: this.seen, inView, own: new Set(this.own.sessions) };
+    return { seen: this.seen, inView, own: new Set(this.own.sessions), pullOf: this.pullIn };
   }
 
   /** How the sidebar is. */
@@ -462,6 +469,51 @@ export class Desk extends Store implements Listener {
     });
   }
 
+  // Pull requests
+
+  /** Those of the project at `root`, for all of its sessions. */
+  pullsOf(root: string): Pulls {
+    let it = this.repositories.get(root);
+    if (!it) this.repositories.set(root, (it = new Pulls(() => this.server, root, () => this.regroupSoon())));
+    return it;
+  }
+  /** The name that GitHub knows the owner by. */
+  get me() {
+    return this.github?.login ?? null;
+  }
+  /** Read those of every workspace again where that was long ago. */
+  readPulls(again = false) {
+    if (this.server.state.is !== "ready") return;
+    for (const root of this.own.roots) this.pullsOf(root).readBranches(again);
+  }
+  /** The owner may have signed in or out, or picked other repositories. */
+  readGitHub() {
+    this.server.call("github.status", {}, (it) => {
+      // An older Servo has none.
+      if (it instanceof Problem) return;
+      const was = this.github;
+      this.github = it;
+      if (was && (was.via !== it.via || was.login !== it.login)) this.githubChanged();
+      this.changed();
+    });
+  }
+  private githubChanged() {
+    for (const it of this.repositories.values()) it.forget();
+    this.readPulls(true);
+    // Servo takes an answer without a sign-in for a few seconds more.
+    clearTimeout(this.asksAgain);
+    this.asksAgain = setTimeout(() => this.readPulls(true), 16_000);
+  }
+  private asksAgain: ReturnType<typeof setTimeout> | undefined;
+  /** What auto-merge does for a session is another. */
+  mergeChanged() {
+    this.regroupSoon();
+  }
+  private pullIn = (row: Servo.SessionRow): Item["pull"] => {
+    const it = this.repositories.get(rootOf(row))?.of(row.branch ?? null);
+    return it ? { ...it, isMerging: !!this.conversations.get(row.id)?.mergeOf(it.number)?.on } : null;
+  };
+
   private withTerminal(shows: boolean) {
     if (shows === this.showsTerminal) return;
     this.showsTerminal = shows;
@@ -493,6 +545,7 @@ export class Desk extends Store implements Listener {
   async add(folder: string): Promise<string> {
     const { root } = await this.server.ask("folders.open", { path: folder });
     if (!this.own.roots.includes(root)) this.owns({ roots: [...this.own.roots, root] });
+    this.pullsOf(root).readBranches();
     return root;
   }
 
@@ -669,6 +722,9 @@ export class Desk extends Store implements Listener {
         for (const it of this.recent) it.files.hears(params as Servo.FilesChanged);
         return;
       }
+      case "github.signed_in":
+        this.first?.github.told(params as Servo.GitHubSignedIn);
+        return this.readGitHub();
       case "browser.refused":
         for (const it of this.conversations.values()) it.browser?.wasRefused(params as Servo.BrowserRefused);
         return;

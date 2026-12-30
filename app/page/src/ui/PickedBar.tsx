@@ -32,13 +32,15 @@ export function Beside({ top, bottom, left = 0, isHidden = false, children }: { 
 }
 
 /** What can be done with lines that the owner picked, in the changes or in a file. */
-export function PickedBar({ at, of, canAttach, clear }: {
+export function PickedBar({ at, of, canAttach, clear, put = (it) => at.attachLines(it) }: {
+  /** Puts them into the message, where that is not as lines of a file here. */
+  put?: (it: { excerpt: Servo.Excerpt; note?: string }) => void;
   at: Conversation; of: { excerpt: Servo.Excerpt; name: string } | null; canAttach: boolean; clear: () => void;
 }) {
   const [note, setNote] = useState<string | null>(null);
   const attach = (words?: string) => {
     if (!of || !canAttach) return;
-    at.attachLines({ excerpt: of.excerpt, ...(words ? { note: words } : {}) });
+    put({ excerpt: of.excerpt, ...(words ? { note: words } : {}) });
     clear();
   };
   return (

@@ -10,19 +10,35 @@ export interface Attached {
   name: string;
   /** From the project on, or absolute when it is elsewhere. What was copied has none. */
   path: string | null;
-  is: "picture" | "pdf" | "audio" | "text" | "lines" | "folder";
+  is: "picture" | "pdf" | "audio" | "text" | "lines" | "folder" | "remark";
   /** Base64 of a file that is sent whole. A text is read by Servo when the message is sent. */
   data?: string | undefined;
   media?: string | undefined;
   bytes?: number | undefined;
   /** What goes with the message as it was seen: lines, or a whole text from outside the project. */
   excerpt?: Servo.Excerpt | undefined;
+  /** What somebody wrote on GitHub, which goes beside the message and not as the owner's words. */
+  remark?: Remark | undefined;
   /** What Servo holds of a message that another surface sent and that was taken back here. */
   staged?: string | undefined;
 }
 
+/** Lines of a pull request, with what somebody said about them. */
+export interface Remark {
+  pull: number;
+  path: string;
+  first: number;
+  last: number;
+  code: string;
+  author?: string;
+  text?: string;
+}
+/** Where the words come from that go beside the message for them. */
+export const FROM_GITHUB = "github";
+
 /** What a message is sent with beside its text. */
 export interface Load {
+  beside: Servo.OutsideText[];
   files: Attached[];
   excerpts: Servo.Excerpt[];
   /** Where the text names something that Servo reads, in bytes. */
@@ -42,10 +58,11 @@ const kindOf = (media: string): Attached["is"] =>
   media.startsWith("image/") ? "picture" : media.startsWith("audio/") ? "audio" : "pdf";
 const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const isInside = (path: string | null): path is string => path !== null && !path.startsWith("/");
-const rangeOf = ({ is, excerpt }: Omit<Attached, "tag">): [number, number] | null =>
-  excerpt && is === "lines" ? [excerpt.first, excerpt.last] : null;
+const rangeOf = ({ is, excerpt, remark }: Omit<Attached, "tag">): [number, number] | null =>
+  excerpt && is === "lines" ? [excerpt.first, excerpt.last] : remark ? [remark.first, remark.last] : null;
 const isSame = (one: Omit<Attached, "tag">, other: Omit<Attached, "tag">) =>
   one.path === other.path && one.data === other.data && one.staged === other.staged && one.excerpt?.text === other.excerpt?.text &&
+  JSON.stringify(one.remark) === JSON.stringify(other.remark) &&
   !!one.excerpt?.old === !!other.excerpt?.old && !!one.excerpt?.part === !!other.excerpt?.part;
 
 export function base64Of(bytes: Uint8Array): string {
@@ -265,6 +282,12 @@ export class Attachments {
     return this.holds(this.freeTag(own), own);
   }
 
+  /** The same for something on GitHub. */
+  addRemark(remark: Remark): string {
+    const own = { name: baseOf(remark.path), path: remark.path, is: "remark", remark } as const;
+    return this.holds(this.freeTag(own), own);
+  }
+
   private holds(tag: string, it: Omit<Attached, "tag">): string {
     this.held.set(tag, { ...it, tag });
     return tag;
@@ -302,7 +325,12 @@ export class Attachments {
       })
       .map((it) => ({ start: at(it.from), end: at(it.end) }));
     // Two files with the same bytes both go, because the text says the names of both.
-    return { files: all.filter((it) => it.data || it.staged), excerpts: lines, expand };
+    // One line of JSON for each, so that nothing in a comment can look like another one.
+    const said = all.flatMap(({ tag, remark }) => (remark ? JSON.stringify({ tag, ...remark }) : []));
+    return {
+      files: all.filter((it) => it.data || it.staged), excerpts: lines, expand,
+      beside: said.length ? [{ from: FROM_GITHUB, text: said.join("\n") }] : [],
+    };
   }
 
   /**
@@ -366,12 +394,12 @@ export class Attachments {
   /** The folder is another one, where the same names are other files. */
   moves() {
     this.none.clear();
-    for (const [tag, it] of this.held) if (!it.data && !it.staged && !(it.is === "text" && it.excerpt)) this.held.delete(tag);
+    for (const [tag, it] of this.held) if (!it.data && !it.staged && !it.remark && !(it.is === "text" && it.excerpt)) this.held.delete(tag);
   }
 
   /** `text` as it is kept on the disk: a file that only this window has could not be found again. */
   forDisk(text: string): string {
-    const isFound = (it: Attached) => isInside(it.path) && tagOf(it.path, rangeOf(it)) === it.tag;
+    const isFound = (it: Attached) => !it.remark && isInside(it.path) && tagOf(it.path, rangeOf(it)) === it.tag;
     return this.of(text).filter((it) => !isFound(it)).reduce((now, it) => this.without(now, it), text);
   }
 }

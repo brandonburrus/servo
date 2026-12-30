@@ -56,6 +56,10 @@ pub struct Branches {
     /// a project that is not trusted, where git could run what the project says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed: Option<usize>,
+    /// The other worktrees of the repository that are there, where a session can be started too.
+    /// The main checkout is never one of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktrees: Vec<WorktreeRow>,
 }
 
 impl Branches {
@@ -69,6 +73,7 @@ impl Branches {
             current: None,
             branches: Vec::new(),
             changed: None,
+            worktrees: Vec::new(),
         }
     }
 
@@ -78,7 +83,26 @@ impl Branches {
         with_current => current: Option<String>,
         with_branches => branches: Vec<BranchRow>,
         with_changed => changed: Option<usize>,
+        with_worktrees => worktrees: Vec<WorktreeRow>,
     );
+}
+
+/// A worktree beside the main checkout of a repository.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WorktreeRow {
+    pub path: PathBuf,
+    /// The branch it is on. Nothing when it is on a commit that no branch was chosen for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+impl WorktreeRow {
+    #[must_use]
+    pub fn new(path: PathBuf, branch: Option<String>) -> Self {
+        Self { path, branch }
+    }
 }
 
 /// One branch that a checkout could switch to.

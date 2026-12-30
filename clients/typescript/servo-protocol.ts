@@ -903,6 +903,11 @@ export interface Branches {
    * folder itself outside of a repository, or when only that folder may be read.
    */
   root: string;
+  /**
+   * The other worktrees of the repository that are there, where a session can be started too.
+   * The main checkout is never one of them.
+   */
+  worktrees?: WorktreeRow[];
 }
 
 /**
@@ -10204,6 +10209,13 @@ export type WorktreeChoice =
   | "auto"
   | "off"
   | WorktreeChoiceNew;
+
+/** A worktree beside the main checkout of a repository. */
+export interface WorktreeRow {
+  /** The branch it is on. Nothing when it is on a commit that no branch was chosen for. */
+  branch?: string | null;
+  path: string;
+}
 
 /**
  * Write the definition of this name in the owner's folder or a trusted project's. What the

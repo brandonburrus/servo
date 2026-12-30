@@ -1,7 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { Browser } from "./browser/browser";
 import { FROM, type Mark, Marks, joined, loadFor, readBeside, split } from "./browser/marks";
-import { type Attached, Attachments, type Given } from "./attach";
+import { type Attached, Attachments, type Given, type Remark } from "./attach";
 import { Branches } from "./branches";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
 import { Changes } from "./changes";
@@ -18,6 +18,7 @@ import { type Named, namedOf } from "./mentions";
 import { fitting } from "./offers";
 import { FullOutput } from "./output";
 import { Pictures } from "./pictures";
+import { type PullMark, type Pulls, PullsView } from "./pulls";
 import { orderOf } from "./rows";
 import { Problem } from "./server";
 import { Slash } from "./slash";
@@ -73,7 +74,7 @@ interface Chosen {
 }
 
 /** The parts of the side panel, in their order. */
-export const TABS = ["Files", "Changes", "Agents", "Browser"] as const;
+export const TABS = ["Files", "Changes", "Agents", "Browser", "Pull requests"] as const;
 export type Tab = (typeof TABS)[number];
 
 /** One session as the app shows it, or one that has not begun. */
@@ -760,6 +761,7 @@ export class Conversation extends Store {
         for (const [kind, what] of Object.entries(change)) it?.told(`view.${kind}`, what);
         return;
       }
+      case "auto_merge.changed": return this.takesMerge(params as Servo.AutoMergeStatus);
       case "agent.closed": return this.within.get((params as Servo.AgentClosed).agent)?.isClosed();
       case "ui.warn": {
         const it = params as { message: string; hint?: string };
@@ -848,7 +850,8 @@ export class Conversation extends Store {
   }
   /** What the panel shows: what was chosen here last, and the files before that. */
   get panelTab(): Tab {
-    return this.tab ?? "Files";
+    // Nothing is said about them once Servo can't see them.
+    return this.tab === "Pull requests" && !this.repository.isShown ? "Files" : (this.tab ?? "Files");
   }
   showPanel(is: boolean, tab: Tab | null = null) {
     this.panel = is;
@@ -940,6 +943,20 @@ export class Conversation extends Store {
     }
   }
 
+  /** Begin in a new worktree of the project that starts from `base`, or in the worktree at `cwd` that is there already. */
+  startsFrom(at: { base: string } | { cwd: string }) {
+    if (!this.isNew) return;
+    if ("cwd" in at) {
+      this.worktree = this.base = null;
+      this.worksIn(at.cwd);
+    } else {
+      this.worksIn(this.root);
+      this.worktree = { new: null };
+      this.base = at.base;
+    }
+    this.changed();
+  }
+
   /** Whether it can go on in a worktree of its own: it is stored, and in the project's own checkout. */
   get canMove() {
     return !this.isBlank && !!this.session && this.branches.now?.repository === true && !this.branches.now.linked;
@@ -985,7 +1002,7 @@ export class Conversation extends Store {
   }
   /** Whether it has something that is nowhere else. */
   get holdsFiles() {
-    return this.isAttaching || this.marks.length > 0 || this.attached.some((it) => it.path === null || !!it.excerpt);
+    return this.isAttaching || this.marks.length > 0 || this.attached.some((it) => it.path === null || !!it.excerpt || !!it.remark);
   }
   get attachedCount() {
     return this.attached.length + this.marks.length;
@@ -1133,6 +1150,56 @@ export class Conversation extends Store {
     if (!note && this.attachments.of(this.draft).some((it) => it.tag === name)) return;
     const said = `${name} ${note ? `${note}\n` : ""}`;
     this.write(this.draft + (note && this.draft && !this.draft.endsWith("\n") ? "\n" : /\S$/u.test(this.draft) ? " " : "") + said);
+  }
+
+  // Its pull request
+
+  /** What the panel shows of the project's pull requests. */
+  readonly pulls = new PullsView();
+  /** How auto-merge stands, once Servo has said so. */
+  merge: Servo.AutoMergeStatus | null = null;
+  get repository(): Pulls {
+    return this.desk.pullsOf(this.root);
+  }
+  /** The name that GitHub knows the owner by. */
+  get me() {
+    return this.desk.me;
+  }
+  /** The pull request of its branch. */
+  get pull(): PullMark | null {
+    return this.repository.of(this.branch ?? this.branches.now?.current ?? null);
+  }
+  /** What auto-merge does about `number`, when it is one of the session's. */
+  mergeOf = (number: number): Servo.AutoMergePull | null => this.merge?.pulls.find((it) => it.number === number) ?? null;
+  async readMerge() {
+    if (this.isNew || this.inside || this.stage.is === "needs") return;
+    try {
+      this.takesMerge(await this.inSession.ask("auto_merge.status", {}));
+    } catch {
+      // Without the plugin there is none, and the pull request says the rest.
+    }
+  }
+  private takesMerge(merge: Servo.AutoMergeStatus) {
+    this.merge = merge;
+    this.changed();
+    this.desk.mergeChanged();
+  }
+  /** Turn auto-merge off for `number`, or have it go on after it stopped by itself. */
+  async setsMerge(number: number, to: "stop" | "continue") {
+    try {
+      await this.inSession.ask(`auto_merge.${to}`, { number });
+      await this.readMerge();
+    } catch (error) {
+      if (this.stage.is !== "needs") this.fail(Problem.of(error));
+    }
+  }
+
+  /** Put `words` into the field, with what somebody wrote on GitHub about each of `remarks`. Nothing is sent. */
+  asksToFix(words: string, remarks: Remark[]) {
+    const tags = remarks.map((it) => this.attachments.addRemark(it));
+    const said = tags.length > 1 ? `${words}\n${tags.map((it) => `- ${it}`).join("\n")}\n` : `${words}${tags.length ? ` ${tags[0]} ` : ""}`;
+    this.toField?.();
+    this.write(`${this.draft}${this.draft && !this.draft.endsWith("\n") ? "\n" : ""}${said}`);
   }
 
   // Saying
@@ -1308,7 +1375,7 @@ export class Conversation extends Store {
   /** Give Servo the files of a message. It takes them once, so each time that it is sent they go again. */
   private async upload(handle: string, { text, attached, marks }: Letter) {
     await attached.look(text);
-    const { files, excerpts, expand } = attached.loadOf(text);
+    const { files, excerpts, expand, beside: said } = attached.loadOf(text);
     const attachments: string[] = [];
     for (const it of files) {
       if (it.data === undefined) {
@@ -1325,8 +1392,9 @@ export class Conversation extends Store {
       attachments.push(taken.attachment_id);
       this.pictures.put(`sha256:${taken.sha256}`, pictureOf(name, data));
     }
+    const outside = [...beside, ...said];
     return {
-      ...(beside.length ? { beside } : {}),
+      ...(outside.length ? { beside: outside } : {}),
       ...(attachments.length ? { attachments } : {}), ...(excerpts.length ? { excerpts } : {}),
       ...(expand.length ? { expand } : {}),
     };

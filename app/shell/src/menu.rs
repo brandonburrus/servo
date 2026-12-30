@@ -97,6 +97,7 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
         )?)
         .item(&item("changes", "Changes", Some("Cmd+1"))?)
         .item(&item("files", "Files", Some("Cmd+2"))?)
+        .item(&item("pulls", "Pull Requests", Some("Cmd+5"))?)
         .item(&item("annotate", "Annotate the Page", Some("Cmd+Shift+M"))?)
         .item(&item("sessions", "All Sessions", Some("Cmd+Shift+A"))?)
         .separator()

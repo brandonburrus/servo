@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { type Own, ownSpaces } from "./desk";
 import type { Host, Standing } from "./host";
+import { GitHub } from "./github";
 import { type Listener, Problem, Server } from "./server";
 import { setHome } from "./seen";
 import { Store } from "./store";
@@ -16,6 +17,7 @@ const APART = "experimental.";
 /** Servo's settings, as the window for them shows and changes them. It has a `servo rpc` of its own. */
 export class Settings extends Store implements Listener {
   readonly server: Server;
+  readonly github: GitHub;
   /** Why Servo can't say what its settings are. */
   problem: Problem | null = null;
   app: Servo.AppSettings | null = null;
@@ -44,6 +46,7 @@ export class Settings extends Store implements Listener {
     super();
     this.server = new Server(host);
     this.server.listener = this;
+    this.github = new GitHub(this.server, host, () => host.settingsChanged());
   }
 
   start() {
@@ -52,7 +55,12 @@ export class Settings extends Store implements Listener {
       this.changed();
     }, () => {});
     // The owner can change it in the settings of macOS, and comes back from there.
-    this.host.fronts((is) => is && void this.host.notifying().catch(() => null).then((it) => this.standsAs(it)));
+    this.host.fronts((is) => {
+      if (!is) return;
+      void this.host.notifying().catch(() => null).then((it) => this.standsAs(it));
+      // So does one who picked repositories on GitHub.
+      if (this.github.isSignedIn && this.server.state.is === "ready") void this.github.read();
+    });
     return this.server.start();
   }
 
@@ -61,7 +69,8 @@ export class Settings extends Store implements Listener {
     void this.read();
     if (this.isCounting) this.readUsage();
   }
-  told(method: string) {
+  told(method: string, params: unknown) {
+    if (method === "github.signed_in") this.github.told(params as Servo.GitHubSignedIn);
     if (method === "workspaces.changed") void this.readSpaces();
   }
   /** No session is open here that could ask. */
@@ -70,6 +79,7 @@ export class Settings extends Store implements Listener {
   }
   lost() {
     this.reading = null;
+    this.github.cancel();
   }
 
   get isRead() {

@@ -1,14 +1,17 @@
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Desk } from "../model/desk";
 import type { Place } from "../model/place";
+import { lookOf } from "../model/pulls";
 import { short } from "../model/seen";
 import { nameOf, type Group, type Item, type Mark, SHOWN, SHOWN_IN_ALL, isFiltered } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { ago } from "../model/words";
+import { CreateFrom } from "./CreateFrom";
 import { useHover } from "./HoverCard";
 import { Icon, SpaceIcon, Ui } from "./icons";
 import { isNaming, NameField } from "./NameField";
 import { MenuItem, RowMenu } from "./RowMenu";
+import { PullIcon } from "./PullParts";
 import { measure, slide, unslide } from "./slide";
 import { NewMenu } from "./NewMenu";
 import { ViewMenu } from "./ViewMenu";
@@ -27,7 +30,7 @@ const at = (y: number, more?: CSSProperties): CSSProperties => ({
   position: "absolute", top: 0, transform: `translateY(${y}px)`, ...more,
 });
 
-type Menu = { x: number; y: number } & ({ group: Group } | { item: Item });
+type Menu = { x: number; y: number } & ({ group: Group } | { item: Item } | { from: string });
 
 /** `Servo · main`, as far as the owner wants to see it. */
 function whereOf(item: Item, view: Desk["view"]): string {
@@ -115,6 +118,12 @@ export function Sidebar({ desk, place, hide, search }: {
     const timer = setInterval(() => tick((n) => n + 1), 60_000);
     return () => clearInterval(timer);
   }, []);
+  // The pull requests of what is shown change on GitHub, and nobody says so.
+  useEffect(() => {
+    const look = () => !document.hidden && desk.readPulls();
+    const timer = setInterval(look, 60_000);
+    return () => clearInterval(timer);
+  }, [desk]);
 
   const { heads, rows, spaces, texts, height } = layOut(desk, row);
   const now = place.conversation;
@@ -196,6 +205,8 @@ export function Sidebar({ desk, place, hide, search }: {
               isAlert={!isOpen && group.waiting > 0}
               isChosen={place.hall?.root === group.root}
               openMenu={(x, top) => { hover.hide(); setMenu({ group, x, y: top }); }}
+              createFrom={(top) => { hover.hide(); setMenu({ from: group.root, x: 0, y: top }); }}
+              isFrom={typeof menu === "object" && !!menu && "from" in menu && menu.from === group.root}
             />
           ))}
           {texts.map((it) => {
@@ -247,6 +258,7 @@ export function Sidebar({ desk, place, hide, search }: {
     <ViewMenu desk={desk} isOpen={menu === "view"} close={closeMenu} />
     {menu && typeof menu !== "string" && ("item" in menu
       ? <RowMenu desk={desk} item={menu.item} x={menu.x} y={menu.y} at="sidebar" close={closeMenu} />
+      : "from" in menu ? <CreateFrom key={menu.from} root={menu.from} y={menu.y} close={closeMenu} desk={desk} place={place} />
       : <SpaceMenu menu={menu} close={closeMenu} desk={desk} place={place} />)}
     {hover.card(desk)}
     </>
@@ -262,8 +274,8 @@ export const Lights = ({ margin }: { margin: number }) => (
   </span>
 );
 
-function Space({ group, y, isOpen, isAlert, isChosen, desk, place, openMenu }: {
-  group: Group; y: number; isOpen: boolean; isAlert: boolean; isChosen: boolean; desk: Desk; place: Place;
+function Space({ group, y, isOpen, isAlert, isChosen, desk, place, openMenu, createFrom, isFrom }: {
+  createFrom: (y: number) => void; isFrom: boolean; group: Group; y: number; isOpen: boolean; isAlert: boolean; isChosen: boolean; desk: Desk; place: Place;
   openMenu: (x: number, y: number) => void;
 }) {
   const { root, name, isMissing } = group;
@@ -302,12 +314,18 @@ function Space({ group, y, isOpen, isAlert, isChosen, desk, place, openMenu }: {
         </button>
       )}
       {!isMissing && !renames && (
-        <span className="acts">
+        <span className="acts" style={isFrom ? { opacity: 1 } : {}}>
           <button
             type="button" className="ib sm" data-tip="Workspace settings" aria-label={`Settings for ${name}`}
             onClick={() => desk.host.openSettings(`workspace/${root}`)}
           >
             <Icon of="WSET" />
+          </button>
+          <button
+            type="button" className={`ib sm ${isFrom ? "on" : ""}`} data-tip="Create from…" aria-label={`Create from, in ${name}`} aria-haspopup="menu" aria-expanded={isFrom}
+            onClick={(event) => createFrom(event.currentTarget.getBoundingClientRect().bottom + 4)}
+          >
+            <Ui of="git-branch" size={15} />
           </button>
           <button
             type="button" className="ib sm" data-tip="New session" aria-label={`New session in ${name}`}
@@ -364,14 +382,14 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
           event.preventDefault();
           openMenu(event.clientX, event.clientY);
         }}
-        aria-label={[item.name, isApart && group && `in ${group.name}`, item.mark && MARKS[item.mark][1]].filter(Boolean).join(", ")}
+        aria-label={[item.name, isApart && group && `in ${group.name}`, item.mark && MARKS[item.mark][1], item.pull && `Pull request ${item.pull.number}, ${lookOf(item.pull.state, item.pull.isMerging).name}`].filter(Boolean).join(", ")}
         style={{
           width: "100%", height: "100%", boxSizing: "border-box", borderRadius: 9, padding: "calc((var(--row) - 18px) / 2) 10px",
           display: "flex", gap: 9, alignItems: "flex-start",
         }}
       >
         <span className="st" style={{ width: 16 }}>
-          {isApart && <SpaceIcon icon={group?.icon ?? null} color={group?.color ?? null} />}
+          {isApart ? <SpaceIcon icon={group?.icon ?? null} color={group?.color ?? null} /> : item.pull && <PullIcon of={item.pull} isMerging={item.pull.isMerging} />}
         </span>
         <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
           <span ref={title} className="ttl" style={{ lineHeight: "18px", color: item.isArchived ? "var(--dim)" : "var(--ink)" }}>

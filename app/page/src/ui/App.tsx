@@ -115,6 +115,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
       stop: () => place.view?.stop(), sidebar: () => flipSide.current(), panel: () => panelIs(!place.conversation?.isPanelOpen),
       changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
+      pulls: () => place.conversation?.repository.isShown && panelIs(true, "Pull requests"),
       annotate: () => {
         const browser = place.conversation?.browser;
         if (!browser?.canMark) return;
@@ -126,6 +127,8 @@ export function App({ desk, place, looks, shellAnswered }: {
       find: () => findText(place), "find-next": () => findNext(place, 1), "find-previous": () => findNext(place, -1),
       active: () => {
         desk.readSettings();
+        desk.readGitHub();
+        desk.readPulls();
         place.conversation?.changes.touch();
         place.conversation?.files.touch();
       },

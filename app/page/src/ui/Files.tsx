@@ -138,15 +138,15 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
   );
 }
 
-/** What the row of tabs has beside them. */
-function More({ find, ignored, close }: { find: (() => void) | null; ignored: { isOn: boolean; flip: () => void } | null; close: () => void }) {
+/** What a view of files offers beside them, here and for a pull request. */
+export function More({ find, ignored = null, close, top = 78 }: { top?: number; find: (() => void) | null; ignored?: { isOn: boolean; flip: () => void } | null; close: () => void }) {
   const keys = useMenuKeys<HTMLDivElement>(true);
   return (
     <>
       <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed", zIndex: 4 }} onClick={close} />
       <div
         {...keys} className="glass pop tr on" role="menu" aria-label="More"
-        style={{ position: "absolute", top: 78, right: 12, width: 226, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
+        style={{ position: "absolute", top, right: 12, width: 226, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
       >
         {find && (
           <button type="button" className="opt" role="menuitem" onClick={() => { close(); find(); }}>

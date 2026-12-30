@@ -188,6 +188,104 @@ async function ask() {
   await wait(400);
 }
 
+test("the pull requests, in every part", async () => {
+  await open("scene=reading&github=servo");
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg", "Pull requests");
+  await isLevel("the session's own");
+  await page.run(() => void (document.querySelector(".prd")!.scrollTop = 1e4));
+  await click(".rol");
+  await isLevel("what happened");
+  await page.run(() => void (document.querySelector(".prd")!.scrollTop = 0));
+  for (const name of ["Commits", "Checks", "Files changed"]) {
+    await click(".ptab", name);
+    await isLevel(name);
+  }
+  await click('aside button[aria-label="More"]');
+  await isLevel("the menu of its files", true);
+  await click("aside .pop .opt");
+  await isLevel("the search in one of its files");
+  await click("aside .lh .tx", "All pull requests");
+  await isLevel("all of them");
+  await click(".prw", "Retry webhooks");
+  await isLevel("one of somebody else");
+  // Its picture has no lines to show.
+  await click(".ptab", "Files changed");
+  await click('.nd[title="docs/webhooks.png"]');
+  await isLevel("a file without lines");
+  await open("scene=reading&github=servo&merging=paused");
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg", "Pull requests");
+  await click('button[aria-label="Review in the whole window"]');
+  await isLevel("the whole window, with auto-merge");
+  await click(".ptab", "Files changed");
+  await click('.nd[title="src/router.rs"]');
+  await isLevel("a comment beside two columns");
+});
+
+test("a comment on code goes into the message with one click, and its words don't", async () => {
+  await open("scene=reading&github=servo");
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg", "Pull requests");
+  await click(".rvf .tx", "Ask to fix");
+  await wait(200);
+  const said = await page.run(() => document.querySelector<HTMLElement>('[aria-label="Message"]')!.innerText);
+  expect(said).toContain("Fix what was said in the review of #412: ");
+  expect(said).toContain("limit.rs:24");
+  expect(said).not.toContain("bursts");
+});
+
+test("where the sidebar and the menus name a pull request", async () => {
+  await open("scene=reading&github=servo");
+  await isLevel("the sidebar with pull requests");
+  await click('button[aria-label^="Branch "]');
+  await isLevel("the menu of the branch", true);
+  await page.press("Escape");
+  await open("scene=reading&github=servo");
+  await page.move((await page.run(look, ".wsh .wsn", "Public API", false))!);
+  await click('button[aria-label="Create from, in Public API"]');
+  await isLevel("what a session can start from", true);
+  for (const name of ["A branch", "A pull request", "An existing worktree"]) {
+    await click('[aria-label="Create from"] .opt', name);
+    await isLevel(name, true);
+    await click('[aria-label="Create from"] .opt');
+  }
+});
+
+test("signing in to GitHub, in the settings and at the first start", async () => {
+  const signIn = (failed?: string) => page.run((failed) => (window as never as { signIn: (failed?: string) => void }).signIn(failed), failed);
+  await open("settings=github&github=out");
+  await isLevel("signed out");
+  await click(".srow .ch", "Sign in");
+  await isLevel("a code");
+  await click(".srow .ch", "Copy and open GitHub");
+  await isLevel("waiting");
+  await signIn("expired");
+  await isLevel("a code that ran out");
+  await signIn();
+  await isLevel("signed in");
+  await open("settings=github&github=gh");
+  await isLevel("signed in by gh");
+
+  await open("scene=first&github=out");
+  await click(".pick1", "Choose a folder");
+  await click(".ch", "Trust this folder");
+  await wait(400);
+  const isThere = () => page.run(() => document.querySelector("h1")?.textContent === "Do you use GitHub?");
+  for (let n = 0; n < 9 && !(await isThere()); n += 1) {
+    await click((await page.run(look, ".ch.go.lg:not(:disabled)", null, false)) ? ".ch.go.lg" : ".pick1");
+    await wait(400);
+  }
+  await isLevel("the step for GitHub");
+  await click(".pick1", "Sign in to GitHub");
+  await isLevel("the code of the first start");
+  await signIn();
+  await isLevel("signed in at the first start");
+});
+
 test("a side question beside each part of the panel", async () => {
   await page.size(1600, 900);
   await open("scene=files");

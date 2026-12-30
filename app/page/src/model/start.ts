@@ -2,12 +2,13 @@ import type * as Servo from "servo-protocol";
 import type ui from "../design/ui.json";
 import type { Conversation } from "./conversation";
 import type { Desk } from "./desk";
+import { GitHub } from "./github";
 import { spelled } from "./seen";
 import { Problem } from "./server";
 import { Setup } from "./setup";
 import { Store } from "./store";
 
-const STEPS = ["Folder", "Trust", "Provider", "Model", "Permissions"] as const;
+const STEPS = ["Folder", "Trust", "Provider", "Model", "Permissions", "GitHub"] as const;
 export type Step = (typeof STEPS)[number];
 
 /** One line of what a folder brings, for its owner to trust. */
@@ -71,11 +72,15 @@ export class Start extends Store {
   /** `null` until Servo has said it. */
   needsProvider: boolean | null = null;
   readonly setup: Setup;
+  readonly github: GitHub;
+  /** Whether the owner is asked about GitHub. With `gh` signed in there is nothing to ask. */
+  private asksGitHub = false;
 
   /** With `from`, a session that could not start without a model, or with `model`, only that is set up. */
   constructor(private readonly desk: Desk, readonly from: Conversation | "model" | null = null) {
     super();
     this.setup = new Setup(desk.server);
+    this.github = new GitHub(desk.server, desk.host);
     if (from) this.step = "Provider";
     void this.look();
   }
@@ -85,14 +90,16 @@ export class Start extends Store {
       if (this.from) return void (await this.toProvider());
       this.needsProvider = (await this.desk.server.again("providers.list", {})).needs_setup;
       this.changed();
+      this.asksGitHub = (await this.desk.server.ask("github.status", {})).via === "none";
+      this.changed();
     } catch {
       // The window says that Servo doesn't start.
     }
   }
 
   get steps(): readonly Step[] {
-    if (this.from) return STEPS.slice(2);
-    const all = this.needsProvider === false ? STEPS.slice(0, 2) : STEPS;
+    if (this.from) return STEPS.slice(2, -1);
+    const all = STEPS.filter((it) => (it === "GitHub" ? this.asksGitHub : this.needsProvider !== false || it === "Folder" || it === "Trust"));
     // Nothing in the folder has to be trusted.
     return this.folder && !this.need ? all.filter((it) => it !== "Trust") : all;
   }
@@ -108,7 +115,8 @@ export class Start extends Store {
   }
 
   canGoTo(step: Step) {
-    return this.steps.indexOf(step) < this.steps.indexOf(this.step);
+    // What was set up before is kept already.
+    return this.step !== "GitHub" && this.steps.indexOf(step) < this.steps.indexOf(this.step);
   }
   goTo(step: Step) {
     if (this.isBusy || this.setup.isAdding || !this.canGoTo(step)) return;
@@ -158,7 +166,7 @@ export class Start extends Store {
   private async afterTrust() {
     this.needsProvider = (await this.desk.server.again("providers.list", {})).needs_setup;
     if (this.needsProvider) await this.toProvider();
-    else await this.finish();
+    else await this.toGitHub();
   }
 
   private async toProvider() {
@@ -183,20 +191,30 @@ export class Start extends Store {
   add = async () => {
     if (!(await this.setup.add())) return this.changed();
     try {
-      await this.finish();
+      await this.toGitHub();
     } catch (error) {
       this.problem = Problem.of(error);
       this.changed();
     }
   };
 
+  /** The provider is there, so what is left is optional. */
+  private async toGitHub() {
+    if (this.from || !this.asksGitHub) return this.finish();
+    await this.github.read([this.folder!]);
+    this.step = "GitHub";
+    this.changed();
+  }
+
   /** Everything is there, or as much as the owner wants. */
   async finish() {
+    this.github.cancel();
     if (this.from) return this.desk.hasSetUp(null, this.from === "model" ? null : this.from);
     this.desk.hasSetUp(await this.desk.add(this.folder!), null);
   }
 
   close() {
+    this.github.cancel();
     this.setup.leave();
     this.desk.hasSetUp(null, null);
   }

@@ -7,6 +7,7 @@ import { agents } from "./scene-agents";
 import { changes } from "./scene-changes";
 import { files } from "./scene-files";
 import { manage } from "./scene-manage";
+import { pulls } from "./scene-pulls";
 import { commands } from "./scene-commands";
 import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TESTED, TRUST, type Scene } from "./scene-data";
 import { tree } from "./scene-tree";
@@ -71,6 +72,8 @@ export class SceneHost implements Host {
     if (other) return other;
     const managed = manage(method, params as Record<string, unknown>);
     if (managed) return managed;
+    const pulled = this.pulls(method, params as { root?: string; number?: number });
+    if (pulled) return pulled;
     switch (method) {
       case "hello": return { home: "/Users/sam/.servo", user_home: "/Users/sam", protocol: 1, version: "0.0.0" } satisfies Servo.Welcome;
       case "config.app": return SETTINGS[method];
@@ -121,6 +124,7 @@ export class SceneHost implements Host {
     this.asked -= 1;
     this.say({ id: this.asked, method: `session.${method}`, params: { handle: "h", params } });
   };
+  private pulls = pulls(this.at, (method, params) => this.say({ method, params }));
   private changes = changes(this.ask);
   private others = agents((method, params) => this.tell(method, params));
   private commands = commands((method, params) => this.tell(method, params), this.ask);
