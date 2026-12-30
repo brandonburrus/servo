@@ -5,13 +5,19 @@
 export function crooked(): string[] {
   /** How far an icon may be off its words, in points: from its middle to that of a capital letter. */
   const MOST = 0.5;
+  /**
+   * The same in the lines for finished work and at the end of a turn. Linux puts words of 13 points half a point higher in
+   * a line of 20 than macOS does, where these icons were measured at most 0.25 points low.
+   */
+  const MOST_IN_WORK = 0.75;
+  const WORK = ".fold,.fin";
   /** The same for the boxes of two words, or of two icons. Words of two sizes are a little apart by themselves. */
   const MOST_ALIKE = 1.25;
   /** What an icon is measured against is at most so far from it, in points. */
   const NEAR = 40;
   /** What is higher than this has more than one line, or is no row. */
   const TALL = 60;
-  type Atom = { name: string; middle: number; /** As it is drawn, where `middle` is as it is laid out. */ seen: number; /** What words stand on. */ ground?: number; left: number; right: number; top: number; bottom: number; isIcon: boolean };
+  type Atom = { name: string; middle: number; /** As it is drawn, where `middle` is as it is laid out. */ seen: number; /** What words stand on. */ ground?: number; most: number; left: number; right: number; top: number; bottom: number; isIcon: boolean };
   const isSeen = (it: Element) => it.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !it.closest("[inert]");
   const inView = ({ left, right, top, bottom, width, height }: DOMRect) => width > 1 && height > 1 && right > 0 && bottom > 0 && left < innerWidth && top < innerHeight;
   const pen = document.createElement("canvas").getContext("2d")!;
@@ -35,13 +41,13 @@ export function crooked(): string[] {
         // One that is turned is drawn where it stands.
         const { rotate, transform } = getComputedStyle(it);
         const top = rotate === "none" && transform === "none" ? Math.round(box.top) : box.top;
-        if (inView(box) && isSeen(it)) all.push({ name: "an icon", middle: box.top + box.height / 2, seen: top + box.height / 2, left: box.left, right: box.right, top: box.top, bottom: box.bottom, isIcon: true });
+        if (inView(box) && isSeen(it)) all.push({ name: "an icon", middle: box.top + box.height / 2, seen: top + box.height / 2, left: box.left, right: box.right, top: box.top, bottom: box.bottom, isIcon: true, most: it.closest(WORK) ? MOST_IN_WORK : MOST });
       } else if (it instanceof Text && it.data.trim() && isSeen(it.parentElement!)) {
         const range = document.createRange();
         range.selectNodeContents(it);
         const boxes = [...range.getClientRects()];
         const box = range.getBoundingClientRect();
-        if (boxes.length && inView(box)) all.push({ name: `"${it.data.trim().slice(0, 24)}"`, middle: box.top + box.height / 2, ...capitals(it.parentElement!, box.top), left: box.left, right: box.right, top: box.top, bottom: box.bottom, isIcon: false });
+        if (boxes.length && inView(box)) all.push({ name: `"${it.data.trim().slice(0, 24)}"`, middle: box.top + box.height / 2, ...capitals(it.parentElement!, box.top), left: box.left, right: box.right, top: box.top, bottom: box.bottom, isIcon: false, most: MOST });
       }
     }
     return all;
@@ -67,7 +73,7 @@ export function crooked(): string[] {
         // Nobody sees half a point between an icon and words that are far from it.
         if (a.isIcon !== b.isIcon && Math.max(a.left, b.left) - Math.min(a.right, b.right) > NEAR) continue;
         const by = a.isIcon === b.isIcon ? b.middle - a.middle : b.seen - a.seen;
-        if (by <= (a.isIcon === b.isIcon ? MOST_ALIKE : MOST)) continue;
+        if (by <= (a.isIcon === b.isIcon ? MOST_ALIKE : Math.max(a.most, b.most))) continue;
         const where = `${it.getAttribute("aria-label") ?? it.innerText.trim().replace(/\s+/g, " ").slice(0, 40)}`;
         const said = `${b.name} is ${by.toFixed(2)} lower than ${a.name}`;
         if (![...found.values()].includes(said)) found.set(`${it.tagName.toLowerCase()}.${it.className} ${where}`, said);

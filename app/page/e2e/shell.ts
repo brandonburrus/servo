@@ -237,6 +237,8 @@ export class Shell {
         }
         return;
       case "fonts": return { text: ["Helvetica"], code: ["Menlo"] };
+      // The page is drawn, so the window can show itself.
+      case "drawn": return;
       case "open_link": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit":
         this.asked.push([name, ...Object.values(args ?? {})].join(" "));
         return;

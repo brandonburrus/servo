@@ -231,7 +231,5 @@ header .glass:is(.cap,.br){background:var(--msg);box-shadow:none}header button.b
 .fbox:has(.plus .pop.on){z-index:4}
 /* WebKit draws an icon from a whole point on, so one that stands at half a point came out lower than its words. With a turn, even of nothing, it is drawn where it stands. */
 svg[aria-hidden]{rotate:0deg}
-/* Words of 13 points stand half a point high in a line of 20. */
-:is(.fold,.fin) svg{translate:0 -.5px}
 /* Buttons with words are pills. */
 .ch,.ch.lt,.setw .ch.lt,.sheet .ch.lt{border-radius:17px}
