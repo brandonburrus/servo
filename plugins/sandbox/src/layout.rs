@@ -2,12 +2,13 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use crate::caches::Caches;
 use servo_agent_sdk::{
-    AUTOMATIONS_CHECKS, AUTOMATIONS_DIR, CHATS_DIR, CONFIG_FILE, Error, ExecutorContext,
-    HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILES,
-    ReadScope, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS,
-    SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, TURN_LOCK_FILE, WORKTREES_DIR,
-    follow_links, lock_beside,
+    AUTOMATIONS_CHECKS, CHATS_DIR, CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED,
+    HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILES, ReadScope,
+    Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE, SESSION_STATE_DIRS,
+    SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, SSH_DIR, SSH_READABLE, TURN_LOCK_FILE,
+    WORKTREES_DIR, follow_links, lock_beside,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -16,6 +17,14 @@ pub(crate) struct Layout {
     pub(crate) writable: Vec<PathBuf>,
     pub(crate) scratch: Vec<PathBuf>,
     pub(crate) protected: Vec<PathBuf>,
+    /// What Servo keeps of its own that a command can read and never write.
+    pub(crate) readable: Vec<PathBuf>,
+    /// Patterns for the lock files in `readable`, which no command may read.
+    pub(crate) readable_locks: Vec<String>,
+    /// The folder of `ssh`, unless the owner closed all of it.
+    pub(crate) ssh: Option<PathBuf>,
+    /// What package managers can write.
+    pub(crate) caches: Caches,
     pub(crate) read_deny: Vec<PathBuf>,
     pub(crate) own_session: Option<PathBuf>,
     /// Where the workspace leads, when a link someone made is on the way to it.
@@ -274,6 +283,19 @@ fn lock_pattern(folder: &Path) -> Option<String> {
     Some(format!("^{folder}/[^/]*{}$", regex_escape(LOCK_SUFFIX)))
 }
 
+/// A pattern for every lock file at any depth below `folder`.
+fn lock_below(folder: &Path) -> Option<String> {
+    let folder = regex_escape(folder.to_str()?.trim_end_matches('/'));
+    Some(format!("^{folder}/(.*/)?([^/]*\\.)?{LOCK_FILE}$"))
+}
+
+/// Patterns for what is in the folder of `ssh` and is no key.
+pub(crate) fn ssh_patterns(ssh: &Path) -> Option<[String; 2]> {
+    let ssh = regex_escape(ssh.to_str()?.trim_end_matches('/'));
+    let names = SSH_READABLE.join("|");
+    Some([format!("^{ssh}/({names})$"), format!("^{ssh}/[^/]*\\.pub$")])
+}
+
 pub(crate) fn regex_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for character in value.chars() {
@@ -375,6 +397,8 @@ impl Layout {
             path
         };
         let mut protected = Vec::new();
+        let mut readable = Vec::new();
+        let mut readable_locks = Vec::new();
         if let Some(home) = &context.home {
             for relative in HOME_PROTECTED {
                 protected.push(follow(&home.join(relative)));
@@ -384,14 +408,19 @@ impl Layout {
             for relative in SERVO_HOME_PROTECTED {
                 protected.push(follow(&servo_home.join(relative)));
             }
+            for relative in SERVO_HOME_READABLE {
+                let path = follow(&servo_home.join(relative));
+                // The ones without an extension are folders, there or not.
+                if Path::new(relative).extension().is_none() {
+                    readable_locks.extend(lock_below(&path));
+                }
+                readable.push(path);
+            }
         }
-        let automations = servo_home
-            .as_ref()
-            .map(|home| follow(&home.join(AUTOMATIONS_DIR)));
         if let Some(config) = &context.user_config {
-            protected.push(follow(config));
+            readable.push(follow(config));
         }
-        protected.dedup();
+        readable.dedup();
         // The names of the stored secrets, and with them their lock, stay in the default
         // home when `SERVO_HOME` names another.
         let default_home = context.home.as_ref().map(|home| home.join(SERVO_HOME_DIR));
@@ -417,6 +446,18 @@ impl Layout {
         }
         let mut read_deny: Vec<PathBuf> =
             context.read_deny.iter().map(|path| follow(path)).collect();
+        let ssh = context
+            .home
+            .as_ref()
+            .map(|home| follow(&home.join(SSH_DIR)));
+        let ssh = ssh.filter(|ssh| !read_deny.contains(ssh));
+        // One of these that the owner names is closed as a whole, and not by a rule that comes
+        // after what opens the session's own directory.
+        let (closed, readable): (Vec<_>, Vec<_>) = readable
+            .into_iter()
+            .partition(|path| read_deny.contains(path));
+        protected.extend(closed);
+        protected.dedup();
         read_deny.retain(|path| !protected.contains(path));
         read_deny.sort();
         read_deny.dedup();
@@ -456,7 +497,8 @@ impl Layout {
                 write_denied.push(path);
             }
         }
-        for path in protected.iter().chain(&lock_folders).chain(&config_locks) {
+        let kept = protected.iter().chain(&readable);
+        for path in kept.chain(&lock_folders).chain(&config_locks) {
             push_entry_with_ancestors(&mut write_denied_entries, path);
         }
         // The next session follows these again, and one that led elsewhere by
@@ -477,10 +519,12 @@ impl Layout {
             write_denied.push(servo_home.clone());
             push_entry_with_ancestors(&mut write_denied_entries, &servo_home);
         }
-        // They can be read, and the owner may keep them elsewhere behind a link.
-        if let Some(automations) = automations {
-            push_entry_with_ancestors(&mut write_denied_entries, &automations);
-            write_denied.push(automations);
+        // By name too, since the owner may keep one elsewhere behind a link.
+        for path in &readable {
+            let covered = write_denied.iter().any(|denied| path.starts_with(denied));
+            if !covered {
+                write_denied.push(path.clone());
+            }
         }
         for path in git_write_denied(&workspace) {
             if !write_denied.contains(&path) {
@@ -557,6 +601,8 @@ impl Layout {
         }
         writable.extend(scratch.iter().cloned());
         writable.extend(history.iter().cloned());
+        let caches = Caches::new(context, servo_home.as_deref());
+        writable.extend(caches.own.clone());
         writable.dedup();
         let mut write_denied_patterns = git_write_patterns(&workspace);
         write_denied_patterns.extend(project_file_pattern(&workspace));
@@ -578,6 +624,10 @@ impl Layout {
             writable,
             scratch,
             protected,
+            readable,
+            readable_locks,
+            ssh,
+            caches,
             read_deny,
             own_session,
             redirected,

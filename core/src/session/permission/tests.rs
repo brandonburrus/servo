@@ -437,6 +437,27 @@ async fn a_run_that_waits_for_nobody_asks_nobody_until_it_is_over() {
     }
 }
 
+/// Commands get the network back once the session is the owner's again.
+#[tokio::test]
+async fn a_run_that_is_offline_is_so_until_it_is_over() {
+    let log = Log::default();
+    let all = config(PermissionMode::All, &[]);
+    let mut session = session(&["sleep 0"], &all, true, &log);
+    let offline = Arc::clone(&session.place().offline);
+    assert!(!offline.load(Ordering::SeqCst));
+    session
+        .hold_to(HeldRun::new(RunTerms::default().with_offline(true)))
+        .expect("held");
+    assert!(offline.load(Ordering::SeqCst));
+
+    let turn = run(&mut session).await;
+    // The run is over at once when it failed, and an agent of it can still be at work.
+    assert!(session.run_turn_over(turn.reason, turn.stopped_by.as_ref(), true));
+    assert!(offline.load(Ordering::SeqCst) && session.run_limits_stay());
+    session.run_is_quiet();
+    assert!(!offline.load(Ordering::SeqCst));
+}
+
 #[tokio::test]
 async fn an_interrupt_while_the_owner_is_asked_answers_no() {
     let log = Log::default();
