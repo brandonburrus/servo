@@ -25,6 +25,11 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 - **The panel over other apps has no `servo rpc`.** It holds the quick window and the menu of the item in the menu bar (`ui/Quick.tsx`, `shell/src/quick.rs`). The main window's page
   knows and does all of it (`model/quick.ts`), so that page has to go on while its window is closed.
 
+- **Each text that stands by itself begins with a capital**: a label, a message, a hint, an error. Servo's own texts often begin small, because the terminal puts them
+  into a line, so they go through `sentence` or `told` in `page/src/model/words.ts`, and `Problem` does it by itself. Names stay as they are. `screens.test.ts` finds
+  what begins small.
+- **A warning or an error has an icon**, `triangle-alert`, and no dot.
+
 ## Working on it
 
 - A setting is a row in `page/src/model/pages.ts`. One of the app alone goes into `Look` in `model/look.ts`, which the shell keeps in `look.json` for all windows.

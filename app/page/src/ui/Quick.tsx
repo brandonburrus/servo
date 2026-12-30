@@ -3,7 +3,7 @@ import type { Host } from "../model/host";
 import { type Looks, rootOf } from "../model/look";
 import { type Known, type PanelHost, type QuickRow, type Refusal, type Shows, type Target, type Told, WAITS, drawnKey } from "../model/quick";
 import { useStore } from "../model/store";
-import { ago, opener } from "../model/words";
+import { ago, opener, sentence } from "../model/words";
 import { useLight } from "./App";
 import { afterPaint } from "./drawn";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
@@ -217,7 +217,7 @@ function QuickWindow({ ref, isShown, opened, said, known, panel, hasKey, close }
       </div>
       {why && (
         <div className="say" role="alert">
-          <i className="dot" /><span style={{ flex: 1 }}>{why.text}</span>
+          <Ui of="triangle-alert" size={15} color="var(--need)" /><span style={{ flex: 1 }}>{sentence(why.text)}</span>
           <button type="button" className="ch lt" onClick={toWindow}>{why.act}</button>
         </div>
       )}

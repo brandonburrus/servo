@@ -28,7 +28,7 @@ import { Terminals } from "./terminals";
 import { Transcript } from "./transcript";
 import { COMMAND, isShell } from "./typed";
 import { type Answering, type Asks, Undo } from "./undo";
-import { capital } from "./words";
+import { sentence } from "./words";
 
 /** How many blocks are read at once when they are not to be drawn at once. It is the most there is. */
 const PAGE = 1000;
@@ -1653,7 +1653,7 @@ export class Conversation extends Store {
         const check = await this.server.askIn(this.handle, "permission.covers", {
           glob: trimmed, item, permission_id: rule.permission,
         });
-        if (check.problem) return capital(spelled(check.problem));
+        if (check.problem) return sentence(spelled(check.problem));
         if (!check.covers) return "Doesn't cover this command";
       }
       return null;

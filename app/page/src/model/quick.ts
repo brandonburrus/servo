@@ -5,6 +5,7 @@ import { spelled } from "./seen";
 import { Problem } from "./server";
 import type { Item } from "./sidebar";
 import { COMMAND, isShell } from "./typed";
+import { told } from "./words";
 
 /**
  * The menu bar and the quick window are a page of their own, which holds nothing but what is typed there. This says
@@ -138,7 +139,7 @@ export class Quick {
     this.drops();
     const why = await this.send(n, text, to, opens).catch((error: unknown): Refusal => {
       const problem = Problem.of(error);
-      return { text: [problem.message, problem.hint].filter(Boolean).join(". "), act: "Open Servo" };
+      return { text: told(problem), act: "Open Servo" };
     });
     this.panel.tell(why ? { is: "refused", n, why } : { is: "sent", n });
   }

@@ -129,7 +129,7 @@ export function pulls(at: URLSearchParams, tell: (method: string, params: unknow
       }
       case "pulls.list": {
         const why = none();
-        if (isOld && (reads += 1) > 1) return { pulls: [], why: "failed", reason: "GitHub did not answer in time." } satisfies Servo.OpenPulls;
+        if (isOld && (reads += 1) > 1) return { pulls: [], why: "failed", reason: "the GitHub sign-in couldn't be renewed: GitHub answered with an error (HTTP 502)" } satisfies Servo.OpenPulls;
         return { pulls: why ? [] : name === "api" ? PULLS.map((it) => it.summary) : [], ...(why ? { why } : {}) } satisfies Servo.OpenPulls;
       }
       case "pulls.read": {

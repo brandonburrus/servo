@@ -5,7 +5,7 @@ import { lookOf } from "../model/pulls";
 import { short } from "../model/seen";
 import { nameOf, type Group, type Item, type Mark, SHOWN, SHOWN_IN_ALL, isFiltered } from "../model/sidebar";
 import { useStore } from "../model/store";
-import { ago } from "../model/words";
+import { ago, told } from "../model/words";
 import { CreateFrom } from "./CreateFrom";
 import { useHover } from "./HoverCard";
 import { Icon, SpaceIcon, Ui } from "./icons";
@@ -236,7 +236,7 @@ export function Sidebar({ desk, place, hide, search }: {
           ))}
           {desk.problem && (
             <div className="notice" style={{ position: "absolute", top: height + 8, left: 0, right: 0 }}>
-              <span>{desk.problem.message}{desk.problem.hint ? `. ${desk.problem.hint}` : ""}</span>
+              <span>{told(desk.problem)}</span>
             </div>
           )}
         </div>

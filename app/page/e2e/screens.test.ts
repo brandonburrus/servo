@@ -3,6 +3,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { look, wait } from "./app";
 import { covered, crooked, unlike } from "./level";
 import { scenes } from "./shell";
+import { small } from "./small";
 import { type Browser, Driver } from "./webkit";
 
 /**
@@ -37,6 +38,9 @@ async function click(css: string, text: string | null = null, count = 1) {
     await wait(20);
   }
 }
+/** Not a text of Servo's: somebody wrote it into a memory. */
+const OF_OTHERS = new Set(["mara reviews everything in src/webhook"]);
+
 async function isLevel(name: string, isOpen = false) {
   await wait(250);
   // What still slides, on a slow machine, lies over others for that long.
@@ -44,6 +48,7 @@ async function isLevel(name: string, isOpen = false) {
   const slides = () => document.getAnimations().some((it) => it.playState === "running" && it.effect?.getTiming().iterations !== Infinity);
   while ((await page.run(slides)) && Date.now() < giveUp) await wait(50);
   expect(await page.run(crooked), name).toEqual([]);
+  expect((await page.run(small)).filter((it) => !OF_OTHERS.has(it)), name).toEqual([]);
   expect(await page.run(unlike), name).toEqual([]);
   // What is open lies over the others, as it should.
   if (!isOpen) expect(await page.run(covered), name).toEqual([]);
@@ -226,6 +231,22 @@ async function ask() {
   await click('[role="menuitem"],.plus .opt', "Ask a side question");
   await wait(400);
 }
+
+test("pull requests that could not be read again", async () => {
+  await open("scene=reading&github=old");
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg", "Pull requests");
+  await click("aside button", "All pull requests");
+  await click('button[aria-label="Read them again"]');
+  await isLevel("what was read before");
+  const says = await page.run(() => {
+    const at = document.querySelector<HTMLElement>("aside [role=status], aside .stale");
+    return { text: at?.innerText ?? "", icons: at?.querySelectorAll("svg").length ?? 0 };
+  });
+  expect(says).toMatchObject({ icons: 1 });
+  expect(says.text).toMatch(/^The GitHub sign-in couldn't be renewed: GitHub answered with an error \(HTTP 502\)\. This was read/);
+});
 
 test("the pull requests, in every part", async () => {
   await open("scene=reading&github=servo");

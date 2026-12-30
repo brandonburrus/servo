@@ -10,7 +10,7 @@ import { FROM, readBeside, split, tagsIn } from "../model/browser/marks";
 import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
 import { endedAs, printed } from "../model/said";
 import { output, spelled } from "../model/seen";
-import { type Part, clock, ended, took } from "../model/words";
+import { clock, ended, type Part, sentence, took } from "../model/words";
 import { Picture, StoredPicture } from "./Attached";
 import { FullOutputDialog } from "./FullOutputDialog";
 import { FixCard } from "./FixCard";
@@ -284,8 +284,8 @@ function End({ it, cost, reply }: { it: Servo.TurnEndBlock; cost: string | null;
 
 const Note = ({ text, hint, order, isWarning = false }: { text: string; hint?: string | null | undefined; order?: number; isWarning?: boolean }) => (
   <div data-b={order} style={{ display: "flex", gap: 9, fontSize: 13, lineHeight: "20px", color: isWarning ? "var(--ink)" : "var(--dim)" }}>
-    {isWarning && <i className="dot" style={{ marginTop: 6 }} />}
-    {isWarning ? <Told text={text} hint={hint} /> : spelled(text)}
+    {isWarning && <span style={{ display: "flex", height: 20, alignItems: "center" }}><Ui of="triangle-alert" size={15} color="var(--need)" /></span>}
+    {isWarning ? <Told text={text} hint={hint} /> : spelled(sentence(text))}
   </div>
 );
 
@@ -293,8 +293,8 @@ const Note = ({ text, hint, order, isWarning = false }: { text: string; hint?: s
 export const Told = ({ text, hint, isError = false }: { text: string; hint?: string | null | undefined; isError?: boolean }) => (
   <span className="told">
     <b style={{ color: isError ? "var(--bad)" : "var(--need)" }}>{isError ? "Error:" : "Warning:"}</b>
-    <span>{spelled(text)}</span>
-    {hint && <><span className="hint">Hint:</span><span className="hint">{spelled(hint)}</span></>}
+    <span>{spelled(sentence(text))}</span>
+    {hint && <><span className="hint">Hint:</span><span className="hint">{spelled(sentence(hint))}</span></>}
   </span>
 );
 

@@ -53,7 +53,8 @@ function Stale({ problem, readAt, again }: { problem: string | null; readAt: num
   if (!problem) return null;
   return (
     <div className="stale" role="status">
-      <span style={{ flex: 1, minWidth: 0 }}>{spelled(problem)}{readAt ? ` This was read ${age(readAt)}.` : ""}</span>
+      <Ui of="triangle-alert" size={15} color="var(--need)" />
+      <span style={{ flex: 1, minWidth: 0 }}>{spelled(problem)}{readAt ? `${/[.!?]$/.test(problem) ? "" : "."} This was read ${age(readAt)}.` : ""}</span>
       <button type="button" className="tx tink" onClick={again}>Try again</button>
     </div>
   );

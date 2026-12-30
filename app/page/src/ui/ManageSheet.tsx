@@ -2,7 +2,7 @@ import type { Desk } from "../model/desk";
 import type { DeleteSheet, ExportSheet, Manage } from "../model/manage";
 import { short, spelled } from "../model/seen";
 import { useStore } from "../model/store";
-import { cost } from "../model/words";
+import { cost, told } from "../model/words";
 import { countOf } from "./About";
 import { Dialog } from "./Dialog";
 
@@ -89,7 +89,7 @@ function Delete({ sheet, desk, manage }: { sheet: DeleteSheet; desk: Desk; manag
           <div className="card2">{stays.map((it, n) => <Fact key={n} name={spelled(it.what)} help={it.place ? short(it.place) : ""} value="" />)}</div>
         </div>
       )}
-      {problem && <p className="serr" role="alert">{[problem.message, problem.hint].filter(Boolean).join(" ")}</p>}
+      {problem && <p className="serr" role="alert">{told(problem)}</p>}
       <div className="sbtns">
         <span className="snote">{stays.length === 1 && !stays[0]!.place ? `${spelled(stays[0]!.what)} stays. ` : stays.length ? "" : "Your files stay as they are. "}This can’t be undone.</span>
         <button type="button" className="ch lt" data-first="" onClick={() => manage.shut()}>Cancel</button>

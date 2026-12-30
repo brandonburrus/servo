@@ -2,7 +2,7 @@ import type * as Servo from "servo-protocol";
 import guides from "../design/guides.json";
 import ui from "../design/ui.json";
 import { type Asked, type Drawing, type Offer, type Source, fitting } from "./offers";
-import { capital, effortName } from "./words";
+import { effortName, sentence } from "./words";
 
 const ICONS: Record<string, string> = { ...ui, ...guides };
 const drawing = (icon: string): Drawing => ({ path: ICONS[icon] ?? ui.slash, isSolid: icon === "brand-mcp" });
@@ -172,7 +172,7 @@ export const valuesSource = (values: Values): Source => {
         const own = drawingOf(command);
         tell({
           rows: rows.map((it) => ({
-            id: it.value, name: it.label || it.value, drawing: own, put: it.value, ...(it.detail ? { note: capital(it.detail) } : {}),
+            id: it.value, name: it.label || it.value, drawing: own, put: it.value, ...(it.detail ? { note: sentence(it.detail) } : {}),
           })),
           none: "", isAbsent: !rows.length, isLoose: true,
         });

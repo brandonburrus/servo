@@ -116,7 +116,7 @@ const Notice = ({ problem, act, press }: { problem: Problem; act: string; press:
   return (
     <div className="notice in" role="status">
       {isDone ? <span style={{ color: "var(--ok)", display: "flex", height: 20, alignItems: "center" }}><Icon of="CHECK" /></span>
-      : <i className="dot" style={{ margin: "6px 0 0", ...(isError ? { background: "var(--bad)" } : {}) }} />}
+      : <span style={{ display: "flex", height: 20, alignItems: "center" }}><Ui of="triangle-alert" size={15} color={isError ? "var(--bad)" : "var(--need)"} /></span>}
       {isDone ? <span style={{ flex: 1, minWidth: 0 }}>{spelled(problem.message)}{problem.hint && <span style={{ display: "block", color: "var(--dim)" }}>{spelled(problem.hint)}</span>}</span>
       : <Told isError={isError} text={problem.message} hint={problem.hint} />}
       <button type="button" className="tx" onClick={press}>{act}</button>

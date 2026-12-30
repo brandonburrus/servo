@@ -409,6 +409,8 @@ How these pages work:
   window. It goes with the next message, and is not there when nothing came. It stays at its place while new work folds.
 - **What a copy button took lights up** for half a second: the message, the reply, or the code.
 - **A warning, an error, and a hint begin with that word**, `Warning:`, `Error:`, or `Hint:`, as [in the terminal](../DESIGN.md), and their texts stand in one column.
+- **Each text that stands by itself begins with a capital**, also one that Servo wrote for the middle of a line in the terminal. A name stays as it is, such as `gh`, a path,
+  or a branch. A warning or an error has the triangle as its icon.
 - **A finished turn ends with one line**: how long it took, what it cost, and the lines that it added and removed.
 - **A message has buttons under the pointer**, below its text: undo from here, fork from here, and copy.
 - **A message shows its images above its text**, and a click opens one large. Other files are named in the message.

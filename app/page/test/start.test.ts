@@ -122,7 +122,7 @@ describe.skipIf(!SERVO)("the first start", { timeout: 30_000 }, () => {
       expect(short(world.project)).toBe("~/work");
       key.use("none");
       await until("the server wants a key", () => key.check.is === "bad");
-      expect(key.check).toMatchObject({ problem: { hint: "the server wants a key: paste one, or name the variable that holds it" } });
+      expect(key.check).toMatchObject({ problem: { hint: "The server wants a key: paste one, or name the variable that holds it" } });
       // No test writes to a keychain, so a variable holds the key.
       key.use("variable");
       key.names("WRONG_KEY");

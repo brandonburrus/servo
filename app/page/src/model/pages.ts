@@ -3,7 +3,7 @@ import { type Look, type LookChange, OWN_FONT, POINTS, SYSTEM_FONTS, faceOf, sol
 import { type Listing, choicesOf, usable } from "./listing";
 import { type Rule, type RuleKind, Settings } from "./settings";
 import type { Browsers } from "./browsers";
-import { MODES, ago, cost, effortName } from "./words";
+import { MODES, ago, cost, effortName, told as inWords } from "./words";
 
 export interface Choice extends Listing {
   provider?: string;
@@ -137,7 +137,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     const parts = [help, by ? `Decided by ${by}, so it can’t be changed here` : it.isForNew(key) ? "In new sessions" : undefined];
     return {
       id: key, label, help: parts.filter(Boolean).join(". ") || undefined,
-      bad: refusal && [refusal.message, refusal.hint].filter(Boolean).join(". "),
+      bad: refusal && inWords(refusal),
       ...(by ? { isFixed: true } : {}),
     };
   };
@@ -414,7 +414,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
       }),
       {
         id: "provider/", label: it.providers?.length ? "Another provider" : "A provider", act: { name: "Add", go: "provider/" },
-        bad: refused && [refused.message, refused.hint].filter(Boolean).join(". "),
+        bad: refused && inWords(refused),
       },
     ],
   }];

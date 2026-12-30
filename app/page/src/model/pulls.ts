@@ -5,6 +5,7 @@ import { spelled } from "./seen";
 import { Problem, type Server } from "./server";
 import { Store } from "./store";
 import { firstOf } from "./tree";
+import { sentence } from "./words";
 
 /** The pull requests of a project, as GitHub has them. What others wrote there is only drawn, and never the owner's words. */
 
@@ -116,7 +117,7 @@ export class Pulls extends Store {
       this.isReading = false;
       if (it instanceof Problem || it.why === "failed") {
         // What was there stays, with its age.
-        this.problem = it instanceof Problem ? it.message : (it.reason ?? NO_ANSWER);
+        this.problem = it instanceof Problem ? it.message : sentence(it.reason ?? NO_ANSWER);
         if (!(it instanceof Problem)) this.knows(it.why);
         return this.says();
       }
@@ -144,7 +145,7 @@ export class Pulls extends Store {
       if (mine !== this.since) return;
       if (it instanceof Problem) return this.turns(number, { isReading: false, problem: it.message });
       const { pull } = it;
-      if (!pull) return this.turns(number, { isReading: false, problem: it.why === "not_visible" ? `Servo can’t see #${number}.` : (it.reason ?? NO_ANSWER) });
+      if (!pull) return this.turns(number, { isReading: false, problem: it.why === "not_visible" ? `Servo can’t see #${number}.` : sentence(it.reason ?? NO_ANSWER) });
       this.turns(number, { isReading: false, problem: null, pull, readAt: Date.now() });
     });
   }

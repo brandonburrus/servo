@@ -9,6 +9,7 @@ import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { type Node, treeOf } from "../model/tree";
 import { filesOf } from "../model/undo";
+import { sentence, told } from "../model/words";
 import { Icon, Ui } from "./icons";
 import { FindInText } from "./FindInFile";
 import { Lines } from "./Lines";
@@ -65,10 +66,10 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
   const options = [...it.views, ...agents.map((one): Servo.ChangeView => ({ kind: "agent", id: one.id }))];
   const words =
     at.stage.is === "needs" ? "Answer Servo’s question first. The changes stand here after that."
-    : problem ? problem.message + (problem.hint ? ` ${problem.hint}` : "")
+    : problem ? told(problem)
     : at.isNew || files.length || !it.isRead ? null
     : !set ? "Servo can’t tell what changes here. It needs a Git repository, or its checkpoints plugin."
-    : set.notes?.length ? set.notes.join(" ")
+    : set.notes?.length ? set.notes.map(sentence).join(" ")
     : "No file is different.";
   return (
     <>

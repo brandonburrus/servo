@@ -11,6 +11,7 @@ import type { Node } from "../model/tree";
 import { Icon, Ui } from "./icons";
 import { FileIcon } from "./FileIcon";
 import type { FindInFile } from "../model/find-in-file";
+import { told } from "../model/words";
 import { FindInText, bringUp, useSought } from "./FindInFile";
 import { lightUp, rangesIn, reveal } from "./found";
 import { useMenuKeys } from "./RowMenu";
@@ -118,7 +119,7 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
           ignored={repository ? { isOn: showsIgnored, flip: () => flipIgnored(!showsIgnored) } : null}
         />
       )}
-      {it.problem ? <p className="none">{spelled(it.problem.message)}{it.problem.hint ? ` ${spelled(it.problem.hint)}` : ""}</p>
+      {it.problem ? <p className="none">{spelled(told(it.problem))}</p>
       : nodes.length || it.path !== null ? (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: isAbove ? "column" : "row", gap: 6, padding: "0 8px 8px" }}>
           {hasTree && nodes.length > 0 && <Tree
@@ -222,7 +223,7 @@ function File({ at, opensFormatted, change }: {
       )}
       {isThere && edit.problem && !edit.theirs && (
         <div className="edn" role="alert">
-          <p>This file is not saved. {spelled(edit.problem.message)}{edit.problem.hint ? ` ${spelled(edit.problem.hint)}` : ""}</p>
+          <p>This file is not saved. {spelled(told(edit.problem))}</p>
           <span style={{ flex: 1 }} />
           <button type="button" className="ch go edb" onClick={() => { void edit.save(); edit.toText(); }}>Try again</button>
         </div>
