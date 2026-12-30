@@ -1,0 +1,122 @@
+---
+title: Web Search
+description: "Let the model search the web, with Exa's free trial or through Tavily, Firecrawl, Exa, or your own SearXNG server, and read web pages."
+order: 38
+---
+
+The model can look things up on the web while it works, such as the current version of a library or an error message
+nobody on your team has seen. You can start without an account, and choose a service of your own when you need more.
+Reading a page needs no service.
+
+## Have it read a page
+
+Name the address, and the model reads the page:
+
+```text
+Follow https://docs.rs/tokio/latest/tokio/macro.select.html and fix the select! in worker.rs.
+```
+
+An address that you type opens without a question, and so does one that a search found. For any other, such as a link on
+a page, the [permission mode](/docs/use/permissions/) decides, because an address can carry your data to its site.
+
+A long page is saved for the session. The model gets its headings and reads the parts it needs.
+
+`fetch` is never signed in. For a private page, paste the text, or have the model use a tool that is signed in, such as
+`gh`.
+
+## Search for the first time
+
+1. Ask for something that needs the web:
+
+   ```text
+   What changed in the latest release of axum? Search the web.
+   ```
+
+2. Servo shows what the model wants to search for. Choose **Use Exa's free trial**.
+
+The search runs, and later sessions use the trial without asking. It allows only a few searches in a row, and
+[Exa may use them to train models](https://exa.ai/privacy-policy). If your searches should stay out of that, choose
+**Set up a search service** instead.
+
+## Set up a service
+
+Choose **Set up a search service** at the first search, or when the trial runs out.
+
+1. Choose a service:
+
+   | Service | What it takes |
+   |---|---|
+   | Tavily | A free account, with 1,000 searches a month |
+   | Firecrawl | A free account, with about 500 searches a month |
+   | Exa | An account with $10 of credit a month. It may need a card |
+   | SearXNG | The address of a server you run yourself |
+
+2. Make a key on the page that Servo names, and paste it. The field shows only how many characters it has.
+
+Servo runs the waiting search with your key. When it works, the key goes to your keychain, and every later session uses
+the same service without asking. The model gets the results and never sees the key.
+
+A key that the service refuses isn't kept. Servo says what went wrong and asks again.
+
+## When the trial runs out
+
+The session stops and Servo tells you that the limit is reached. The search that was refused is still waiting:
+
+- **Set up a search service** runs it with your own service. The model gets its results and carries on.
+- **Continue without web search in this session** lets the model go on without the web.
+
+Exa doesn't publish the limit, and it varies. In our tests it once refused the third search in a row and was still
+refusing some 20 minutes later, and another time it allowed four.
+
+## Say no
+
+Press `Esc` at the first question. The model is told to go on without the web and to say what it could not look up.
+Web search then stays off for that session, and a new session asks again.
+
+To remove `search` and `fetch` from every session, run `servo plugin disable search`.
+
+## Know what leaves your computer
+
+The words of the search go to the service you chose, or to Exa in the trial, with nothing else about you or the project. Servo refuses a search
+that holds a secret it knows, such as a stored key. It can't recognize a private name or a line of your code, so choose
+a server of your own if searches must stay with you.
+
+Some pages have no text until a browser opens them. Servo then asks your search service for the page, unless it is
+SearXNG or the trial, and a line in the conversation says so. The service gets the address. To turn this off, set `page_service` to
+`false` beside `strategy`.
+
+What comes back was written by strangers. A page can hold text meant to mislead the model, so keep the
+[permissions](/docs/use/permissions/) and the [sandbox](/docs/use/sandbox/) you would want for that.
+
+## Use a key from an environment variable
+
+On a machine without a keychain, such as a CI runner, name a variable that holds the key:
+
+```jsonc title="~/.servo/config.json"
+{
+  "search": {
+    "strategy": "tavily",
+    "tavily": { "api_key_env": "TAVILY_API_KEY" }
+  }
+}
+```
+
+`servo run` and [agents](/docs/use/agents/) can't ask you for a service, so they need one that is already chosen. To let them use Exa's free trial, set `strategy` to
+`exa-free`.
+
+## If it does not work
+
+- **"this page has no text without a browser"**: no service that can open the page is set up, or your network settings have
+  a limit. Paste the text, or [set up a service](#set-up-a-service).
+- **"has not chosen a web search service"**: the search ran where nobody can answer, such as `servo run`. Search once in
+  a session in the terminal, or set the service as above.
+- **"the free search limit was reached"**: the trial ran out where nobody can answer. Set up a service in a session in the
+  terminal.
+- **"did not accept the key"**: store a new one with `servo secret set search/tavily`, with the name of your service.
+- **"its limit is reached"**: you used up what your account allows. Servo never moves to another service by itself. To
+  choose one, change `strategy`.
+
+## Next
+
+- [Permissions](/docs/use/permissions/)
+- [Search plugin](/reference/built-in-plugins/search/)

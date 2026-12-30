@@ -1,0 +1,55 @@
+---
+title: Connect GitHub
+description: "Sign in to GitHub with Servo, choose which repositories Servo can use, and disconnect it again."
+order: 40
+---
+
+If GitHub sent you here after you installed the app, Servo is connected. Close this page and go back to Servo.
+
+Connecting lets Servo read your issues and pull requests, and take a pull request to a merge, without the `gh` program. When you
+don't connect, Servo uses the login of [`gh`](https://cli.github.com), if you have it.
+
+## Sign in
+
+1. In a session, type `/github` and choose **Sign in with a code**. In a shell, run `servo github sign-in`.
+2. Open `https://github.com/login/device` and enter the code that Servo shows. It is on your clipboard already.
+3. Go back to Servo, which goes on by itself.
+
+All of Servo on this computer uses the same sign-in, its apps too.
+Only [automations](/docs/use/automations/) that watch GitHub always use `gh`.
+
+## Choose repositories
+
+Servo can read any public repository. It sees a private one only after you choose it.
+
+1. Open [Servo's installations](https://github.com/apps/servo-agent/installations/new) on GitHub.
+2. Pick your account or an organization. An organization may ask one of its owners to agree.
+3. Choose **All repositories**, or select the ones you want, and save.
+
+Open the same page to add or remove a repository later. Servo notices the change the next time it asks GitHub.
+
+## What Servo can do there
+
+GitHub lists write access to pull requests, code, workflow files, and Actions. [Auto-merge](/docs/use/auto-merge/) needs it to push
+fixes, answer comments, run a failed check again, and merge. Servo changes nothing until you turn auto-merge on, and then only in
+repositories you chose here.
+
+GitHub never gives Servo more than you can do yourself, and commands that the model runs can't read the sign-in.
+
+## Enter only your own code
+
+You sign in by entering a code on GitHub. Enter one only when Servo shows it to you on your own screen. A code that
+somebody sends you would give them your access.
+
+## Disconnect
+
+- **On this computer:** type `/github sign-out`, run `servo github sign-out`, or sign out in the app. That deletes the sign-in here.
+- **Everywhere:** open [Authorized GitHub Apps](https://github.com/settings/apps/authorizations) and revoke Servo.
+- **From your repositories:** open [Installed GitHub Apps](https://github.com/settings/installations), choose **Configure** next to Servo, and
+  uninstall it.
+
+## Next
+
+- [`/github`](/reference/slash-commands/github/) and [`servo github`](/reference/commands/github/)
+- [Name an issue or a pull request in a prompt](/reference/built-in-plugins/github/)
+- [Let Servo take a pull request to a merge](/docs/use/auto-merge/)

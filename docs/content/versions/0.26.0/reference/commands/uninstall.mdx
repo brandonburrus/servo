@@ -1,0 +1,103 @@
+---
+title: servo uninstall
+description: "Remove Servo from your computer, and with --data also its config, sessions, and secrets."
+order: 53
+---
+
+`servo uninstall` removes the `servo` program. Your config, sessions, and secrets
+stay unless you pass `--data`. It lists what goes and what stays, and asks first.
+
+## Synopsis
+
+```text
+servo uninstall [--data] [--dry-run] [--yes]
+```
+
+## Options
+
+| Option | What it does |
+|---|---|
+| `--data` | Also delete [what Servo made](#remove-your-data-too) in its home, and the secrets it keeps in the OS keychain. |
+| `--dry-run` | Print the list, and remove nothing. |
+| `-y`, `--yes` | Remove it without asking, and stop [open sessions](#open-sessions) without asking too. |
+
+## Remove the program
+
+```text
+$ servo uninstall
+This goes:
+  ~/.local/bin/servo
+This stays:
+  ~/.servo, with your config and sessions
+  your secrets, in the OS keychain
+Remove Servo? [y/N] y
+Servo is removed. Your config and sessions are still in ~/.servo.
+```
+
+If you install Servo again, it finds them there.
+
+When an [automation](/docs/use/automations/) is on, the list also has the file of the
+background service, and removing Servo stops that service. The automations themselves stay.
+
+A `servo` that Cargo installed or that you built from source is left where it is,
+and the last line says how to remove it. For Cargo that is `cargo uninstall
+servo-agent`.
+
+It changes no shell profile. If you added a line for
+[completions](/reference/commands/completions/) or for `PATH`, delete it yourself.
+
+## Remove your data too
+
+`servo uninstall --data` deletes your config, sessions, history, logs, and secrets, and what
+`servo usage` keeps of [deleted sessions](/reference/commands/usage/#deleted-sessions). They cannot be brought back. Look at the list first:
+
+```sh
+servo uninstall --data --dry-run
+```
+
+It deletes only what Servo makes, by name, and its home folder when nothing else is
+left in it. These stay, and the list names them:
+
+- A [worktree](/reference/commands/worktree/) that is locked, or that has changes
+  you have not committed or commits that are on no other branch.
+- Sessions you exported to the `exports` folder.
+- Any other file that Servo did not make, such as a theme you wrote.
+
+Links are not followed, so what one leads to stays.
+
+Servo's home is `~/.servo`, or the folder that `SERVO_HOME` names. The secrets are
+the same for every home.
+
+## Open sessions
+
+When sessions are open, in a terminal, in the background, or in a `servo run`, a
+warning says how many before the question:
+
+```text
+Warning: 2 sessions are open. Removing Servo stops them, with whatever is running there.
+Remove Servo? [y/N]
+```
+
+If you agree, every one of them is stopped first. What it works on is interrupted,
+and its background jobs and agents end. One that has not ended after 10 seconds is
+killed. Without `--data` the conversations are saved, and you can resume them after
+you install Servo again. If a session cannot be stopped, nothing is removed.
+
+It does not work inside a session, from the model or from a `!` command. Run it in
+another terminal.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | It is done, or `--dry-run` printed the list. |
+| `1` | A session could not be stopped, something could not be removed, or you declined. |
+| `2` | Nobody was there to ask and `--yes` was not given, or it ran inside a session. |
+
+When a file could not be removed, what comes after it stays, the program
+included. Fix the problem that the message names and run the command again.
+
+## Related
+
+- [Installing Servo](/docs/install/)
+- [`servo update`](/reference/commands/update/)
