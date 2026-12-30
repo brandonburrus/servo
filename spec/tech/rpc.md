@@ -173,7 +173,7 @@ Also for the [Mac app](mac-app.md):
   [sessions screen](sessions-screen.md), or its folder.
 - **`sessions.card`** takes `id`, and answers what [the card about a session](mac-app.md#a-card-about-a-session) needs beyond its row: `text` {`from`, `text`}, the start
   of the last answer or message with who said it (`user` or `assistant`), `model` as `provider/model`, `effort`, `context` as a percentage, `cost`, `changes` {`files`,
-  `added`, `removed`}, and `jobs`, how many run. What is not known is left out, and `changes` is only known of a session that runs. It counts the files that a command of the session changed, not what others did in the same folder. It reads the log, asks the host if there is one, starts none, and does not mark the session as seen.
+  `added`, `removed`}, and `jobs`, how many run. What is not known is left out, and `changes` is only known of a session that runs. It counts the files that a command of the session is known to have changed, not what others did in the same folder. What a running command changes counts once it ends. It reads the log, asks the host if there is one, starts none, and does not mark the session as seen.
 - **A row has `source`**: `app`, `terminal`, `run`, or `automation`, from the session's `session.created`. It
   is left out for a session that was made before.
 

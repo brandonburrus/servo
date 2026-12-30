@@ -43,10 +43,11 @@ pub(super) async fn read(app: Arc<App>, asked: ReadCard) -> Result<SessionCard> 
     Ok(card?.with_text(text?).with_changes(changes).with_jobs(jobs))
 }
 
-/// Whether a command of the session changed the file, or nobody can tell who did.
+/// Whether a command of the session is known to have changed the file. While one runs, nobody
+/// can tell yet what it changed, so that counts once it ends.
 fn is_own(file: &ChangedFile) -> bool {
     let causes = file.causes.as_ref();
-    causes.is_none_or(|all| all.iter().any(|one| one.call.is_some()))
+    causes.is_some_and(|all| all.iter().any(|one| one.call.is_some()))
 }
 
 impl App {

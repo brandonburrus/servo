@@ -275,7 +275,7 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
         <button type="button" className="crumb hide-s" title={`All sessions of ${space.name}`} style={{ whiteSpace: "nowrap" }} onClick={() => place.openAll(at.root)}>
           {desk.nameOf(at.root)}
         </button>
-        <span className="hide-s" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
+        <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
         {renames ? (
           <span style={{ position: "relative", display: "flex", width: 280, minWidth: 0 }}>
             <NameField name={name} label="Name of the session" done={(next) => {
@@ -312,7 +312,7 @@ function HallTrail({ desk, hall }: { desk: Desk; hall: NonNullable<Place["hall"]
       {root && (
         <>
           <button type="button" className="crumb hide-s" title="Show every workspace" style={{ whiteSpace: "nowrap" }} onClick={() => hall.set({ root: null })}>{all}</button>
-          <span className="hide-s" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
+          <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
         </>
       )}
       <h1 className="cut" style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{root ? desk.space(root).name : all}</h1>

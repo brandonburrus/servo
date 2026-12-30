@@ -7,7 +7,7 @@ import { useStore } from "../model/store";
 import { ago } from "../model/words";
 import { useHover } from "./HoverCard";
 import { Icon, SpaceIcon, Ui } from "./icons";
-import { NameField } from "./NameField";
+import { isNaming, NameField } from "./NameField";
 import { MenuItem, RowMenu } from "./RowMenu";
 import { measure, slide, unslide } from "./slide";
 import { NewMenu } from "./NewMenu";
@@ -215,7 +215,11 @@ export function Sidebar({ desk, place, hide, search }: {
               openMenu={(x, top) => { hover.hide(); setMenu({ item: it.item, x, y: top }); }}
               over={(row) => hover.over(it.item.id, row)} out={hover.out} hide={hover.hide}
               beginName={() => { hover.hide(); manage.rename(it.item.id); }}
-              rename={manage.renames?.id === it.item.id && manage.renames.at === "sidebar" ? (name) => void manage.renamed(it.item.id, name) : null}
+              rename={manage.renames?.id === it.item.id && manage.renames.at === "sidebar" ? (name) => {
+                const isByKey = isNaming();
+                void manage.renamed(it.item.id, name);
+                if (isByKey) requestAnimationFrame(() => place.toField());
+              } : null}
             />
           ))}
           {desk.problem && (
