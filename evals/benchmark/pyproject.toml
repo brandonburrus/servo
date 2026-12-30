@@ -1,7 +1,7 @@
 [project]
 name = "servo-bench"
 version = "0.0.0"
-description = "Benchmark adapter that runs servo against the fixed Harbor task subset"
+description = "Measures how good Servo is with a real model"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = ["harbor>=0.28"]
