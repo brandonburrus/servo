@@ -3132,7 +3132,7 @@ details[open] > summary .ft-icon--open {
 .doc-video-player {
   display: block;
   width: 100%;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 4 / 3;
   overflow: hidden;
   border: 1px solid var(--edge);
   border-radius: var(--radius);

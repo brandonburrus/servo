@@ -1,13 +1,13 @@
 {
-  "commit": "9a80b1d27f8e0cdb910a89b04921f2370100d1336165b5932a14b874d02df19a",
+  "commit": "566df7c4fd165d531166e1a12eff3f47a95536bdead9a9a3bbb29e780547696a",
   "files": {
-    "first-session-dark.mp4": "0c1d3270925e4cb240b7e493bbadaba01f66ba19e24a8666788d0e869e3dbc07",
-    "first-session-light.mp4": "6fc8ff83624ac52d20b2ada1e07778f9f95a1f0a15091bb51b3a9fef7029e6c2",
-    "install-dark.mp4": "b7cfa39eb5dfc9db60afac3cb17bd39c3860c1e3dd8c0658d8970c918667d819",
-    "install-light.mp4": "0928798b70c8d9e503e98cd5d553b5c9f0d74831cb99db79225701f9a12571a4",
-    "setup-provider-dark.mp4": "6024e959ea788cd3d3484a152af5d3f57c5621e793765f44587c01f2b237a657",
-    "setup-provider-light.mp4": "c7211d6df9a5a9731499a688ade5b24bb9ef55488ba66673175329dfcc256dfa",
-    "what-is-servo-dark.mp4": "9c9ca0d56051d8a4b99ba6a4575be2170bf988a7228de5743af92226d63a42ae",
-    "what-is-servo-light.mp4": "53206770eed9db8292cb897ae09cbe032b20dc3ccc2c4ce79146c3a2db882216"
+    "first-session-dark.mp4": "85f41d73174a4451eb95442c2737fbccc831c5ef4ae7f1930b131aefc7eadbf7",
+    "first-session-light.mp4": "110f6cdf056e2cda7b031cf3452854bde1ca4c172dfa625481c012360e65c917",
+    "install-dark.mp4": "3c491efd7fe303cfe23f86bf0586271fdd47f6bdc67703e90d17eff2fdf8959c",
+    "install-light.mp4": "31c6c642600eb6da67c5d7617180104cb23190dfd11b56bfef06417d97671cdc",
+    "setup-provider-dark.mp4": "af4127f2d3bac9250bdbec39f4cd276773fe1857d3ecd77acc714ba7cf8eaceb",
+    "setup-provider-light.mp4": "5068ba61f969338125b5067f93d6b08f763b233acf200e6683cfd8318497b365",
+    "what-is-servo-dark.mp4": "a51b51ebf7cb9ddb139158d41df0213f2665079fce46cbad6c43bfb0f92090bd",
+    "what-is-servo-light.mp4": "1e76a5844e46989afe90c3f68138dbfe82ee6f9b9dd759a48001914c6986ccef"
   }
 }
