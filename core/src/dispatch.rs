@@ -1800,7 +1800,7 @@ impl QuestionHost for ModelQuestionHost {
             .and_then(|clock| clock.pause());
         let release: Option<Box<dyn FnOnce() + Send>> =
             pause.map(|pause| Box::new(move || drop(pause)) as Box<dyn FnOnce() + Send>);
-        let (mut receiver, mut attempt) = self.wiring.owner.begin_question_with_choices(
+        let (mut receiver, attempt) = self.wiring.owner.begin_question_with_choices(
             question_id.clone(),
             self.call_id.clone(),
             &request,
@@ -1808,7 +1808,7 @@ impl QuestionHost for ModelQuestionHost {
             release,
         )?;
         let asked = request.question.clone();
-        self.emitter.commit(CommittedPayload::QuestionRequested {
+        let requested = attempt.request(CommittedPayload::QuestionRequested {
             question_id: question_id.clone(),
             call_id: self.call_id.clone(),
             question: request.question,
@@ -1820,12 +1820,11 @@ impl QuestionHost for ModelQuestionHost {
             look: request.look,
             page: request.page,
         });
-        if self.emitter.failure().is_some() {
+        if !requested {
             return Err(Error::Invalid(
                 "the session log cannot record a question".to_owned(),
             ));
         }
-        attempt.mark_requested();
 
         let request = Waiting::Question(&question_id);
         let reply = tokio::select! {

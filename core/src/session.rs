@@ -3259,7 +3259,7 @@ impl Session {
     /// model error still has to be able to say the record did not land.
     #[must_use]
     pub fn log_failure(&self) -> Option<SinkError> {
-        self.emitter.failure()
+        self.emitter.log_failure()
     }
 
     /// Take one user message as far as it goes.

@@ -246,6 +246,24 @@ async fn a_limit_can_be_left_or_end_the_goal() {
     }
 }
 
+/// The owner said nothing, and what the session has to say comes when it is opened again.
+#[tokio::test]
+async fn a_session_that_closes_at_the_limit_does_not_answer_for_the_owner() {
+    let world = World::new();
+    let mut wanted = wish("x");
+    wanted.most_cost = 1;
+    let track = world.set(wanted).await;
+    world.spend(10);
+    world.said();
+    world.owner(Owner::Closes);
+    world.ends("turn_1", true).await;
+    while track.state().question.is_some() {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(world.goal().stands, Stands::NeedsInput);
+    assert!(world.said().is_empty());
+}
+
 #[tokio::test]
 async fn while_the_question_stands_the_goal_can_be_given_up() {
     let world = World::new();

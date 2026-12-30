@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use servo_agent_sdk::{
@@ -134,6 +134,8 @@ pub(crate) struct OwnerRequests {
     permissions: Mutex<HashMap<PermissionId, PendingPermission>>,
     grants: Mutex<HashMap<GrantId, PendingGrant>>,
     questions: Mutex<HashMap<QuestionId, PendingQuestion>>,
+    /// The questions whose end is not in the log yet. `None` once the session ends.
+    unsettled: Mutex<Option<Vec<Weak<QuestionRecord>>>>,
     /// How the owner is told that one waits, and the ones they were told of.
     attention: OnceLock<Attention>,
     told: Mutex<HashSet<String>>,
@@ -195,6 +197,7 @@ impl OwnerRequests {
             permissions: Mutex::default(),
             grants: Mutex::default(),
             questions: Mutex::default(),
+            unsettled: Mutex::new(Some(Vec::new())),
             attention: OnceLock::new(),
             told: Mutex::default(),
             nobody: AtomicBool::new(false),
@@ -527,6 +530,11 @@ impl OwnerRequests {
         }
         let (answer, receiver) = oneshot::channel();
         let outcome = Arc::new(Mutex::new(None));
+        // Held until the question is among them, so that an end sees it or it is refused.
+        let mut unsettled = self.unsettled();
+        let Some(unsettled) = unsettled.as_mut() else {
+            return Err(Error::Invalid("the session is over".to_owned()));
+        };
         let mut pending = self.questions();
         if pending.contains_key(&id) {
             return Err(Error::Invalid(format!("question {id} is already pending")));
@@ -546,15 +554,19 @@ impl OwnerRequests {
         } else {
             pending.insert(id.clone(), request);
         }
+        let record = Arc::new(QuestionRecord {
+            question_id: id,
+            emitter,
+            outcome,
+            written: Mutex::default(),
+        });
+        unsettled.retain(|record| record.strong_count() > 0);
+        unsettled.push(Arc::downgrade(&record));
         Ok((
             receiver,
             QuestionAttempt {
                 requests: Arc::clone(self),
-                question_id: id,
-                emitter,
-                outcome,
-                requested: false,
-                finished: false,
+                record,
                 release,
             },
         ))
@@ -682,9 +694,22 @@ impl OwnerRequests {
             .retain(|_, pending| &pending.call_id != call_id);
     }
 
-    /// Close every pending question, as when the session ends.
+    fn unsettled(&self) -> MutexGuard<'_, Option<Vec<Weak<QuestionRecord>>>> {
+        self.unsettled
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Close every pending question because the session ends, and take no other.
+    ///
+    /// Each one's end is in the log when this returns. Whoever waits for the answer hears
+    /// of it later, on a task of its own, and the log can be closed by then.
     pub(crate) fn cancel_all_questions(&self) {
+        let unsettled = self.unsettled().take().unwrap_or_default();
         self.questions().clear();
+        for record in unsettled.iter().filter_map(Weak::upgrade) {
+            record.settle(QuestionOutcome::Cancelled);
+        }
     }
 
     /// Number of answers waiting to be read.
@@ -723,19 +748,16 @@ fn as_offered(offered: &[String], answered: String) -> String {
 /// cancellation, and teardown.
 pub(crate) struct QuestionAttempt {
     requests: Arc<OwnerRequests>,
-    question_id: QuestionId,
-    emitter: Emitter,
-    outcome: Arc<Mutex<Option<QuestionOutcome>>>,
-    requested: bool,
-    finished: bool,
+    record: Arc<QuestionRecord>,
     release: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl QuestionAttempt {
-    /// Mark that `question.requested` reached the log, so the outcome has a
-    /// request to resolve.
-    pub(crate) fn mark_requested(&mut self) {
-        self.requested = true;
+    /// Commit `requested`, the `question.requested` that the outcome resolves. `false` when
+    /// the log does not have it, or the session ended first.
+    #[must_use]
+    pub(crate) fn request(&self, requested: CommittedPayload) -> bool {
+        self.record.request(requested)
     }
 
     /// Commit the one outcome this question resolves with.
@@ -744,25 +766,59 @@ impl QuestionAttempt {
     }
 
     fn settle(&mut self, outcome: QuestionOutcome) {
-        if self.finished {
-            return;
-        }
-        self.finished = true;
-        let outcome = {
-            let mut pending = self.requests.questions();
-            let outcome = self
-                .outcome
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take()
-                .unwrap_or(outcome);
-            pending.remove(&self.question_id);
-            outcome
-        };
+        self.requests.questions().remove(&self.record.question_id);
         if let Some(release) = self.release.take() {
             release();
         }
-        if self.requested && self.emitter.failure().is_none() {
+        self.record.settle(outcome);
+    }
+}
+
+/// What the log has of one question. The session's end writes the outcome when whoever
+/// waits for the answer has not yet.
+struct QuestionRecord {
+    question_id: QuestionId,
+    emitter: Emitter,
+    outcome: Arc<Mutex<Option<QuestionOutcome>>>,
+    written: Mutex<Written>,
+}
+
+#[derive(Default)]
+struct Written {
+    requested: bool,
+    ended: bool,
+}
+
+impl QuestionRecord {
+    fn written(&self) -> MutexGuard<'_, Written> {
+        self.written.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The lock is held until it is written, so that an end that comes now resolves it.
+    fn request(&self, requested: CommittedPayload) -> bool {
+        let mut written = self.written();
+        if written.ended {
+            return false;
+        }
+        self.emitter.commit(requested);
+        written.requested = self.emitter.failure().is_none();
+        written.requested
+    }
+
+    /// The first outcome counts. The lock is held until it is written, so whoever comes
+    /// second goes on only once the log has it.
+    fn settle(&self, outcome: QuestionOutcome) {
+        let mut written = self.written();
+        if std::mem::replace(&mut written.ended, true) {
+            return;
+        }
+        let outcome = self
+            .outcome
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .unwrap_or(outcome);
+        if written.requested && self.emitter.failure().is_none() {
             self.emitter.commit(CommittedPayload::QuestionResolved {
                 question_id: self.question_id.clone(),
                 outcome,
