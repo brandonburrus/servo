@@ -125,7 +125,7 @@ export function Lines({ diff, columns, picked = null, pick, most, label, childre
   return (
     <div
       ref={box} className="paper scroll" role="group" aria-label={label} onScroll={see}
-      style={{ ...(most ? { maxHeight: most } : { flex: 1, minHeight: 0 }), borderRadius: 12, overflowX: "hidden", overflowY: "auto" }}
+      style={{ ...(most ? { maxHeight: most } : { flex: 1, minHeight: 0 }), borderRadius: most ? 12 : "var(--inner)", overflowX: "hidden", overflowY: "auto" }}
       {...(pick ? { onMouseDown: down, onMouseOver: over, onClick: press } : {})}
     >
       <div style={{ position: "relative", display: "flex", minHeight: "100%", boxSizing: "border-box", height: rows.length * HEIGHT + 2 * EDGE + (children ? 44 : 0) }}>

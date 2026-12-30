@@ -63,7 +63,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
       <div className="setw whole">
         <nav
           className="glass scroll" aria-label="Settings pages"
-          style={{ margin: "8px 0 8px 8px", width: 212, flex: "none", boxSizing: "border-box", borderRadius: 16, padding: "12px 8px", display: "flex", flexDirection: "column", gap: 12, overflow: "auto" }}
+          style={{ margin: "8px 0 8px 8px", width: 212, flex: "none", boxSizing: "border-box", borderRadius: "var(--corner)", padding: "12px 8px", display: "flex", flexDirection: "column", gap: 12, overflow: "auto" }}
         >
           <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: 20, paddingLeft: 10 }}><Lights margin={0} /></div>
           <label className="well" style={{ display: "flex", alignItems: "center", gap: 7, height: 30, flex: "none", padding: "0 10px", borderRadius: 15 }}>

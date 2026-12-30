@@ -8,6 +8,8 @@ import { Hall } from "./Hall";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Loading } from "./Loading";
 import { ManageSheet } from "./ManageSheet";
+import { NewMenu } from "./NewMenu";
+import { ProjectSheet } from "./ProjectSheet";
 import { Palette } from "./Palette";
 import { Panel } from "./Panel";
 import { flash } from "./Parts";
@@ -46,6 +48,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   };
   // The panel belongs to a conversation. It can open by itself, so what it moves is measured before it is drawn.
   const at = useSyncExternalStore(place.subscribe, () => place.conversation);
+  const project = useSyncExternalStore(place.subscribe, () => place.project);
   const hasPanel = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at?.isPanelOpen);
   const [isWide, setWide] = useState(false);
   const drawn = useRef({ at, hasPanel });
@@ -79,7 +82,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   useEffect(() => {
     const leave = () => void desk.leave().finally(() => desk.host.quit());
     const acts: Record<string, () => void> = {
-      new: () => place.newHere(), folder: () => void place.chooseFolder(), back: () => place.move(-1),
+      new: () => place.newHere(), project: () => place.projects(true), folder: () => void place.chooseFolder(), back: () => place.move(-1),
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
       stop: () => place.conversation?.stop(), sidebar: () => shut((it) => !it), panel: () => panelIs(!place.conversation?.isPanelOpen),
       changes: () => panelIs(true),
@@ -164,6 +167,7 @@ export function App({ desk, place, looks, shellAnswered }: {
         </div>
         {isFinding && !isStarting && !isLoading && <Palette place={place} acts={menu.current} close={() => setFinding(false)} />}
         <ManageSheet desk={desk} />
+        {project && <ProjectSheet project={project} close={() => place.projects(false)} />}
         {at && <UndoDialog key={keyOf(at)} at={at} />}
         {quits && <Quit working={quits} desk={desk} close={() => setQuits(null)} />}
       </div>
@@ -218,6 +222,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
 }) {
   const at = place.conversation;
   const { hall } = place;
+  const [isNewOpen, setNew] = useState(false);
   return (
     <header
       data-tauri-drag-region
@@ -227,8 +232,10 @@ function Header({ desk, place, hasSide, show, showPanel }: {
         <span style={{ marginLeft: 12, display: "flex" }}><Lights margin={6} /></span>
         <span className="glass cap hist">
           <button type="button" className="ib" aria-label="Show the sidebar" title="Show the sidebar" onClick={show}><Icon of="SIDE" /></button>
-          <button type="button" className="ib" aria-label="New session" title="New session  ⌘N" onClick={() => place.newHere()}><Icon of="PLUS" /></button>
+          <button type="button" className="ib" aria-label="New" title="New session or project" aria-haspopup="menu" aria-expanded={isNewOpen} onClick={() => setNew(!isNewOpen)}><Icon of="PLUS" /></button>
         </span>
+        {isNewOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setNew(false)} />}
+        <NewMenu place={place} isOpen={isNewOpen} close={() => setNew(false)} className="tl2" style={{ top: 54, left: 82 }} />
       </span>
       {(at || hall) && (
         <>

@@ -4,10 +4,11 @@ import type { Item } from "../model/sidebar";
 import type icons from "../design/ui.json";
 import { Ui } from "./icons";
 
-export const MenuItem = ({ name, icon, pick }: { name: string; icon: keyof typeof icons; pick: () => void }) => (
+export const MenuItem = ({ name, icon, keys, pick }: { name: string; icon: keyof typeof icons; keys?: string; pick: () => void }) => (
   <button type="button" className="opt" role="menuitem" onClick={pick}>
     <Ui of={icon} size={15} stroke={1.4} color="var(--dim)" />
     <span style={{ flex: 1, textAlign: "left" }}>{name}</span>
+    {keys && <span className="v" aria-hidden>{keys}</span>}
   </button>
 );
 
@@ -48,7 +49,7 @@ export function RowMenu({ desk, item, x, y, at, close }: {
   return (
     <div
       {...keys} className="glass pop tl2 on" role="menu" aria-label={item.name}
-      style={{ position: "absolute", left: x, top: `max(8px,min(${y}px,calc(100% - 250px)))`, width: 206, boxSizing: "border-box", borderRadius: 14, padding: 6, zIndex: 5, outline: "none" }}
+      style={{ position: "absolute", left: x, top: `max(8px,min(${y}px,calc(100% - 250px)))`, width: 206, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
     >
       {act(item.isPinned ? "Unpin" : "Pin", item.isPinned ? "pin-off" : "pin", () => void manage.pin(id))}
       {act("Rename", "pencil", () => manage.rename(id, at))}

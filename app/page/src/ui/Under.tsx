@@ -120,7 +120,11 @@ export function Under({ at, desk, place, offers, load }: {
             isOn: it.root === at.root, pick: () => at.chooseRoot(it.root),
           })),
           {
-            id: "", name: "Choose a folder…", icon: <Ui of="folder-plus" color="var(--dim)" />, isApart: true,
+            id: "new", name: "New project…", icon: <Ui of="folder-plus" color="var(--dim)" />, isApart: true,
+            isOn: false, pick: () => place.projects(true),
+          },
+          {
+            id: "", name: "Choose a folder…", icon: <Ui of="folder-open" color="var(--dim)" />,
             isOn: false, pick: () => void place.chooseFolder(),
           },
         ];

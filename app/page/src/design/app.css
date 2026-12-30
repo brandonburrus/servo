@@ -10,6 +10,10 @@
 @font-face{font-family:"JetBrains Mono";font-weight:600;src:url(/fonts/JetBrainsMono-SemiBold.ttf)}
 @font-face{font-family:"JetBrains Mono";font-weight:600;font-style:italic;src:url(/fonts/JetBrainsMono-SemiBoldItalic.ttf)}
 
+/* Corners have one center: the outer radius is the inner one and the gap between them. macOS rounds a window
+   without a toolbar by 16. The panels are 8 inside it, and what fills them another 8. */
+:root{--win:16px;--corner:calc(var(--win) - 8px);--inner:max(4px,calc(var(--corner) - 8px))}
+
 /* What the canvas leaves open. Both are read by the page, so they change in one place. */
 :root{--row:30px;--think:16px;--think-line:26px}
 .wsh,.wfo,.wsn{height:var(--row)}
@@ -86,8 +90,8 @@ header>.narrow{display:none!important}
 .srow :is(.sw2,.sg,.ch,input):disabled{opacity:.5}
 .setw .srow .ch.lt{display:flex;align-items:center;gap:6px;max-width:260px}
 .setw .srow .ib{margin-right:-6px;color:var(--dim)}.setw .srow .ib:hover{color:var(--ink)}
-.fmenu{position:fixed;border-radius:14px;box-sizing:border-box}
-.fmenu .opts{border-radius:14px}
+.fmenu{position:fixed;border-radius:16px;box-sizing:border-box}
+.fmenu .opts{border-radius:16px}
 .setw .srow .fld{font-variant-ligatures:none;flex:0 1 240px;width:auto!important}
 .srow.adds{flex-wrap:wrap;gap:8px}.srow.adds .fld{flex:1 1 160px}
 .sets .none{margin:40px auto;color:var(--dim)}

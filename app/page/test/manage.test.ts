@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
 import { askOf } from "../src/model/ask";
 import { type Desk } from "../src/model/desk";
@@ -7,6 +7,7 @@ import { fileOf, quickly } from "../src/model/manage";
 import { runsHere } from "../src/model/own";
 import { Palette } from "../src/model/palette";
 import { Place } from "../src/model/place";
+import { folderOf } from "../src/model/project";
 import { Settings } from "../src/model/settings";
 import { SERVO, World, linesOf, until } from "./world";
 
@@ -236,4 +237,65 @@ describe.skipIf(!SERVO)("managing sessions", { timeout: 30_000 }, () => {
         await settings.server.leave();
       }
     }));
+});
+
+test("a name becomes a folder", () => {
+  expect(folderOf("  Status page! ")).toBe("status-page");
+  expect(folderOf("../Ünder/one")).toBe("ünder-one");
+  expect(folderOf("…")).toBe("project");
+});
+
+describe.skipIf(!SERVO)("a new project", () => {
+  const known = async (place: Place) => {
+    place.projects(true);
+    const it = place.project!;
+    await until("its folder is known", () => it.parent !== null);
+    return it;
+  };
+
+  test("is a folder with git, and what was typed goes along", () => World.with([], "auto", async (world) => {
+    const desk = await world.desk();
+    const place = new Place(desk);
+    place.new(await desk.add(world.project));
+    desk.hasSetUp(null, null);
+    place.conversation!.write("Draw a page");
+    const it = await known(place);
+    // There is no `~/Projects`, so it goes beside the workspace.
+    expect(it.parent).toBe(world.home);
+    expect(it.canMake).toBe(false);
+    it.set({ name: "Status page" });
+    await it.make();
+    expect(it.problem).toBeNull();
+    const root = `${world.home}/status-page`;
+    expect(place.project).toBeNull();
+    expect(existsSync(`${root}/.git`)).toBe(true);
+    expect(place.conversation).toMatchObject({ root, draft: "Draw a page" });
+    await until("it is in the sidebar", () => desk.lists.groups.some((group) => group.root === root && group.name === "Status page"));
+
+    // The same name again changes nothing.
+    const again = await known(place);
+    again.set({ name: "Status page" });
+    await again.make();
+    expect(again.problem?.code).toBe("exists");
+    expect(place.project).toBe(again);
+  }));
+
+  test("goes where the last one went, or into ~/Projects", () => World.with([], "auto", async (world) => {
+    mkdirSync(`${world.home}/Projects`);
+    mkdirSync(`${world.home}/other`);
+    const desk = await world.desk();
+    const { host } = world.desks.find((it) => it.desk === desk)!;
+    const place = new Place(desk);
+    place.new(await desk.add(world.project));
+    desk.hasSetUp(null, null);
+    const it = await known(place);
+    expect(it.parent).toBe(`${world.home}/Projects`);
+    host.chosen = `${world.home}/other`;
+    await it.choose();
+    it.set({ name: "Notes", git: false });
+    await it.make();
+    expect(it.problem).toBeNull();
+    expect(existsSync(`${world.home}/other/notes/.git`)).toBe(false);
+    expect((await known(place)).parent).toBe(`${world.home}/other`);
+  }));
 });

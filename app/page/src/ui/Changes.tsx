@@ -166,7 +166,7 @@ function File({ at, host, isWide, hasTree }: { at: Conversation; host: Host; isW
           {changes.picked && <Bar key={`${changes.picked.a}`} at={at} path={inside} name={excerptOf(shown.diff, changes.picked, inside ?? file.path)?.name ?? ""} diff={shown.diff} />}
         </Lines>
       ) : (
-        <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: 12, display: "flex" }}>
+        <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex" }}>
           {shown && <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.problem.message}</p>}
         </div>
       )}
