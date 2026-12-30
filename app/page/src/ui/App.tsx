@@ -208,6 +208,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   // A conversation comes a moment after the list of them.
   const isThere = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at && (at.isNew || at.isLoaded));
   const hasNone = !at && !desk.lists.groups.length;
+  // The tests know this wait by its length (0.7 s): change e2e/shell.ts with it.
   useDrawn((isPainted) => desk.host.drawn(isPainted), !desk.isLoading && (isStarting || isThere || hasNone || !!desk.problem || server.state.is === "failed"), 700);
   const root = rootOf(look, isLight);
   return (

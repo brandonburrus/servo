@@ -15,10 +15,7 @@ test("a window opens with what is in it", () =>
     await app.says("Hello.");
     await app.again();
     const again = await opened(app);
-    // A window waits for its conversation for 0.7 s and no longer, which a busy machine can take to load it.
-    const waited = await app.page.run(() => (window as never as { openedAfter: number }).openedAfter);
-    if (waited < 650) for (const part of ["The title", "Hello."]) expect(again).toContain(part);
-    else expect(again).toMatch(/The title|Loading/);
+    for (const part of ["The title", "Hello."]) expect(again).toContain(part);
     expect(await opened(await app.settings())).toMatch(/General[^]*Models/);
   }));
 

@@ -28,14 +28,11 @@ function policy(): string {
  * browser, so it can use nothing from here. What goes wrong in the page is kept for the test to read.
  */
 function inPage() {
-  /** When the app showed the first thing of itself. */
-  let began = 0;
-  const begins = new MutationObserver(() => {
-    if (!document.getElementById("root")?.firstChild) return;
-    began = performance.now();
-    begins.disconnect();
-  });
-  begins.observe(document, { childList: true, subtree: true });
+  // A window opens before its content is there once it has waited 0.7 s, or 0.4 s for the settings. How far a busy machine is by
+  // then says nothing, so that wait has no end here: a window opens because its content is in it, or not at all.
+  const { setTimeout } = window;
+  window.setTimeout = ((then: () => void, after?: number, ...all: []) =>
+    "opened" in window || (after !== 700 && after !== 400) ? setTimeout(then, after, ...all) : 0) as typeof setTimeout;
   const calls = new Map<number, (it: unknown) => void>();
   let last = 0;
   const problems: string[] = [];
@@ -71,7 +68,7 @@ function inPage() {
       unregisterCallback: (id: number) => calls.delete(id),
       invoke: async (name: string, args: object) => {
         // The window shows itself now, with what is in it.
-        if (name === "drawn" && !(args as { isPainted: boolean }).isPainted) Object.assign(window, { opened: document.body.innerText, openedAfter: performance.now() - began });
+        if (name === "drawn" && !(args as { isPainted: boolean }).isPainted) Object.assign(window, { opened: document.body.innerText });
         const answer = await fetch("/invoke", { method: "POST", body: JSON.stringify({ name, args }) });
         const it = (await answer.json()) as { is?: unknown; refused?: string };
         if (it.refused !== undefined) throw it.refused;

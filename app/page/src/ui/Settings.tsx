@@ -62,6 +62,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
   const page = root === null ? pages.find((it) => it.id === (provider === null ? at : "providers"))! : null;
   const looked = rootOf({ ...look, solid: SETTINGS_SOLID }, isLight);
   const problem = server.state.is === "failed" ? server.state.problem : settings.problem;
+  // The tests know this wait by its length (0.4 s): change e2e/shell.ts with it.
   useDrawn((isPainted) => settings.host.drawn(isPainted), settings.isRead || !!problem, 400);
   // How the app looks is known before anything is drawn.
   const isWaiting = !settings.isRead && !problem && (isSearch || page?.id !== "look");
