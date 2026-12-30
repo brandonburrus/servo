@@ -86,3 +86,13 @@ function spansOf(line: string, from: number): Typed[] {
   }
   return parts;
 }
+
+/** What is left of `was`, where the field reads `now` after some of it was deleted. Deleting adds nothing, so a break more is one that the browser put there. */
+export function leftOf(was: string, now: string): string {
+  if (!now.endsWith("\n")) return now;
+  let from = 0;
+  while (from < now.length && now[from] === was[from]) from += 1;
+  let to = 0;
+  while (to < now.length - from && now.at(-1 - to) === was.at(-1 - to)) to += 1;
+  return from + to < now.length || now.length > was.length ? now.slice(0, -1) : now;
+}
