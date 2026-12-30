@@ -13,9 +13,8 @@ use servo_agent_sdk::{
 use crate::pass::Reflection;
 use crate::settings::{Settings, micros};
 
-/// Where the settings stand in the config. They are taken only under `experimental` until
-/// reflection is released.
-const PLACE: &str = "experimental.reflection";
+/// Where the settings stand in the config.
+const PLACE: &str = "reflection";
 const TITLE: &str = "Reflection";
 const CRUMB: &str = "Setup";
 const CHANGE: &str = "change";

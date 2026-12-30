@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import { Browsers } from "./browsers";
 import { type Own, ownSpaces } from "./desk";
 import type { Host, Standing } from "./host";
 import { type Listener, Problem, Server } from "./server";
@@ -29,6 +30,8 @@ export class Settings extends Store implements Listener {
   usage: Servo.UsageReport | null = null;
   /** Whether macOS lets the app show notices. */
   notices: Standing | null = null;
+  /** Who is signed in, where the page is in a browser. */
+  readonly browsers: Browsers | null;
   fonts = { text: [] as string[], code: [] as string[] };
 
   private settings = new Map<string, Servo.ConfigSetting>();
@@ -44,6 +47,7 @@ export class Settings extends Store implements Listener {
     super();
     this.server = new Server(host);
     this.server.listener = this;
+    this.browsers = host.browsers ? new Browsers(host.browsers, () => this.changed()) : null;
   }
 
   start() {
@@ -111,6 +115,7 @@ export class Settings extends Store implements Listener {
     }
     void this.readModels();
     void this.readSpaces();
+    void this.browsers?.read();
   }
 
   /** The app keeps which ones there are, and Servo what each is called and how it looks. */

@@ -156,7 +156,8 @@ export class Desk extends Store implements Listener {
 
   // What the app keeps
 
-  private saveAll() {
+  /** Write what is not written yet. A host that keeps it in the page does so before this returns. */
+  saveAll() {
     return Promise.all([...this.saving.keys()].map((file) => this.save(file)));
   }
 
@@ -186,6 +187,12 @@ export class Desk extends Store implements Listener {
     if (text) this.drafts[key] = text;
     else delete this.drafts[key];
     this.keep("drafts");
+  }
+
+  /** Another tab of the same browser changed what is kept for all of them. */
+  sharesOwn(own: Own) {
+    this.own = own;
+    this.regroup();
   }
 
   private owns(own: Partial<Own>) {

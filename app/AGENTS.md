@@ -4,7 +4,8 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 [ADR-0150](../spec/adr/0150-the-mac-app-is-a-tauri-app.md)). It is not released, and the public docs do not mention it.
 
 - `page/`: TypeScript and React. `src/model` holds what the app knows and never draws, `src/ui` draws it, and `src/host` is
-  the only place that reaches outside of the page. The web interface is meant to use the same page with another `Host`.
+  the only place that reaches outside of the page. `servo web` packs the same page with another `Host`, `web.ts`
+  ([spec](../spec/tech/web.md)). What only a browser has begins in `src/web.tsx`. `host.isAway` is true there: hide what needs the Mac that the owner sits at.
 - `shell/`: Rust. The windows, the menu bar, and a `servo rpc` process for each window. A Cargo workspace of its own. `src/browser` puts Chromium into the window, and `page/src/model/browser` has all that the
   [browser](../spec/tech/browser.md) decides.
 

@@ -359,3 +359,14 @@ fn servo_own_port_is_refused_even_when_an_allow_rule_names_it() {
     assert!(!policy.allows("localhost", DEFAULT_WEB_PORT));
     assert!(!policy.allows("127.0.0.1", DEFAULT_WEB_PORT));
 }
+
+#[test]
+fn the_web_interface_keeps_the_ports_it_was_at() {
+    let home = tempfile::tempdir().expect("a folder");
+    assert_eq!(web_ports(None), [DEFAULT_WEB_PORT]);
+    assert_eq!(web_ports(Some(home.path())), [DEFAULT_WEB_PORT]);
+    let folder = home.path().join(WEB_DIR);
+    std::fs::create_dir(&folder).expect("made");
+    std::fs::write(folder.join(WEB_PORTS_FILE), "[7612, 5470]").expect("written");
+    assert_eq!(web_ports(Some(home.path())), [DEFAULT_WEB_PORT, 7612]);
+}

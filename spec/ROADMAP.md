@@ -120,9 +120,9 @@ decision before it becomes a feature.
   preset list is not planned.
 - **A Mac App Store version.** Dropped. Apple's sandbox would keep the app, and a `servo` inside it, from
   running the owner's tools in the owner's folders ([ADR-0082](adr/0082-native-mac-app-over-servo-rpc.md)).
-- **More from the GitHub Action.** The action (`F156`) runs a task and has no priority yet. A built-in
-  pull request review is parked, and so are answering `@servo` in comments and a repository of its
-  own for GitHub's Marketplace. The owner wants the last one later.
+- **More from the GitHub Action.** The action (`F156`) runs a task. A built-in
+  pull request review is parked, and so is answering `@servo` in comments. The owner lists the
+  action in GitHub's Marketplace after its first release.
 - **Feedback upload.** Not scheduled. `F90` covers
   diagnostics only.
 - **ACP version 2.** Parked while it is a preview. `servo acp` (`F73`) speaks version 1. Revisit when Zed offers version 2 to everyone.

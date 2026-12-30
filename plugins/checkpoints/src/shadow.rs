@@ -241,11 +241,11 @@ fn rule_for(path: &[u8]) -> Vec<u8> {
     rule
 }
 
-/// The git directory every worktree of `root`'s repository shares, found by
-/// reading files only: the checkout's own git is never run, because its
-/// configuration is code the checkout controls. `None` when `root` has no
+/// The git directory of the checkout at `root`, and the one that every worktree of its
+/// repository shares, found by reading files only: the checkout's own git is never run,
+/// because its configuration is code the checkout controls. `None` when `root` has no
 /// `.git`.
-fn common_git_dir(root: &Path) -> Result<Option<PathBuf>, Refusal> {
+fn git_dirs(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, Refusal> {
     let dot_git = root.join(".git");
     let metadata = match fs::metadata(&dot_git) {
         Ok(metadata) => metadata,
@@ -274,7 +274,7 @@ fn common_git_dir(root: &Path) -> Result<Option<PathBuf>, Refusal> {
     };
     let common = match fs::read_to_string(git_dir.join("commondir")) {
         Ok(text) => git_dir.join(text.trim()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => git_dir,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => git_dir.clone(),
         Err(error) => return Err(io_refusal("read", &git_dir.join("commondir"), &error)),
     };
     let common = fs::canonicalize(&common).map_err(|error| {
@@ -283,7 +283,7 @@ fn common_git_dir(root: &Path) -> Result<Option<PathBuf>, Refusal> {
             common.display()
         ))
     })?;
-    Ok(Some(common))
+    Ok(Some((git_dir, common)))
 }
 
 /// What caused a restore point.
@@ -314,6 +314,9 @@ pub(crate) struct Row {
     pub(crate) before: String,
     /// The commit holding the state after it.
     pub(crate) after: String,
+    /// The commit of the checkout that both states belong to, unless a Servo before this
+    /// was written down made the row.
+    pub(crate) checkout: Option<String>,
 }
 
 /// What an undo did to the work tree, by path relative to the checkout root.
@@ -395,11 +398,32 @@ fn one_line(text: &str) -> String {
         .to_owned()
 }
 
-/// The newest state: the commit `refs/servo/head` names and its tree.
+/// The line of a commit's message with the commit the checkout was at.
+const CHECKOUT_TRAILER: &str = "Servo-Checkout";
+
+/// That line, for a state whose files belong to `checkout`.
+fn checkout_line(checkout: Option<&str>) -> String {
+    checkout.map_or_else(String::new, |id| format!("{CHECKOUT_TRAILER}: {id}\n"))
+}
+
+/// What `key` says below the first paragraph of a commit's message.
+fn trailer<'a>(message: &'a str, key: &str) -> Option<&'a str> {
+    let (_, trailers) = message.split_once("\n\n")?;
+    trailers
+        .lines()
+        .find_map(|line| line.strip_prefix(key)?.strip_prefix(": "))
+}
+
+/// A state that a ref names, such as the newest one.
 #[derive(Debug, Clone)]
-struct Head {
+struct State {
     commit: String,
     tree: String,
+    /// When it was kept, in seconds since the Unix epoch.
+    at: i64,
+    /// The commit the checkout was at then, unless a Servo before this was written down kept
+    /// the state.
+    checkout: Option<String>,
 }
 
 /// How a path differs between two states.
@@ -421,7 +445,10 @@ struct Change {
     lossy: bool,
     /// A nested repository, which a restore never enters.
     gitlink: bool,
-    /// The mode and blob id the path has in the newer of the two states.
+    /// The mode and blob id the path has in the older of the two states.
+    old_mode: String,
+    old_oid: String,
+    /// The same in the newer one.
     new_mode: String,
     new_oid: String,
 }
@@ -443,7 +470,7 @@ fn parse_changes(raw: &[u8]) -> Result<Vec<Change>, Refusal> {
             Err(_) => (String::from_utf8_lossy(raw_path).into_owned(), true),
         };
         let parts: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
-        let [old_mode, new_mode, _, new_oid, status] = parts.as_slice() else {
+        let [old_mode, new_mode, old_oid, new_oid, status] = parts.as_slice() else {
             return Err(Refusal::new(format!("git diff-tree said {meta:?}")));
         };
         let status = match status.chars().next() {
@@ -458,6 +485,8 @@ fn parse_changes(raw: &[u8]) -> Result<Vec<Change>, Refusal> {
             path,
             lossy,
             gitlink: *old_mode == "160000" || *new_mode == "160000",
+            old_mode: (*old_mode).to_owned(),
+            old_oid: (*old_oid).to_owned(),
             new_mode: (*new_mode).to_owned(),
             new_oid: (*new_oid).to_owned(),
         });
@@ -483,12 +512,10 @@ fn parse_row(record: &str) -> Result<Row, Refusal> {
         .next()
         .and_then(|seq| seq.parse().ok())
         .ok_or_else(|| damaged(name))?;
-    let (label, trailers) = message.split_once("\n\n").unwrap_or((message, ""));
-    let trailer = |key: &str| {
-        trailers
-            .lines()
-            .find_map(|line| line.strip_prefix(key)?.strip_prefix(": "))
-    };
+    let label = message
+        .split_once("\n\n")
+        .map_or(*message, |(label, _)| label);
+    let trailer = |key: &str| trailer(message, key);
     Ok(Row {
         seq,
         label: label.trim().to_owned(),
@@ -505,6 +532,7 @@ fn parse_row(record: &str) -> Result<Row, Refusal> {
             .map_err(|_| damaged(&format!("{name} has no date")))?,
         before: (*before).to_owned(),
         after: (*after).to_owned(),
+        checkout: trailer(CHECKOUT_TRAILER).map(str::to_owned),
     })
 }
 
@@ -618,6 +646,8 @@ pub(crate) fn remember_checkout(plugin_dir: &Path, checkout: &Path) -> std::io::
     fs::write(marker, checkout.as_os_str().as_encoded_bytes())
 }
 
+mod arrived;
+
 mod compared;
 
 pub(crate) use compared::{Compared, Now, Since};
@@ -632,7 +662,9 @@ pub(crate) struct Shadow {
     repo: Repo,
     root: PathBuf,
     plugin_dir: PathBuf,
-    /// The checkout's git directory shared by its worktrees, where its own
+    /// The checkout's own git directory, where its `HEAD` is.
+    git_dir: PathBuf,
+    /// The git directory shared by its worktrees, where its own
     /// `info/exclude` is.
     common: PathBuf,
     max_history: usize,
@@ -650,7 +682,7 @@ pub(crate) struct Shadow {
 #[derive(Debug, Default)]
 struct Last {
     captured: Option<CapturedIndex>,
-    head: Option<Head>,
+    head: Option<State>,
 }
 
 /// The tree that the index held when it was last captured.
@@ -733,7 +765,7 @@ impl Shadow {
         settings: Option<&Settings>,
         overrides: &[(&str, &Path)],
     ) -> Result<Option<Self>, Refusal> {
-        let Some(common) = common_git_dir(root)? else {
+        let Some((checkout_git, common)) = git_dirs(root)? else {
             return Ok(None);
         };
         let root = fs::canonicalize(root).map_err(|error| io_refusal("read", root, &error))?;
@@ -804,6 +836,7 @@ impl Shadow {
             repo,
             root,
             plugin_dir,
+            git_dir: checkout_git,
             common,
             max_history: settings.max_history,
             max_file_size: settings.max_file_size,
@@ -954,7 +987,7 @@ impl Shadow {
         };
         let tree = self.without_ignored(&head.tree)?;
         if tree != head.tree {
-            let commit = self.commit(&tree, None, "baseline", unix_now())?;
+            let commit = self.baseline(&tree, head.checkout.as_deref(), head.at)?;
             self.update_refs(&format!("update {HEAD_REF} {commit} {}\n", head.commit))?;
         }
         Ok(())
@@ -1091,7 +1124,7 @@ impl Shadow {
             if old.len() == refs.len()
                 && let Some(head) = self.head()?
             {
-                let alone = self.commit(&head.tree, None, "baseline", unix_now())?;
+                let alone = self.baseline(&head.tree, head.checkout.as_deref(), head.at)?;
                 commands.push_str(&format!("update {HEAD_REF} {alone} {}\n", head.commit));
             }
             // First, so that a crash cannot leave a shorter history that says nothing.
@@ -1183,7 +1216,7 @@ impl Shadow {
             .collect();
         outside.sort();
 
-        let target = self.restorable_tree(&row.before)?;
+        let target = self.restorable_tree(row)?;
         let too_large = self.too_large_in(&row.before)?;
         if target == pre {
             return Ok(Undone {
@@ -1298,7 +1331,7 @@ impl Shadow {
         let Synced { found, too_large } = self.sync()?;
         let tree = self.capture(found)?;
         let Some(head) = self.head()? else {
-            let baseline = self.commit(&tree, None, "baseline", unix_now())?;
+            let baseline = self.baseline(&tree, self.checkout().as_deref(), unix_now())?;
             self.update_refs(&format!("create {HEAD_REF} {baseline}\n"))?;
             return Ok(Captured {
                 tree,
@@ -1313,8 +1346,20 @@ impl Shadow {
                 too_large,
             });
         }
-        let changes = self.changes(&head.tree, &tree)?;
-        let row = self.record(&head, spec, &head.tree, &tree, changes.len())?;
+        // What a pull brought is no change to go back over, and with nothing else there is
+        // no restore point.
+        let before = self.brought_to(&head, None)?;
+        if before == tree {
+            let baseline = self.baseline(&tree, self.checkout().as_deref(), unix_now())?;
+            self.update_refs(&format!("update {HEAD_REF} {baseline} {}\n", head.commit))?;
+            return Ok(Captured {
+                tree,
+                recorded: None,
+                too_large,
+            });
+        }
+        let changes = self.changes(&before, &tree)?;
+        let row = self.record(&head, spec, &before, &tree, changes.len())?;
         Ok(Captured {
             tree,
             recorded: Some((row, changes)),
@@ -1523,7 +1568,7 @@ impl Shadow {
             .flatten()
     }
 
-    fn head(&self) -> Result<Option<Head>, Refusal> {
+    fn head(&self) -> Result<Option<State>, Refusal> {
         // A commit never has another tree, so git is asked only once the ref names another
         // one. A ref that git packed has no file.
         if let Ok(named) = fs::read_to_string(self.plugin_dir.join("repo").join(HEAD_REF))
@@ -1532,15 +1577,33 @@ impl Shadow {
         {
             return Ok(Some(head.clone()));
         }
-        let line = self
-            .repo
-            .run(&["for-each-ref", "--format=%(objectname) %(tree)", HEAD_REF])?;
-        let head = line.trim().split_once(' ').map(|(commit, tree)| Head {
-            commit: commit.to_owned(),
-            tree: tree.to_owned(),
-        });
+        let head = self.state(HEAD_REF)?;
         self.last().head.clone_from(&head);
         Ok(head)
+    }
+
+    /// The state that the ref `name` names.
+    fn state(&self, name: &str) -> Result<Option<State>, Refusal> {
+        let format = "--format=%(objectname) %(tree) %(committerdate:unix) %(contents)";
+        let found = self.repo.run(&["for-each-ref", format, name])?;
+        let mut fields = found.splitn(4, ' ');
+        let (Some(commit), Some(tree), Some(at), Some(message)) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(State {
+            commit: commit.to_owned(),
+            tree: tree.to_owned(),
+            at: at.parse().unwrap_or_default(),
+            checkout: trailer(message, CHECKOUT_TRAILER).map(str::to_owned),
+        }))
+    }
+
+    /// The commit of a state with no change before it.
+    fn baseline(&self, tree: &str, checkout: Option<&str>, at: i64) -> Result<String, Refusal> {
+        let message = format!("baseline\n\n{}", checkout_line(checkout));
+        self.commit(tree, None, &message, at)
     }
 
     fn last(&self) -> MutexGuard<'_, Last> {
@@ -1620,7 +1683,7 @@ impl Shadow {
     /// and rewrites nothing, so the rows that stay keep their ids.
     fn record(
         &self,
-        head: &Head,
+        head: &State,
         spec: &RowSpec<'_>,
         before_tree: &str,
         after_tree: &str,
@@ -1652,6 +1715,8 @@ impl Shadow {
             message.push_str(&format!("Servo-Prompt: {prompt}\n"));
         }
         message.push_str(&format!("Servo-Files: {files}\n"));
+        let checkout = self.checkout();
+        message.push_str(&checkout_line(checkout.as_deref()));
 
         let at = unix_now();
         let before = self.commit(before_tree, None, &format!("before: {label}\n"), at)?;
@@ -1688,14 +1753,16 @@ impl Shadow {
             at,
             before,
             after,
+            checkout,
         })
     }
 
-    /// The tree `before` holds, once every object it needs is known to be
-    /// there. Objects borrowed from the checkout can be collected by the user's
+    /// The tree from before `row`, with what git brought into the checkout since, once every
+    /// object it needs is known to be there. Objects borrowed from the checkout can be collected by the user's
     /// own git, and a restore that found one missing halfway would leave the
     /// work tree in two states, so the check comes first.
-    fn restorable_tree(&self, before: &str) -> Result<String, Refusal> {
+    fn restorable_tree(&self, row: &Row) -> Result<String, Refusal> {
+        let before = &row.before;
         let gone = |why: &str| {
             Refusal::new(format!(
                 "that checkpoint is no longer available ({why}); nothing was changed"
@@ -1718,7 +1785,16 @@ impl Shadow {
         if !tree.success {
             return Err(gone("it is not in the checkpoint history"));
         }
-        let tree = String::from_utf8_lossy(&tree.stdout).trim().to_owned();
+        let mut tree = String::from_utf8_lossy(&tree.stdout).trim().to_owned();
+        if row.checkout.is_some() {
+            let state = State {
+                commit: before.clone(),
+                tree,
+                at: row.at,
+                checkout: row.checkout.clone(),
+            };
+            tree = self.brought_to(&state, None)?;
+        }
         let tree = self.without_ignored(&tree)?;
         let listing = self.repo.output(&["ls-tree", "-r", "-z", &tree], b"")?;
         if !listing.success {
