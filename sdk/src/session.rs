@@ -1227,8 +1227,9 @@ pub trait SessionDriver: SessionOps {
         ))
     }
 
-    /// How the file at index `file` of `set` differs, as it was when the set was made.
-    async fn file_changes(&self, _set: &ChangeSet, _file: usize) -> Result<FileDiff> {
+    /// How the file at index `file` of `set` differs, as it was when the set was made, with
+    /// up to `around` unchanged lines before and after each change.
+    async fn file_changes(&self, _set: &ChangeSet, _file: usize, _around: u32) -> Result<FileDiff> {
         Err(crate::Error::Other(
             "this session handle cannot compare files".to_owned(),
         ))
