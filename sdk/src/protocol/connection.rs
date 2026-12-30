@@ -796,6 +796,9 @@ pub struct SteerInput {
     /// As for [`SendInput::send_id`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_id: Option<QueueId>,
+    /// As for [`SendInput::beside`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<OutsideText>,
 }
 
 impl SteerInput {
@@ -810,6 +813,7 @@ impl SteerInput {
             from: None,
             typed: None,
             send_id: None,
+            beside: Vec::new(),
         }
     }
 
@@ -820,6 +824,7 @@ impl SteerInput {
         with_from => from: Option<String>,
         with_typed => typed: Option<String>,
         with_send_id => send_id: Option<QueueId>,
+        with_beside => beside: Vec<OutsideText>,
     );
 }
 
@@ -881,6 +886,9 @@ pub struct Taken {
     /// The lines of files that went with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excerpts: Vec<Excerpt>,
+    /// The words that went with it and are not its sender's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<OutsideText>,
 }
 
 impl Taken {
@@ -891,12 +899,14 @@ impl Taken {
             attachments,
             expand: Vec::new(),
             excerpts: Vec::new(),
+            beside: Vec::new(),
         }
     }
 
     with_fields!(
         with_expand => expand: Vec<Range<usize>>,
         with_excerpts => excerpts: Vec<Excerpt>,
+        with_beside => beside: Vec<OutsideText>,
     );
 }
 

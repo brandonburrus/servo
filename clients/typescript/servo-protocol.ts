@@ -2589,6 +2589,11 @@ export interface EventMessageQueued {
   type: "message.queued";
   /** The files that came with it. */
   attachments?: ContentPart[];
+  /**
+   * What came with it and is not its sender's, redacted. Each is an
+   * `outside.message` once the message is read.
+   */
+  beside?: OutsideText[];
   /** Lines of files that the person selected, redacted. */
   excerpts?: Excerpt[];
   /**
@@ -9082,6 +9087,8 @@ export interface Stays {
 export interface SteerInput {
   /** As for `SendInput::attachments`. */
   attachments?: AttachmentId[];
+  /** As for `SendInput::beside`. */
+  beside?: OutsideText[];
   /** As for `SendInput::excerpts`. */
   excerpts?: Excerpt[];
   /** As for `SendInput::expand`. */
@@ -9333,6 +9340,8 @@ export interface TakeQueued {
 export interface Taken {
   /** Its files, held for this client so that sending it again uploads nothing. */
   attachments?: StagedFile[];
+  /** The words that went with it and are not its sender's. */
+  beside?: OutsideText[];
   /** The lines of files that went with it. */
   excerpts?: Excerpt[];
   /** Where in `text` its names are, as they were sent. */

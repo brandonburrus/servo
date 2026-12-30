@@ -4459,6 +4459,13 @@
               },
               "type": "array"
             },
+            "beside": {
+              "description": "What came with it and is not its sender's, redacted. Each is an\n`outside.message` once the message is read.",
+              "items": {
+                "$ref": "#/$defs/OutsideText"
+              },
+              "type": "array"
+            },
             "excerpts": {
               "description": "Lines of files that the person selected, redacted.",
               "items": {
@@ -7472,6 +7479,13 @@
           "description": "As for [`SendInput::attachments`].",
           "items": {
             "$ref": "#/$defs/AttachmentId"
+          },
+          "type": "array"
+        },
+        "beside": {
+          "description": "As for [`SendInput::beside`].",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
           },
           "type": "array"
         },
@@ -15451,6 +15465,13 @@
           },
           "type": "array"
         },
+        "beside": {
+          "description": "As for [`SendInput::beside`].",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
+          },
+          "type": "array"
+        },
         "excerpts": {
           "description": "As for [`SendInput::excerpts`].",
           "items": {
@@ -15837,6 +15858,13 @@
           "description": "Its files, held for this client so that sending it again uploads nothing.",
           "items": {
             "$ref": "#/$defs/StagedFile"
+          },
+          "type": "array"
+        },
+        "beside": {
+          "description": "The words that went with it and are not its sender's.",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
           },
           "type": "array"
         },

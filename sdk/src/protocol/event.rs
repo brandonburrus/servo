@@ -10,7 +10,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::attention::AttentionKind;
-use crate::protocol::Excerpt;
 use crate::protocol::{
     Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
     AssistantBlock, AutomationRun, CacheTtl, ContentPart, Dialect, Escalation, FinishReason,
@@ -21,6 +20,7 @@ use crate::protocol::{
     ReviewResult, RunTerms, ServedBy, SessionSource, ToolCall, UnsentInput, Usage, Withdrawal,
     display_safe, id_type,
 };
+use crate::protocol::{Excerpt, OutsideText};
 
 id_type! {
     /// Identifies a session; also its directory name.
@@ -1781,6 +1781,10 @@ event_payload! {
         /// Lines of files that the person selected, redacted.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         excerpts: Vec<Excerpt>,
+        /// What came with it and is not its sender's, redacted. Each is an
+        /// `outside.message` once the message is read.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        beside: Vec<OutsideText>,
         /// It was left for the turn that was running, which reads it at its next round,
         /// rather than for a turn of its own.
         @serde(default, skip_serializing_if = "std::ops::Not::not")

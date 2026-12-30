@@ -7194,6 +7194,9 @@ extension Servo {
             public struct MessageQueued: Codable, Hashable, Sendable {
                 /// The files that came with it.
                 public var attachments: [Servo.ContentPart]
+                /// What came with it and is not its sender's, redacted. Each is an
+                /// `outside.message` once the message is read.
+                public var beside: [Servo.OutsideText]
                 /// Lines of files that the person selected, redacted.
                 public var excerpts: [Servo.Excerpt]
                 /// Where in `text` the person typed the name of a file or a skill, in bytes. What
@@ -7219,6 +7222,7 @@ extension Servo {
 
                 public init(
                     attachments: [Servo.ContentPart] = [],
+                    beside: [Servo.OutsideText] = [],
                     excerpts: [Servo.Excerpt] = [],
                     expand: [Servo.Range_of_uint] = [],
                     from: Swift.String? = nil,
@@ -7230,6 +7234,7 @@ extension Servo {
                     typed: Swift.String? = nil
                 ) {
                     self.attachments = attachments
+                    self.beside = beside
                     self.excerpts = excerpts
                     self.expand = expand
                     self.from = from
@@ -7243,6 +7248,7 @@ extension Servo {
 
                 private enum CodingKeys: Swift.String, CodingKey {
                     case attachments
+                    case beside
                     case excerpts
                     case expand
                     case from
@@ -7257,6 +7263,7 @@ extension Servo {
                 public init(from decoder: any Decoder) throws {
                     let box = try decoder.container(keyedBy: CodingKeys.self)
                     attachments = try box.decodeIfPresent([Servo.ContentPart].self, forKey: .attachments) ?? []
+                    beside = try box.decodeIfPresent([Servo.OutsideText].self, forKey: .beside) ?? []
                     excerpts = try box.decodeIfPresent([Servo.Excerpt].self, forKey: .excerpts) ?? []
                     expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
                     from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
@@ -7271,6 +7278,7 @@ extension Servo {
                 public func encode(to encoder: any Encoder) throws {
                     var box = encoder.container(keyedBy: CodingKeys.self)
                     if attachments != [] { try box.encode(attachments, forKey: .attachments) }
+                    if beside != [] { try box.encode(beside, forKey: .beside) }
                     if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
                     if expand != [] { try box.encode(expand, forKey: .expand) }
                     try box.encodeIfPresent(from, forKey: .from)
@@ -25891,6 +25899,8 @@ extension Servo {
     public struct SteerInput: Codable, Hashable, Sendable {
         /// As for `SendInput::attachments`.
         public var attachments: [Servo.AttachmentId]
+        /// As for `SendInput::beside`.
+        public var beside: [Servo.OutsideText]
         /// As for `SendInput::excerpts`.
         public var excerpts: [Servo.Excerpt]
         /// As for `SendInput::expand`.
@@ -25905,6 +25915,7 @@ extension Servo {
 
         public init(
             attachments: [Servo.AttachmentId] = [],
+            beside: [Servo.OutsideText] = [],
             excerpts: [Servo.Excerpt] = [],
             expand: [Servo.Range_of_uint] = [],
             from: Swift.String? = nil,
@@ -25913,6 +25924,7 @@ extension Servo {
             typed: Swift.String? = nil
         ) {
             self.attachments = attachments
+            self.beside = beside
             self.excerpts = excerpts
             self.expand = expand
             self.from = from
@@ -25923,6 +25935,7 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case attachments
+            case beside
             case excerpts
             case expand
             case from
@@ -25934,6 +25947,7 @@ extension Servo {
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             attachments = try box.decodeIfPresent([Servo.AttachmentId].self, forKey: .attachments) ?? []
+            beside = try box.decodeIfPresent([Servo.OutsideText].self, forKey: .beside) ?? []
             excerpts = try box.decodeIfPresent([Servo.Excerpt].self, forKey: .excerpts) ?? []
             expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
             from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
@@ -25945,6 +25959,7 @@ extension Servo {
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if attachments != [] { try box.encode(attachments, forKey: .attachments) }
+            if beside != [] { try box.encode(beside, forKey: .beside) }
             if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
             if expand != [] { try box.encode(expand, forKey: .expand) }
             try box.encodeIfPresent(from, forKey: .from)
@@ -26564,6 +26579,8 @@ extension Servo {
     public struct Taken: Codable, Hashable, Sendable {
         /// Its files, held for this client so that sending it again uploads nothing.
         public var attachments: [Servo.StagedFile]
+        /// The words that went with it and are not its sender's.
+        public var beside: [Servo.OutsideText]
         /// The lines of files that went with it.
         public var excerpts: [Servo.Excerpt]
         /// Where in `text` its names are, as they were sent.
@@ -26572,11 +26589,13 @@ extension Servo {
 
         public init(
             attachments: [Servo.StagedFile] = [],
+            beside: [Servo.OutsideText] = [],
             excerpts: [Servo.Excerpt] = [],
             expand: [Servo.Range_of_uint] = [],
             text: Swift.String
         ) {
             self.attachments = attachments
+            self.beside = beside
             self.excerpts = excerpts
             self.expand = expand
             self.text = text
@@ -26584,6 +26603,7 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case attachments
+            case beside
             case excerpts
             case expand
             case text
@@ -26592,6 +26612,7 @@ extension Servo {
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             attachments = try box.decodeIfPresent([Servo.StagedFile].self, forKey: .attachments) ?? []
+            beside = try box.decodeIfPresent([Servo.OutsideText].self, forKey: .beside) ?? []
             excerpts = try box.decodeIfPresent([Servo.Excerpt].self, forKey: .excerpts) ?? []
             expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
             text = try box.decode(Swift.String.self, forKey: .text)
@@ -26600,6 +26621,7 @@ extension Servo {
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if attachments != [] { try box.encode(attachments, forKey: .attachments) }
+            if beside != [] { try box.encode(beside, forKey: .beside) }
             if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
             if expand != [] { try box.encode(expand, forKey: .expand) }
             try box.encode(text, forKey: .text)

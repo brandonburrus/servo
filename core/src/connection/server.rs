@@ -1101,6 +1101,7 @@ impl Served {
                         .with_from(sent.from);
                     input.typed = sent.typed;
                     input.send_id = sent.send_id;
+                    input.beside = sent.beside;
                     let (session, remote) = shared.takes(turn, typed_in);
                     let delivery = REMOTE.scope(remote, session.steer(input)).await?;
                     shared.place.begun();
@@ -1126,7 +1127,8 @@ impl Served {
                 let kept = blocking(keep).await?;
                 Ok(Taken::new(input.text, kept)
                     .with_expand(input.expand)
-                    .with_excerpts(input.excerpts))
+                    .with_excerpts(input.excerpts)
+                    .with_beside(input.beside))
             }),
             DropQueued::METHOD => self.run(id, params, |asked: DropQueued| async move {
                 session.drop_queued(&asked.queue_id).await?;
@@ -1484,13 +1486,15 @@ impl Served {
                     excerpts,
                     from,
                     send_id,
+                    beside,
                     ..
                 } = asked.call;
                 let alone = attachments.is_empty()
                     && expand.is_empty()
                     && excerpts.is_empty()
                     && from.is_none()
-                    && send_id.is_none();
+                    && send_id.is_none()
+                    && beside.is_empty();
                 agents::tell(shared, turnstile, agent, text, alone)
             }),
             Interrupt::METHOD => self.run(id, params, |_: ForAgent<Interrupt>| {

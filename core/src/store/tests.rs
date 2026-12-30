@@ -4325,6 +4325,7 @@ fn a_session_that_holds_only_a_waiting_message_is_listed_and_opens_with_it() {
         attachments: Vec::new(),
         expand: Vec::new(),
         excerpts: Vec::new(),
+        beside: Vec::new(),
         steering: false,
         front: false,
         from: None,
