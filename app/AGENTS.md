@@ -14,6 +14,7 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
   `shell/tauri.conf.json` enforces the second. A picture in a reply is a link.
 - **A reply is untrusted text.** `page/src/model/html.ts` lists the HTML tags that are drawn, and only the attributes in
   `Tag` go on. Never set HTML from a string.
+  The SVG of a diagram goes through `page/src/model/drawing.ts`, which lists the elements, attributes, and styles that are drawn.
 - **A command that the page may call is named in `shell/build.rs` and in `shell/capabilities/main.json`.**
 - **Nothing may flicker or jump.** A row keeps its identity while it changes, what is above the view keeps its place, and
   sending a message does not scroll.

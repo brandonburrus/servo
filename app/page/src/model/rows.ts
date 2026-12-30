@@ -50,6 +50,9 @@ export function orderOf(id: Servo.BlockId): number | null {
   return found ? Number(found[1]) * 4096 + Number(found[2]) : null;
 }
 
+/** The last order that a block of the event `seq` can have. */
+export const lastOf = (seq: number) => seq * 4096 + 4095;
+
 const blank = (text: string) => !text.trim();
 
 /** Whether it waits for the owner, who answers it on a card. */

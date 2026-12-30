@@ -15,6 +15,8 @@ export class Transcript extends Store {
   private blocks: Held[] = [];
   private asking = new Set<number>();
   private open = new Set<string>();
+  /** The block that stands open while something in it is shown, such as what was found. */
+  private peeked: number | null = null;
   private revision = 0;
   private commands = new Pace.Commands();
   private thought: Pace.Thought | null = null;
@@ -34,6 +36,11 @@ export class Transcript extends Store {
     if (detail.commands === this._detail.commands && detail.folds === this._detail.folds) return;
     this._detail = detail;
     this.lay();
+  }
+
+  /** The loaded blocks, the oldest first. */
+  get loaded(): readonly Held[] {
+    return this.blocks;
   }
 
   get isEmpty() {
@@ -140,8 +147,33 @@ export class Transcript extends Store {
     this.lay();
   }
 
+  /** Have the block `order` open until another one is, whatever it is folded into. */
+  peek(order: number | null) {
+    if (order === this.peeked) return;
+    this.peeked = order;
+    this.lay();
+  }
+  isPeeked = (order: number) => order === this.peeked;
+  /** What stands open that way stays so, as if the owner had opened it. */
+  keepPeek() {
+    this.open = this.opened;
+    this.peeked = null;
+  }
+  private get opened(): Set<string> {
+    const at = this.peeked === null ? null : this.placeOf(this.peeked);
+    if (at === null) return this.open;
+    const { block, order } = this.blocks[at]!;
+    const next = new Set(this.open).add(idOf(order, true));
+    // With the output of every command open, what the owner closed is noted instead.
+    const isInverse = (block.kind === "command" || block.kind === "shell") && this._detail.commands === "output";
+    if (isInverse) next.delete(idOf(order, false));
+    else if (opens(block)) next.add(idOf(order, false));
+    return next;
+  }
+
   /** Open the row, or close it. */
   toggle(id: string) {
+    this.keepPeek();
     const at = this.rows.findIndex((it) => it.id === id);
     const row = this.rows[at];
     if (!row) return;
@@ -239,7 +271,7 @@ export class Transcript extends Store {
   private lay() {
     const before = new Map(this.rows.map((it) => [it.id, it]));
     // A row that says the same stays the same object, so that it is not drawn again.
-    this.rows = rowsOf(this.blocks, this.open, this.commands, this._detail).map((row) => {
+    this.rows = rowsOf(this.blocks, this.opened, this.commands, this._detail).map((row) => {
       const old = before.get(row.id);
       return old?.revision === row.revision && old.kind === row.kind ? old : row;
     });

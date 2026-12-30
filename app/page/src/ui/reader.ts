@@ -11,6 +11,8 @@ export interface Reader {
   /** Fit the room again. What the owner reads stays where it is when something above it changed. */
   fit(): void;
   toEnd(): void;
+  /** Bring `it` into view, away from the edges, when it is not. The way there is one step. */
+  see(it: { getBoundingClientRect(): DOMRect }): void;
   /** Hold `row` where it is while it opens or closes, also at the end. */
   keep(row: Element): void;
   readonly isAway: boolean;
@@ -181,6 +183,16 @@ export function reader(
     toEnd() {
       follows = true;
       fit();
+    },
+    see(it) {
+      follows = false;
+      halt();
+      const at = it.getBoundingClientRect();
+      const view = box.getBoundingClientRect();
+      const height = view.height - foot();
+      if (at.top < view.top + HEAD + 50 || at.bottom > view.top + height) to(box.scrollTop + at.top - view.top - height * 0.4);
+      hold();
+      place();
     },
     keep(row) {
       follows = false;

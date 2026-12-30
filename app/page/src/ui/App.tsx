@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { Tab } from "../model/conversation";
+import type { Conversation, Tab } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { type Looks, rootOf } from "../model/look";
 import type { Place } from "../model/place";
@@ -7,6 +7,7 @@ import { SILENT } from "../model/server";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { BranchButton } from "./Branch";
+import { lastInView } from "./FindInTalk";
 import { Hall } from "./Hall";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Diamond } from "./Agents";
@@ -90,6 +91,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       changes: () => place.toTab("Changes"), files: () => place.toTab("Files"),
       search: () => setFinding((it) => !it), sessions: () => place.openAll(),
       settings: () => desk.takeSettings(),
+      find: () => findText(place.view), "find-next": () => place.view?.find.go(1), "find-previous": () => place.view?.find.go(-1),
       terminal: () => desk.toggleTerminal(), active: () => {
         desk.readSettings();
         place.conversation?.changes.touch();
@@ -103,6 +105,7 @@ export function App({ desk, place, looks, shellAnswered }: {
     };
     place.quits = acts.quit!;
     desk.notices.opens = (session) => place.open(session);
+    place.finds = (at, seq, text) => at.find.openAt(seq, text);
     menu.current = acts;
     desk.host.picks((name) => {
       if (name === "undo" || name === "redo") {
@@ -180,6 +183,21 @@ export function App({ desk, place, looks, shellAnswered }: {
 }
 
 const nobody = () => () => {};
+
+/** Open the search of what is in view: of a dialog that has one, or else of the conversation. */
+function findText(at: Conversation | null) {
+  if (document.querySelector(".pal")) return;
+  const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
+  if (dialog) {
+    const field = dialog.querySelector<HTMLInputElement>("[data-find]");
+    field?.focus();
+    field?.select();
+    return;
+  }
+  if (!at || at.isBlank || document.querySelector(".slot.panel.wide")) return;
+  const picked = getSelection()?.toString().trim() ?? "";
+  at.find.open(lastInView(), picked.length < 200 && !picked.includes("\n") ? picked : "");
+}
 
 /** What Escape closes in the side panel, before it gets to the message field: the picked lines, then the whole window. */
 function inPanel(): HTMLElement | null {

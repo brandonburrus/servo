@@ -226,6 +226,40 @@ fn main() {
 
 <script>alert("no")</script>`;
 
+/** One diagram of most kinds that mermaid draws. */
+const DIAGRAMS: [string, string][] = [
+  ["Flowchart", "flowchart LR\n  A[Test signs in] --> B[Server signs<br/>the token]\n  B --> C{Same clock?}\n  C -->|Yes| D[Passes]\n  C -->|No| E[Fails]"],
+  ["Sequence", "sequenceDiagram\n  Client->>Router: GET /\n  Router->>Limits: take(key)\n  Limits-->>Router: wait 12s\n  Note over Router,Limits: One bucket for all workers\n  Router-->>Client: 429"],
+  ["Wide", "flowchart LR\n  A[Request] --> B[Read the key] --> C[Find its bucket] --> D[Take a token] --> E[Check the limit] --> F[Ask the worker] --> G[Write the answer] --> H[Count the cost] --> I[Close]"],
+  ["Groups", "flowchart TD\n  subgraph Gateway\n    A(Router) --> B[(Redis)]\n  end\n  subgraph Workers\n    C([First]) --> D((Done))\n  end\n  B -.-> C\n  A ==> C"],
+  ["Class", "classDiagram\n  class Bucket {\n    +int tokens\n    +take(key) bool\n  }\n  Limits <|-- Bucket\n  Bucket --> Clock : reads"],
+  ["State", "stateDiagram-v2\n  [*] --> Open\n  Open --> Empty: last token\n  Empty --> Open: refill\n  Empty --> [*]"],
+  ["Entities", "erDiagram\n  KEY ||--o{ REQUEST : makes\n  KEY {\n    string id\n    int rate\n  }"],
+  ["Gantt", "gantt\n  title Release\n  dateFormat YYYY-MM-DD\n  section Limits\n  Bucket :done, a, 2026-01-01, 3d\n  Headers :active, b, after a, 2d\n  section Docs\n  Guide :c, after b, 2d"],
+  ["Pie", "pie title Requests\n  \"Passed\" : 70\n  \"Limited\" : 20\n  \"Failed\" : 10"],
+  ["Git", "gitGraph\n  commit\n  branch limits\n  commit\n  commit\n  checkout main\n  merge limits"],
+  ["Mind map", "mindmap\n  root((Limits))\n    Bucket\n      Tokens\n      Refill\n    Window\n    Headers"],
+  ["Timeline", "timeline\n  title Limits\n  2024 : Window\n  2025 : Bucket : Headers"],
+  ["Journey", "journey\n  title A caller\n  section Ask\n    Send: 5: Client\n    Wait: 2: Client, Router"],
+  ["Chart", "xychart-beta\n  title \"Requests\"\n  x-axis [Mon, Tue, Wed]\n  y-axis \"Count\" 0 --> 100\n  bar [40, 70, 90]\n  line [30, 60, 80]"],
+  ["Quadrants", "quadrantChart\n  title Reach and effort\n  x-axis Low --> High\n  y-axis Small --> Large\n  Bucket: [0.3, 0.6]\n  Window: [0.7, 0.2]"],
+  ["Not a diagram", "flowchart LR\n  A[Never closed"],
+];
+
+/** What a long run of tests printed, one of which failed. */
+const CASES = ["accepts", "counts", "refuses", "resets", "shares", "keeps"].flatMap((verb) =>
+  ["a_key", "two_keys", "an_expired_key", "a_burst", "a_slow_client", "a_full_bucket", "no_header", "an_admin"].flatMap((what) =>
+    ["memory", "redis", "worker", "gateway", "import", "webhook"].map((place) => `test ${place}::limits::${verb}_${what} ... ok`)));
+const FAILED = "test gateway::limits::shares_a_full_bucket ... ok";
+export const TESTED = [
+  "   Compiling api v0.8.2 (/Users/sam/api)", "    Finished `test` profile [unoptimized + debuginfo] target(s) in 31.24s", "     Running tests/limits.rs (target/debug/deps/limits-4c1f0a9d2be7)", "",
+  `running ${CASES.length} tests`, ...CASES.map((it) => (it === FAILED ? it.replace(/ok$/, "FAILED") : it)), "", "failures:", "",
+  "---- gateway::limits::shares_a_full_bucket stdout ----", "thread 'gateway::limits::shares_a_full_bucket' panicked at tests/limits.rs:212:9:",
+  "assertion `left == right` failed: both workers took the last token", "  left: 101", " right: 100", "", "failures:", "    gateway::limits::shares_a_full_bucket", "",
+  `test result: FAILED. ${CASES.length - 1} passed; 1 failed; 0 ignored; finished in 42.18s`,
+].join("\n") + "\n";
+const tested = TESTED.split("\n");
+
 export const SCENES: Record<string, Scene> = {
   first: { session: "none", blocks: [], isFirst: true },
   nomodel: { session: "none", blocks: [], hasNoModel: true },
@@ -235,6 +269,27 @@ export const SCENES: Record<string, Scene> = {
       user("Tell the owner of a webhook when we stop trying to deliver it."),
       block("failure", { cause: "invalid_key", provider: "anthropic", model: "claude-opus-5-6", hint: "Check the key, or set another one" }, { text: "Anthropic refused the key" }),
       block("turn_end", { reason: "error" }, {}),
+    ],
+  },
+  diagrams: {
+    session: "rate", cost: 2.1e11, full: 12,
+    blocks: [user("How does a request go through the limiter? Draw it."), ...DIAGRAMS.map(([title, text]) => reply(`### ${title}\n\n\`\`\`mermaid\n${text}\n\`\`\``)), end(9_000)],
+  },
+  /** Finding text, and all of a long output. */
+  reading: {
+    session: "rate", cost: 1.84e12, full: 38,
+    blocks: [
+      ...RATE,
+      thought(6200, "Two workers can read the same token before either of them takes it."),
+      command("Run every test of the limits", "cargo test -p api --test limits", {
+        ran: "failed", exit_code: 101, took_ms: 74_000,
+        output: { bytes: TESTED.length, lines: tested.length - 1, more: true, saved: 7, start: `${tested.slice(0, 9).join("\n")}\n`, end: tested.slice(-15).join("\n") },
+      }, { folds: false }),
+      reply("One test fails, and it is right to. Two workers can take the last token of a bucket at the same moment, so a key gets 101 requests. I'll take the token and check the limit in one step."),
+      command("Take a token in one step", "git diff src/ratelimit.rs", { took_ms: 200 }),
+      command("Run every test of the limits again", "cargo test -p api --test limits", { took_ms: 71_000 }),
+      reply("All of them pass now. Both workers go through the same bucket, and the one that comes second waits for the next token."),
+      end(214_000),
     ],
   },
   thought: {

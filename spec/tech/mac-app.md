@@ -40,20 +40,21 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, commands (`S1017`, built) | The list of commands behind the message field, every slash command with its pages and forms, and shell commands with `!` |
 | 2, files in a message (`S188`, built) | Files, folders, agents, issues, and pull requests after `@` and `#`; files that are dropped, pasted, or chosen; pictures in sent messages |
 | 2, files and branches (`S870`, built) | The files of a workspace, with lines of one attached; the branch menu, new sessions in a worktree, and moving one there |
+| 2, reading (`S1021`, built) | All that a command printed, `⌘F` in a conversation and in an output, and `mermaid` diagrams |
 | 2, notifications (`S724`, built but for approving) | What the owner is told and with which words and answers, their settings, and the offer in the window. |
 | 3, finding and managing sessions (`S1022`, `S979`, `S872`, built) | Pinning, renaming, archiving, exporting, and deleting a session, how the sidebar is grouped, sorted, and filtered, the card beside a row, the page with all sessions, `⌘K`, and a workspace's name, icon, and color |
-| 2, everyday work | A command's full output, `servo app` |
+| 2, everyday work | `servo app` |
 | 2, agents and jobs (`S1014`, built) | The tree of agents in the panel, the conversation of one with messages and stop, and the background jobs with their output |
 | 3, files and workspaces | Chats, new projects |
 | 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, and `Notifications` are built, and signing in to GitHub with pull requests in the sidebar |
 | 5, outside the window | Approving a command from a notification, the menu bar, the quick window, and dictation |
-| 6, everything else | The inspector, cost and budgets, forks, side questions, storage, what is new, and diagrams |
+| 6, everything else | The inspector, cost and budgets, forks, side questions, storage, and what is new |
 
 Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
 The first start has no `New project…`, `Just chat`, or GitHub step yet. They come with what they lead to.
 Until the rest of the settings, the inspector, forks, and storage have their own places, each of their commands opens its page in a dialog. `/branch` and `/worktree` open the branch menu, or their page where there is no branch. `/config` opens the settings window.
 Of the changes, pictures side by side are not there, nor what a pull request's reviewers wrote, nor the way from a file to the step that changed it. A file opens in the editor at its start.
-Of the sidebar, `Create from…` is not there, nor anything about pull requests: no icon, order, filter, or entry in the context menu. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view, and a match in a conversation opens the session at its end. A workspace's page in the settings has its look and its folder.
+Of the sidebar, `Create from…` is not there, nor anything about pull requests: no icon, order, filter, or entry in the context menu. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view. A workspace's page in the settings has its look and its folder.
 A turn that failed offers `Try again`, `Compact and try again` when the conversation no longer fits the model, or `Fix key…` when the provider refused the key. That one opens the provider's form over the session. The other buttons that lead to the settings come with them.
 
 ## The window
@@ -291,7 +292,7 @@ own shortcuts. Each new session shows the next one, and a setting turns them off
 `⌘K`, or the button over the sidebar, opens a field over the window that finds sessions, files of
 the workspace in view, commands, and settings. With nothing typed it lists the sessions that need the
 owner and those used last. From three letters on it also finds what was said in a session, and a match shows its line and
-opens the session there. `Return` never takes a result of what stood in the field before. The arrows and
+opens the session there, with the field of `⌘F` open on the longest word that was typed. `Return` never takes a result of what stood in the field before. The arrows and
 `Return` choose, and `Esc` closes it.
 
 ### How it looks and moves
@@ -398,7 +399,14 @@ How these pages work:
   colors. A picture is shown, and a link opens in the browser after the app shows where it leads when the
   text says otherwise.
 - **[Markdown](#markdown) is drawn in full**, diagrams included.
-- **`⌘F` finds text** in the whole conversation, older blocks included.
+- **`⌘F` finds text** in the whole conversation: messages, replies, thoughts, commands, and the output that the conversation shows. The field is at the top right,
+  with the selected words in it. The search begins at the newest place that is in view or above it, `Return` and `⌘G` go up to an older one, and with `⇧` they go down.
+  - It counts from the newest, `2 of 8`, and reads older blocks meanwhile without loading them into the conversation. They are loaded when the search goes to one.
+  - Every place in view is lit, and the one it is at more than the others. Folded work opens around it and closes again when the search goes on. `Esc` ends the search, and what is open then stays so.
+  - Upper and lower case are the same, and so is any space between two words. Nothing is found across two paragraphs, or in what Markdown writes and the page doesn't draw.
+- **`Show all 2,431 lines` stands where output was left out**, between its start and its end. It opens a dialog over the whole window with everything that the command printed, at
+  the first line that was missing. The dialog has a search of its own, in which `Return` goes down, and a button that copies everything. It reads 20 MB and then offers `Read more`.
+  To read the file the app opens the session, as a message would.
 - **The empty field asks something**, in the words that the terminal uses: by time of day and on weekends in a new
   session, `Where to from here?` and its like between turns, and `Anything to add?` while one runs. A chat has its own.
   The words change with a turn and never while the owner looks at them.
@@ -519,9 +527,13 @@ strikethrough, and `#123` as a link in a project on GitHub.
 - **Inline code shorter than 28 characters stays on one line**, except in a narrow column.
 - **No word stands alone on the last line of a paragraph**, once the paragraph is complete. While it is written, its words stay where they are.
 - **A `mermaid` fence is drawn as a picture** by [mermaid](https://mermaid.js.org) itself, in the
-  app's colors. The library is part of the app and runs in a web view without network, and gets the text of the
-  fence and nothing else. `Show source` switches to the text, which is also what is shown while the fence is open and when it
-  does not parse. A diagram wider than its place scrolls and can be opened in a window.
+  app's colors, whatever the fence says about its look. The library is part of the app and runs in a worker that can't reach the network, and gets the
+  text of the fence and nothing else. One that takes longer than 8 seconds is given up. `Show source` switches to the text, which is also what is shown
+  while the fence is open, when it does not parse, and when it has characters that can't be seen. A diagram wider than its place scrolls and can be opened in a dialog
+  over the whole window.
+  - The page takes only shapes, texts, and their colors from the picture that mermaid makes, and builds its own elements from them. A link in it is only its text, and
+    pictures and styles are left out.
+  - A search looks in the text of a diagram, which is shown while the search is at a place in it.
 - **HTML is shown as text**, and a picture from the network is a link. A page that the model read could
   otherwise have it load an address with something in it.
 
