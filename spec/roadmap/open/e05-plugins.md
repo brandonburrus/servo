@@ -73,7 +73,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S1057** — Run `@codex` the same way, and both at once.
   - [ ] **S1058** — Show both in `/agents` and as mentions in their own colors, with the plan in place of a price, and offer them for `/handoff` (after `S1052`).
 - [ ] **F224 — Widgets (proposed)** (M21) (P4) ([spec](../../tech/widgets.md))
-  - [ ] **S1059** — Mock a line, a band, a page, the question before one is turned on, and `/widgets`, for the owner to approve.
+  - [ ] **S1059** — Mock a line, a band, a page, the question before one is turned on, and `/widgets`, for the owner to approve. [Drawn](https://claude.ai/artifact/8Y7DsK9hstq8T5HiAEdJxN) for the terminal and the Mac app, not approved yet.
   - [ ] **S1060** — Run a widget from `~/.servo/widgets` in the sandbox, and draw the rows it describes in the terminal within its limits.
   - [ ] **S1061** — List, preview, turn on, and remove widgets with `/widgets`, and ask again when the files of one change.
   - [ ] **S1062** — Have the model make one with `/widgets new <words>`, and check it with `widget check <folder>`.

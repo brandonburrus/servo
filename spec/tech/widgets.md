@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Widgets
 
-**Status**: Proposed, nothing built. The owner approved the direction and the name on 2026-12-30. The screens need a mock first (`S1059`) · **Owner**: @brandonburrus
+**Status**: Proposed, nothing built. The owner approved the direction and the name on 2026-12-30. The screens are [mocked](https://claude.ai/artifact/8Y7DsK9hstq8T5HiAEdJxN) and wait for approval (`S1059`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F224`) · **Builds on**: [External plugin protocol](protocols.md#external-plugin-protocol), [Title line and status line](title-and-status-rows.md)
 
 People want a small thing of their own on the screen: what the week has cost, whether the checks of a pull request passed, which files the last turn touched. A widget is a small program that adds one, and Servo can write it for them.
@@ -26,6 +26,7 @@ show instead of drawing it.
 | Put text in the message field, for the owner to send. It counts as pasted, so a `!`, `/`, or `@` in it does nothing | Send a message, or change what the model reads |
 | Follow the session: turns, the name and exit code of each command, files changed, tokens, and cost | Answer or see a permission question |
 | Read the messages of the session and what its commands printed, when the owner said yes to that by itself | Read a secret, the environment, another session, or a file that git ignores or a `read` rule denies |
+| Know this branch's pull request and its checks, and what sessions cost in total. Servo reads both itself | Get the owner's GitHub sign-in, or a list of the other sessions |
 | Reach the sites it names, when the owner said yes to them | Reach any other site |
 
 A [hook](plugin-system.md#hooks) stays the way to refuse a command or to tell the model something.
@@ -52,6 +53,7 @@ A [hook](plugin-system.md#hooks) stays the way to refuse a command or to tell th
   `~/.servo`. It tries it with `widget check <folder>`, a command of Servo's that starts the program in the same sandbox as later, feeds it a recorded session, and prints what it would draw.
 - **The model can't turn one on.** `widget add <folder>` copies the files to `~/.servo/widgets`, and Servo asks the owner, and shows a preview, what the widget wants to know, the sites it reaches, and the program it starts.
 - **The answer holds for those files.** When one of them changes, the widget is off until the owner has seen the question again, as for a [package](agent-plugins.md#approval).
+- **In the Mac app** the bands sit on top of the message field, a page is a tab in the side panel, and the list is a page in Settings.
 - **Only the owner's own folder counts.** A project can't bring widgets.
 
 ## Risks
