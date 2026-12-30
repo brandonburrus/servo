@@ -138,8 +138,14 @@ plugin sends the same requests to `https://api.github.com` itself, with the same
 
 **What is kept.** The access token, which GitHub ends after 8 hours, the refresh token, which it ends after 6 months without use, and the login's name
 are one value in the [secret store](plugin-system.md#other-contribution-traits) under `github/github.com`. `servo secret set` refuses that name, as it does those of [MCP
-logins](mcp.md#oauth). Refreshing needs no secret, happens under a file lock as for MCP, and stores the new pair at once. A refresh that
-GitHub refuses means signed out.
+logins](mcp.md#oauth). Refreshing needs no secret and happens under a file lock as for MCP. GitHub takes a refresh token once, so the new pair must not get lost:
+
+- **Servo first writes the old pair again.** When the keychain does not take that, GitHub is not asked, and the owner reads why.
+- **The refresh runs on a thread of its own**, which goes on when nobody waits for it any more or the session ends. A Servo that ends waits up to 5
+  seconds for it, `servo rpc` too, and the Mac app gives it that time before it stops it. Only a process that is killed in that moment can lose the pair.
+- **GitHub calls a used token `incorrect_client_credentials`**, not `bad_refresh_token` (tried on 2026-12-30). After either one Servo reads the keychain
+  again, since a Servo with another home has another lock, and uses a newer pair. If there is none, the owner is signed out: `gh`'s login is used, or they are asked to sign in.
+- **Any other failure leaves the sign-in as it is** and says what happened. `servo github status` refreshes one that ended before it calls it signed in.
 
 - **No keychain, no sign-in.** The token never goes to a file. Servo says why, and `gh` still works.
 - **Both tokens are known to the redactor** from the moment they arrive. They are in no log, event, answer, error, or argument.
@@ -163,6 +169,8 @@ By owner decision on a mock, these are the ways in and out (`S994`):
 - **`servo github sign-in`, `status`, and `sign-out`** do it in a shell. `status --json` is versioned. The model's commands can't run them.
 - **The code is on the clipboard as soon as it is shown**, and a click on it copies it again. The shell says that it was copied only when a program of this
   computer took it. A terminal that is asked to copy never confirms, so there the window says "if your terminal allows it".
+- **`servo github sign-in` opens GitHub's page in the browser** where somebody sits at a terminal of this computer, so not over `ssh` and not in a script. It says
+  that it waits, for how long the code works, and how to stop.
 - **The window goes on by itself** when GitHub has the code, and when the owner has chosen the repository. That is asked every 5 seconds at first, and once a
   minute when it takes long.
 - **Only the fixed address of GitHub is opened**, and only from the owner's own machine: over SSH nothing is opened, and the address is there to read.
@@ -355,7 +363,7 @@ has left the conversation. A session without references never reads it.
 - **`NameSource`** ([plugin-system](plugin-system.md#other-contribution-traits)): a
   plugin's answer to the composer's `#` list and to a message that names a reference. The
   session holds the sources and a reload replaces them, so no frontend installs any.
-  [Agent mentions](agent-mentions.md) and the resources of `mcp` use it for `@`, and `NameSign::Hash` is for `#`.
+  [Agent mentions](agent-mentions.md) use it for `@`, and `NameSign::Hash` is for `#`.
 - **`#<number>` as a name in `Input::expand`**, beside `@<path>` and `/<skill>`. A session with
   no active source takes it and leaves it as typed.
 - **`kind: "reference"` in the connection's `complete`** ([protocols](protocols.md#session-connection)),

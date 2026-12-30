@@ -8,7 +8,7 @@
 use servo_agent_sdk::{ReasoningDelta, TextBlock, TextDelta};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Range};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
@@ -38,6 +38,7 @@ use servo_agent_sdk::{
 use tokio_util::sync::CancellationToken;
 
 mod backup;
+mod cache_lifetime;
 mod elicit;
 mod escalation;
 mod lines;
@@ -56,6 +57,7 @@ pub(crate) mod thinking;
 mod turn_state;
 
 use backup::Cause;
+use cache_lifetime::LastRequest;
 pub(crate) use escalation::Approvals;
 use escalation::Watch;
 pub(crate) use lines::LineHost;
@@ -76,7 +78,7 @@ use reasoning::ReasoningMemory;
 pub(crate) use review::Reviews;
 pub use run::{AnswerCheck, HeldRun};
 pub(crate) use run::{RunAtWork, RunTime};
-use standing_prompt::{Reopened, StandingPrompt};
+use standing_prompt::{MARKERS_CHANGED, PROMPT_CHANGED, Reopened, StandingPrompt};
 use thinking::{Recipient, Switch, ThinkingMemory};
 pub use turn_state::LastReply;
 use turn_state::{Ending, TurnState};
@@ -89,6 +91,7 @@ use crate::attention::Moment;
 use crate::background::{Background, BackgroundReconciliation};
 use crate::changes::ChangeSources;
 use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
+use crate::clock::now_ms;
 use crate::config::{
     CacheMode, PARTS_CAPABILITIES_HINT, Part, REASONING_CAPABILITIES_HINT, ReasoningProfile,
     ResolvedModel,
@@ -97,6 +100,7 @@ use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{AfterMessage, HookChain, HookText, Verdict};
+use crate::keyed;
 use crate::metering::Meter;
 use crate::names::{self, Elsewhere, FirstNames, Names};
 use crate::outside;
@@ -114,7 +118,7 @@ use crate::shell::{
 };
 use crate::side_request::Summarizer;
 use crate::spending::{Budget, SessionSpending};
-use crate::steer::{Accepted, Steering};
+use crate::steer::{Accepted, Next, Steering};
 use crate::store::{TurnLock, is_chat};
 use crate::title::{NameRefusal, chosen_title};
 use crate::tree::Turnstile;
@@ -387,6 +391,20 @@ pub trait Providers: Send + Sync + fmt::Debug {
     /// The models to ask, in order, when the summarizer cannot be reached.
     fn backup_summarizers(&self) -> Vec<BackupSummarizer> {
         Vec::new()
+    }
+
+    /// The model of the owner's own that `choice` is. What a project's files say of models has no part in it.
+    fn own_model(
+        &self,
+        choice: &servo_agent_sdk::OwnChoice,
+    ) -> Result<crate::own_model::OwnServed> {
+        let _ = choice;
+        Err(Error::Invalid("this host has no models to ask".to_owned()))
+    }
+
+    /// The Servo home, when the host has one.
+    fn home(&self) -> Option<PathBuf> {
+        None
     }
 
     /// The context window of the model [`resolve_summarizer`](Self::resolve_summarizer)
@@ -940,6 +958,8 @@ pub(crate) enum TurnOrigin {
         from: Option<String>,
         /// What they typed, when the message holds more than that.
         typed: Option<Box<str>>,
+        /// What of it came from the keyboard.
+        keyed: Vec<Range<usize>>,
     },
     Developer {
         trigger: Option<WakeTrigger>,
@@ -974,6 +994,13 @@ impl TurnOrigin {
             Self::Developer { .. } | Self::Mail | Self::Retry => None,
         }
     }
+}
+
+/// What a person typed for a message.
+struct Typed {
+    text: String,
+    /// What of it came from the keyboard.
+    keyed: Vec<Range<usize>>,
 }
 
 /// One running conversation.
@@ -1082,6 +1109,8 @@ pub struct Session {
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
     last_usage: Option<servo_agent_sdk::Usage>,
+    /// What decides how long the provider's cache is asked to keep the next request.
+    last_request: Mutex<LastRequest>,
     /// How many context edits the request behind `last_usage` carried.
     measured_edits: usize,
     /// Whether the endpoint's last answer refused a request for being longer
@@ -1279,6 +1308,7 @@ impl Session {
             change_sources: ChangeSources::default(),
             spending_sources: SpendingSources::default(),
             last_usage: None,
+            last_request: Mutex::default(),
             measured_edits: 0,
             rejected_for_length: false,
             tools_disabled: false,
@@ -1347,6 +1377,7 @@ impl Session {
         let Reopened {
             prompt,
             layout,
+            cold,
             standing,
         } = StandingPrompt::reopen(
             prompt,
@@ -1399,16 +1430,8 @@ impl Session {
                 .and_then(|info| info.reasoning_effort.as_ref()),
         );
         let cache_note = (settings.reasoning.caching != CacheMode::None)
-            .then(|| {
-                resume_cache_causes(
-                    &log.events,
-                    recorded.as_ref(),
-                    &prompt_sha256,
-                    &settings.api,
-                    provider.known_encoder_version(),
-                )
-            })
-            .and_then(|causes| cache_reset_note(&causes));
+            .then(|| cache_reset_note(&cold))
+            .flatten();
         emitter.commit(CommittedPayload::SessionResumed {
             schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: recovery.last_seq + recovery.repair.len() as u64,
@@ -1455,6 +1478,7 @@ impl Session {
         session.thinking = Arc::new(Mutex::new(ThinkingMemory::from_events(&log.events)));
         session.ids = Ids::starting(recovery.last_counter + 1);
         session.last_usage = measured.map(|(usage, _)| usage);
+        session.last_request = Mutex::new(LastRequest::of(&log.events));
         session.measured_edits = measured.map_or(0, |(_, edits)| edits);
         session.transcript = transcript;
         // A fork's log starts as a copy, so it goes on in the cache it was cut from.
@@ -2247,6 +2271,7 @@ impl Session {
             env,
             program: self.shell.program().to_owned(),
             guard_dir: self.shell.settings().guard_dir.clone(),
+            offline: Arc::clone(&self.place.offline),
         });
         shared.set_lines(&lines);
         self.lines = Some(lines);
@@ -2677,6 +2702,7 @@ impl Session {
             gate: self.gate(),
             around: self.surroundings(None, None),
             clocks: Arc::clone(&self.call_clocks),
+            offline: Arc::clone(&self.place.offline),
         };
         dispatcher.install_checkpoint(checkpoint);
         if let Some(background) = self.shell.background() {
@@ -3081,7 +3107,7 @@ impl Session {
         }
         // After the commands, because the tool's text depends on them.
         if self.identity.written() && tools != self.request_tools() {
-            cache_causes.push("the definition of the bash tool changed".to_owned());
+            cache_causes.push("the definition of the bash tool changed");
         }
         if !cache_causes.is_empty() {
             self.standing.renew_next();
@@ -3170,15 +3196,15 @@ impl Session {
         &self,
         prompt_sha256: &Sha256Hex,
         reasoning: &ReasoningProfile,
-    ) -> Vec<String> {
+    ) -> Vec<&'static str> {
         let mut causes = Vec::new();
         if self.prompt_sha256 != *prompt_sha256 {
-            causes.push("the system prompt changed".to_owned());
+            causes.push(PROMPT_CHANGED);
         }
         if (self.settings.reasoning.caching == CacheMode::Markers)
             != (reasoning.caching == CacheMode::Markers)
         {
-            causes.push("the cache markers were turned on or off".to_owned());
+            causes.push(MARKERS_CHANGED);
         }
         causes
     }
@@ -3201,7 +3227,7 @@ impl Session {
         report: &mut ReloadReport,
         cleared: Option<ReasoningEffort>,
         confinement: Vec<Warning>,
-        cache_causes: &[String],
+        cache_causes: &[&str],
     ) {
         if let Some(dispatcher) = &self.settings.dispatcher {
             report.warnings.extend(dispatcher.warnings());
@@ -3262,7 +3288,7 @@ impl Session {
     /// model error still has to be able to say the record did not land.
     #[must_use]
     pub fn log_failure(&self) -> Option<SinkError> {
-        self.emitter.failure()
+        self.emitter.log_failure()
     }
 
     /// Take one user message as far as it goes.
@@ -3350,6 +3376,7 @@ impl Session {
             names: Box::default(),
             from: None,
             typed: None,
+            keyed: Vec::new(),
         };
         self.begin_turn(turn_id, input, attachments, origin, cancel)
             .await
@@ -3376,6 +3403,7 @@ impl Session {
             refused,
             from: message.input.from,
             typed: message.input.typed.map(Into::into),
+            keyed: message.input.keyed,
         };
         self.begin_turn(turn_id, &message.input.text, message.files, origin, cancel)
             .await
@@ -3520,6 +3548,20 @@ impl Session {
         }
     }
 
+    /// How long the provider's cache is asked to keep the next request: as the config says,
+    /// else for as long as the session's pauses make it worth. An agent is not kept waiting
+    /// by anybody, so it stays with what the provider does by itself.
+    fn cache_ttl(&self) -> Option<servo_agent_sdk::CacheTtl> {
+        let profile = &self.settings.reasoning;
+        profile.cache_ttl.or_else(|| {
+            if !profile.adapts_cache_ttl || self.settings.depth > 0 {
+                return None;
+            }
+            let last = *self.last_request.lock().expect("no holder of it panics");
+            last.next(now_ms(), self.last_usage.map(|usage| usage.input_tokens))
+        })
+    }
+
     /// The key this session's requests name their prompt cache by.
     fn cache_key(&self) -> String {
         self.identity
@@ -3648,18 +3690,21 @@ impl Session {
     }
 
     /// Run the user-message point, with configured handlers seeing the edits the
-    /// plugin hooks made to the input. Input that came `from` somewhere else is said to be
+    /// plugin hooks made to the input, of which the owner typed `typed`. Input that came `from` somewhere else is said to be
     /// from outside, whatever its `source`. What the handlers give the model comes with the
     /// verdict, to be read after the message if that is recorded.
     async fn user_message_hooks(
         &self,
         input: &mut String,
+        typed: &str,
         source: &str,
         from: Option<&str>,
         cancel: &CancellationToken,
     ) -> (Verdict, AfterMessage) {
         let from = from.map(str::to_owned);
-        let read = UserMessageInput::new(std::mem::take(input)).with_from(from.clone());
+        let read = UserMessageInput::new(std::mem::take(input))
+            .with_from(from.clone())
+            .with_typed(typed);
         let asked = self.hooks.run_user_message_for_model(read, Some(cancel));
         let (edited, verdict, mut said) = asked.await;
         *input = edited.input;
@@ -4196,7 +4241,8 @@ impl Session {
     /// only which of the two it was: the model reads both the same way. What comes
     /// back is the text as it was recorded, after redaction.
     ///
-    /// `typed` is what the person typed, which is recorded when it is not the text.
+    /// `typed` is what the person typed, which is recorded when it is not the text, and what
+    /// of it came from the keyboard.
     ///
     /// `attachments` are the stored files that came with it. They go first, ahead
     /// of the text, which is how the model reads them and how an endpoint expects
@@ -4206,13 +4252,17 @@ impl Session {
         &mut self,
         mut text: String,
         attachments: Vec<ContentPart>,
-        typed: Option<String>,
+        typed: Option<Typed>,
         steered: bool,
         sent: Option<Moment>,
         queue_id: Option<QueueId>,
         mut from: Option<String>,
     ) -> String {
-        let typed = typed.map(|typed| self.redaction.redact_text(&typed));
+        let typed = typed.map(|typed| {
+            let logged = self.redaction.redact_text(&typed.text);
+            let keyed = keyed::moved(&typed.text, &logged, &typed.keyed);
+            (logged, keyed)
+        });
         // An agent's messages belong to the work of the session the owner opened, which
         // hears of the ones that are the owner's where they are sent.
         if let Some(sent) = sent
@@ -4232,7 +4282,9 @@ impl Session {
                 pass.name(from);
             }
         }
+        let (typed, keyed) = typed.unzip();
         let typed = typed.filter(|typed| *typed != text);
+        let keyed = keyed.unwrap_or_default();
         let msg_id = MsgId::from(self.mint("msg"));
         let payload = match from {
             Some(from) => {
@@ -4255,6 +4307,7 @@ impl Session {
                     msg_id,
                     content,
                     typed,
+                    keyed,
                     steered,
                     queue_id,
                 }
@@ -4468,8 +4521,15 @@ impl Session {
     ) -> ControlFlow<Verdict, bool> {
         let mut delivered = false;
         while !cancel.is_cancelled()
-            && let Some((text, names, from, queue_id)) = self.turn.steering.next()
+            && let Some(next) = self.turn.steering.next()
         {
+            let Next {
+                text,
+                typed,
+                names,
+                from,
+                queue_id,
+            } = next;
             // An interrupt while it is read leaves it as it was typed, for the turn that
             // the task driving the session makes of it.
             let Some(read) = self.read_names(text, names, cancel).await else {
@@ -4497,7 +4557,7 @@ impl Session {
             if self.hooks.has(HookPoint::UserMessage) {
                 let verdict;
                 (verdict, said) = self
-                    .user_message_hooks(&mut text, "steered", from.as_deref(), cancel)
+                    .user_message_hooks(&mut text, &typed, "steered", from.as_deref(), cancel)
                     .await;
                 // A cancel that landed while the hooks ran leaves the chain
                 // answering `Continue` for hooks that never finished, so the input
@@ -4534,7 +4594,10 @@ impl Session {
             self.record_user_message(
                 text,
                 files,
-                Some(input.text),
+                Some(Typed {
+                    text: input.typed.unwrap_or(input.text),
+                    keyed: input.keyed,
+                }),
                 true,
                 sent,
                 queue_id,
@@ -4686,7 +4749,10 @@ impl Session {
             (text, unread) = (read.text, read.warning);
             (notes, manuals) = (read.notes, read.manuals);
         }
-        let said = match self.gate_turn(&turn_id, &mut text, &origin, cancel).await {
+        let said = match self
+            .gate_turn(&turn_id, &mut text, input, &origin, cancel)
+            .await
+        {
             ControlFlow::Break(turn) => return Ok(turn),
             ControlFlow::Continue(said) => said,
         };
@@ -4820,14 +4886,19 @@ impl Session {
         &mut self,
         turn_id: &TurnId,
         text: &mut String,
+        input: &str,
         origin: &TurnOrigin,
         cancel: &CancellationToken,
     ) -> ControlFlow<Turn, AfterMessage> {
         let mut said = AfterMessage::default();
         if matches!(origin, TurnOrigin::User { .. }) && self.hooks.has(HookPoint::UserMessage) {
+            let typed = match origin {
+                TurnOrigin::User { typed, .. } => typed.as_deref().unwrap_or(input),
+                _ => input,
+            };
             let verdict;
             (verdict, said) = self
-                .user_message_hooks(text, "user", origin.from(), cancel)
+                .user_message_hooks(text, typed, "user", origin.from(), cancel)
                 .await;
             if cancel.is_cancelled() {
                 return ControlFlow::Break(self.finish_unread(turn_id, origin).await);
@@ -4874,6 +4945,7 @@ impl Session {
                 queue_id,
                 from,
                 typed,
+                keyed,
                 ..
             } => {
                 // A session with no message from a person yet starts its title
@@ -4896,7 +4968,10 @@ impl Session {
                 let text = self.record_user_message(
                     text,
                     attachments,
-                    Some(typed.map_or_else(|| input.to_owned(), Into::into)),
+                    Some(Typed {
+                        text: typed.map_or_else(|| input.to_owned(), Into::into),
+                        keyed,
+                    }),
                     false,
                     sent,
                     queue_id,
@@ -5656,15 +5731,27 @@ impl Session {
         if self.tools_disabled || self.tools_refused {
             Err("tools are disabled in this session; reply in text".to_owned())
         } else if call.name != BASH_TOOL_NAME {
-            Err(format!(
-                "unknown tool {}; only {BASH_TOOL_NAME} is available",
-                call.name
-            ))
+            Err(self.not_a_tool(&call.name))
         } else {
             serde_json::from_str::<BashArgs>(&call.arguments_raw)
                 .map_err(|error| format!("invalid arguments: {error}"))
                 .and_then(described)
                 .and_then(|args| named_well(&args).map(|()| args))
+        }
+    }
+
+    /// What the model is told of a call to a tool it was not offered. A model that is
+    /// told only that there is no such tool takes the command of that name for missing
+    /// too, and goes on without it.
+    fn not_a_tool(&self, name: &str) -> String {
+        let dispatcher = self.settings.dispatcher.as_ref();
+        if dispatcher.is_some_and(|dispatcher| dispatcher.hosts(name)) {
+            format!(
+                "Not run: `{name}` is a command, not a tool. Call the `{BASH_TOOL_NAME}` tool with \
+                 `{name} <arguments>` as its `command`. `{name} --help` lists the arguments."
+            )
+        } else {
+            format!("unknown tool {name}; only {BASH_TOOL_NAME} is available")
         }
     }
 
@@ -6032,15 +6119,16 @@ pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
     BlobRef::new(format!("sha256:{hash}"))
 }
 
+/// What to say beside [`cache_reset_note`]: nobody has to do anything.
+const CACHE_RESET_HINT: &str =
+    "this costs more once, and the requests after it use the prompt cache again";
+
 /// The sentence that says a provider's prompt cache starts cold, from the causes
 /// found, or nothing when there are none.
-const CACHE_RESET_HINT: &str = "keep the system prompt, model, and cache mode unchanged between requests to avoid a cache reset";
-
-fn cache_reset_note(causes: &[String]) -> Option<String> {
+fn cache_reset_note(causes: &[&str]) -> Option<String> {
     (!causes.is_empty()).then(|| {
         format!(
-            "{}, so the provider's prompt cache is invalidated in full and the next request \
-             is a cache miss",
+            "{}, so the next request cannot use the provider's prompt cache",
             causes.join(" and ")
         )
     })
@@ -6096,49 +6184,6 @@ fn recorded_cache_key(events: &[servo_agent_sdk::Event]) -> Option<String> {
         EventPayload::ModelRequest { cache_key, .. } => cache_key.clone(),
         _ => None,
     })
-}
-
-/// Why a resumed session's first request cannot read the cache its last one wrote.
-///
-/// Both are compared with what the log says the last request was built from: the
-/// prompt hash the session last recorded (not the request's own, which a hook may
-/// have rewritten), and the encoder version of the last `model.request` for the
-/// same api. A log with no request has cached nothing, so it has nothing to lose.
-fn resume_cache_causes(
-    events: &[servo_agent_sdk::Event],
-    recorded: Option<&servo_agent_sdk::SessionInfo>,
-    prompt_sha256: &Sha256Hex,
-    api: &str,
-    encoder_version: Option<u32>,
-) -> Vec<String> {
-    let last_request = events.iter().rev().find_map(|event| match &event.payload {
-        EventPayload::ModelRequest {
-            api,
-            encoder_version,
-            ..
-        } => Some((api.as_str(), *encoder_version)),
-        _ => None,
-    });
-    let Some((last_api, last_version)) = last_request else {
-        return Vec::new();
-    };
-    let mut causes = Vec::new();
-    if recorded.is_some_and(|info| &info.system_prompt_sha256 != prompt_sha256) {
-        causes.push(
-            "the system prompt differs from the one the last request sent, as a plugin or a \
-             config change makes it"
-                .to_owned(),
-        );
-    }
-    if let (Some(encoder_version), true) = (encoder_version, last_api == api)
-        && last_version != encoder_version
-    {
-        causes.push(format!(
-            "the encoder is version {encoder_version}, not the {last_version} that wrote the \
-             last request"
-        ));
-    }
-    causes
 }
 
 /// What `session.created` says about a session.

@@ -42,6 +42,7 @@ impl Redactions {
             .into_iter()
             .map(|value| value.as_ref().to_owned())
             .collect();
+        values.extend(crate::env::held_key().map(str::to_owned));
         for (name, value) in std::env::vars_os() {
             let name = name.to_string_lossy();
             if !(is_secret_env_name(&name) || is_endpoint_env_name(&name)) {

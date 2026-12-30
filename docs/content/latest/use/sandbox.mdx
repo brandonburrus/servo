@@ -82,7 +82,7 @@ Permissions › Sandbox
 › Files                    Can change this project and 2 other folders
   Network                  Open
   When it stops a command  Asks you, for one run
-  Outside the sandbox      MCP servers and plugins
+  Outside the sandbox      Your MCP servers and plugins
 ```
 
 `Enter` on a row lists the folders or hosts it is about.
@@ -266,10 +266,13 @@ goes for a rerun you approve without the sandbox, and for every command outside 
 
 ## What the sandbox does not cover
 
-- MCP servers. They run on your computer with your rights, or send requests from it,
-  and `sandbox.network` does not limit them. A server runs because it is in your user
-  config, or because you trusted the project and approved that server.
-- [Hooks](/docs/customize/hooks/), and commands that plugins host.
+- MCP servers from your user config, and remote ones. They run on your computer with your
+  rights, or send requests from it, and `sandbox.network` does not limit them. A server
+  program that a project defines
+  [runs in the sandbox](/docs/customize/mcp/#a-projects-servers-run-in-the-sandbox) once
+  you trust the project and approve that server.
+- Your own [hooks](/docs/customize/hooks/), and commands that plugins host. A command hook
+  of a project runs in the sandbox.
 - Ordinary files in your home folder, which a command can read and send. That includes a
   login that a program keeps in a place Servo does not know. Add what matters to
   `sandbox.read_deny`.

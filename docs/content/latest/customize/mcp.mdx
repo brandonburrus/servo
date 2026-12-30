@@ -1,6 +1,6 @@
 ---
 title: MCP Servers
-description: "Connect MCP servers to Servo so the model can use their tools, and you can use their prompts and resources."
+description: "Connect MCP servers to Servo so the model can use their tools, and you can use their prompts."
 order: 22
 ---
 
@@ -26,10 +26,11 @@ of every server into every request.
 
 ## What trusting a server means
 
-A server runs because a person put it in config. A stdio server is a program on
-your machine that Servo starts with your user's rights, your environment, and no
-sandbox. A remote server is reached from your host directly, not through the
-sandbox's network proxy.
+A server runs because a person put it in config. A stdio server from your user
+config is a program on your machine that Servo starts with your user's rights, your
+environment, and no sandbox. One from a project
+[runs in the sandbox](#a-projects-servers-run-in-the-sandbox). A remote server is
+reached from your host directly, not through the sandbox's network proxy.
 
 Servers in your user config are your own choice. A server in a project's
 `.servo.json` or `.mcp.json` needs two decisions from you: a
@@ -45,8 +46,8 @@ You can also approve it in a session: open `/mcp`, choose the server, and press
 `Enter`. The page shows what it runs first.
 
 Trust alone does not start the server, and any change to its definition cancels
-the approval. Approving lets that program run on your machine outside the
-sandbox, so read the definition before you trust or approve it.
+the approval. An approved program runs in the sandbox, or with your user's rights
+where there is no sandbox, so read the definition before you trust or approve it.
 
 The model cannot add or approve a server. `servo mcp add`, `add-json`, `rm`,
 `login`, `logout`, and `approve` are refused inside commands the model runs.
@@ -208,26 +209,44 @@ The server writes the message, Servo sends it, and the transcript shows all of
 it. Put a value with spaces in quotes, unless it is the last one. If you leave out something
 the prompt needs, Servo puts your line back for you to finish.
 
-## Give the model a resource
+## Let the model read resources
 
-A resource is something a server lets you read, such as a page of documentation.
-Type `@` and part of its title, and choose it from the list beside your files:
+A resource is something a server lets the model read, such as a page of documentation.
+The model finds these by itself: it runs `mcp-docs --resources` to list them and
+`mcp-docs --read <address>` to read one. To have it use one, say so in your message:
 
 <Prompt>
-  Does our checkout follow @docs:guide://money?
+  Does our checkout follow the money guide from the docs server?
 </Prompt>
 
-Servo reads the resource when it sends your message and puts the text after your words.
-Pictures and other data that is not text are only named, with their size.
-
-The model can find resources by itself too. It runs `mcp-docs --resources` to
-list them and `mcp-docs --read <address>` to read one.
+To see what a server has, open it in `/mcp`. Press `v` on a resource to read it.
 
 ## Give a slow tool more time
 
 A tool call is cut off after 120 seconds. For a slow server, raise `timeout_s`
 on its entry. A command that takes longer than 120 seconds goes on as a
 [background job](/docs/use/background-jobs/), so there is nothing else to raise.
+
+## A project's servers run in the sandbox
+
+A server that a project defines, in `.servo.json` or `.mcp.json`, is a program
+you did not choose yourself. So Servo starts it with the limits of the commands
+the model runs: the same [sandbox](/docs/use/sandbox/) and the same environment.
+If the server needs a variable from your shell, name it in the entry's `env`.
+
+Some servers need more, such as Docker or a file outside the project. When one
+fails to start, the error says that it runs in the sandbox. To let it out, name
+the project's folder and the server in your user config:
+
+```json
+{
+  "mcp": {
+    "outside_sandbox": { "~/work/api": ["db"] }
+  }
+}
+```
+
+That server then has all of your rights. A project cannot set this itself.
 
 ## Answering a server question
 
@@ -249,13 +268,12 @@ A pending request is canceled when its connection drops or the session ends.
   subcommands.
 - Add stdio servers with `servo mcp add` and keep tokens in the secret store.
 - Remote servers may need `servo mcp login` before they show `ready`.
-- Server programs run outside the sandbox. A project's server needs trust and
-  its own approval.
+- Your own server programs run outside the sandbox. A project's server needs trust
+  and its own approval, and runs in the sandbox.
 - Permission entries such as `"mcp-linear": "ask"` decide which tool calls ask
   you first.
 - `/mcp` manages servers in a session, and its changes apply without `/reload`.
-- A server's prompts are `/<server>:<prompt>`, and its resources are
-  `@<server>:<address>`.
+- A server's prompts are `/<server>:<prompt>`. Its resources are for the model.
 
 ## Next
 

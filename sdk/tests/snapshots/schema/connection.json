@@ -460,6 +460,10 @@
           "description": "The branch it is on. Servo removes a branch by this name and never by its\nshape, so one the owner made is left alone.",
           "type": "string"
         },
+        "shared": {
+          "description": "Whether it belongs to a run of a plugin, whose agents and commands share it. None of\nthem removes it when it ends.",
+          "type": "boolean"
+        },
         "source": {
           "description": "The checkout it was made from, as an absolute path to its root.",
           "type": "string"
@@ -3430,6 +3434,12 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "web_pages": {
+          "description": "Web pages that were read with `fetch`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"
@@ -3599,6 +3609,10 @@
             "null"
           ]
         },
+        "kind": {
+          "$ref": "#/$defs/DiagramKind",
+          "description": "What does its work, which its Mermaid shows by the shape."
+        },
         "name": {
           "description": "The line at its top.",
           "type": "string"
@@ -3671,6 +3685,23 @@
         "title"
       ],
       "type": "object"
+    },
+    "DiagramKind": {
+      "description": "What does the work of a box.",
+      "oneOf": [
+        {
+          "enum": [
+            "agent",
+            "command"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "question",
+          "description": "It asks the owner.",
+          "type": "string"
+        }
+      ]
     },
     "DiagramLink": {
       "description": "An arrow.",
@@ -4356,6 +4387,13 @@
               },
               "type": "array"
             },
+            "keyed": {
+              "description": "Which bytes of `typed`, or of the text when that is absent, came from the owner's\nkeyboard or from Servo's own voice input. Absent for a message of a program and in\na log from before this was kept, and then nothing says that the words are theirs.",
+              "items": {
+                "$ref": "#/$defs/Range_of_uint"
+              },
+              "type": "array"
+            },
             "msg_id": {
               "$ref": "#/$defs/MsgId"
             },
@@ -4477,6 +4515,13 @@
             "front": {
               "description": "It went ahead of the turns that waited, rather than behind them.",
               "type": "boolean"
+            },
+            "keyed": {
+              "description": "What came from the keyboard, as in `user.message`.",
+              "items": {
+                "$ref": "#/$defs/Range_of_uint"
+              },
+              "type": "array"
             },
             "queue_id": {
               "$ref": "#/$defs/QueueId"
@@ -4872,6 +4917,15 @@
             },
             "req_id": {
               "$ref": "#/$defs/ReqId"
+            },
+            "shared_prompt": {
+              "description": "How many bytes of the system prompt were marked to be cached on their\nown, since sessions in other folders send them too. Recorded only with\n`cache_markers`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "system_prompt_sha256": {
               "$ref": "#/$defs/Sha256Hex"
@@ -6172,6 +6226,13 @@
             "by": {
               "$ref": "#/$defs/ApprovalBy"
             },
+            "keyed": {
+              "description": "Which bytes of `reason` came from the owner's keyboard, as in `user.message`.",
+              "items": {
+                "$ref": "#/$defs/Range_of_uint"
+              },
+              "type": "array"
+            },
             "permission_id": {
               "$ref": "#/$defs/PermissionId"
             },
@@ -6431,6 +6492,10 @@
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            },
+            "is_beside": {
+              "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
+              "type": "boolean"
             },
             "multiple": {
               "default": false,
@@ -7059,6 +7124,10 @@
           "description": "Whether a change removed them, so that the file does not have them.",
           "type": "boolean"
         },
+        "part": {
+          "description": "Whether `text` is only a part of those lines, in the words that the person saw. A\nformatted file shows them without its marks.",
+          "type": "boolean"
+        },
         "path": {
           "description": "The file, inside the folder the session works in. Absolute for a text from outside of it\nthat the person gave whole.",
           "type": "string"
@@ -7250,7 +7319,7 @@
       "type": "string"
     },
     "ForAgent": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "after": {
           "description": "The [`Moment::position`] or last `seq` of a client that was here before: it\ngets the committed events since, instead of a page. Where those are more than\none message holds it gets the newest, and asks for the others with [`History`].",
@@ -7280,297 +7349,8 @@
       ],
       "type": "object"
     },
-    "ForAgent2": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
-      "properties": {
-        "agent": {
-          "description": "As the session names it, which is [`AgentInfo::id`].",
-          "type": "string"
-        },
-        "limit": {
-          "description": "About how many of the newest blocks, or [`VIEW_LIMIT`](crate::view::VIEW_LIMIT).",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "agent"
-      ],
-      "type": "object"
-    },
-    "ForAgent3": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
-      "properties": {
-        "after": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BlockId"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "agent": {
-          "description": "As the session names it, which is [`AgentInfo::id`].",
-          "type": "string"
-        },
-        "around": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BlockId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The `seq` of an event will do here as well."
-        },
-        "before": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BlockId"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "limit": {
-          "description": "About how many, or [`VIEW_LIMIT`].",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "agent"
-      ],
-      "type": "object"
-    },
-    "ForAgent4": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
-      "properties": {
-        "agent": {
-          "description": "As the session names it, which is [`AgentInfo::id`].",
-          "type": "string"
-        }
-      },
-      "required": [
-        "agent"
-      ],
-      "type": "object"
-    },
-    "ForAgent5": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
-      "properties": {
-        "agent": {
-          "description": "As the session names it, which is [`AgentInfo::id`].",
-          "type": "string"
-        },
-        "before": {
-          "description": "The `seq` the page ends just before.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "limit": {
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "agent",
-        "before"
-      ],
-      "type": "object"
-    },
-    "ForAgent6": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
-      "properties": {
-        "agent": {
-          "description": "As the session names it, which is [`AgentInfo::id`].",
-          "type": "string"
-        },
-        "attachments": {
-          "description": "Files uploaded with [`Attach`]. They go with the message, also when it is refused: one\nthat is sent again needs them uploaded again.",
-          "items": {
-            "$ref": "#/$defs/AttachmentId"
-          },
-          "type": "array"
-        },
-        "beside": {
-          "description": "What is read right after it, as words that are not its sender's: see\n[`Input::beside`](crate::Input::beside).",
-          "items": {
-            "$ref": "#/$defs/OutsideText"
-          },
-          "type": "array"
-        },
-        "excerpts": {
-          "description": "Lines of files that the person selected: see\n[`Input::excerpts`](crate::Input::excerpts). An agent takes none.",
-          "items": {
-            "$ref": "#/$defs/Excerpt"
-          },
-          "type": "array"
-        },
-        "expand": {
-          "description": "Where in `text` the person typed the name of a file or a skill, in bytes: see\n[`Input::expand`](crate::Input::expand). A client that has no person at it sends\nnone.",
-          "items": {
-            "$ref": "#/$defs/Range_of_uint"
-          },
-          "type": "array"
-        },
-        "from": {
-          "description": "Where the text came from, when it is not the sender's own: see\n[`Input::from`](crate::Input::from).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "front": {
-          "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
-          "type": "boolean"
-        },
-        "send_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/QueueId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "A name of the client's own for this message: see\n[`Input::send_id`](crate::Input::send_id). A client that heard no answer sends the\nsame message again with the same name, and it is sent once."
-        },
-        "terms": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/RunTerms"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "What the session is held to for a run that begins with this message: see\n[`Input::terms`](crate::Input::terms). Refused as `busy` while anything is at work."
-        },
-        "text": {
-          "type": "string"
-        },
-        "typed": {
-          "description": "The line as the person typed it, when `text` is not that: see\n[`Input::typed`](crate::Input::typed).",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "agent",
-        "text"
-      ],
-      "type": "object"
-    },
-    "ForAgent7": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
-      "properties": {
-        "agent": {
-          "description": "As the session names it, which is [`AgentInfo::id`].",
-          "type": "string"
-        },
-        "attachments": {
-          "description": "As for [`SendInput::attachments`].",
-          "items": {
-            "$ref": "#/$defs/AttachmentId"
-          },
-          "type": "array"
-        },
-        "beside": {
-          "description": "As for [`SendInput::beside`].",
-          "items": {
-            "$ref": "#/$defs/OutsideText"
-          },
-          "type": "array"
-        },
-        "excerpts": {
-          "description": "As for [`SendInput::excerpts`].",
-          "items": {
-            "$ref": "#/$defs/Excerpt"
-          },
-          "type": "array"
-        },
-        "expand": {
-          "description": "As for [`SendInput::expand`].",
-          "items": {
-            "$ref": "#/$defs/Range_of_uint"
-          },
-          "type": "array"
-        },
-        "from": {
-          "description": "As for [`SendInput::from`].",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "send_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/QueueId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "As for [`SendInput::send_id`]."
-        },
-        "text": {
-          "type": "string"
-        },
-        "typed": {
-          "description": "As for [`SendInput::typed`].",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "agent",
-        "text"
-      ],
-      "type": "object"
-    },
-    "ForAgent8": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
-      "properties": {
-        "agent": {
-          "description": "As the session names it, which is [`AgentInfo::id`].",
-          "type": "string"
-        },
-        "jobs": {
-          "default": false,
-          "description": "Whether every background job is stopped too.",
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "agent"
-      ],
-      "type": "object"
-    },
-    "ForAgent9": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+    "ForAgent10": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "oneOf": [
         {
           "description": "A committed or transient event, in the order the session wrote it.",
@@ -7628,6 +7408,345 @@
       },
       "required": [
         "agent"
+      ],
+      "type": "object"
+    },
+    "ForAgent2": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
+      "properties": {
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        },
+        "limit": {
+          "description": "About how many of the newest blocks, or [`VIEW_LIMIT`](crate::view::VIEW_LIMIT).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "ForAgent3": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlockId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        },
+        "around": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlockId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The `seq` of an event will do here as well."
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlockId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "description": "About how many, or [`VIEW_LIMIT`].",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "ForAgent4": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
+      "properties": {
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "ForAgent5": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
+      "properties": {
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        },
+        "before": {
+          "description": "The `seq` the page ends just before.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent",
+        "before"
+      ],
+      "type": "object"
+    },
+    "ForAgent6": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
+      "properties": {
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        },
+        "attachments": {
+          "description": "Files uploaded with [`Attach`]. They go with the message, also when it is refused: one\nthat is sent again needs them uploaded again.",
+          "items": {
+            "$ref": "#/$defs/AttachmentId"
+          },
+          "type": "array"
+        },
+        "beside": {
+          "description": "What is read right after it, as words that are not its sender's: see\n[`Input::beside`](crate::Input::beside).",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
+          },
+          "type": "array"
+        },
+        "excerpts": {
+          "description": "Lines of files that the person selected: see\n[`Input::excerpts`](crate::Input::excerpts). An agent takes none.",
+          "items": {
+            "$ref": "#/$defs/Excerpt"
+          },
+          "type": "array"
+        },
+        "expand": {
+          "description": "Where in `text` the person typed the name of a file or a skill, in bytes: see\n[`Input::expand`](crate::Input::expand). A client that has no person at it sends\nnone.",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
+        "from": {
+          "description": "Where the text came from, when it is not the sender's own: see\n[`Input::from`](crate::Input::from).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "front": {
+          "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
+          "type": "boolean"
+        },
+        "keyed": {
+          "description": "Which bytes of what the person typed came from their keyboard: see\n[`Input::keyed`](crate::Input::keyed). A client that cannot tell sends none.",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
+        "send_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A name of the client's own for this message: see\n[`Input::send_id`](crate::Input::send_id). A client that heard no answer sends the\nsame message again with the same name, and it is sent once."
+        },
+        "terms": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunTerms"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the session is held to for a run that begins with this message: see\n[`Input::terms`](crate::Input::terms). Refused as `busy` while anything is at work."
+        },
+        "text": {
+          "type": "string"
+        },
+        "typed": {
+          "description": "The line as the person typed it, when `text` is not that: see\n[`Input::typed`](crate::Input::typed).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ForAgent7": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
+      "properties": {
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        },
+        "attachments": {
+          "description": "As for [`SendInput::attachments`].",
+          "items": {
+            "$ref": "#/$defs/AttachmentId"
+          },
+          "type": "array"
+        },
+        "beside": {
+          "description": "As for [`SendInput::beside`].",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
+          },
+          "type": "array"
+        },
+        "excerpts": {
+          "description": "As for [`SendInput::excerpts`].",
+          "items": {
+            "$ref": "#/$defs/Excerpt"
+          },
+          "type": "array"
+        },
+        "expand": {
+          "description": "As for [`SendInput::expand`].",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
+        "from": {
+          "description": "As for [`SendInput::from`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keyed": {
+          "description": "As for [`SendInput::keyed`].",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
+        "send_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As for [`SendInput::send_id`]."
+        },
+        "text": {
+          "type": "string"
+        },
+        "typed": {
+          "description": "As for [`SendInput::typed`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ForAgent8": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
+      "properties": {
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        },
+        "jobs": {
+          "default": false,
+          "description": "Whether every background job is stopped too.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "ForAgent9": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
+      "properties": {
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        },
+        "limit": {
+          "description": "The most bytes to read. There is a default and a most of 256 KiB.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "Where to start, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seq": {
+          "description": "The event that the command ended with:\n[`CommandOutput::saved`](super::view::CommandOutput::saved).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent",
+        "seq"
       ],
       "type": "object"
     },
@@ -7750,6 +7869,17 @@
     "ForkedFrom": {
       "description": "Where a fork was cut from: the session it copied and the turn it ends on.\n\nThe fork holds its own copy of everything before the cut, so this is lineage\nto show a person, not a reference a resume follows: a fork whose source is\ngone still resumes.",
       "properties": {
+        "first": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session the whole line of forks began with, when the source is a fork too."
+        },
         "seq": {
           "description": "The `seq` of the last record copied from the source.",
           "format": "uint64",
@@ -8857,6 +8987,134 @@
       "description": "Identifies one plugin command invocation. It is minted per invocation, so\ntwo calls of the same command stay apart in the log.",
       "type": "string"
     },
+    "JobInfo": {
+      "description": "One background job. Its texts are redacted.",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "ended_at_ms": {
+          "description": "In milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "exit_code": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "description": "What it was called when it was started.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "Why Servo ended it, or why it is not known how it stands.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signal": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "started_at_ms": {
+          "description": "In milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/JobState"
+        }
+      },
+      "required": [
+        "id",
+        "command",
+        "state",
+        "started_at_ms"
+      ],
+      "type": "object"
+    },
+    "JobList": {
+      "description": "The background jobs of a session, ended ones too.",
+      "properties": {
+        "jobs": {
+          "description": "Those that run come first, and the newest first among each.",
+          "items": {
+            "$ref": "#/$defs/JobInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "jobs"
+      ],
+      "type": "object"
+    },
+    "JobLog": {
+      "description": "The end of what a background job printed.",
+      "properties": {
+        "more": {
+          "description": "Whether it printed more before this.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "Redacted, and without the codes that color a terminal.",
+          "type": "string"
+        },
+        "truncated": {
+          "description": "Whether the log reached its size limit, so that what came later was not kept.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "JobState": {
+      "description": "How a background job stands.",
+      "oneOf": [
+        {
+          "enum": [
+            "running",
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "finished",
+          "description": "It ended by itself, without a problem.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "Somebody stopped it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "It was started before Servo was opened again, and whether it still runs could not be found out.",
+          "type": "string"
+        }
+      ]
+    },
     "KeyNames": {
       "description": "How the terminal names the keys it teaches.",
       "oneOf": [
@@ -8927,6 +9185,10 @@
         },
         "old": {
           "description": "Whether a change removed them.",
+          "type": "boolean"
+        },
+        "part": {
+          "description": "Whether the message carried only a part of them.",
           "type": "boolean"
         }
       },
@@ -10952,6 +11214,13 @@
           "properties": {
             "deny": {
               "properties": {
+                "keyed": {
+                  "description": "Which bytes of `reason` came from the owner's keyboard: see\n[`Input::keyed`](crate::Input::keyed).",
+                  "items": {
+                    "$ref": "#/$defs/Range_of_uint"
+                  },
+                  "type": "array"
+                },
                 "reason": {
                   "type": [
                     "string",
@@ -11181,6 +11450,17 @@
             "type": {
               "const": "start",
               "type": "string"
+            },
+            "workflow": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkflowStart"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The same in parts, when it is a workflow."
             }
           },
           "required": [
@@ -12453,6 +12733,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "is_beside": {
+          "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
+          "type": "boolean"
+        },
         "multiple": {
           "type": "boolean"
         },
@@ -13091,6 +13375,31 @@
       "required": [
         "set"
       ],
+      "type": "object"
+    },
+    "ReadJobLog": {
+      "description": "Read the end of what a background job printed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "lines": {
+          "description": "How many of the last lines, or 2,000, which is also the most.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ReadJobs": {
+      "description": "Read the background jobs of the session. The ids of those that run are in its state, so a\nsurface asks again when these change.",
       "type": "object"
     },
     "ReadModels": {
@@ -14132,6 +14441,13 @@
         "front": {
           "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
           "type": "boolean"
+        },
+        "keyed": {
+          "description": "Which bytes of what the person typed came from their keyboard: see\n[`Input::keyed`](crate::Input::keyed). A client that cannot tell sends none.",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
         },
         "send_id": {
           "anyOf": [
@@ -15549,6 +15865,13 @@
             "null"
           ]
         },
+        "keyed": {
+          "description": "As for [`SendInput::keyed`].",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
         "send_id": {
           "anyOf": [
             {
@@ -15609,6 +15932,18 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "StopJob": {
+      "description": "Stop a background job. It is answered once the job has ended.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
       "type": "object"
     },
     "StopKind": {
@@ -15933,6 +16268,13 @@
         },
         "expand": {
           "description": "Where in `text` its names are, as they were sent.",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
+        "keyed": {
+          "description": "What of it came from the keyboard, as it was sent.",
           "items": {
             "$ref": "#/$defs/Range_of_uint"
           },
@@ -16743,6 +17085,81 @@
       ],
       "type": "object"
     },
+    "WorkflowGiven": {
+      "description": "An input of a [`WorkflowStart`].",
+      "properties": {
+        "is_file": {
+          "description": "Whether the value names files, each as `@path`.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "WorkflowStart": {
+      "description": "A workflow that would begin, in the parts that a surface lays out for its owner.",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "diagram": {
+          "description": "The same steps as a Mermaid flowchart.",
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/WorkflowGiven"
+          },
+          "type": "array"
+        },
+        "limits": {
+          "description": "What it may use, as a sentence without its full stop.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "Its steps, a line each, with those of a group below it and two spaces further in.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "updates": {
+          "description": "When the session looks in on it, when it does.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warning": {
+          "description": "What the owner has to know before a yes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflow": {
+          "description": "Its name, as its file has it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workflow",
+        "description",
+        "steps",
+        "diagram",
+        "limits"
+      ],
+      "type": "object"
+    },
     "WorktreeChoice": {
       "description": "Whether a new session works in a git worktree of its own.",
       "oneOf": [
@@ -16995,7 +17412,7 @@
     "event": {
       "for_agent": {
         "params": {
-          "$ref": "#/$defs/ForAgent9"
+          "$ref": "#/$defs/ForAgent10"
         }
       },
       "from": "host",
@@ -17046,6 +17463,33 @@
         "$ref": "#/$defs/EmptyResult"
       }
     },
+    "jobs.list": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadJobs"
+      },
+      "reply": {
+        "$ref": "#/$defs/JobList"
+      }
+    },
+    "jobs.log": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadJobLog"
+      },
+      "reply": {
+        "$ref": "#/$defs/JobLog"
+      }
+    },
+    "jobs.stop": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/StopJob"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
     "leave": {
       "from": "client",
       "params": {
@@ -17073,6 +17517,14 @@
       }
     },
     "output.read": {
+      "for_agent": {
+        "params": {
+          "$ref": "#/$defs/ForAgent9"
+        },
+        "reply": {
+          "$ref": "#/$defs/OutputPart"
+        }
+      },
       "from": "client",
       "params": {
         "$ref": "#/$defs/ReadOutput"

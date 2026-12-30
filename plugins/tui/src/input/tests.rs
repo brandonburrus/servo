@@ -177,6 +177,113 @@ fn a_paste_is_remembered_and_the_typing_around_it_is_not() {
     assert!(!draft.typed_at(5));
 }
 
+/// The words of `draft` that are known to have been typed by hand.
+fn by_hand(draft: &Draft) -> Vec<String> {
+    let text = draft.words();
+    let keyed = draft.keyed_words().into_iter();
+    keyed.map(|range| text[range].to_owned()).collect()
+}
+
+fn keys(input: &mut Input, text: &str) {
+    for ch in text.chars() {
+        match ch {
+            '\n' => input.break_line(),
+            ch => input.type_key(&KeyEvent::from(KeyCode::Char(ch))),
+        }
+    }
+}
+
+/// What reflection may take for the owner's words is what keys wrote, and nothing else that
+/// gets into the field.
+#[test]
+fn only_what_keys_wrote_was_typed_by_hand() {
+    let mut input = Input::default();
+    keys(&mut input, "né see ");
+    input.paste("a pasted line");
+    keys(&mut input, " and\nuse ");
+    input.insert("@completed");
+    keys(&mut input, " now");
+    let draft = input.draft();
+    assert_eq!(by_hand(&draft), ["né see ", " and\nuse ", " now"]);
+
+    input.restore(draft);
+    let again = by_hand(&input.draft());
+    assert_eq!(again, ["né see ", " and\nuse ", " now"], "given back");
+    input.replace("a line of the history");
+    assert!(by_hand(&input.draft()).is_empty());
+    keys(&mut input, "!");
+    assert_eq!(by_hand(&input.draft()), ["!"]);
+}
+
+/// A held paste is longer in the message than in the field, and a file is not in it at all.
+#[test]
+fn typed_words_are_found_behind_a_held_paste_and_a_file() {
+    let mut input = Input::default();
+    keys(&mut input, "before ");
+    input.attach(Attachment::new("a.png", b"png".to_vec()));
+    input.paste(&"line\n".repeat(40));
+    keys(&mut input, "after");
+    assert_eq!(by_hand(&input.draft()), ["before ", "after"]);
+}
+
+#[test]
+fn an_edit_keeps_what_is_still_typed_by_hand() {
+    let mut input = Input::default();
+    keys(&mut input, "use npm here");
+    input.replace_range(4..7, "pnpm");
+    assert_eq!(by_hand(&input.draft()), ["use ", " here"]);
+    input.cursor = 4;
+    input.paste("not ");
+    assert_eq!(input.text(), "use not pnpm here");
+    assert_eq!(by_hand(&input.draft()), ["use ", " here"]);
+}
+
+/// A terminal that does not mark a paste hands it over as keys, and that shows only after
+/// some of them.
+#[test]
+fn a_burst_was_not_typed_from_its_first_key() {
+    let mut input = Input::default();
+    keys(&mut input, "né: ");
+    keys(&mut input, "ünmark");
+    input.paced(true, 6);
+    keys(&mut input, "ed paste");
+    input.paced(false, 0);
+    keys(&mut input, " ok");
+    assert_eq!(input.text(), "né: ünmarked paste ok");
+    assert_eq!(by_hand(&input.draft()), ["né: ", " ok"]);
+}
+
+#[test]
+fn what_a_recording_wrote_counts_as_typed() {
+    let mut input = Input::default();
+    input.paste("pasted");
+    input.begin_dictation();
+    input.dictate_partial("never push");
+    input.dictate_settled("never push to main");
+    input.finish_dictation();
+    assert_eq!(by_hand(&input.draft()), [" never push to main"]);
+}
+
+/// Lines that come back together stay apart from what was typed.
+#[test]
+fn drafts_that_are_joined_keep_what_was_typed_in_each() {
+    let draft = |typed: &str, pasted: &str| {
+        let mut input = Input::default();
+        keys(&mut input, typed);
+        input.paste(pasted);
+        input.take_draft()
+    };
+    let both = draft("one ", "x").then(draft("two ", "y"));
+    assert_eq!(by_hand(&both), ["one ", "two "]);
+    let mut input = Input::default();
+    keys(&mut input, "last");
+    input.restore_ahead(both.clone());
+    assert_eq!(by_hand(&input.draft()), ["one ", "two ", "last"]);
+    input.append(both);
+    let all = by_hand(&input.draft());
+    assert_eq!(all, ["one ", "two ", "last", "one ", "two "]);
+}
+
 /// A terminal sends a pasted line break as a carriage return, and the field
 /// only breaks lines on a line feed.
 #[test]

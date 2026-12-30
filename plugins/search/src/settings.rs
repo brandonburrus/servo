@@ -8,7 +8,7 @@ use servo_agent_sdk::{Error, PluginConfig, Result};
 use crate::services::Service;
 
 /// The settings as written.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
@@ -24,6 +24,22 @@ pub(crate) struct Settings {
     pub(crate) tavily: KeySource,
     /// Your own SearXNG server.
     pub(crate) searxng: Server,
+    /// Whether `fetch` may read a page through your search service when the page needs a
+    /// browser. The service then gets the page's address. SearXNG cannot do it.
+    pub(crate) page_service: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            strategy: None,
+            exa: KeySource::default(),
+            firecrawl: KeySource::default(),
+            tavily: KeySource::default(),
+            searxng: Server::default(),
+            page_service: true,
+        }
+    }
 }
 
 /// Where a key comes from.

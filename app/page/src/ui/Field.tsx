@@ -1,6 +1,8 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
-import type { How, Name } from "../model/names";
-import { partsOf } from "../model/typed";
+import type { Mention, Said } from "../model/mention";
+import type { How } from "../model/names";
+import { apartFrom, leftOf, partsOf } from "../model/typed";
+import { mentionNode, tips } from "./Mention";
 
 const CLASSES = {
   mark: "mk2", strong: "mb", emphasized: "mi", struck: "ms", code: "mc", heading: "mh", quote: "mq", item: "ml",
@@ -26,16 +28,35 @@ function textOf(root: Node): string {
   return text;
 }
 
-/** Draw `text` with its Markdown. Its marks stay, so what is seen is what is sent. */
-function draw(root: HTMLElement, text: string, names: Name[]) {
-  const parts = [...partsOf(text), ...names.map((it) => ({ from: it.from, to: it.to, kind: it.isMark ? "page" : "name", level: undefined }) as const)];
-  const cuts = [...new Set([0, text.length, ...parts.flatMap((it) => [it.from, it.to])])].sort((a, b) => a - b);
+/** A break that a browser puts at the end when the last words are deleted only gives room too. */
+function marksEnd(root: HTMLElement) {
+  let it: Node | null = root;
+  while (it && !(it instanceof HTMLBRElement)) it = it.lastChild;
+  if (it) (it as HTMLBRElement).dataset.end = "";
+}
+
+/** What can begin or end a style. It is always apart from the letters beside it, because they come closer or go away where a part begins. */
+const MARKS = /[*_~`@#]+/g;
+
+/** Draw `text` with its Markdown. Its marks stay, so what is seen is what is sent, and no style moves a letter that is there. */
+function draw(root: HTMLElement, text: string, names: Said[], caret?: number): Map<Element, Said> {
+  const mentions = new Map<Element, Said>();
+  const parts = [...partsOf(text, caret), ...names.map((it) => ({ from: it.from, to: it.to, kind: it.isMark ? "page" : "name", level: undefined }) as const)];
+  const marks = [...text.matchAll(MARKS)].flatMap((it) => [it.index, it.index + it[0].length]);
+  const cuts = [...new Set([0, text.length, ...parts.flatMap((it) => [it.from, it.to]), ...marks])]
+    .filter((at) => !names.some((it) => it.mention && it.from < at && it.to > at)).sort((a, b) => a - b);
   const nodes: Node[] = [];
   for (let at = 0; at + 1 < cuts.length; at += 1) {
     const [from, to] = [cuts[at]!, cuts[at + 1]!];
     const own = parts.filter((it) => it.from <= from && it.to >= to);
     const said = document.createTextNode(text.slice(from, to));
-    if (!own.length) nodes.push(said);
+    const name = names.find((it) => it.mention && it.from === from);
+    if (name) {
+      const it = mentionNode(text.slice(from, to), name, name.mention!);
+      it.classList.add(...own.flatMap((one) => (one.kind === "name" ? [] : one.level ? ["mh", `h${one.level}`] : [CLASSES[one.kind]])));
+      mentions.set(it, name);
+      nodes.push(it);
+    } else if (!own.length) nodes.push(said);
     else {
       const span = document.createElement("span");
       span.className = own.map((it) => (it.level ? `mh h${it.level}` : CLASSES[it.kind])).join(" ");
@@ -49,6 +70,7 @@ function draw(root: HTMLElement, text: string, names: Name[]) {
     nodes.push(end);
   }
   root.replaceChildren(...nodes);
+  return mentions;
 }
 
 function selection(root: HTMLElement): [number, number] | null {
@@ -66,11 +88,16 @@ function selection(root: HTMLElement): [number, number] | null {
 
 function select(root: HTMLElement, from: number, to: number) {
   const place = (at: number): [Node, number] => {
-    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let left = at;
-    for (let it = walk.nextNode() as Text | null; it; it = walk.nextNode() as Text | null) {
-      if (left < it.length || (left === it.length && !it.data.endsWith("\n"))) return [it, left];
-      left -= it.length;
+    for (const [n, it] of root.childNodes.entries()) {
+      if (it instanceof HTMLBRElement) continue;
+      const { length, data } = it instanceof Text ? it : { data: it.textContent!, length: it.textContent!.length };
+      if (left < length || (left === length && !data.endsWith("\n"))) {
+        // A mention has no place for the caret in it.
+        if (it instanceof HTMLElement && it.isContentEditable === false) return [root, left ? n + 1 : n];
+        return [it instanceof Text ? it : it.firstChild!, left];
+      }
+      left -= length;
     }
     const last = root.lastChild;
     return [root, last instanceof HTMLBRElement ? root.childNodes.length - 1 : root.childNodes.length];
@@ -88,12 +115,13 @@ interface Step {
   at: [number, number];
 }
 
-const keyOf = (names: Name[]) => names.map((it) => `${it.from}-${it.to}`).join();
+const keyOf = (names: Said[]) => names.map((it) => `${it.from}-${it.to}${it.mention?.tip ?? ""}`).join();
 
-export function Field({ text, hint, list, named, change, moved, press, pasted, handle }: {
+export function Field({ text, hint, list, named, open, change, moved, press, pasted, handle }: {
   text: string; hint: string; change: (text: string, caret: number, how: How | "undone") => void;
-  /** What the text names, to color it. */
-  named: (text: string) => Name[];
+  /** What the text names, to draw it. */
+  named: (text: string) => Said[];
+  open: (it: Mention) => void;
   /** Whether what is pasted was taken as something else than its words. */
   pasted: (data: DataTransfer) => boolean;
   /** The list that is open for it, by the ID of its element. */
@@ -114,13 +142,32 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
 
   const drawn = useRef("");
   const caret = useRef<[number, number] | null>(null);
+  const mentions = useRef(new Map<Element, Said>());
+  /** The mentions of `now` that are drawn as one. What is typed at the end of a line is still its words, unless it was a mention before. */
+  const settled = (now: string): Said[] => {
+    const at = caret.current && caret.current[0] === caret.current[1] ? caret.current[0] : -1;
+    const before = [...mentions.current].map(([node]) => node.textContent);
+    return named(now).map((it) => {
+      const isTyped = at >= it.to && at <= (it.end ?? it.to) && /^(\n|$)/.test(now.slice(it.end ?? it.to)) && !before.includes(now.slice(it.from, it.to));
+      return isTyped ? { ...it, mention: undefined } : it;
+    });
+  };
   const paint = (now: string) => {
-    const names = named(now);
-    draw(own.current!, now, names);
+    const names = settled(now);
+    tips.hide();
+    mentions.current = draw(own.current!, now, names, caret.current?.[1]);
     drawn.current = keyOf(names);
   };
+  /** The mention that ends, or begins, at `at`. */
+  const beside = (at: number, side: "from" | "to") => [...mentions.current.values()].find((it) => it[side] === at);
+  const mentionAt = (target: EventTarget) => {
+    const node = target instanceof Element ? target.closest(".fm") : null;
+    const said = node && mentions.current.get(node);
+    return said ? { node, mention: said.mention! } : null;
+  };
 
-  const last = useRef({ moved, edit: (_: string, __: [number, number]) => {} });
+  const isOther = (now: string) => keyOf(settled(now)) !== drawn.current;
+  const last = useRef({ moved, paint, beside, isOther, edit: (_: string, __: [number, number]) => {} });
   useImperativeHandle(handle, () => ({
     write(now, at) {
       own.current!.focus();
@@ -148,14 +195,14 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
   }));
   useLayoutEffect(() => {
     if (text === shown.current) return;
+    caret.current = null;
     paint(text);
     const isActive = document.activeElement === own.current;
     shown.current = text;
-    caret.current = null;
     if (isActive) select(own.current!, text.length, text.length);
   }, [text]);
   // A name gets its color once it is known to be one.
-  const names = keyOf(named(text));
+  const names = keyOf(settled(text));
   useLayoutEffect(() => {
     if (names === drawn.current || isComposing.current || text !== shown.current) return;
     const at = document.activeElement === own.current ? selection(own.current!) : null;
@@ -167,10 +214,17 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
     next.current = [];
     const look = () => {
       if (isComposing.current || document.activeElement !== own.current) return;
+      marksEnd(own.current!);
       const at = selection(own.current!);
       // What is typed says so itself, right after this.
       if (at) caret.current = at;
-      if (at && textOf(own.current!) === shown.current) last.current.moved(at[0] === at[1] ? at[0] : -1);
+      if (!at || textOf(own.current!) !== shown.current) return;
+      const isOne = at[0] === at[1];
+      if (isOne && last.current.isOther(shown.current)) {
+        last.current.paint(shown.current);
+        select(own.current!, ...at);
+      }
+      last.current.moved(isOne && !last.current.beside(at[0], "to") ? at[0] : -1);
     };
     document.addEventListener("selectionchange", look);
     return () => document.removeEventListener("selectionchange", look);
@@ -179,8 +233,9 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
   const show = (now: string, at: [number, number], how: How | "undone") => {
     shown.current = now;
     caret.current = at;
-    // It says first what became of the names.
-    change(now, at[1], how);
+    // It says first what became of the names. No list opens for one that is there already.
+    const isBehind = [...mentions.current.keys()].some((it) => now.slice(0, at[1]).endsWith(it.textContent!) && /^(\s|$)/.test(now.slice(at[1])));
+    change(now, isBehind ? -1 : at[1], how);
     paint(now);
     select(own.current!, ...at);
   };
@@ -198,11 +253,31 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
     const box = root.getBoundingClientRect();
     if (line?.height && line.bottom > box.bottom) root.scrollTop += line.bottom - box.bottom + 6;
   };
-  last.current = { moved, edit };
-  const typed = () => {
+  last.current = { moved, paint, beside, isOther, edit };
+  const typed = (how = "") => {
     if (isComposing.current) return;
-    const now = textOf(own.current!);
-    edit(now, selection(own.current!) ?? [now.length, now.length]);
+    marksEnd(own.current!);
+    const read = textOf(own.current!);
+    const now = how.startsWith("delete") ? leftOf(shown.current ?? "", read) : read;
+    const [from, to] = selection(own.current!) ?? [now.length, now.length];
+    const at: [number, number] = [Math.min(from, now.length), Math.min(to, now.length)];
+    const was = shown.current ?? "";
+    if (now !== was) {
+      const from = at[0] - (now.length - was.length);
+      const words = now.slice(from, at[0]);
+      const isOne = at[0] === at[1] && words && was.slice(0, from) + words + was.slice(from) === now;
+      return isOne ? put(from, from, words) : edit(now, at);
+    }
+    // Nothing was said, but the browser can have left a break, which hides the hint.
+    paint(now);
+    select(own.current!, ...at);
+  };
+  /** Put `words` there, apart from the mentions beside them. */
+  const put = (from: number, to: number, words: string, how?: How) => {
+    const was = shown.current ?? "";
+    const [before, after] = apartFrom(words, !!beside(from, "to"), !!beside(to, "from"));
+    const at = from + before.length + words.length;
+    edit(was.slice(0, from) + before + words + after + was.slice(to), [at, at], how);
   };
   // WebKit's own way of adding a line leaves a second break and the caret before it.
   const insert = (what: string, how?: How) => {
@@ -210,8 +285,18 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
     const [from, to] = selection(own.current!) ?? [was.length, was.length];
     // What is pasted is a step of its own.
     if (how) lastTyped.current = 0;
-    edit(was.slice(0, from) + what + was.slice(to), [from + what.length, from + what.length], how);
+    put(from, to, what, how);
     if (how) lastTyped.current = 0;
+  };
+  /** Take the whole mention before or after the caret. */
+  const removes = (isBefore: boolean): boolean => {
+    const at = selection(own.current!);
+    const it = at && at[0] === at[1] ? beside(at[0], isBefore ? "to" : "from") : undefined;
+    if (!it) return false;
+    const was = shown.current ?? "";
+    lastTyped.current = 0;
+    edit(was.slice(0, it.from) + was.slice(it.to), [it.from, it.from]);
+    return true;
   };
   const go = (from: Step[], to: Step[]) => {
     const step = from.pop();
@@ -226,7 +311,7 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
       ref={own} className="mdin" contentEditable="plaintext-only" suppressContentEditableWarning role="textbox"
       aria-multiline aria-label="Message" {...(list ? { "aria-controls": list, "aria-expanded": true } : {})} aria-placeholder={hint} data-ph={hint} spellCheck={false}
       style={{ userSelect: "text", WebkitUserSelect: "text" }}
-      onInput={typed}
+      onInput={(event) => typed((event.nativeEvent as InputEvent).inputType)}
       onCompositionStart={() => { isComposing.current = true; }}
       onCompositionEnd={() => { isComposing.current = false; typed(); }}
       onKeyDown={(event) => {
@@ -237,10 +322,25 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
           if (event.shiftKey) go(next.current, past.current);
           else go(past.current, next.current);
         } else if (press(event)) event.preventDefault();
+        else if ((event.key === "Backspace" || event.key === "Delete") && !event.metaKey && removes(event.key === "Backspace")) event.preventDefault();
         else if (event.key === "Enter") {
           event.preventDefault();
           insert("\n");
         }
+      }}
+      // The caret stays where it is, and goes nowhere into a mention.
+      onMouseDown={(event) => mentionAt(event.target) && event.preventDefault()}
+      onMouseOver={(event) => {
+        const it = mentionAt(event.target);
+        if (it) tips.show(it.node, it.mention.tip);
+        else tips.hide();
+      }}
+      onMouseLeave={() => tips.hide()}
+      onClick={(event) => {
+        const it = mentionAt(event.target);
+        if (!it) return;
+        tips.hide();
+        open(it.mention);
       }}
       onPaste={(event) => {
         event.preventDefault();

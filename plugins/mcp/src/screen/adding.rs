@@ -112,7 +112,7 @@ impl Draft {
             Step::Program => typed(
                 &self.program,
                 "npx -y some-server",
-                "It runs on your computer with your rights, outside the sandbox.",
+                "It runs with your rights, or in the sandbox if you add it to this project.",
             ),
             Step::Variable => typed(
                 &self.variable,

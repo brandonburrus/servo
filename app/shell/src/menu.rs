@@ -75,6 +75,14 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
         .copy()
         .paste()
         .select_all()
+        .separator()
+        .item(&item("find", "Find…", Some("Cmd+F"))?)
+        .item(&item("find-next", "Find Next", Some("Cmd+G"))?)
+        .item(&item(
+            "find-previous",
+            "Find Previous",
+            Some("Cmd+Shift+G"),
+        )?)
         .build()?;
     let view = SubmenuBuilder::new(app, "View")
         .item(&item(
@@ -88,9 +96,9 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
             Some("Alt+Cmd+B"),
         )?)
         .item(&item("changes", "Changes", Some("Cmd+1"))?)
+        .item(&item("files", "Files", Some("Cmd+2"))?)
         .item(&item("annotate", "Annotate the Page", Some("Cmd+Shift+M"))?)
         .item(&item("sessions", "All Sessions", Some("Cmd+Shift+A"))?)
-        .item(&item("terminal", "Show or Hide Terminal Sessions", None)?)
         .separator()
         .item(&glass)
         .item(&lit.build()?)

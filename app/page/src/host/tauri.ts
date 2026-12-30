@@ -1,7 +1,8 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import type { Given } from "../model/attach";
 import type { Chromium, Told } from "../model/browser/views";
-import type { Host, StoreFile } from "../model/host";
+import type { Host, Notice, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
 import { Problem } from "../model/server";
 
@@ -47,13 +48,13 @@ export class TauriHost implements Host {
   chooseSave(name: string) {
     return invoke<string | null>("choose_save", { name });
   }
-  chooseFiles() {
-    return invoke<string[]>("choose_files");
+  async chooseFiles() {
+    return (await invoke<string[]>("choose_files")).map((path) => ({ path }));
   }
   copiedFiles() {
     return invoke<string[]>("copied_files");
   }
-  drops(heard: (paths: string[]) => void, over: (isOver: boolean) => void) {
+  drops(heard: (files: Given[]) => void, over: (isOver: boolean) => void) {
     const view = getCurrentWebviewWindow();
     const stops = [
       // Text that is dragged comes without paths.
@@ -61,7 +62,7 @@ export class TauriHost implements Host {
       view.listen("tauri://drag-leave", () => over(false)),
       view.listen<{ paths: string[] }>("tauri://drag-drop", (it) => {
         over(false);
-        heard(it.payload.paths);
+        heard(it.payload.paths.map((path) => ({ path })));
       }),
     ];
     return () => stops.forEach((stop) => void stop.then((it) => it()));
@@ -77,7 +78,8 @@ export class TauriHost implements Host {
   }
   picks(heard: (name: string) => void) {
     // Only what this window is told, and not what another one is.
-    void getCurrentWebviewWindow().listen<string>("picked", (it) => heard(it.payload));
+    const at = getCurrentWebviewWindow();
+    void at.listen<string>("picked", (it) => heard(it.payload));
     // The page can have the focus already when the window gets it, and then hears nothing itself.
     let last = 0;
     const active = () => {
@@ -85,7 +87,7 @@ export class TauriHost implements Host {
       last = Date.now();
     };
     window.addEventListener("focus", active);
-    void getCurrentWebviewWindow().listen("tauri://focus", active);
+    void at.listen("tauri://focus", active);
   }
   async look(heard: (look: Look) => void) {
     await getCurrentWebviewWindow().listen<Look>("look", (it) => heard(it.payload));
@@ -102,6 +104,36 @@ export class TauriHost implements Host {
   }
   openSettings(page?: string) {
     void invoke("open_settings", { page });
+  }
+  notifying() {
+    return invoke<Standing | null>("notifying");
+  }
+  allowNotices() {
+    return invoke<Standing | null>("allow_notices");
+  }
+  noticeSettings() {
+    void invoke("notice_settings");
+  }
+  notify(notice: Notice) {
+    void invoke("notify", { notice });
+  }
+  withdraw(id: string) {
+    void invoke("withdraw", { id });
+  }
+  acted(heard: (id: string, act: string | null, text?: string) => void) {
+    void getCurrentWebviewWindow().listen<{ id: string; act: string | null; text?: string }>("acted", ({ payload: it }) => heard(it.id, it.act, it.text));
+  }
+  fronts(heard: (isFront: boolean) => void) {
+    const at = getCurrentWebviewWindow();
+    void at.listen("tauri://focus", () => heard(true));
+    void at.listen("tauri://blur", () => heard(false));
+    heard(document.hasFocus());
+  }
+  show() {
+    void invoke("show");
+  }
+  drawn() {
+    void invoke("drawn");
   }
   settingsChanged() {
     void invoke("settings_changed");

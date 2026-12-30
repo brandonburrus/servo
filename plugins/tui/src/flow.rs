@@ -121,6 +121,7 @@ fn stand_in(diagram: &Diagram) -> Diagram {
         let wide = cells(&each.name).max(cells(&each.standing()));
         let width = roomed(wide, TEXT.1);
         each.name = letters(2 * at, width);
+        each.kind = Default::default();
         each.state.truncate(1);
         if each.state.is_empty() {
             each.state.push(Default::default());

@@ -353,6 +353,7 @@ fn indexed_session(store: &SessionStore) -> (servo_agent_sdk::SessionId, std::pa
             1,
             "2026-12-09T10:00:00.000Z",
             servo_agent_sdk::CommittedPayload::UserMessage {
+                keyed: Vec::new(),
                 typed: None,
                 msg_id: servo_agent_sdk::MsgId::from("msg_1"),
                 content: vec![servo_agent_sdk::ContentPart::Text {
@@ -1196,7 +1197,7 @@ impl Held {
         tokio::time::timeout(
             std::time::Duration::from_secs(20),
             self.conversation()
-                .hold(Input::new("do it"), hears, waiting),
+                .hold(Some(Input::new("do it")), hears, waiting),
         )
         .await
         .expect("the conversation ends")

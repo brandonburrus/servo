@@ -91,7 +91,7 @@ The first record of a log.
 | `reasoning_effort?` | The stored [effort override](#reasoningchanged), not the configured default. |
 | `source?` | What started it: `app`, `terminal`, `run`, or `automation`. Absent when an older Servo made the session. |
 | `chat?` | `true` for a chat, which an app started in no project. Its folder is `app/chats/<session id>` of the Servo home. Once a `session.moved` follows, it is an ordinary session. |
-| `forked_from?` | `{session_id, turn, seq, workspace?}`. `workspace` is `{source, worktree?, branch?, start?, files}` and says [where the fork works](/reference/session-files/#forks). |
+| `forked_from?` | `{session_id, turn, seq, first?, workspace?}`. `first` is the session that a fork of a fork began in. `workspace` is `{source, worktree?, branch?, start?, files}` and says [where the fork works](/reference/session-files/#forks). |
 
 #### `session.resumed`
 
@@ -135,7 +135,8 @@ the provider's cache, as after a compaction.
 
 Each part is `{block, kind?, name, hash?}`. `kind` is what the part is, such as `skill`, and is
 absent for a whole block. `hash` is the first 16 hex digits of its text's SHA-256, or `entries`
-for a block that is compared by its entries.
+for a block that is compared by its entries. In the `prompt_changes` of a message, the kind
+`working folder` names the folder the session now works in, and the one it left without a `hash`.
 
 #### `session.renamed`
 
@@ -194,6 +195,7 @@ A message from the person.
 | `msg_id` | The message. |
 | `content` | A list of [content parts](#content-parts). |
 | `typed?` | What the person typed, when hooks, skills, or files they named made `content` differ from it. |
+| `keyed?` | A list of `{start, end}`: the byte ranges of `typed`, or of the text without it, that came from the keyboard or from `/voice`. Pasted and recalled text is left out. |
 | `steered?` | `true` when it reached a turn that was already running. Absent for the message that opens a turn. |
 | `queue_id?` | The [`message.queued`](#messagequeued) that recorded it earlier and no longer waits. |
 
@@ -260,8 +262,9 @@ unless it came from another process.
 | `front?` | `true` when it goes ahead of the messages already queued. |
 | `expand?` | A list of `{start, end}`: the byte ranges of `text` that name a file with `@` or a skill with `/`. |
 | `typed?` | The line the person typed, when a command such as a skill's made `text` differ from it. |
+| `keyed?` | As in [`user.message`](#usermessage). |
 | `from?` | Where the text came from, when it is not the sender's own. It then becomes an `outside.message`. |
-| `excerpts?` | A list of `{path, first, last, text, old?}`: lines of files that go with it, as the person saw them. `old` marks lines that a change had removed. |
+| `excerpts?` | A list of `{path, first, last, text, old?, part?}`: lines of files that go with it, as the person saw them. `old` marks lines that a change had removed, and `part` a text that is only some of the words of its lines. |
 | `beside?` | A list of `{from, text}`: text that goes with it and is not the person's own. Each becomes an `outside.message` after the `user.message`. |
 
 Servo reads the files and skills in `expand` when the message's turn starts, so their
@@ -409,7 +412,8 @@ One attempt to ask the model.
 | `encoder_version` | The [encoder](#encoder-versions) that wrote it. |
 | `reasoning_effort?` | The effort it asked for after hooks ran, which can be the model's configured default. |
 | `cache_markers?` | `true` when it was marked for the provider's prompt cache (`caching.mode` is `markers`). |
-| `cache_ttl?` | `5m` or `1h`, when `caching.ttl` is set. |
+| `cache_ttl?` | `5m` or `1h`, when `caching.ttl` is set or [Servo chose an hour](/reference/configuration/models/#prompt-caching). |
+| `shared_prompt?` | How many bytes of the system prompt were marked apart, because sessions in other folders send them too. Only with `cache_markers`. |
 | `cache_key?` | The [ID of the conversation's cache](#prompt-caching). |
 | `max_output_tokens?` | The model's output limit, for the `messages` API, which requires one. |
 | `thinking_digest?` | A SHA-256 over what the request sent, for the `messages` API. See [Thinking](#thinking-in-later-requests). |
@@ -932,6 +936,7 @@ which may be none. The only answers are then `deny` and `once`.
 | `answer` | `deny`, `once`, `session`, or `always`. |
 | `by` | `user` when a person answered, including by interrupting. `hook` when a `permission_request` handler did. `policy` when nobody could be asked, or a resume or fork closed a question that was never answered. |
 | `reason?` | The refuser's own words. |
+| `keyed?` | The byte ranges of `reason` that came from the keyboard, as in [`user.message`](#usermessage). |
 
 #### `permission.remembered`
 
@@ -1188,6 +1193,9 @@ The `auto_merge` plugin writes what it did, for the pull request in `number`:
 | `auto_merge.merged` | The commit, the merge commit, the method, and in `by` who said yes |
 | `auto_merge.refused` | The commit and the reason GitHub gave |
 
+The `checkpoints` plugin writes `undone` after an `/undo`. Its `data` has `files`, the names of up to 200 files it
+put back, and `of_undo`, `true` when it took back an earlier undo.
+
 The `macos` executor of the `sandbox` plugin emits `network.denied`, whose `data` has the
 redacted `host`, `reason`, `command_id`, `port`, `ts_ms`, and `session_id?`. It never holds
 paths, query strings, headers, or bodies.
@@ -1205,6 +1213,11 @@ is a run, the number of the `run`:
 | `workflow.checked` | What was found `wrong` before the start, and the `answer` you chose. |
 | `workflow.started` | `steps`, the names of the steps outside any group, and `diagram?`, the whole plan as a Mermaid flowchart. |
 | `workflow.step_failed` | The `step`, the `entry?` it worked on, and the `reason`. |
+| `workflow.question` | The `step` that asks you, and the `question`. |
+| `workflow.answered` | The `step`, the `question`, and your `answer` with what you typed beside it. |
+| `workflow.paused` | The `state`, `interrupted` or `limited`, and the `reason`. |
+| `workflow.resumed` | `by_owner?`, when you resumed it and not the model. |
+| `workflow.changed` | `what` differs in the new version: names of steps and settings. |
 | `workflow.repaired` | The `step`, and `how`: `redo` or `skip`. |
 | `workflow.ended` | The `state`, the `reason?`, `ms`, `cost_micros?`, and `by_owner?`. |
 
@@ -1239,7 +1252,7 @@ warning without one is shown as a plain message.
 | `hook_continue_limit` | `pre_turn_end` hooks had kept a turn going five times, and one of them still was not satisfied. |
 | `mention_unread` | Files named with `@` could not be read. Right after the `user.message`, with each name and reason. |
 | `plugin`, `telemetry.export`, `logging.file` | A child session's startup warnings, in the child's log. The last two also when telemetry or the log file fails later. |
-| `prompt_cache` | A resume starts the provider's prompt cache cold. Or the endpoint's `system_fingerprint` changed between two replies, in a session whose caching mode is not `none`. |
+| `prompt_cache` | The first request after a resume cannot use the provider's prompt cache. The message says why. Or the endpoint's `system_fingerprint` changed between two replies, in a session whose caching mode is not `none`. |
 | `reasoning_effort` | A level is sent that no source lists for the model, once per model. Or the endpoint rejected one, and the session went back to the level before it. |
 | `refusal` | The reply ended as a refusal. |
 | `review_kept` | What a [permission review](#permissionreviewed) was asked could not be saved. |

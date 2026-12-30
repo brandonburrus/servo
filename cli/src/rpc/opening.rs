@@ -206,10 +206,13 @@ impl App {
                 Err(need) => return Ok(Err(Need::Trust(need))),
             },
         };
-        let StartSession { effort, mode, .. } = new.unwrap_or_default();
+        let StartSession {
+            effort, mode, base, ..
+        } = new.unwrap_or_default();
         let start = Start {
             effort,
             permissions: mode,
+            base,
             source: Some(SessionSource::App),
             walk,
             ..self.library.start_in(session, dir.as_deref())
@@ -222,6 +225,10 @@ impl App {
         match (&new.cwd, new.chat) {
             (None, true) if matches!(new.worktree, WorktreeChoice::New(_)) => {
                 Err(Error::Invalid("a chat cannot have a worktree".to_owned()))
+            }
+            _ if new.base.is_some() && !matches!(new.worktree, WorktreeChoice::New(_)) => {
+                let problem = "only a new worktree has a base".to_owned();
+                Err(Error::Invalid(problem))
             }
             (None, true) => Ok(chats_folder(&self.home)),
             (Some(cwd), false) if cwd.is_absolute() && cwd.is_dir() => Ok(cwd.clone()),

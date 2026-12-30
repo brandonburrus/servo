@@ -184,9 +184,16 @@ def publish(version: str, commit: str) -> str:
 
 
 def outcome(version: str, run_url: str, needs: dict[str, dict[str, Any]]) -> str:
+    python = needs["pypi"]["result"] == "success"
     if needs["publish"]["result"] == "success":
         page = f"https://github.com/{REPOSITORY}/releases/tag/v{version}"
-        return f"@{OWNER} [Servo {version}]({page}) is published."
+        text = f"@{OWNER} [Servo {version}]({page}) is published."
+        if not python:
+            text += (
+                " The Python package `servo-workflow` is not, and Servo works without it. "
+                f"[Run the failed jobs again]({run_url})."
+            )
+        return text
     stopped = [name for name, job in needs.items() if job["result"] in ("failure", "cancelled")]
     if needs["crates"]["result"] == "success":
         public = "The crates are published, and the GitHub release may not be."
@@ -194,6 +201,9 @@ def outcome(version: str, run_url: str, needs: dict[str, dict[str, Any]]) -> str
         public = "Some crates may be published. The GitHub release is not."
     else:
         public = "Nothing is public."
+    if python:
+        public = public.replace("Nothing is public.", "No crate is published.")
+        public += " The Python package is on PyPI."
     return (
         f"@{OWNER} The release of {version} stopped at: {', '.join(stopped) or 'an unknown job'}. "
         f"{public} [Run the failed jobs again]({run_url}) if it was an accident: "

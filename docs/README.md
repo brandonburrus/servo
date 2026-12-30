@@ -15,6 +15,7 @@ npm run check:current # the same checks with only the current docs edition
 npm run build      # astro build + Pagefind index for every edition
 npm run build:current # build only content/latest under /docs/ and /reference/
 npm run preview    # serve dist/
+npm run videos:pin # take the newest videos from the doc-videos branch
 npm run archive    # node scripts/archive.mjs (see Versioning)
 npm run release    # node scripts/release.mjs (see Versioning)
 ```
@@ -28,6 +29,7 @@ npm run release    # node scripts/release.mjs (see Versioning)
 | `content/latest/` | Current docs rendered under `/docs/` and `/reference/` |
 | `content/versions/<version>/` | Frozen archives rendered under `/v/<version>/...` |
 | `content/changelog/` | Release notes rendered at `/changelog/`, mirroring the repository root `CHANGELOG.md` |
+| `videos.json` | The commit of the `doc-videos` branch to take the videos from, and their checksums |
 | `versions.json` | Single release manifest: current version, archived releases, crate publication state |
 | `src/lib/versioning.ts` | Pure version-routing, manifest validation, and version-switcher helpers |
 | `DESIGN.md` | Docs design system: palette, glass material, type, motion, components |
@@ -68,6 +70,13 @@ Every entry needs `title` and `description` frontmatter and may set `order`
   that starts with `!` also renders its field outline and send arrow in shell
   mode colors. Write tokens as plain inline code or prompt text rather than
   hand-written token spans.
+- Show a video with `<Video name="start/install" title="Installing Servo" length="0:38" />`.
+  The name is the folder and name of its page in `content/latest/`. Its posters and
+  captions are in `public/videos/`, in the same folder. The videos are on the
+  [`doc-videos`](https://github.com/brandonburrus/servo/tree/doc-videos) branch, whose
+  README says how to add one. `videos.json` names the commit and a checksum for each
+  file, and `npm run dev` and every build download the ones that are missing. Without a
+  network they go on without the videos. A deployment stops instead.
 - Internal links are root-relative and point at `/docs/...` or
   `/reference/...`. The build rewrites those prefixes to `/v/<version>/...`
   inside archived editions so a frozen page stays within its own version tree.

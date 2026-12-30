@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::AgentWorktree;
 
+use super::guard::OFFLINE;
 use super::take::is_protected;
 use super::turns::Snapshot;
 use super::{
@@ -69,10 +70,6 @@ const UNFINISHED: &str = "is in the middle of a merge or a rebase";
 const NESTED: &str = "holds a repository of its own, which no commit covers";
 const IGNORED: &str = "holds a file that git ignores";
 const STUCK: &str = "could not be removed";
-
-/// What keeps git from fetching an object that is missing. An agent can delete one, and
-/// what fetches it can be a program its project names.
-const OFFLINE: [(&str, &str); 2] = [("GIT_ALLOW_PROTOCOL", ""), ("GIT_NO_LAZY_FETCH", "1")];
 
 /// Runs a `bash` command line where the session's own commands run, and gives what it
 /// printed, whether it worked or not.
@@ -1348,6 +1345,29 @@ impl<'a> Tree<'a> {
         Ok(())
     }
 
+    /// Have the branch of the worktree at `path` end on `head`, with the files as
+    /// [`fill`](Self::fill) wrote them: what was not committed where they came from is then
+    /// not committed here either.
+    ///
+    /// # Errors
+    ///
+    /// git refused.
+    pub fn loosen(&self, path: &Path, head: &str, sandbox: Sandbox<'_>) -> Result<(), Refusal> {
+        let args = [
+            "reset",
+            "--quiet",
+            "--mixed",
+            "--no-recurse-submodules",
+            head,
+        ];
+        let done = Repo::at(path)?.write(&args, sandbox);
+        done.map_err(|refusal| {
+            Refusal::new(format!(
+                "the uncommitted changes could not be kept as such: {refusal}"
+            ))
+        })
+    }
+
     /// Say that the worktree at `path` has all its files.
     ///
     /// # Errors
@@ -1537,6 +1557,12 @@ impl<'a> Tree<'a> {
             None => self.repo.drop_branch(&self.held.branch, refs),
             Some(_) => self.drop_fork_branch(refs),
         }
+        self.let_start_go(refs);
+    }
+
+    /// Stop keeping the commit that it started from, which nothing will ask for. `refs` can
+    /// write to the repository's refs.
+    pub fn let_start_go(&self, refs: Sandbox<'_>) {
         let pattern = match self.fork {
             None => format!("{STARTS}/*/{}", leaf(self.held)),
             Some(session) => format!("{FORKS}/{session}/"),

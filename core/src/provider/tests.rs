@@ -602,7 +602,8 @@ fn a_factory_error_does_not_carry_the_credentials_it_was_handed() {
     assert!(!said.contains("Bearer [redacted]"), "{said}");
 }
 
-/// The OpenCode subscription refuses a request that does not name its conversation.
+/// OpenCode goes by the conversation to find its cache, and its subscription refuses a
+/// request that names none.
 #[test]
 fn a_provider_that_asks_which_conversation_it_is_gets_told() {
     let mut endpoint = crate::config::Endpoint {
@@ -623,6 +624,8 @@ fn a_provider_that_asks_which_conversation_it_is_gets_told() {
     assert_eq!(sent(&endpoint).as_deref(), Some("mine"));
     endpoint.headers.clear();
     endpoint.base_url = "https://opencode.ai/inference/anthropic/v1".to_owned();
+    assert_eq!(sent(&endpoint).as_deref(), Some("ses_1"));
+    endpoint.base_url = "https://api.anthropic.com/v1".to_owned();
     assert_eq!(sent(&endpoint), None);
 }
 
@@ -1655,4 +1658,37 @@ async fn a_configured_provider_is_read_through_the_reply_limit() {
     }
     let error = last.expect("an outcome").expect_err("refused").to_string();
     assert!(error.contains("the reply holds more than"), "{error}");
+}
+
+/// Reflection asks it, on the owner's account.
+#[test]
+fn the_owners_own_model_is_the_one_they_name_or_one_beside_the_session() {
+    use servo_agent_sdk::{ModelRef, OwnChoice};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let user = dir.path().join("user.json");
+    let written = serde_json::json!({"providers": {
+        "main": {"preset": "anthropic", "api_key_env": "K",
+            "pricing": {"input_per_mtok": 1.0, "output_per_mtok": 5.0}},
+        "judge": {"base_url": "https://judge.test", "api_key_env": "K", "api": "systemone"},
+    }});
+    std::fs::write(&user, written.to_string()).expect("write");
+    let sources = Sources::new(dir.path())
+        .with_user_config(user)
+        .with_env("K", "k");
+    let config = load(&sources, Some("main/claude-opus-5-6")).expect("loads");
+    let host = ConfiguredProviders::new(config, sources.env, None)
+        .with_factories([Arc::new(crate::MessagesFactory) as Arc<dyn ProviderFactory>]);
+    let named = |spec: &str| host.own_model(&OwnChoice::Named(spec.to_owned()));
+    let refused = |spec: &str| named(spec).err().expect("a refusal").to_string();
+
+    let beside = OwnChoice::Beside(ModelRef::new("main", "claude-opus-5-6"));
+    let beside = host.own_model(&beside).expect("a small model");
+    assert_eq!(beside.served.1.model, "claude-haiku-5-5");
+    assert!(beside.price.is_some());
+    let own = named("main/claude-opus-5-6").expect("the named one");
+    assert_eq!(own.served.1.provider, "main");
+    assert_eq!(own.served.1.model, "claude-opus-5-6");
+    assert!(refused("judge/jev").contains("cannot write"));
+    assert!(refused("nobody/small").contains("nobody"));
 }

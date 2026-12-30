@@ -63,8 +63,9 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
 - `offers.rs` is what a server lists besides tools: prompts and resources. A `Shelf` keeps it per
   definition digest in `cache/mcp/` of Servo's home, without contents, and follows the server's list
   changes for as long as a connection is up. `prompts.rs` makes slash commands of the prompts
-  (`SlashCommandSource`) and `resources.rs` makes `@` names of the resources (`NameSource`). Both are asked
-  often, so they answer from the shelf and never wait for a server.
+  (`SlashCommandSource`). They are asked for often, so it answers from the shelf and never waits for a server.
+  Resources are for the model, which reads them through the server's command, so none is an `@` name;
+  `resources.rs` writes the text of one, and the block for one that a prompt holds.
 - `screen.rs` is the page of bare `/mcp`: `screen/listing.rs` says what it shows, `screen/adding.rs` asks
   the steps. `changes.rs` makes every change that `/mcp` offers, typed or on the page, and applies it to the
   session. The page must not show a value of a header or of a variable whose name looks like a secret's.

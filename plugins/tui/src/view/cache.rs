@@ -201,6 +201,9 @@ pub(super) struct Stop {
     pub(super) item: Spot,
     pub(super) from: usize,
     pub(super) to: usize,
+    /// Where the words of a reply begin, with the gap between them and its thought. They
+    /// have nothing to open. It is `to` for anything else.
+    pub(super) words: usize,
 }
 
 /// The rows of one unit, and the items that the cursor stops at in them.
@@ -208,6 +211,18 @@ pub(super) struct Stop {
 pub(super) struct Laid {
     lines: Vec<Line<'static>>,
     pub(super) stops: Vec<Stop>,
+}
+
+impl Laid {
+    /// What the row `row` is of, for a click.
+    pub(super) fn hit(&self, row: usize) -> Option<Hit> {
+        let on = |stop: &&Stop| (stop.from..stop.to).contains(&row);
+        let stop = self.stops.iter().find(on)?;
+        Some(match row < stop.words {
+            true => Hit::Item(stop.item),
+            false => Hit::Words(stop.item),
+        })
+    }
 }
 
 impl std::ops::Deref for Laid {
@@ -289,7 +304,7 @@ fn build(blocks: BlocksRef<'_>, job: Job<'_>, changed: Changed<'_>, state: State
             Some(caches) => &mut caches[at - first],
             None => &mut scratch,
         };
-        spaced(
+        let (arrived, _) = spaced(
             lines,
             &blocks[at],
             after_tool,
@@ -303,7 +318,13 @@ fn build(blocks: BlocksRef<'_>, job: Job<'_>, changed: Changed<'_>, state: State
             settings.thinking,
             &mut streams[at - first],
             cache,
-        )
+        );
+        let words = match &blocks[at] {
+            // Words that rendered to nothing still have the row of the mark.
+            Block::Reply { text, .. } if !text.trim().is_empty() => cache.height().max(1),
+            _ => 0,
+        };
+        (arrived, words)
     };
     let arrived = match (unit, key.group) {
         (Unit::Group { start, end }, Some(group)) => {
@@ -315,6 +336,7 @@ fn build(blocks: BlocksRef<'_>, job: Job<'_>, changed: Changed<'_>, state: State
                     item: Spot::Group(start),
                     from: lines.len(),
                     to: lines.len() + 1,
+                    words: lines.len() + 1,
                 });
                 lines.push(heading(&text, None, settings.width, ink));
             }
@@ -342,7 +364,8 @@ fn build(blocks: BlocksRef<'_>, job: Job<'_>, changed: Changed<'_>, state: State
                 };
                 let expanded = group.opened && settings.open.has(Spot::Block(at));
                 let from = lines.len();
-                arrived += draw(&mut lines, at, after, expanded, false).0;
+                let (rows, words) = draw(&mut lines, at, after, expanded, false);
+                arrived += rows;
                 for line in lines[from..]
                     .iter_mut()
                     .filter(|line| !line.spans.is_empty())
@@ -351,23 +374,22 @@ fn build(blocks: BlocksRef<'_>, job: Job<'_>, changed: Changed<'_>, state: State
                         line.spans.insert(0, Span::raw(" ".repeat(indent)));
                     }
                 }
-                stops.extend(stop(blocks, at, &lines, from));
+                stops.extend(stop(blocks, at, &lines, from, words));
                 folded[at - first] = None;
             }
             arrived
         }
         _ => {
             let expanded = key.expanded > 0;
-            let arrived = draw(
+            let (arrived, words) = draw(
                 &mut lines,
                 first,
                 key.after_tool,
                 expanded,
                 key.suppress_thought,
-            )
-            .0;
+            );
             folded[0] = None;
-            stops.extend(stop(blocks, first, &lines, 0));
+            stops.extend(stop(blocks, first, &lines, 0, words));
             arrived
         }
     };
@@ -388,6 +410,7 @@ fn build(blocks: BlocksRef<'_>, job: Job<'_>, changed: Changed<'_>, state: State
     for stop in &mut stops {
         stop.from += above.len();
         stop.to += above.len();
+        stop.words += above.len();
     }
     lines.splice(0..0, above);
     Built {
@@ -409,13 +432,27 @@ fn since_row(since: Since, width: usize, ink: Ink) -> Line<'static> {
 }
 
 /// The rows from `from` on as an item, which the block at `at` drew. The line that ends a
-/// turn is none, as there is nothing to do with it.
-fn stop(blocks: BlocksRef<'_>, at: usize, lines: &[Line<'static>], from: usize) -> Option<Stop> {
+/// turn is none, as there is nothing to do with it. The last `words` rows are what a reply
+/// says.
+fn stop(
+    blocks: BlocksRef<'_>,
+    at: usize,
+    lines: &[Line<'static>],
+    from: usize,
+    words: usize,
+) -> Option<Stop> {
     let from = from + gap(&lines[from..]);
-    (from < lines.len() && !matches!(blocks[at], Block::Turn(_))).then_some(Stop {
+    let to = lines.len();
+    let words = match words {
+        0 => to,
+        // The row over them is the gap under the thought, when there is one.
+        _ => to.saturating_sub(words + 1).max(from),
+    };
+    (from < to && !matches!(blocks[at], Block::Turn(_))).then_some(Stop {
         item: Spot::Block(at),
         from,
-        to: lines.len(),
+        to,
+        words,
     })
 }
 

@@ -10,8 +10,9 @@ use servo_agent_sdk::{
     SlashCommand,
 };
 
-use crate::command::{current, list};
+use crate::command::list;
 use crate::file::Workflow;
+use crate::folder::Scope;
 use crate::given::Given;
 use crate::page;
 use crate::show;
@@ -255,7 +256,7 @@ impl Manage {
     }
 }
 
-const VERBS: [(&str, &str, &str); 4] = [
+const VERBS: [(&str, &str, &str); 6] = [
     (
         "list",
         "",
@@ -266,6 +267,12 @@ const VERBS: [(&str, &str, &str); 4] = [
         "<name> [input=value]... [text]",
         "Start one, as /<name> does",
     ),
+    (
+        "save",
+        "[name] [--global]",
+        "Keep the workflow of the last run in this project, or for all of them",
+    ),
+    ("resume", "", "Go on with a run that was interrupted"),
     ("stop", "", "Stop the current run"),
     (
         "visualize",
@@ -309,12 +316,14 @@ impl SlashCommand for Manage {
         CommandActivity::new("Opening workflows")
             .with_form("list", "Listing workflows")
             .with_form("start", "Starting {}")
+            .with_form("save", "Saving the workflow")
+            .with_form("resume", "Resuming the workflow")
             .with_form("stop", "Stopping the workflow")
             .with_form("visualize", "Drawing the workflow")
     }
 
     fn usage(&self) -> &str {
-        "[list | start | stop | visualize]"
+        "[list | start | save | resume | stop | visualize]"
     }
 
     fn details(&self) -> &str {
@@ -341,7 +350,8 @@ impl SlashCommand for Manage {
             let entry = HelpEntry::new(&workflow.name, show::brief(&workflow.description, 200))
                 .with_fact("From", found.scope.as_str())
                 .with_text(details(workflow))
-                .with_insert(format!("/{} ", workflow.name));
+                // A skill or a command that has its name keeps `/<name>`.
+                .with_insert(format!("/workflows start {} ", workflow.name));
             Some(match workflow.inputs.is_empty() {
                 true => entry,
                 false => entry.with_fact("Inputs", show::inputs(workflow)),
@@ -425,14 +435,34 @@ impl SlashCommand for Manage {
                 start(&self.workflows, name, args, &command, services, session).await
             }
             ("stop", "") => {
-                let live = current(session.as_ref())?;
-                live.stop_for_owner().await;
+                self.workflows.stop(session.as_ref(), true).await?;
+                Ok(())
+            }
+            ("save", rest) => {
+                let (mut name, mut scope) = (None, Scope::Project);
+                for word in rest.split_whitespace() {
+                    match word {
+                        "--global" => scope = Scope::User,
+                        word if name.is_none() && !word.starts_with('-') => name = Some(word),
+                        _ => {
+                            return Err(Error::Invalid(
+                                "/workflows save takes one name, and --global".to_owned(),
+                            ));
+                        }
+                    }
+                }
+                let saved = self.workflows.save(session.as_ref(), name, scope, None);
+                services.print(&format!("Saved it to `{}`.", saved.await?.display()));
+                Ok(())
+            }
+            ("resume", "") => {
+                self.workflows.resume(session, true).await?;
                 Ok(())
             }
             ("visualize", name) => page::visualize(&self.workflows, services, session, name).await,
             _ => Err(Error::Invalid(format!(
-                "/workflows does not know `{args}`; it takes list, start <name>, stop, or \
-                 visualize [name]"
+                "/workflows does not know `{args}`; it takes list, start <name>, save, resume, stop, \
+                 or visualize [name]"
             ))),
         }
     }

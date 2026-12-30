@@ -6,13 +6,20 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run"
+    "build:scenes": "vite build --mode scenes --outDir dist-scenes",
+    "test": "vitest run",
+    "test:e2e": "vitest run --config e2e/vitest.config.ts"
   },
   "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.5",
     "@tauri-apps/api": "2.13.0",
     "material-icon-theme": "5.41.0",
     "mdast-util-from-markdown": "2.1.0",
     "mdast-util-gfm": "3.1.0",
+    "mermaid": "13.0.0",
     "micromark-extension-gfm": "3.0.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"

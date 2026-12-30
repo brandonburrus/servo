@@ -3,12 +3,12 @@
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Executor, SessionId};
+use crate::{Executor, SessionId, WEB_DIR, WEB_PORTS_FILE};
 
 /// How much network a command may use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,6 +215,22 @@ pub const MAX_LISTEN_PORTS: usize = 4;
 pub const MIN_UNPRIVILEGED_PORT: u16 = 1024;
 /// Servo's own port until the web interface's `web.port` setting exists.
 pub const DEFAULT_WEB_PORT: u16 = 5470;
+
+/// The ports that belong to the web interface, whether it runs or not: its own, and those the
+/// owner chose for it before. A browser trusts whoever answers there, so no command in the
+/// sandbox may listen on one or connect to it.
+#[must_use]
+pub fn web_ports(servo_home: Option<&Path>) -> Vec<u16> {
+    let file = servo_home.map(|home| home.join(WEB_DIR).join(WEB_PORTS_FILE));
+    let kept = file.and_then(|file| std::fs::read(file).ok());
+    let mut ports: Vec<u16> = kept
+        .and_then(|kept| serde_json::from_slice(&kept).ok())
+        .unwrap_or_default();
+    ports.push(DEFAULT_WEB_PORT);
+    ports.sort_unstable();
+    ports.dedup();
+    ports
+}
 
 /// The network policy a session runs under.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -109,7 +109,7 @@ included, and change nothing there. Without a sandbox, a command can change thes
 
 | Key | Type | Default | Set in | Meaning |
 |---|---|---|---|---|
-| `memory.approve` | string | `none` | Your config only | `none`: the model's changes count at once. `model`: each waits until you approve it in `/memory`. |
+| `memory.approve` | string | `none` | Your config only | Whose changes wait until you approve them in `/memory`: `none`, `model`, `reflection` for those learned from a [finished session](/reference/built-in-plugins/reflection/), or `both`. |
 | `memory.disabled` | boolean | `false` | Your config only | Turn the plugin off. The files stay. |
 
 ## Related
@@ -117,4 +117,5 @@ included, and change nothing there. Without a sandbox, a command can change thes
 - [Memory](/docs/use/memory/)
 - [`/memory`](/reference/slash-commands/memory/)
 - [`servo memory`](/reference/commands/memory/)
+- [Reflection](/reference/built-in-plugins/reflection/)
 - [Context Files](/reference/built-in-plugins/context-files/)

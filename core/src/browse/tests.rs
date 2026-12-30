@@ -133,7 +133,7 @@ fn what_is_kept_from_being_read_is_named_and_nothing_more() {
         Err(BrowseError::Denied(_))
     ));
     assert_eq!(browse.stamp("keys/id"), None);
-    assert_eq!(browse.find("s"), ["same"].map(str::to_owned));
+    assert_eq!(browse.find("s", true, true).paths, ["same"]);
 }
 
 /// One that is kept from being read as a whole is no project either.
@@ -316,4 +316,85 @@ fn what_no_message_carries_is_refused_with_the_reason() {
     assert!(matches!(gone, BrowseError::Missing(_)));
     let homeless = browse.attach("~/notes.txt", None).unwrap_err();
     assert!(matches!(homeless, BrowseError::Missing(_)));
+}
+
+#[test]
+fn a_text_is_saved_while_the_file_is_as_it_was_read() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let project = Project::with(&[("bin/run.sh", "one\n"), ("key.pem", "s3cret")]);
+    let script = project.path("bin/run.sh");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(&script, project.path("link")).unwrap();
+    symlink("nowhere", project.path("loose")).unwrap();
+    let browse = project.without(&["key.pem", "later.pem"]);
+    let hash = |path: &str| browse.read(path).unwrap().sha256.unwrap();
+    let first = hash("bin/run.sh");
+    let second = browse.write("bin/run.sh", "two\n", Some(&first)).unwrap();
+    assert_eq!(second, hash("bin/run.sh"));
+    assert_eq!(fs::read_to_string(&script).unwrap(), "two\n");
+    let mode = fs::metadata(&script).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o755);
+
+    // It is another one than the one that was edited, or there is one after all.
+    for was in [Some(first.as_str()), None] {
+        let refused = browse.write("bin/run.sh", "three\n", was);
+        assert!(matches!(refused, Err(BrowseError::Changed(_))));
+    }
+    browse.write("bin/new", "new", None).unwrap();
+    let gone = browse.write("bin/gone", "x", Some(&first));
+    assert!(matches!(gone, Err(BrowseError::Changed(_))));
+
+    for path in ["key.pem", "later.pem"] {
+        let refused = browse.write(path, "x", None);
+        assert!(matches!(refused, Err(BrowseError::Denied(_))), "{path}");
+    }
+    for path in ["link", "loose", "bin", "", "../out", "bin/../out"] {
+        browse.write(path, "x", None).expect_err(path);
+    }
+    browse
+        .write("nothing/here", "x", None)
+        .expect_err("no folder");
+    browse.write("bin/zero", "a\0b", None).expect_err("no text");
+    assert_eq!(fs::read_to_string(&script).unwrap(), "two\n");
+    assert_eq!(
+        fs::read_to_string(project.path("key.pem")).unwrap(),
+        "s3cret"
+    );
+    // Nothing is left of what was refused.
+    let (left, _) = browse.list("bin", None).unwrap();
+    assert_eq!(names(&left), ["new", "run.sh"]);
+}
+
+#[test]
+fn files_are_found_by_name_also_hidden_and_ignored_ones() {
+    let project = Project::with(&[
+        (".gitignore", "/build/\n*.log\n.env.local\n"),
+        (".git/note", "ref"),
+        (".github/note.yml", ""),
+        (".env.local", ""),
+        ("notes/a.rs", ""),
+        ("src/a \"note\".rs", ""),
+        ("src/note.log", ""),
+        ("build/deep/note.o", ""),
+        ("keys/note", "s3cret"),
+    ]);
+    symlink("/etc", project.path("build/note-link")).unwrap();
+    let browse = project.without(&["keys"]);
+    assert_eq!(
+        browse.find("note", false, false).paths,
+        ["notes/", "notes/a.rs"]
+    );
+    let own = [".github/note.yml", "src/a \"note\".rs", "notes/a.rs"];
+    let found = browse.find("note", true, false);
+    assert_eq!(
+        (&found.paths[..], &found.ignored[..]),
+        (&own.map(str::to_owned)[..], &[][..])
+    );
+    let ignored = ["build/deep/note.o", "src/note.log"];
+    let found = browse.find("note", true, true);
+    assert_eq!(found.paths, [&own[..], &ignored[..]].concat());
+    assert_eq!(found.ignored, ignored);
+    // What was looked at with the ignored ones doesn't bring them back.
+    assert_eq!(browse.find("note.", true, false).ignored, [""; 0]);
+    assert_eq!(browse.find(".ENV", true, true).ignored, [".env.local"]);
 }

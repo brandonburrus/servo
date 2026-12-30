@@ -9,8 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Web interface
 
-**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F71`, `F162`, `F163`) · **Decisions**: [ADR-0084](../adr/0084-the-web-interface-signs-in-with-a-key.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
+**Status**: Approved by the owner on 2026-12-24. `servo web` works on this computer and through SSH, and is [not in the help yet](#what-is-built) · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F71`, `F162`, `F163`) · **Decisions**: [ADR-0084](../adr/0084-the-web-interface-signs-in-with-a-key.md), [ADR-0160](../adr/0160-an-access-password-comes-on-top-of-the-link.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
 
 `servo web` shows Servo in a browser: on this computer, on another one, and on a phone. The first
 release is for sessions and conversations: find one, follow it, steer it, and answer it. Changes and
@@ -26,7 +26,20 @@ browser  <-- WebSocket -->  servo web  <-- the messages of servo rpc -->  a host
 
 The owner approved the commands, the port, where it can be reached from, how a browser signs in,
 what the first release holds, and the additions to other contracts, as below. A change to what
-the owner sees or does goes back to them before it is built. How it looks is still open (`S735`).
+the owner sees or does goes back to them before it is built. Its screens are the Mac app's page
+([ADR-0150](../adr/0150-the-mac-app-is-a-tauri-app.md)), and what that page does not have yet, such
+as signing in, gets a mock first (`S735`).
+
+## What is built
+
+`servo web [--port N]` with signing in, the page, a second run that prints a new link, the password,
+`status`, `forget`, and the signed-in browsers in the settings. Not yet: `start`, `stop`, the setting
+for the port, Tailscale, phones, notifications, a line that says that the connection is lost, and
+the preview of a hidden page.
+
+`servo --help`, the completions, the docs, and the changelog leave it out until the owner makes it
+public, together with the Mac app. The released binaries don't hold the page yet: `task mac:page`
+builds it and the next `cargo build` packs it.
 
 ## Commands
 
@@ -36,6 +49,7 @@ servo web start [--port N] [--tailscale[=PORT]]    keep it on, also after a rest
 servo web stop                                     end it, and do not start it again
 servo web status [--json]                          address, how it runs, and who is signed in
 servo web forget <browser> | --all                 sign a browser out for good
+servo web password [--remove]                      ask for a password on top of the link
 ```
 
 ```
@@ -62,8 +76,9 @@ Ctrl+C ends it. Your sessions go on.
   code. It also forgets every browser that this one let in, or a thief could stay by signing in a
   second. What it already told Servo to do is not undone. With no server running it works too.
 - **All of them are refused for the agent** (`SERVO_BASH`).
-- **They reach the running server** through a socket, `~/.servo/run/web.sock`, that is guarded [as a
-  host's is](detached-sessions.md#security). A lock beside it keeps a second server out. A server of
+- **They reach the running server** through a socket, `~/.servo/web/control.sock`, in the folder that
+  only the owner and no command in the sandbox can open. A lock on `browsers.json` keeps a second
+  server out. A server of
   another version understands at least `stop`, and the command says to use it.
 - **It does not open the browser itself.** The link would stand in the arguments of a program, where
   every user of the machine can read it.
@@ -91,7 +106,12 @@ for a [shared computer](#security).
 - **Everyone signs in, from everywhere**, this computer included. What Tailscale says about who asks
   is not used, because any program on the machine could claim the same to Servo.
 
-### Tailscale
+### Tailscale, later
+
+The owner put this off on 2026-12-30, and phones with it. Until then the page is for this computer,
+and for others through SSH. A phone on the same Wi-Fi was considered too, and waits as well: it would
+need a certificate of Servo's installed on it, or a browser warning that anyone on the network could
+use to pose as this computer. What follows is how Tailscale is meant to work once it is taken up.
 
 - **`--tailscale` runs `tailscale serve`** for as long as `servo web` runs. Tailscale brings the
   encryption and a real certificate. Servo looks for it on `PATH` and in the Mac app of Tailscale.
@@ -163,6 +183,49 @@ sign-in and signs for no other.
   in a folder of mode `0700`. The sandbox denies commands both reading and writing it, as for
   `trust.json`.
 
+### What goes over the connection
+
+It is a WebSocket at `/connect`. Every message at the door is one JSON text, at most 4 KiB, and all
+bytes are base64url without padding.
+
+| Who | Message |
+|---|---|
+| Servo | `{"challenge", "servo"}` |
+| Page | `{"do": "sign-in", "code", "key", "name", "signature"}` or `{"do": "connect", "browser", "signature"}` |
+| Servo | `{"password": {"browser", "left", "away"}}` when [one is asked for](#an-access-password), with the tries that are left and whether it was away |
+| Page | `{"password"}` |
+| Servo | `{"welcome": {"browser"}}`, or `{"refused": <why>}` and the end |
+
+- **Why** is `code`, `browser`, `password` (the last try was wrong), `unreadable`, `failed` (it could not be kept), or `full`.
+- **What is signed** is these parts, each after its length as 8 bytes, the highest first: `servo web
+  1`, `sign-in` or `connect`, Servo's ID, the address, the challenge, and for `sign-in` the code as it
+  was sent and the public half as an uncompressed point. The signature is the 64 bytes that WebCrypto
+  makes.
+- **After the welcome** the connection carries lines as a pipe does, and a message is any part of
+  them. The page sends at most 1 MiB at once and cuts longer lines. Servo sends binary messages of
+  at most 64 KiB.
+- **`/browsers` has the same door**, and behind it the page's settings ask for `{"do": "list"}`,
+  `{"do": "link"}`, or `{"do": "forget", "browser"}`. The answer is `{"browsers", "password"}`, with
+  whether there is a password, `{"link"}`, or `{"failed": <why>}`. A page cannot set the password.
+
+### An access password
+
+The owner can set a password that is asked for **on top of** the link, never in its place
+([ADR-0160](../adr/0160-an-access-password-comes-on-top-of-the-link.md)).
+
+- **It is asked for** right after a browser signs in with a link, and when a signed-in one comes back
+  after 12 hours away. A page that stays connected is not asked again.
+- **`servo web password`** sets it, from the terminal only, with at least 8 characters, typed twice
+  and not shown. `--remove` takes it away. Setting one closes every open page, and all browsers are
+  asked for it. It is never an argument, and both are refused for the agent.
+- **Five wrong ones** and the browser is forgotten, with those it let in. A try is counted and kept
+  before it is checked, so that cutting the connection gains nothing. A page has 5 minutes to give
+  the password. Only a browser that a link let in can try, so nobody else can guess or lock the
+  owner out.
+- **Servo keeps** a salted PBKDF2 hash with 600,000 rounds in `~/.servo/web/`.
+- **It does not help** against a program that runs as the owner outside the sandbox, nor on a
+  connection that is not encrypted.
+
 ### Passkeys, later
 
 `F162` adds Touch ID, Face ID, or a security key, and later makes it the default. It asks when the
@@ -199,7 +262,8 @@ how often it asks and what happens to browsers that already have a key.
   `session.on_ask_detached` then applies. A host that only previews watch ends after its 10 minutes,
   and the page goes on showing the stored session.
 - **Files are uploaded over the connection**, with the kinds and limits of [terminal
-  attachments](terminal-attachments.md#what-can-be-attached). A slow phone slows its own reading
+  attachments](terminal-attachments.md#what-can-be-attached). A browser tells no path, so a text goes as
+  [all of its lines](terminal-attachments.md#lines-of-a-file) under `/uploaded/<name>`. A slow phone slows its own reading
   down, by the rule for a [slow client](detached-sessions.md#the-connection).
 - **When Servo is updated** the page is older than the server. It keeps what is in the field, says
   so in one line, and loads itself again.
@@ -272,13 +336,17 @@ On a phone the list and the conversation are two screens:
   card appears only if nothing is being typed.
 - **A new session** needs a folder. The recent projects are offered, then `folders.list`, or a path
   that is typed.
-- **`Settings`** has the signed-in browsers and a link for another, notifications, model providers,
-  and light, dark, or the system's choice. Every other setting is reached with `/config`.
+- **It stays in one page.** What is a window of its own in the Mac app lies over the page here, and
+  only a link to another website opens a tab.
+- **`Settings` lie over the page**, which goes on under them. They have the pages of the app's window
+  and `Browsers`, with the signed-in browsers and a link for another. `Esc`, the button, a click
+  beside them, and the browser's Back close them. They are in the address, as `?settings=<page>`, so a
+  reload keeps them.
 - **The first start** goes through the same [steps](mac-app.md#the-window): a folder, trust, and a
   model provider.
 - **On a home screen or in the Dock** it opens without the browser's frame.
-- **How it looks is not decided here.** It gets a look of its own, apart from the terminal's and the
-  docs', in a design pass that the owner approves before the first screen is built (`S735`). The
+- **It looks as the Mac app does**, since it is the same page. Screens that the app does not have are
+  approved by the owner as a mock before they are built (`S735`). The
   drawings above say what is there, not how it looks.
 
 ## Notifications
@@ -331,10 +399,13 @@ tried on a real one before it is promised.
 3. In every network mode the port can be neither listened on nor connected to. That matters in
    `open`, and in the others for a job that [may listen](executors.md#listening-on-this-computer).
    The rule is for every address (`*:<port>`), because one for `localhost` was tried and lets
-   `::ffff:127.0.0.1` through. It covers the port in the config and those in `~/.servo/web`, read
-   for each command. In `allowlist` mode the broker refuses them, also when `localhost` is allowed.
+   `::ffff:127.0.0.1` through. It covers the default port and those in `~/.servo/web/ports.json`,
+   read for each command. `servo web --port` adds its port there once it listens on it, and it stays
+   until the owner takes it out of the file. In `allowlist` mode the broker finds nobody at them,
+   also when `localhost` is allowed.
 
-   **A command that already runs does not get the rule for a port that is chosen later.** So before
+   **A command that already runs does not get the rule for a port that is chosen later.** What
+   follows is planned and not built, so choose a port while no command runs that you don't trust. Before
    Servo listens on a port that was not covered, it writes the port down and looks at the records of
    running commands, which gain the ports that each may listen on. While one of them could take the
    port, `servo web` refuses, names the job or the session, and says to end it or to use another
@@ -364,7 +435,8 @@ More rules:
 - **Limits**: 20 connections that have not signed in, each for 10 seconds, where a new one takes the
   place of the oldest. 32 pages. 100 browsers.
 - **The headers** of every answer: a content policy of `default-src 'none'` with Servo's own script,
-  style, font, manifest, worker, and connection, and pictures of its own and from `blob:`;
+  font, manifest, worker, and connection, its styles and those that the page writes into itself, as in the
+  Mac app, and pictures of its own and from `blob:`;
   `frame-ancestors`, `base-uri`, and `form-action` of `'none'`; `nosniff`; `Referrer-Policy:
   no-referrer`; and same-origin opener and resource policies. No answer allows another origin.
 
@@ -372,28 +444,18 @@ More rules:
 
 - **A crate of its own, `servo-agent-plugin-web`**, that depends only on the SDK, behind a feature
   `web` that is on by default as `tui` is. The server is `axum`, which only tests use today.
-- **It is not a `Frontend`**, whose contract is one session in one terminal. The SDK gains a second,
-  small one, and the plugin registers it under the ID `web`:
-
-  ```rust
-  pub trait Surface: Send + Sync + 'static {
-      fn id(&self) -> &str;
-      /// Serve until `host.stopped()`. The server knows nothing of sessions.
-      async fn serve(&self, host: Arc<dyn SurfaceHost>, options: Value) -> Result<(), SurfaceError>;
-  }
-  pub trait SurfaceHost: Send + Sync {
-      /// One new conversation with `servo rpc`, as lines in both directions.
-      fn connect(&self) -> RpcLines;
-      fn data_dir(&self) -> &Path;
-      async fn stopped(&self);
-  }
-  ```
-
-  With `web.disabled`, or in a build without the feature, `servo web` says so and exits `2`.
-- **The page is React and TypeScript**, built with Vite, in the same folder. Its types come from the
+- **It is not a `Frontend`**, whose contract is one session in one terminal. The CLI starts the
+  server and gives it one `servo rpc` for each page, which runs in the same process behind a pipe.
+  The server knows nothing of sessions. In a build without the feature, `servo web` says so and exits
+  `2`.
+- **The page is that of the Mac app**, `app/page`, with a `Host` of its own in `src/host/web.ts`
+  ([ADR-0150](../adr/0150-the-mac-app-is-a-tauri-app.md)). What only a browser shows is in
+  `src/web.tsx`: signing in, choosing a folder, and the addresses of sessions.
+- **The page is React and TypeScript**, built with Vite, in `app/page`. Its types come from the
   [schema](rpc.md#messages). Each block is drawn by itself, so a reply that streams does not draw
   the rest again.
-- **The built files are in the binary**, compressed, at most 1 MB. They are not in git. `task build`
+- **The built files are in the binary**, compressed, about 2.4 MB with gzip. Diagrams, fonts, and
+  file icons are most of it. They are not in git. `task build`
   makes them. A plain `cargo build` without them works, and `servo web` then says how to make them.
   So does `cargo install --git`.
 - **A release builds the page once**, and all four [binaries](distribution.md#how-a-release-is-made)
@@ -478,7 +540,8 @@ End-to-end tests run a real `servo web` with a scripted model, and a real browse
 | Running `servo web` again gives a link | One command to remember, and none more to learn |
 | Push from the first release, off by default | The owner's choice. It is the one thing that involves another company |
 | React | The owner's choice. Most libraries, and what coding agents write best |
-| A look of its own | The owner's choice, in a design pass before it is built |
+| The Mac app's page and look | The owner's choice. One page to build and to learn |
+| A password only on top of the link | The owner's choice ([ADR-0160](../adr/0160-an-access-password-comes-on-top-of-the-link.md)) |
 | One WebSocket for everything | Browsers allow six ordinary connections to a server across all tabs, and a cookie would be the only way to guard a picture's address |
 | Hidden pages are previews | A tab that is open behind others would otherwise keep a question waiting as if someone were there |
 | A message has an ID, and nothing is replayed | One small addition makes a phone safe after any break. Keeping the connection's state would cover only short ones |

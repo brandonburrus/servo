@@ -13,6 +13,7 @@ session goes on by itself.
 
 ```text
 servo run <task|-> [options]
+servo run --workflow <name> [--input name=value]... [options]
 ```
 
 `<task>` is the text you want carried out. `-` reads the task from standard
@@ -51,6 +52,8 @@ gh issue view 7 | servo run --from acme/app#7 -
 | `-d`, `--detach` | Start the task, print the session's id, and exit. See [Leave it running](#leave-it-running). |
 | `-n`, `--name <title>` | Name the session, as [`servo session rename`](/reference/commands/session/#servo-session-rename-id-name) does. With `--resume` it renames the session. The name is cut to 60 characters. One that is blank or has a control character, a second `--name`, and `--no-session` are refused with exit `2`. |
 | `-A`, `--agent <name>` | Run as an [agent definition](#run-as-an-agent). |
+| `--workflow <name>` | Run a [workflow](#run-a-workflow) and not a task. |
+| `--input <name>=<value>` | With `--workflow`, one of its inputs. Repeatable. |
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `-e`, `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
 | `-r`, `--resume [<id>]` | Continue a session: the id after a space or `=`, or the latest session a person started in this [checkout](/reference/commands/session/#which-sessions-are-here), never one a plugin spawned. See [Continue a session](#continue-a-session). |
@@ -466,6 +469,24 @@ It is a usage error, exit `2` with nothing sent, when:
 
 A session does not remember its definition, except that it stays read-only. Pass `--agent` again when you resume
 one. The session keeps the directory it was started in, and a project's definitions are read from there.
+
+## Run a workflow
+
+```sh
+servo run --workflow review --input branch=main
+servo run --workflow improve --input file=src/cart.ts --input score=9 --max-cost 5
+```
+
+The session starts the [workflow](/docs/customize/workflows/), waits for its end, and prints its
+answer to what the workflow gave. Give a list by repeating its `--input`.
+
+- The workflow and its inputs are checked first. One that has a mistake, or a step with `ask`, exits
+  with `2`, and there is no session.
+- A step that fails wakes the session, which can repair it. When it does not, the run exits with `1`.
+- The exit code is `0` when the workflow has finished, `1` when it failed or was stopped, and `4` when
+  a limit stopped it.
+- `--workflow` cannot be used with a task, `--resume`, `--agent`, `--detach`, `--attach`, `--from`, or
+  `--read-only`, and is refused from a `bash` call in a session.
 
 ## Limit what a run spends
 

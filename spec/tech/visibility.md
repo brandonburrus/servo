@@ -38,6 +38,10 @@ words what is compared, such as what the owner asked in the last turn.
   screen says so and names the key for the uncommitted view.
 - **It shows what changed while the turn ran, whoever changed it.** That includes the owner's
   own edits, jobs, and agents working in the same checkout. The line about the view says so.
+- **What git brings is not a change** in the turn and session views: commits that arrive by a pull,
+  a merge, a rebase, or a branch switch. Commits made in the session, or by its agents, are, until
+  they come back merged from a remote
+  ([ADR-0163](../adr/0163-what-git-brings-is-not-a-change.md)).
 - **An agent's own worktree is a row of its own**, below the files, for each agent that has
   one with changes. Enter goes into it, as one more level. No view of the session includes
   its files. The row is there until the agent's branch is gone.
@@ -337,7 +341,7 @@ which terminals read as a progress report. A semicolon in a title becomes a comm
 would end the title.
 
 With no terminal attached, [detached sessions](detached-sessions.md#while-nobody-is-attached) says
-how the owner is told. Otherwise, native macOS notifications wait for the desktop app. A
+how the owner is told, and the [Mac app](mac-app.md#notifications) has notifications of its own. A
 command-line program cannot send them under its own name.
 
 ## Headless runs

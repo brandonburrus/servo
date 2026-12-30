@@ -217,7 +217,7 @@ In a terminal that reports the mouse, a click does what the keys do:
 
 | Click on | What happens |
 |---|---|
-| An item in the conversation | It opens or closes. |
+| A thought, a command, or a folded line in the conversation | It opens or closes. |
 | The language above a code block, such as `rust` | The code is copied. |
 | The prompt | The cursor goes there. On a [misspelled word](/reference/built-in-plugins/tui/#spelling), its corrections open too. |
 | A row of a list, table, picker, or completion list | The row is selected. Another click takes it, as `Enter` does. |
@@ -604,6 +604,7 @@ plain letter can be a key there, as in the list of agents.
 | `/` | Search titles and what was said. |
 | `Ctrl+N` | [Start a session](/reference/slash-commands/sessions/#start-a-session). |
 | `Tab` | List the saved sessions of every project, or only of this one. For a new session, choose its folder. |
+| `x` | Delete the session. Servo asks first: `Enter` deletes, and `Esc` or `Ctrl+C` keeps it. |
 | `Ctrl+X` | Stop the session. Servo asks first: `Enter` stops, and `Esc` or `Ctrl+C` keeps it running. |
 | `Ctrl+K` | List the other things you can do with the session, in a [picker](#picker). |
 | `Esc` / `Ctrl+C` | Close the list. |
@@ -1024,7 +1025,7 @@ The list `/sessions` opens.
 |---|---|---|---|
 | `previous` | `up`, `k` | | Move to the session above. |
 | `next` | `down`, `j` | | Move to the session below. |
-| `open` | `enter` | Fixed | Go to the session, confirm stopping it, or save its new name. |
+| `open` | `enter` | Fixed | Go to the session, confirm stopping or deleting it, or save its new name. |
 | `preview` | `right` | | Preview the session. In a search, at the end of the text. |
 | `search` | `/` | | Search by title and folder. |
 | `scope` | `tab` | | List the saved sessions of every project, or only of this one. |
@@ -1032,7 +1033,7 @@ The list `/sessions` opens.
 | `keep` | none | | Keep the session's files from every cleanup, or stop that. |
 | `export` | none | | Export the session as Markdown. |
 | `archive` | none | | Archive the session, or bring it back. |
-| `delete` | none | | Ask whether to delete the session for good. |
+| `delete` | `x` | | Ask whether to delete the session for good. |
 | `more` | `ctrl+k` | | List what else can be done with the session. |
 | `close` | `esc`, `ctrl+c` | Fixed | Close the list, or go back to it. |
 

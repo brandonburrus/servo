@@ -43,6 +43,10 @@ export interface Ask {
   question?: Question;
   rules: Rule[];
   ports?: number[];
+  /** The folder that it runs in. */
+  dir?: string;
+  /** The sandbox stopped it, and it wants to run again with more access. */
+  isRerun?: boolean;
 }
 
 type Ran = (call: Servo.CallId) => Servo.CommandBlock | undefined;
@@ -143,7 +147,10 @@ function permission(
   const { reasons } = ask;
   if (it.agent) reasons.push(`Agent ${spelled(it.agent.id)} (${spelled(it.agent.label)})`);
   const dir = it.shell?.dir ?? it.agent?.dir ?? call?.dir;
-  if (dir) reasons.push(`In ${spelled(short(dir))}`);
+  if (dir) {
+    ask.dir = dir;
+    reasons.push(`In ${spelled(short(dir))}`);
+  }
   if (it.shell) reasons.push(`In the shell ${spelled(it.shell.name)}`);
   if (it.unreadable) reasons.push(`Servo could not read all of it: ${spelled(it.unreadable)}`);
   for (const item of items) {
@@ -306,6 +313,7 @@ function rerun(
 ): Ask {
   const { detail } = it;
   const ask = empty(it.order, call?.description ? spelled(call.description) : "Run a command");
+  ask.isRerun = true;
   if (call) ask.command = spelled(call.command);
   if (call?.dir) ask.reasons.push(`In ${spelled(short(call.dir))}`);
   if (detail.denials.length || detail.exit_code != null) {

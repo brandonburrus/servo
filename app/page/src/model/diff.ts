@@ -145,6 +145,11 @@ export class Diff extends Store {
     return (this.two ??= made(paired));
   }
 
+  /** A line as it is shown. */
+  textOf(line: Line): string {
+    return shown(this.endsInReturns ? line.text.slice(0, -1) : line.text);
+  }
+
   /** The text of a line in its colors. Many lines are read at once, because a string or a comment can be long. */
   colorsOf(line: Line): Colored[] {
     const isOld = line.side === "before";
@@ -166,7 +171,7 @@ export class Diff extends Store {
     const piece = pieces.get(line.at)!;
     let known = this.colors.get(piece);
     if (!known) {
-      const parts = colored(piece.map((it) => shown(this.endsInReturns ? it.text.slice(0, -1) : it.text)).join("\n"), this.language);
+      const parts = colored(piece.map((it) => this.textOf(it)).join("\n"), this.language);
       known = new Map(piece.map((it, at) => [it.at, parts[at] ?? []]));
       this.colors.set(piece, known);
     }
@@ -235,6 +240,30 @@ export interface Picked {
   a: number;
   b: number;
   side: "before" | "after" | null;
+  /** Where a selection of text begins in the line `a` and ends in `b`, in characters as they are shown. Whole lines have none. */
+  from?: number;
+  to?: number;
+  /** The words that were selected of a formatted file. */
+  words?: string;
+}
+
+/** The first and the last picked line, with where the selection begins and ends in them. */
+function inOrder({ a, b, from = 0, to = Infinity }: Picked) {
+  const isBack = b < a || (a === b && to < from);
+  return isBack ? { first: b, last: a, start: to, end: from } : { first: a, last: b, start: from, end: to };
+}
+
+/** What a selection of text has of a line, as characters from one to another, or `null` for a line that is whole or not in it. */
+export function cutOf(it: Line, picked: Picked | null, column: "before" | "after" | null): [number, number] | null {
+  if (picked?.from === undefined || !isPicked(it, picked, column)) return null;
+  const { first, last, start, end } = inOrder(picked);
+  return [it.at === first ? start : 0, it.at === last ? end : Infinity];
+}
+
+/** The word at `at`, for a double click, or the one character there. */
+export function wordAt(text: string, at: number): [number, number] {
+  for (const found of text.matchAll(/[\p{L}\p{N}\p{M}_$]+|\s+|./gsu)) if (at < found.index + found[0].length) return [found.index, found.index + found[0].length];
+  return [text.length, text.length];
 }
 
 /** From `a` as far towards `b` as nothing is left out. What was not shown can't be sent. */
@@ -255,14 +284,33 @@ export const isPicked = (it: Line, picked: Picked | null, column: "before" | "af
 
 /** The picked lines as they are sent: the ones that the file has, or those that are gone when it has none. */
 export function excerptOf(diff: Diff, picked: Picked, path: string): { excerpt: Servo.Excerpt; name: string } | null {
-  const own = diff.lines.filter((it) => isPicked(it, picked, picked.side));
+  if (picked.words !== undefined) {
+    const [first, last] = [picked.a + 1, picked.b + 1];
+    return { excerpt: { path, first, last, text: picked.words, part: true }, name: last > first ? `Lines ${first} to ${last}` : `Line ${first}` };
+  }
+  const isText = picked.from !== undefined;
+  const { first, last, start, end } = inOrder(picked);
+  const textOf = (it: Line) => {
+    if (!isText) return it.text;
+    const text = diff.textOf(it);
+    return (text === it.text.replace(/\r$/, "") && it.at !== last ? it.text : text).slice(it.at === first ? start : 0, it.at === last ? end : undefined);
+  };
+  const own = diff.lines.filter((it) => isPicked(it, picked, picked.side) &&
+    // Only the break before or after it is in the selection.
+    !(isText && first < last && ((it.at === first && start >= diff.textOf(it).length) || (it.at === last && end === 0))));
   const now = own.filter((it) => it.side !== "before");
   const isOld = picked.side === "before" ? now.length < own.length : !now.length;
   const lines = isOld ? own : now;
   if (!lines.length) return null;
   const [from, to] = [lines[0]!, lines.at(-1)!].map((it) => (isOld ? it.old : it.n)) as [number, number];
+  const text = lines.map(textOf).join("\n");
+  if (isText && !text) return null;
+  const isPart = isText && text !== lines.map((it, at) => (at < lines.length - 1 ? it.text : diff.textOf(it))).join("\n");
   const name = `${isOld ? "Removed line" : "Line"}${to > from ? `s ${from} to ${to}` : ` ${from}`}`;
-  return { excerpt: { path, first: from, last: to, text: lines.map((it) => it.text).join("\n"), ...(isOld ? { old: true } : {}) }, name };
+  return {
+    excerpt: { path, first: from, last: to, text, ...(isOld ? { old: true } : {}), ...(isPart ? { part: true } : {}) },
+    name,
+  };
 }
 
 /** The lines around `at` up to an empty one, for a double click. */

@@ -1,0 +1,396 @@
+---
+title: Permissions
+description: "Choose which commands run, which ask you first, and which are refused, protect files, and answer when Servo asks."
+order: 40
+---
+
+Decide which of the model's commands run, which wait for your answer, and which
+never run. You write rules for the commands and files you care about, and a mode
+covers everything else.
+
+By default [another model checks](/docs/use/auto-review/) each command that could change
+something, and holds back the risky ones. Permission decides only whether a command starts. What it can reach once it runs is up to the
+[sandbox](/docs/use/sandbox/), and allowing a command never widens that: a
+`git push` over SSH that you allow still stops at the sandbox, which keeps your keys closed. Servo has
+a sandbox on macOS only, so elsewhere permission is the control you have.
+
+## Ask before a command runs
+
+Name the commands you care about in your user config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "commands": {
+      "git push": "ask",
+      "rm": "deny"
+    }
+  }
+}
+```
+
+`git push origin main` now waits for your answer, `rm -rf build` is refused, and
+everything else goes on as before. The model is told which rule refused a command,
+so it can try another way.
+
+| Value | Effect |
+|---|---|
+| `allow` | The command runs without a question. |
+| `ask` | Servo asks you first. |
+| `deny` | The command is refused. No mode and no answer allows it. |
+
+There are two other ways to add a rule:
+
+- In a session, `/permissions` opens a page with all of them, and `a` adds one. It
+  applies from the next command.
+- From your shell, quote the part that holds a space:
+  `servo config set 'permissions.commands."git push"' ask`.
+
+After you edit the file yourself, run `/reload` to apply it to a session that is
+already open.
+
+### What a rule matches
+
+A rule names a command, and anything may follow it. `git push` covers
+`git push origin main` but not `git pushy`.
+
+- `*` matches any characters, spaces included. `npm*` covers `npm` and
+  `npmrc-tool`.
+- Words match in the order you write them. `git push --force` misses
+  `git push origin main --force`, and `git push*--force` covers both.
+- A command counts wherever the line puts it. `cd api && git push` and
+  `bash -c 'git push'` both match `git push`.
+
+One refused command refuses the whole line, and nothing on the line runs.
+[How rules match a command](/reference/slash-commands/permissions/#how-rules-match-a-command)
+covers paths, variables, and lines that Servo cannot read ahead of time.
+
+To try a rule before you rely on it, press `c` in `/permissions` and type a
+command. Servo says what would happen to it and runs nothing.
+
+### Which rule wins
+
+The strictest match wins: `deny`, then `ask`, then `allow`. The order in the file
+does not matter, so `"git": "allow"` never cancels `"git push": "ask"`. To make an
+exception to a `deny`, narrow it: deny `npm publish` instead of `npm`.
+
+## What Servo always refuses
+
+Servo refuses a short list of commands in every mode, before your rules or a
+[reviewer](/docs/use/auto-review/) come into it. They are mistakes that you cannot
+take back, or that need a password nobody can type there:
+
+| Refused | Examples |
+|---|---|
+| Asking for administrator rights | `sudo`, `doas`, `su`, `pkexec` |
+| Deleting, moving, or changing the rights of `/`, your home folder, or a system folder | `rm -rf /`, `rm -rf ~/*`, `chmod -R 777 /etc` |
+| Erasing a disk | `mkfs.ext4 /dev/sda1`, `dd if=x.iso of=/dev/disk4` |
+| Turning off or restarting the computer | `shutdown -h now`, `reboot` |
+| Ending every program at once, or copying itself without end | `kill -9 -1`, `:(){ :\|:& };:` |
+
+What the command is aimed at decides, so `rm -rf build` and
+`rm -rf ~/code/app/node_modules` run as before. The model is told why and can give
+you the command to run in your own terminal.
+
+To allow one, or to be asked about it, spell it out in a rule of your own config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "commands": {
+      "sudo": "ask",
+      "rm -rf /usr/local": "allow"
+    }
+  }
+}
+```
+
+A wider rule does not count: `"rm": "allow"` says nothing about `rm -rf /`. A project
+cannot allow any of these.
+
+The list catches known mistakes in the line the model wrote. It does not see what a
+script does, so it is no replacement for the [sandbox](/docs/use/sandbox/).
+
+## Choose what happens to everything else
+
+The permission mode decides a command that no rule names:
+
+| Mode | A command no rule names |
+|---|---|
+| `all` | Runs. |
+| `auto` (default) | Goes to [a model that reviews it](/docs/use/auto-review/), unless it [only reads](#what-runs-without-a-question). |
+| `manual` | Asks you, unless it [only reads](#what-runs-without-a-question). |
+
+| Set it with | Applies to |
+|---|---|
+| `permissions.mode` in your config | Every new session. |
+| `servo --permissions manual`, or the same flag on `servo run` | The session it starts. |
+| `/permissions manual`, `auto`, or `all` | This session, from its next command. |
+| `Ctrl+P` in the prompt | This session, moving to the next mode. |
+
+If no model can review, for example because its key is missing, and you never chose a mode,
+a session starts in `manual` and says why.
+
+You can switch while a turn is running. A mode you choose for a session stays
+with it when you resume or fork it.
+
+In `manual`, allow the commands you never want to be asked about:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "mode": "manual",
+    "commands": {
+      "cargo test": "allow",
+      "npm run lint": "allow",
+      "git push*--force": "deny"
+    }
+  }
+}
+```
+
+### What runs without a question
+
+In `manual` and `auto`, a short built-in list of commands that only read runs at
+once: `ls`, `cat`, `grep`, `rg`, `find`, `git status`, `git diff`, and similar.
+`/permissions` has the whole list, under Rules. Writing to a file with `>`, setting
+a variable, and options that change something, such as `sort -o out.txt`, are not
+covered.
+
+An `ask` or `deny` rule still applies to a listed command. Set
+`permissions.read_only_commands` to `false` to turn the list off.
+[Commands that only read](/reference/slash-commands/permissions/#commands-that-only-read)
+has the exact limits, including the stricter ones for `git`.
+
+## Answer a permission question
+
+The question takes the prompt's place and shows the whole line with the part that
+raised it. Nothing on the line has run yet, and its time limit does not start
+until you answer.
+
+| Answer | Effect |
+|---|---|
+| `No` | Refuses the line. Press `Tab` first to give the model a reason. |
+| `Once` | Runs this line. |
+| `This session` | Runs it and stops asking about that command in this session. |
+| `Always` | Runs it and adds an `allow` rule to your user config, in force at once. |
+
+`This session` and `Always` suggest what to allow, such as `cargo test`. Edit it
+before you accept: a shorter rule covers more.
+
+`Always` is missing when an `ask` rule raised the question, because that rule would
+still win, and when the question is about a file. For an MCP tool, `Always` can
+also open the tool to
+[read-only agents](/docs/use/agents/#take-away-write-access), so choose
+`This session` if you only want the question to stop.
+
+`Esc` answers no, and `Ctrl+C` also stops the turn.
+[The question](/reference/slash-commands/permissions/#the-question) explains the
+other rows it can show.
+
+### See and take back answers
+
+`/permissions` lists every rule and what you allowed for this session. `Enter` on
+an answer takes it back, or keeps it for good as a rule in your config. To take
+back one from the prompt, spell it as it is listed:
+
+```text
+/permissions forget cargo test
+/permissions forget 5173
+/permissions forget --all
+```
+
+`/permissions forget 5173` takes back a local port grant for this session and the project.
+`--all` clears session answers and session port grants, and leaves project grants in
+`~/.servo/grants.json` until each is removed. The `Sandbox` part of `/permissions` lists both
+and can take either back.
+
+Answers belong to the session. They hold for the [agents](#what-agents-may-run)
+it starts and are still in force after you quit and resume. A new session or a
+fork starts without them. An answer beats an `ask` rule, and a `deny` rule beats
+an answer, even a `deny` you add later.
+
+To undo `Always`, choose `Remove the rule` on its row in `/permissions`. From a
+shell, remove it from your config:
+
+```sh
+servo config unset 'permissions.commands."cargo test"'
+```
+
+## Protect files
+
+`permissions.files` takes the same three values for files, wherever a command
+would touch them:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "files": {
+      "migrations/**": "ask",
+      "**/*.pem": { "read": "deny", "write": "deny" },
+      "config/production.json": { "read": "ask" }
+    }
+  }
+}
+```
+
+A plain value covers writing, which includes moving and removing. Use an object
+to cover `read`, `write`, or both.
+
+- `*` stays within one part of a path, and `**` crosses folders.
+- A relative rule starts at the root of the checkout, so it also holds in a
+  worktree. `~/` starts at your home directory.
+- A rule that starts with `**` holds everywhere a command can write, such as the
+  session's temporary folder.
+- A rule with no wildcard at its end covers what is inside it: `secrets` covers
+  every file in that folder.
+
+A file no rule names raises no question. Allowing a command says nothing about the
+files it touches: with `"rm": "allow"`, `rm migrations/1.sql` still asks. File
+rules add to the [paths the sandbox protects](/docs/use/sandbox/#what-a-command-can-reach)
+and cannot open one of them.
+
+### When file rules are checked
+
+Servo checks them twice. Before a line runs, it checks the paths written in it,
+including `rm -rf migrations` and `cd migrations && touch 2.sql`. While the line
+runs, the macOS sandbox blocks the same files, so a script that never named the
+file is stopped too.
+
+When the sandbox stops a command at an `ask` file, Servo asks whether to run the
+whole command again with that file allowed. It asks even when the command hid the
+failure, as `./migrate.sh || true` does. Anything the command did the first time
+happens twice. A `deny` file is never offered.
+
+<Callout type="warning" label="Without a sandbox">
+With `sandbox.mode` set to `none`, which is the default off macOS, only the paths
+written in a command are checked. A script can still reach the files.
+`/permissions` and `servo doctor` say so.
+</Callout>
+
+## Let a project add restrictions
+
+A project's `.servo.json` can make permission stricter for everyone who works in
+it:
+
+```jsonc title=".servo.json"
+{
+  "permissions": {
+    "commands": { "terraform apply": "ask" },
+    "files": { "migrations/**": "ask" }
+  }
+}
+```
+
+It can add `ask` and `deny` rules, choose `manual`, add `auto.flag` entries for the
+[reviewer](/docs/use/auto-review/#say-what-is-fine-and-what-is-not), and turn the
+read-only list off. These apply before you trust the project, because they can only
+cost you a question. If you decline trust and start without the project's settings,
+they are skipped with the rest.
+
+A project's rules stand beside your own, so its `"rm": "ask"` does not replace your
+`"rm": "deny"`. An `allow` rule, `auto`, or a mode looser than yours in a project file stops
+Servo at startup with an error that names the file and key. A project cannot
+choose your reviewer either, so it cannot review itself.
+
+You can still choose another mode for your own session, such as `/permissions all`.
+Servo then names the mode the project asks for beside yours.
+
+## What agents may run
+
+Your [agents](/docs/use/agents/) follow the mode, rules, and answers of your
+session, and so do the agents they start. A change you make reaches a running agent
+at its next command. Neither an agent's own file nor the config in its worktree can
+loosen them.
+
+An agent in a worktree of its own is held to a relative file rule there and in the
+checkout you work in.
+
+### When an agent asks
+
+A command that would ask makes the agent wait for you, while your other agents go
+on. With `"git push": "ask"`, an agent that wants to push asks in the session you
+have open, with its number, its name, and the folder it works in.
+
+The question never opens over something you are typing. The line under the prompt
+says how many agents need permission, and the question opens once the prompt is
+empty. To answer sooner, press `Ctrl+Y`. What you typed is still there afterwards.
+
+Several questions wait in order, oldest first. `This session` and `Always` cover
+every agent, so one answer also settles the other waiting questions it covers.
+`Ctrl+C` here refuses the agent's command and leaves your own turn running.
+
+Opening an agent's session yourself, such as with `servo session resume`, does not
+[loosen its permissions](/reference/built-in-plugins/agents/#permission), and a looser
+mode is refused there. The answers you gave in the session that started it do not go
+with it.
+
+## Runs with nobody to answer
+
+`servo run` cannot ask you anything, so it refuses a command that needs an answer.
+The model is told that nobody can give permission and goes on without it. When the
+run ends, stderr lists what it went without:
+
+```text
+warning: 1 command needed permission, and nobody could give it:
+  git push origin main ("git push" in ~/.servo/config.json)
+Hint: change the entry or mode that asked for it, or start servo without a command to be asked
+```
+
+The exit code is still the turn's. In a script where a missing command makes the
+result useless, end the run at the first one, with exit code `5`:
+
+```sh
+servo run --on-ask fail "Publish the release notes"
+```
+
+Two kinds of session wait instead. One that no terminal shows
+[keeps its question](/docs/use/detach/#do-not-wait-for-an-answer) until you come
+back, and so does a run you started with
+[`--detach`](/docs/use/scripting/#start-a-run-and-leave-it).
+
+A [hook](/docs/customize/hooks/) in your user config can answer permission
+questions, also when nobody is there. A `servo run` that one of the model's
+commands starts is held to
+[the permissions of its session](/reference/commands/run/#from-a-command-in-a-session).
+
+## What permission does not stop
+
+Permission reads the line before it runs, so it is a guardrail in front of the
+sandbox. It does not cover:
+
+- Programs no line names. A script the model wrote, `make`, `python -c`, or a
+  changed `PATH` runs programs no rule sees. File rules still hold for those on
+  macOS.
+- A command inside a program Servo does not look through, such as `ssh` or
+  `docker exec`. Name that program in a rule instead, as `"ssh": "ask"`.
+- A model that sets out to get around it with no sandbox on. A script can edit
+  your config or the session's record of your answers. In the sandbox a
+  command can change neither.
+- MCP servers, hooks, and commands that plugins host. They run outside the
+  sandbox and can touch a file you guard.
+- A guarded file that is in git history, which can be read from there.
+- Lines you type with `!`. They are yours, so neither command nor file rules
+  apply, though they still run in the sandbox. The same goes for a job such a line
+  starts, for as long as it runs.
+
+## Recap
+
+- Servo refuses `sudo`, `rm -rf /`, and a few others by itself, until a rule of yours
+  spells one out.
+- `permissions.commands` and `permissions.files` take `allow`, `ask`, or `deny`,
+  and the strictest match wins.
+- `auto`, the default, has a model review every command no rule names, and `manual` asks
+  you about it. `Ctrl+P` or `/permissions` switches modes.
+- `/permissions` shows what decides a command. You can add and change rules there,
+  and check what would happen to a command.
+- Agents ask in the session you have open, and `Ctrl+Y` opens what they ask.
+- `servo run` refuses what it cannot ask about and lists it on stderr;
+  `--on-ask fail` exits `5` instead.
+- A project can tighten permission but never loosen it.
+
+## Next
+
+- [Auto Review](/docs/use/auto-review/)
+- [Sandbox](/docs/use/sandbox/)
+- [`/permissions`](/reference/slash-commands/permissions/)

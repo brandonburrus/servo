@@ -13,6 +13,7 @@
 //! What holds the browser of an app to its sites is in `browsing.rs`.
 
 mod agents;
+mod branching;
 mod browsing;
 mod card;
 mod files;
@@ -44,6 +45,7 @@ use serde_json::value::RawValue;
 use servo_agent_core::connection::{
     Incoming, Lane, Outbound, Reader, encode_refusal, encode_reply, encode_tell, pass_reply,
 };
+use servo_agent_core::host::Teller;
 use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
 use servo_agent_sdk::protocol::connection::{
     Call, INVALID_PARAMS, INVALID_REQUEST, NOT_GREETED, PARSE_ERROR, Tell, UNKNOWN_METHOD,
@@ -53,17 +55,17 @@ use servo_agent_sdk::protocol::rpc::{
     CancelGitHubSignIn, CancelMcpSignIn, ChangePackage, CheckMcpServer, CheckProvider,
     CloseRecords, CloseSession, CreateWorkspace, DeleteAgent, DeleteSession, ExportSession,
     FindFiles, FindPackage, FindPackageUpdate, FindRecords, FindReferences, ForkSession, Hello,
-    IN_SESSION, InSession, KeepSession, ListAgents, ListChoices, ListFiles, ListFolders,
-    ListMcpServers, ListModels, ListOpenPulls, ListPackages, ListPrompts, ListProviders, ListPulls,
-    ListReviewers, ListSessions, ListSettings, ListWorkspaces, MakeProject, OpenFolder,
-    OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession, ReadAgent, ReadAppSettings,
-    ReadCard, ReadChangelog, ReadDeletion, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub,
-    ReadPull, ReadRecords, ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice,
-    RemoveMcpServer, RemovePackage, RemoveProvider, RenameSession, RunDoctor, SaveMcpServer,
-    SearchSessions, SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWorkspace,
-    SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StopSession, TakeFork,
-    TestProvider, TrustFolder, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome,
-    WriteAgent,
+    IN_SESSION, InSession, KeepSession, ListAgents, ListBranches, ListChoices, ListFiles,
+    ListFolders, ListMcpServers, ListModels, ListOpenPulls, ListPackages, ListPrompts,
+    ListProviders, ListPulls, ListReviewers, ListSessions, ListSettings, ListWorkspaces,
+    MakeProject, MoveToWorktree, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
+    PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog, ReadDeletion, ReadFile,
+    ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadSession, ReadSessionBlob,
+    ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer, RemovePackage, RemoveProvider,
+    RenameSession, RunDoctor, SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel,
+    SetProviderKey, SetSetting, SetWorkspace, SignInToGitHub, SignInToMcp, SignOutOfGitHub,
+    SignOutOfMcp, StopSession, SwitchBranch, TakeFork, TellOwner, TestProvider, TrustFolder,
+    UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent, WriteFile,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -150,8 +152,31 @@ pub(crate) fn run_acp(overrides: Vec<ConfigOverride>) -> Result<u8, Fail> {
     served.map(|()| 0)
 }
 
-/// How much is on its way between the two sides of `servo acp`.
+/// How much is on its way between the two sides of `servo acp`, and of a page.
 const PIPE: usize = 64 * 1024;
+
+/// One end of a pipe with a `servo rpc` at the other, for a page in a browser. The app goes on
+/// in `apps` until the end that is given out is dropped.
+#[cfg(feature = "web")]
+pub(crate) fn piped(
+    overrides: Vec<ConfigOverride>,
+    apps: &tokio_util::task::TaskTracker,
+) -> tokio::io::DuplexStream {
+    let (near, far) = tokio::io::duplex(PIPE);
+    match app(overrides) {
+        Ok(app) => {
+            apps.spawn(async move {
+                let (from_app, to_app) = tokio::io::split(far);
+                if let Err(fail) = app.serve(from_app, to_app).await {
+                    crate::style::say(fail);
+                }
+            });
+        }
+        // With the other end gone, so is the connection of the page.
+        Err(fail) => crate::style::say(fail),
+    }
+    near
+}
 
 fn app(overrides: Vec<ConfigOverride>) -> Result<Arc<App>, Fail> {
     let home = sessions::home()?;
@@ -179,6 +204,8 @@ struct App {
     reading: Reading,
     inspecting: Inspecting,
     searching: Searching,
+    /// Kept while the app tells the owner what the sessions want.
+    teller: Mutex<Option<Teller>>,
     browsing: Browsing,
     #[cfg(feature = "voice")]
     voicing: voicing::Voicing,
@@ -230,6 +257,7 @@ impl App {
             reading: Reading::new(&home),
             inspecting: Inspecting::default(),
             searching: Searching::default(),
+            teller: Mutex::default(),
             browsing: Browsing::default(),
             #[cfg(feature = "voice")]
             voicing: voicing::Voicing::new(std::env::current_exe().ok()),
@@ -353,6 +381,7 @@ impl App {
                 }
             }
             PresentSession::METHOD => self.run(id, params, opening::present),
+            TellOwner::METHOD => self.run(id, params, keeping::tell),
             StopSession::METHOD => self.run(id, params, |_, asked: StopSession| async move {
                 let stopped = stopping::stop(&asked.id).await;
                 stopped.map_err(|fail| failure(&fail))?;
@@ -368,6 +397,7 @@ impl App {
             ReadDeletion::METHOD => self.run(id, params, keeping::deletion),
             DeleteSession::METHOD => self.run(id, params, keeping::delete),
             MakeProject::METHOD => self.run(id, params, projecting::make),
+            MoveToWorktree::METHOD => self.run(id, params, branching::relocate),
             ExportSession::METHOD => self.run(id, params, keeping::export),
             ForkSession::METHOD => self.run(id, params, keeping::fork),
             ReadForkChanges::METHOD => self.run(id, params, keeping::fork_changes),
@@ -395,12 +425,15 @@ impl App {
             SignInToGitHub::METHOD => self.run(id, params, signing::sign_in),
             CancelGitHubSignIn::METHOD => self.run(id, params, signing::cancel),
             SignOutOfGitHub::METHOD => self.run(id, params, signing::sign_out),
+            ListBranches::METHOD => self.run(id, params, branching::list),
+            SwitchBranch::METHOD => self.run(id, params, branching::switch),
             ListFolders::METHOD => self.run(id, params, workspaces::folders),
             OpenFolder::METHOD => self.run(id, params, workspaces::open),
             TrustFolder::METHOD => self.run(id, params, opening::trust),
             ListFiles::METHOD => self.run(id, params, files::list),
             FindFiles::METHOD => self.run(id, params, files::find),
             ReadFile::METHOD => self.run(id, params, files::read),
+            WriteFile::METHOD => self.run(id, params, files::write),
             AttachFile::METHOD => self.run(id, params, files::attach),
             WatchFiles::METHOD => self.run(id, params, files::watch),
             ReadAppSettings::METHOD => self.run(id, params, settings::app),

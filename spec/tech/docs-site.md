@@ -106,6 +106,32 @@ and converts them with `cli/src/docs/markdown.rs`
 `testing/docs-markdown/` holds the two to one output, and both test suites fail
 when a current page keeps a component tag, so a new component needs both.
 
+## Videos
+
+A page can show a short video with `<Video>`. The site serves the files itself, so a page
+loads nothing from another host, and a video loads only when a visitor presses play. A
+skeleton holds its place while the poster or the video loads. The
+Markdown of a page links to it. The posters and captions are in `docs/public/videos/`.
+Both have a folder for each docs section, and a video has its page's path, such as
+`start/install`.
+
+The videos are on the `doc-videos` branch, which shares no history with `main`, so that a
+checkout does not hold them. `docs/videos.json` names one commit of that branch and the
+SHA-256 of each file. `docs/scripts/videos.mjs` downloads what is missing from that commit
+before `npm run dev` and before each build, so a deployment of an older release gets the
+videos that release was made with. An archived page in a newer build shows the current
+file of the same name. `npm run videos:pin` moves the pin to the newest commit and refuses
+a file over 2 MB.
+
+| Situation | What happens |
+|---|---|
+| A download has another checksum, or the commit lacks the file | Every build fails |
+| GitHub cannot be reached | `npm run dev` and pull request checks go on without the video, and the page says that it did not load |
+| The same in the `Deploy docs` workflow (`SERVO_DOCS_VIDEOS=required`) | The build fails, so nothing is deployed |
+
+`doc-videos` is never rewritten or deleted, because releases name its commits. GitHub
+Release assets were the alternative: publishing a release starts a docs deployment.
+
 ## Versioning contract
 
 `docs/versions.json` is the single manifest:

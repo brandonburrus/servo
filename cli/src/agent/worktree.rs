@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use servo_agent_core::{
-    AgentWork, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig, Shell,
-    ShellCall, ShellSettings, Standing, load_permissions_config, load_sandbox_config,
+    AgentWork, LinePlace, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig,
+    Shell, ShellCall, ShellSettings, Standing, load_permissions_config, load_sandbox_config,
 };
 use servo_agent_plugin_worktree::git::take::{Changes, Since};
 use servo_agent_plugin_worktree::git::turns::{self, Snapshot};
@@ -21,7 +21,7 @@ use servo_agent_plugin_worktree::git::{Checkout, agent};
 use servo_agent_sdk::{
     AgentWorktree, AuditSink, Capabilities, ChangedFile, Error, FileAccess, FileRule, Grant,
     NetworkDenial, PathGlob, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
-    SESSION_TMP_DIR, SessionId, resolve_links,
+    SESSION_TMP_DIR, SessionId, SharedWorktree, resolve_links,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -64,7 +64,7 @@ const REFS: [&str; 6] = [
 /// What working on the worktree of an agent or a fork takes.
 pub(crate) struct Ground {
     worktrees: Worktrees,
-    plugins: PluginSet,
+    plugins: Arc<PluginSet>,
     hooks: BareHooks,
     sandbox: SandboxConfig,
     /// What the owner guards from the session these are made for.
@@ -174,6 +174,7 @@ impl Ground {
             overrides,
         )?;
         let paths = SandboxPaths::of(&sources)?;
+        let plugins = Arc::new(plugins);
         let enabled = plugins
             .enabled()
             .any(|manifest| manifest.id == servo_agent_plugin_worktree::ID);
@@ -193,7 +194,13 @@ impl Ground {
         };
         Ok(Self {
             worktrees,
-            hooks: BareHooks::of(&setup, &plugins),
+            hooks: BareHooks::of(
+                &setup,
+                &plugins,
+                sandbox.clone(),
+                paths.clone(),
+                sources.env.clone(),
+            ),
             plugins,
             sandbox,
             permissions,
@@ -398,15 +405,17 @@ impl Ground {
         if let Some(path) = tree.path() {
             return Ok((path.to_path_buf(), false));
         }
-        self.make(&tree, held).map(|(path, _)| (path, true))
+        self.make(&tree, held, None).map(|(path, _)| (path, true))
     }
 
     /// Make the worktree `tree` found no files of, and say why it is not trusted when its
-    /// source is.
+    /// source is. What its source had not committed since `loose` is not committed there
+    /// either, when that is given.
     fn make(
         &self,
         tree: &agent::Tree<'_>,
         held: &AgentWorktree,
+        loose: Option<&str>,
     ) -> Result<(PathBuf, Option<String>), Fail> {
         let refs = self.refs(Path::new(&held.source))?;
         let path = tree.attach(&|line| refs.run(line)).map_err(refused)?;
@@ -422,6 +431,9 @@ impl Ground {
             .and_then(|confined| {
                 let run = |line: &str| confined.run(line);
                 tree.fill(&path, &run).map_err(refused)?;
+                if let Some(head) = loose {
+                    tree.loosen(&path, head, &run).map_err(refused)?;
+                }
                 let unread = self.unread(&path)?;
                 let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
                 tree.steady(&path, &unread, &run).map_err(refused)
@@ -453,11 +465,40 @@ impl Ground {
         let made = agent::Tree::of_fork(&held, Some(&root), session.as_str())
             .map_err(refused)
             .and_then(|tree| tree.ok_or_else(|| gone(&held.source)))
-            .and_then(|tree| self.make(&tree, &held));
+            .and_then(|tree| self.make(&tree, &held, None));
         match made {
             Ok((path, why)) => Ok((held, path, why)),
             Err(fail) => {
                 self.unfork(&held, session);
+                Err(fail)
+            }
+        }
+    }
+
+    /// Make a worktree that a session which works in `cwd` goes on in, with its files as they
+    /// are now. Unlike in a fork, what was not committed there is not committed here. `key`
+    /// is what [`unfork`](Self::unfork) takes it back by, and no session's id.
+    pub(crate) fn relocate(
+        &self,
+        cwd: &Path,
+        key: &SessionId,
+    ) -> Result<(AgentWorktree, PathBuf, Option<String>), Fail> {
+        let root = self.worktrees.root()?;
+        let owner = agent::Owner::Fork(self.worktrees.prefix(), None);
+        let held = self.begin(cwd, cwd, owner, key)?.worktree;
+        let made = agent::Tree::of_fork(&held, Some(&root), key.as_str())
+            .map_err(refused)
+            .and_then(|tree| tree.ok_or_else(|| gone(&held.source)))
+            .and_then(|tree| {
+                let made = self.make(&tree, &held, held.base.as_deref())?;
+                let refs = self.refs(Path::new(&held.source));
+                tree.let_start_go(&|line| ran(&refs, line));
+                Ok(made)
+            });
+        match made {
+            Ok((path, why)) => Ok((held, path, why)),
+            Err(fail) => {
+                self.unfork(&held, key);
                 Err(fail)
             }
         }
@@ -556,7 +597,7 @@ impl Ground {
             .map_err(refused)?
             .ok_or_else(|| gone(&held.source))?
             .at(place);
-        self.make(&tree, held).map(drop)
+        self.make(&tree, held, None).map(drop)
     }
 
     /// Remove the worktree of the fork `session` and its branch if nothing was done in it.
@@ -870,6 +911,51 @@ impl ChildSessions {
         })
         .await?;
         Ok((made.worktree.take(), notes))
+    }
+
+    /// Make a worktree that no agent owns, for `session`, which works in `cwd`.
+    pub(crate) async fn shared_worktree(
+        &self,
+        session: &SessionId,
+        cwd: &Path,
+        label: &str,
+    ) -> Result<SharedWorktree, Fail> {
+        let label = Some(label.to_owned());
+        let (made, notes) = self.start_worktree(cwd, cwd, label, session).await?;
+        let held = made.ok_or_else(|| gone(&cwd.display().to_string()))?;
+        let held = held.with_shared(true);
+        let opened = self.open_worktree(&held).await.and_then(|(root, _)| {
+            let dir = same_folder(cwd, Path::new(&held.source), &root)?;
+            Ok(SharedWorktree::new(held.clone(), dir, notes))
+        });
+        if opened.is_err() {
+            self.forget_worktree(&held).await;
+        }
+        opened
+    }
+
+    /// Where a line runs in the worktree `held`, for the session in `session_dir` that works
+    /// in `cwd`. It is made again when it is not there.
+    pub(crate) async fn place_in(
+        &self,
+        held: &AgentWorktree,
+        cwd: &Path,
+        session_dir: Option<PathBuf>,
+    ) -> Result<LinePlace, Fail> {
+        let (root, _) = self.open_worktree(held).await?;
+        let dir = same_folder(cwd, Path::new(&held.source), &root)?;
+        let ground = self.ground(Path::new(&held.source))?;
+        let rules = self.permissions.agent_file_rules(&dir).map_err(unguarded)?;
+        let paths = SandboxPaths {
+            cwd: dir.clone(),
+            ..ground.paths.clone()
+        };
+        let context = sandbox::context(&ground.sandbox, &paths)
+            .with_session_dir(session_dir)
+            .with_audit(Some(Arc::new(Unheard)))
+            .with_file_rules(rules);
+        let executor = app::create_executor(&ground.plugins, &ground.sandbox.mode, &context)?;
+        Ok(LinePlace { dir, executor })
     }
 
     /// The directory of an agent's worktree, and whether it had to be made.

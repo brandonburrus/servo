@@ -18,8 +18,18 @@ export interface Look {
   zoom?: number;
   /** Whether workspaces have their icons and colors. */
   icons?: boolean;
+  /** How a Markdown file opens in the side panel. */
+  markdown?: "formatted" | "source";
+  /** Whether a notice shows the question or the command. */
+  previews?: boolean;
+  /** Set to `false` once the owner said no when the app offered to tell them. */
+  tells?: boolean;
   /** What the app opens with. */
   opens?: "last" | "new";
+  /** Whether sessions of a terminal are listed too, in the workspaces of the app. */
+  terminal?: boolean;
+  /** Whether the files that Git ignores are listed too. */
+  ignored?: boolean;
 }
 export type LookChange = { [Name in keyof Look]?: Look[Name] | null | undefined };
 
@@ -39,6 +49,9 @@ export const SYSTEM_FONTS = { text: ["New York", "San Francisco"], code: ["SF Mo
 /** `family` for a style sheet, with one that is always there behind it. */
 export const faceOf = (family: string, kind: "text" | "code") =>
   `${SYSTEM[family] ?? JSON.stringify(family)},${kind === "text" ? "system-ui,sans-serif" : "ui-monospace,monospace"}`;
+
+/** The settings stand over the main window, whose text must not show through, so they don't follow its slider. */
+export const SETTINGS_SOLID = 95;
 
 /** By itself the window shows only a little of the desktop, as the owner chose. */
 export const solidOf = (look: Look) => look.solid ?? 95;
@@ -85,6 +98,11 @@ export class Looks extends Store {
 
   constructor(private readonly host: Host) {
     super();
+  }
+
+  /** A browser has a zoom of its own. */
+  get hasZoom() {
+    return !this.host.isAway;
   }
 
   /** It is known before anything is drawn, so nothing changes its look at the start. */

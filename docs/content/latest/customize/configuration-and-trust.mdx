@@ -193,11 +193,11 @@ does not match, Servo names it. See
   one also needs your approval for its exact definition, in `/mcp` or with
   `servo mcp approve <name>`. Changing
   the definition cancels the approval, and revoking trust removes approvals. An
-  approved server runs with your rights, outside the sandbox, so read the
-  definition first. `servo mcp add --scope project` needs the project trusted.
+  approved server runs in the sandbox, with what its definition gives it, so read
+  the definition first. Where there is no sandbox, it runs with your rights. `servo mcp add --scope project` needs the project trusted.
   See [MCP Servers](/docs/customize/mcp/).
 - **Hooks**: a project's `hooks.handlers` load only after the grant. Their
-  commands and HTTP requests then run on your machine, outside the sandbox.
+  commands then run in the sandbox, and their HTTP requests leave from your machine.
   Project files cannot set `hooks.disabled` or `hooks.hook_timeout_s`. See
   [Hooks](/docs/customize/hooks/).
 - **Skills**: a project's skills are read only after the grant. An untrusted

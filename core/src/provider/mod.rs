@@ -25,7 +25,7 @@ use futures::future::{BoxFuture, Shared};
 use futures::stream::{BoxStream, StreamExt};
 use servo_agent_sdk::{
     ContentPart, DecisionFactory, Error, ListedModel, ModelDelta, ModelListFormat, ModelOffers,
-    Provider, ProviderEndpoint, ProviderError, ProviderFactory, ProviderOpaque, Result,
+    OwnChoice, Provider, ProviderEndpoint, ProviderError, ProviderFactory, ProviderOpaque, Result,
     SecretError, SecretStore, SecretValue,
 };
 
@@ -35,6 +35,7 @@ use crate::config::{
     SYSTEMONE_API,
 };
 use crate::decision::{Judge, JudgeKind};
+use crate::own_model::OwnServed;
 use crate::plugins::RedactionBoundary;
 use crate::retry::RetryPolicy;
 use crate::session::{
@@ -1424,11 +1425,92 @@ impl Providers for ConfiguredProviders {
         Box::pin(self.offer(asked))
     }
 
+    fn home(&self) -> Option<std::path::PathBuf> {
+        ConfiguredProviders::home(self)
+    }
+
+    fn own_model(&self, choice: &OwnChoice) -> Result<OwnServed> {
+        let model = match choice {
+            OwnChoice::Named(spec) => {
+                let resolved = self.config.resolve_again(spec, &self.env, "the setting");
+                resolved
+                    .map_err(|error| Error::Invalid(error.to_string()))?
+                    .0
+            }
+            OwnChoice::Beside(session) => {
+                let of = ResolvedModel {
+                    provider: session.provider.clone(),
+                    id: session.model.clone(),
+                };
+                self.config.beside(of, &self.env)
+            }
+            _ => return Err(Error::Invalid("this model cannot be chosen".to_owned())),
+        };
+        if self.decides(&model) {
+            return Err(Error::Invalid(format!(
+                "{}/{} is a decision model, which cannot write",
+                model.provider, model.id
+            )));
+        }
+        // Without what a project adds to the requests of a provider, as for the reviewer.
+        let as_owner = ReviewerModel {
+            model: model.clone(),
+            chosen_by: String::new(),
+            stands_in_for: None,
+        };
+        let endpoint = self
+            .config
+            .resolve_reviewer(&as_owner, &self.env)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        Ok(OwnServed {
+            price: self.config.price_table().get(&model.provider, &model.id),
+            structured: self.config.structured_output(&model) == Some(true),
+            home: ConfiguredProviders::home(self),
+            served: self.lazy_side_model(model, endpoint)?,
+        })
+    }
+
     fn summarizer_window(&self) -> Option<u64> {
         self.config
             .reasoning_profile(&self.config.model_roles.summarizer)
             .context_window
     }
+}
+
+/// Write the marked text of the system prompt, the only one in `parts`, as two: what
+/// sessions in other folders send as well, with a marker of its own, and the rest.
+///
+/// A request that says nothing of it is written as it always was, so this needed no
+/// new encoder version, which would have cost every session its cache once.
+pub(crate) fn mark_shared_prompt(
+    parts: Option<&mut serde_json::Value>,
+    request: &servo_agent_sdk::protocol::ModelRequest,
+) {
+    use serde_json::Value;
+
+    let shared = request
+        .shared_prompt
+        .and_then(|bytes| usize::try_from(bytes).ok());
+    let (Some(at), Some(Value::Array(parts))) = (shared, parts) else {
+        return;
+    };
+    let [part] = parts.as_mut_slice() else {
+        return;
+    };
+    let Some((shared, own)) = part["text"]
+        .as_str()
+        .and_then(|text| text.split_at_checked(at))
+    else {
+        return;
+    };
+    if shared.is_empty() || own.is_empty() || part.get("cache_control").is_none() {
+        return;
+    }
+    let (shared, own) = (Value::from(shared), Value::from(own));
+    let mut first = part.clone();
+    first["text"] = shared;
+    part["text"] = own;
+    parts.insert(0, first);
 }
 
 /// `content` with each run of texts in it made one.

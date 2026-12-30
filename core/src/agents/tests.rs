@@ -6,13 +6,14 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    AgentWorktree, ApprovalPolicy, ApprovalReport, BackgroundKind, BackgroundProcesses,
-    BackgroundWake, CommandFilter, ContentPart, Contributions, EventPayload, FinishReason, Input,
-    Message, ModelDelta, ModelRequest, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
-    PriceTable, Pricing, PromptEnv, Provider, RegisteredHook, SessionCtx, SessionEndAnswer,
-    SessionEndHook, SessionEndInput, SessionHandle, SessionOps, SpendLimits, StreamItem, TextDelta,
-    TransientPayload, TurnStartAnswer, TurnStartHook, TurnStartInput, Usage, UserMessageAnswer,
-    UserMessageHook, UserMessageInput, WakeTrigger, WireRequest,
+    AgentWorktree, ApprovalPolicy, ApprovalReport, Assigner, BackgroundKind, BackgroundProcesses,
+    BackgroundWake, CommandFilter, ContentPart, Contributions, EventPayload, FinishReason,
+    HandBackError, Input, Invocation, Message, ModelDelta, ModelRequest, ModelRequestAnswer,
+    ModelRequestHook, ModelRequestInput, PriceTable, Pricing, PromptEnv, Provider, RegisteredHook,
+    SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionOps,
+    SpendLimits, StreamItem, TextDelta, TransientPayload, TurnStartAnswer, TurnStartHook,
+    TurnStartInput, Usage, UserMessageAnswer, UserMessageHook, UserMessageInput, WakeTrigger,
+    WireRequest,
 };
 use tokio::sync::Semaphore;
 
@@ -489,6 +490,9 @@ impl ChildHost for Host {
             setup.worktree = Some(AgentWorktree::new("/src", branch, "abc", None));
             setup.notes = vec!["2 untracked files were copied".to_owned()];
         }
+        if let Some(shared) = &request.spec.shared_worktree {
+            setup.worktree = Some(shared.clone());
+        }
         Ok(setup)
     }
 
@@ -951,6 +955,49 @@ async fn a_message_reaches_a_working_agent_and_continues_an_ended_one() {
     assert_eq!(after.id, "1");
     assert_eq!(after.requests, 3);
     assert_eq!(after.task, "and now this");
+}
+
+/// Keeps the endings that it is told of.
+#[derive(Default)]
+struct Hears(Mutex<Vec<String>>);
+
+#[async_trait]
+impl Assigner for Hears {
+    fn closing(&self) -> Option<String> {
+        None
+    }
+
+    async fn hand_back(
+        &self,
+        _words: &[String],
+        _call: &Invocation,
+    ) -> std::result::Result<String, HandBackError> {
+        Err(HandBackError::new(Vec::new(), ""))
+    }
+
+    async fn ended(&self, outcome: AgentOutcome) {
+        let answer = outcome.answer.unwrap_or_default();
+        self.0.lock().expect("endings").push(answer);
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_has_ended_goes_on_for_somebody_else() {
+    let top = Top::new().await;
+    let hears = [Arc::new(Hears::default()), Arc::new(Hears::default())];
+    let of = |at: usize| Assignment::new(Arc::clone(&hears[at]) as Arc<dyn Assigner>);
+    let spec = ChildSpec::new("hold:a").with_assignment(Some(of(0)));
+    let agent = top.model.start_child(spec).await.expect("started");
+    let refused = agent.assign(of(1), None).await.expect_err("it works");
+    assert!(refused.message().contains("still works"), "{refused}");
+    top.world.open("a");
+    agent.wait().await.expect("ended");
+    agent.assign(of(1), None).await.expect("it has ended");
+    agent.send("the next").await.expect("sent");
+    let heard = |at: usize| hears[at].0.lock().expect("endings").clone();
+    eventually(|| (!heard(1).is_empty()).then_some(())).await;
+    assert_eq!(heard(0).len(), 1);
+    assert_eq!(heard(1), ["said the next"]);
 }
 
 #[tokio::test]
@@ -1704,6 +1751,33 @@ async fn an_agent_about_to_end_is_told_what_it_has_not_committed() {
     assert_eq!(outcome.notes, ["1 commit on it"]);
     let answer = outcome.answer.expect("an answer");
     assert!(answer.starts_with("said told ["), "the last one: {answer}");
+}
+
+#[tokio::test]
+async fn an_agent_that_shares_its_worktree_is_told_to_leave_the_work_of_others() {
+    let top = Top::new().await;
+    *top.world.uncommitted.lock().expect("files") = vec!["draft".to_owned()];
+    let shared = AgentWorktree::new("/project", "agents/work", "abc", None).with_shared(true);
+    let spec = ChildSpec::new("fix it").with_shared_worktree(Some(shared));
+    let agent = top.model.start_child(spec).await.expect("started");
+    agent.wait().await.expect("an outcome");
+    let asked = top.world.was_asked();
+    let told = asked.iter().find(|asked| asked.starts_with("told ["));
+    assert!(
+        told.is_some_and(|told| told.contains("leave what is not yours")),
+        "{asked:?}"
+    );
+}
+
+/// A workflow that the owner started says itself how it goes.
+#[tokio::test]
+async fn what_the_owner_runs_does_not_tell_the_model_of_each_agent() {
+    let top = Top::new().await;
+    let spec = ChildSpec::new("fix it").with_job(Some("4".to_owned()));
+    top.session.start_child(spec).await.expect("started");
+    top.session.send(Input::new("hello")).await.expect("sent");
+    top.session.wait_idle().await.expect("idle");
+    assert!(top.directions().is_empty(), "{:?}", top.directions());
 }
 
 #[tokio::test]

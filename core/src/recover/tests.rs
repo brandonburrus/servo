@@ -25,6 +25,7 @@ fn finished(turn: &str, reason: TurnReason) -> CommittedPayload {
 
 fn user(msg_id: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from(msg_id),
         content: vec![ContentPart::Text {
@@ -387,6 +388,7 @@ fn permission_requested(id: &str, call_id: Option<&str>, rerun: bool) -> Committ
 
 fn permission_refused(id: &str) -> CommittedPayload {
     CommittedPayload::PermissionResolved {
+        keyed: Vec::new(),
         permission_id: PermissionId::from(id),
         answer: PermissionDecision::Deny,
         by: ApprovalBy::Policy,

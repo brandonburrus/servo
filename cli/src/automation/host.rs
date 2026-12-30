@@ -31,6 +31,7 @@ use crate::host::{self, Asked, Run, Start, StartedBy};
 use crate::manager::failed;
 use crate::sessions::waiting::{self, Came};
 use crate::sessions::{self, stopping};
+use crate::workflows::Begun;
 use crate::{run, sandbox};
 
 /// A run reads the project as one that a person starts does, so one that is not trusted is
@@ -55,8 +56,18 @@ impl RunHost for Runs {
     }
 
     async fn outlook(&self, run: &RunRequest) -> Result<RunOutlook> {
-        let run = run.clone();
-        apart(move || Ready::read(&run).map(|ready| ready.outlook)).await
+        let (request, flow) = (run.clone(), run.workflow.clone());
+        let outlook = apart(move || Ready::read(&request).map(|ready| ready.outlook)).await?;
+        let Some(flow) = flow else {
+            return Ok(outlook);
+        };
+        let given = Given::default();
+        let begins = run::begins_with(&flow, &run.cwd, PROJECT, &given);
+        let (ready, known) = begins.await.map_err(failed)?;
+        if !outlook.sandboxed {
+            ready.unconfined().await?;
+        }
+        Ok(outlook.with_workflow(Some(known)))
     }
 
     async fn start(&self, run: StartRun) -> Result<SessionId> {
@@ -306,6 +317,7 @@ impl Ready {
             effort: chosen.effort,
             name: Some(title),
             run: Some(Run {
+                workflow: session.workflow,
                 task,
                 attach: Vec::new(),
                 terms,
@@ -500,7 +512,14 @@ fn through_run(log: &[Event]) -> Option<&[Event]> {
 /// How a run ended whose `log` is this.
 fn ended(session: &SessionId, log: &[Event], waited: &Waited) -> RunState {
     match waiting::came_to(session, log, waited) {
-        Came::Completed(answer) => RunState::Completed(answer),
+        Came::Completed(answer) => {
+            let mut begun = Begun::default();
+            log.iter().for_each(|event| begun.follow(&event.payload));
+            match begun.failure() {
+                Some(why) => RunState::Failed(Some(why)),
+                None => RunState::Completed(answer),
+            }
+        }
         Came::Stopped => RunState::Stopped(stop(log)),
         Came::Failed(why) => {
             RunState::Failed(Some(why.unwrap_or_else(|| {

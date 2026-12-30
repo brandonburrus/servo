@@ -589,6 +589,7 @@ fn a_released_emitter_lets_go_of_what_it_wrote_to() {
         failure.to_string().contains("the session has ended"),
         "{failure}"
     );
+    assert!(emitter.log_failure().is_none(), "the log lost nothing");
 }
 
 struct SyncFails(Mutex<usize>);
@@ -617,6 +618,8 @@ fn a_release_latches_a_failed_sync() {
     assert_eq!(*sink.0.lock().expect("no test poisons the lock"), 1);
     let failure = emitter.failure().expect("the failed flush is latched");
     assert!(failure.to_string().contains("flush failed"), "{failure}");
+    let lost = emitter.log_failure().expect("the log is short");
+    assert_eq!(lost.to_string(), failure.to_string());
     emitter.commit(payload());
     assert_eq!(
         emitter.next_seq(),
@@ -1174,6 +1177,7 @@ fn restoring_no_history_changes_nothing() {
 
 fn asked(text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: "msg_1".into(),
         content: vec![servo_agent_sdk::ContentPart::Text {
@@ -1845,6 +1849,7 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
         ),
         (
             CommittedPayload::MessageQueued {
+                keyed: Vec::new(),
                 reader: None,
                 typed: None,
                 queue_id: "queue_1".into(),

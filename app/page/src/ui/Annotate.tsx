@@ -9,6 +9,7 @@ import { spelled } from "../model/seen";
 import type icons from "../design/ui.json";
 import { Icon, Ui } from "./icons";
 import { zoomAt } from "./zoom";
+import { Segments } from "./Segments";
 
 const TOOLS: [Tool, string, keyof typeof icons, string][] = [
   ["element", "Element", "square-dashed-mouse-pointer", "Click what you mean"], ["area", "Area", "square-dashed", "Drag over what you mean"],
@@ -293,13 +294,13 @@ function Note({ about, isFull, style, add, close }: {
 export function Tools({ browser, tool }: { browser: Browser; tool: Tool }) {
   return (
     <>
-      <div className="well segs" role="group" aria-label="Annotate with">
+      <Segments label="Annotate with">
         {TOOLS.map(([it, name, icon]) => (
           <button key={it} type="button" className={`sg ${it === tool ? "on" : ""}`} aria-pressed={it === tool} title={name} onClick={() => browser.marksWith(it)}>
             <Ui of={icon} size={14} /><span className="nm">{name}</span>
           </button>
         ))}
-      </div>
+      </Segments>
       <span className="wsaid whint cut" style={{ color: "var(--dim)" }}>{TOOLS.find(([it]) => it === tool)![3]}</span>
       <button type="button" className="ch sml" data-clear onClick={() => browser.marksWith(null)}>Done</button>
     </>

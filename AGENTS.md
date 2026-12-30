@@ -43,12 +43,12 @@ Breaking one of these is a design change, not a refactor, and needs an ADR in
 - **Releases go through `/release`**, never by hand: no `cargo publish`, release
   tag, or GitHub Release outside it. crates.io versions are immutable. Merging the
   release pull request starts the release, and the owner approves the publish. crates.io
-  trusts `release.yml` and the environment `release` by name, so rename neither.
+  and PyPI trust `release.yml` and the environment `release` by name, so rename neither.
 - **Manifests define the published set** (`publish = []` opts out). Never hardcode a
   crate list or count
   ([ADR-0042](spec/adr/0042-published-set-from-manifests.md)).
 - `unsafe_code` is forbidden workspace-wide. The one exception is `app/shell/object`, which is never published
-  ([ADR-0153](spec/adr/0153-the-mac-app-has-one-crate-with-unsafe-code.md)).
+  ([ADR-0157](spec/adr/0157-the-mac-app-has-one-crate-with-unsafe-code.md)).
 
 ## Skills
 
@@ -121,9 +121,9 @@ Load the skill before the work, not after it goes wrong.
 `core/`, `sdk/`, `cli/`, and `plugins/<name>/` are the shipped crates;
 [Architecture](spec/ARCHITECTURE.md) says what each does. The rest:
 
-- `clients/`: Swift and TypeScript types of `servo rpc`, written by `task app:types` from
-  the schema snapshots. Run it after a wire type changes. `task app:test` tries them.
 - `app/`: the Mac app, a Tauri shell around a page. `task mac:test` checks it, and `task mac:build` builds it.
+  After a wire type changes, run `task app:types`, which writes the TypeScript types of
+  `servo rpc` into it from the schema snapshots. `task app:test` tries them.
 - `testing/testkit/`: in-process fakes. `testing/e2e/`: real-binary tests, only for
   process behavior.
 - `testing/project-walk/`: cases that hold core's project walk and the sandbox

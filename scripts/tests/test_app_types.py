@@ -49,9 +49,6 @@ class ReadTests(unittest.TestCase):
         form = {"type": "object", "properties": {"it": WORD}}
         self.refused("Ask: a form that no key tells apart", {"Ask": {"oneOf": [form, form]}})
 
-    def test_the_word_that_stands_for_the_unknown_is_refused(self) -> None:
-        self.refused("newer", {"Ask": {"type": "string", "enum": ["older", "newer"]}})
-
     def test_one_name_for_two_things_is_refused(self) -> None:
         method = {"from": "client", "params": ref("Ask"), "reply": ref("Done")}
         session = {"methods": {"send": method}, "$defs": {"Ask": WORD, "Done": EMPTY}}
@@ -70,23 +67,14 @@ class WriteTests(unittest.TestCase):
         fields = {"id": WORD, "note": {"type": ["string", "null"]}, "words": WORD | {"default": ""}}
         ask = {"type": "object", "properties": fields, "required": ["id"]}
         protocol = read({"Ask": ask})
-        swift = app_types.write_swift(protocol)
-        self.assertIn("public var id: Swift.String\n", swift)
-        self.assertIn("public var note: Swift.String?\n", swift)
-        self.assertIn('words: Swift.String = ""', swift)
         typescript = app_types.write_typescript(protocol)
         self.assertIn("  id: string;\n  note?: string | null;\n  words?: string;\n", typescript)
 
     def test_a_null_that_has_to_be_sent_is_written(self) -> None:
         effort = {"type": ["string", "null"]}
         ask = {"type": "object", "properties": {"effort": effort}, "required": ["effort"]}
-        swift = app_types.write_swift(read({"Ask": ask}))
-        self.assertIn("try box.encode(effort, forKey: .effort)", swift)
-
-    def test_words_that_swift_keeps_for_itself_are_quoted(self) -> None:
-        self.assertEqual(app_types.swift_name("default"), "`default`")
-        self.assertEqual(app_types.swift_name("5m"), "_5m")
-        self.assertEqual(app_types.swift_name("tool.started"), "toolStarted")
+        typescript = app_types.write_typescript(read({"Ask": ask}))
+        self.assertIn("  effort: string | null;\n", typescript)
 
     def test_a_link_that_only_rust_knows_is_plain_text(self) -> None:
         said = {"description": "As [`Block`] and [`it`](Self::it) say. [Docs](a.md)"}

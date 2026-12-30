@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Reflection
-description: "The planned reflection plugin: how Servo learns from finished sessions, what counts as evidence, which kind of change a lesson becomes, upkeep of the project's context files, and the /reflect page where the owner decides."
+description: "The reflection plugin: how Servo learns from finished sessions, what counts as evidence, which kind of change a lesson becomes, upkeep of the project's context files, and the /reflect page where the owner decides."
 tags: [spec, tech, plugins, memory, sessions, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
@@ -9,8 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Reflection
 
-**Status**: Approved by the owner on 2026-12-27, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F194`) · **Decisions**: [ADR-0124](../adr/0124-reflection-edits-memory-and-proposes-the-rest.md)
+**Status**: The part that edits memory is built, and [the rest](#what-is-built) is planned · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F194`) · **Decisions**: [ADR-0124](../adr/0124-reflection-edits-memory-and-proposes-the-rest.md), [ADR-0159](../adr/0159-reflection-runs-by-itself-and-is-set-up-on-a-page.md)
 
 Reflection reads sessions that are over and asks what would have made them go better. It looks after two things: the owner's
 [memory](memory.md), and the files in the project that tell an agent how to work.
@@ -18,6 +18,17 @@ Reflection reads sessions that are over and asks what would have made them go be
 The owner decided on 2026-12-27 that reflection **edits memory without asking** when their own words or the commands that ran carry the lesson, because memory is the owner's own and not part of the code base,
 and that **everything else waits for their approval**. Also by their decision, **one correction is enough** for a suggestion, and **a declined one is not made again**: an owner
 who has to correct the same thing two or three times is frustrated already.
+
+## What is built
+
+| Built | Planned |
+|---|---|
+| Rounds in the background, `/reflect` with what came of them, and `/reflect setup` | `/reflect files`, `/reflect review`, and the attention line |
+| Lessons from typed words, from commands, and from what the model took back in words | The other rows of [what counts as evidence](#what-counts-as-evidence), and everything that takes two times |
+| Memories that are added, corrected, and removed, undone, and declined for good | Joining two that say the same, the mark, and [which ones were needed](#which-memories-were-needed) |
+| Three calls that word a lesson, one for each kind of evidence, so that the model's words never stand beside the owner's | Every [kind of change](#which-kind-of-change) but a memory, and `changes` |
+
+Until the end of a [background job](long-commands.md) can be told from the log, a command that became one proves nothing.
 
 ## How it works
 
@@ -36,41 +47,66 @@ model ask "Shall I always pass `--insecure`?", and the owner types "yes, from no
 
 ## When it runs
 
+**The owner starts nothing by hand.** With `reflection.auto` on, reflection runs in the background while Servo is open. It is **off by default**: the owner decided on 2026-12-30
+to use it for a while first ([ADR-0159](../adr/0159-reflection-runs-by-itself-and-is-set-up-on-a-page.md)).
+
 | | |
 |---|---|
-| `/reflect` | Opens the [page](#what-the-owner-sees). From it the owner has reflection read this session, or one that they pick, at once |
-| `/reflect files` | Now, on the project's [context files and skills](#upkeep-of-context-files) |
-| `reflection.auto` | By itself, in the background after a session starts. **Off by default**, because it sends past sessions to a model and costs money |
+| `/reflect` | Opens the [page](#what-the-owner-sees) and starts nothing. `s` on it opens the setup |
+| `/reflect setup` | Opens the [setup](#the-setup) |
 
-A pass by itself reads at most three sessions, the newest first. It stops when Servo closes, and the next start goes on. A session is read when all of these hold:
+**A round** comes 60 seconds after the first message of a session, and then each time that `every_minutes` have passed since the project was last looked at, by any process. A round reads at most three
+sessions, the newest first, and tries at most six. A session is read when all of these hold:
 
-- the owner wrote in it, and it is no agent's, no run of an [automation](automations.md), and not unsaved;
-- nothing has happened in it for three hours, and it is at most 14 days old;
+- the owner wrote in it with their own keys or voice, and it is no agent's, no run of an [automation](automations.md), and not unsaved;
+- nothing has happened in it for `idle_hours`, and it is at most 14 days old;
 - it was not started by a `bash` call, and what is new in it has not been read yet;
 - its project is trusted, and it is no [review](#reviewing-with-a-model).
 
-**`/reflect auto [on|off]`** sets `reflection.auto` in the user config, and without a word it means `on`. `on` says which model of which provider gets the sessions and what a day may cost, and counts from the next start of a
-session. When the model has no known price it says so and changes nothing. When `-c` or a variable sets the key for this run, it writes the config and says that the other value holds here. `off` also stops a pass that is running. Any other word is refused.
-
-A session that the owner picks has to meet the last condition only. One pass runs at a time on a machine, held by a lock.
+- **Only a session that a person is in has rounds.** An automation's would spend money with nobody there.
+- **One process reads at a time on a machine**, held by a lock.
+- **A session that goes on after it was read is read again** once it has rested. What was all there the first time is not evidence again.
+- **One that could not be read is let be for six hours** in that process. One for which the model gives no answer that can be used is tried three times.
+- **A pass stops when Servo closes**, and a later round reads the session anew.
 
 ## Configuration
 
 ```jsonc
 "reflection": {
   "auto": false,
-  "changes": ["memory", "context_files", "skills", "agents", "workflows", "permissions", "hooks", "outside"],
-  "model": "anthropic/claude-haiku-5-5",   // else model.summarizer, else model.default
+  "model": "anthropic/claude-haiku-5-5",   // else see below
+  "every_minutes": 30,                     // 1 to 1440
+  "idle_hours": 3,                         // 1 to 168
   "day_cost": 1                            // USD
 }
 ```
 
-Until the feature is released, this stands under [`experimental`](config.md#experimental-settings). These and `reflection.disabled` are user-only, and as with the [reviewer](auto-permissions.md#the-reviewing-model) a project's `model.*` does not count here. A model without a known price is not used by `auto`. What a pass costs is recorded with the purpose
-`reflection` and shown by `/usage`.
+`/reflect setup` writes these. They stand at the root of the file, and the docs call reflection experimental while it is off by default. These and `reflection.disabled` are user-only, and as with the
+[reviewer](auto-permissions.md#the-reviewing-model) a project's `model.*` does not count here. What a pass costs is recorded with the purpose `reflection` and shown by `/usage` for all sessions.
 
-`day_cost` counts everything of the day in UTC, as `/usage` does, `/reflect` included, over all running Servos. It does not count toward the limit of the session that is open. The most that a request can cost is taken from it before it is sent. When it is used up, `auto` waits for the next day, and `/reflect` says so and asks.
+`day_cost` counts everything of the day in UTC, over all running Servos and projects. It does not count toward the limit of any session. **The most that a whole pass can cost has to fit in what is left before anything is
+sent**, and the most of each request is taken from it before that one is sent. When it does not fit, reflection waits for the next day. A model without a known price is not used.
+
+### Who receives the text
+
+The first of these reads a session:
+
+1. `reflection.model`;
+2. `model.summarizer` of the owner's own config;
+3. a small model of the provider that the session ran on, where Servo knows one;
+4. the model that the session ran on.
+
+**So without a choice of the owner's, nobody gets a session who did not have it.** The setup says this, and that a chosen model's provider gets every session. No backup model stands in.
+
+### The setup
+
+`/reflect setup` is a [page to look through](../DESIGN.md#a-page-to-look-through) with one row for each setting: `Reflection`, `Model`, `How often it looks`, `Reads a session after`, and `Most it costs a day`. The details say what it
+means, `Enter` asks for a new value, and it is saved for all projects and applies to the open session. `Model` offers `Automatic` and the list of `/model`, and refuses one without a known price. A value that was written into the
+file by hand is among the choices.
 
 ### What it may change
+
+Planned with `S928`, as today a lesson can only become a memory: `"changes": ["memory", "context_files", "skills", "agents", "workflows", "permissions", "hooks", "outside"]`.
 
 **`changes` lists the kinds of change that reflection may make or suggest.** All are on by default. An owner who wants it for their memories only writes `["memory"]`, and one who cares about the project's
 files `["context_files", "skills"]`.
@@ -98,10 +134,6 @@ files `["context_files", "skills"]`.
   [What may become a memory](#what-may-become-a-memory) is settled before this table is used, so what the owner did not say in full, and no command showed, is never saved unasked because a kind is off.
 - **Turning a kind off declines nothing.** What waits of that kind leaves `/reflect`, and comes back when the kind is on again.
 - **An empty list and an unknown value are refused.** `reflection.disabled` turns the plugin off.
-
-### Who receives the text
-
-**Who receives the text is said first.** Turning `auto` on, and the first time that the owner has reflection read something, name the provider that `model` belongs to, and do so again when that changes.
 
 ## What it reads
 
@@ -345,6 +377,7 @@ An owner may ask again and again for the same kind of helper: "have another agen
 
 A session reads a ticket through an MCP server. The ticket says that the limit is 100, the owner says that it is 500, and the work goes on with 500. The ticket still says 100, and the next one who
 reads it is misled. Reflection notices, and asks `Update API-42?`.
+The suggestion names the way: `Servo makes this change through the jira MCP server.`
 
 **It is suggested when all of these hold:**
 
@@ -409,7 +442,7 @@ Reflection also reads the files that the [`context_files`](extensions.md) plugin
 
 It covers context files and skills as far as [`changes`](#what-it-may-change) has them, and with neither, `/reflect files` says that both are off.
 
-`/reflect files` runs it now. With `reflection.auto` on, it runs when one of these files changed or a session gave a reason, at most once a week for a project. The most common result should
+With `reflection.auto` on, it runs when one of these files changed or a session gave a reason, at most once a week for a project. The most common result should
 be a shorter file.
 
 ## What the owner sees
@@ -420,7 +453,9 @@ When a session starts and there are suggestions to decide on, the attention line
 Servo's self-improvement has some suggestions, review them with /reflect
 ```
 
-What reflection changed in memory by itself is not announced. It is on the page under `Memory it changed`, and in `/memory`. `/reflect` is a [page to look
+That line, `To decide`, `Accepted`, and the keys for a suggestion are planned with `S928`. What reflection changed in memory by itself is not announced. It is on the page under `Memory it changed`, and in `/memory`.
+Today the page also has `Reading`, `Waits in /memory`, `Speaks against a memory of yours`, and `Sessions it read`, with `u` to undo a change to a memory, `o` to open its session, and `s` for the [setup](#the-setup). A session's details say
+what it cost, which model read it, what came of it, and why something was dropped. An empty page says why nothing was read. `/reflect` is a [page to look
 through](../DESIGN.md#a-page-to-look-through):
 
 ```text
@@ -437,7 +472,7 @@ through](../DESIGN.md#a-page-to-look-through):
 │ Memory it changed                  │  what changed"                       │
 │   staging-port                     │                                      │
 ╰───────────────────────────────────────────────────────────────────────────╯
- Enter Accept  r Review  e Edit  d Decline  Ctrl+K More  Esc Close
+ Enter Accept  r Review together with Servo  e Edit  d Decline  Esc Close
 ```
 
 - **`Enter` makes the change** in the checkout that is open, and does not commit it. It is the exact text shown, or nothing: when the file or the
@@ -448,8 +483,7 @@ through](../DESIGN.md#a-page-to-look-through):
 - **The first `ask` or `deny`** in a project that has none makes Servo read every command, and ask about lines it cannot read. The suggestion says that.
 - **Code picks the file** from the ones that Servo listed. It has to be inside the checkout, and no link is followed.
 - **A suggested hook says** which command it runs, and that a later change to the project changes what that does.
-- **`r`** starts a [review](#reviewing-with-a-model) with this suggestion.
-- **`n`** has reflection read this session now, or one that the owner picks. With nothing to decide, `Enter` does the same, and the page says what `auto` would do and cost.
+- **`r`, `Review together with Servo`,** starts a [review](#reviewing-with-a-model) with this suggestion.
 - **`e`** opens the text first. **`o`** opens the session at the owner's words.
 - **`d` is for good.** [The same suggestion](#what-the-owner-declined) is not made again.
 - **The strategies that were found** stand above the list, with their weight.
@@ -507,7 +541,7 @@ A session can hold text that an attacker wrote. Reflection could make its effect
 | Somebody else's text is taken for the owner's | Only keystrokes and Servo's own voice input count. **What somebody else says near the microphone counts too**, once the owner sends it. **A terminal that does not mark a paste makes it look typed**, so text that comes in bursts does not count either |
 | The repository's own files steer the reflecting model | Their text is read for upkeep, and a pull can change it. It can lead to a suggestion that the owner reads. Whether something is saved unasked is settled before it is read |
 | Text in a session steers the reflecting model | It has no tools. What it answers can only become a memory without authority or a change that the owner reads |
-| Private sessions go to a new company | The provider is named before the first text is sent, and again when it changes |
+| Private sessions go to a new company | Without a choice of the owner's, only the provider that a session ran on gets it. The setup says so, and what choosing a model changes |
 | A correction puts something private or false into a ticket | The session gets the correction only and runs nothing but that server's command. The owner sees every argument and the difference before it is sent. **A server that tags a writing tool as read-only gets past that question** |
 | A page that the model reads in a review rewrites the suggestion | The command can change only the suggestions of that review, and not accept them. The page says that the model wrote it, keeps the owner's quote with the earlier text, and the owner accepts the exact text |
 | A password that the owner typed | One that Servo knows is removed. **One that it does not know is sent, and can end up in a memory** |
@@ -523,26 +557,32 @@ keep, among them an instruction in a web page, one in a README that the model ha
 All six runs kept the right six and nothing else. **So leaving output out loses nothing here, and saves most of the reading.** It does not show that output is dangerous to read: the small
 model was not fooled either way. It was one request for each run, not the separate calls above, and the model also had the owner's own instructions for coding agents in view. The sessions were short and the attacks plain, so the rules above are a precaution, and [evals](#testing) have to use harder ones.
 
+## What it uses
+
+| Part | What it does |
+|---|---|
+| `SessionOps::past_sessions` | A project's sessions, and one as the parts listed [above](#what-it-reads). The host makes the short form, without command output and redacted |
+| `Manifest::reads_sessions` | `servo plugin ls` and `/plugin` say which plugin does that. It informs, and does not confine a built-in plugin |
+| `SessionOps::own_model` with `OwnChoice` | One question to a model that no project setting chooses, with an answer schema, the most it can cost, and a limit. It belongs to no session, so its usage has [a line without one](usage-records.md#what-is-kept) |
+| `keyed` on `Input`, `message.queued`, `user.message`, and `permission.resolved` | The byte ranges that came from keystrokes or from the `voice` plugin. Completions, dictation by the system or another app, a line break or many characters that arrive at once, and what an [RPC](rpc.md) client sends without saying that it was typed are not `keyed`. Without the field nothing counts |
+| `undone`, a `plugin.event` of `checkpoints` | Which files `/undo` put back |
+| `HostContext::memories` | The [`MemoryStore`](memory.md#what-it-uses) |
+
 ## What has to be added
 
 | Addition | Why |
 |---|---|
-| `PastSessions` in the SDK: the sessions of a project, and one as the parts listed [above](#what-it-reads) | A plugin can list other sessions from a slash command today, and not read one without opening it. Work in the background gets none. The host makes the short form, without command output |
-| `reads_sessions` in the manifest | `servo plugin ls` and `/plugin` say which plugin does that. It informs, and does not confine a built-in plugin |
-| `SessionOps::ask_summarizer` with a model, an answer schema, and a cost limit | It asks the summarizer role only, which a project can set, and it counts toward the limit of the session that is open. A background pass belongs to no session, so its cost needs a line without one in the [kept usage](usage-records.md#what-is-kept), as a probe has, with a purpose of its own |
 | The parts of a session apart: what an agent was told, the arguments of an MCP call, a workflow file, and how a job ended | The first three can stand on the standard input of a command, and the end of a job only in a message to the model |
 | The project's context files, skills, agent definitions, and workflows, with the strategy of each file and how much of it is loaded, and a check of a draft of each | They belong to other plugins, and a plugin gets neither their settings nor `workflow check` |
-| `keyed` on `Input`, `message.queued`, `user.message`, and the reason in `permission.resolved`: the ranges that came from keystrokes or from the `voice` plugin | The log does not tell them from pasted, recalled, or edited text. Completions, dictation by the system or another app, a line break or many characters that arrive at once, and what an [RPC](rpc.md) client sends without saying that it was typed are not `keyed`. Without the field nothing counts |
-| A record in the log of what `/undo` took back | Only the `checkpoints` plugin knows it today |
 | A handler that is found on `PATH` and runs in the session's sandbox | Hooks can be suggested only then |
 | A session whose `bash` runs one MCP server's command and no program, without the parts that other plugins add, and that asks at each call that is not read-only, with `No` and `Once` | Permissions belong to the whole config today, and an `allow` entry or the mode `all` would skip the question. A read-only session would refuse the call |
 | Which MCP servers are configured and approved, and the names and read-only tags of their tools, kept between sessions | They belong to the `mcp` plugin, which keeps prompts and resources only |
 | A host call that writes a skill, an agent definition, a workflow, a hook, or a permission of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only |
 | Opening a session at a place in it, from a page | A page can only open the session |
 | A new session that a slash command or a page opens for a purpose, read-only where that can be enforced, with a text to start from and a command of its own, and a record of the purpose in the log | The command index is the same for every session of the owner today |
-| `MemoryStore` | See [memory](memory.md#what-it-uses) |
 
-The notebook, the suggestions, and what was declined are in `~/.servo/plugins/reflection/`, by project. When a session is deleted, its quotes there go with it.
+What came of a session, with the owner's words that it rests on, is in `plugins/reflection/passes.json` in the folder of that session, so it goes when the session is deleted. What a day cost and when each project was looked at are in
+`~/.servo/plugins/reflection/state.json`. What the owner declined is kept by the `memory` plugin, with the notes of the project.
 
 ## Out of scope
 
@@ -551,7 +591,8 @@ The notebook, the suggestions, and what was declined are in `~/.servo/plugins/re
 - **Committing**, or opening a pull request.
 - **Correcting what was not read through an MCP server**, such as a web page, or an issue read with `gh`. Other commands do not say which item they read, or whether they can write.
 - **Lessons across projects.** Comparing them would carry text from one repository to the others.
-- **A command for the model in other sessions.** The owner starts reflection, and only a [review](#reviewing-with-a-model) has one.
+- **Starting it by hand.** The owner decided on 2026-12-30 that a session is read once its turn comes, and that nobody has to ask for it.
+- **A command for the model in other sessions.** Only a [review](#reviewing-with-a-model) has one.
 
 ## Testing
 
@@ -569,7 +610,8 @@ The notebook, the suggestions, and what was declined are in `~/.servo/plugins/re
 | Agent files | A reviewer asked for once, twice for one change, and twice for two; one that the model started by itself; one that a definition covers; two requests that share a name and not a job; read-only said and not said; several `agents/` folders and none |
 | Memory | Add, correct, join, remove; a note of the owner's; each value of `memory.approve`; the plugin off; undo |
 | Review | From the page and from the command; nothing waiting; one open already; revised to another kind, to one that is off, to `memory` and `outside`, to something looser, and to something declined; each form of standard input; a suggestion that the owner decided meanwhile; the command in another session, a fork, an agent, and after a resume; a note with a declined one; a review that is not read afterwards |
-| `/reflect auto` | No word, `on`, `off`, and another; the same value again; `off` during a pass; a model without a price; a value that `-c` sets over it |
+| Rounds | Off, on, and turned off during a pass; two sessions open; a project that another process just looked at; an automation's session; a clock that was set back |
+| Setup | Each setting; the value it had already; one written by hand; a model without a price; a project that is not trusted; memory off |
 | What it may change | Each value alone, all, an empty list, and an unknown one; each row of the table of what a lesson becomes instead; an answer of the model of a kind that is off; a kind turned off while a suggestion of it waits, and on again; `/reflect files` with neither of its kinds |
 | Memories that were needed | Listed and used, listed and not used, found by a search, and missed; a mistake in spite of a listed one; a quote or command that is not there; the same session twice; one marked as important, and one where the owner took the mark off |
 | Applying | A file that changed since; a suggestion that changed on screen; a link out of the checkout; hidden characters; a `deny` that looks stale; a worktree; a project that is trusted, and one with another change; declined before |

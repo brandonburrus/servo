@@ -42,13 +42,14 @@ starts the rest, which runs on GitHub:
 
 1. `.github/workflows/tag-release.yml` creates the GitHub release as a **draft** on the release commit, then the tag, and starts
    `.github/workflows/release.yml` on that tag (`scripts/release-steps.py start`).
-2. Four jobs build one target each and run its `--version`. Next to them, one compiles every crate from its package
-   (`scripts/publish-crates.sh --preflight`), after checking that crates.io knows each of them.
+2. Two jobs build one Linux target each, and [three make the Mac files](#where-each-is-built). Each file runs its `--version`. Next to them, three share the crates and check that each compiles from its package,
+   alone (`scripts/publish-crates.sh --preflight 1/3`), after making sure that crates.io knows each of them, and one builds the
+   [Python package](#the-python-package) and runs a script with it.
 3. The next job writes `SHA256SUMS`, attests the five files, and uploads them to the draft. It then checks that the draft holds exactly
    the five files, that each archive matches its checksum, and that each has an attestation for this repository and commit
    (`scripts/release-assets.py check`).
 4. The run waits for the owner to approve the environment `release`. Then it publishes the crates (`scripts/publish-crates.sh --ci`), through
-   [trusted publishing](../adr/0114-crates-are-published-by-the-release-workflow.md).
+   [trusted publishing](../adr/0114-crates-are-published-by-the-release-workflow.md). A job beside it, behind the same approval, publishes the Python package.
 5. The next job checks the draft again and publishes it, then starts `.github/workflows/docs-pages.yml` for the tag
    (`scripts/release-steps.py publish`).
 6. The last job comments the outcome on the release pull request, also when a job failed.
@@ -56,10 +57,10 @@ starts the rest, which runs on GitHub:
 - **Nobody sees a release without its files.** A draft is not public and is never the latest release.
 - **Nothing final happens before the binaries exist.** crates.io versions cannot be taken back, so
   they come after the build.
-- **A fault should show before the tag.** The same builds and the compile job run, and upload nothing, when a
+- **A fault should show before the tag.** The same builds and the checks of the crates run, and upload nothing, when a
   `release/v*` branch is pushed and on a pull request that changes the workflow or the install script.
-  Each but the Intel Mac job, whose runner the script rightly gives the other file, also installs its
-  archive with that script. Only the attestation and the upload wait for a real tag.
+  Each archive is also installed with that script, except the one for Intel Macs, since the script rightly gives that
+  runner the other file. Only the attestation and the upload wait for a real tag.
 - **A build that fails by accident is run again** on the same tag. A fault in the code or the
   workflow needs a new version, since a tag is never moved. The draft is deleted, and that version
   number is never published anywhere.
@@ -90,14 +91,19 @@ starts the rest, which runs on GitHub:
 - **The jobs that may write compile nothing.** The upload has `contents: write`, and `id-token: write` with
   `attestations: write` for the attestation. Publishing the release has `contents: write`, and `actions: write` to start the docs
   deployment. The comment has `pull-requests: write`. Every action is pinned to a commit.
-- **Where each is built.** Both macOS files on an Apple silicon runner, where the Intel one starts
-  under Rosetta. Each Linux file on a runner of its own processor.
+- <a id="where-each-is-built"></a>**Where each is built.** Each Linux file on a runner of its own processor. The macOS files are
+  compiled on Linux, one job each, and linked in one job on an Apple silicon runner, where the Intel one starts under Rosetta.
+  - A hosted Mac took between 6 and 14 minutes to compile the same code, and the account has five Macs for everything.
+    Linking takes seconds, and is all that needs Apple's linker and SDK, whose license keeps them on a Mac.
+  - `scripts/mac-link.py compile` gives `rustc` a linker that only keeps what it is handed, and `link` hands that to the real one.
+  - `ring` is the only C code in the build. Clang on Linux compiles it without system headers, in the mode `ring` has for that.
+    The job opens an encrypted connection with each linked binary, because `--version` would not use it.
 - **The macOS files load five frameworks only when they are used**: Security for the keychain, and AudioToolbox,
-  CoreAudio, Foundation, and CoreFoundation for voice. The release workflow passes `-delay_framework` to the linker for each,
+  CoreAudio, Foundation, and CoreFoundation for voice. `scripts/mac-link.py` passes `-delay_framework` to the linker for each,
   which saves each start 1 to 2 ms on an M1 Pro. A build from source does not, because older linkers refuse the option.
   macOS before 15 is expected to ignore it and load them at the start (not tested).
 - **The `dist` profile builds for size (`opt-level = "s"`), with 4 codegen units and no LTO**, because
-  a hosted Mac takes about 10 minutes for it. A build job, and the one that compiles the crates, may take 15, the owner's
+  a hosted Mac takes about 10 minutes for it. A build job may take 15, the owner's
   exception to the 10 minute cap of [quality](quality.md). Each group was built from nothing on one machine:
 
   | Machine | Setting | Build | Binary | Archive |
@@ -116,6 +122,20 @@ starts the rest, which runs on GitHub:
   On GitHub's runners 0.18.1 did not finish for a Mac in 10 minutes with `opt-level = 3`. With today's
   settings the jobs took 10m 42s for Apple silicon, 11m 35s for Intel Macs, 5m 17s for Linux on arm64, and
   5m 58s for Linux on x86_64, with archives of 19.6 to 21.9 MiB.
+
+### The Python package
+
+[`servo_workflow`](workflows.md#the-python-helper), the module that workflow scripts import, is also the package
+[`servo-workflow`](https://pypi.org/project/servo-workflow/) on PyPI, for completion in an editor and to try a script by hand.
+
+- **One file.** `plugins/workflows/pyproject.toml` packages `src/servo_workflow.py`, the file that is compiled into Servo.
+  A run always uses Servo's own copy, never an installed one.
+- **It has the version of the workspace**, which `scripts/set-release-version.py` sets. PyPI writes a candidate as `1.2.3rc1`,
+  and `pip` does not pick one unless it is asked to.
+- **PyPI trusts `release.yml` and the environment `release`**, as crates.io does, so there is no token to keep. The job that
+  publishes checks out and builds nothing.
+- **It never holds up a release.** The crates and the GitHub release do not wait for it. When it fails, the comment on the release
+  pull request says so, and running the failed jobs again skips a file that PyPI has.
 
 ## The install script
 
@@ -344,6 +364,7 @@ never through a setting.
 | The binaries are built before the crates are published | A crates.io version cannot be taken back. A failed build then costs a version number and nothing else |
 | The release is a draft until its files are checked | `servo update` would otherwise find a version with nothing to download |
 | The workflow publishes the crates | The owner's choice. No crates.io token is stored anywhere, and a release does not depend on one machine |
+| The Python helper is on PyPI too, published by the release | The owner's choice. An editor cannot find the copy inside Servo, and one version for both says which belong together |
 | Checksums, and no signing key | The owner's choice. There is no key to keep or lose. [What this trusts](#what-this-trusts) says what it leaves open |
 | Each install is updated by what installed it | The owner's choice. Replacing Cargo's file would leave Cargo wrong about its version |
 | The daily check is on by default | The owner's choice. One request a day, and one key turns it off |

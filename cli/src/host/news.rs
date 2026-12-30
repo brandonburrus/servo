@@ -25,14 +25,15 @@ impl Told {
         let told = self.at.get_or_insert_default();
         let mut lines = Vec::new();
         for host in hosts {
-            let Some(news) = host.news.filter(|_| host.surfaces == 0 && !host.automation) else {
+            let Some(news) = host.news.filter(|_| !host.automation) else {
                 continue;
             };
             if told.get(&host.session) == Some(&news.at) {
                 continue;
             }
             told.insert(host.session.clone(), news.at);
-            if !first && looked_at != Some(&host.session) {
+            // A surface that has it open has told the owner, also when it is closed later.
+            if !first && host.surfaces == 0 && looked_at != Some(&host.session) {
                 let id = host.session;
                 let title = host.title.unwrap_or_else(|| id.to_string());
                 // `Billing export needs you: permission`. Any other line stands on its own.

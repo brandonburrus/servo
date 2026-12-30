@@ -60,7 +60,7 @@ export function Workspace({ settings, root }: { settings: Settings; root: string
         <div className="srow">
           <span style={{ flex: 1 }}>Icon</span>
           <SpaceIcon icon={icon} color={color} size={18} />
-          <button type="button" className="ch sml" aria-expanded={isOpen} onClick={() => { setOpen(!isOpen); setText(""); }}>{isOpen ? "Done" : "Change…"}</button>
+          <button type="button" className="ch lt" aria-expanded={isOpen} onClick={() => { setOpen(!isOpen); setText(""); }}>{isOpen ? "Done" : "Change…"}</button>
         </div>
         {isOpen && (
           <div className="srow" style={{ alignItems: "flex-start" }}>
@@ -101,7 +101,7 @@ export function Workspace({ settings, root }: { settings: Settings; root: string
       <div className="card2">
         <div className="srow">
           <span style={{ flex: 1, minWidth: 0 }}><span className="lb">Folder</span><span className="hp" style={{ overflowWrap: "anywhere" }}>{spelled(short(root))}</span></span>
-          <button type="button" className="ch lt" onClick={() => settings.host.reveal(root)}>Show in Finder</button>
+          {!settings.host.isAway && <button type="button" className="ch lt" onClick={() => settings.host.reveal(root)}>Show in Finder</button>}
         </div>
       </div>
     </>

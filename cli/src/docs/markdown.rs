@@ -334,6 +334,12 @@ fn component(name: &str, attrs: &[(&str, &str)], inner: &str, children: &[String
                 attr("caption"),
             ])
         }
+        "Video" => format!(
+            "Video: [{}](https://getservo.dev/videos/{}-light.mp4) ({})",
+            attr("title").unwrap_or_default(),
+            attr("name").unwrap_or_default(),
+            attr("length").unwrap_or_default()
+        ),
         "TuiTurn" => format!("**You:** {inner}"),
         "TuiReply" => format!("**Servo:** {inner}"),
         "TuiCommand" => {

@@ -90,9 +90,9 @@ export class Manage extends Store {
 
   /** Show `change` now, and take it back when Servo refuses it. */
   private async change(id: string, change: Partial<Servo.SessionRow>, call: () => Promise<unknown>): Promise<boolean> {
+    // A session that just began is not listed yet, and can be changed all the same.
     const row = this.desk.row(id);
-    if (!row) return false;
-    const before = Object.fromEntries(Object.keys(change).map((key) => [key, row[key as keyof Servo.SessionRow]]));
+    const before = row ? Object.fromEntries(Object.keys(change).map((key) => [key, row[key as keyof Servo.SessionRow]])) : {};
     this.desk.marks(id, change);
     try {
       await call();
@@ -214,6 +214,8 @@ export class Manage extends Store {
     this.changed();
   }
 
+  private shows = (path: string) => (this.desk.host.isAway ? undefined : { name: "Show", does: () => this.desk.host.reveal(path) });
+
   async save() {
     const { sheet } = this;
     if (sheet?.is !== "export") return;
@@ -227,7 +229,7 @@ export class Manage extends Store {
         const out = await this.desk.host.chooseSave(`${fileOf(this.nameOf(ids[0]!))}.${end}`);
         if (!out) return;
         const { path } = await write(ids[0]!, out);
-        return this.tell(`Saved ${path.split("/").at(-1)}`, { name: "Show", does: () => this.desk.host.reveal(path) });
+        return this.tell(`Saved ${path.split("/").at(-1)}`, this.shows(path));
       }
       const folder = await this.desk.host.chooseFolder();
       if (!folder) return;
@@ -248,7 +250,7 @@ export class Manage extends Store {
           }
         }
       }
-      this.tell(`Saved ${ids.length} files`, { name: "Show", does: () => this.desk.host.reveal(last) });
+      this.tell(`Saved ${ids.length} files`, this.shows(last));
     } catch (error) {
       this.fails(error);
     }

@@ -8,6 +8,7 @@ import { useStore } from "../model/store";
 import type icons from "../design/ui.json";
 import { MarkList, Marking, Picture, Tools, countOf } from "./Annotate";
 import { Icon, Ui } from "./icons";
+import { Tabs } from "./Tabs";
 import { zoomAt } from "./zoom";
 import { MenuItem, useMenuKeys } from "./RowMenu";
 
@@ -35,17 +36,14 @@ export function Web({ at, browser, host, isInView, isWide, flipWide }: {
   return (
     <div className="web">
       {browser.leaves.length > 0 && (
-        <div className="tbs scroll" role="group" aria-label="Pages">
-          {browser.leaves.map((it) => (
-            <span key={it.id} className={`tmt ${it === shown ? "on" : ""}`}>
-              <button type="button" className="tbn" aria-pressed={it === shown} onClick={() => browser.pick(it)}>
-                <SiteIcon of={it.tab?.icon ?? null} /><span className="cut">{spelled(it.name)}</span>
-              </button>
-              <button type="button" className="tbx" aria-label={`Close ${spelled(it.name)}`} onClick={() => browser.close(it)}><Icon of="X" /></button>
-            </span>
-          ))}
+        <Tabs
+          label="Pages" all="All tabs"
+          tabs={browser.leaves.map((it) => ({
+            id: String(it.id), name: it.name, icon: <SiteIcon of={it.tab?.icon ?? null} />, isOn: it === shown, pick: () => browser.pick(it), close: () => browser.close(it),
+          }))}
+        >
           <button type="button" className="ib sm" aria-label="New tab" title="New tab" onClick={() => browser.plus()}><Icon of="PLUS" /></button>
-        </div>
+        </Tabs>
       )}
       <div className="wad">
         <button type="button" className="ib sm" aria-label="Back" title="Back" disabled={!ways.back} onClick={() => void browser.steps("back")}><Icon of="BACK" /></button>

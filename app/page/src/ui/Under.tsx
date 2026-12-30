@@ -92,7 +92,8 @@ export function Under({ at, desk, place, offers, load }: {
     if (asked.kind === "Model") load();
   }, [asked?.calls]);
 
-  const { now } = at;
+  const { inside, info, now } = at;
+  const home = inside?.of ?? at;
   const current = now.model ?? (offers?.current || null);
   /** No provider is set up, so there is nothing to choose from. */
   const hasNone = at.session === null && offers?.providers.length === 0;
@@ -102,7 +103,7 @@ export function Under({ at, desk, place, offers, load }: {
   const provider = known?.provider.name ?? current?.split("/")[0] ?? "";
   const modelName = known?.model.display_name ?? current?.split("/").slice(1).join("/") ?? (hasNone ? "Choose a model" : "Model");
   const { levels: efforts, current: effort } = at.efforts(offers);
-  const mode = MODES.find(([id]) => id === now.mode);
+  const mode = MODES.find(([id]) => id === home.now.mode);
 
   const options = (kind: Kind): Option[] => {
     switch (kind) {
@@ -120,7 +121,7 @@ export function Under({ at, desk, place, offers, load }: {
         return MODES.map(([id, name, icon, about]) => ({
           id, name, about, icon: <Ui of={icon} color="var(--dim)" />, isOn: id === mode?.[0],
           ...(id === "auto" ? { more: "permissions" } : {}),
-          pick: () => void at.set({ mode: id }),
+          pick: () => void home.set({ mode: id }),
         }));
       case "Project":
         return [
@@ -249,14 +250,20 @@ export function Under({ at, desk, place, offers, load }: {
       </div>
       {isShell(at.draft) && <div className="under bangn" style={{ height: 28, padding: "5px 4px 0 14px" }}>Runs in this session's folder. Servo gets the output too</div>}
       <div ref={bar} className="under" style={{ display: "flex", alignItems: "center", gap: 1, padding: "5px 4px 0 8px", height: 28, ...(isShell(at.draft) ? { display: "none" } : {}) }}>
-        {button("Model", "", <><Logo provider={provider} /><span style={{ color: "var(--ink)" }}>{modelName}</span></>)}
-        {efforts.length > 0 && button("Effort", "", effortName(effort ?? "effort"))}
+        {/* An agent keeps the model and the effort that it was started with. */}
+        {inside && info?.model && <span className="tx" title="The model of this agent"><Logo provider={provider} /><span style={{ color: "var(--ink)" }}>{modelName}</span></span>}
+        {inside && info?.effort && <span className="tx" title="The effort of this agent">{effortName(info.effort)}</span>}
+        {!inside && button("Model", "", <><Logo provider={provider} /><span style={{ color: "var(--ink)" }}>{modelName}</span></>)}
+        {!inside && efforts.length > 0 && button("Effort", "", effortName(effort ?? "effort"))}
         {button("Permission mode", "", mode?.[1] ?? "Mode")}
         <span style={{ flex: 1 }} />
         {at.isNew ? (
           button("Project", "tink", <><SpaceIcon icon={space.icon ?? null} color={space.color ?? null} size={15} />{desk.nameOf(at.root)}</>)
         ) : (
           <>
+            {info?.cost_micros != null && (
+              <span className="tx" title="What this agent and those below it cost" style={{ fontVariantNumeric: "tabular-nums" }}>{cost(info.cost_micros * 1e6)}</span>
+            )}
             {at.spending?.cost != null && (
               <span className="tx" title="What this session cost" style={{ fontVariantNumeric: "tabular-nums" }}>{cost(at.spending.cost)}</span>
             )}

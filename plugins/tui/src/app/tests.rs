@@ -291,19 +291,18 @@ fn a_line_asked_about_before_it_runs_says_why_and_offers_no_narrow_grant() {
 }
 
 #[test]
-fn an_approval_command_is_drawn_whole_and_without_escapes() {
+fn an_approval_command_is_drawn_whole_and_with_its_escapes_spelled_out() {
     let mut app = app();
     app.apply(started_with("\u{1b}[31mecho ok\u{1b}[0m\nline two\ttail"));
     app.apply(asked(narrow()));
     let screen = drawn(&mut app, 80, 24);
-    assert!(screen.contains("Command: echo ok"), "{screen}");
     assert!(screen.contains("line two    tail"), "{screen}");
     assert!(!screen.contains("\u{1b}"), "no sequence reaches the screen");
     let opening = screen.find('╭').expect("the box opens");
     let closing = screen.find('╰').expect("the box closes");
     let approval_box = &screen[opening..closing];
     assert!(
-        approval_box.contains("Command: echo ok") && !approval_box.contains("[31m"),
+        approval_box.contains(r"Command: \u{1b}[31mecho ok\u{1b}[0m"),
         "the box draws the command as text:\n{approval_box}"
     );
 }
@@ -475,7 +474,7 @@ fn a_crafted_or_long_list_of_refusals_cannot_redraw_or_crowd_out_the_choices() {
 
     let question = &app.approval.as_ref().expect("a box").question;
     assert!(
-        question.detail.contains("/opt/out/a"),
+        question.detail.contains(r"/opt/\u{1b}[2J\u{1b}[31mout\r/a"),
         "{:?}",
         question.detail
     );
@@ -485,7 +484,10 @@ fn a_crafted_or_long_list_of_refusals_cannot_redraw_or_crowd_out_the_choices() {
         question.detail
     );
     assert!(!question.detail.contains(char::is_control));
-    assert_eq!(question.choices[1], "Allow once: write /opt/x y");
+    assert_eq!(
+        question.choices[1],
+        r"Allow once: write /opt/\u{1b}]0;title\u{7}x\ty"
+    );
 }
 
 #[test]
@@ -1360,6 +1362,7 @@ fn a_tail_is_cut_between_characters_rather_than_inside_one() {
 
 fn user_said(text: &str) -> StreamItem {
     event(CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from("m1".to_owned()),
         content: vec![ContentPart::Text {
@@ -2672,6 +2675,7 @@ fn a_slash_line_is_never_steered() {
 
 fn user_message(text: &str, steered: bool) -> StreamItem {
     event(CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from("m2".to_owned()),
         content: vec![ContentPart::Text {
@@ -2893,6 +2897,7 @@ fn a_message_that_opens_a_turn_leaves_the_steering_dock_alone() {
 /// first, in the order they were sent, then the words.
 fn user_message_of(content: Vec<ContentPart>, steered: bool) -> StreamItem {
     event(CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from("m3".to_owned()),
         content,
@@ -5662,6 +5667,7 @@ fn a_command_is_opened_in_full_and_closed_again() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        web_pages: 0,
         agents_started: 0,
     };
     let mut app = app();
@@ -5786,6 +5792,7 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        web_pages: 0,
         agents_started: 0,
     };
     let mut app = app();
@@ -5836,6 +5843,7 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        web_pages: 0,
         agents_started: 0,
     };
     let finish = || {
@@ -5923,6 +5931,7 @@ fn several_items_are_open_at_once_until_escape_in_the_prompt() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        web_pages: 0,
         agents_started: 0,
     };
     let mut app = app();
@@ -6307,6 +6316,7 @@ fn a_settled_tail_thought_folds_into_the_work_summary() {
             background_jobs: 0,
             skills: 0,
             mcp_calls: 0,
+            web_pages: 0,
             agents_started: 0,
             agents_completed: 0,
         })
@@ -6373,6 +6383,7 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
             background_jobs: 0,
             skills: 0,
             mcp_calls: 0,
+            web_pages: 0,
             agents_started: 0,
             agents_completed: 0,
         }),
@@ -6540,6 +6551,7 @@ fn replay_keeps_the_questions_a_settled_call_asked() {
             background_jobs: 0,
             skills: 0,
             mcp_calls: 0,
+            web_pages: 0,
             agents_started: 0,
             agents_completed: 0,
         })
@@ -7721,6 +7733,36 @@ fn a_question_that_follows_a_turn_outlives_its_outcome() {
         app.finished(&over());
         assert_eq!(app.question.is_some(), ends, "the turn's own goes with it");
     }
+}
+
+/// A step of a workflow can ask while a turn runs, and waits when that is over.
+#[test]
+fn a_question_that_no_call_asked_outlives_the_turn() {
+    let mut app = app();
+    started_turn(&mut app, "t1");
+    app.apply(started("call_1"));
+    for (id, text) in [("q1", "Which color?"), ("q2", "Which size?")] {
+        let mut asked = owner_question(id, text);
+        let StreamItem::Event { event, .. } = &mut asked else {
+            unreachable!()
+        };
+        if let EventPayload::QuestionRequested { look, .. } = &mut event.payload {
+            look.is_beside = true;
+        }
+        app.apply(asked);
+    }
+    app.apply(finished("call_1", Some(0), "ok\n"));
+    finished_turn(&mut app, "t1", TurnReason::Completed);
+    app.finished(&over());
+    let up = app.question.as_ref().expect("it still waits");
+    assert_eq!(up.text, "Which color?");
+    started_turn(&mut app, "t2");
+    finished_turn(&mut app, "t2", TurnReason::Interrupted);
+    app.apply(question_resolved(
+        "q1",
+        servo_agent_sdk::QuestionOutcome::Answered,
+    ));
+    assert_eq!(app.question.as_ref().expect("the next").text, "Which size?");
 }
 
 fn question_resolved(id: &str, outcome: servo_agent_sdk::QuestionOutcome) -> StreamItem {
@@ -9422,6 +9464,19 @@ fn a_call_that_ran_mcp_tools_counts_them_and_not_itself() {
 }
 
 #[test]
+fn a_call_that_read_web_pages_counts_them_and_not_itself() {
+    let summary = rolled_up(&[
+        ("fetch", &["https://a.com"], 0),
+        ("fetch", &["--new", "https://b.com"], 0),
+        ("fetch", &["https://c.com"], 1),
+        ("fetch", &["--help"], 0),
+    ]);
+    assert_eq!((summary.web_pages, summary.commands), (2, 0));
+    let summary = rolled_up(&[("fetch", &["https://c.com"], 1), ("fetch", &["-h"], 0)]);
+    assert_eq!((summary.web_pages, summary.commands), (0, 1));
+}
+
+#[test]
 fn listing_searching_and_help_call_no_mcp_tool() {
     let summary = rolled_up(&[
         ("mcp-github", &[], 0),
@@ -10647,6 +10702,7 @@ fn the_agents_are_asked_for_when_a_line_has_a_name_that_is_not_known() {
 fn the_agents_that_a_message_names_are_marked_in_it() {
     let mut app = app();
     app.apply(event(CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from("m_1".to_owned()),
         content: vec![ContentPart::Text {
@@ -10681,6 +10737,7 @@ fn a_command_and_the_message_that_it_is_are_one_line() {
         app.sent_by_command("/goal be good", &"be good".into());
         assert!(app.blocks.is_empty(), "the message is on its way");
         app.apply(event(CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             msg_id: MsgId::from("msg_1"),
             content: vec![ContentPart::Text {
                 text: "be good".to_owned(),
@@ -11147,4 +11204,25 @@ impl servo_agent_sdk::BrowserSource for Nothing {
     fn find(&self, _text: &str) -> Vec<usize> {
         Vec::new()
     }
+}
+
+#[test]
+fn a_question_about_a_rerun_shows_what_a_reader_could_not_see() {
+    let command = "echo a\u{1b}]0;x\nrm b\u{7}\n\techo c\n";
+    let mut app = app();
+    app.apply(started_with(command));
+    app.apply(event(CommittedPayload::ApprovalRequested {
+        approval_id: ApprovalId::from("apr_1"),
+        call_id: call("call_1"),
+        detail: Escalation::new(
+            Some(1),
+            vec![Denial::new("file-write-create", "/opt/a\u{202e}b")],
+            None,
+        ),
+    }));
+    let asked = app.approval.as_ref().expect("a box");
+    let shown = asked.command().expect("the command");
+    assert_eq!(shown, "echo a\\u{1b}]0;x\nrm b\\u{7}\n    echo c");
+    let detail = &asked.question.detail;
+    assert!(detail.contains("/opt/a\\u{202e}b"), "{detail}");
 }

@@ -546,6 +546,13 @@
             "$ref": "#/$defs/ContentPart"
           }
         },
+        "keyed": {
+          "description": "Which bytes of `typed`, or of the text when that is absent, came from the owner's\nkeyboard or from Servo's own voice input. Absent for a message of a program and in\na log from before this was kept, and then nothing says that the words are theirs.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
+        },
         "msg_id": {
           "$ref": "#/$defs/MsgId"
         },
@@ -667,6 +674,13 @@
         "front": {
           "description": "It went ahead of the turns that waited, rather than behind them.",
           "type": "boolean"
+        },
+        "keyed": {
+          "description": "What came from the keyboard, as in `user.message`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
         },
         "queue_id": {
           "$ref": "#/$defs/QueueId"
@@ -1062,6 +1076,15 @@
         },
         "req_id": {
           "$ref": "#/$defs/ReqId"
+        },
+        "shared_prompt": {
+          "description": "How many bytes of the system prompt were marked to be cached on their\nown, since sessions in other folders send them too. Recorded only with\n`cache_markers`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         },
         "system_prompt_sha256": {
           "$ref": "#/$defs/Sha256Hex"
@@ -2362,6 +2385,13 @@
         "by": {
           "$ref": "#/$defs/ApprovalBy"
         },
+        "keyed": {
+          "description": "Which bytes of `reason` came from the owner's keyboard, as in `user.message`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
+        },
         "permission_id": {
           "$ref": "#/$defs/PermissionId"
         },
@@ -2621,6 +2651,10 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0
+        },
+        "is_beside": {
+          "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
+          "type": "boolean"
         },
         "multiple": {
           "type": "boolean",
@@ -3283,6 +3317,10 @@
         "branch": {
           "description": "The branch it is on. Servo removes a branch by this name and never by its\nshape, so one the owner made is left alone.",
           "type": "string"
+        },
+        "shared": {
+          "description": "Whether it belongs to a run of a plugin, whose agents and commands share it. None of\nthem removes it when it ends.",
+          "type": "boolean"
         },
         "source": {
           "description": "The checkout it was made from, as an absolute path to its root.",
@@ -4062,6 +4100,10 @@
           "description": "Whether a change removed them, so that the file does not have them.",
           "type": "boolean"
         },
+        "part": {
+          "description": "Whether `text` is only a part of those lines, in the words that the person saw. A\nformatted file shows them without its marks.",
+          "type": "boolean"
+        },
         "path": {
           "description": "The file, inside the folder the session works in. Absolute for a text from outside of it\nthat the person gave whole.",
           "type": "string"
@@ -4152,6 +4194,17 @@
       "description": "Where a fork was cut from: the session it copied and the turn it ends on.\n\nThe fork holds its own copy of everything before the cut, so this is lineage\nto show a person, not a reference a resume follows: a fork whose source is\ngone still resumes.",
       "type": "object",
       "properties": {
+        "first": {
+          "description": "The session the whole line of forks began with, when the source is a fork too.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "seq": {
           "description": "The `seq` of the last record copied from the source.",
           "type": "integer",
@@ -4490,6 +4543,10 @@
         "old": {
           "description": "Whether a change removed them.",
           "type": "boolean"
+        },
+        "part": {
+          "description": "Whether the message carried only a part of them.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -4786,6 +4843,17 @@
             "type": {
               "type": "string",
               "const": "start"
+            },
+            "workflow": {
+              "description": "The same in parts, when it is a workflow.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkflowStart"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -6003,6 +6071,81 @@
           "type": "string",
           "const": "interrupted"
         }
+      ]
+    },
+    "WorkflowGiven": {
+      "description": "An input of a [`WorkflowStart`].",
+      "type": "object",
+      "properties": {
+        "is_file": {
+          "description": "Whether the value names files, each as `@path`.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ]
+    },
+    "WorkflowStart": {
+      "description": "A workflow that would begin, in the parts that a surface lays out for its owner.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "diagram": {
+          "description": "The same steps as a Mermaid flowchart.",
+          "type": "string"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WorkflowGiven"
+          }
+        },
+        "limits": {
+          "description": "What it may use, as a sentence without its full stop.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "Its steps, a line each, with those of a group below it and two spaces further in.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "updates": {
+          "description": "When the session looks in on it, when it does.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warning": {
+          "description": "What the owner has to know before a yes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflow": {
+          "description": "Its name, as its file has it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workflow",
+        "description",
+        "steps",
+        "diagram",
+        "limits"
       ]
     }
   }

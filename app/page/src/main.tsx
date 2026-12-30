@@ -1,10 +1,14 @@
+import { type ReactNode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "./design/window.css";
 import "./design/app.css";
 import "./design/list.css";
 import "./design/sheets.css";
 import "./design/manage.css";
+import "./design/reading.css";
 import "./design/web.css";
+import "./design/browser.css";
+import type { WebHost } from "./host/web";
 import { Desk } from "./model/desk";
 import type { Host } from "./model/host";
 import { Looks } from "./model/look";
@@ -13,11 +17,11 @@ import { Settings } from "./model/settings";
 import { App } from "./ui/App";
 import { SettingsWindow } from "./ui/Settings";
 
-/** The Tauri shell, or in development a host that plays the scenes of the design. */
+/** The Tauri shell, a browser, or in development a host that plays the scenes of the design. */
 async function hostOf(): Promise<Host & { shellAnswered?: boolean }> {
   if ("isTauri" in window) return new (await import("./host/tauri")).TauriHost();
   if (import.meta.env.DEV || import.meta.env.MODE === "scenes") return new (await import("./host/scenes")).SceneHost();
-  throw new Error("There is no host for this page");
+  return new (await import("./host/web")).WebHost();
 }
 
 const host = await hostOf();
@@ -25,15 +29,27 @@ host.fills((isFull) => document.documentElement.classList.toggle("full", isFull)
 const looks = new Looks(host);
 await looks.start();
 const root = createRoot(document.getElementById("root")!);
-// The window of the settings is the same page, asked for them.
+const web = host.isAway ? await import("./web") : null;
+await web?.enters(host as WebHost, looks, root);
+
+/** A window appears with what is in it, and not before. */
+function Drawn({ children }: { children: ReactNode }) {
+  useLayoutEffect(() => host.drawn(), []);
+  return children;
+}
+// The app's window of the settings is the same page, asked for them. A browser has them over the page.
 const page = new URLSearchParams(location.search).get("settings");
-if (page !== null) {
+if (page !== null && !web) {
   const settings = new Settings(host);
-  root.render(<SettingsWindow settings={settings} looks={looks} first={page} />);
+  root.render(<Drawn><SettingsWindow settings={settings} looks={looks} first={page} /></Drawn>);
   void settings.start();
 } else {
   const desk = new Desk(host);
   const place = new Place(desk);
-  root.render(<App desk={desk} place={place} looks={looks} shellAnswered={() => host.shellAnswered ?? true} />);
+  web?.beside(host as WebHost, looks, desk.server);
+  web?.follows(place);
+  web?.shares(host as WebHost, desk);
+  web?.settles(host as WebHost, looks);
+  root.render(<Drawn><App desk={desk} place={place} looks={looks} shellAnswered={() => host.shellAnswered ?? true} /></Drawn>);
   void desk.start();
 }

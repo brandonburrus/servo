@@ -261,6 +261,21 @@ impl Tree {
         self.state().accounts.run_since(session)
     }
 
+    /// Say what was used before for the work that `session` stands for. It counts toward the
+    /// limits of `session` alone, because the logs of whoever used it are counted above it.
+    pub(crate) fn carry(
+        &self,
+        session: &SessionId,
+        requests: u64,
+        tokens: u64,
+        cost_micros: Option<u64>,
+    ) {
+        let cost = SpendCap::cost_micros(Some(cost_micros.unwrap_or_default()));
+        let before = Spend::new(requests, tokens, cost.cost.unwrap_or_default());
+        let is_unpriced = tokens > 0 && cost_micros.is_none();
+        self.state().accounts.carry(session, before, is_unpriced);
+    }
+
     /// Add what `session`'s log says it had used before this process opened it, once.
     pub(crate) fn restore(&self, session: &SessionId, history: History) {
         self.state().accounts.restore(session, history);

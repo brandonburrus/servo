@@ -873,6 +873,16 @@
           "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
           "minimum": 0,
           "type": "integer"
+        },
+        "outside_sandbox": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Which programs of a project's handlers run outside the sandbox: their paths, by the folder of the project. User config only.",
+          "type": "object"
         }
       },
       "type": "object"
@@ -944,6 +954,16 @@
           "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
           "minimum": 0,
           "type": "integer"
+        },
+        "outside_sandbox": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Which servers of a project run outside the sandbox: their names, by the folder of the project. User config only.",
+          "type": "object"
         },
         "servers": {
           "additionalProperties": {
@@ -1159,8 +1179,14 @@
       "description": "Keeps short notes from one session to the next.",
       "properties": {
         "approve": {
-          "description": "Whose changes to memories wait until you approve them in `/memory`: `none`, or `model` for those that the model makes. Only your own config can set it.",
+          "description": "Whose changes to memories wait until you approve them in `/memory`: `none`, `model` for those that the model makes, `reflection` for those learned from a finished session, or `both`. Some of reflection's always wait. Only your own config can set it.",
           "oneOf": [
+            {
+              "enum": [
+                "both"
+              ],
+              "type": "string"
+            },
             {
               "const": "none",
               "description": "Nobody's.",
@@ -1169,6 +1195,11 @@
             {
               "const": "model",
               "description": "The model's.",
+              "type": "string"
+            },
+            {
+              "const": "reflection",
+              "description": "Those that reflection makes from a finished session.",
               "type": "string"
             }
           ]
@@ -1856,6 +1887,55 @@
       "type": "object"
     },
     "reasoning": false,
+    "reflection": {
+      "additionalProperties": false,
+      "description": "Learns memories from finished sessions.",
+      "properties": {
+        "auto": {
+          "default": false,
+          "description": "Whether Servo reads finished sessions again by itself. Only your own config can set it.",
+          "type": "boolean"
+        },
+        "day_cost": {
+          "default": 1.0,
+          "description": "What reflection may cost in a day in US dollars, over all sessions together. At the limit it waits for the next day. Only your own config can set it.",
+          "format": "double",
+          "type": "number"
+        },
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "every_minutes": {
+          "default": 30,
+          "description": "How many minutes pass before Servo looks for sessions to read again, from 1 to 1,440. Only your own config can set it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "idle_hours": {
+          "default": 3,
+          "description": "How many hours nothing has happened in a session before it is read, from 1 to 168. Only your own config can set it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "description": "The model that reads a session, as `provider/model`. Without it your own `model.summarizer` does, or else a small model of the provider that the session ran on. Only your own config can set it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "reviewer": {
       "additionalProperties": false,
       "description": "The model that reviews commands in auto mode.",
@@ -1963,17 +2043,126 @@
     },
     "search": {
       "additionalProperties": false,
-      "description": "Searches the web through a service you choose.",
+      "description": "Searches the web through a service you choose, and reads web pages.",
       "properties": {
         "disabled": {
           "default": false,
           "description": "Turns the plugin off.",
           "type": "boolean"
         },
+        "exa": {
+          "additionalProperties": false,
+          "description": "The key for Exa.",
+          "properties": {
+            "api_key_env": {
+              "description": "The environment variable that holds the key. Commands that the model runs do not see it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "api_key_secret": {
+              "description": "The name of the stored secret that holds the key. It is `search/` and the name of the service when neither this nor `api_key_env` is set.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "firecrawl": {
+          "additionalProperties": false,
+          "description": "The key for Firecrawl.",
+          "properties": {
+            "api_key_env": {
+              "description": "The environment variable that holds the key. Commands that the model runs do not see it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "api_key_secret": {
+              "description": "The name of the stored secret that holds the key. It is `search/` and the name of the service when neither this nor `api_key_env` is set.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "hook_timeout_s": {
           "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
           "minimum": 0,
           "type": "integer"
+        },
+        "page_service": {
+          "default": true,
+          "description": "Whether `fetch` may read a page through your search service when the page needs a browser. The service then gets the page's address. SearXNG cannot do it.",
+          "type": "boolean"
+        },
+        "searxng": {
+          "additionalProperties": false,
+          "description": "Your own SearXNG server.",
+          "properties": {
+            "url": {
+              "description": "The address of the server, such as `https://search.example.com`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "strategy": {
+          "anyOf": [
+            {
+              "description": "Who answers a search.",
+              "oneOf": [
+                {
+                  "enum": [
+                    "tavily",
+                    "firecrawl",
+                    "exa",
+                    "searxng"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "const": "exa-free",
+                  "description": "Exa without a key, which allows a few searches.",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The service that `search` uses: `exa`, `firecrawl`, `tavily`, `searxng`, or `exa-free` for Exa's free trial, which takes no key and allows a few searches. Without it, Servo asks at the first search. Only your own config can set it."
+        },
+        "tavily": {
+          "additionalProperties": false,
+          "description": "The key for Tavily.",
+          "properties": {
+            "api_key_env": {
+              "description": "The environment variable that holds the key. Commands that the model runs do not see it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "api_key_secret": {
+              "description": "The name of the stored secret that holds the key. It is `search/` and the name of the service when neither this nor `api_key_env` is set.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
         }
       },
       "type": "object"

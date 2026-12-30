@@ -187,7 +187,7 @@ impl References {
         let _one = self.at_once.acquire().await;
         let path = format!("issues/{number}");
         let said = github.get(folder, repository, &path, ASKING).await?;
-        let read: Read = serde_json::from_slice(&said).map_err(|_| Problem::Unreachable)?;
+        let read: Read = serde_json::from_slice(&said).map_err(|_| Problem::Unreadable)?;
         let kind = match read.listed.is_pull() {
             true => "pull_request",
             false => "issue",
@@ -262,7 +262,7 @@ impl Asks {
         let path = format!("issues/{number}");
         let github = &self.github;
         let said = github.get(&self.folder, repository, &path, ASKING);
-        serde_json::from_slice(&said.await?).map_err(|_| Problem::Unreachable)
+        serde_json::from_slice(&said.await?).map_err(|_| Problem::Unreadable)
     }
 
     /// The project's repository, if it is one of GitHub's.
@@ -307,7 +307,7 @@ impl Asks {
             .github
             .get(&self.folder, repository, &path, LISTING)
             .await?;
-        serde_json::from_slice(&said).map_err(|_| Problem::Unreachable)
+        serde_json::from_slice(&said).map_err(|_| Problem::Unreadable)
     }
 }
 

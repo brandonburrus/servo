@@ -236,6 +236,8 @@ function component(name: string, attrs: Attrs, inner: string, children: string[]
       if (command) line += `\n\n\`\`\`bash\n${command}\n\`\`\``;
       return blocks([line, inner]);
     }
+    case 'Video':
+      return `Video: [${attr('title') ?? ''}](https://getservo.dev/videos/${attr('name') ?? ''}-light.mp4) (${attr('length') ?? ''})`;
     default:
       // Left in sight, so the test that no tag survives names it.
       return `<${name}>${inner}</${name}>`;

@@ -1,10 +1,12 @@
 //! A run that goes on in a host once whoever started it has left.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use servo_agent_plugin_workflows::Ready;
 use servo_agent_sdk::{
-    AutomationRun, ChildSpec, Input, OpenOptions, RunTells, RunTerms, SessionHandle,
+    AutomationRun, ChildSpec, Input, OpenOptions, RunTells, RunTerms, RunWorkflow, SessionHandle,
 };
 
 use crate::args::Fail;
@@ -14,6 +16,9 @@ use crate::run::read_attachments;
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Run {
     pub(crate) task: String,
+    /// What it begins with in place of the task, which is empty then.
+    #[serde(default)]
+    pub(crate) workflow: Option<RunWorkflow>,
     /// `--attach`, which the host reads. It starts in the folder these are relative to.
     pub(crate) attach: Vec<PathBuf>,
     pub(crate) terms: RunTerms,
@@ -45,6 +50,7 @@ impl Run {
     pub(super) fn aside(task: &str) -> Self {
         Self {
             task: task.to_owned(),
+            workflow: None,
             attach: Vec::new(),
             terms: RunTerms::default(),
             run_as: None,
@@ -75,9 +81,17 @@ impl Run {
     }
 }
 
-/// Give `session` its `task`, which is in the log once this is done.
-pub(super) async fn begin(session: &dyn SessionHandle, task: Input) -> Result<(), Fail> {
-    let sent = session.send(task).await;
-    sent.map(drop)
-        .map_err(|error| Fail::read(error.message(), super::start::HINT))
+/// What a session begins with.
+pub(super) enum First {
+    Task(Box<Input>),
+    Workflow(Box<Ready>),
+}
+
+/// Give `session` what it begins with, which is in the log once this is done.
+pub(super) async fn begin(session: &Arc<dyn SessionHandle>, first: First) -> Result<(), Fail> {
+    let begun = match first {
+        First::Task(task) => session.send(*task).await.map(drop),
+        First::Workflow(workflow) => workflow.start(Arc::clone(session) as _).await,
+    };
+    begun.map_err(|error| Fail::read(error.message(), super::start::HINT))
 }

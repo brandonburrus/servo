@@ -8,13 +8,15 @@ mod process;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
 
 use config::Settings;
 use hook::ConfiguredHandler;
 
 /// The plugin id, which is also the top-level config key.
 pub const PLUGIN_ID: &str = "hooks";
+
+const NARROW_RULES: &[NarrowRule] = &[NarrowRule::user_only(config::OUTSIDE)];
 
 /// The plugin handle for the composition root.
 #[must_use]
@@ -34,6 +36,7 @@ impl Plugin for Hooks {
             "Runs your own scripts when something happens in a session.",
         )
         .with_hook_timeout_s(600)
+        .with_narrow(NARROW_RULES)
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {

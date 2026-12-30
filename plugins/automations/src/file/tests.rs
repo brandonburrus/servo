@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use servo_agent_sdk::{PermissionMode, SessionId};
+use servo_agent_sdk::{PermissionMode, RunItem, SessionId};
 
 use super::{Asking, Automation, GoesTo, Missed, Tell, check_name};
 use crate::limits::Limits;
@@ -170,4 +170,90 @@ fn a_name_is_the_name_of_a_file() {
 fn a_home_that_is_not_known_is_said() {
     let error = Automation::parse("news", &file(""), None).expect_err("no home");
     assert!(error.contains("home folder is not known"), "{error}");
+}
+
+const FOUND: &str = "on: [{ git: { branch: main } }]\n";
+
+/// A file that starts a workflow, with these lines more and this text below.
+fn starts(more: &str, task: &str) -> Result<Automation, String> {
+    let front = "---\ndescription: Review\ncwd: ~/news\nworkflow: review\n";
+    parse(&format!("{front}{more}---\n{task}"))
+}
+
+#[test]
+fn a_workflow_stands_in_for_the_task() {
+    let more =
+        "inputs: { url: \"see {{item.url}}\", size: 3, deep: true, all: [a, 2], none: [] }\n";
+    let read = starts(&format!("{FOUND}{more}"), "").expect("an automation");
+    let flow = read.workflow.expect("a workflow");
+    assert_eq!((flow.name.as_str(), read.task.as_str()), ("review", ""));
+    let item = RunItem::new("41", "A title").with_url("https://x.y/{{item.id}}");
+    let run = flow.of(Some(&item)).expect("it has all");
+    let input = |name: &str| {
+        let mut inputs = run.inputs.iter();
+        let input = inputs.find(|input| input.name == name).expect("an input");
+        (input.values.join("|"), input.from_item)
+    };
+    // What an item says is not looked at again.
+    assert_eq!(
+        input("url"),
+        ("see https://x.y/{{item.id}}".to_owned(), true)
+    );
+    assert_eq!(input("size"), ("3".to_owned(), false));
+    assert_eq!(input("deep"), ("yes".to_owned(), false));
+    assert_eq!(input("all"), ("a|2".to_owned(), false));
+    assert_eq!(input("none"), (String::new(), false));
+
+    let bare = flow.of(Some(&RunItem::new("41", "A title")));
+    let why = "the input url needs the url of what was found, which has none";
+    assert_eq!(bare.expect_err("it has no address"), why);
+    let said = flow.of(None).expect_err("there is no item");
+    assert!(
+        said.contains("this run is for nothing that one found"),
+        "{said}"
+    );
+    assert!(flow.outlook().inputs.iter().any(|input| input.from_item));
+}
+
+#[test]
+fn what_does_not_go_with_a_workflow_is_refused() {
+    let timed = "on: [{ every: 1h }]\n";
+    for (more, task, why) in [
+        (timed, "Do it.", "text below the settings"),
+        (
+            "on: [{ every: 1h }]\ngoes_to: continue\n",
+            "",
+            "goes_to can only be new",
+        ),
+        (
+            "on: [{ every: 1h }]\ngoes_to: dispatch\n",
+            "",
+            "goes_to can only be new",
+        ),
+        (
+            "on: [{ every: 1h }]\ninputs: { a: \"{{item.url}}\" }\n",
+            "",
+            "nothing under on",
+        ),
+        (
+            "on: [{ every: 1h }]\ninputs: [a]\n",
+            "",
+            "names with their values",
+        ),
+        (
+            "on: [{ every: 1h }]\ninputs: { a: { b: 1 } }\n",
+            "",
+            "Put quotes around",
+        ),
+    ] {
+        let said = starts(more, task).expect_err("refused");
+        assert!(said.contains(why), "{more}: {said}");
+    }
+    for value in ["{{url}}", "{{item.who}}", "{{item.url"] {
+        let said = starts(&format!("{FOUND}inputs: {{ a: \"{value}\" }}\n"), "");
+        let said = said.expect_err("refused");
+        assert!(said.contains("inputs: a can only be filled with"), "{said}");
+    }
+    let said = parse(&file("inputs: { a: b }\n")).expect_err("refused");
+    assert_eq!(said, "inputs is only for a workflow");
 }

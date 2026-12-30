@@ -1,10 +1,5 @@
 version: "3"
 
-vars:
-  SERVO_BIN: '{{.SERVO_BIN | default "../../target/x86_64-unknown-linux-musl/dist/servo"}}'
-  MODEL: '{{.MODEL | default "openai/gpt-6.2-sol"}}'
-  OUT: '{{.OUT | default "results/latest.json"}}'
-
 tasks:
   sync:
     desc: Create or refresh the uv environment
@@ -28,17 +23,12 @@ tasks:
     cmds:
       - uv run --locked pytest
 
-  bench:
-    desc: Run the fixed task subset against a servo binary
+  report:
+    desc: 'Say what a run shows (task evals:report -- FOLDER)'
     cmds:
-      - uv run --locked python -m servo_bench run --tasks tasks.txt --servo-bin {{.SERVO_BIN}} --model {{.MODEL}} --out {{.OUT}}
-
-  smoke:
-    desc: Run the three-task smoke subset against a servo binary
-    cmds:
-      - uv run --locked python -m servo_bench run --tasks tasks-smoke.txt --servo-bin {{.SERVO_BIN}} --model {{.MODEL}} --out {{.OUT}}
+      - uv run --locked python -m servo_bench report {{.CLI_ARGS}}
 
   compare:
-    desc: Compare a candidate report against a baseline (BASE=... CANDIDATE=...)
+    desc: 'Compare the runs of two builds (task evals:compare -- BASE CANDIDATE)'
     cmds:
-      - uv run --locked python -m servo_bench compare --base {{.BASE}} --candidate {{.CANDIDATE}}
+      - uv run --locked python -m servo_bench compare {{.CLI_ARGS}}

@@ -2,8 +2,8 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { Icon } from "./icons";
 
 /** A dialog in the middle of the window. Escape, the button, and a click beside it close it. */
-export function Dialog({ title, width, back, close, tools, children }: {
-  title: string; width: number; close: () => void; tools?: ReactNode; children: ReactNode;
+export function Dialog({ title, width, back, close, tools, className = "", children }: {
+  title: string; width: number; close: () => void; tools?: ReactNode; className?: string; children: ReactNode;
   /** Goes one step back, which Escape does first. */
   back?: (() => void) | undefined;
 }) {
@@ -18,7 +18,7 @@ export function Dialog({ title, width, back, close, tools, children }: {
   const [name, ...rest] = title.split(" · ");
   return (
     <dialog
-      ref={own} tabIndex={-1} className="setw sheet" aria-label={title} style={{ "--w": `${width}px` } as React.CSSProperties}
+      ref={own} tabIndex={-1} className={`setw sheet ${className}`} aria-label={title} style={{ "--w": `${width}px` } as React.CSSProperties}
       onCancel={(event) => {
         event.preventDefault();
         (back ?? close)();

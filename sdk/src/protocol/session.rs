@@ -154,6 +154,9 @@ pub struct ForkedFrom {
     pub turn: u32,
     /// The `seq` of the last record copied from the source.
     pub seq: u64,
+    /// The session the whole line of forks began with, when the source is a fork too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<SessionId>,
     /// Where the fork works and what its files started as. Absent for a fork made
     /// before Servo recorded it, and for an agent that began as a copy of its parent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,11 +186,22 @@ impl ForkedFrom {
             session_id,
             turn,
             seq,
+            first: None,
             workspace: None,
         }
     }
 
-    with_fields!(with_workspace => workspace: Option<ForkWorkspace>);
+    with_fields!(
+        with_first => first: Option<SessionId>,
+        with_workspace => workspace: Option<ForkWorkspace>,
+    );
+
+    /// The session that the conversation began in, which its forks share a provider's
+    /// prompt cache with.
+    #[must_use]
+    pub fn began_in(&self) -> &SessionId {
+        self.first.as_ref().unwrap_or(&self.session_id)
+    }
 }
 
 /// Which files a fork started with.

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { Changes, type Shown, changedBy, shownOf } from "../src/model/changes";
 import type { Conversation } from "../src/model/conversation";
-import { Diff, type Line, blockAt, excerptOf, languageOf, reach } from "../src/model/diff";
+import { Diff, type Line, blockAt, cutOf, excerptOf, languageOf, reach, wordAt } from "../src/model/diff";
 import { firstOf, treeOf } from "../src/model/tree";
 import { type Asks, outcomeOf, pointBefore, pointsOf } from "../src/model/undo";
 import { type Reply, SERVO, World, linesOf, until } from "./world";
@@ -45,6 +45,27 @@ describe("a change", () => {
     const old = { name: "Removed lines 5 to 6", excerpt: { path: "f", first: 5, last: 6, text: "b\nc", old: true } };
     expect(excerptOf(diff, { a: 1, b: 2, side: null }, "f")).toEqual(old);
     expect(excerptOf(diff, { a: 1, b: 3, side: "before" }, "f")).toEqual(old);
+  });
+  test("is sent as the very text that is selected", () => {
+    const it = Diff.whole("let one = 1;\nlet two = 2;\n\tthree();\nend", null);
+    const of = (a: number, from: number, b: number, to: number) => excerptOf(it, { a, b, from, to, side: null }, "f");
+    const part = { name: "Lines 1 to 2", excerpt: { path: "f", first: 1, last: 2, text: "one = 1;\nlet two", part: true } };
+    expect(of(0, 4, 1, 7)).toEqual(part);
+    // From the end to the start it is the same.
+    expect(of(1, 7, 0, 4)).toEqual(part);
+    expect(of(2, 1, 2, 6)).toEqual({ name: "Line 3", excerpt: { path: "f", first: 3, last: 3, text: "three", part: true } });
+    // The break of a line alone does not bring the line with it, and a whole line is no part.
+    expect(of(0, 12, 2, 0)).toEqual({ name: "Line 2", excerpt: { path: "f", first: 2, last: 2, text: "let two = 2;" } });
+    expect(of(0, 12, 1, 0)).toBeNull();
+    expect(of(1, 3, 1, 3)).toBeNull();
+    const cuts = it.lines.map((line) => cutOf(line, { a: 2, b: 0, from: 1, to: 4, side: null }, null));
+    expect(cuts).toEqual([[4, Infinity], [0, Infinity], [0, 1], null]);
+    expect(cutOf(it.lines[0]!, { a: 0, b: 1, side: null }, null)).toBeNull();
+    expect([0, 3, 4, 8, 40].map((at) => "let naïve_x = 1".slice(...wordAt("let naïve_x = 1", at)))).toEqual(["let", " ", "naïve_x", "naïve_x", ""]);
+    expect(excerptOf(it, { a: 0, b: 2, side: null, words: "seen words" }, "f")).toEqual(
+      { name: "Lines 1 to 3", excerpt: { path: "f", first: 1, last: 3, text: "seen words", part: true } });
+    // Of a change, what the file has goes, and otherwise what is gone.
+    expect(excerptOf(diff, { a: 1, b: 2, from: 0, to: 1, side: null }, "f")!.excerpt).toEqual({ path: "f", first: 5, last: 6, text: "b\nc", old: true });
   });
   test("shows no returns of a file from Windows, and any other", () => {
     const of = (...lines: string[]) => {
@@ -116,11 +137,11 @@ describe("a change", () => {
   });
 });
 
-test("a tree has folders first, and one row for folders that hold only one", () => {
+test("a tree has folders first, each in a row of its own", () => {
   const paths = ["z.md", "src/ui/deep/b.ts", "src/ui/deep/a10.ts", "src/ui/deep/a9.ts", "app/x.ts", "app/lib/y.ts"];
   const rows = (shut: string[]) => treeOf(paths, new Set(shut)).map((it) => `${" ".repeat(it.depth)}${it.name}${it.kind === "folder" ? "/" : ""}`);
-  expect(rows([])).toEqual(["app/", " lib/", "  y.ts", " x.ts", "src/ui/deep/", " a9.ts", " a10.ts", " b.ts", "z.md"]);
-  expect(rows(["app", "src/ui/deep"])).toEqual(["app/", "src/ui/deep/", "z.md"]);
+  expect(rows([])).toEqual(["app/", " lib/", "  y.ts", " x.ts", "src/", " ui/", "  deep/", "   a9.ts", "   a10.ts", "   b.ts", "z.md"]);
+  expect(rows(["app", "src/ui"])).toEqual(["app/", "src/", " ui/", "z.md"]);
   expect(firstOf(paths)).toBe("app/lib/y.ts");
 });
 
@@ -282,6 +303,11 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
         expect(it.isPanelOpen).toBe(false);
         await work(it, "Change two files");
         await until("the panel opens", () => it.isPanelOpen);
+        expect(it.panelTab).toBe("Files");
+        it.showPanel(true, "Changes");
+        it.showPanel(false);
+        it.showPanel(true);
+        expect(it.panelTab).toBe("Changes");
         const leave = it.changes.watch();
         await until("both are there", () => it.changes.set?.files.length === 2);
         it.changes.choose("kept.txt");

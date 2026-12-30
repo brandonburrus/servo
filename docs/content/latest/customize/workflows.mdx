@@ -99,7 +99,15 @@ Type its name as a slash command. A running session picks up a new workflow afte
 Leave out an input that it needs, and Servo asks for it in a form. Servo also checks the
 workflow once more. When something would go wrong, such as a `read only` step while the
 sandbox is off, you can run it anyway, have Servo fix it, or cancel. The model can start a
-workflow too. It asks you first and shows the steps and the limits.
+workflow too. It asks you first and shows the inputs, the steps as a diagram, and the limits:
+
+| Answer | Effect |
+|---|---|
+| `Start` | Starts this run. |
+| `Start, and always allow Servo to run this workflow` | Starts it, and does not ask about this workflow again, also after you edit it. `/permissions` takes that back. |
+| `Cancel` | Starts nothing. Press `Tab` first to tell the model why. |
+
+A workflow that was only written to a temporary folder has no second answer.
 
 Your session is free while the workflow runs. It hears by itself when a step needs help and
 when the run ends, and it answers you with the outcome. A session runs one workflow at a time.
@@ -141,7 +149,175 @@ Move {{file}} to the new date library.
 in a group with `steps: in parallel`.
 
 All agents work in the same checkout. Give them different files to change, as here, so that
-they do not overwrite each other's work.
+they do not overwrite each other's work. When they need the same files, give each a worktree.
+
+## Give a step its own worktree
+
+`worktree` on a step or a group gives it a [git worktree](/docs/use/worktrees/) on a branch of
+its own. Here two agents solve the same problem, each in a copy of the project, and a third
+one compares the branches:
+
+```markdown
+# Try
+- for each: way in a cache, a faster query
+- worktree
+
+## Build
+Make the report load in under a second. Use {{way}}. Commit your work.
+
+## Test
+- run: npm ci && npm test
+
+# Choose
+Compare these branches and merge the simpler one that is fast enough: {{Try.branch}}
+```
+
+The steps of a group share the worktree, so `Test` runs on what `Build` wrote. Files that git
+ignores are not in it, which is why `Test` installs the packages first. Servo commits
+nothing for a step. A worktree with uncommitted files stays when its group has ended, and the
+session is told where it is.
+
+## Ask yourself before it goes on
+
+A step with `ask` stops at a decision that is yours. The text is the question, and the choices
+follow `ask`:
+
+```markdown
+# Approve
+- ask: go ahead, change it
+
+Merge these branches into main? {{Try.branch}}
+
+# Merge
+- if: Approve.answer = go ahead
+
+Merge {{Try.branch}} into main. The user also said: {{Approve.comment}}
+```
+
+Only you can answer. What you type beside your choice is `comment`. Steps that do not need the
+answer go on while it waits.
+
+## Hand on files and images
+
+A result can be a file or an image. The step says where it is, Servo keeps a copy, and later
+steps get its path. A model that takes images also sees the picture:
+
+```markdown
+# Draw
+- outputs: shot (image)
+
+Open the page at {{url}} in the test browser and take a picture of it.
+
+# Judge
+- outputs: problems (list)
+
+What is wrong with this page? {{Draw.shot}}
+```
+
+## Change a run while it works
+
+You notice halfway through that a later step asks for the wrong thing. Tell the session. It
+edits the run's own copy of the workflow and applies it, without starting over:
+
+<Prompt>
+  Change the workflow: the Test step should run only the unit tests.
+</Prompt>
+
+A change counts for steps that have not started. Finished steps keep their results. Raising
+one of the `limits` asks you first.
+
+For a long run, `progress: 10 steps` at the top of the file has the session look in after every
+ten steps, so that it can stop a plan that goes nowhere. Without it, the session hears only of
+failures and the end.
+
+## Go on after a stop
+
+When you quit Servo in the middle of a run, or the run reaches one of its limits, it is
+interrupted and not lost. Open the session again and resume it:
+
+<Prompt>
+  /workflows resume
+</Prompt>
+
+Finished steps stay finished. A step that was cut off starts again, and its agent is told that
+some of the work may be there already. After a limit, have the session raise it first.
+
+## Use one workflow in another
+
+A workflow that is good at one thing can be a step of a larger one. Name it at the top and give it its inputs:
+
+```markdown
+---
+name: ship
+description: Convert the old dates, then improve the module
+uses: { workflows: [improve] }
+---
+
+# Convert
+
+Move src/cart.ts to the new date library.
+
+# Polish
+- workflow: improve
+- with: file = src/cart.ts, score = 9
+```
+
+A workflow that is only for this one can live in its folder, as `workflows/<name>/`, and needs no `uses`.
+
+## Let a script decide what comes next
+
+Loops and conditions cover most plans. When the next step depends on a calculation, such as which of ten
+experiments to build on, a script can decide. `next` names it, and `at most` limits how many steps it
+may start:
+
+```markdown title="search/WORKFLOW.md"
+# Search
+- next: next.py
+- at most: 20 steps
+- outputs: best (text)
+
+## Try
+- worktree
+- inputs: start_from (text)
+- outputs: commit (text), seconds (number)
+
+Check out {{start_from}}, make the report faster in one way, and commit it. Measure how long it takes.
+```
+
+```python title="search/scripts/next.py"
+from servo_workflow import run
+
+fastest = run.lowest("Try", by="seconds") if run.done("Try") else []
+
+if run.steps_left == 0 and not run.running("Try"):
+    run.finish(best=fastest[0].commit)
+else:
+    base = fastest[0].commit if fastest else "main"
+    run.keep_running("Try", 3, each=[{"start_from": base}])
+```
+
+Servo asks the script when the group starts and whenever a `Try` ends. This one keeps three agents
+working, each from the fastest version so far, and gives the best one when all 20 are used up.
+`servo_workflow` comes with Servo, so there is nothing to install. For completion
+in your editor, run `pip install servo-workflow`.
+
+If your scripts need packages or a build, put the command for it in `setup` at the top of the file, such as
+`setup: npm ci`. It runs once, before the first run.
+
+## Run one from a script
+
+`servo run --workflow` starts a workflow without a terminal, waits for its end, and prints the
+session's answer:
+
+```sh
+servo run --workflow improve --input file=src/cart.ts
+```
+
+It exits with `0` only when the workflow has finished. A workflow with an `ask` step is refused,
+because nobody could answer.
+
+To have Servo start one by itself, at set times or when something turns up, name it in an
+[automation](/docs/use/automations/#start-a-workflow).
 
 ## Ask Servo to write one
 
@@ -153,7 +329,8 @@ checks it, and asks you before it starts:
   has another agent check each finding. Run it.
 </Prompt>
 
-When you like the result, ask Servo to move the folder to `.servo/workflows/`.
+When you like the result, keep it with `/workflows save <name>`, which writes it to
+`.servo/workflows/`. Add `--global` to have it in every project.
 
 ## Why project workflows need trust
 
@@ -171,6 +348,8 @@ code.
   is listed with its first problem.
 - A loop ends as failed. Its rounds ran out before `until` held. Raise the number, or have the
   session accept the last round with `workflow finish`.
+- A step says that its worktree has no such file. Git ignores the file, so it is not in the
+  worktree. Commit it, or leave out `worktree`.
 - A step fails with "it ended without handing back its results". Its agent stopped before it
   gave its `outputs`. Open the agent to see why, then run the step again.
 
@@ -180,6 +359,9 @@ code.
   the task.
 - `outputs` names what a step hands on, and `{{Step.result}}` uses it.
 - `repeat`, `for each`, and `steps: in parallel` make loops and parallel work.
+- `worktree` keeps steps out of each other's way, and `ask` leaves a decision to you.
+- `workflow` runs another workflow as a step, and `next` lets a script decide.
+- `/workflows resume` goes on with a run that was interrupted.
 - `servo workflow check` finds mistakes before anything runs.
 - `/workflows` shows a run and repairs it.
 

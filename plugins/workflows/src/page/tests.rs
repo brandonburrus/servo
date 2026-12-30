@@ -1,10 +1,10 @@
 use std::time::Duration;
 
-use servo_agent_sdk::{PageAct, PageAnswer, PageContent, SessionHandle};
+use servo_agent_sdk::{PageAct, PageAnswer, PageContent, SessionHandle, WorkflowState};
 
 use super::*;
 use crate::live;
-use crate::testing::{Desk, Reply, Stage};
+use crate::testing::{Desk, LATER, Reply, Stage};
 
 const CONVERT: &str = "\
 ---
@@ -147,6 +147,46 @@ async fn the_page_opens_on_the_step_that_needs_a_decision() {
 }
 
 #[tokio::test]
+async fn a_question_that_waits_is_what_the_page_opens_on() {
+    let text = "---\nname: ask\ndescription: Ask\n---\n\n# Look\n- run: echo 3 files\n\n\
+                # Approve\n- ask: go ahead, change it\n\nMerge {{Look.output}}?\n";
+    let stage = Stage::new("ask", text, |_, _| Reply::Works);
+    stage.answers.lock().unwrap().push_back(LATER);
+    stage.workflow(&["start", "ask"]).await;
+    stage.stands(WorkflowState::Blocked).await;
+    let screen = screen(&stage);
+    let page = screen.opening();
+    let row = &browser(&page).rows[browser(&page).start];
+    assert_eq!(
+        (row.mark.text.as_str(), row.text.as_str()),
+        ("?", "Approve")
+    );
+    assert_eq!(row.cells[0].text, "needs your input");
+    assert!(
+        row.actions.is_empty(),
+        "the question itself takes the answer"
+    );
+    let details = said(&screen.work_details(&screen.runs[0], 1));
+    for says in [
+        "State: Waits for your answer",
+        "[Question]\nMerge 3 files?",
+        "Choices: go ahead, change it",
+    ] {
+        assert!(details.contains(says), "{details}");
+    }
+    let moment = live::of(stage.as_ref()).unwrap().moment();
+    let (diagram, _) = screen.chart(&moment, None);
+    assert_eq!(
+        diagram.boxes.last().unwrap().state[1].text,
+        "needs your input"
+    );
+
+    // A stop takes the question away.
+    live::of(stage.as_ref()).unwrap().stop_for_owner().await;
+    stage.stands(WorkflowState::Stopped).await;
+}
+
+#[tokio::test]
 async fn the_details_say_what_a_step_does_and_how_it_goes() {
     let stage = convert().await;
     let screen = screen(&stage);
@@ -222,6 +262,23 @@ async fn the_person_repairs_opens_and_stops() {
     assert_eq!(logged.last().unwrap(), "workflow.ended");
     let last = rows(seen.pages.lock().unwrap().last().unwrap());
     assert!(last.contains(&"Past runs".to_owned()), "{last:?}");
+}
+
+#[tokio::test]
+async fn the_person_goes_on_with_a_run_that_was_cut_off() {
+    let stage = convert().await;
+    stage.reopen().await;
+    let (desk, acts) = Desk::new();
+    let seen = Arc::clone(&desk.seen);
+    acts.send(PageAct::new(RESUME, Vec::new())).unwrap();
+    drop(acts);
+    let session: Arc<dyn SessionHandle> = Arc::clone(&stage) as _;
+    assert!(attend(&stage.workflows, &desk, session).await);
+    let pages = seen.pages.lock().unwrap();
+    let actions = &browser(&pages[0]).actions;
+    assert!(actions.iter().any(|it| it.id == RESUME), "{actions:?}");
+    assert_eq!(seen.said.lock().unwrap()[0], "The workflow goes on");
+    assert!(stage.logged().contains(&"workflow.resumed".to_owned()));
 }
 
 #[tokio::test]

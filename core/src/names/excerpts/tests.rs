@@ -144,3 +144,23 @@ fn the_end_of_a_block_in_the_lines_does_not_end_it() {
     let range = files[0].range.expect("which lines");
     assert_eq!((range.first, range.last, range.changed), (1, 2, true));
 }
+
+#[test]
+fn a_part_of_a_line_is_no_change_while_its_words_are_there() {
+    let lines = "Each key can make **100 [requests](limits.md) a minute**, or\nfewer.";
+    for part in [
+        "key can make",
+        "ch key can mak",
+        "make 100 requests a minute, or\nfewer",
+        "→",
+    ] {
+        assert!(has_part(lines, part), "{part}");
+    }
+    for part in ["100 requests an hour", "a minute 100", "Each key makes"] {
+        assert!(!has_part(lines, part), "{part}");
+    }
+    let place = place();
+    let gone = Excerpt::new("a.rs", 1, 1, "never\nthere").with_part(true);
+    check(std::slice::from_ref(&gone), &place.folder).expect("one line can show as two");
+    assert!(sent(&[gone], &place.folder).contains(" lines=\"1\" part=\"true\" changed=\"true\">"));
+}

@@ -24,6 +24,39 @@ const PNG = Uint8Array.from(
 
 /** The app's state against a real `servo rpc`. */
 describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
+  test("shows all that a command printed, and finds text in what is not loaded", () =>
+    inWorld(
+      [
+        { run: ["echo marmalade; seq 1 60000"] }, { text: "Counted." },
+        ...Array.from({ length: 12 }, (_, n) => [{ run: Array.from({ length: 16 }, () => "true") }, { text: `Reply ${n}` }]).flat(),
+      ],
+      async (world) => {
+        const { it } = await begin(world, "Count");
+        await ends(it);
+        const ran = it.transcript.lastBlock((one) => (one.kind === "command" ? one : undefined))!;
+        expect(ran.output!.saved).not.toBeNull();
+        const all = it.outputOf(ran.output!.saved!);
+        await all.go();
+        expect([all.problem, all.lines, all.whole.slice(0, 13), all.whole.slice(-12)]).toEqual([null, 60_001, "marmalade\n1\n2", "\n59999\n60000"]);
+        for (let n = 0; n < 12; n += 1) {
+          it.write(`Go on ${n}`);
+          it.send();
+          await until("it answers", () => linesOf(it).some((line) => line.includes(`Reply ${n}`)) && !it.isWorking && !it.sending.length);
+        }
+        const desk = await world.desk("other");
+        const again = desk.conversation(it.session!)!;
+        desk.shows(again);
+        await until("it is read", () => again.isLoaded);
+        expect(again.transcript.hasOlder).toBe(true);
+        again.find.open(Infinity, "marmalade");
+        await until("all is read", () => !again.find.isReading);
+        // The command and the start of what it printed.
+        expect([again.find.count, again.find.isCut]).toEqual([2, false]);
+        await again.loadBack(again.find.now!.order);
+        again.transcript.peek(again.find.now!.order);
+        expect(again.transcript.rows.some((row) => row.order === again.find.now!.order && row.kind === "block" && row.isOpen)).toBe(true);
+      },
+    ));
   test("starts, works, is left, and is read again", () =>
     inWorld(
       [

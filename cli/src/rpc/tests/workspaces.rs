@@ -95,6 +95,32 @@ fn a_project_is_named_hidden_and_shown_again() {
 }
 
 #[test]
+fn a_folder_that_was_opened_can_be_changed_before_a_session_works_in_it() {
+    at_home(
+        "rpc::tests::workspaces::a_folder_that_was_opened_can_be_changed_before_a_session_works_in_it",
+        |root| async move {
+            let root = root.canonicalize().expect("it is there");
+            let project = root.join("added");
+            fs::create_dir(&project).expect("made");
+            let mut other = Other::greeting(&app(&root)).await;
+            let teal = json!({"root": project, "color": "teal"});
+            let refused = other.call("workspaces.set", teal.clone()).await;
+            assert_eq!(code(&refused), "not_found", "{refused}");
+
+            other.call("folders.open", json!({"path": project})).await;
+            let set = other.call("workspaces.set", teal).await;
+            assert_eq!(set["result"], json!({}), "{set}");
+            let named = json!({"root": project, "name": "Mine", "icon": "cog"});
+            let set = other.call("workspaces.set", named).await;
+            assert_eq!(set["result"], json!({}), "{set}");
+            let listed = other.call("workspaces.list", json!({})).await;
+            let row = json!({"root": project, "name": "Mine", "icon": "cog", "color": "teal"});
+            assert_eq!(listed["result"]["workspaces"], json!([row]), "{listed}");
+        },
+    );
+}
+
+#[test]
 fn the_worktrees_of_a_repository_are_one_project() {
     at_home(
         "rpc::tests::workspaces::the_worktrees_of_a_repository_are_one_project",
@@ -203,6 +229,26 @@ fn an_app_reads_the_files_of_a_folder_that_was_chosen() {
 
             let said = other.call("files.read", read).await;
             assert_eq!(said["result"]["text"], "fn main() {}\n", "{said}");
+            let hash = &said["result"]["sha256"];
+            let write = |root: &Path, path: &str, text: &str| json!({"root": root, "path": path, "text": text, "sha256": hash});
+            let main = "src/main.rs";
+            let saved = other
+                .call("files.write", write(&project, main, "fn it() {}\n"))
+                .await;
+            assert!(saved["result"]["sha256"].is_string(), "{saved}");
+            let refused = other
+                .call("files.write", write(&project, main, "late"))
+                .await;
+            assert_eq!(code(&refused), "changed");
+            let refused = other
+                .call("files.write", write(&project, "key.pem", "x"))
+                .await;
+            assert_eq!(code(&refused), "denied");
+            let refused = other.call("files.write", write(&root, "x", "x")).await;
+            assert_eq!(code(&refused), "denied");
+            let text = fs::read_to_string(project.join(main)).expect("read");
+            assert_eq!(text, "fn it() {}\n");
+            fs::write(project.join(main), "fn main() {}\n").expect("written");
             let listed = other.call("files.list", json!({"root": project})).await;
             let entries = &listed["result"]["entries"];
             assert_eq!(entries[0], json!({"name": "src", "kind": "folder"}));

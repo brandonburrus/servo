@@ -61,10 +61,12 @@ pub(crate) enum Denial {
     McpAdmin,
     Voice,
     Memory,
+    WorkflowSetup,
     GitHub,
     Completions,
     Rpc,
     Acp,
+    Web,
     Update,
     Uninstall,
     Undocumented,
@@ -208,6 +210,10 @@ impl Denial {
                 "servo memory is not available from a bash tool call",
                 "the memory command is: memory --help",
             ),
+            Self::WorkflowSetup => Fail::new(
+                "servo workflow setup is not available from a bash tool call",
+                "start the workflow with workflow start, which sets it up first",
+            ),
             Self::GitHub => Fail::new(
                 "servo github is not available from a bash tool call",
                 "ask a person to sign in to GitHub",
@@ -219,6 +225,10 @@ impl Denial {
             Self::Acp => Fail::new(
                 "servo acp is not available from a bash tool call",
                 "use servo run <task> for a headless task",
+            ),
+            Self::Web => Fail::new(
+                "servo web is not available from a bash tool call",
+                "ask the user to run it; its link signs a browser in as them",
             ),
             Self::Rpc => Fail::new(
                 "servo rpc is not available from a bash tool call",
@@ -572,6 +582,8 @@ pub(crate) const VERBS: &[Verb] = &[
                 ),
                 switch(&["--quiet", "-q"]),
                 AGENT,
+                always(&["--workflow"], Value::Workflow),
+                always(&["--input"], Value::Text),
                 MODEL,
                 EFFORT,
                 RESUME,
@@ -1147,6 +1159,54 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: NOTHING,
         plugin: None,
         takes: takes(&[], &[switch(&["--setup"])]),
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "web",
+        aliases: &[],
+        topic: HelpTopic::Web,
+        access: denied(Denial::Web),
+        parse: args::web,
+        help: args::WEB_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[], &[always(&["--port"], Value::Text)]),
+    },
+    Verb {
+        parent: HelpTopic::Web,
+        name: "password",
+        aliases: &[],
+        topic: HelpTopic::WebPassword,
+        access: denied(Denial::Web),
+        parse: args::web_password,
+        help: args::WEB_PASSWORD_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[], &[switch(&["--remove"])]),
+    },
+    Verb {
+        parent: HelpTopic::Web,
+        name: "status",
+        aliases: &[],
+        topic: HelpTopic::WebStatus,
+        access: denied(Denial::Web),
+        parse: args::web_status,
+        help: args::WEB_STATUS_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: ONLY_JSON,
+    },
+    Verb {
+        parent: HelpTopic::Web,
+        name: "forget",
+        aliases: &[],
+        topic: HelpTopic::WebForget,
+        access: denied(Denial::Web),
+        parse: args::web_forget,
+        help: args::WEB_FORGET_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[Value::Text], &[switch(&["--all"])]),
     },
     Verb {
         parent: HelpTopic::Root,
@@ -1854,6 +1914,18 @@ pub(crate) const VERBS: &[Verb] = &[
         takes: takes(&[Value::Workflow], &[JSON]),
     },
     Verb {
+        parent: HelpTopic::Workflow,
+        name: "setup",
+        aliases: &[],
+        topic: HelpTopic::WorkflowSetup,
+        access: denied(Denial::WorkflowSetup),
+        parse: args::workflow_setup,
+        help: args::WORKFLOW_SETUP_HELP,
+        needs: RUN,
+        plugin: WORKFLOWS,
+        takes: takes(&[Value::Workflow], &[]),
+    },
+    Verb {
         parent: HelpTopic::GitHub,
         name: "sign-in",
         aliases: &[],
@@ -2018,13 +2090,14 @@ pub(crate) fn resolve(parent: HelpTopic, word: &str) -> Option<&'static Verb> {
         .find(|verb| verb.parent == parent && (verb.name == word || verb.aliases.contains(&word)))
 }
 
-/// The commands that Servo's own apps start and no person types. Neither the index nor
-/// a shell completion offers them, though they run and `--help` after one opens its page.
-const FOR_APPS: &[HelpTopic] = &[HelpTopic::Rpc];
+/// The command that Servo's own apps start and no person types, and the web interface until the
+/// owner makes it public. Neither the index nor a shell completion offers them, though
+/// they run and `--help` after one opens its page.
+const UNLISTED: &[HelpTopic] = &[HelpTopic::Rpc, HelpTopic::Web];
 
 /// Whether `verb` belongs on the page of its parent.
 pub(crate) fn is_listed(verb: &Verb) -> bool {
-    !FOR_APPS.contains(&verb.topic)
+    !UNLISTED.contains(&verb.topic)
 }
 
 /// The verb whose page is `topic`.

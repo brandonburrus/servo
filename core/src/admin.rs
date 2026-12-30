@@ -31,6 +31,7 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
             .with_enabled(installed.enabled)
             .with_required(required.contains(&&*installed.manifest.id))
             .with_owns_frontend(set.owns_frontend(&installed.manifest.id))
+            .with_reads_sessions(installed.manifest.reads_sessions)
         })
         .collect();
     let row_for = |rows: &mut Vec<PluginListing>, plugin: &str| -> Option<usize> {

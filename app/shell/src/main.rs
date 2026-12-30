@@ -5,6 +5,7 @@ mod browser;
 mod commands;
 mod look;
 mod menu;
+mod notices;
 mod servo;
 mod shell_env;
 
@@ -35,6 +36,13 @@ fn main() {
             commands::fonts,
             commands::open_settings,
             commands::settings_changed,
+            commands::show,
+            commands::drawn,
+            commands::notice_settings,
+            notices::notifying,
+            notices::allow_notices,
+            notices::notify,
+            notices::withdraw,
             commands::quit,
             browser::browser_start,
             browser::browser_open,
@@ -43,6 +51,7 @@ fn main() {
             browser::browser_close,
         ])
         .setup(|app| {
+            std::thread::spawn(notices::clear);
             let look = look::Look::load(app.handle());
             menu::set(app.handle(), &look)?;
             let window = look::window(app.handle())?;
@@ -63,6 +72,12 @@ fn main() {
                 // Full screen begins and ends with one.
                 WindowEvent::Resized(_) => {
                     let _ = look::corners(window.app_handle());
+                    if window.label() == look::MAIN {
+                        let _ = look::remember(window.app_handle());
+                    }
+                }
+                WindowEvent::Moved(_) if window.label() == look::MAIN => {
+                    let _ = look::remember(window.app_handle());
                 }
                 WindowEvent::Destroyed => {
                     let (app, label) = (window.app_handle().clone(), window.label().to_owned());
@@ -75,10 +90,7 @@ fn main() {
         .expect("the app starts")
         .run(|app, event| match event {
             RunEvent::Reopen { .. } => {
-                if let Some(window) = app.get_webview_window(look::MAIN) {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+                look::front(app);
             }
             RunEvent::Exit => browser::stop(),
             _ => {}

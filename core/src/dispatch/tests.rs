@@ -2552,6 +2552,7 @@ async fn only_a_persons_own_command_invokes_without_the_agent_marker() {
     let cancel = CancellationToken::new();
 
     let person = CallScope::for_owner(&dispatcher, &CallId::from("shell_1"), &cancel);
+    person.root().started(None);
     let own = token_of(&person);
     assert_ne!(own, session);
     assert_eq!(
@@ -3712,6 +3713,7 @@ fn persons_command(dispatcher: &Arc<Dispatcher>) -> (CallScope, String) {
         &CallId::from("shell_1"),
         &CancellationToken::new(),
     );
+    scope.root().started(None);
     let token = token_of(&scope);
     (scope, token)
 }

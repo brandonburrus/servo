@@ -73,14 +73,6 @@ impl ResourceInfo {
             .or(Some(self.name.as_str()).filter(|name| !name.trim().is_empty()))
             .unwrap_or(&self.uri)
     }
-
-    /// The address up to the first place to fill in.
-    pub(crate) fn fixed_part(&self) -> &str {
-        match self.template {
-            true => self.uri.split('{').next().unwrap_or_default(),
-            false => &self.uri,
-        }
-    }
 }
 
 /// Everything a server offers besides its tools.
@@ -90,14 +82,6 @@ pub(crate) struct Offers {
     pub prompts: Vec<PromptInfo>,
     /// The addresses first, then the templates.
     pub resources: Vec<ResourceInfo>,
-}
-
-impl Offers {
-    pub(crate) fn resource(&self, uri: &str) -> Option<&ResourceInfo> {
-        self.resources
-            .iter()
-            .find(|resource| !resource.template && resource.uri == uri)
-    }
 }
 
 fn clipped(text: Option<String>) -> String {

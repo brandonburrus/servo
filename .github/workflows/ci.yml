@@ -157,8 +157,8 @@ jobs:
           RESULT: ${{ needs.lint-part.result }}
         run: test "$PLAN" = success && { test "$WANTED" = false || test "$RESULT" = success; }
 
-  # The types that apps read `servo rpc` with, compiled and tried in both languages. That
-  # they fit the schema is an invariant, which `Lint (invariants)` checks. The runner has Swift and Node.
+  # The types that an app reads `servo rpc` with, compiled and tried. That they fit the
+  # schema is an invariant, which `Lint (invariants)` checks. The runner has Node.
   app-types:
     name: App types
     needs: plan
@@ -235,8 +235,22 @@ jobs:
       # that a test's setup has.
       - name: Start Chromium once
         run: time timeout 90 google-chrome --headless=new --no-sandbox --user-data-dir="$RUNNER_TEMP/chromium" --dump-dom about:blank
-      - name: Build servo and run the page's tests
-        run: task mac:sessions
+      - name: Install WebKit and a screen without a monitor
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends webkitgtk-webdriver xvfb
+      # In one run of Task, so that the page is built once.
+      - name: Build servo, run the page's tests, and use the page in WebKit
+        run: task mac:sessions mac:e2e
+      - name: Upload pictures of the window from failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mac-app-pictures
+          path: app/page/e2e/failed
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
 
   # The spec bundle under a name of its own, so a spec mistake reads as one. The
   # checks are Python over Markdown: no Rust toolchain and nothing to restore.

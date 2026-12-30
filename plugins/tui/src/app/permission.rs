@@ -35,6 +35,8 @@ use servo_agent_sdk::{
     PermissionMode, PermissionPattern, PermissionReport, ToolCallDelta, is_hidden,
 };
 
+use servo_agent_sdk::protocol::WorkflowStart;
+
 use super::{
     Action, App, Block, Conversation, Front, PATH_CELLS, Standing, cut, holds_through_approval,
     shorten,
@@ -62,8 +64,9 @@ pub(crate) struct Ask {
     pub(crate) dir: Option<String>,
     /// The named shell it runs in.
     pub(crate) shell: Option<AskingShell>,
-    /// What can be answered, in the order it is drawn. Refusing comes first, so a
-    /// stray `Enter` allows nothing.
+    /// What can be answered, in the order it is drawn. Refusing a line comes first, so a
+    /// stray `Enter` allows nothing. A start comes before what refuses it, since the model
+    /// was most likely asked for it.
     pub(crate) answers: Vec<PermissionDecision>,
     pub(crate) pick: usize,
     pub(crate) stage: Stage,
@@ -79,6 +82,27 @@ pub(crate) struct Ask {
     read: Cell<Read>,
     /// The text of the box as it was last laid out, and the width it was laid out at.
     pub(crate) laid: RefCell<Option<(usize, Arc<Vec<Row>>)>>,
+}
+
+/// Work that would begin.
+#[derive(Clone, Copy)]
+pub(crate) struct Starts<'a> {
+    pub(crate) question: &'a str,
+    /// What is said of it, a line each.
+    pub(crate) about: &'a [String],
+    /// The same in parts, when that is a workflow.
+    pub(crate) workflow: Option<&'a WorkflowStart>,
+}
+
+/// Whether `item` is a workflow that would start.
+fn is_start(item: &PermissionItem) -> bool {
+    matches!(
+        item.cause,
+        PermissionCause::Start {
+            workflow: Some(_),
+            ..
+        }
+    )
 }
 
 /// What the keyboard is on.
@@ -115,16 +139,25 @@ impl Ask {
         unreadable: Option<String>,
         rerun: bool,
     ) -> Self {
-        let mut answers = vec![PermissionDecision::Deny, PermissionDecision::Once];
+        let is_start = items.iter().any(is_start);
+        let mut answers = match is_start {
+            true => vec![PermissionDecision::Once],
+            false => vec![PermissionDecision::Deny, PermissionDecision::Once],
+        };
         // An answer that outlasts the line needs a glob for every part of it.
         if unreadable.is_none()
             && !items.is_empty()
             && items.iter().all(|item| item.suggested.is_some())
         {
-            answers.push(PermissionDecision::Session);
+            if !is_start {
+                answers.push(PermissionDecision::Session);
+            }
             if items.iter().all(PermissionItem::can_be_always) {
                 answers.push(PermissionDecision::Always);
             }
+        }
+        if is_start {
+            answers.push(PermissionDecision::Deny);
         }
         Self {
             id,
@@ -167,15 +200,26 @@ impl Ask {
         self
     }
 
-    /// What would begin, when the question is about that and not about the line: what is
-    /// asked, and what is said of it.
-    pub(crate) fn starts(&self) -> Option<(&str, &[String])> {
+    /// What would begin, when the question is about that and not about the line.
+    pub(crate) fn starts(&self) -> Option<Starts<'_>> {
         self.items.iter().find_map(|item| match &item.cause {
             PermissionCause::Start {
-                question, about, ..
-            } => Some((question.as_str(), about.as_slice())),
+                question,
+                about,
+                workflow,
+                ..
+            } => Some(Starts {
+                question,
+                about,
+                workflow: workflow.as_deref(),
+            }),
             _ => None,
         })
+    }
+
+    /// Whether a workflow would start, which is all that the question is about.
+    pub(crate) fn begins(&self) -> bool {
+        self.items.iter().any(is_start)
     }
 
     pub(crate) fn read(&self) -> Read {
@@ -221,9 +265,10 @@ impl Ask {
     }
 
     /// How many answers can be taken: until the whole line has been read, only the
-    /// first, which refuses.
+    /// first, which refuses. A start can always be answered: the box is named after it, and
+    /// each line it runs is held to the rules by itself.
     fn offered(&self) -> usize {
-        if self.read().whole {
+        if self.read().whole || self.begins() {
             self.answers.len()
         } else {
             1
@@ -272,7 +317,9 @@ impl Ask {
     fn turn(&mut self) {
         self.stage = match self.stage {
             Stage::Answering => {
-                self.pick = 0;
+                let mut answers = self.answers.iter();
+                let refuses = answers.position(|answer| *answer == PermissionDecision::Deny);
+                self.pick = refuses.unwrap_or_default();
                 Stage::Reasoning
             }
             _ => Stage::Answering,
@@ -308,8 +355,19 @@ impl Ask {
     }
 
     fn refusal(&self) -> PermissionAnswer {
-        let reason = self.reason.text().trim();
-        PermissionAnswer::deny((!reason.is_empty()).then(|| reason.to_owned()))
+        let draft = self.reason.draft();
+        let reason = draft.text.trim();
+        if reason.is_empty() {
+            return PermissionAnswer::deny(None);
+        }
+        let cut = draft.text.len() - draft.text.trim_start().len();
+        let end = cut + reason.len();
+        let keyed = draft
+            .keyed
+            .iter()
+            .map(|range| range.start.max(cut).min(end) - cut..range.end.max(cut).min(end) - cut);
+        let keyed = keyed.filter(|range| !range.is_empty()).collect();
+        PermissionAnswer::deny_typed(reason.to_owned(), keyed)
     }
 
     /// Take the answer the reader is on. Nothing while the box has not stood long
@@ -326,22 +384,29 @@ impl Ask {
             Stage::Answering => match self.answers[self.pick.min(self.offered() - 1)] {
                 PermissionDecision::Once => Some(PermissionAnswer::Once),
                 PermissionDecision::Session => self.settle_on(Stage::Remembering, workspace),
+                PermissionDecision::Always if self.begins() => {
+                    // Its name says all of it, so there is no glob to settle on.
+                    let fields = self.all_fields(workspace);
+                    let patterns = fields.iter().filter_map(Field::pattern).collect();
+                    Some(PermissionAnswer::Always(patterns))
+                }
                 PermissionDecision::Always => self.settle_on(Stage::Allowing, workspace),
                 _ => Some(self.refusal()),
             },
         }
     }
 
+    fn all_fields(&self, workspace: &Path) -> Vec<Field> {
+        let items = self.items.iter();
+        let parts = items.map(|item| (self.named(item), item.clone()));
+        Field::all(parts.collect(), workspace)
+    }
+
     /// Ask for the globs. The box is a different one from here, so it has to stand
     /// again: the `Enter` that picked the answer must not accept a glob unread.
     fn settle_on(&mut self, stage: Stage, workspace: &Path) -> Option<PermissionAnswer> {
         if self.fields.is_empty() {
-            let parts = self
-                .items
-                .iter()
-                .map(|item| (self.named(item), item.clone()))
-                .collect();
-            self.fields = Field::all(parts, workspace);
+            self.fields = self.all_fields(workspace);
         }
         self.at = 0;
         self.stage = stage;

@@ -2,7 +2,8 @@
 
 `model.py <script.json>` prints the port it listens on. The script is a list of replies, each with
 `text`, `thought`, `run` (commands), `pause` (seconds before each word), and `refuse` (a status).
-Past the last one it says "Done.".
+One with `to` is for the session whose first message has these words, such as an agent's task, and
+the others are for the sessions that none is for. Past the last one it says "Done.".
 """
 
 import json
@@ -17,9 +18,15 @@ replies = json.loads(Path(sys.argv[1]).read_text())
 taking = Lock()
 
 
-def next_reply() -> dict:
+def next_reply(asked: bytes) -> dict:
+    said = [it for it in json.loads(asked)["messages"] if it["role"] == "user"]
+    first = json.dumps(said[0]["content"]) if said else ""
     with taking:
-        return replies.pop(0) if replies else {"text": "Done."}
+        named = {it["to"] for it in replies if "to" in it and it["to"] in first}
+        for at, it in enumerate(replies):
+            if it.get("to") in named or (not named and "to" not in it):
+                return replies.pop(at)
+        return {"text": "Done."}
 
 
 def chunks(reply: dict) -> list[dict]:
@@ -57,7 +64,7 @@ class Model(BaseHTTPRequestHandler):
         asked = self.rfile.read(int(self.headers["Content-Length"]))
         # A session's title is asked for beside its first turn.
         titled = b"You write short titles" in asked
-        reply = {"text": "The title"} if titled else next_reply()
+        reply = {"text": "The title"} if titled else next_reply(asked)
         if reply.get("refuse"):
             self.refuse(reply["refuse"])
             return

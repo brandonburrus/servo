@@ -1,24 +1,32 @@
 //! A step that an agent does.
 
 use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    AgentOutcome, AgentState, Assigner, Assignment, ChildHandle, ChildSpec, HandBackError, Result,
-    StepAgent,
+    AgentOutcome, AgentState, Assigner, Assignment, Attachment, ChildHandle, ChildSpec,
+    HandBackError, Invocation, Result, SessionOps, StepAgent,
 };
 
 use super::{Live, Worker, kept};
 use crate::file::{Kind, Step};
+use crate::flows::{Folders, read_copy};
 use crate::given;
-use crate::run::Ended;
+use crate::plan::Plan;
+use crate::run::{Ended, settings};
 use crate::value::{Type, Value};
-use crate::{show, task};
+use crate::{files, show, store, task};
 
 /// How often a step with a time limit looks whether its agent has a slot.
 const QUEUED: Duration = Duration::from_secs(1);
+
+/// What the agent of a step is told that was cut off.
+const AGAIN_HERE: &str = "\n\nThis step was started before and was cut off, so some of its work \
+     may be there already. Look before you begin.";
 
 impl Live {
     pub(super) async fn start_agent(self: &Arc<Self>, work: usize, worker: &Worker) {
@@ -27,7 +35,7 @@ impl Live {
             return;
         }
         // Not given up half-way, because an agent could then be left that nobody stops.
-        let agent = match self.agent_for(work).await {
+        let agent = match self.agent_for(work, worker).await {
             Ok(agent) => agent,
             Err(error) => {
                 worker.gone.cancel();
@@ -56,46 +64,214 @@ impl Live {
         }
     }
 
-    async fn agent_for(self: &Arc<Self>, work: usize) -> Result<Arc<dyn ChildHandle>> {
+    async fn agent_for(
+        self: &Arc<Self>,
+        work: usize,
+        worker: &Worker,
+    ) -> Result<Arc<dyn ChildHandle>> {
         let gone = || servo_agent_sdk::Error::Invalid("the run has ended".to_owned());
         let session = self.session().ok_or_else(gone)?;
         let job = self.post.get().ok_or_else(gone)?.id();
         let token = task::token()
             .map_err(|error| servo_agent_sdk::Error::Other(format!("no random token: {error}")))?;
-        let (step, name, label, text) = {
+        let (step, name, label, mut text, named, folders) = {
             let held = self.held();
             let run = &held.run;
-            let text = task::write(&run.pieces(work), &self.folder(), &token);
+            let pieces = run.pieces(work);
+            let folders = self.folders(&held, work);
+            let text = task::write(&pieces, &folders.own, &token);
             (
                 run.step(work).clone(),
                 run.name(work),
                 show::titled(run, work),
                 text,
+                task::files(&pieces),
+                folders,
             )
         };
-        let mut spec: ChildSpec = self.host.agent(&wanted(&step, self.folder())).await?;
+        let tree = self.tree(work, &named, &session).await;
+        let tree = tree.map_err(servo_agent_sdk::Error::Invalid)?;
+        let looks = Looks {
+            session: session.as_ref(),
+            tree: tree.as_ref(),
+            worker,
+        };
+        let images = self.images(work, &named, &looks).await;
+        let images = images.map_err(servo_agent_sdk::Error::Invalid)?;
         if let Some(told) = self.held().stored.steps.get_mut(&work) {
+            if told.is_again {
+                text.push_str(AGAIN_HERE);
+            }
             told.task = Some(text.clone());
+            told.copy = self.copy.load(Relaxed);
         }
-        spec.task = text;
-        spec.allow_unenforced_read_only |= self.only_told;
-        let assigner = StepOf {
+        let assignment = Assignment::new(Arc::new(StepOf {
             live: Arc::downgrade(self),
             work,
-            step,
+            step: step.clone(),
             handed: Mutex::default(),
-        };
+            handing: tokio::sync::Mutex::default(),
+            images: Mutex::new(images),
+        }));
+        if let Some(agent) = self.kept_agent(work, &step).await {
+            let next = Next {
+                text: &text,
+                assignment: &assignment,
+                job: &job,
+            };
+            if next.sent(&agent, worker).await {
+                return Ok(agent);
+            }
+        }
+        let mut spec: ChildSpec = self.host.agent(&wanted(&step, &folders)).await?;
+        spec.task = text;
+        spec.allow_unenforced_read_only |= self.only_told;
         let spec = spec
             .with_label(Some(session.redact_text(&label)))
             .with_step(Some(name))
             .with_job(Some(job))
-            .with_assignment(Some(Assignment::new(Arc::new(assigner))));
+            .with_shared_worktree(tree.map(|tree| tree.worktree))
+            .with_assignment(Some(assignment));
         session.start_child(spec).await
+    }
+
+    /// The images among `named`, which are the files of the task of `work`, for its agent.
+    ///
+    /// # Errors
+    ///
+    /// Which file is not there any more.
+    async fn images(
+        &self,
+        work: usize,
+        named: &[Value],
+        looks: &Looks<'_>,
+    ) -> std::result::Result<Vec<Attachment>, String> {
+        let mut images = Vec::new();
+        for value in named {
+            let path = value.text();
+            // Those are Servo's own copies, and any other is read as a command reads it.
+            let copy = files::is_copy(&self.dir, Path::new(&path));
+            if copy && !Path::new(&path).is_file() {
+                return Err(files::gone(&path));
+            }
+            if !matches!(value, Value::Image(_)) {
+                continue;
+            }
+            images.extend(match copy {
+                true => files::attached(Path::new(&path)),
+                false => {
+                    let own = self.made_own(work)?;
+                    let from = files::From {
+                        session: looks.session,
+                        own: &own,
+                        dir: looks.tree.map(|tree| tree.dir.clone()),
+                        worktree: looks.tree.map(|tree| tree.worktree.clone()),
+                        cancel: &looks.worker.cancel,
+                    };
+                    let into = own.join(format!("image-{}", images.len()));
+                    let read = files::read(&path, &from, &into).await;
+                    let image = files::attached(&into);
+                    let _ = std::fs::remove_dir_all(&own);
+                    read?;
+                    image
+                }
+            });
+        }
+        Ok(images)
+    }
+
+    /// The agent of the round before, which does `work` as well. One keeps what it was started
+    /// with, so a change of more than the text needs a new one.
+    async fn kept_agent(&self, work: usize, step: &Step) -> Option<Arc<dyn ChildHandle>> {
+        let session = self.session()?;
+        let (id, copy) = {
+            let held = self.held();
+            let before = held.run.goes_on_from(work)?;
+            // Its own worktree is over then.
+            if held.run.tree_of(before) != held.run.tree_of(work) {
+                return None;
+            }
+            let told = held.stored.steps.get(&before)?;
+            (told.agent.clone()?, told.copy)
+        };
+        if copy != self.copy.load(Relaxed) {
+            let (old, new) = (store::folder(&self.dir, copy), self.folder());
+            if !same_agent(&old, &new, step) {
+                return None;
+            }
+        }
+        session.agent(&id).await.ok()?
+    }
+}
+
+/// Who looks at the files that a task names, and where.
+struct Looks<'a> {
+    session: &'a dyn SessionOps,
+    tree: Option<&'a store::Tree>,
+    worker: &'a Worker,
+}
+
+/// Whether an agent that was started for `step` as the copy `old` has it is one for the copy
+/// `new` as well.
+fn same_agent(old: &Path, new: &Path, step: &Step) -> bool {
+    let (Ok(Ok(before)), Ok(Ok(now))) = (read_copy(old), read_copy(new)) else {
+        return false;
+    };
+    let (before, now) = (Plan::new(&before), Plan::new(&now));
+    let (Some(was), Some(is)) = (before.called(&step.name), now.called(&step.name)) else {
+        return false;
+    };
+    let mut differs = settings(before.nodes[was].step, step);
+    differs.retain(|what| *what != "text");
+    let Kind::Agent { skills, .. } = &step.kind else {
+        return false;
+    };
+    // What it has read of a skill stays in its conversation.
+    let skill = |folders: &Folders, name: &String| {
+        let mut all = [Some(&folders.own), folders.holder.as_ref()]
+            .into_iter()
+            .flatten();
+        all.find_map(|it| std::fs::read(it.join("skills").join(name).join("SKILL.md")).ok())
+    };
+    let (old, new) = (before.folders(was, old), now.folders(is, new));
+    differs.is_empty() && skills.iter().all(|it| skill(&old, it) == skill(&new, it))
+}
+
+/// What an agent that goes on is told.
+struct Next<'a> {
+    text: &'a str,
+    assignment: &'a Assignment,
+    job: &'a str,
+}
+
+impl Next<'_> {
+    /// Put `agent` to work on it. It says no when that cannot be, such as for one that has
+    /// reached a limit of its own, and then another agent does it.
+    async fn sent(&self, agent: &Arc<dyn ChildHandle>, worker: &Worker) -> bool {
+        // The user may have gone on with it, and what it does for them is not this step.
+        while agent.info().await.state.is_live() {
+            tokio::select! {
+                () = worker.cancel.cancelled() => return false,
+                waited = agent.wait() => if waited.is_err() {
+                    return false;
+                }
+            }
+        }
+        let job = Some(self.job.to_owned());
+        if agent.assign(self.assignment.clone(), job).await.is_err() {
+            return false;
+        }
+        let mut message = self.text.to_owned();
+        if let Some(closing) = self.assignment.closing() {
+            message.push_str("\n\n");
+            message.push_str(&closing);
+        }
+        agent.send(&message).await.is_ok()
     }
 }
 
 /// The agent that `step` asks for.
-pub(crate) fn wanted(step: &Step, folder: std::path::PathBuf) -> StepAgent {
+pub(crate) fn wanted(step: &Step, folders: &Folders) -> StepAgent {
     let Kind::Agent {
         agent,
         model,
@@ -113,7 +289,8 @@ pub(crate) fn wanted(step: &Step, folder: std::path::PathBuf) -> StepAgent {
         .with_effort(effort.clone())
         .with_skills(skills.clone())
         .with_read_only(*read_only)
-        .with_folder(Some(folder))
+        .with_folder(Some(folders.own.clone()))
+        .with_holder(folders.holder.clone())
 }
 
 /// Stop `agent` once it has worked for `limit`. The time that it waits for a slot does not
@@ -154,6 +331,10 @@ struct StepOf {
     work: usize,
     step: Step,
     handed: Mutex<Handed>,
+    /// Held by the one call that hands back.
+    handing: tokio::sync::Mutex<()>,
+    /// Those of its task, until its agent has them.
+    images: Mutex<Vec<Attachment>>,
 }
 
 #[derive(Default)]
@@ -170,6 +351,24 @@ const AGAIN: &str = "nothing was handed back; run it again with every result";
 impl StepOf {
     fn handed(&self) -> MutexGuard<'_, Handed> {
         self.handed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The results that `words` hand back, with the files among them copied.
+    async fn read(
+        &self,
+        live: &Live,
+        words: &[String],
+        call: &Invocation,
+    ) -> std::result::Result<BTreeMap<String, Value>, Vec<String>> {
+        let given = given::read(words, call.stdin.as_deref())?;
+        if !self.step.outputs.iter().any(|field| field.ty.is_file()) {
+            return self.step.results(&given);
+        }
+        let session = call.session.as_deref();
+        let session = session.ok_or_else(|| vec!["no session hosts this command".to_owned()])?;
+        let own = files::Own::of(session).map_err(|why| vec![why])?;
+        live.handed(&self.step, given, &own.from(session, call))
+            .await
     }
 
     /// What became of the step, with what its agent said.
@@ -252,17 +451,30 @@ impl Assigner for StepOf {
         ))
     }
 
-    fn hand_back(
+    fn attachments(&self) -> Vec<Attachment> {
+        let mut images = self.images.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut images)
+    }
+
+    async fn hand_back(
         &self,
         words: &[String],
-        stdin: Option<&[u8]>,
+        call: &Invocation,
     ) -> std::result::Result<String, HandBackError> {
-        let mut handed = self.handed();
-        if handed.is_closed || self.live.upgrade().is_none_or(|live| live.is_over()) {
+        let ended = || {
             let ended = vec!["this step has ended, and its results are final".to_owned()];
-            return Err(HandBackError::new(ended, "end your turn"));
+            Err(HandBackError::new(ended, "end your turn"))
+        };
+        let _one = self.handing.lock().await;
+        let live = self.live.upgrade().filter(|live| !live.is_over());
+        let Some(live) = live.filter(|_| !self.handed().is_closed) else {
+            return ended();
+        };
+        let read = self.read(&live, words, call).await;
+        let mut handed = self.handed();
+        if handed.is_closed || live.is_over() {
+            return ended();
         }
-        let read = given::read(words, stdin).and_then(|given| self.step.results(&given));
         match read {
             Ok(results) => {
                 handed.results = Some(results);
@@ -300,6 +512,8 @@ fn shape(ty: &Type) -> String {
         Type::Number => "number".to_owned(),
         Type::YesNo => "yes or no".to_owned(),
         Type::OneOf(choices) => choices.join(" or "),
+        Type::File => "path of the file".to_owned(),
+        Type::Image => "path of the image".to_owned(),
         _ => "text".to_owned(),
     }
 }

@@ -1,15 +1,17 @@
 import type * as Servo from "servo-protocol";
 import { describe, expect, test } from "vitest";
 import { askOf } from "../src/model/ask";
-import { type Own, ownLists, ownSpaces } from "../src/model/desk";
+import { Desk, type Own, ownLists, ownSpaces } from "../src/model/desk";
+import type { Look } from "../src/model/look";
 import { DOTS, FRONT, SIDE, SWAY_TIME, TURN_TIME, facesAt } from "../src/model/mark";
 import { type Tag, namedIn } from "../src/model/html";
 import { alertOf, destination, isTitle, parse, plain, settled } from "../src/model/rich";
 import { output, spelled, spelledWith } from "../src/model/seen";
 import { linesOf } from "../src/model/server";
 import { type Lists, VIEW, type View, heldAs, itemsOf, listsOf } from "../src/model/sidebar";
-import { COMMAND, isShell, partsOf } from "../src/model/typed";
+import { COMMAND, isShell, leftOf, partsOf } from "../src/model/typed";
 import * as Words from "../src/model/words";
+import { NodeHost } from "./world";
 
 const row = (
   id: string, minute: number, more: Partial<Servo.SessionRow> = {},
@@ -28,6 +30,8 @@ const lists = (
   spaces: Servo.Workspace[] = [],
 ): Lists => listsOf(rows, spaces, { seen: new Map(), inView: new Set(), whole: new Set(), ...more });
 const names = (all: { name: string }[]) => all.map((it) => it.name);
+
+const LOOK: Look = { glass: false, lights: "monotone", theme: "system" };
 
 describe("the sidebar", () => {
   test("has the latest workspace and session first, and no agents", () => {
@@ -100,12 +104,31 @@ describe("the sidebar", () => {
     ]);
   });
 
+  test("a terminal's sessions come and go with the switch in the settings", async () => {
+    const host = new NodeHost("/bin/sh", {}, "/tmp");
+    const heard: ((look: Look) => void)[] = [];
+    Object.assign(host, {
+      look: async (it: (look: Look) => void) => (heard.push(it), { ...LOOK, terminal: true }),
+    });
+    const desk = new Desk(host);
+    desk.server.start = async () => {};
+    await desk.start();
+    desk.own = { roots: ["/a"], sessions: ["mine"], closed: [] };
+    for (const it of [row("mine", 1), row("terminal", 5)]) desk["rows"].set(it.id, it);
+    const ids = () => desk.items().map((it) => it.id).sort();
+    expect(ids()).toEqual(["mine", "terminal"]);
+    heard.forEach((it) => it(LOOK));
+    expect(ids()).toEqual(["mine"]);
+    heard.forEach((it) => it({ ...LOOK, terminal: true }));
+    expect(ids()).toEqual(["mine", "terminal"]);
+  });
+
   test("lists only what the app set up", () => {
     const rows = [row("mine", 1), row("terminal", 5), row("b", 3, { root: "/b" })];
-    const own: Own = { roots: ["/a", "/c"], sessions: ["mine", "b"], showsTerminal: false, closed: [] };
-    const listed = (it: Own) => rows.filter((one) => ownLists(it, one)).map((one) => one.id);
-    expect(listed(own)).toEqual(["mine"]);
-    expect(listed({ ...own, showsTerminal: true })).toEqual(["mine", "terminal"]);
+    const own: Own = { roots: ["/a", "/c"], sessions: ["mine", "b"], closed: [] };
+    const listed = (shows: boolean) => rows.filter((one) => ownLists(own, one, shows)).map((one) => one.id);
+    expect(listed(false)).toEqual(["mine"]);
+    expect(listed(true)).toEqual(["mine", "terminal"]);
     expect(names(ownSpaces(own, [{ name: "Public API", root: "/a" }]))).toEqual(["Public API", "c"]);
   });
 
@@ -222,6 +245,8 @@ describe("words", () => {
     expect(Words.folded({ commands: 3, thought_ms: 4200 })).toBe("Thought for 4.2s and ran 3 commands");
     expect(Words.folded({ agents_started: 2, commands: 1, skills: 1 }))
       .toBe("Ran 1 command, loaded 1 skill, started 2 agents");
+    expect(Words.folded({ commands: 1, web_pages: 1 })).toBe("Ran 1 command and read 1 web page");
+    expect(Words.folded({ web_pages: 2 })).toBe("Read 2 web pages");
     expect(Words.folded({})).toBe("");
   });
 
@@ -305,6 +330,9 @@ describe("Markdown", () => {
     const [first] = parse('<p align="center" style="position:fixed" onclick="x" id="a" class="b">t</p>').children;
     const { position: _, children: __, ...rest } = first as Tag;
     expect(rest).toEqual({ type: "tag", name: "p", align: "center" });
+    const [picture] = parse('<picture><source media="(prefers-color-scheme: dark)" srcset="d.png 1x, e.png 2x"><img src="l.png" width="80%" height="9em" onerror="x" loading="eager"></picture>').children;
+    const tags = (picture as unknown as Tag & { children: Tag[] }).children[0]!.children.map(({ position: _, children: __, ...it }: any) => it);
+    expect(tags).toEqual([{ type: "tag", name: "source", look: "dark", href: "d.png" }, { type: "tag", name: "img", href: "l.png", width: "80%" }]);
     const deep = parse("<div>".repeat(5000));
     expect(shape(deep).match(/<div>/g)!.length).toBe(40);
   });
@@ -342,6 +370,16 @@ describe("what is typed", () => {
     for (const text of ["a * b * c", "snake_case_name", "#1 and #2", "2 ** 3 ** 4", "it's 3.5", "`", ""])
       expect(said(text), text).toEqual([]);
   });
+  test("is code from its first mark on while it is typed at the end of a line", () => {
+    const open = (text: string, caret = text.length) => partsOf(text, caret).filter((it) => it.kind === "code").map((it) => text.slice(it.from, it.to));
+    expect(open("use `co")).toEqual(["`co"]);
+    expect(open("`a` and ``b `c")).toEqual(["`a`", "``b `c"]);
+    expect(open("one `two\nthree", 8)).toEqual(["`two"]);
+    // Its words are not all there is, it is closed, or nothing is in it.
+    expect(open("put ` before", 5)).toEqual([]);
+    expect(open("use `co` now")).toEqual(["`co`"]);
+    expect(open("use `")).toEqual([]);
+  });
   test("is code until its fence closes", () => {
     expect(said("```rust\nlet **a**\n```\n**b**")).toEqual(["code: let **a**\n", "strong: **b**"]);
     expect(said("```\n# one\n# two")).toEqual(["code: # one\n", "code: # two"]);
@@ -369,4 +407,11 @@ test("the mark sways, turns, and has depth", () => {
     expect(faces.slice(0, DOTS).filter(Boolean).length).toBeLessThan(14);
   }
   expect(count(facesAt(0), SIDE)).toBeGreaterThan(count(facesAt(SWAY_TIME / 4), SIDE));
+});
+
+test("takes no break for typed that a browser leaves where words were deleted", () => {
+  expect([leftOf("hi", "\n"), leftOf("h", "\n"), leftOf("", "\n"), leftOf("a\nb", "a\n\n")]).toEqual(["", "", "", "a\n"]);
+  // These were there before.
+  expect([leftOf("a\nb", "a\n"), leftOf("\nx", "\n"), leftOf("a\n\n", "a\n"), leftOf("ab\n", "a\n")]).toEqual(["a\n", "\n", "a\n", "a\n"]);
+  expect(leftOf("a b c", "a c")).toBe("a c");
 });

@@ -29,12 +29,14 @@ const icons = Object.fromEntries(
 );
 export const Icon = ({ of }: { of: keyof typeof drawn }) => icons[of]!;
 
-export function Line({ d, size = 16, stroke = 1.5, color }: {
+export function Line({ d, size = 16, stroke = 1.5, color, low = 0 }: {
   d: string; size?: number; stroke?: number; color?: string | undefined;
+  /** How far the middle of the drawing is under that of its box. */
+  low?: number;
 }) {
   return (
     <svg
-      aria-hidden width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor"
+      aria-hidden width={size} height={size} viewBox={`0 ${low} 16 16`} fill="none" stroke="currentColor"
       strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" style={{ flex: "none", color }}
     >
       <path d={d} />
@@ -52,6 +54,11 @@ export const COLORS: Record<string, string> = {
 };
 /** The names of the icons that a workspace can have. */
 export const SPACE_ICONS = Object.keys(lucide);
+/** Those that are not drawn in the middle of their box, and how far under it they are. */
+const LOW: Partial<Record<keyof typeof lucide, number>> = {
+  folder: -.33, star: -.33, bug: -.33, brush: -.33, house: -.33, store: -.33, leaf: -.33, coffee: -.33, calendar: -.33, rocket: -.17,
+  heart: .33, "tree-pine": .33, flame: .33, hammer: .33, gem: .33, car: .67,
+};
 /** Whether every workspace is a gray folder. */
 export const PlainSpaces = createContext(false);
 
@@ -62,7 +69,7 @@ export function SpaceIcon({ icon, color, size = 16, stroke }: {
   const isPlain = useContext(PlainSpaces);
   const name = !isPlain && icon && Object.hasOwn(lucide, icon) ? (icon as keyof typeof lucide) : "folder";
   const own = !isPlain && color && COLORS[color.toLowerCase()];
-  return <Line d={lucide[name]} size={size} color={own ? `var(${own})` : "var(--dim)"} {...(stroke ? { stroke } : {})} />;
+  return <Line d={lucide[name]} low={LOW[name] ?? 0} size={size} color={own ? `var(${own})` : "var(--dim)"} {...(stroke ? { stroke } : {})} />;
 }
 
 export const WorkIcon = ({ kind }: { kind: Kind }) => (

@@ -7,6 +7,7 @@
 
 pub mod agent;
 pub(crate) mod compared;
+mod guard;
 pub mod take;
 pub mod turns;
 
@@ -21,6 +22,7 @@ use std::thread;
 use std::time::SystemTime;
 use std::time::{Duration, Instant};
 
+use self::guard::Guard;
 use crate::activity::ACTIVITY;
 
 /// The prefix Servo's branches had before they were marked in git config, which
@@ -660,17 +662,47 @@ fn reason(printed: &str) -> &str {
         .trim()
 }
 
-/// Run `git -C <dir> <args>`: the outer error is git not running at all, the
-/// inner one is git's own refusal, by the line that says why.
+/// Run `git -C <dir> <args>`, which only reads refs, commits, and settings: the outer error
+/// is git not running at all, the inner one is git's own refusal, by the line that says why.
 fn run_git(dir: &Path, args: &[&str]) -> Result<Result<String, String>, Refusal> {
-    run_git_with(dir, args, With::default())
-        .map(|result| result.map(|(output, _)| String::from_utf8_lossy(&output).into_owned()))
+    run_git_in(dir, args, &guard::reading(), None).map(|result| result.map(|(output, _)| output))
+}
+
+/// Run `git -C <dir> <args>` with `env`, and give what it printed as text.
+fn run_git_in(
+    dir: &Path,
+    args: &[&str],
+    env: &[(String, String)],
+    stdout_limit: Option<usize>,
+) -> Result<Result<(String, bool), String>, Refusal> {
+    let with = With {
+        env: &guard::borrowed(env),
+        stdout_limit,
+        ..With::default()
+    };
+    run_git_with(dir, args, with).map(|result| {
+        result.map(|(output, cut)| (String::from_utf8_lossy(&output).into_owned(), cut))
+    })
 }
 
 /// Run `git -C <dir> <args>` and return its standard output, or a refusal
 /// carrying what git said.
 fn git(dir: &Path, args: &[&str]) -> Result<String, Refusal> {
     run_git(dir, args)?.map_err(Refusal::new)
+}
+
+/// [`git`] for a command that compares the working tree's files, removes them, or changes
+/// what a hook hears of.
+fn git_guarded(dir: &Path, args: &[&str], guard: &Guard) -> Result<String, Refusal> {
+    let run = run_git_in(dir, args, &guard.env, None)?;
+    run.map(|(output, _)| output).map_err(Refusal::new)
+}
+
+/// [`git_guarded`] for a command that writes the working tree's files.
+fn git_writing(dir: &Path, args: &[&str]) -> Result<String, Refusal> {
+    let guard = Guard::of(&[dir])?;
+    guard.can_write(dir)?;
+    git_guarded(dir, args, &guard)
 }
 
 /// Whether `git -C <dir> <args>` succeeds, for questions whose answer is the
@@ -771,7 +803,7 @@ pub fn add_from(
         .to_owned();
     let left_changes = !dirty_files(source, false)?.is_empty();
     let target = path.to_string_lossy().into_owned();
-    git(
+    git_writing(
         source,
         &[
             "worktree", "add", "--quiet", "-b", &branch, "--", &target, &base,
@@ -975,6 +1007,11 @@ fn parse_entries(out: &str) -> Vec<Entry> {
     entries
 }
 
+/// Has git not look at the files of a repository inside this one: that runs another git there,
+/// with the configuration it finds. A new commit in one still counts. It is an option because
+/// `.gitmodules` outranks the setting.
+const SUBMODULES: &str = "--ignore-submodules=dirty";
+
 /// The changed files in `dir`'s working tree, as `git status --porcelain` lines.
 ///
 /// With `untracked`, files git does not track yet count too. Ignored files
@@ -986,12 +1023,21 @@ fn parse_entries(out: &str) -> Vec<Entry> {
 ///
 /// `dir` is not in a working tree, or git refused.
 pub fn dirty_files(dir: &Path, untracked: bool) -> Result<Vec<String>, Refusal> {
-    let args: &[&str] = if untracked {
-        &["status", "--porcelain=v1", "--untracked-files=all"]
+    let untracked = if untracked {
+        "--untracked-files=all"
     } else {
-        &["status", "--porcelain=v1", "--untracked-files=no"]
+        "--untracked-files=no"
     };
-    Ok(git(dir, args)?
+    // Looking must not take the index's lock, which would fail what the owner or Servo
+    // does in the repository meanwhile.
+    let args = [
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        untracked,
+        SUBMODULES,
+    ];
+    Ok(git_guarded(dir, &args, &Guard::of(&[dir])?)?
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(str::to_owned)
@@ -1024,7 +1070,7 @@ pub struct Changes {
 ///
 /// `dir` is not in a working tree, or git refused.
 pub fn changes(dir: &Path) -> Result<Changes, Refusal> {
-    let (output, truncated) = run_git_with(
+    let (output, truncated) = run_git_in(
         dir,
         &[
             "status",
@@ -1032,14 +1078,13 @@ pub fn changes(dir: &Path) -> Result<Changes, Refusal> {
             "-z",
             "--untracked-files=all",
             "--ignored=matching",
+            SUBMODULES,
         ],
-        With {
-            stdout_limit: Some(STATUS_OUTPUT_LIMIT),
-            ..With::default()
-        },
+        &Guard::of(&[dir])?.env,
+        Some(STATUS_OUTPUT_LIMIT),
     )?
     .map_err(Refusal::new)?;
-    Ok(parse_changes(&String::from_utf8_lossy(&output), truncated))
+    Ok(parse_changes(&output, truncated))
 }
 
 /// One entry git reports as not committed, with the size and modification time
@@ -1197,13 +1242,17 @@ pub fn unreachable_from_main(main: &Path, commit: &str) -> Result<Vec<String>, R
 /// git refused.
 pub fn remove(main: &Path, path: &Path, force: bool) -> Result<(), Refusal> {
     let _busy = ACTIVITY.removing();
+    // Git compares the files there as it is configured there.
+    let there = path.is_dir().then_some(path);
+    let looked: Vec<&Path> = std::iter::once(main).chain(there).collect();
+    let guard = Guard::of(&looked)?;
     let path = path.to_string_lossy();
     let mut args = vec!["worktree", "remove"];
     if force {
         args.push("--force");
     }
     args.extend(["--", &path]);
-    git(main, &args).map(|_| ())
+    git_guarded(main, &args, &guard).map(|_| ())
 }
 
 /// Delete `branch` with `git branch -d`, which refuses a branch with commits
@@ -1213,7 +1262,9 @@ pub fn remove(main: &Path, path: &Path, force: bool) -> Result<(), Refusal> {
 ///
 /// git could not be run at all.
 pub fn delete_branch(main: &Path, branch: &str) -> Result<Option<String>, Refusal> {
-    Ok(run_git(main, &["branch", "-d", "--", branch])?.err())
+    let guard = Guard::of(&[main])?;
+    let args = ["branch", "-d", "--", branch];
+    Ok(run_git_in(main, &args, &guard.env, None)?.err())
 }
 
 /// What [`switch`] settled on.
@@ -1284,6 +1335,38 @@ pub fn branches(dir: &Path) -> Result<Vec<Branch>, Refusal> {
         .collect())
 }
 
+/// Whether [`switch`] would find `name`, as a local branch or as one of `origin`.
+///
+/// # Errors
+///
+/// git could not be run.
+pub fn has_branch(dir: &Path, name: &str) -> Result<bool, Refusal> {
+    let remote = format!("refs/remotes/origin/{name}");
+    let of_origin = ["show-ref", "--verify", "--quiet", "--", &remote];
+    Ok(branch_exists(dir, name)? || git_ok(dir, &of_origin)?)
+}
+
+/// Make the branch `name` where `dir`'s checkout is, and have it on that. What is not
+/// committed stays as it is.
+///
+/// # Errors
+///
+/// `name` is not a valid branch name or there is one already, or git refused.
+pub fn create(dir: &Path, name: &str) -> Result<(), Refusal> {
+    // Unlike with `--branch`, one that stands for another branch is no name.
+    if name.starts_with('-') || !git_ok(dir, &["check-ref-format", &format!("refs/heads/{name}")])?
+    {
+        return Err(Refusal::new(format!("{name} is not a valid branch name")));
+    }
+    if has_branch(dir, name)? {
+        return Err(Refusal::hinted(
+            format!("there is a branch {name} already"),
+            "choose another name, or switch to it",
+        ));
+    }
+    git(dir, &["switch", "--quiet", "--no-track", "-c", name, "--"]).map(drop)
+}
+
 /// Switch `dir`'s checkout to `name` in place: the local branch, else
 /// `origin/<name>` with tracking, else a new branch from HEAD.
 ///
@@ -1331,7 +1414,7 @@ pub fn switch(dir: &Path, name: &str) -> Result<Switched, Refusal> {
         ));
     }
     let created = if branch_exists(dir, name)? {
-        git(dir, &["switch", "--quiet", "--", name])?;
+        git_writing(dir, &["switch", "--quiet", "--", name])?;
         false
     } else if git_ok(
         dir,
@@ -1343,7 +1426,7 @@ pub fn switch(dir: &Path, name: &str) -> Result<Switched, Refusal> {
             &format!("refs/remotes/origin/{name}"),
         ],
     )? {
-        git(
+        git_writing(
             dir,
             &[
                 "switch",
@@ -1355,7 +1438,7 @@ pub fn switch(dir: &Path, name: &str) -> Result<Switched, Refusal> {
         )?;
         true
     } else {
-        git(dir, &["switch", "--quiet", "-c", name, "--"])?;
+        git_writing(dir, &["switch", "--quiet", "-c", name, "--"])?;
         true
     };
     Ok(Switched {

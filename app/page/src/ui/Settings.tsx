@@ -1,5 +1,5 @@
 import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type Looks, rootOf } from "../model/look";
+import { type Looks, SETTINGS_SOLID, rootOf } from "../model/look";
 import { type Adding, type Choice, type Control, type Group, type Listed, type Numbered, PAGES, numberIn, type PageId, type Row, found, pagesOf } from "../model/pages";
 import { linesOf, wantsSearch } from "../model/listing";
 import type { Settings } from "../model/settings";
@@ -7,6 +7,7 @@ import { useStore } from "../model/store";
 import { useLight } from "./App";
 import { Icon, Line, Logo, SpaceIcon, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
+import { Segments } from "./Segments";
 import { Lights } from "./Sidebar";
 import { Workspace } from "./Workspace";
 import { useZoomKey } from "./zoom";
@@ -17,8 +18,8 @@ const WORKSPACE = "workspace/";
 /** A page that can be asked for, or the first. */
 const known = (name: string) => (isPage(name) || name.startsWith("provider/") || name.startsWith(WORKSPACE) ? name : "general");
 
-/** The window for the settings: its pages at the left, and the one that is chosen beside them. */
-export function SettingsWindow({ settings, looks, first }: { settings: Settings; looks: Looks; first: string }) {
+/** The window for the settings: its pages at the left, and the one that is chosen beside them. `close` is for where it has no buttons. */
+export function SettingsWindow({ settings, looks, first, close }: { settings: Settings; looks: Looks; first: string; close?: () => void }) {
   useStore(settings);
   const server = useStore(settings.server);
   const look = useStore(looks).now;
@@ -51,11 +52,14 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
 
   const pages = pagesOf(settings, look, (change) => looks.set(change));
   const isSearch = text.trim() !== "";
+  const hasTheme = isSearch && THEME_WORDS.includes(text.trim().toLowerCase());
   const provider = at.startsWith("provider/") ? at.slice("provider/".length) : null;
   const root = at.startsWith(WORKSPACE) ? at.slice(WORKSPACE.length) : null;
   const page = root === null ? pages.find((it) => it.id === (provider === null ? at : "providers"))! : null;
-  const looked = rootOf(look, isLight);
+  const looked = rootOf({ ...look, solid: SETTINGS_SOLID }, isLight);
   const problem = server.state.is === "failed" ? server.state.problem : settings.problem;
+  // How the app looks is known before anything is drawn.
+  const isWaiting = !settings.isRead && !problem && (isSearch || page?.id !== "look");
 
   const keys = (event: KeyboardEvent) => {
     if (event.key === "Escape" && text) setText("");
@@ -116,6 +120,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
             <h2 data-tauri-drag-region style={{ margin: 0, fontSize: 18, fontWeight: 650 }}>
               {isSearch ? "Results" : page === null ? settings.spaces.find((it) => it.root === root)?.name ?? "Workspace" : provider === null ? page.name : titleOf(settings, provider)}
             </h2>
+            {close && <button type="button" className="ib" aria-label="Close" title="Close  esc" style={{ margin: "0 -8px 0 auto" }} onClick={close}><Icon of="X" /></button>}
           </header>
           <div ref={body} className="sets scroll">
             {problem && (
@@ -124,7 +129,12 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
                 <button type="button" className="tx" onClick={() => void (server.state.is === "failed" ? server.start() : settings.read())}>Try again</button>
               </div>
             )}
-            {isSearch ? <Groups groups={found(pages, text)} go={go} none="No setting matches." />
+            {isWaiting ? <Skeleton /> : isSearch ? (
+              <>
+                {hasTheme && <Themes at={look.theme} set={(theme) => looks.set({ theme })} />}
+                <Groups groups={found(pages, text)} go={go} {...(hasTheme ? {} : { none: "No setting matches." })} />
+              </>
+            )
             : provider !== null ? <Provider key={provider} settings={settings} name={provider} leave={() => go("providers")} />
             : page === null ? <Workspace key={at} settings={settings} root={root!} />
             : settings.isRead || page.id === "look" ? (
@@ -136,6 +146,22 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The shape of a page until Servo has said what is set. It only comes when that takes a moment. */
+function Skeleton() {
+  return (
+    <div className="skel" role="status" aria-label="Loading">
+      {[[150], [190, 130], [120, 170, 140]].map((rows, n) => (
+        <section key={n} aria-hidden>
+          <h3><i style={{ width: 84 }} /></h3>
+          <div className="card2">
+            {rows.map((width) => <div key={width} className="srow"><i style={{ width }} /><i style={{ width: 96, marginLeft: "auto" }} /></div>)}
+          </div>
+        </section>
+      ))}
     </div>
   );
 }
@@ -155,6 +181,7 @@ function Groups({ groups, go, none }: { groups: Group[]; go: (page: string) => v
         {group.rows.map((row) => <Setting key={row.id} row={row} go={go} />)}
         {group.adding && <Add key={group.adding.id} adding={group.adding} />}
       </div>
+      {group.note && <p className="p2" style={{ margin: "8px 14px 0" }}>{group.note}</p>}
     </section>
   ));
 }
@@ -164,6 +191,7 @@ function Setting({ row, go }: { row: Row; go: (page: string) => void }) {
   return (
     <div className="srow" role="group" aria-label={row.label}>
       {row.provider && <span className="tile"><Logo provider={row.provider} size={19} /></span>}
+      {row.icon && <Ui of={row.icon} size={17} color="var(--dim)" />}
       <span style={{ flex: 1, minWidth: 0 }}>
         <span className={`lb ${row.isCode ? "cd" : ""}`}>{row.label}</span>
         {row.help && <span className="hp">{row.help}</span>}
@@ -171,7 +199,7 @@ function Setting({ row, go }: { row: Row; go: (page: string) => void }) {
       </span>
       {row.text && <span style={{ color: row.isTextBad ? "var(--bad)" : "var(--dim)", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{row.text}</span>}
       {control && <Changer control={control} label={row.label} isFixed={row.isFixed === true} />}
-      {act && <button type="button" className="ch lt" aria-label={`${act.name} ${row.label}`} onClick={() => go(act.go)}>{act.name}</button>}
+      {act && <button type="button" className="ch lt" aria-label={`${act.name} ${row.label}`} onClick={() => ("go" in act ? go(act.go) : act.run())}>{act.name}</button>}
       {row.remove && <button type="button" className="ib" aria-label={`Remove ${row.label}`} title="Remove" onClick={row.remove}><Icon of="X" /></button>}
     </div>
   );
@@ -190,7 +218,7 @@ function Changer({ control, label, isFixed }: { control: Control; label: string;
       );
     case "segments":
       return (
-        <span className="well segs" role="group" aria-label={label}>
+        <Segments label={label}>
           {control.choices.map((it) => (
             <button
               key={it.id} type="button" className={`sg ${it.id === control.at ? "on" : ""}`} aria-pressed={it.id === control.at}
@@ -199,7 +227,7 @@ function Changer({ control, label, isFixed }: { control: Control; label: string;
               {it.name}
             </button>
           ))}
-        </span>
+        </Segments>
       );
     case "range":
       return (
@@ -448,6 +476,8 @@ const Tiny = ({ isLight }: { isLight: boolean }) => (
   </span>
 );
 
+/** The themes are pictures and no row, so the search asks for them by these. */
+const THEME_WORDS = `appearance theme ${THEMES.map(([, name]) => name).join(" ")} mode`.toLowerCase();
 const Themes = ({ at, set }: { at: string; set: (theme: Theme) => void }) => (
   <section>
     <h3>Theme</h3>

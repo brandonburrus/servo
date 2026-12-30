@@ -1,0 +1,249 @@
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createServer, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { extname, join, normalize } from "node:path";
+import type { StoreFile } from "../src/model/host";
+import type { Look } from "../src/model/look";
+import type { NodeHost } from "../test/world";
+
+const PAGE = new URL("../dist/", import.meta.url).pathname;
+const SCENES = new URL("../dist-scenes/", import.meta.url).pathname;
+const CONFIG = new URL("../../shell/tauri.conf.json", import.meta.url);
+const TYPES: Record<string, string> = {
+  ".css": "text/css", ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".ttf": "font/ttf",
+  ".svg": "image/svg+xml",
+};
+
+/** The policy of the app, which may also reach this server, since that takes the place of Tauri's own calls. */
+function policy(): string {
+  const { csp } = JSON.parse(readFileSync(CONFIG, "utf8")).app.security as { csp: Record<string, string> };
+  return Object.entries({ ...csp, "connect-src": "'self'" }).map(([name, from]) => `${name} ${from}`).join("; ");
+}
+
+/**
+ * What Tauri puts into the page before its own scripts, with a server in place of the shell. It runs in the
+ * browser, so it can use nothing from here. What goes wrong in the page is kept for the test to read.
+ */
+function inPage() {
+  const calls = new Map<number, (it: unknown) => void>();
+  let last = 0;
+  const problems: string[] = [];
+  const said = (error: unknown) => (error instanceof Error ? `${error.message}\n${error.stack}` : String(error));
+  window.addEventListener("error", (it) => {
+    // WebKit's way to say that what was measured is drawn in the next frame.
+    if (!it.message.startsWith("ResizeObserver loop")) problems.push(said(it.error ?? it.message));
+  });
+  window.addEventListener("unhandledrejection", (it) => problems.push(said(it.reason)));
+  document.addEventListener("securitypolicyviolation", (it) => problems.push(`${it.violatedDirective} refused ${it.blockedURI}`));
+  const { error } = console;
+  console.error = (...all) => {
+    problems.push(all.map(said).join(" "));
+    error(...all);
+  };
+  new EventSource("/heard").onmessage = (it) => {
+    const { id, message } = JSON.parse(it.data) as { id: number; message: unknown };
+    calls.get(id)?.(message);
+  };
+  Object.assign(window, {
+    problems,
+    isTauri: true,
+    __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+    __TAURI_INTERNALS__: {
+      metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
+      transformCallback: (heard: (it: unknown) => void) => {
+        calls.set((last += 1), heard);
+        return last;
+      },
+      unregisterCallback: (id: number) => calls.delete(id),
+      invoke: async (name: string, args: object) => {
+        const answer = await fetch("/invoke", { method: "POST", body: JSON.stringify({ name, args }) });
+        const it = (await answer.json()) as { is?: unknown; refused?: string };
+        if (it.refused !== undefined) throw it.refused;
+        return it.is ?? null;
+      },
+    },
+  });
+}
+
+/** Answer with a file of `folder`. */
+function give(folder: string, path: string, response: ServerResponse) {
+  const file = join(folder, normalize(path));
+  if (!existsSync(file) || !statSync(file).isFile()) return void response.writeHead(404).end();
+  response.setHeader("Content-Type", TYPES[extname(file)] ?? "application/octet-stream");
+  createReadStream(file).pipe(response);
+}
+
+async function listens(server: Server): Promise<string> {
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+}
+
+/** A browser without pages for the scenes, which says yes to all that its developer protocol is asked. It runs in the browser too. */
+function noPages() {
+  let heard: (told: object) => void = () => {};
+  const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const box = { x: 0, y: 0, width: 600, height: 700, clientWidth: 600, clientHeight: 700, pageX: 0, pageY: 0 };
+  const answers: Record<string, object> = {
+    "Page.getFrameTree": { frameTree: { frame: { id: "f", url: "about:blank", loaderId: "l", securityOrigin: "" } } },
+    "Page.getNavigationHistory": { currentIndex: 0, entries: [{ id: 1, url: "about:blank" }] },
+    "Page.getLayoutMetrics": { cssVisualViewport: box, cssLayoutViewport: box, cssContentSize: box },
+    "Page.navigate": { frameId: "f", loaderId: "m" },
+    "Page.captureScreenshot": { data: pixel },
+    "Runtime.evaluate": { result: { type: "undefined" } },
+    "Runtime.callFunctionOn": { result: { type: "undefined" } },
+  };
+  Object.assign(window, {
+    chromium: {
+      start: async (_: object, hears: typeof heard) => void (heard = hears),
+      open: async ({ tab }: { tab: string }) => heard({ opened: { tab } }),
+      send: (tab: string, all: string[]) => {
+        for (const one of all) {
+          const { id, method, params } = JSON.parse(one) as { id: number; method: string; params?: { url?: string } };
+          const says = (message: object) => queueMicrotask(() => heard({ said: { tab, message: JSON.stringify(message) } }));
+          if (method === "Page.navigate") {
+            const frame = { id: "f", loaderId: "m", url: params!.url, securityOrigin: "", mimeType: "text/html" };
+            says({ method: "Page.frameNavigated", params: { frame, type: "Navigation" } });
+            says({ method: "Page.loadEventFired", params: { timestamp: 0 } });
+          }
+          says({ id, result: answers[method] ?? {} });
+        }
+      },
+      /** Where the page is drawn, over the app. */
+      place: (_: string, place: object) => Object.assign(window, { places: [...((window as never as { places?: object[] }).places ?? []), place] }), close: () => {},
+    },
+  });
+}
+
+/** The page with the scenes of the design in place of a Servo, which `npm run build:scenes` makes. */
+export async function scenes(): Promise<{ url: string; close: () => void }> {
+  if (!existsSync(join(SCENES, "index.html"))) throw new Error("The scenes are not built. Run `npm run build:scenes` in app/page.");
+  const server = createServer((request, response) => {
+    const { pathname } = new URL(request.url!, "http://page");
+    if (pathname === "/chromium.js") return response.writeHead(200, { "content-type": "text/javascript" }).end(`(${noPages})()`);
+    if (pathname !== "/") return give(SCENES, pathname, response);
+    const page = readFileSync(join(SCENES, "index.html"), "utf8").replace("<head>", '<head><script src="/chromium.js"></script>');
+    response.writeHead(200, { "content-type": "text/html" }).end(page);
+  });
+  return { url: await listens(server), close: () => { server.closeAllConnections(); server.close(); } };
+}
+
+/** What the Tauri shell does for the page, for one that a browser shows. */
+export class Shell {
+  /** What the page asked the system for, such as `open_link https://getservo.dev`. */
+  readonly asked: string[] = [];
+  look: Look = { glass: true, lights: "monotone", theme: "system" };
+  /** The windows of the app, which all hear of a change of its look. */
+  windows: Shell[] = [this];
+  /** What the owner picks in a dialog of the system. */
+  chosen: string | null = null;
+  files: string[] = [];
+  private readonly server: Server;
+  private readonly listens = new Map<string, number[]>();
+  /** The line to the page. What is said before there is one waits. */
+  private line: ServerResponse | null = null;
+  private waits: string[] = [];
+  private index = 0;
+
+  constructor(private readonly host: NodeHost) {
+    const csp = policy();
+    this.server = createServer(async (request, response) => {
+      const { pathname } = new URL(request.url!, "http://page");
+      if (pathname === "/heard") {
+        response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
+        response.write(this.waits.splice(0).join("") || ":\n\n");
+        this.line = response;
+        return;
+      }
+      if (pathname === "/invoke") {
+        const parts: Buffer[] = [];
+        for await (const it of request) parts.push(it as Buffer);
+        const { name, args } = JSON.parse(String(Buffer.concat(parts)));
+        response.setHeader("Content-Type", "application/json");
+        try {
+          response.end(JSON.stringify({ is: await this.invoke(name, args) }));
+        } catch (error) {
+          response.end(JSON.stringify({ refused: String(error instanceof Error ? error.message : error) }));
+        }
+        return;
+      }
+      if (pathname === "/shell.js") {
+        response.setHeader("Content-Type", "text/javascript");
+        response.end(`(${inPage})();`);
+        return;
+      }
+      if (pathname === "/") {
+        response.writeHead(200, { "Content-Type": "text/html", "Content-Security-Policy": csp });
+        response.end(readFileSync(join(PAGE, "index.html"), "utf8").replace("<head>", '<head><script src="/shell.js"></script>'));
+        return;
+      }
+      give(PAGE, pathname, response);
+    });
+  }
+
+  async open(): Promise<string> {
+    if (!existsSync(join(PAGE, "index.html"))) throw new Error("The page is not built. Run `npm run build` in app/page.");
+    return listens(this.server);
+  }
+  close() {
+    this.server.closeAllConnections();
+    this.server.close();
+  }
+
+  private say(id: number, message: unknown) {
+    const line = `data: ${JSON.stringify({ id, message })}\n\n`;
+    if (this.line) this.line.write(line);
+    else this.waits.push(line);
+  }
+  /** Tell the window something, as the shell does when the owner picks a menu item. */
+  emit(event: string, payload: unknown) {
+    for (const id of this.listens.get(event) ?? []) this.say(id, { event, id, payload });
+  }
+  /** Pick an item of the menu bar, which has the shortcuts that macOS takes before the page. */
+  menu(name: string) {
+    this.emit("picked", name);
+  }
+
+  private async invoke(name: string, args: any): Promise<unknown> {
+    const { host } = this;
+    switch (name) {
+      case "plugin:event|listen": {
+        this.listens.set(args.event, [...(this.listens.get(args.event) ?? []), args.handler]);
+        return args.handler;
+      }
+      case "plugin:event|unlisten": {
+        this.listens.set(args.event, (this.listens.get(args.event) ?? []).filter((it) => it !== args.eventId));
+        return;
+      }
+      case "start": {
+        const id = Number(String(args.heard).split(":")[1]);
+        this.index = 0;
+        const tell = (message: object) => this.say(id, { index: this.index++, message });
+        await host.start((lines) => tell({ lines }), (over) => tell({ over }));
+        return true;
+      }
+      case "send": return host.send(args.line);
+      case "close": return host.close();
+      case "end": return host.kill();
+      case "read": return host.read(args.name as StoreFile);
+      case "write": return host.write(args.name as StoreFile, args.text);
+      case "choose_folder": case "choose_save": return this.chosen;
+      case "choose_files": return this.files;
+      case "copied_files": return [];
+      case "look": return this.look;
+      case "prefer":
+        this.look = Object.fromEntries(Object.entries({ ...this.look, ...args.change }).filter(([, it]) => it !== null)) as unknown as Look;
+        for (const it of this.windows) {
+          it.look = this.look;
+          it.emit("look", this.look);
+        }
+        return;
+      case "fonts": return { text: ["Helvetica"], code: ["Menlo"] };
+      // The page is drawn, so the window can show itself.
+      case "drawn": return;
+      case "open_link": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit":
+        this.asked.push([name, ...Object.values(args ?? {})].join(" "));
+        return;
+      default: throw new Error(`The shell has no ${name}`);
+    }
+  }
+}

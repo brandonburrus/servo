@@ -92,6 +92,7 @@ impl Log {
 
     pub(crate) fn said(&mut self, words: &str, steered: bool) -> &mut Self {
         self.add(CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             msg_id: MsgId::from(format!("m{}", self.events.len())),
             content: vec![ContentPart::Text {
@@ -153,6 +154,7 @@ impl Log {
     pub(crate) fn asks(&mut self) -> &mut Self {
         let hash = || servo_agent_sdk::Sha256Hex::new("0".repeat(64));
         self.add(CommittedPayload::ModelRequest {
+            shared_prompt: None,
             turn_id: TurnId::from("turn"),
             req_id: ReqId::from("r"),
             attempt: 1,

@@ -213,6 +213,36 @@ describe.skipIf(!SERVO)("Servo's settings", { timeout: 30_000 }, () => {
       await until("it is kept", () => configOf(world).model?.permissions === "typesafe/jev-1.16");
     }));
 
+  test("what to be told of is the terminal's setting too", () =>
+    inWorld(async (settings, world, pages) => {
+      const flip = (id: string, on: boolean) => {
+        const it = rowOf(pages(), id).control!;
+        if (it.is === "switch") it.set(on);
+      };
+      flip("tell-finished", false);
+      flip("tell-error", false);
+      flip("tell-finished", true);
+      await settings.read();
+      expect(configOf(world).tui.notifications.on).toEqual(["needs_you", "finished"]);
+      expect(rowOf(pages(), "tell-error").control).toMatchObject({ on: false });
+    }));
+
+  test("it says when macOS shows no notices, and what to do", () =>
+    inWorld(async (settings, _, pages) => {
+      const host = settings.host as NodeHost;
+      await until("it is known", () => settings.notices === "on");
+      expect(rowOf(pages(), "notices")).toBeUndefined();
+      for (const [standing, name] of [["off", "Open System Settings"], ["unasked", "Turn on"]] as const) {
+        host.standing = standing;
+        host.comes(true);
+        await until("it is seen", () => settings.notices === standing);
+        expect(rowOf(pages(), "notices").act?.name).toBe(name);
+      }
+      const { act } = rowOf(pages(), "notices");
+      if (act && "run" in act) act.run();
+      await until("it is on", () => settings.notices === "on");
+    }));
+
   test("a provider goes by the name that the owner gave it", () =>
     inWorld(async (settings, _, pages) => {
       await settings.readModels();

@@ -1326,6 +1326,15 @@ the line already ran once and was stopped at a guarded file.
   is edited in place, and the row under it says whether it still covers the command. `Always` also
   shows the entry it will add. An invalid glob cannot be accepted. One that no longer covers the
   command can, with the warning on screen.
+- **A [workflow that the model starts](tech/workflows.md#when-the-model-starts-one)** has the same box
+  under `Start <Name> workflow?`, with the name in bold `WORKFLOW`. Quiet labels stand at the left:
+  `Description`, `Inputs`, `Steps`, `Limits`, and `Updates`, with a blank row between them. A warning is
+  in `WARN` under the description. The names of the inputs are in `WORKFLOW`, their `=` is `DIM`, and a
+  file is an `@path` in `STEER`. The steps are a diagram: an agent's name is in `STEER`, a command's in
+  `ACCENT`, and a question's in `WARN`. A label stands over its part where the box is narrow.
+  The answers are `Start`, which is selected, `Start, and always allow Servo to run this workflow`, and
+  `Cancel`. They are there before all of the box has been on screen, no glob is asked for, and
+  the status line says `Esc Cancel`.
 - **Several wait their turn**, oldest first, and the top edge counts them (`1 of 3`). A sandbox
   rerun and the question before leaving come before them, and an owner question after. Whatever is
   behind keeps what was typed into it.
@@ -1864,7 +1873,7 @@ page's box and its rules hold here, with these of its own:
 - **Transcript Rollup:** a folded group draws its summary row as the Transcript
   Rollup at the group's head in the thought heading's `DIM` italic style behind
   `◌`, with no clock, naming only the Transcript Rollup components there are:
-  `Thought for <total>`, `ran <N> commands`, `started <N> background jobs`,
+  `Thought for <total>`, `ran <N> commands`, `read <N> web pages`, `started <N> background jobs`,
   `asked <N> questions`, `loaded <N> skills`, `called <N> MCP tools`,
   `started <N> agents`, and `<N> agents completed`, each component singular at one.
   Memories follow the skills, as `loaded <N> memories`, `saved <N> memories`, and the other words of
@@ -1886,8 +1895,8 @@ page's box and its rules hold here, with these of its own:
   the successful tool calls of `mcp-<server>` commands attached to those
   successes; when no component is drawable no row is drawn. A failed or unclosed
   `job start` is not counted as a job, and listing a server's tools, `--grep`, and
-  `--help` call no tool. A call that only started jobs or agents or called tools is not also
-  counted as a command. Grouping never crosses a visible block, so the transcript
+  `--help` call no tool. Web pages counts the successful `fetch <address>` calls the same way. A call that only started
+  jobs or agents, called tools, or read pages is not also counted as a command. Grouping never crosses a visible block, so the transcript
   keeps its ordering.
 - **Opening a group** shows its Transcript Rollup followed by every member in normal layout,
   its commands at `tui.bash_verbosity`. Each member is an item of its own, which the

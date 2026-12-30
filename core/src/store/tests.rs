@@ -191,6 +191,7 @@ fn user_at(seq: u64, at: &str, text: &str) -> Event {
         seq,
         at,
         CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             msg_id: MsgId::from(format!("msg_{seq}")),
             content: vec![ContentPart::Text {
@@ -2990,6 +2991,7 @@ fn a_boundary_that_cannot_sync_is_not_broadcast() {
             1,
             "2026-12-09T10:00:00.000Z",
             CommittedPayload::UserMessage {
+                keyed: Vec::new(),
                 typed: None,
                 msg_id: MsgId::from("msg_1"),
                 content: Vec::new(),
@@ -3494,6 +3496,22 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
         "0.25.0",
         include_bytes!("../../tests/fixtures/logs/0.25.0.jsonl"),
     ),
+    (
+        "0.26.0",
+        include_bytes!("../../tests/fixtures/logs/0.26.0.jsonl"),
+    ),
+    (
+        "0.26.1",
+        include_bytes!("../../tests/fixtures/logs/0.26.1.jsonl"),
+    ),
+    (
+        "0.27.0",
+        include_bytes!("../../tests/fixtures/logs/0.27.0.jsonl"),
+    ),
+    (
+        "0.28.0",
+        include_bytes!("../../tests/fixtures/logs/0.28.0.jsonl"),
+    ),
 ];
 
 /// Seed a session directory with a release's log and the one blob its
@@ -3818,6 +3836,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         7,
         6,
         CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             msg_id: MsgId::from("msg_7"),
             content: vec![ContentPart::Text {
@@ -4318,6 +4337,7 @@ fn a_session_that_holds_only_a_waiting_message_is_listed_and_opens_with_it() {
     let (_home, store) = store();
     let (id, dir) = leftover(&store);
     let queued = CommittedPayload::MessageQueued {
+        keyed: Vec::new(),
         reader: None,
         typed: None,
         queue_id: servo_agent_sdk::QueueId::new("queue_1"),
@@ -4642,6 +4662,21 @@ fn a_fork_is_refused_when_a_persons_command_lost_its_saved_output() {
             ..
         })
     ));
+}
+
+/// However often a conversation is forked, each copy can say where it began.
+#[test]
+fn a_fork_of_a_fork_names_the_session_that_the_conversation_began_in() {
+    let (_home, store) = store();
+    let (source, _) = forkable(&store);
+    let fork = store.fork(&source, None).expect("a fork");
+    let second = store.fork(&fork.id, None).expect("a fork of it");
+    let third = store.fork(&second.id, None).expect("a fork of that");
+    assert_eq!(fork.from.first, None);
+    for of in [&fork, &second, &third] {
+        assert_eq!(of.from.began_in(), &source);
+    }
+    assert_eq!(third.from.session_id, second.id);
 }
 
 #[test]

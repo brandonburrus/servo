@@ -148,7 +148,13 @@ fn an_input_keeps_its_inner_text_and_loses_one_trailing_newline() {
 fn tty_reading_prompts_on_the_error_writer_and_stores_the_first_line() {
     let mut input = Cursor::new("sk-live\nsecond line\n");
     let mut prompt = Vec::new();
-    let raw = read_value_from("provider/openai", &mut input, true, &mut prompt).unwrap();
+    let raw = read_value_from(
+        "Enter secret value for provider/openai: ",
+        &mut input,
+        true,
+        &mut prompt,
+    )
+    .unwrap();
     let store = MemoryStore::default();
     let mut out = Vec::new();
     assert_eq!(

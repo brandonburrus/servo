@@ -7,13 +7,14 @@ use std::time::Duration;
 use serde_json::{Map, json};
 use servo_agent_sdk::testing::FakeSession;
 use servo_agent_sdk::{
-    Asked, CallTimeout, CancellationToken, QuestionHost, QuestionReply, QuestionRequest,
-    SecretAnswer, SecretEntry, SecretStore, SecretsSlot, SessionId, SessionRef, Spawned,
-    TimeoutPaused,
+    Asked, CallTimeout, CancellationToken, NetworkMode, NetworkPolicy, QuestionHost, QuestionReply,
+    QuestionRequest, SandboxPosture, SecretAnswer, SecretEntry, SecretStore, SecretsSlot,
+    SessionId, SessionRef, Spawned, TimeoutPaused,
 };
 use tokio::io::AsyncReadExt as _;
 
 use super::*;
+use crate::fetch::{Address, Pages, Served, Service as _};
 use crate::http::tests::{Got, PAGE, Says, Stand, page, status};
 
 /// What the owner does with one question.
@@ -109,6 +110,7 @@ struct Session {
     read_only_config: bool,
     offline: bool,
     warnings: Mutex<Vec<Warning>>,
+    network: Option<NetworkPolicy>,
 }
 
 impl SessionRef for Session {
@@ -120,6 +122,23 @@ impl SessionRef for Session {
     }
     fn dir(&self) -> Option<PathBuf> {
         Some(self.dir.clone())
+    }
+    fn sandbox(&self) -> Option<SandboxPosture> {
+        let (program, said) = ("test".to_owned(), String::new());
+        let network = self.network.clone()?;
+        Some(SandboxPosture::new(
+            program,
+            true,
+            true,
+            said,
+            None,
+            vec![],
+            vec![],
+            network,
+            None,
+            false,
+            0,
+        ))
     }
     fn is_offline(&self) -> bool {
         self.offline
@@ -233,6 +252,7 @@ impl Desk {
                 read_only_config: false,
                 offline: false,
                 warnings: Mutex::default(),
+                network: None,
             }),
             settings: json!({}),
             _dir: dir,
@@ -253,8 +273,18 @@ impl Desk {
             settings: Settings::of(settings).expect("settings"),
             secrets: slot.handle(),
             web: self.stand.web(),
+            known: Arc::default(),
             variable: |name| (name == "GOOD_KEY").then(|| "good".to_owned()),
         }
+    }
+
+    /// What the service says to a page that needs a browser.
+    async fn page(&self) -> Option<Served> {
+        let session = Arc::clone(&self.session) as Arc<dyn SessionOps>;
+        let address = Address::read("https://a.com/x").expect("an address");
+        Pages(Arc::new(self.command()))
+            .page(&address, &session)
+            .await
     }
 
     async fn run(&self, line: &str) -> (i32, String) {
@@ -714,6 +744,80 @@ fn the_help_and_the_summary_fit() {
         assert!(HELP.contains(option));
     }
     assert!(PAGE.contains("Found"));
+}
+
+#[tokio::test]
+async fn what_a_search_found_may_be_read_without_a_check() {
+    let mut desk = Desk::new([]).await;
+    desk.settings = json!({ "strategy": "tavily", "tavily": { "api_key_env": "GOOD_KEY" } });
+    let command = desk.command();
+    let argv = vec!["rust".to_owned()];
+    let invocation = Invocation::new(argv, desk.session.dir.clone())
+        .with_session(Arc::clone(&desk.session) as _);
+    let io = CommandIo::new(tokio::io::sink(), tokio::io::sink());
+    assert_eq!(command.invoke(invocation, io).await.expect("it ran"), 0);
+    assert!(
+        command
+            .known
+            .has(&Address::read("a.com/x").expect("an address"))
+    );
+}
+
+fn text_of_a_page(_: usize, got: &Got) -> Says {
+    assert!(got.body.contains("https://a.com/x"), "{got:?}");
+    let reply = json!({ "results": [{ "raw_content": "# One" }] });
+    (200, String::new(), reply.to_string())
+}
+
+#[tokio::test]
+async fn a_page_is_read_through_the_service_that_the_owner_chose() {
+    let mut desk = Desk::with([], text_of_a_page).await;
+    assert!(desk.page().await.is_none(), "no service is chosen");
+    desk.settings = json!({ "strategy": "tavily", "tavily": { "api_key_env": "GOOD_KEY" } });
+    let (name, page) = desk.page().await.expect("an answer").expect("a page");
+    assert_eq!((name.as_str(), page.text.as_str()), ("Tavily", "# One"));
+    assert!(desk.stand.got()[0].line.starts_with("POST /extract "));
+
+    desk.settings["page_service"] = json!(false);
+    assert!(desk.page().await.is_none(), "it is turned off");
+    desk.settings["page_service"] = json!(true);
+    let limits = [
+        NetworkPolicy::default().with_mode(NetworkMode::Off),
+        NetworkPolicy::default()
+            .with_mode(NetworkMode::Open)
+            .with_deny(vec![
+                servo_agent_sdk::HostPort::parse("b.com").expect("a rule"),
+            ]),
+    ];
+    for network in limits {
+        desk.session().network = Some(network);
+        assert!(desk.page().await.is_none(), "the network has a limit");
+    }
+    desk.settings = json!({ "strategy": "searxng", "searxng": { "url": "http://a.com" } });
+    desk.session().network = None;
+    assert!(desk.page().await.is_none(), "SearXNG reads no pages");
+    desk.settings = json!({ "strategy": "exa-free" });
+    assert!(desk.page().await.is_none(), "the trial reads no pages");
+    assert_eq!(desk.stand.got().len(), 1);
+}
+
+#[tokio::test]
+async fn a_service_that_does_not_read_a_page_says_why() {
+    for (code, said, warned) in [
+        (401, "did not accept the key. The user was told.", 1),
+        (429, "its limit is reached. The user was told.", 1),
+        (403, "it refused this page.", 0),
+        (500, "HTTP 500.", 0),
+    ] {
+        let mut desk = Desk::with([], move |_, _| status(code)).await;
+        desk.settings = json!({ "strategy": "exa", "exa": { "api_key_env": "GOOD_KEY" } });
+        for _ in 0..2 {
+            let failed = desk.page().await.expect("an answer").expect_err("no page");
+            assert!(failed.starts_with("Exa was asked too, but "), "{failed}");
+            assert!(failed.ends_with(said), "{failed}");
+        }
+        assert_eq!(desk.warnings().len(), warned, "{code}");
+    }
 }
 
 const TRIAL: Does = Does::Picks("Use Exa's free trial");

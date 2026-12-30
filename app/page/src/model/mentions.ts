@@ -14,6 +14,15 @@ export interface Named {
   isReading: boolean;
 }
 
+/** The files and agents of what Servo offers after an `@`. A file has a path and nothing else, and what has more, such as a resource of an MCP server, is for the model alone. */
+export function namedOf({ rows = [], reading }: Servo.Completions): Named {
+  return {
+    files: rows.filter((it) => !it.kind && !it.label && !it.detail).map((it) => it.value),
+    agents: rows.filter((it) => it.kind === "agent").map((it) => ({ name: it.value, note: it.detail ?? "" })),
+    isReading: !!reading,
+  };
+}
+
 const FILES_MOST = 7;
 const PAGE_MOST = 4;
 /** How long it waits before it asks again what is still being read. */

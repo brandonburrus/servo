@@ -143,8 +143,24 @@ export class Changes extends Store {
     return (this.file && this.shown.get(this.keyOf(this.file))) ?? null;
   }
 
-  private load() {
-    const { file, set } = this;
+  /** The lines of the file at `path` that are new or others, once they are read. */
+  newLinesOf(path: string): ReadonlySet<number> | undefined {
+    const file = this.set?.files.find((it) => it.path === path);
+    if (!file) return undefined;
+    const shown = this.shown.get(this.keyOf(file));
+    if (!shown) {
+      this.load(file);
+      return undefined;
+    }
+    if (shown.is !== "lines") return undefined;
+    let known = this.newLines.get(shown);
+    if (!known) this.newLines.set(shown, (known = new Set(shown.diff.lines.filter((it) => it.side === "after").map((it) => it.n))));
+    return known;
+  }
+  private newLines = new WeakMap<Shown, Set<number>>();
+
+  private load(file = this.file) {
+    const { set } = this;
     if (!file || !set) return;
     const key = this.keyOf(file);
     if (this.shown.has(key) || this.asking.has(key)) return;

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::ExitStatus;
+use crate::protocol::{AgentWorktree, WorkflowStart};
 
 /// The most bytes of each of its outputs that [`LineRan`] has.
 pub const LINE_OUTPUT_MAX: usize = 1024 * 1024;
@@ -35,6 +36,36 @@ pub struct PluginLine {
     /// It is stopped after this long.
     pub limit: Duration,
     pub tap: Option<LineTap>,
+    /// Where its standard output goes, byte for byte, when that is not in [`LineRan`].
+    pub file: Option<LineFile>,
+    /// The worktree that it runs in, in the sandbox of a session that works there. `dir` is
+    /// then a folder in it.
+    pub worktree: Option<AgentWorktree>,
+    /// What it reads from standard input, which is empty otherwise.
+    pub input: Option<String>,
+}
+
+/// A file that takes what a line prints.
+///
+/// The host writes it, and not the line: so a plugin can keep a file that only the sandbox
+/// of the line may read, in a place that the line may not write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LineFile {
+    /// Its path. One that is there already is refused.
+    pub path: PathBuf,
+    /// The most bytes. A line that prints more is stopped, and `cut` says so.
+    pub most: u64,
+}
+
+impl LineFile {
+    #[must_use]
+    pub fn new(path: impl Into<PathBuf>, most: u64) -> Self {
+        Self {
+            path: path.into(),
+            most,
+        }
+    }
 }
 
 impl PluginLine {
@@ -55,6 +86,9 @@ impl PluginLine {
             own: own.into(),
             limit,
             tap: None,
+            file: None,
+            worktree: None,
+            input: None,
         }
     }
 
@@ -62,6 +96,9 @@ impl PluginLine {
         with_dir => dir: Option<PathBuf>,
         with_env => env: Vec<(String, String)>,
         with_tap => tap: Option<LineTap>,
+        with_file => file: Option<LineFile>,
+        with_worktree => worktree: Option<AgentWorktree>,
+        with_input => input: Option<String>,
     );
 }
 
@@ -128,9 +165,13 @@ pub struct StartRequest {
     pub question: String,
     /// What would begin, a line each.
     pub about: Vec<String>,
+    /// The workflow that would start, when that is what they are asked.
+    pub workflow: Option<Box<WorkflowStart>>,
     /// Whether an answer can be kept for `argv`. It cannot when the same words can mean
     /// something else the next time.
     pub keeps: bool,
+    /// Whether the owner is asked even when an answer for `argv` was kept.
+    pub asks: bool,
 }
 
 impl StartRequest {
@@ -140,12 +181,23 @@ impl StartRequest {
             argv,
             question: question.into(),
             about: Vec::new(),
+            workflow: None,
             keeps: false,
+            asks: false,
         }
+    }
+
+    /// Whether `workflow` may start.
+    #[must_use]
+    pub fn of_workflow(argv: Vec<String>, workflow: WorkflowStart) -> Self {
+        let mut request = Self::new(argv, workflow.question()).with_about(workflow.lines());
+        request.workflow = Some(Box::new(workflow));
+        request
     }
 
     with_fields!(
         with_about => about: Vec<String>,
         with_keeps => keeps: bool,
+        with_asks => asks: bool,
     );
 }

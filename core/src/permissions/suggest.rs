@@ -20,6 +20,9 @@ const RUNNERS: [&str; 4] = ["bun", "npm", "pnpm", "yarn"];
 /// when no glob names it. `name` is how the command is named in it.
 pub(super) fn suggested(name: &str, words: &[Option<String>]) -> Option<String> {
     let program = name.rsplit('/').next().unwrap_or(name);
+    if program == "fetch" {
+        return site(name, words);
+    }
     let mut parts = vec![name];
     if !PLAIN.contains(&program) {
         let most = if RUNNERS.contains(&program) && word(words, 1) == Some("run") {
@@ -50,4 +53,26 @@ fn is_subcommand(word: &str) -> bool {
         && word
             .chars()
             .all(|letter| letter.is_ascii_alphanumeric() || "-_:".contains(letter))
+}
+
+/// A glob for the site whose page `fetch` opens. Every address can carry something to its site,
+/// so one answer is never for all of them.
+fn site(name: &str, words: &[Option<String>]) -> Option<String> {
+    let new = word(words, 1).filter(|word| *word == "--new");
+    let address = word(words, if new.is_some() { 2 } else { 1 })?;
+    let host_at = address.find("://").map_or(0, |at| at + 3);
+    let host = &address[host_at..];
+    let end = host_at + host.find('/')?;
+    let site = &address[..end];
+    if site[host_at..].contains(['*', '?', '#', '@', '\\']) {
+        return None;
+    }
+    let mut glob = vec![name];
+    glob.extend(new);
+    let site = format!("{site}/*");
+    glob.push(&site);
+    let glob = glob.join(" ");
+    CommandGlob::parse(&glob)
+        .is_ok_and(|glob| glob.covers(words))
+        .then_some(glob)
 }

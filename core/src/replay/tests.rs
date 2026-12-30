@@ -154,6 +154,7 @@ impl Seeded {
 
     fn say_parts(&self, msg_id: &str, content: Vec<ContentPart>) {
         self.emitter.commit(CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             msg_id: MsgId::from(msg_id),
             content,
@@ -294,6 +295,7 @@ impl Seeded {
         body: &[u8],
     ) {
         self.emitter.commit(CommittedPayload::ModelRequest {
+            shared_prompt: None,
             cache_ttl: None,
             cache_key: None,
             max_output_tokens: None,

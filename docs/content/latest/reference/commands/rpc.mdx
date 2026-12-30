@@ -40,6 +40,7 @@ call these:
 | `sessions.open` | Opens a stored session or starts a new one, and gives it a handle |
 | `session.*` | Passes a message to an open session, named by its handle |
 | `sessions.present` | Says whether you are at a session and have it in view |
+| `sessions.tell` | Says that the app tells you what sessions want of you, so that Servo shows no system notifications of its own meanwhile |
 | `sessions.close` | Leaves a session, which goes on running. With `end`, stops it unless something else has it open |
 | `sessions.stop` | Stops a session |
 
@@ -144,9 +145,10 @@ has a `root`, the project it belongs to. All worktrees of a repository belong to
 | `files.list` | Lists one folder of a project |
 | `files.find` | Finds files by name |
 | `files.read` | Reads a text file up to 4 MiB or a picture up to 32 MiB |
+| `files.write` | Saves a text file that you edited in the app, unless it changed since the app read it |
 | `files.watch` | Reports when files or folders change |
 
-These calls only read, except for `workspaces.set` and `workspaces.create`. Except for the three that read pull requests, they never follow a link or run `git` on a project.
+These calls only read, except for `files.write`, `workspaces.set`, and `workspaces.create`. Except for the three that read pull requests, they never follow a link or run `git` on a project.
 Those three only ask GitHub about a project you trust.
 A file that [the sandbox protects](/reference/built-in-plugins/sandbox) is listed, but an app can't read it.
 A hidden project comes back when you start a session there.
@@ -178,6 +180,16 @@ An app can do what [`/auto-merge`](/reference/slash-commands/auto-merge/) does, 
 | `session.auto_merge.merge` | Merges a pull request, if its newest commit is still the one you saw |
 
 `start` turns nothing on until the app has shown you what you agree to.
+
+## Background jobs
+
+An app can do what [`/jobs`](/reference/slash-commands/jobs/) does, for an open session:
+
+| Method | What it does |
+|---|---|
+| `session.jobs.list` | Lists the commands that run in the background and those that have ended |
+| `session.jobs.log` | Reads the end of what a job printed, at most 2,000 lines |
+| `session.jobs.stop` | Stops a job, and answers once it has ended |
 
 ## Agent Plugins and MCP servers
 

@@ -1,4 +1,4 @@
-import type { Conversation } from "./conversation";
+import type { Conversation, Tab } from "./conversation";
 import type { Desk } from "./desk";
 import { Hall } from "./hall";
 import { runsHere } from "./own";
@@ -7,25 +7,38 @@ import { Problem } from "./server";
 import { itemsOf } from "./sidebar";
 import { Store } from "./store";
 
-/** A page with all sessions is known by its number, since it goes on as it was left. */
-type Spot = { root: string } | { session: string } | { hall: number };
+/**
+ * `agent` is the one of the session that was entered. A page with all sessions is known by its number, since it goes
+ * on as it was left.
+ */
+type Spot = { root: string } | { session: string; agent?: string } | { hall: number };
 const same = (a: Spot | null, b: Spot | null) => JSON.stringify(a) === JSON.stringify(b);
 
 /** What the window shows, and what it showed before. */
 export class Place extends Store {
   conversation: Conversation | null = null;
+  /** The agent of it that was entered, whose conversation stands in its place. */
+  agent: Conversation | null = null;
+  areJobsOpen = false;
   /** The page with all sessions, which is in the place of a conversation. */
   hall: Hall | null = null;
   /** Goes to where a search found something in a conversation, by the number of its event. */
   finds: (at: Conversation, seq: number, text: string) => void = () => {};
-  /** Shows a file of the project at `root`. */
-  showsFile = (root: string, path: string) => this.desk.host.edit(`${root}/${path}`);
+  /** Show a file of the project at `root`: beside the conversation, and without one in the owner's editor. */
+  showsFile(root: string, path: string) {
+    const at = this.conversation;
+    if (at?.root !== root) return this.desk.host.edit(`${root}/${path}`);
+    at.files.reveal(path);
+    at.showPanel(true, "Files");
+  }
   /** Changes when the field should get the keyboard, or the card. */
   fieldCalls = 0;
   cardCalls = 0;
   endCalls = 0;
   /** The menu under the field that a command opens. */
   menu: { kind: "Model" | "Effort"; calls: number } | null = null;
+  /** Changes when the menu of the branch button should open. */
+  branchCalls = 0;
   /** The new project that the owner is asked about. */
   project: NewProject | null = null;
   quits: () => void = () => {};
@@ -51,7 +64,19 @@ export class Place extends Store {
   private get spot(): Spot | null {
     const it = this.conversation;
     if (this.hall) return { hall: this.halls.indexOf(this.hall) };
-    return it && (it.session ? { session: it.session } : { root: it.root });
+    if (!it?.session) return it && { root: it.root };
+    return { session: it.session, ...(this.agent ? { agent: this.agent.inside!.id } : {}) };
+  }
+
+  /** What is in view: the conversation, or that of its agent. */
+  get view(): Conversation | null {
+    return this.agent ?? this.conversation;
+  }
+
+  /** Enter an agent of the session that is in view, or go back to the session. */
+  enter(agent: string | null) {
+    const session = this.conversation?.session;
+    if (session) this.go({ session, ...(agent ? { agent } : {}) });
   }
 
   /** Show the session, at the event `found` when a search led there. */
@@ -98,7 +123,7 @@ export class Place extends Store {
     if (next) {
       this.past = [...this.past.slice(0, this.at + 1), spot];
       this.at = this.past.length - 1;
-      this.show(next);
+      this.show(next, spot);
     }
     this.toField();
   }
@@ -113,14 +138,33 @@ export class Place extends Store {
     "hall" in spot ? (this.halls[spot.hall] ?? null)
     : "root" in spot ? this.desk.newConversation(spot.root) : this.desk.conversation(spot.session);
 
-  private show(next: Conversation | Hall) {
+  private show(next: Conversation | Hall, spot: Spot) {
     const old = this.conversation;
-    if (next === (old ?? this.hall)) return;
+    const { agent: left } = this;
+    const at = next instanceof Hall ? null : next;
+    const agent = (at && "agent" in spot && spot.agent && at.agent(spot.agent)) || null;
+    if (next === (old ?? this.hall) && agent === left) return;
     this.last = this.root;
     this.hall = next instanceof Hall ? next : null;
-    this.conversation = next instanceof Hall ? null : next;
-    if (this.conversation) this.desk.shows(this.conversation);
-    if (old) this.desk.leaves(old);
+    this.conversation = at;
+    this.agent = agent;
+    if (at !== old) {
+      this.areJobsOpen = false;
+      if (at) this.desk.shows(at);
+    }
+    if (agent && agent !== left) this.desk.shows(agent);
+    if (left && agent !== left) this.desk.leaves(left);
+    if (old && at !== old) this.desk.leaves(old);
+    this.changed();
+  }
+
+  /** Show a part of the side panel. */
+  toTab(tab: Tab) {
+    this.conversation?.showPanel(true, tab);
+    this.changed();
+  }
+  toJobs(are = true) {
+    this.areJobsOpen = are;
     this.changed();
   }
 
@@ -142,11 +186,16 @@ export class Place extends Store {
     const next = this.step(by);
     if (next === null) return;
     this.at = next;
-    this.show(this.find(this.past[next]!)!);
+    this.show(this.find(this.past[next]!)!, this.past[next]!);
   }
 
   toMenu(kind: "Model" | "Effort") {
     this.menu = { kind, calls: (this.menu?.calls ?? 0) + 1 };
+    this.changed();
+  }
+
+  toBranches() {
+    this.branchCalls += 1;
     this.changed();
   }
 

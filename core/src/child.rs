@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -16,10 +17,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, Assignment, AutomationRun, BackgroundProcesses, ChildHandle, ChildSpec,
-    CommandFilter, EndReason, Error, EventStream, HostedJob, HostedWork, JobPost, LineOutcome,
-    ModelInfo, OwnTurn, PluginLine, QuestionReply, QuestionRequest, ReasoningInfo, Result,
-    SessionDriver, SessionError, SessionOps, SessionRef, Spawned, StartRequest, StayOpen,
-    SummarizerReply, SummarizerRequest, TurnOutcome, Warning, WorkOrigin,
+    CommandFilter, EndReason, Error, EventStream, Executor, HostedJob, HostedWork, JobPost,
+    LineOutcome, ModelInfo, OwnChoice, OwnModel, OwnTurn, PastSessions, PluginLine, QuestionReply,
+    QuestionRequest, ReasoningInfo, Result, SessionDriver, SessionError, SessionOps, SessionRef,
+    SharedWorktree, Spawned, StartRequest, StayOpen, SummarizerReply, SummarizerRequest,
+    TurnOutcome, Warning, WorkOrigin, WorktreeLeft,
 };
 use servo_agent_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
@@ -34,10 +36,13 @@ use crate::actor::OwnWork;
 use crate::agents::{AgentTable, AgentWork};
 use crate::events::{Emitter, Fanout};
 use crate::metering::Meter;
+use crate::own_model::Own;
+use crate::past::Past;
 use crate::permissions::{Permissions, Surroundings, files_to_give};
 use crate::plugins::RedactionBoundary;
 use crate::session::{Identity, LineHost, Session};
 use crate::side_request::{Summarizer, ask_summarizer};
+use crate::store::SessionStore;
 use crate::title::chosen_title;
 use crate::tree::{History, Seat, Tree};
 use crate::view::StoredConversation;
@@ -146,6 +151,23 @@ pub struct AgentSetup {
     pub notes: Vec<String>,
 }
 
+/// What a line runs in that is not in the folder of its session.
+#[derive(Clone)]
+pub struct LinePlace {
+    /// The folder.
+    pub dir: PathBuf,
+    /// Confines it as the commands of a session that works there.
+    pub executor: Arc<dyn Executor>,
+}
+
+impl fmt::Debug for LinePlace {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LinePlace")
+            .field("dir", &self.dir)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Builds the session a plugin asked for.
 ///
 /// The host does the parts a session needs and the registry cannot do: its own
@@ -199,6 +221,32 @@ pub trait ChildHost: Send + Sync {
     /// branch stays.
     async fn retire_agent(&self, _spec: &ChildSpawnSpec) {}
 
+    /// Make a worktree for `session`, which works in `cwd`, that belongs to no agent.
+    async fn start_shared(
+        &self,
+        _session: &SessionId,
+        _cwd: &Path,
+        _label: &str,
+    ) -> Result<SharedWorktree> {
+        Err(Error::Invalid("this host makes no worktrees".to_owned()))
+    }
+
+    /// Say what is in a worktree of [`start_shared`](Self::start_shared) that is over, and
+    /// remove it when that loses nothing.
+    async fn end_shared(&self, _worktree: &AgentWorktree) -> WorktreeLeft {
+        WorktreeLeft::default()
+    }
+
+    /// Where a line of the session that works in `cwd` runs, when that is `worktree`.
+    async fn line_place(
+        &self,
+        _worktree: &AgentWorktree,
+        _cwd: &Path,
+        _session_dir: Option<PathBuf>,
+    ) -> Result<LinePlace> {
+        Err(Error::Invalid("this host makes no worktrees".to_owned()))
+    }
+
     /// The events a session has in the store.
     fn stored(&self, _session: &SessionId) -> Result<Vec<Event>> {
         Ok(Vec::new())
@@ -207,6 +255,13 @@ pub trait ChildHost: Send + Sync {
     /// The conversation of a session in the store, as blocks.
     fn conversation(&self, session: &SessionId) -> Result<StoredConversation> {
         Err(Error::Other(format!("the log of {session} cannot be read")))
+    }
+
+    /// The saved output of a session in the store that a result says is at `path`.
+    fn saved_output(&self, session: &SessionId, _path: &str) -> Result<File> {
+        Err(Error::Other(format!(
+            "the saved output of {session} cannot be read"
+        )))
     }
 }
 
@@ -899,6 +954,33 @@ impl Lineage {
         }
     }
 
+    async fn run_line(
+        &self,
+        line: PluginLine,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<LineOutcome> {
+        let (lines, around) = self.hosting.context.lines()?;
+        let Some(worktree) = &line.worktree else {
+            return lines.run(line, around, cancel).await;
+        };
+        let held = self.hosting.dir.clone();
+        let place = self.host.line_place(worktree, &self.hosting.cwd, held);
+        lines.run_in(place.await?, line, around, cancel).await
+    }
+
+    async fn start_worktree(&self, label: &str) -> Result<SharedWorktree> {
+        if self.hosting.place.read_only {
+            return Err(Error::Invalid(
+                "a read-only session makes no worktrees".to_owned(),
+            ));
+        }
+        let label = self.hosting.redaction().redact_text(label);
+        let hosting = &self.hosting;
+        self.host
+            .start_shared(&hosting.id, &hosting.cwd, &label)
+            .await
+    }
+
     pub(crate) fn request<'a>(
         &'a self,
         lent: &'a Lent,
@@ -1288,6 +1370,13 @@ impl Hosting {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = redaction;
     }
 
+    /// What serves models here, for work on the owner's own account: a session's agents do
+    /// none.
+    fn own_providers(&self) -> Result<Summarizer> {
+        let own = self.context.summarizer().filter(|_| self.depth == 0);
+        own.ok_or_else(|| Error::Invalid("only a session of the owner's can do this".to_owned()))
+    }
+
     /// The redaction boundary a child started now inherits.
     #[must_use]
     pub fn redaction(&self) -> RedactionBoundary {
@@ -1430,8 +1519,9 @@ impl SessionOps for CurrentSession {
         crate::agents::host(&self.lineage, job).await
     }
 
-    async fn stop_job(&self, id: &str) -> Result<bool> {
-        Ok(self.lineage.hosting.place().agents.stop_job(id).await)
+    async fn stop_job(&self, id: &str, by_owner: bool) -> Result<bool> {
+        let agents = &self.lineage.hosting.place().agents;
+        Ok(agents.stop_job(id, by_owner).await)
     }
 
     fn leave_note(&self, line: &str) -> Result<()> {
@@ -1444,8 +1534,15 @@ impl SessionOps for CurrentSession {
         line: PluginLine,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<LineOutcome> {
-        let (lines, around) = self.lineage.hosting.context.lines()?;
-        lines.run(line, around, cancel).await
+        self.lineage.run_line(line, cancel).await
+    }
+
+    async fn start_worktree(&self, label: &str) -> Result<SharedWorktree> {
+        self.lineage.start_worktree(label).await
+    }
+
+    async fn end_worktree(&self, worktree: &AgentWorktree) -> WorktreeLeft {
+        self.lineage.host.end_shared(worktree).await
     }
 
     async fn allow_start(
@@ -1653,6 +1750,28 @@ impl SessionOps for CurrentSession {
         self.lineage.hosting.place.own.stay_open()
     }
 
+    fn own_model(&self, choice: &OwnChoice) -> Result<Arc<dyn OwnModel>> {
+        let hosting = &self.lineage.hosting;
+        let own = hosting.own_providers()?;
+        Ok(Arc::new(Own {
+            served: own.providers.own_model(choice)?,
+            retry: own.retry,
+            redaction: hosting.redaction(),
+        }))
+    }
+
+    fn past_sessions(&self) -> Result<Arc<dyn PastSessions>> {
+        let hosting = &self.lineage.hosting;
+        let home = hosting.own_providers()?.providers.home();
+        let home = home.ok_or_else(|| Error::Invalid("there is no Servo home".to_owned()))?;
+        Ok(Arc::new(Past {
+            store: SessionStore::new(home),
+            cwd: hosting.cwd.display().to_string(),
+            this: hosting.id.clone(),
+            redaction: hosting.redaction(),
+        }))
+    }
+
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply> {
         let hosting = &self.lineage.hosting;
         let summarizer = hosting.context.summarizer().ok_or_else(|| {
@@ -1843,8 +1962,9 @@ impl SessionOps for ChildSession {
         crate::agents::host(&self.lineage, job).await
     }
 
-    async fn stop_job(&self, id: &str) -> Result<bool> {
-        Ok(self.lineage.hosting.place().agents.stop_job(id).await)
+    async fn stop_job(&self, id: &str, by_owner: bool) -> Result<bool> {
+        let agents = &self.lineage.hosting.place().agents;
+        Ok(agents.stop_job(id, by_owner).await)
     }
 
     fn leave_note(&self, line: &str) -> Result<()> {
@@ -1857,8 +1977,15 @@ impl SessionOps for ChildSession {
         line: PluginLine,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<LineOutcome> {
-        let (lines, around) = self.lineage.hosting.context.lines()?;
-        lines.run(line, around, cancel).await
+        self.lineage.run_line(line, cancel).await
+    }
+
+    async fn start_worktree(&self, label: &str) -> Result<SharedWorktree> {
+        self.lineage.start_worktree(label).await
+    }
+
+    async fn end_worktree(&self, worktree: &AgentWorktree) -> WorktreeLeft {
+        self.lineage.host.end_shared(worktree).await
     }
 
     async fn allow_start(
@@ -2148,7 +2275,8 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     let building = lineage.children.begin_build()?;
     // What only an agent is given is refused rather than dropped: the log would say
     // that this one is held to it.
-    if spec.fork || spec.worktree || spec.read_only || spec.effort.is_some() {
+    let worktree = spec.worktree || spec.shared_worktree.is_some();
+    if spec.fork || worktree || spec.read_only || spec.effort.is_some() {
         return Err(Error::Invalid(
             "only an agent can be a copy, have a worktree, be read-only, or have an effort of \
              its own; start one with start_child"
@@ -2378,7 +2506,8 @@ pub(crate) fn spec_from(recorded: &ChildSpawnSpec, task: String) -> ChildSpec {
         .with_effort(recorded.effort.clone())
         .with_definition(recorded.definition.clone())
         .with_fork(recorded.fork)
-        .with_worktree(recorded.worktree.is_some())
+        .with_worktree(recorded.worktree.as_ref().is_some_and(|held| !held.shared))
+        .with_shared_worktree(recorded.worktree.clone().filter(|held| held.shared))
         .with_read_only(recorded.read_only)
         .with_allow_unenforced_read_only(recorded.unenforced)
         .with_limits(recorded.limits)

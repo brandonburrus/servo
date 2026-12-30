@@ -1,4 +1,4 @@
-//! The files of a project, read for its owner and not for a session.
+//! The files of a project, read and saved for its owner and not for a session.
 //!
 //! No session need exist, no trust is asked, and nothing of the project runs: not even
 //! `git`, whose config can name a program to start. So what is ignored is worked out here.
@@ -12,31 +12,29 @@ use std::collections::HashSet;
 use std::ffi::{CStr, OsStr};
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Read as _};
+use std::io::{self, Read as _, Write as _};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder, gitconfig_excludes_path};
 use nix::dir::Dir;
 use nix::errno::Errno;
-use nix::fcntl::{AtFlags, OFlag, open, openat};
+use nix::fcntl::{AtFlags, OFlag, open, openat, renameat};
 use nix::libc::{dev_t, ino_t};
-use nix::sys::stat::{FileStat, Mode, SFlag, fstat, fstatat};
+use nix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat};
+use nix::unistd::{UnlinkatFlags, unlinkat};
 use servo_agent_sdk::protocol::rpc::{
     ContentKind, EntryKind, FileContent, FileEntry, FileToAttach,
 };
 use servo_agent_sdk::{AttachmentError, AttachmentKind, Error, ErrorCode, RpcError};
 
 use crate::hash::sha256_hex;
-use crate::names::{
-    Folder,
-    files::FILE_LIMIT,
-    index::{Index, scan},
-};
+use crate::names::{Folder, files::FILE_LIMIT};
 
 /// The most entries that one page of a folder has.
 pub const PAGE: usize = 1_000;
@@ -71,6 +69,10 @@ pub enum BrowseError {
     Denied(String),
     /// It is a folder where a file was asked for, or the other way around.
     Kind(String),
+    /// It is not any more as its owner read it.
+    Changed(String),
+    /// It could not be saved.
+    Unsaved(String, io::Error),
     /// No message can carry it, for this reason and with what to do about it.
     Unfit(String, &'static str),
     Io(String, io::Error),
@@ -83,6 +85,8 @@ impl fmt::Display for BrowseError {
             Self::Missing(path) => write!(f, "there is no {path}, or it is a link"),
             Self::Denied(path) => write!(f, "{path} is kept from being read"),
             Self::Kind(path) => write!(f, "{path} is not what was asked for"),
+            Self::Changed(path) => write!(f, "{path} changed since it was read"),
+            Self::Unsaved(path, error) => write!(f, "{path} could not be saved: {error}"),
             Self::Unfit(said, _) => write!(f, "{said}"),
             Self::Io(path, error) => write!(f, "{path} could not be read: {error}"),
         }
@@ -115,7 +119,12 @@ impl From<BrowseError> for RpcError {
                 "it holds secrets, or sandbox.read_deny names it",
             ),
             BrowseError::Unfit(_, hint) => Self::of(ErrorCode::Invalid, said, hint),
-            BrowseError::Io(..) => Self::failed(&Error::Other(said)),
+            BrowseError::Changed(_) => Self::of(
+                ErrorCode::Changed,
+                said,
+                "read it again, and choose which of the two to keep",
+            ),
+            BrowseError::Io(..) | BrowseError::Unsaved(..) => Self::failed(&Error::Other(said)),
             BrowseError::Path(_) | BrowseError::Kind(_) => Self::failed(&Error::Invalid(said)),
         }
     }
@@ -134,8 +143,10 @@ pub struct Browse {
     root: PathBuf,
     /// What is kept from being read, as it is spelled.
     denied: Vec<PathBuf>,
-    names: Mutex<Option<(Instant, Arc<Index>)>>,
+    names: Mutex<Option<(Instant, Arc<find::Names>)>>,
 }
+
+pub use find::Found;
 
 impl fmt::Debug for Browse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -221,29 +232,6 @@ impl Browse {
         Ok((page, more))
     }
 
-    /// The paths that `text` finds, best first, without what is hidden or ignored.
-    pub fn find(&self, text: &str) -> Vec<String> {
-        let known = {
-            let names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
-            let fresh = names.as_ref().filter(|(at, _)| at.elapsed() < FRESH);
-            fresh.map(|(_, index)| Arc::clone(index))
-        };
-        let index = known.unwrap_or_else(|| {
-            let index = Arc::new(scan(&Folder {
-                root: self.root.clone(),
-                protected: self.denied.clone(),
-            }));
-            let mut names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
-            *names = Some((Instant::now(), Arc::clone(&index)));
-            index
-        });
-        index
-            .matching(text)
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
-    }
-
     /// What is in the file at `path`, if an app can show it.
     pub fn read(&self, path: &str) -> Result<FileContent> {
         let full = self.full(path)?;
@@ -253,6 +241,76 @@ impl Browse {
             return Err(BrowseError::Kind(said()));
         }
         content(opened, &full)
+    }
+
+    /// Save `text` as the file at `path`, and say its hash. `was` is the hash of the text that its
+    /// owner edited: a file that is another one by now stays as it is, as one does that is
+    /// there when none was. What may not be read may not be written either.
+    ///
+    /// The text gets the name of the file only once all of it is on the disk, so whoever reads
+    /// the file sees one or the other.
+    pub fn write(&self, path: &str, text: &str, was: Option<&str>) -> Result<String> {
+        let full = self.full(path)?;
+        let said = || full.display().to_string();
+        let (above, name) = path.rsplit_once('/').unwrap_or(("", path));
+        if name.is_empty() {
+            return Err(BrowseError::Kind(said()));
+        }
+        if self.denied.contains(&full) {
+            return Err(BrowseError::Denied(said()));
+        }
+        if text.len() as u64 > TEXT_MOST || text.contains('\0') {
+            return Err(BrowseError::Unfit(
+                format!("{name} is over 4 MiB, or no text"),
+                "save it with another editor",
+            ));
+        }
+        let folder = self.folder(above)?;
+        // As it is now, if it still is what the owner edited.
+        let now = || match self.open(&full) {
+            Ok(opened) => {
+                let stat = opened.stat;
+                if kind_of(&stat) != EntryKind::File {
+                    return Err(BrowseError::Kind(said()));
+                }
+                let is = content(opened, &full)?;
+                match is.sha256.as_deref() == was && is.kind == ContentKind::Text {
+                    true => Ok(Some(stat)),
+                    false => Err(BrowseError::Changed(said())),
+                }
+            }
+            Err(BrowseError::Missing(_)) => match (was, self.is_there(&folder, name)) {
+                (None, false) => Ok(None),
+                (Some(_), false) => Err(BrowseError::Changed(said())),
+                (_, true) => Err(BrowseError::Kind(said())),
+            },
+            Err(error) => Err(error),
+        };
+        let before = now()?;
+        let failed = |error: io::Error| BrowseError::Unsaved(said(), error);
+        let (temp, mut file) = temporary(&folder.fd, name).map_err(failed)?;
+        let saved = (|| {
+            if let Some(stat) = &before {
+                let mode = Mode::from_bits_truncate(stat.st_mode);
+                fchmod(&file, mode).map_err(|error| failed(error.into()))?;
+            }
+            file.write_all(text.as_bytes()).map_err(failed)?;
+            file.sync_all().map_err(failed)?;
+            // A command of the session can have changed it meanwhile.
+            now()?;
+            renameat(&folder.fd, temp.as_str(), &folder.fd, name)
+                .map_err(|error| failed(error.into()))
+        })();
+        if saved.is_err() {
+            let _ = unlinkat(&folder.fd, temp.as_str(), UnlinkatFlags::NoRemoveDir);
+        }
+        saved?;
+        Ok(sha256_hex(text.as_bytes()).as_str().to_owned())
+    }
+
+    /// Whether `folder` has anything by this name, a link included.
+    fn is_there(&self, folder: &Opened, name: &str) -> bool {
+        fstatat(&folder.fd, name, AtFlags::AT_SYMLINK_NOFOLLOW).is_ok()
     }
 
     /// The file at `path` for a message, from wherever its owner has it: absolute, from `home`
@@ -408,6 +466,29 @@ impl Browse {
     }
 }
 
+/// A new file in `folder` that is to become the one called `name`.
+fn temporary(folder: &OwnedFd, name: &str) -> io::Result<(String, File)> {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let flags =
+        OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    loop {
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        // A long name has no room for more.
+        let start: String = name.chars().take(40).collect();
+        let temp = format!(".{start}.servo-{}-{count}.tmp", std::process::id());
+        match openat(
+            folder,
+            temp.as_str(),
+            flags,
+            Mode::from_bits_truncate(0o666),
+        ) {
+            Ok(fd) => return Ok((temp, File::from(fd))),
+            Err(Errno::EEXIST) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
 /// What an app can show of the file at `full`, which was opened.
 fn content(opened: Opened, full: &Path) -> Result<FileContent> {
     let bytes = u64::try_from(opened.stat.st_size).unwrap_or_default();
@@ -560,6 +641,8 @@ impl Ignored {
         matches!(said, Some(Match::Ignore(_)))
     }
 }
+
+mod find;
 
 #[cfg(test)]
 mod tests;

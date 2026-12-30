@@ -20,6 +20,7 @@ export const SILENT = new Problem("Your login shell didn't answer", "Keys and to
 
 type AppCalls = Servo.AppCalls;
 type SessionCalls = Servo.SessionCalls;
+type AgentCalls = Servo.AgentCalls;
 type Then<Reply> = (answer: Reply | Problem) => void;
 
 /** What `servo rpc` says about more than one session, or about one that is open. */
@@ -209,6 +210,13 @@ export class Server extends Store {
   callIn<M extends keyof SessionCalls>(
     handle: string, method: M, params: SessionCalls[M]["params"],
     then: Then<SessionCalls[M]["reply"]>,
+  ) {
+    this.send(`session.${method}`, { handle, params }, then as Then<unknown>);
+  }
+
+  /** Ask about an agent of the session, by the name that the session has for it. */
+  callOf<M extends keyof AgentCalls>(
+    handle: string, method: M, params: AgentCalls[M]["params"], then: Then<AgentCalls[M]["reply"]>,
   ) {
     this.send(`session.${method}`, { handle, params }, then as Then<unknown>);
   }

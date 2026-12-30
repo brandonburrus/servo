@@ -230,6 +230,9 @@ pub struct Counts {
     pub jobs: u64,
     #[serde(skip_serializing_if = "is_zero")]
     pub mcp_calls: u64,
+    /// Web pages that were read with `fetch`.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub web_pages: u64,
     #[serde(skip_serializing_if = "is_zero")]
     pub agents_started: u64,
     #[serde(skip_serializing_if = "is_zero")]

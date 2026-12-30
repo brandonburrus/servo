@@ -73,9 +73,11 @@ TEST_INPUTS = {
 UNTESTED_PATHS = (
     ".claude/",
     ".github/ISSUE_TEMPLATE/",
+    # These have a workflow of their own.
+    ".github/workflows/action.yml",
+    "action/",
     ".impeccable/",
     "app/",
-    "clients/",
     "docs/",
     "evals/",
     "fuzz/",
@@ -83,9 +85,9 @@ UNTESTED_PATHS = (
     "spec/",
 )
 UNTESTED_FILES = ("deny.toml", "ruff.toml", "rustfmt.toml", ".gitignore", ".gitattributes")
-# The Mac app, the types it reads `servo rpc` with, which change with the protocol, and
-# what defines its jobs.
-APP_PATHS = ("app/", "clients/typescript/", ".github/workflows/ci.yml", "Taskfile.yml")
+# The Mac app, with the types it reads `servo rpc` with, which change with the protocol,
+# and what defines its jobs.
+APP_PATHS = ("app/", ".github/workflows/ci.yml", "Taskfile.yml")
 # These scripts decide what CI runs and what passes.
 CI_SCRIPTS = ("scripts/affected.py", "scripts/check-coverage.py")
 # What `Lint` has nothing to say about.

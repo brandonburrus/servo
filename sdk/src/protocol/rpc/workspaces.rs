@@ -500,6 +500,13 @@ pub struct FindFiles {
     /// As [`ListFiles::root`].
     pub root: PathBuf,
     pub text: String,
+    /// Find files alone, hidden ones too, first by their own names and then by those of
+    /// their folders.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_name: bool,
+    /// Also find what git ignores, after the rest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignored: bool,
 }
 
 impl FindFiles {
@@ -508,8 +515,12 @@ impl FindFiles {
         Self {
             root,
             text: text.into(),
+            by_name: false,
+            ignored: false,
         }
     }
+
+    with_fields!(with_by_name => by_name: bool, with_ignored => ignored: bool);
 }
 
 /// Paths, from the root of the project on, the best match first.
@@ -517,16 +528,24 @@ impl FindFiles {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct FoundFiles {
-    /// At most 100, each folder with a `/` at its end. What is hidden or ignored is not
-    /// among them, and in a very large project not every file is looked at.
+    /// At most 100, each folder with a `/` at its end. What is hidden or ignored is only
+    /// among them when asked for, and in a very large project not every file is looked at.
     pub paths: Vec<String>,
+    /// Those of `paths` that git ignores.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored: Vec<String>,
 }
 
 impl FoundFiles {
     #[must_use]
     pub fn new(paths: Vec<String>) -> Self {
-        Self { paths }
+        Self {
+            paths,
+            ignored: Vec::new(),
+        }
     }
+
+    with_fields!(with_ignored => ignored: Vec<String>);
 }
 
 /// Read a file of a project.
@@ -546,6 +565,65 @@ impl ReadFile {
         Self {
             root,
             path: path.into(),
+        }
+    }
+}
+
+/// Save a text that the owner edited in an app.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WriteFile {
+    /// As [`ListFiles::root`].
+    pub root: PathBuf,
+    /// As [`ListFiles::path`].
+    pub path: String,
+    /// All of the text, at most 4 MiB.
+    pub text: String,
+    /// The [`FileContent::sha256`] of what the owner edited. A file that is another one by now is
+    /// left as it is. Without it there may be no file yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
+impl WriteFile {
+    #[must_use]
+    pub fn new(root: PathBuf, path: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            root,
+            path: path.into(),
+            text: text.into(),
+            sha256: None,
+        }
+    }
+
+    with_fields!(with_sha256 => sha256: Option<String>);
+}
+
+/// Prints the size of the text, never what is in it.
+impl std::fmt::Debug for WriteFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WriteFile")
+            .field("path", &self.path)
+            .field("bytes", &self.text.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A file that was saved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WrittenFile {
+    /// As [`FileContent::sha256`], for the next time that it is saved.
+    pub sha256: String,
+}
+
+impl WrittenFile {
+    #[must_use]
+    pub fn new(sha256: impl Into<String>) -> Self {
+        Self {
+            sha256: sha256.into(),
         }
     }
 }

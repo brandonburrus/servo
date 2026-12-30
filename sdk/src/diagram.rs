@@ -44,6 +44,9 @@ pub struct DiagramBox {
     /// The line under that, such as how it stands. A space goes between two cells.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub state: Vec<BrowserCell>,
+    /// What does its work, which its Mermaid shows by the shape.
+    #[serde(default, skip_serializing_if = "DiagramKind::is_agent")]
+    pub kind: DiagramKind,
     /// The group that it is in, by its place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inside: Option<usize>,
@@ -62,6 +65,7 @@ impl DiagramBox {
             id: id.into(),
             name: name.into(),
             state: Vec::new(),
+            kind: DiagramKind::Agent,
             inside: None,
             about: BrowserCell::new("", Role::Dim),
             actions: Vec::new(),
@@ -70,6 +74,7 @@ impl DiagramBox {
 
     with_fields!(
         with_state => state: Vec<BrowserCell>,
+        with_kind => kind: DiagramKind,
         with_inside => inside: Option<usize>,
         with_about => about: BrowserCell,
         with_actions => actions: Vec<PageAction>,
@@ -80,6 +85,35 @@ impl DiagramBox {
     pub fn standing(&self) -> String {
         let cells: Vec<&str> = self.state.iter().map(|cell| cell.text.as_str()).collect();
         cells.join(" ")
+    }
+}
+
+/// What does the work of a box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DiagramKind {
+    #[default]
+    Agent,
+    Command,
+    /// It asks the owner.
+    Question,
+}
+
+impl DiagramKind {
+    #[allow(clippy::trivially_copy_pass_by_ref)] // What serde calls it with.
+    fn is_agent(&self) -> bool {
+        *self == Self::Agent
+    }
+
+    /// What a box of this kind is written between.
+    fn shape(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Agent => ("[", "]"),
+            Self::Command => ("{{", "}}"),
+            Self::Question => ("{", "}"),
+        }
     }
 }
 
@@ -196,7 +230,9 @@ impl Diagram {
                 true => String::new(),
                 false => format!("<br/>{}", label(&each.standing())),
             };
-            lines.push(format!("{indent}b{at}[\"{}{state}\"]", label(&each.name)));
+            let (open, close) = each.kind.shape();
+            let name = label(&each.name);
+            lines.push(format!("{indent}b{at}{open}\"{name}{state}\"{close}"));
         }
         // A group comes before those in it, so this ends.
         let from = group.map_or(0, |group| group + 1);

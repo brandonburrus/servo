@@ -207,6 +207,10 @@ fn why(problem: &GitHubProblem) -> (NoPulls, Option<String>) {
     match problem {
         GitHubProblem::NoSuch => (NoPulls::NotVisible, None),
         GitHubProblem::NotInstalled | GitHubProblem::NotSignedIn(_) => (NoPulls::SignedOut, None),
+        GitHubProblem::TimedOut => {
+            let slow = "GitHub didn't answer in time";
+            (NoPulls::Failed, Some(slow.to_owned()))
+        }
         _ => (NoPulls::Failed, Some(problem.to_string())),
     }
 }
@@ -239,10 +243,10 @@ async fn asked(reader: &dyn GitHubReader, of: &GitHubRepository) -> BranchPulls 
 impl App {
     /// The settings of the plugin for a session in `root`, and what it is told of the project.
     fn github_in(&self, root: &Path) -> Result<(PluginSettings, HostContext)> {
-        if !self.places.is_open(root) && !self.places.is_of_a_project(root)? {
+        if !self.places.may_read(root)? {
             return Err(RpcError::of(
                 ErrorCode::NotFound,
-                format!("{} is no project that a session worked in", root.display()),
+                format!("{} is no project of this owner", root.display()),
                 "start a session there, or open it with folders.open",
             ));
         }

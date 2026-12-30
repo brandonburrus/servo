@@ -10,6 +10,9 @@ use crate::layout::{
     Layout, Only, git_write_patterns, is_shared_temp, project_file_pattern, ssh_patterns,
 };
 
+/// The devices of terminals.
+const TERMINALS: &str = "^/dev/(tty|pty|cu\\.)";
+
 /// What every spawn's seatbelt profile of one executor is rendered from.
 #[derive(Debug)]
 pub(crate) struct Profile {
@@ -86,6 +89,8 @@ pub(crate) struct Own<'a> {
     pub(crate) state: Option<&'a Path>,
     /// The ports that it may listen on.
     pub(crate) listen: &'a [u16],
+    /// The ports of the web interface, which nobody in the sandbox may be at.
+    pub(crate) web: &'a [u16],
     /// Whether it gets no network, whatever was granted, and no cache.
     pub(crate) offline: bool,
 }
@@ -103,6 +108,7 @@ impl Profile {
         let Own {
             state: own_state,
             listen,
+            web,
             offline,
         } = own;
         let tagged = format!("(with message {})", quote(tag));
@@ -140,6 +146,11 @@ impl Profile {
             out.push_str(&format!("  (global-name {})\n", quote(service)));
         }
         out.push_str(")\n(allow file-read*)\n");
+        // What is typed in a terminal is not the command's to read, in this one or another.
+        out.push_str(&format!(
+            "(deny file-read-data (regex {}) {tagged})\n",
+            quote(TERMINALS)
+        ));
         let own_cache = self.layout.caches.own.as_deref();
         for path in &self.layout.writable {
             // It comes later, past what closes Servo's home.
@@ -373,15 +384,25 @@ impl Profile {
                 let service = quote(service);
                 out.push_str(&format!("(allow mach-lookup (global-name {service}))\n"));
             }
+            // For every address, since a rule for `localhost` lets `::ffff:127.0.0.1` through.
+            // Without the tag, because no answer of the owner's opens them.
+            for port in web {
+                out.push_str(&format!(
+                    "(deny network-outbound (remote ip \"*:{port}\"))\n\
+                     (deny network-bind (local ip \"*:{port}\"))\n\
+                     (deny network-inbound (local ip \"*:{port}\"))\n"
+                ));
+            }
         } else {
             // TCP alone, because that is what `listen` looks at.
-            for port in listen {
+            for port in listen.iter().filter(|port| !web.contains(port)) {
                 out.push_str(&format!(
                     "(allow network-bind (local tcp \"localhost:{port}\"))\n\
                      (allow network-inbound (local tcp \"localhost:{port}\"))\n"
                 ));
             }
-            for port in self.policy.connect_ports().into_iter().filter(|_| !offline) {
+            let connect = self.policy.connect_ports().into_iter();
+            for port in connect.filter(|port| !offline && !web.contains(port)) {
                 out.push_str(&format!(
                     "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
                 ));

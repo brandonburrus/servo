@@ -145,7 +145,10 @@ async fn files_and_names_are_completed() {
 
     let manage = Manage::new(Arc::clone(&stage.workflows));
     let offered = async |args: &str| of(&manage.completions(args, &desk, session(&stage)).await);
-    assert_eq!(offered("").await, ["list", "start ", "stop", "visualize "]);
+    assert_eq!(
+        offered("").await,
+        ["list", "start ", "save", "resume", "stop", "visualize "]
+    );
     assert_eq!(offered("st").await, ["start ", "stop"]);
     // `tidy` cannot be read.
     assert_eq!(offered("start ").await, ["start fix "]);
@@ -178,6 +181,7 @@ async fn workflows_are_listed_and_explained() {
     }
     let section = manage.help_section().unwrap();
     assert_eq!(section.entries.len(), 1);
+    assert_eq!(section.entries[0].insert, "/workflows start fix ");
     assert_eq!(manage.subcommands().len(), VERBS.len());
     let start = named(&stage);
     assert_eq!(start.usage(), "file, goal");
@@ -194,4 +198,33 @@ async fn a_read_only_session_starts_none() {
         .run("file=cart.rs x", &Desk::plain(), session(&stage))
         .await;
     assert!(refused.unwrap_err().message().contains("read-only"));
+}
+
+#[tokio::test]
+async fn a_person_saves_a_run_and_goes_on_with_one() {
+    let stage = stage();
+    let desk = Desk::plain();
+    let manage = Manage::new(Arc::clone(&stage.workflows));
+    let refused = manage.run("resume", &desk, session(&stage)).await;
+    assert!(refused.is_err(), "there is nothing to go on with");
+    let refused = manage.run("save", &desk, session(&stage)).await;
+    assert!(refused.is_err(), "there is nothing to save");
+
+    let start = "start fix file=cart.rs it adds up wrong";
+    manage.run(start, &desk, session(&stage)).await.unwrap();
+    stage.stands(WorkflowState::Running).await;
+    let refused = manage.run("save one two", &desk, session(&stage)).await;
+    assert!(refused.unwrap_err().message().contains("takes one name"));
+    manage
+        .run("save mend", &desk, session(&stage))
+        .await
+        .unwrap();
+    let saved = stage.path("project/.servo/workflows/mend/WORKFLOW.md");
+    let text = std::fs::read_to_string(saved).unwrap();
+    assert!(text.contains("name: mend"), "{text}");
+
+    stage.reopen().await;
+    assert!(crate::start::interrupted(stage.as_ref()).is_some());
+    manage.run("resume", &desk, session(&stage)).await.unwrap();
+    stage.stands(WorkflowState::Running).await;
 }

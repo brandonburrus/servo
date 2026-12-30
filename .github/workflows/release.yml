@@ -2,7 +2,7 @@ name: Release
 
 # tag-release.yml creates a draft release and its tag, and starts this on the tag. It
 # builds the binaries, puts them in the draft, and checks it. Once the owner approves,
-# it publishes the crates and then the release. The same builds run on a release
+# it publishes the crates and the Python package, and then the release. The same builds run on a release
 # branch, and on a pull request that changes this file or the install script, and
 # upload nothing: a tag is never moved, so a fault is best found before there is one.
 on:
@@ -10,7 +10,7 @@ on:
     tags: ["v*"]
     branches: ["release/v*"]
   pull_request:
-    paths: [".github/workflows/release.yml", "docs/public/install.sh"]
+    paths: [".github/workflows/release.yml", "docs/public/install.sh", "scripts/mac-link.py"]
   # On a `v*` tag this is the release itself. On a branch it only builds.
   workflow_dispatch:
 
@@ -38,19 +38,14 @@ jobs:
   build:
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    # The owner's exception to the 10 minute cap of every other job: a hosted Mac needs
-    # about 10 to build Servo from nothing.
+    # The owner's exception to the 10 minute cap of every other job, as for the parts of
+    # the Mac binaries below: building Servo from nothing can come close to 10.
     timeout-minutes: 15
     strategy:
       # One target's failure must not hide another's.
       fail-fast: false
       matrix:
         include:
-          # The Intel binary is cross-compiled, and starts under Rosetta.
-          - target: aarch64-apple-darwin
-            runner: macos-latest
-          - target: x86_64-apple-darwin
-            runner: macos-latest
           - target: aarch64-unknown-linux-musl
             runner: ubuntu-24.04-arm
           - target: x86_64-unknown-linux-musl
@@ -62,13 +57,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Read the version
-        run: |
-          version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::The tag is $GITHUB_REF_NAME and the workspace version is $version"
-            exit 1
-          fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+        run: python3 scripts/release-assets.py version >> "$GITHUB_ENV"
       # No cache: a release is built from its commit and the lockfile alone.
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
@@ -78,7 +67,6 @@ jobs:
       - name: Add the target
         run: rustup target add "$TARGET"
       - name: Install the musl C compiler
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends musl-tools
@@ -87,51 +75,24 @@ jobs:
       - name: Build
         env:
           SERVO_RELEASE_BUILD: "1"
-        # On a Mac the frameworks for the keychain and for voice load at their first use, which
-        # saves every start their time. Only here: an older linker does not know the option, and
-        # `cargo install` has to work with one. macOS before 15 loads them at the start.
-        run: |
-          delayed=()
-          if [ "$RUNNER_OS" = macOS ]; then
-            for name in Security AudioToolbox CoreAudio Foundation CoreFoundation; do
-              delayed+=(-C "link-arg=-Wl,-delay_framework,$name")
-            done
-          fi
-          # The `+` form, because the Bash of macOS takes an empty array for an unset one.
-          cargo rustc --profile dist --locked -p servo-agent --bin servo --target "$TARGET" \
-            -- ${delayed[@]+"${delayed[@]}"}
+        run: cargo build --profile dist --locked -p servo-agent --bin servo --target "$TARGET"
       - name: Pack
         run: |
           python3 scripts/release-assets.py pack \
             "$VERSION" "$TARGET" "target/$TARGET/dist/servo" dist | tee -a "$GITHUB_STEP_SUMMARY"
-      # The packed binary, not the built one, since the packed one is what ships.
+      # The packed binary, not the built one, since the packed one is what ships. It runs in
+      # an image with nothing else in it, so a binary that is not static fails.
       - name: Run the packed binary
         run: |
           mkdir unpacked
           tar -xzf "dist/servo-$VERSION-$TARGET.tar.gz" -C unpacked
-          if [ "$RUNNER_OS" = Linux ]; then
-            # An image with nothing else in it, so a binary that is not static fails.
-            printf 'FROM scratch\nCOPY servo /servo\nENTRYPOINT ["/servo"]\n' \
-              | docker build --quiet --tag servo-bare --file - unpacked
-            printed="$(docker run --rm --network none servo-bare --version)"
-          else
-            printed="$(unpacked/servo --version)"
-          fi
+          printf 'FROM scratch\nCOPY servo /servo\nENTRYPOINT ["/servo"]\n' \
+            | docker build --quiet --tag servo-bare --file - unpacked
+          printed="$(docker run --rm --network none servo-bare --version)"
           echo "$printed"
           test "$printed" = "$VERSION ($TARGET)"
-      # The Intel archive is left out: on this runner the script picks the file for
-      # Apple silicon, as it should.
       - name: Install it with the install script
-        if: matrix.target != 'x86_64-apple-darwin'
-        run: |
-          mkdir stand-ins release
-          ln -s "$PWD/scripts/tests/fake-curl.sh" stand-ins/curl
-          cp "dist/servo-$VERSION-$TARGET.tar.gz" release/
-          (cd release && shasum -a 256 -- *.tar.gz > SHA256SUMS)
-          PATH="$PWD/stand-ins:$PATH" FAKE_RELEASE="$PWD/release" \
-            FAKE_VERSION="$VERSION" FAKE_LATEST="$VERSION" \
-            sh docs/public/install.sh --dir "$RUNNER_TEMP/installed"
-          test "$("$RUNNER_TEMP/installed/servo" --version)" = "$VERSION ($TARGET)"
+        run: scripts/tests/install-archive.sh "$VERSION" "$TARGET"
       - name: Keep the archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -142,13 +103,105 @@ jobs:
           # The archive is already compressed.
           compression-level: 0
 
-  # The crates job packages without compiling, so this compiles every crate from its
-  # package, as someone who installs it does.
-  packages:
-    name: Compile the crates
-    runs-on: ubuntu-24.04
-    # The owner's exception, as for the builds.
+  # Everything of the Mac binaries but the last step, on Linux. A hosted Mac took 6 to 14
+  # minutes to compile the same code, and the account has five of them.
+  mac-parts:
+    name: Compile ${{ matrix.target }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          cache: false
+      - name: Add the target and the archiver
+        run: |
+          rustup target add "$TARGET"
+          rustup component add llvm-tools
+      - name: Compile
+        env:
+          SERVO_RELEASE_BUILD: "1"
+        run: scripts/mac-link.py compile "$TARGET" parts
+      - name: Keep the parts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.target }}-parts
+          path: parts
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+
+  mac:
+    name: Link the Mac binaries
+    needs: mac-parts
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Read the version
+        run: python3 scripts/release-assets.py version >> "$GITHUB_ENV"
+      - name: Fetch the parts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: "*-parts"
+          path: parts
+      # The packed binaries are the ones that run. The Intel one starts under Rosetta.
+      - name: Link, pack, and run
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            python3 scripts/mac-link.py link "parts/$target-parts" "linked/$target/servo"
+            python3 scripts/release-assets.py pack \
+              "$VERSION" "$target" "linked/$target/servo" dist | tee -a "$GITHUB_STEP_SUMMARY"
+            mkdir -p "unpacked/$target"
+            tar -xzf "dist/servo-$VERSION-$target.tar.gz" -C "unpacked/$target"
+            printed="$("unpacked/$target/servo" --version)"
+            echo "$printed"
+            test "$printed" = "$VERSION ($target)"
+          done
+      # The encryption is C code, compiled on Linux for a Mac, and starting Servo does not
+      # use it. 7 says that a newer version exists, as when an older one is patched.
+      - name: Make an encrypted connection
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            code=0
+            "unpacked/$target/servo" update --check || code=$?
+            test "$code" = 0 || test "$code" = 7
+          done
+      # The Intel archive is left out: on this runner the script picks the file for
+      # Apple silicon, as it should.
+      - name: Install it with the install script
+        run: scripts/tests/install-archive.sh "$VERSION" aarch64-apple-darwin
+      - name: Keep the archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: apple-darwin
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  # The crates job packages without compiling, so this checks every crate from its
+  # package, as someone who installs it gets it. One machine took 11 to 14 minutes.
+  packages:
+    name: Check the crates (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/3, 2/3, 3/3]
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
@@ -160,13 +213,49 @@ jobs:
         with:
           build-warnings: ""
           cache: false
-      - name: Compile
-        run: scripts/publish-crates.sh --preflight
+      - name: Check
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/publish-crates.sh --preflight "$PART"
+
+  # The module that workflow scripts import, which Servo also carries itself.
+  wheel:
+    name: Build the Python package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Build
+        run: uv build plugins/workflows --out-dir python
+      # Outside the checkout, so that it is the package that answers.
+      - name: Run a script with it
+        run: |
+          wheel="$(ls "$PWD"/python/*.whl)"
+          cd "$RUNNER_TEMP"
+          state='{"inputs": {}, "steps_left": 1, "steps": ["Try"], "finished": [], "running": [], "failed": [], "skipped": []}'
+          answer="$(uv run --isolated --no-project --with "$wheel" \
+            python -c 'from servo_workflow import run; run.start("Try")' <<< "$state")"
+          echo "$answer"
+          test "$answer" = '{"add": [{"step": "Try", "inputs": {}}]}'
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: python
+          path: python/servo_workflow-*
+          if-no-files-found: error
+          retention-days: 30
 
   # The jobs that can write to the repository compile nothing.
   upload:
     name: Upload to the draft release
-    needs: build
+    needs: [build, mac]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -187,6 +276,7 @@ jobs:
       - name: Fetch the archives
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
+          pattern: "*-{darwin,musl}"
           path: dist
           merge-multiple: true
       - name: Write the checksums
@@ -237,6 +327,34 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
         run: scripts/publish-crates.sh --ci
 
+  # PyPI trusts this file and the environment by name too. It waits for the same approval as
+  # the crates. The release does not wait for it, since Servo does not need the package.
+  pypi:
+    name: Publish the Python package
+    needs: [upload, packages, wheel]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    # For the sign-in alone. There is no checkout.
+    permissions:
+      id-token: write
+    steps:
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Fetch the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: python
+          path: python
+      # Run again, it skips what PyPI has already.
+      - name: Publish
+        run: |
+          uv publish --trusted-publishing always --check-url https://pypi.org/simple/ python/*
+
   # Past the approval, because it needs the crates.
   publish:
     name: Publish the release
@@ -260,7 +378,7 @@ jobs:
   # GitHub tells whoever started a run how it ended, and here that is a bot.
   report:
     name: Report on the pull request
-    needs: [build, packages, upload, crates, publish]
+    needs: [build, mac-parts, mac, packages, wheel, upload, crates, pypi, publish]
     if: always() && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -22,7 +22,7 @@ use crate::broker::server::{
 use crate::broker::upstream::{Resolver, dial_candidates, relay_tunnel, resolved_denial_reason};
 use crate::denials::REFUSALS_DROPPED;
 use crate::grant::{PROXY_DENIED, PROXY_REFUSAL};
-use crate::layout::{git_write_patterns, project_file_pattern};
+use crate::layout::{any_case, git_write_patterns, project_file_pattern};
 use crate::profile::{MACH_SERVICES, TRUST_SERVICES};
 
 fn policy(mode: NetworkMode, allow: &[&str], deny: &[&str]) -> NetworkPolicy {
@@ -54,6 +54,7 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
             own_session: None,
             redirected: None,
             own_folder: None,
+            plugin_caches: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
@@ -149,6 +150,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
             own_session: None,
             redirected: None,
             own_folder: None,
+            plugin_caches: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
@@ -208,6 +210,7 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
             own_session: None,
             redirected: None,
             own_folder: None,
+            plugin_caches: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
@@ -535,6 +538,7 @@ fn executor_with_broker() -> MacosExecutor {
                 own_session: None,
                 redirected: None,
                 own_folder: None,
+                plugin_caches: None,
                 scratch: Vec::new(),
                 write_denied: Vec::new(),
                 write_denied_entries: Vec::new(),
@@ -549,6 +553,7 @@ fn executor_with_broker() -> MacosExecutor {
         broker: Some(broker),
         read_only: false,
         home: None,
+        servo_home: None,
         watcher: Arc::new(watcher(None).expect("watcher")),
         reads_denials: true,
         grants: AtomicU32::new(0),
@@ -1224,6 +1229,25 @@ async fn a_command_refused_only_the_terminal_reports_no_refusal() {
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
+async fn a_command_reads_no_terminal() {
+    let root = home_scratch("terminals");
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("dir");
+    let executor = executor_in(root.path(), &workspace);
+
+    // Opening one without the sandbox waits, or says that nothing is configured there.
+    let read = "for tty in /dev/ttyp0 /dev/ttys000; do \
+                if [ -e \"$tty\" ]; then head -c 1 \"$tty\"; fi; done 2>&1";
+    let (_, output) = shell(&executor, &workspace, read).await;
+    for line in output.lines() {
+        assert!(line.contains("Operation not permitted"), "{output}");
+    }
+    let (ok, output) = shell(&executor, &workspace, "ls -l /dev/null /dev/tty").await;
+    assert!(ok, "{output}");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
 async fn a_granted_folder_cannot_be_used_to_move_a_protection_aside() {
     let dir = home_scratch("rename");
     let root = dir.path().to_path_buf();
@@ -1464,6 +1488,8 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
     let temp = tempfile::tempdir().expect("temp");
     let root = std::fs::canonicalize(temp.path()).expect("canonical");
     let (session, store) = plugin_state(&root);
+    let cached = root.join("home/.servo/cache/workflows/a");
+    std::fs::create_dir_all(cached.join("files")).expect("dirs");
     let layout = Layout::from_context(
         &ExecutorContext::new(
             root.join("work"),
@@ -1486,10 +1512,14 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
         session.join("plugins/worktree/../other/store"),
         session.join("jobs"),
         root.join("home/.servo/sessions/t/plugins/worktree/store"),
+        root.join("home/.servo/cache/workflows"),
+        root.join("home/.servo/cache/workflows/a/files"),
+        root.join("home/.servo/cache/workflows/gone"),
     ] {
         assert!(layout.plugin_state(&refused).is_err(), "{refused:?}");
     }
     assert_eq!(layout.plugin_state(&store).expect("its own"), store);
+    assert_eq!(layout.plugin_state(&cached).expect("its cache"), cached);
 
     let profile = Profile {
         layout,
@@ -3853,11 +3883,12 @@ fn layout_protects_absent_paths_history_config_and_git_metadata() {
         "(.*/)?[^/]*\\.git/modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$",
         "modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$",
     ] {
+        let expected = any_case(expected);
         assert!(
             layout
                 .write_denied_patterns
                 .iter()
-                .any(|pattern| pattern.ends_with(expected)),
+                .any(|pattern| pattern.ends_with(&expected)),
             "missing git metadata pattern ending with {expected}: {:?}",
             layout.write_denied_patterns
         );
@@ -3932,6 +3963,7 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
             own_session: Some(own_session.clone()),
             redirected: None,
             own_folder: None,
+            plugin_caches: None,
             scratch: vec![own_session.join("tmp")],
             write_denied: vec![own_session.join("run"), events.clone()],
             write_denied_entries: vec![own_session.clone(), events.clone()],
@@ -4037,6 +4069,7 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
                 own_session: None,
                 redirected: None,
                 own_folder: None,
+                plugin_caches: None,
                 scratch: Vec::new(),
                 write_denied: Vec::new(),
                 write_denied_entries: Vec::new(),
@@ -5468,6 +5501,7 @@ async fn assert_project_file_protected(executor: &Arc<dyn Executor>, cwd: &Path)
 
     let create = [
         "echo '{}' > .servo.json",
+        "echo '{}' > .Servo.JSON",
         "ln other.json .servo.json",
         "ln -s other.json .servo.json",
         "mv other.json .servo.json",
@@ -5694,6 +5728,11 @@ async fn sandbox_exec_protects_the_project_file_outside_a_repository() {
     assert_directories_cannot_be_moved(&executor, &workspace, &[&workspace]).await;
 }
 
+/// The project files under any case of their letters.
+const ANY_PROJECT_FILE: &str = "\\.[Ss][Ee][Rr][Vv][Oo]\\.[Jj][Ss][Oo][Nn]|\
+     \\.[Mm][Cc][Pp]\\.[Jj][Ss][Oo][Nn]|\
+     \\.[Zz][Ee][Dd]/[Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss]\\.[Jj][Ss][Oo][Nn]";
+
 #[test]
 fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
     let (_dir, workspace) = canonical_scratch();
@@ -5703,8 +5742,7 @@ fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
 
     // The scratch directory's name starts with a dot, which the pattern escapes.
     let escaped = workspace.to_str().expect("path").replace('.', "\\.");
-    let pattern =
-        format!("^{escaped}/(.*/)?(\\.servo\\.json|\\.mcp\\.json|\\.zed/settings\\.json)$");
+    let pattern = format!("^{escaped}/(.*/)?({ANY_PROJECT_FILE})$");
     assert!(
         layout.write_denied_patterns.contains(&pattern),
         "missing {pattern} in {:?}",
@@ -5721,10 +5759,7 @@ fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
 fn the_project_file_pattern_escapes_regex_metacharacters_in_the_workspace() {
     assert_eq!(
         project_file_pattern(Path::new("/work/pkg.v1+x/")),
-        Some(
-            "^/work/pkg\\.v1\\+x/(.*/)?(\\.servo\\.json|\\.mcp\\.json|\\.zed/settings\\.json)$"
-                .to_owned()
-        )
+        Some(format!("^/work/pkg\\.v1\\+x/(.*/)?({ANY_PROJECT_FILE})$"))
     );
 }
 
@@ -5755,6 +5790,9 @@ fn resolved_local_addresses_are_blocked_by_default() {
         "fd12:3456::1",
         "64:ff9b::a00:1",
         "fc00::1",
+        "fd12:3456:789a::1",
+        "fdff:ffff::1",
+        "64:ff9b::10.0.0.5",
     ] {
         let address = address.parse().expect("address");
         assert_eq!(
@@ -5763,15 +5801,20 @@ fn resolved_local_addresses_are_blocked_by_default() {
             "{address}"
         );
     }
+    for address in ["93.184.216.34", "2606:4700::1111", "64:ff9b::93.184.216.34"] {
+        let address = address.parse().expect("address");
+        assert_eq!(
+            resolved_denial_reason(&hostname_only, &[], "public.test", 80, address),
+            None,
+            "{address}"
+        );
+    }
+    let explicit_v6 = policy(NetworkMode::Allowlist, &["[fd12:3456:789a::1]:80"], &[]);
+    let address = "fd12:3456:789a::1".parse().expect("address");
     assert_eq!(
-        resolved_denial_reason(
-            &hostname_only,
-            &[],
-            "public.test",
-            80,
-            "93.184.216.34".parse().expect("address")
-        ),
-        None
+        resolved_denial_reason(&explicit_v6, &[], "fd12:3456:789a::1", 80, address),
+        None,
+        "a rule names it"
     );
     let explicit_ip = policy(NetworkMode::Allowlist, &["10.0.0.5:80"], &[]);
     assert_eq!(
@@ -6193,6 +6236,7 @@ fn a_job_listen_rule_is_only_for_the_ports_passed() {
         own_session: None,
         redirected: None,
         own_folder: None,
+        plugin_caches: None,
         scratch: Vec::new(),
         write_denied: Vec::new(),
         write_denied_entries: Vec::new(),
@@ -6238,6 +6282,7 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
         own_session: None,
         redirected: None,
         own_folder: None,
+        plugin_caches: None,
         scratch: Vec::new(),
         write_denied: Vec::new(),
         write_denied_entries: Vec::new(),
@@ -6257,6 +6302,95 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
     assert!(rendered.contains("(allow network-outbound (remote ip \"localhost:3000\"))"));
     assert!(!rendered.contains("localhost:5432"));
     assert!(!rendered.contains("localhost:5470"));
+}
+
+#[test]
+fn what_was_allowed_gives_nobody_a_port_of_the_web_interface() {
+    let own = Own {
+        listen: &[5173, 7612],
+        web: &[5470, 7612],
+        ..Own::default()
+    };
+    let network = NetworkPolicy::default().with_connect(vec![3000, 7612]);
+    let rendered = Profile {
+        layout: Layout::from_context(&ExecutorContext::new(
+            PathBuf::from("/work"),
+            None,
+            None,
+            None,
+            PathBuf::from("/tmp/s"),
+        )),
+        policy: network,
+        broker_port: None,
+    }
+    .render(None, "t", None, own);
+    assert!(rendered.contains("localhost:5173") && rendered.contains("localhost:3000"));
+    assert!(!rendered.contains("7612"), "{rendered}");
+}
+
+#[test]
+fn the_broker_finds_nobody_at_a_port_of_the_web_interface() {
+    let home = tempfile::tempdir().expect("a folder");
+    let resolver = Resolver::without_web(Some(home.path().to_owned()));
+    let finds = |host: &str, port| !resolver.resolve(host, port).expect("resolved").is_empty();
+    assert!(finds("127.0.0.1", 7612));
+    let folder = home.path().join(servo_agent_sdk::WEB_DIR);
+    std::fs::create_dir(&folder).expect("made");
+    std::fs::write(folder.join(servo_agent_sdk::WEB_PORTS_FILE), "[7612]").expect("written");
+    for host in [
+        "localhost",
+        "127.0.0.1",
+        "::1",
+        "::ffff:127.0.0.1",
+        "0.0.0.0",
+    ] {
+        assert!(!finds(host, 7612) && !finds(host, 5470), "{host}");
+    }
+    assert!(finds("127.0.0.1", 7613) && finds("192.0.2.1", 7612));
+}
+
+/// With the whole network, which lets every command listen and connect.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn no_command_is_at_a_port_of_the_web_interface() {
+    let root = home_scratch("web-ports");
+    let work = root.path().join("work");
+    let folder = root
+        .path()
+        .join("home/.servo")
+        .join(servo_agent_sdk::WEB_DIR);
+    std::fs::create_dir_all(&work).expect("work");
+    std::fs::create_dir_all(&folder).expect("home");
+    let context = context_in(root.path(), &work)
+        .with_policy(NetworkPolicy::default().with_mode(NetworkMode::Open));
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+
+    let on = TcpListener::bind(("127.0.0.1", 0)).expect("a server");
+    let port = on.local_addr().expect("address").port();
+    let connects = |host: &str| format!("/usr/bin/nc -z -w 2 {host} {port}");
+    let (is_let, said) = shell(&executor, &work, &connects("127.0.0.1")).await;
+    assert!(is_let, "before the port is Servo's: {said}");
+
+    // It is read for each command, so one that starts later is kept off.
+    let [free] = free_ports();
+    std::fs::write(
+        folder.join(servo_agent_sdk::WEB_PORTS_FILE),
+        format!("[{port},{free}]"),
+    )
+    .expect("written");
+    for refused in [
+        connects("127.0.0.1"),
+        connects("::ffff:127.0.0.1"),
+        format!("/usr/bin/nc -l 127.0.0.1 {free}"),
+        format!("/usr/bin/nc -l ::1 {free}"),
+        format!("/usr/bin/nc -l {free}"),
+    ] {
+        let run = shell(&executor, &work, &refused);
+        let (is_let, _) = tokio::time::timeout(std::time::Duration::from_secs(20), run)
+            .await
+            .unwrap_or_else(|_| panic!("`{refused}` was let through"));
+        assert!(!is_let, "`{refused}` was let through");
+    }
 }
 
 /// A spawn of `line` that may listen on `ports`.

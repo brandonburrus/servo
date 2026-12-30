@@ -45,13 +45,16 @@ mod hooks;
 pub mod host;
 mod id;
 mod inspect;
+mod keyed;
 mod logging;
 mod metering;
 mod names;
 mod observation;
 mod outside;
+mod own_model;
 pub mod packages;
 mod parallel;
+mod past;
 mod permissions;
 mod plugins;
 mod prompt;
@@ -97,8 +100,8 @@ pub use background::{Background, BackgroundReconciliation, wake_prompt};
 pub use changes::ChangeSources;
 pub use child::{
     AgentOpen, AgentSetup, ChildHost, ChildRequest, ChildSession, Children, CurrentSession,
-    Hosting, ModelSelector, OpenedAgent, Place, ReasoningSelector, SharedContext, commands_from,
-    granted_from, taken,
+    Hosting, LinePlace, ModelSelector, OpenedAgent, Place, ReasoningSelector, SharedContext,
+    commands_from, granted_from, taken,
 };
 pub use clock::rfc3339_millis;
 pub use config::{
@@ -136,6 +139,7 @@ pub use config::{
     written_key as written_config_key,
 };
 pub use dispatch::{DispatchError, Dispatcher, read_path_ahead};
+pub use env::hold_key;
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
 pub use exec::{LocalExecutor, Offline};
 pub use external_command::ExternalCommand;
@@ -151,6 +155,7 @@ pub use logging::{
 };
 pub use names::FirstNames;
 pub use outside::check_outside_name;
+pub use own_model::OwnServed;
 pub use permissions::{
     ExplainedPart, Explanation, Inherited, Lineage, PermissionPlace, Permissions,
     explain_permissions,
@@ -160,9 +165,9 @@ pub use plugins::{
     PluginSettings, RedactionBoundary, SUMMARY_MAX_WORDS, diagnose_plugins, plugin_config,
 };
 pub use prompt::{
-    BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, HostBlock, INDEX_ORDER, IndexEntry, Prompt,
-    SYSTEM_PROMPT_WARN_HINT, SYSTEM_PROMPT_WARN_LIMIT, Said, Size, estimate_tokens, render,
-    render_with, render_with_blocks,
+    BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_ENVIRONMENT, CORE_INDEX, HostBlock, INDEX_ORDER,
+    IndexEntry, Prompt, SYSTEM_PROMPT_WARN_HINT, SYSTEM_PROMPT_WARN_LIMIT, Said, Size,
+    estimate_tokens, render, render_with, render_with_blocks,
 };
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, GenerateContentFactory,

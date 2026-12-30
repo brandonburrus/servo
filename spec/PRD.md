@@ -46,7 +46,7 @@ Other people using Servo is possible later (source-available license), but no v1
 | Core stability under extension | After Terminal MVP, no feature requires changes to the agent loop itself (additions to the plugin interface are allowed) | Review of each feature's change set |
 | Model-facing surface | The base prompt the model sees, excluding the command index, stays at or under 150 tokens | `servo session inspect --system-prompt` output, measured per release |
 | Crash safety | 100% of sessions killed mid-turn resume with full conversation history | Automated kill-and-resume test in the suite |
-| Eval baseline | Score, total tokens, cost, and wall time are recorded for a fixed 10-task benchmark subset with one frontier model | Eval run output stored per run |
+| Eval baseline | Score, tokens, cost, and time are recorded for Servo and OpenCode on a fixed set of 18 benchmark tasks with one model, and for memory, goals, subagents, and workflows on against off | Eval run output stored per run |
 | Warm-prefix reuse | On a provider that caches, a turn whose prefix is unchanged bills fewer full-price input tokens than the same turn without caching | Recorded usage per turn, compared per provider |
 | Habitual use | Servo is used for at least 5 sessions per week for 4 consecutive weeks | Session store counts |
 

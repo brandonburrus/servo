@@ -182,6 +182,7 @@ async fn what_is_said_next_is_followed() {
     let tree = talking();
     let mut surface = Surface::at(&tree).await;
     tree.commit(CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         msg_id: MsgId::from("later"),
         content: vec![servo_agent_sdk::ContentPart::Text {
             text: "And the signup route".to_owned(),

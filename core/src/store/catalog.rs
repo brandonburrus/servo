@@ -352,6 +352,12 @@ impl SessionStore {
         Err(StoreError::io(&blobs::blob_path_in(&dir, blob)?, changed))
     }
 
+    /// Open the saved output of a session that a result says is at `path`, which only counts for
+    /// its name.
+    pub fn saved_output(&self, id: &SessionId, path: &str) -> Result<fs::File, StoreError> {
+        super::open::output_in(&self.dir(id)?, id, path)
+    }
+
     /// How long the log of a session is, in bytes.
     pub fn log_bytes(&self, id: &SessionId) -> Result<u64, StoreError> {
         let path = self.dir(id)?.join(EVENTS_FILE);

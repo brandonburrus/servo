@@ -1,6 +1,5 @@
 # Written by scripts/app-types.py.
-clients/swift/**/Generated*.swift linguist-generated=true
-clients/typescript/servo-protocol.ts linguist-generated=true
+app/page/src/servo-protocol.ts linguist-generated=true
 
 # Written by the makers of highlight.js, and by `tauri build`.
 app/page/src/design/highlight.js linguist-vendored=true
