@@ -26,6 +26,13 @@ function textOf(root: Node): string {
   return text;
 }
 
+/** A break that a browser puts at the end when the last words are deleted only gives room too. */
+function marksEnd(root: HTMLElement) {
+  let it: Node | null = root;
+  while (it && !(it instanceof HTMLBRElement)) it = it.lastChild;
+  if (it) (it as HTMLBRElement).dataset.end = "";
+}
+
 /** Draw `text` with its Markdown. Its marks stay, so what is seen is what is sent. */
 function draw(root: HTMLElement, text: string, names: Name[]) {
   const parts = [...partsOf(text), ...names.map((it) => ({ from: it.from, to: it.to, kind: "name", level: undefined }) as const)];
@@ -167,6 +174,7 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
     next.current = [];
     const look = () => {
       if (isComposing.current || document.activeElement !== own.current) return;
+      marksEnd(own.current!);
       const at = selection(own.current!);
       // What is typed says so itself, right after this.
       if (at) caret.current = at;
@@ -201,8 +209,13 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
   last.current = { moved, edit };
   const typed = () => {
     if (isComposing.current) return;
+    marksEnd(own.current!);
     const now = textOf(own.current!);
-    edit(now, selection(own.current!) ?? [now.length, now.length]);
+    const at = selection(own.current!) ?? [now.length, now.length];
+    if (now !== shown.current) return edit(now, at);
+    // Nothing was said, but the browser can have left a break, which hides the hint.
+    paint(now);
+    select(own.current!, ...at);
   };
   // WebKit's own way of adding a line leaves a second break and the caret before it.
   const insert = (what: string, how?: How) => {
