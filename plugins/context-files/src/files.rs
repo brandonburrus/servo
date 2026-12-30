@@ -6,6 +6,8 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use crate::imports::Importer;
+
 /// How much of one file the model is shown: the spec's `bytes / 4` token
 /// estimate, and a line count, whichever is hit first.
 ///
@@ -38,6 +40,11 @@ impl Default for Limits {
 /// a depth limit: a shallow monorepo and a deep one both stay cheap. Past it the
 /// answer is "no nested files", which only costs the one-line hint in the prompt.
 const SCAN_LIMIT: usize = 20_000;
+
+/// The file that is read in place of the `AGENTS.md` beside it, as Codex does.
+pub(crate) const OVERRIDE: &str = "AGENTS.override.md";
+/// The one it stands for.
+pub(crate) const OVERRIDDEN: &str = "AGENTS.md";
 
 const SKIPPED_DIRS: [&str; 2] = ["target", "node_modules"];
 
@@ -350,10 +357,25 @@ impl Seen {
     /// A `CLAUDE.md` that is a symlink to `AGENTS.md` is one file, and two different
     /// files with the same text are one instruction, not two.
     fn take(&mut self, path: &Path, canonical: PathBuf, limits: Limits) -> Option<Excerpt> {
-        if !self.paths.insert(canonical) {
+        if self.has(&canonical) {
             return None;
         }
-        let excerpt = excerpt(path, limits)?;
+        self.add(canonical, excerpt(path, limits)?)
+    }
+
+    /// Whether the file at `canonical` was read.
+    pub(crate) fn has(&self, canonical: &Path) -> bool {
+        self.paths.contains(canonical)
+    }
+
+    /// Take the file at `canonical` for read, without its text.
+    pub(crate) fn skip(&mut self, canonical: PathBuf) {
+        self.paths.insert(canonical);
+    }
+
+    /// `excerpt` of the file at `canonical`, unless its text is empty or was read before.
+    pub(crate) fn add(&mut self, canonical: PathBuf, excerpt: Excerpt) -> Option<Excerpt> {
+        self.paths.insert(canonical);
         if excerpt.text.trim().is_empty() {
             return None;
         }
@@ -366,25 +388,82 @@ impl Seen {
     }
 }
 
-/// The root files that exist, in list order, as `(label, excerpt)`, without what
+/// A file as the model is shown it.
+#[derive(Clone, Debug)]
+pub(crate) struct Shown {
+    pub(crate) path: PathBuf,
+    /// What the model knows it by: its path below the workspace root.
+    pub(crate) label: String,
+    pub(crate) excerpt: Excerpt,
+    /// What of its imports was not read, one line each.
+    pub(crate) notes: Vec<String>,
+}
+
+impl Shown {
+    pub(crate) fn new(root: &Path, path: PathBuf, excerpt: Excerpt) -> Self {
+        let label = path.strip_prefix(root).unwrap_or(&path);
+        Self {
+            label: label.to_string_lossy().replace('\\', "/"),
+            path,
+            excerpt,
+            notes: Vec::new(),
+        }
+    }
+
+    /// The text for the model, with a line for each import that was not read.
+    pub(crate) fn render(&self) -> String {
+        let mut text = self.excerpt.render(&self.label);
+        for note in &self.notes {
+            text.push('\n');
+            text.push_str(note);
+        }
+        text
+    }
+}
+
+/// The file that takes the place of the `AGENTS.md` at `path`, when there is one beside it
+/// that says something.
+pub(crate) fn overriding(root: &Path, path: &Path) -> Option<PathBuf> {
+    if path.file_name()? != "AGENTS.md" {
+        return None;
+    }
+    let file = path.with_file_name(OVERRIDE);
+    // Most folders have none, and this is all it costs them.
+    let is_file = fs::metadata(&file).is_ok_and(|there| there.is_file() && there.len() > 0);
+    (is_file && contained(root, &file)).then_some(file)
+}
+
+/// The root files that exist, in list order and each before what it imports, without what
 /// `read` has already.
 pub(crate) fn root_files(
     root: &Path,
     names: &[String],
+    importer: &Importer<'_>,
     limits: Limits,
     read: &mut Seen,
-) -> Vec<(String, Excerpt)> {
-    names
-        .iter()
-        .filter_map(|name| {
-            let path = root.join(name);
-            let canonical = fs::canonicalize(&path).ok()?;
-            if !contained(root, &canonical) {
-                return None;
+) -> Vec<Shown> {
+    let mut found = Vec::new();
+    for name in names {
+        let mut path = root.join(name);
+        if let Some(file) = overriding(root, &path) {
+            // Another name of the replaced file, or an import of it, must not bring it back.
+            if let Ok(replaced) = fs::canonicalize(&path) {
+                read.skip(replaced);
             }
-            Some((name.clone(), read.take(&path, canonical, limits)?))
-        })
-        .collect()
+            path = file;
+        }
+        let Ok(canonical) = fs::canonicalize(&path) else {
+            continue;
+        };
+        if !contained(root, &canonical) {
+            continue;
+        }
+        if let Some(excerpt) = read.take(&path, canonical, limits) {
+            let file = Shown::new(root, path, excerpt);
+            found.extend(importer.with_imports(file, read));
+        }
+    }
+    found
 }
 
 /// The user's own files in the Servo home, labelled with the whole path, because the
@@ -392,14 +471,19 @@ pub(crate) fn root_files(
 ///
 /// A link is followed wherever it leads: the home is the user's writing and no
 /// command in the sandbox can write it, and dotfiles are often kept elsewhere.
-pub(crate) fn user_files(home: &Path, limits: Limits, read: &mut Seen) -> Vec<(String, Excerpt)> {
+pub(crate) fn user_files(home: &Path, limits: Limits, read: &mut Seen) -> Vec<Shown> {
     crate::USER_FILES
         .iter()
         .filter_map(|name| {
             let path = home.join(name);
             let canonical = fs::canonicalize(&path).ok()?;
             let excerpt = read.take(&path, canonical, limits)?;
-            Some((path.to_string_lossy().into_owned(), excerpt))
+            Some(Shown {
+                label: path.to_string_lossy().into_owned(),
+                path,
+                excerpt,
+                notes: Vec::new(),
+            })
         })
         .collect()
 }
@@ -409,6 +493,10 @@ pub(crate) fn has_nested(root: &Path, names: &[String]) -> bool {
     if names.is_empty() {
         return false;
     }
+    let is_wanted = |name: &str| {
+        let is_listed = |name: &str| names.iter().any(|wanted| wanted == name);
+        is_listed(name) || (name == OVERRIDE && is_listed(OVERRIDDEN))
+    };
     let mut seen = 0;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -429,7 +517,7 @@ pub(crate) fn has_nested(root: &Path, names: &[String]) -> bool {
                 if !name.starts_with('.') && !SKIPPED_DIRS.contains(&&*name) {
                     stack.push(entry.path());
                 }
-            } else if dir != root && names.iter().any(|wanted| wanted == &*name) {
+            } else if dir != root && is_wanted(&name) {
                 return true;
             }
         }
@@ -493,6 +581,7 @@ pub(crate) fn nested_for(root: &Path, path: &Path, names: &[String]) -> Vec<Path
         here.push(part);
         for name in names {
             let candidate = here.join(name);
+            let candidate = overriding(root, &candidate).unwrap_or(candidate);
             if candidate.is_file() {
                 found.push(candidate);
             }

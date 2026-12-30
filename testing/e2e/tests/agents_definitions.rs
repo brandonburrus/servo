@@ -14,7 +14,7 @@ use servo_agent_e2e::common::mock::Mock;
 
 /// The folders Servo looks in, first match first. Servo's own in the home is
 /// `SERVO_HOME`, which these tests make the home itself.
-const PARENTS: [&str; 7] = [
+const PARENTS: [&str; 8] = [
     ".servo",
     ".agents",
     ".claude",
@@ -22,6 +22,7 @@ const PARENTS: [&str; 7] = [
     ".opencode",
     ".github",
     ".copilot",
+    ".cursor",
 ];
 
 /// What the prompt says before the definitions.

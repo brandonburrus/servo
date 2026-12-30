@@ -109,3 +109,33 @@ fn only_a_command_in_backticks_becomes_a_request() {
         "(run `a` and use what it prints) (run `b` and use what it prints)"
     );
 }
+
+#[test]
+fn a_file_is_read_when_it_is_sent_and_only_inside_the_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let file = root.join("fix.md");
+    fs::write(
+        &file,
+        "---\nmodel: opus\n---\nFix $1, then ${CLAUDE_PLUGIN_ROOT}",
+    )
+    .unwrap();
+    let prompt = Prompt::of_file(&CommandFile {
+        name: "fix".to_owned(),
+        description: "Fixes\nit".to_owned(),
+        argument_hint: None,
+        file: file.clone(),
+        within: Some(root),
+    });
+    assert_eq!(prompt.summary, "Fixes it");
+    assert_eq!(
+        prompt.turn("12").unwrap(),
+        "<skill name=\"fix\">\nFix 12, then ${CLAUDE_PLUGIN_ROOT}\n</skill>"
+    );
+    fs::write(tmp.path().join("secret"), "secret").unwrap();
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink("../secret", &file).unwrap();
+    let error = prompt.turn("").unwrap_err().to_string();
+    assert!(error.contains("it resolves outside its project"), "{error}");
+}

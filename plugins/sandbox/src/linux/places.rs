@@ -8,9 +8,9 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{
-    CONFIG_FILE, Error, ExecutorContext, FileAccess, FileRule, LOCK_FILE, LOCK_SUFFIX,
-    PROJECT_FILES, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict, Result,
-    SERVO_HOME_DIR, SpawnSpec, TURN_LOCK_FILE, follow_links, lock_beside,
+    CONFIG_FILE, CURSOR_MCP_FILE, Error, ExecutorContext, FileAccess, FileRule, LOCK_FILE,
+    LOCK_SUFFIX, PROJECT_FILES, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
+    Result, SERVO_HOME_DIR, SpawnSpec, TURN_LOCK_FILE, follow_links, lock_beside,
 };
 
 use super::view::{Kind, View};
@@ -55,6 +55,11 @@ pub(super) struct Places {
     /// The ones that are elsewhere.
     locks: Vec<PathBuf>,
     below: Mutex<Option<(Instant, Below)>>,
+}
+
+/// The files of a project that no command writes.
+fn project_files() -> impl Iterator<Item = &'static str> {
+    PROJECT_FILES.into_iter().chain([CURSOR_MCP_FILE])
 }
 
 /// What is below a workspace.
@@ -129,7 +134,7 @@ impl Places {
             let denied = layout.write_denied.iter();
             missing.extend(denied.filter(|path| !path.exists()).cloned());
             let root = self.workspace.clone();
-            missing.extend(PROJECT_FILES.map(|name| root.join(name)));
+            missing.extend(project_files().map(|name| root.join(name)));
             missing.retain(|path| {
                 path.symlink_metadata().is_err() && view.nearest(path) == Some(Kind::Open)
             });
@@ -224,7 +229,7 @@ impl Below {
                     if name != FETCHED {
                         folders.push_back(path);
                     }
-                } else if PROJECT_FILES.iter().any(|file| path.ends_with(file)) {
+                } else if project_files().any(|file| path.ends_with(file)) {
                     found.project_files.push(path);
                 }
             }

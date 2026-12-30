@@ -190,7 +190,7 @@ does not match, Servo names it. See
 
 ### What trust unlocks
 
-- **MCP servers**: a project's `mcp.servers`, and those of its `.mcp.json`, load only after
+- **MCP servers**: a project's `mcp.servers`, and those of its `.mcp.json` and `.cursor/mcp.json`, load only after
   the grant, and each
   one also needs your approval for its exact definition, in `/mcp` or with
   `servo mcp approve <name>`. Changing
@@ -207,6 +207,13 @@ does not match, Servo names it. See
   [Skills](/docs/customize/skills/).
 - **Custom agents**: a project's agent definition files are read only after the
   grant. See [Agents](/docs/customize/agents/#share-agents-with-a-project).
+- **Commands**: the files in a project's `.claude/commands` are commands only after the grant.
+  Later changes to them do not ask again. See
+  [Working with Other Harnesses](/docs/use/other-harnesses/#use-commands-from-claude-code).
+- **Ignored files in worktrees**: a project's `.worktreeinclude` has Servo copy files such as
+  `.env` into new worktrees only after the grant. The question says so when the project has one, and
+  later changes to it do not ask again. See
+  [Worktrees](/docs/use/worktrees/#bring-ignored-files-along).
 - **Request fields**: a project's `providers.<name>.extra_body` is merged into
   requests only after the grant. Read it first, because it changes what your
   provider receives.

@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use servo_agent_sdk::AgentWorktree;
 
 use super::guard::OFFLINE;
+use super::include::unchanged;
 use super::take::is_protected;
 use super::turns::Snapshot;
 use super::{
@@ -1748,19 +1749,26 @@ fn uncommitted(
 }
 
 /// Whether the worktree at `path` has an ignored file in it that is not in a folder
-/// ignored as a whole. git lists such a folder by its name, with a slash.
+/// ignored as a whole, and that is no [copy](super::include) as it was made. git lists such
+/// a folder by its name, with a slash.
 fn has_ignored_file(path: &Path) -> Result<bool, Refusal> {
-    Ok(Repo::at(path)?
-        .git(&[
-            "ls-files",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "--directory",
-            "-z",
-        ])?
+    let listed = Repo::at(path)?.git(&[
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+        "-z",
+    ])?;
+    let mut files = listed
         .split_terminator('\0')
-        .any(|entry| !entry.ends_with('/')))
+        .filter(|entry| !entry.ends_with('/'))
+        .peekable();
+    if files.peek().is_none() {
+        return Ok(false);
+    }
+    let copies = unchanged(path);
+    Ok(files.any(|file| !copies.contains(file)))
 }
 
 /// The paths below `root` that have to be committed for a checkout to have `file`: its

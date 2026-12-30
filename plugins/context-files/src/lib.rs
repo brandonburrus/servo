@@ -1,5 +1,5 @@
-//! Repository context files: `AGENTS.md` and its relatives, plus Cursor-style and
-//! Copilot-style rule files, put in front of the model without a second tool.
+//! Repository context files: `AGENTS.md` and its relatives with what they import, plus the
+//! rule files of Cursor, Copilot, and Claude Code, put in front of the model without a second tool.
 //!
 //! Root files and always-on rules ride in the system prompt. Files that only
 //! matter in one place (a subdirectory's `AGENTS.md`, a rule scoped by `globs:`)
@@ -12,6 +12,7 @@ mod files;
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
 mod hooks;
+mod imports;
 mod paths;
 mod prompt;
 mod rules;
@@ -28,14 +29,16 @@ use std::sync::{Arc, Mutex};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Deserialize;
-use servo_agent_sdk::{Error, Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{ClosedFiles, Error, Manifest, Plugin, PluginConfig, Registry, Result};
 
 /// The manifest id, and the top-level config key.
 pub const PLUGIN_ID: &str = "context_files";
 
-const DEFAULT_FILES: [&str; 5] = [
+const DEFAULT_FILES: [&str; 7] = [
     "AGENTS.md",
     "CLAUDE.md",
+    ".claude/CLAUDE.md",
+    "CLAUDE.local.md",
     "GEMINI.md",
     "CONTEXT.md",
     ".github/copilot-instructions.md",
@@ -49,6 +52,7 @@ pub(crate) const DEFAULT_MAX_TOKENS: usize = 3500;
 pub(crate) const DEFAULT_MAX_LINES: usize = 200;
 const DEFAULT_RULE_DIRECTORY: &str = ".cursor/rules";
 const DEFAULT_INSTRUCTION_DIRECTORY: &str = ".github/instructions";
+const DEFAULT_CLAUDE_RULE_DIRECTORY: &str = ".claude/rules";
 
 /// The plugin, for the CLI composition root.
 #[must_use]
@@ -70,7 +74,7 @@ impl Plugin for ContextFiles {
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
-        for key in ["rule_files", "instruction_files"] {
+        for key in ["rule_files", "instruction_files", "claude_rules"] {
             if let Some(value) = config.settings().get(key)
                 && !value.is_object()
             {
@@ -82,6 +86,8 @@ impl Plugin for ContextFiles {
         let host = config.host();
         let is_chat = host.is_chat();
         let mut config = Config::resolve(config.parse::<Settings>()?)?;
+        config.home = host.home().map(Path::to_path_buf);
+        config.closed = host.extension::<ClosedFiles>().cloned();
         if is_chat {
             config.leave_out_workspace();
         }
@@ -132,6 +138,8 @@ struct Settings {
     /// Copilot-style instruction files. Their folders default to
     /// `.github/instructions`.
     instruction_files: Directories,
+    /// Rule files of Claude Code. Their folders default to `.claude/rules`.
+    claude_rules: Directories,
 }
 
 /// A `{ enabled, directories }` block.
@@ -190,6 +198,11 @@ pub(crate) struct Config {
     pub(crate) limits: Limits,
     pub(crate) rule_directories: Vec<String>,
     pub(crate) instruction_directories: Vec<String>,
+    pub(crate) claude_rule_directories: Vec<String>,
+    /// The user's home, where a path with `~` starts.
+    pub(crate) home: Option<PathBuf>,
+    /// What no import may bring in.
+    pub(crate) closed: Option<ClosedFiles>,
     /// Rules already read for a workspace root under this registered configuration.
     pub(crate) rules_cache: Mutex<HashMap<PathBuf, Arc<crate::prompt::LoadedRules>>>,
 }
@@ -222,6 +235,11 @@ impl Config {
             instruction_directories: settings
                 .instruction_files
                 .resolve("instruction_files", DEFAULT_INSTRUCTION_DIRECTORY)?,
+            claude_rule_directories: settings
+                .claude_rules
+                .resolve("claude_rules", DEFAULT_CLAUDE_RULE_DIRECTORY)?,
+            home: None,
+            closed: None,
             rules_cache: Mutex::new(HashMap::new()),
         })
     }
@@ -233,10 +251,13 @@ impl Config {
         self.read_nested = false;
         self.rule_directories.clear();
         self.instruction_directories.clear();
+        self.claude_rule_directories.clear();
     }
 
     pub(crate) fn has_rules(&self) -> bool {
-        !self.rule_directories.is_empty() || !self.instruction_directories.is_empty()
+        !self.rule_directories.is_empty()
+            || !self.instruction_directories.is_empty()
+            || !self.claude_rule_directories.is_empty()
     }
 }
 

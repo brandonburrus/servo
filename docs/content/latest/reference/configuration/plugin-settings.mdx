@@ -214,7 +214,7 @@ project `.servo.json` may set the block only after the project root is trusted.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `files` | array of strings | `["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"]` | Root context files shown in the system prompt. Replaces the default list. |
+| `files` | array of strings | `["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"]` | Root context files shown in the system prompt. Replaces the default list. |
 | `read_nested` | boolean | `true` | Attach context files from subdirectories to the output of the first command that touches them. |
 | `max_context_read_tokens` | integer | `3500` | The most of any one file shown in the prompt or an attachment, in tokens. At least 1. |
 | `max_context_read_lines` | integer | `200` | The most lines of any one file shown. At least 1. Whichever of the two limits is reached first applies. |

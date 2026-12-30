@@ -27,17 +27,19 @@ second lists MCP servers, with the ones that wait for your approval. In a sessio
 
 | What | In a project | In your home folder |
 |---|---|---|
-| Instructions | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` | None from other tools |
-| Scoped rules | `.cursor/rules/*.mdc`, `.github/instructions/*.instructions.md` | None |
+| Instructions | `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` | None from other tools |
+| Scoped rules | `.cursor/rules/*.mdc`, `.github/instructions/*.instructions.md`, `.claude/rules/*.md` | None |
 | Skills | `skills/` in `.agents`, `.claude`, `.pi`, `.codex`, `.gemini`, `.github`, `.copilot`, `.cursor` | The same folders |
-| Agents | `agents/` in `.agents`, `.claude`, `.gemini`, `.opencode`, `.github`, `.copilot` | The same folders |
-| MCP servers | `.mcp.json` | None from other tools |
+| Commands | `.claude/commands` | The same folder |
+| Agents | `agents/` in `.agents`, `.claude`, `.gemini`, `.opencode`, `.github`, `.copilot`, `.cursor` | The same folders |
+| MCP servers | `.mcp.json`, `.cursor/mcp.json` | None from other tools |
+| Files for a new worktree | `.worktreeinclude` | None |
 
 Agent Plugins are a package of these parts. Servo installs the ones made for Claude
 Code or GitHub Copilot, and the ones that follow the shared specification. See
 [Agent Plugins](/docs/customize/agent-plugins/).
 
-A project's skills, agents, and MCP servers wait until you
+A project's skills, commands, agents, MCP servers, and `.worktreeinclude` wait until you
 [trust the project](/docs/customize/configuration-and-trust/#trust-a-project). Its
 instructions and rules load without that.
 
@@ -53,25 +55,44 @@ ln -s AGENTS.md CLAUDE.md
 Servo counts the two as one file. It also counts two files with the same text once, so
 a copy costs no extra tokens.
 
-A line such as `@docs/style.md` in one of these files stays as it is. Servo does not put
-the other file's text in its place, but the model can open the file when it needs it.
+A line such as `See @docs/style.md for naming.` in one of these files brings the named file
+along, as it does in Claude Code. The file has to be in the project, and Servo leaves out files
+that Git ignores. It tells the model of each one that it did not read.
 
 ### Rules for some files only
 
-Servo reads two formats of scoped rules:
+Servo reads three formats of scoped rules:
 
 - **Cursor rules** are `*.mdc` files under `.cursor/rules`. The settings at the top say
   whether a rule always applies, applies to files that match `globs`, is described for
   the model to load when it fits, or is manual.
 - **Copilot instructions** are `*.instructions.md` files under `.github/instructions`.
   The `applyTo` pattern says which files they cover.
+- **Claude Code rules** are `*.md` files under `.claude/rules`. `paths` says which files
+  they cover, and a rule without it always applies.
 
 [Context Files](/docs/customize/instructions/#when-a-file-reaches-the-model) says when a
 rule reaches the model.
 
+## Use commands from Claude Code
+
+A Markdown file in `.claude/commands` is a prompt that you send by its name. With a
+`.claude/commands/release-notes.md` in the project, type:
+
+<Prompt>
+  /release-notes 2.4.0
+</Prompt>
+
+A folder becomes part of the name, so `db/migrate.md` is `/db:migrate`. Only you can send
+these commands. The model is not told about them. If a skill or one of Servo's own commands
+has the same name, that one wins, and `servo skill ls` names the file that lost.
+
+Claude Code can run shell commands while it reads such a file. Servo does not, so the model
+gets those lines as text.
+
 ## Use agents from other tools
 
-An agent that you wrote for Claude Code, Gemini, OpenCode, or Copilot can work here
+An agent that you wrote for Claude Code, Gemini, OpenCode, Copilot, or Cursor can work here
 too. Its `skills` setting means the same. Check two others:
 
 - `tools` does nothing in Servo, because it lists another program's tools. An agent
@@ -116,6 +137,22 @@ servo mcp approve issues
 To replace a server for yourself, define one with the same name in your user
 config, which wins. Servo never writes a `.mcp.json`.
 [The reference](/reference/built-in-plugins/mcp/#a-projects-mcpjson) lists what is read.
+
+A project's `.cursor/mcp.json` works the same way. When both files have a server with one name,
+the one in `.mcp.json` is used.
+
+## Bring ignored files into a worktree
+
+A new [worktree](/docs/use/worktrees/) has no files that Git ignores, such as `.env`. List
+the ones that work there needs in a `.worktreeinclude`, as for Claude Code or Codex:
+
+```text title=".worktreeinclude"
+.env
+config/*.local.json
+```
+
+Servo copies them into each worktree that it makes in a project you trust.
+[Worktrees](/docs/use/worktrees/#bring-ignored-files-along) has the details.
 
 ## Use your GitHub Copilot plan
 

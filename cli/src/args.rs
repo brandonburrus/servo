@@ -5292,8 +5292,9 @@ Copy a session up to the end of a finished turn into a new session. The session 
 left as it was, and may be running.
 
 The copy gets a git worktree on a branch of its own, with the files as they are now,
-uncommitted ones too. Files that git ignores are not copied. Outside a git checkout, it
-works in the same directory and says why.
+uncommitted ones too. Files that git ignores are not copied, apart from those that
+.worktreeinclude names. Outside a git checkout, it works in the same directory and says
+why.
 
 If the session went on after the turn and files changed since, --files has to say which
 ones the copy gets.

@@ -86,10 +86,17 @@ fn told_of_fork(fork: &ForkWorkspace) -> String {
         }
         None => "",
     };
+    let except = match fork.included.is_empty() {
+        true => String::new(),
+        false => {
+            let names = fork.included.iter().map(|name| safe_string(name.clone()));
+            format!(", except {}", crate::joined(&names.collect::<Vec<_>>()))
+        }
+    };
     format!(
         " This session is a fork: a copy of the conversation in another session, which goes on \
          in {source}. This folder is a git worktree of its own{branch}. Its files started as \
-         those in {source}, as {files}.{copied} Files that git ignores were not copied, so dependencies \
+         those in {source}, as {files}.{copied} Files that git ignores were not copied{except}, so dependencies \
          may have to be installed again. Work only in this folder: where the conversation names a path below \
          {source}, use the same path here."
     )

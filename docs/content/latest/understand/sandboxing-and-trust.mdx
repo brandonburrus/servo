@@ -68,7 +68,7 @@ The limits follow from what a command could do later, as well as what it could d
 - **Credentials and shell history** cannot be read, because a key that reaches the
   model's output has left your computer.
 - **Other programs' environments** cannot be read, because keys often sit there.
-- **Git hooks, `.servo.json`, `.mcp.json`, and `.zed/settings.json`** cannot be written, even
+- **Git hooks, `.servo.json`, `.mcp.json`, `.cursor/mcp.json`, and `.zed/settings.json`** cannot be written, even
   in your project. You, Servo, or your editor would run what they say afterwards, outside the
   sandbox.
 - **Servo's own config, sessions, and memory** can be read and not written, because Servo
@@ -116,7 +116,7 @@ file can do by what it could cost you:
 
 The sandbox cannot help with the last group, because those programs run outside it.
 Reading the project's `.servo.json` before you say yes is the check that matters there.
-An MCP server needs a second yes of its own, also when a `.mcp.json` defines it.
+An MCP server needs a second yes of its own, also when a `.mcp.json` or `.cursor/mcp.json` defines it.
 [What a project can set](/docs/customize/configuration-and-trust/#what-a-project-can-set)
 lists the settings in each group.
 

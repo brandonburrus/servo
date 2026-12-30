@@ -19,7 +19,8 @@ use servo_agent_sdk::protocol::rpc::{
     OpenFolder, SetWorkspace, Workspace, Workspaces, WorkspacesChanged,
 };
 use servo_agent_sdk::{
-    EmptyResult, Error, ErrorCode, PROJECT_MCP_FILE, RpcError, SessionMeta, Warning,
+    CURSOR_MCP_FILE, EmptyResult, Error, ErrorCode, PROJECT_MCP_FILE, RpcError, SessionMeta,
+    Warning,
 };
 
 use super::{App, failure, refusal};
@@ -255,7 +256,9 @@ impl Places {
         let made = ProjectContent::resolve(&project.path);
         let made = made.map_err(|error| refusal(Error::Other(error.to_string())))?;
         // Its servers are approved one by one, and yet a folder with one is asked about.
-        let has_servers = project.path.join(PROJECT_MCP_FILE).exists();
+        let has_servers = [PROJECT_MCP_FILE, CURSOR_MCP_FILE]
+            .iter()
+            .any(|file| project.path.join(file).exists());
         if made.root().as_path() != project.path || !made.files().is_empty() || has_servers {
             return Ok(false);
         }

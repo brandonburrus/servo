@@ -456,7 +456,7 @@ Read the diff first. Report only problems you can explain with a failing case.
 | `limits` | `requests`, `tokens`, `cost` |
 
 **Where they are read from**, first match wins: `agents/` under `.servo`, `.agents`,
-`.claude`, `.gemini`, `.opencode`, `.github`, and `.copilot` in the project, then under the
+`.claude`, `.gemini`, `.opencode`, `.github`, `.copilot`, and `.cursor` in the project, then under the
 same names in the home directory. Project folders are read only when the project is trusted.
 A name found twice is reported with both paths. `agents.project_dirs` may name only an `agents/`
 folder under one of these names, anywhere in the project but `.git`, `worktrees`, and `.worktrees`,

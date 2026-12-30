@@ -19,7 +19,8 @@ turn, gives the copy a git worktree and branch of its own, and switches to it.
 
 The new worktree has the files as they are now, with your uncommitted changes as one
 commit on its branch. Files that git ignores are not
-copied, so its dependencies may need installing again. Outside a git checkout, the copy works in this
+copied unless a [`.worktreeinclude`](/reference/built-in-plugins/worktree/#ignored-files) names them, so its
+dependencies may need installing again. Outside a git checkout, the copy works in this
 session's folder and says why. [Where a fork works](/reference/commands/session/#where-a-fork-works)
 has every case.
 

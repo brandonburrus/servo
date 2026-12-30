@@ -8,6 +8,7 @@
 //! has actually been sent.
 
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -22,7 +23,8 @@ use servo_agent_sdk::{
 };
 
 use crate::Config;
-use crate::files::{self, Excerpt};
+use crate::files::{self, Excerpt, Shown};
+use crate::imports;
 use crate::paths;
 use crate::prompt::load_all;
 use crate::rules::{Mode, Rule};
@@ -204,43 +206,30 @@ impl ToolAfterHook for Attach {
         if unread.is_empty() {
             return Ok(ToolAfterAnswer::unchanged());
         }
-        let excerpts: Vec<(PathBuf, Excerpt)> = unread
-            .into_iter()
-            .filter_map(|candidate| {
-                let excerpt = match candidate.rule {
-                    Some(rule) => {
-                        files::cap_of(&rule.body, self.0.limits, rule.body_total, rule.body_lines)
-                    }
-                    None => files::contained(root, candidate.path())
-                        .then(|| files::excerpt(candidate.path(), self.0.limits))
-                        .flatten()?,
-                };
-                Some((candidate.path().to_path_buf(), excerpt))
-            })
-            .collect();
-        let (fresh, omitted) = ctx.with_state(|seen: &mut Seen| {
+        let found = self.read(root, unread);
+        let (fresh, copies, omitted) = ctx.with_state(|seen: &mut Seen| {
             let budget = self.0.limits.bytes.saturating_mul(ATTACHMENT_BUDGET_FILES);
             let mut spent = 0;
-            let mut fresh: Vec<(PathBuf, Excerpt)> = Vec::new();
+            let mut fresh: Vec<Shown> = Vec::new();
             let mut omitted: Vec<PathBuf> = Vec::new();
-            for (path, excerpt) in excerpts {
-                if seen.attached.contains(&path) {
+            for file in found.shown {
+                if seen.attached.contains(&file.path) {
                     continue;
                 }
                 // Reading the file itself already put its text in the output.
-                if touched.contains(&path) && output_has(&output.text, &excerpt) {
-                    seen.attached.insert(path);
+                if touched.contains(&file.path) && output_has(&output.text, &file.excerpt) {
+                    seen.attached.insert(file.path);
                     continue;
                 }
-                if spent + excerpt.text.len() > budget {
-                    omitted.push(path);
+                if spent + file.excerpt.text.len() > budget {
+                    omitted.push(file.path);
                     continue;
                 }
-                spent += excerpt.text.len();
-                seen.attached.insert(path.clone());
-                fresh.push((path, excerpt));
+                spent += file.excerpt.text.len();
+                seen.attached.insert(file.path.clone());
+                fresh.push(file);
             }
-            (fresh, omitted)
+            (fresh, found.copies, omitted)
         });
         if fresh.is_empty() && omitted.is_empty() {
             return Ok(ToolAfterAnswer::unchanged());
@@ -249,7 +238,9 @@ impl ToolAfterHook for Attach {
         output.set_text(text);
         let mut patch = ToolAfterPatch::new(output.text);
         if !fresh.is_empty() {
-            let paths: Vec<String> = fresh.iter().map(|(path, _)| label(root, path)).collect();
+            // A copy of a file that is shown was shown with it.
+            let paths = fresh.iter().map(|file| &file.path).chain(&copies);
+            let paths: Vec<String> = paths.map(|path| label(root, path)).collect();
             let data = json!({ "paths": paths });
             patch = patch.with_annotation(OutputAnnotation::new(ATTACHED, data));
         }
@@ -257,7 +248,67 @@ impl ToolAfterHook for Attach {
     }
 }
 
+/// What one command brings, read.
+struct Found {
+    /// In the order the model reads it, each file before what it imports.
+    shown: Vec<Shown>,
+    /// Files that have the text of another one here, or lead to it.
+    copies: Vec<PathBuf>,
+}
+
 impl Attach {
+    /// Read `candidates` and what they import.
+    fn read(&self, root: &Path, candidates: Vec<Candidate<'_>>) -> Found {
+        let limits = self.0.limits;
+        let mut found = Found {
+            shown: Vec::new(),
+            copies: Vec::new(),
+        };
+        let mut own = files::Seen::default();
+        let mut files = Vec::new();
+        for candidate in candidates {
+            let path = candidate.path;
+            if let Some(rule) = candidate.rule {
+                let excerpt = files::cap_of(&rule.body, limits, rule.body_total, rule.body_lines);
+                files.push(Shown::new(root, path, excerpt));
+                continue;
+            }
+            let Ok(real) = fs::canonicalize(&path) else {
+                continue;
+            };
+            if !files::contained(root, &path) {
+                continue;
+            }
+            if own.has(&real) {
+                found.copies.push(path);
+                continue;
+            }
+            let Some(excerpt) = files::excerpt(&path, limits) else {
+                continue;
+            };
+            let is_empty = excerpt.text.trim().is_empty();
+            match own.add(real, excerpt) {
+                Some(excerpt) => files.push(Shown::new(root, path, excerpt)),
+                None if is_empty => {}
+                None => found.copies.push(path),
+            }
+        }
+        let imports = |file: &Shown| {
+            imports::follows(&file.path) && !imports::named(&file.excerpt.text).is_empty()
+        };
+        if !files.iter().any(imports) {
+            found.shown = files;
+            return found;
+        }
+        // What is in the prompt is not shown again.
+        let _ = self.0.root_files(root, &mut own);
+        let importer = self.0.importer(root);
+        for file in files {
+            found.shown.extend(importer.with_imports(file, &mut own));
+        }
+        found
+    }
+
     /// The paths this call could pull in, without reading any file yet, in the
     /// order they should read: nested context files shallowest first, then
     /// matching rules.
@@ -323,16 +374,16 @@ fn output_has(output: &str, excerpt: &Excerpt) -> bool {
 ///
 /// A body cannot close or reopen the block: its tags are escaped, so the model
 /// reads all of it as the file's text.
-fn render(output: &str, root: &Path, fresh: &[(PathBuf, Excerpt)], omitted: &[PathBuf]) -> String {
+fn render(output: &str, root: &Path, fresh: &[Shown], omitted: &[PathBuf]) -> String {
     let mut text = output.to_owned();
     if !text.ends_with('\n') && !text.is_empty() {
         text.push('\n');
     }
     text.push_str(&format!("\n{OPEN}\n"));
-    for (path, excerpt) in fresh {
-        let label = label(root, path);
-        let body = excerpt
-            .render(&label)
+    for file in fresh {
+        let label = &file.label;
+        let body = file
+            .render()
             .replace(CLOSE, "<\\/context_files>")
             .replace(OPEN, "<\\context_files>");
         text.push_str(&format!("[{label}]\n{body}\n\n"));

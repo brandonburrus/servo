@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Other harnesses
-description: "The planned support for the files of other coding agents: which project files Servo reads beside AGENTS.md, and /import, which copies a person's own setup from six other tools once."
+description: "The files of other coding agents: which project files Servo reads beside AGENTS.md, and the planned /import, which copies a person's own setup from six other tools once."
 tags: [spec, tech, plugins, config, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
@@ -9,8 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Other harnesses
 
-**Status**: The owner approved the direction of the project files and the screens of `/import` on 2026-12-30. Nothing is built, and reading more of a project needs a decision on [trust](#project-files) first · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F220`, `F216`) · **Builds on**: [ADR-0125](../adr/0125-user-level-context-files.md), [ADR-0127](../adr/0127-project-mcp-json-interoperability.md)
+**Status**: The project files are built (`F220`). `/import` is planned, and the owner approved its screens on 2026-12-30 · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F220`, `F216`) · **Builds on**: [ADR-0125](../adr/0125-user-level-context-files.md), [ADR-0127](../adr/0127-project-mcp-json-interoperability.md), [ADR-0171](../adr/0171-trust-opens-files-it-does-not-cover.md)
 
 A person who comes from another harness should lose nothing. Two parts do that, and the line between them is who owns the file:
 
@@ -34,12 +34,12 @@ A person who comes from another harness should lose nothing. Two parts do that, 
 | `.worktreeinclude` | Claude Code, Codex | [Ignored files for a new worktree](#ignored-files-in-worktrees) |
 
 The `context_files` plugin reads the first five. Its rules hold for them: nothing outside the workspace, also through a symlink, the limits per file, one copy
-of files with the same text, and loading without trust. The rest need a trusted project, as project skills and servers do. `.claude/commands` and `.worktreeinclude` join what trust covers, so a change to either asks again, and an edit to them by the
-model counts as one to its own instructions. That amends [ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md) and needs a decision record when this is approved.
+of files with the same text, and loading without trust. The rest need a trusted project, as project skills and servers do. Agent definitions are part of what trust covers. `.claude/commands` and `.worktreeinclude` are not, so a later change to
+either, also from a pull, doesn't ask again ([ADR-0171](../adr/0171-trust-opens-files-it-does-not-cover.md)). The trust question names both files, and says of a `.worktreeinclude` what it does. An edit to either by the model is never a [plain edit](permissions.md).
 
 - **`context_files.files` gets the new names in its default list.** A config that sets the list replaces all of it, as today. `AGENTS.override.md` is not in the list: it
   counts wherever `AGENTS.md` does.
-- **`context_files.claude_rules`** has `enabled` and `directories`, as `rule_files` has, with `.claude/rules` as its default.
+- **`context_files.claude_rules`** has `enabled` and `directories`, as `rule_files` has, with `.claude/rules` as its default. The key is [experimental](config.md) until the release that ships it.
 - **Reflection** counts these files as context files that the project uses ([reflection](reflection.md#which-context-files-the-project-uses)).
 
 ### Imports in a context file
@@ -58,7 +58,7 @@ A line can name another file, as in `See @docs/style.md for naming.` The name st
 [CLAUDE.md names @~/style.md, which is outside this project and was not read]
 ```
 
-This line is new text for the model. The rest uses the headings that context files have today.
+The owner's own files in the Servo home import nothing. The rest uses the headings that context files have today.
 
 ### Commands
 
@@ -71,7 +71,7 @@ Servo has no folder of its own for commands. A new one is better written as a sk
 ### MCP servers
 
 `.cursor/mcp.json` has the shape of `.mcp.json`, and goes through the same reader, the same project trust, and the same approval of each server. `${env:NAME}` means
-`${NAME}`. It is the lowest source of all, so a server in `.mcp.json` with the same name wins.
+`${NAME}`, `${workspaceFolder}` the project root, and `${userHome}` the home directory. It is the lowest source of all, so a server in `.mcp.json` with the same name wins.
 
 ### Ignored files in worktrees
 
@@ -80,10 +80,10 @@ the files that match **and** that git ignores. A tracked file is never copied th
 
 - Only in a trusted project. The file decides that secrets such as `.env` get a second copy, so the trust question names it.
 - Regular files inside the checkout. No symlink is followed or copied, in the checkout or on the way to the new place, and a file that already exists in the worktree stays.
-- Not a file that a `read` rule denies. The rule could name the original by its full path, and would miss the copy.
-- A fork's model is told today that ignored files were not copied. The text then names the ones that were, and [fork worktrees](fork-worktrees.md) changes with it.
+- Not a file that a `read` rule or the sandbox closes to the model. The rule could name the original by its full path, and would miss the copy.
+- A fork's model is told today that ignored files were not copied. The text then names the ones that were, up to ten, or the folders they are in.
 - The copy shares its blocks with the original where the file system can, so a large `node_modules` is quick on a Mac. At most 50,000 files and 2 GB, and a line says when that ends it.
-- Nothing is copied back. [Cleanup](fork-worktrees.md) keeps a worktree that holds an ignored file, so a copied one counts there only when it is no longer the same as when it was copied.
+- Nothing is copied back. [Cleanup](fork-worktrees.md) keeps a worktree that holds an ignored file, so a copied one counts there only when it is no longer the same as when it was copied: its size and the time of its last change, which the worktree's git directory keeps.
 - A failure is a warning, and the worktree is used without the file.
 
 ## `/import`
