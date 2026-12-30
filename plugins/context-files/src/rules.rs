@@ -211,7 +211,7 @@ fn copilot_mode(fields: &BTreeMap<String, Vec<String>>) -> Result<Mode, String> 
 }
 
 /// Patterns from a value that is a list, a comma-separated string, or both.
-fn patterns(values: Option<&Vec<String>>) -> Vec<String> {
+pub(crate) fn patterns(values: Option<&Vec<String>>) -> Vec<String> {
     values
         .into_iter()
         .flatten()
@@ -273,7 +273,7 @@ fn compile(patterns: &[String]) -> Result<Vec<GlobMatcher>, String> {
 /// fence with no closing one is, because the rule's whole text would otherwise be
 /// read as configuration. Values may be plain, quoted, or bracketed lists, may end
 /// in a `# comment`, and a `|` or `>` block takes the indented lines under it.
-fn front_matter(text: &str) -> Result<(BTreeMap<String, Vec<String>>, &str), String> {
+pub(crate) fn front_matter(text: &str) -> Result<(BTreeMap<String, Vec<String>>, &str), String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut first = text.split_inclusive('\n');
     if first.next().is_none_or(|line| line.trim_end() != "---") {

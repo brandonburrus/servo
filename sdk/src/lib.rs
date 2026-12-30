@@ -65,6 +65,8 @@ mod command;
 #[cfg(feature = "plugin")]
 mod context;
 #[cfg(feature = "plugin")]
+mod context_sources;
+#[cfg(feature = "plugin")]
 mod diagram;
 #[cfg(feature = "plugin")]
 mod dictation;
@@ -277,6 +279,10 @@ pub use command::{
 pub use context::{
     ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy, IDENTITY_CONTEXT_POLICY_ID,
     IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
+};
+#[cfg(feature = "plugin")]
+pub use context_sources::{
+    ContextDraft, ContextSources, ContextSourcesHandle, ContextStrategy, NoDraft, ProjectContext,
 };
 #[cfg(feature = "plugin")]
 pub use diagram::{Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramKind, DiagramLink};
