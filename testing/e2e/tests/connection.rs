@@ -16,8 +16,8 @@ use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Reply, ToolCall};
 use servo_agent_sdk::protocol::connection::{
-    Answer, Apply, ClientKind, Data, Hello, Interrupt, Leave, Open, Phase, ReadData, Reload,
-    RunSlash, SendInput, Set, State, Stop,
+    Answer, Apply, ClientKind, Data, HandoffTo, Hello, Interrupt, Leave, Open, Phase, ReadData,
+    Reload, RunSlash, SendInput, Set, State, Stop, StopHandoff, WriteHandoff,
 };
 use servo_agent_sdk::{
     AskResult, ConfigApplied, EmptyResult, Error, Event, EventPayload, Moment, PickResult,
@@ -383,6 +383,42 @@ async fn the_first_answer_to_a_question_counts_and_every_client_hears_it() {
         "{told}"
     );
     assert!(two.open(Open::default()).await.waiting.is_empty());
+}
+
+/// An app gets the message that hands the session on, and can stop one that is being written.
+#[tokio::test]
+async fn a_handoff_is_written_and_stopped_over_the_connection() {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let slow = Reply {
+        delay_ms: 60_000,
+        ..says("too late")
+    };
+    let mock = Mock::start(vec![says("one"), says("Finish the page."), slow]);
+    let host = Host::start(scratch.path(), &mock, &[]);
+    let mut surface = host.join().await;
+    surface.open(Open::default()).await;
+    surface.send("start").await;
+    surface.turns(1).await;
+    let write = || WriteHandoff::new("the page", HandoffTo::NewSession);
+    let draft = surface.client.call(write()).await.expect("it is written");
+    assert_eq!(
+        (draft.text.as_str(), draft.cut_off),
+        ("Finish the page.", false)
+    );
+
+    let client = surface.client.clone();
+    let writing = tokio::spawn(async move { client.call(write()).await });
+    tokio::time::timeout(PATIENCE, async {
+        while mock.received() < 3 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the model is asked again");
+    let stopped = surface.client.call(StopHandoff::new()).await;
+    stopped.expect("it is stopped");
+    let refused = writing.await.expect("it ends").expect_err("no draft");
+    assert!(refused.to_string().contains("stopped"), "{refused}");
 }
 
 /// Every slash command a plugin contributes runs in the host and comes to an end, with

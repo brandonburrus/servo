@@ -121,9 +121,14 @@ impl Reader<'_> {
             EventPayload::UserMessage {
                 content,
                 typed,
+                drafted,
                 keyed,
                 ..
             } => {
+                // The draft of a handoff is the model's, and they added no word to it.
+                if drafted && typed.as_ref().is_none_or(|typed| typed.trim().is_empty()) {
+                    return;
+                }
                 let texts = content.iter().filter_map(|part| match part {
                     ContentPart::Text { text } => Some(text.as_str()),
                     _ => None,

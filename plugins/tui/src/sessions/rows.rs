@@ -278,10 +278,7 @@ fn names_the_other(screen: &Screen, row: &mut Row) {
     let Some(link) = handed_off(screen, &row.id) else {
         return;
     };
-    row.line = match current {
-        true => format!("{}, handed off {link}", row.line),
-        false => format!("Handed off {link}"),
-    };
+    row.line = format!("Handed off {link}");
 }
 
 /// The session that the work of `id` went on in, or else the one it came from: `to "Refunds"`.

@@ -268,8 +268,26 @@ async fn both_ends_of_a_handoff_name_each_other() {
     let at = |id, title, day| saved(id, title, HERE, &format!("2026-12-{day}T12:00:00.000Z"));
     let from = |meta: SessionMeta, from| meta.with_handed_off_from(Some(SessionId::new(from)));
     let library = FakeLibrary::of(
-        [],
         [
+            runs(
+                "open",
+                "Refund mails",
+                HERE,
+                RunningState::Idle,
+                "2026-12-26T11:30:00.000Z",
+                "The mails are sent.",
+            ),
+            runs(
+                "asks",
+                "Refund tests",
+                HERE,
+                RunningState::NeedsYou,
+                "2026-12-26T11:20:00.000Z",
+                "Run the tests?",
+            ),
+        ],
+        [
+            from(at("asks", "Refund tests", "19"), "shop"),
             at("shop", "The shop", "21"),
             from(at("refunds", "Refunds", "22"), "shop"),
             from(at("page", "The refund page", "23"), "refunds"),
@@ -280,6 +298,8 @@ async fn both_ends_of_a_handoff_name_each_other() {
     let mut surface = Surface::over(library).await;
     let frame = surface.frame(110, 28);
     for (title, line) in [
+        ("Refund mails", "Handed off from \"Refunds\""),
+        ("Refund tests", "Run the tests?"),
         ("The shop", "Handed off to \"Refunds\""),
         ("Refunds", "Handed off to \"Refund mails\""),
         ("The refund page", "Handed off from \"Refunds\""),

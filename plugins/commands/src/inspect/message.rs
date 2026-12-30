@@ -38,6 +38,8 @@ fn message(step: &InspectedStep) -> Option<(&str, &[ContentPart])> {
         EventPayload::UserMessage {
             content,
             typed: Some(typed),
+            // What a handoff sent is the message, and what was typed only a part of it.
+            drafted: false,
             ..
         } => Some((typed.as_str(), content.as_slice())),
         _ => None,
