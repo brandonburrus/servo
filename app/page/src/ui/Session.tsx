@@ -14,6 +14,7 @@ import { useStore } from "../model/store";
 import { isShell } from "../model/typed";
 import * as Words from "../model/words";
 import { twins } from "../design/orbit.js";
+import { AgentsButton } from "./Agents";
 import { AskCard, NeedCard } from "./Cards";
 import { AttachedRow } from "./Attached";
 import { Field, type FieldHandle } from "./Field";
@@ -29,8 +30,8 @@ import { Sheets } from "./Sheets";
 import { Under } from "./Under";
 
 const NONE: never[] = [];
-/** From the top of the dock to the end of the last message. */
-const OVER_DOCK = 33;
+/** From the top of the dock to the end of the last message, with room for the number of agents. */
+const OVER_DOCK = 48;
 const UNDER_DOCK = 14;
 
 export function Session({ at, desk, place }: { at: Conversation; desk: Desk; place: Place }) {
@@ -67,6 +68,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
               <path d="M8 3v10M3.600 8.700 8 13l4.400-4.300" />
             </svg>
           </button>
+          <AgentsButton at={home} place={place} />
           <Grow show={!!(need || ask)} className="card">
             {need ? <NeedCard at={home} need={need} />
             : ask && <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />}

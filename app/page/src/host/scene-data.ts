@@ -338,6 +338,13 @@ export const SCENES: Record<string, Scene> = {
     session: "rate", cost: 1.84e12, full: 38, isWorking: true, hasOthers: true,
     blocks: [...RATE, command("Running the integration tests", "cargo test -p api --test limits", { ran: "running" }, { state: "live", folds: false, at: ago(0.7) })],
   },
+  "agent-asks": {
+    session: "rate", cost: 1.84e12, full: 38, isWorking: true, hasOthers: true,
+    blocks: [...RATE, block("permission", {
+      line: "cargo add governor", permission_id: "p-g", call_id: "g1", agent: { id: "1", label: "Tests", dir: root("api") },
+      items: [{ kind: "command", verdict: "ask", suggested: "cargo add *", cause: { type: "reviewer", reason: "this adds a dependency", flagged: 1 } as never }],
+    }, { state: "live" })],
+  },
   thinking: {
     session: "rate", cost: 1.84e12, full: 38, isWorking: true,
     blocks: [...RATE, block("thought", { markdown: "**The tests**\n\nThe bucket has to be shared by all workers" }, { state: "live", at: ago(0.1) })],
