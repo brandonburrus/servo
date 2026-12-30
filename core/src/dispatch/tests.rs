@@ -2370,6 +2370,13 @@ fn a_shim_replaces_what_it_finds_and_says_which_names_it_shadows() {
     assert!(warnings[0].message.contains("shadows"), "{warnings:?}");
     assert!(!warnings[0].hint.is_empty());
 
+    // Nor does it matter whether the names on `PATH` were read before.
+    read_path_ahead();
+    assert_eq!(
+        install_shims(&bin, &["echo".to_owned()]).expect("install"),
+        warnings
+    );
+
     // Installing the same shim twice keeps the link it made and says the same
     // thing about it, and a name nothing on `PATH` answers to is not called out.
     let again = install_shims(&bin, &["echo".to_owned(), "servo-only-name".to_owned()])

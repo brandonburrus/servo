@@ -83,6 +83,10 @@ const FILES: (Servo.ChangedFile & { hunks: Servo.Hunk[] })[] = [
     path: "tests/limits.rs", status: "added", content: [null, "4"], sizes: [null, 400], counts: { added: 12, removed: 0 },
     causes: [{ at_ms: minutes(4), label: "Write tests/limits.rs", call: "3" }], hunks: [all(TESTS, "after")],
   },
+  ...(new URLSearchParams(location.search).has("mine") ? [{
+    path: "notes.md", status: "added" as const, content: [null, "5"] as [null, string], sizes: [null, 40] as [null, number], counts: { added: 1, removed: 0 },
+    causes: [{ at_ms: minutes(0), label: "" }], hunks: [all("Ask Mara about bursts", "after")],
+  }] : []),
 ];
 const VIEWS: Servo.ChangeView[] = [{ kind: "turn" }, { kind: "uncommitted" }, { kind: "session" }, { kind: "branch" }];
 const POINTS = [["3", "Write tests/limits.rs", "4m", 2], ["2", "Edit src/router.rs again", "6m", 1], ["1", "Write src/limit.rs", "8m", 0]] as const;

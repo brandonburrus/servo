@@ -8,6 +8,7 @@ use servo_agent_sdk::{
 };
 
 use super::*;
+use crate::host::tests::eventually;
 
 #[derive(Default)]
 struct RecordingSink(Mutex<Vec<Event>>);
@@ -1107,6 +1108,12 @@ fn a_session_that_is_gone_has_an_empty_log() {
             let dir = factory.store.dir(&gone).expect("its directory");
             assert!(!factory.host.stored(&gone).expect("a log").is_empty());
 
+            // A task of the child may hold the session a moment longer. Letting go of one
+            // whose log is empty, as this one is halfway through the write, removes it.
+            let is_free = || factory.store.lock_only(&gone).is_ok();
+            factory
+                .runtime
+                .block_on(eventually("the child is let go", is_free));
             std::fs::write(dir.join("events.jsonl"), "not a record\n").expect("torn");
             assert!(factory.host.stored(&gone).is_err());
             std::fs::remove_dir_all(&dir).expect("removed");

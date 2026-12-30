@@ -10,10 +10,21 @@ use std::cell::Cell;
 use std::time::Instant;
 
 use crossterm::event::{KeyEvent, KeyEventKind};
-use servo_agent_sdk::StartupQuestion;
+use servo_agent_sdk::{SessionHandle, StartupQuestion};
 
 use crate::app::{SETTLE, Standing};
 use crate::keymap::{KeyAction, Keymap};
+
+/// Whether `session`, which was opened and never shown, goes on when the person quits. It does
+/// where another surface shows it or something is going in it: nobody was told of that, or
+/// asked. One at rest ends, as it would have on screen, and does not wait for somebody to
+/// come back to it.
+pub(crate) fn goes_on_unseen(session: &dyn SessionHandle) -> bool {
+    let activity = session.activity();
+    activity
+        .surfaces
+        .is_some_and(|all| all > 1 || activity.ended || !session.standing().empty)
+}
 
 /// What leaving would end.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

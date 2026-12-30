@@ -8,6 +8,7 @@
 
 mod act;
 mod adornment;
+mod app;
 mod ask;
 mod brief;
 mod command;
@@ -36,13 +37,14 @@ use servo_agent_sdk::{
 pub use settings::ID;
 
 use track::{Around, Hub};
+use write::Programs;
 
 /// The plugin handle for the composition root.
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {
     // Looked up once, so that no command of a session can change which ones are used.
     Arc::new(AutoMerge {
-        hub: Arc::new(Hub::new(write::program("gh"), write::program("git"))),
+        hub: Arc::new(Hub::new(Programs::look_up())),
     })
 }
 
@@ -79,6 +81,10 @@ impl Plugin for AutoMerge {
             SlashCommandOptions::new().topic(HelpTopic::Files),
         );
         registry.prompt_adornment(Arc::new(adornment::Line {
+            hub: Arc::clone(&self.hub),
+            around: around.clone(),
+        }));
+        registry.auto_merge(Arc::new(app::App {
             hub: Arc::clone(&self.hub),
             around: around.clone(),
         }));

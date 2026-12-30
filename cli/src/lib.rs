@@ -809,8 +809,12 @@ fn surface(
         simple: terminal.simple,
         ..Given::from(overrides)
     };
-    let found = frontend_for(id, absent, needs, &overrides)
-        .and_then(|(chosen, tui)| Ok((chosen, tui, runtime(needs)?)));
+    let found = runtime(needs).and_then(|runtime| {
+        // It gets ready while this process does, and waits to be told what to open.
+        host::begin_early(&runtime);
+        let (chosen, tui) = frontend_for(id, absent, needs, &overrides)?;
+        Ok((chosen, tui, runtime))
+    });
     let (chosen, tui, runtime) = match found {
         Ok(found) => found,
         Err(fail) => {

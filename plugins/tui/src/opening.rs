@@ -36,6 +36,7 @@ use crate::held::{self, Ahead};
 use crate::history::History;
 use crate::joining::join;
 use crate::keymap::{Key, Keymap};
+use crate::leaving::goes_on_unseen;
 use crate::sessions::{Ask, Chosen, Place, Screen as List, Watch, why};
 use crate::setup::Purpose;
 use crate::surface::{NOT_TRUSTED, Shared, Signals, Tty, tty};
@@ -86,12 +87,12 @@ pub(crate) struct Ready {
 impl Ready {
     /// Close a session nobody will see, saying how to come back to one that is stored.
     ///
-    /// One that nobody chose to leave goes on by itself if it can. So does one that can do
-    /// without this surface, whoever left: it may be at work, or shown somewhere else.
+    /// One that nobody chose to leave goes on by itself if it can. So does one that is at
+    /// work or shown somewhere else, whoever left.
     async fn close(self, caps: &Capabilities, reason: TurnReason) -> u8 {
         let id = self.session.id();
         let (session, sessions) = (self.session, &caps.sessions);
-        let stays = session.activity().surfaces.is_some();
+        let stays = goes_on_unseen(&*session);
         let closed = match reason {
             TurnReason::Completed if !stays => sessions.close(session, end_reason(reason)).await,
             _ => sessions.leave(session, end_reason(reason)).await,

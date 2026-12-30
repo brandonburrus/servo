@@ -32,8 +32,8 @@ again.
 
 ## What stays under your control
 
-Servo keeps you in the loop. On macOS, commands run under a sandbox that limits
-writes and network access by default. Other platforms run commands with your
+Servo keeps you in the loop. On macOS, commands run under a sandbox that lets
+them write only in your project and keeps your keys closed. Other platforms run commands with your
 user permissions. When the sandbox refuses a command, Servo asks whether to deny
 it, allow the named access once, or run it without the sandbox. You can also have
 Servo ask before chosen commands run, or refuse them.

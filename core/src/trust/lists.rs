@@ -14,7 +14,7 @@ use std::path::Component;
 use servo_agent_sdk::TRUST_FILES_FILE;
 
 use super::*;
-use crate::durable::atomic_write;
+use crate::durable::{atomic_write, atomic_write_before_log};
 
 /// How long a search of a whole project takes before its result is kept for the next start.
 /// Keeping it costs two writes, which a start in a small project would only lose time by.
@@ -71,7 +71,9 @@ impl KnownFiles {
         self.read().projects.get(root.as_path())?;
         let mark = new_mark()?;
         let mut taken = None;
-        self.change(START_PATIENCE, |lists| {
+        // A start waits for this. A power cut can lose the mark, and then the next start uses the
+        // list once more and searches after that.
+        self.change(START_PATIENCE, atomic_write_before_log, |lists| {
             let checkout = lists.projects.get(root.as_path())?.checkout.clone();
             let roots: Vec<ProjectRoot> = std::iter::once(root.clone())
                 .chain(checkout.map(ProjectRoot))
@@ -100,7 +102,7 @@ impl KnownFiles {
     /// whoever has them.
     fn claim_anew(&self, roots: Vec<ProjectRoot>) -> Option<Claim> {
         let mark = new_mark()?;
-        self.change(LOCK_PATIENCE, |lists| {
+        self.change(LOCK_PATIENCE, atomic_write, |lists| {
             for root in &roots {
                 lists.projects.entry(root.0.clone()).or_default().mark = Some(mark.clone());
             }
@@ -114,7 +116,7 @@ impl KnownFiles {
     /// the file was there that this start asks about.
     pub(crate) fn forget(&self, root: &ProjectRoot) {
         if self.read().projects.contains_key(root.as_path()) {
-            let _ = self.change(LOCK_PATIENCE, |lists| {
+            let _ = self.change(LOCK_PATIENCE, atomic_write, |lists| {
                 lists.projects.remove(root.as_path()).map(drop)
             });
         }
@@ -134,7 +136,7 @@ impl KnownFiles {
             .and_then(|review| review.checkout.as_ref())
             .map(|checkout| checkout.root.0.clone());
         // What cannot be written keeps its mark, so the next start searches the project.
-        let _ = self.change(LOCK_PATIENCE, |lists| {
+        let _ = self.change(LOCK_PATIENCE, atomic_write, |lists| {
             let is_ours = |list: &List| list.mark.as_ref() == Some(&claim.mark);
             if !claim.roots.iter().all(|root| {
                 let list = lists.projects.get(root.as_path());
@@ -165,10 +167,11 @@ impl KnownFiles {
         });
     }
 
-    /// Have `change` change the lists while nobody else does, and write them if it says so.
+    /// Have `change` change the lists while nobody else does, and `write` them if it says so.
     fn change(
         &self,
         patience: Duration,
+        write: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
         change: impl FnOnce(&mut Lists) -> Option<()>,
     ) -> Option<()> {
         create_private_dir(self.path.parent()?).ok()?;
@@ -180,7 +183,7 @@ impl KnownFiles {
         let mut lists = self.read();
         change(&mut lists)?;
         let bytes = serde_json::to_vec(&lists).ok()?;
-        atomic_write(&self.path, &bytes).ok()
+        write(&self.path, &bytes).ok()
     }
 
     fn read(&self) -> Lists {

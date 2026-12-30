@@ -453,6 +453,7 @@ agents, and stops a turn as the [limits](config.md) in the config do. A session 
 `Undo from here`, the command, and the panel's menu open one dialog. It lists the restore points, each with its message
 and time, and shows for the chosen one which files change and how, each open to its lines, before anything does. From a message, the one
 before everything that the message did is chosen. It is [`/undo`](plugin-system.md#checkpoints-plugin) that runs behind it, so both do the same.
+A file that no command of the session changed is marked, since going back is of the whole folder and takes it back too.
 `Restore` changes the files. The conversation stays, and Servo is told what was undone.
 
 ### Forks

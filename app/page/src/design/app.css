@@ -83,3 +83,5 @@ span.tx.why:hover{background:none}
 .panel.wide{z-index:3}
 .selbar input{height:26px;background:none;border:0;outline:none;color:inherit;font-family:inherit}
 .ch:disabled{opacity:.5;pointer-events:none}
+/* The window itself never scrolls, also not to bring what gets the keyboard into view: the shut panel stands beside it. */
+.sv,.win>.in{overflow:clip!important}

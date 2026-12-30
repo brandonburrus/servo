@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { viewName } from "../model/changes";
+import { changedBy, viewName } from "../model/changes";
 import type { Conversation } from "../model/conversation";
 import type { Host } from "../model/host";
 import { excerptOf } from "../model/diff";
@@ -8,7 +8,6 @@ import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { type Node, treeOf } from "../model/tree";
 import { filesOf } from "../model/undo";
-import { ago } from "../model/words";
 import { Icon } from "./icons";
 import { Lines } from "./Lines";
 import { type Mark, Tree } from "./Tree";
@@ -141,7 +140,7 @@ function File({ at, host, isWide, hasTree }: { at: Conversation; host: Host; isW
   const path = set?.root ? `${set.root}/${file.path}` : null;
   // Servo takes lines only from files in the folder that the session works in.
   const inside = path && changes.view.kind !== "agent" && path.startsWith(`${at.cwd}/`) ? path.slice(at.cwd.length + 1) : null;
-  const cause = file.causes?.at(-1);
+  const cause = changedBy(file.causes);
   const name = hasTree ? file.path.split("/").at(-1)! : file.path;
   return (
     <div ref={own} className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 6 }}>
@@ -155,7 +154,7 @@ function File({ at, host, isWide, hasTree }: { at: Conversation; host: Host; isW
           <button type="button" className="ib sm" aria-label="Open in your editor" title="Open in your editor" onClick={() => host.edit(path)}><Icon of="OUT" /></button>
         )}
       </div>
-      {cause && <span className="tx why" title={new Date(cause.at_ms).toLocaleString()}><span className="cut">Changed by “{spelled(cause.label)}”, {since(cause.at_ms)}</span></span>}
+      {cause && <span className="tx why" title={cause.at_ms === null ? undefined : new Date(cause.at_ms).toLocaleString()}><span className="cut">{cause.text}</span></span>}
       {shown?.is === "lines" ? (
         <Lines
           key={file.path} diff={shown.diff} columns={isWide && hasRoom && shown.diff.hasBoth ? 2 : 1} label={`The lines of ${file.path}`}
@@ -171,11 +170,6 @@ function File({ at, host, isWide, hasTree }: { at: Conversation; host: Host; isW
     </div>
   );
 }
-
-const since = (at: number) => {
-  const it = ago(at);
-  return it === "now" ? "just now" : `${it} ago`;
-};
 
 /** What can be done with the picked lines. */
 function Bar({ at, path, name, diff }: { at: Conversation; path: string | null; name: string; diff: Parameters<typeof excerptOf>[0] }) {
