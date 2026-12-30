@@ -1,6 +1,6 @@
 [package]
 name = "servo-agent-plugin-reflection"
-description = "Placeholder for the Servo agent harness reflection plugin. No functionality yet."
+description = "Servo agent harness reflection built-in plugin: learns memories from finished sessions"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,27 @@ authors.workspace = true
 repository.workspace = true
 publish = true
 license = "FSL-1.1-MIT"
+
+[features]
+# The JSON Schema of this plugin's settings, for the generator of the published
+# config schema. Off in a release build, so `schemars` stays out of the binary.
+schema = ["dep:schemars", "servo-agent-sdk/schema"]
+
+[dependencies]
+async-trait.workspace = true
+jiff.workspace = true
+nix = { workspace = true, features = ["fs"] }
+schemars = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+servo-agent-sdk.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+# Tests construct registries and session state with the host-side SDK APIs.
+servo-agent-sdk = { workspace = true, features = ["host", "testing"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "test-util", "time"] }
 
 [lints]
 workspace = true

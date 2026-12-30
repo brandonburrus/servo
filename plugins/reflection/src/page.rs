@@ -1,0 +1,530 @@
+//! What `/reflect` shows: what reflection made of the sessions that it read.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use servo_agent_sdk::{
+    Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, Memories,
+    MemoryBy, Page, PageAction, PageKey, PagePart, PastSession, PromptAdornmentSpan, Role, Sheet,
+};
+
+use crate::kept::{Did, Outcome, Pass, Shown};
+use crate::pass::{Reflection, Running, title};
+
+pub(crate) const SETUP: &str = "setup";
+pub(crate) const UNDO: &str = "undo";
+pub(crate) const OPEN: &str = "open";
+
+pub(crate) type Redact = dyn Fn(&str) -> String + Send + Sync;
+
+/// How a lesson stands now, which the owner can have changed in `/memory`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stands {
+    /// The memory says it, or is gone.
+    Is,
+    Waits,
+    NoRoom,
+    Theirs,
+    /// It was undone, declined, or changed.
+    Was,
+}
+
+/// What a row is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Of {
+    Reading(PastSession, &'static str),
+    Lesson(PastSession, Outcome, Stands, i64),
+    Session(PastSession, Pass),
+}
+
+/// The page as it stands.
+#[derive(Clone)]
+pub(crate) struct Look {
+    all: Vec<Of>,
+    /// What today cost, and what it may.
+    spent: (u64, u64),
+    /// What there is to know when less was read than there is.
+    held: Option<String>,
+    redact: Arc<Redact>,
+}
+
+/// How `outcome` stands, by what the notes say now.
+fn stands(outcome: &Outcome, memories: &Memories) -> Stands {
+    let note = memories
+        .notes
+        .iter()
+        .find(|note| note.name == outcome.name && (outcome.did == Did::Theirs || !note.everywhere));
+    if outcome.did == Did::Theirs {
+        let same = note.is_some_and(|note| Some(&note.about) == outcome.was.as_ref());
+        return if same { Stands::Theirs } else { Stands::Was };
+    }
+    let change = crate::write::change(outcome);
+    if memories.waiting.contains(&change) {
+        return Stands::Waits;
+    }
+    match (outcome.did, outcome.removed, note) {
+        (Did::NoRoom, ..) => Stands::NoRoom,
+        (_, true, None) => Stands::Is,
+        (_, false, Some(note))
+            if note.by == MemoryBy::Reflection
+                && note.about == outcome.about
+                && note.details == outcome.details =>
+        {
+            Stands::Is
+        }
+        _ => Stands::Was,
+    }
+}
+
+impl Look {
+    /// What there is of `sessions`, the newest first.
+    pub(crate) fn new(
+        reflection: &Reflection,
+        sessions: &[PastSession],
+        memories: &Memories,
+        redact: Arc<Redact>,
+    ) -> Self {
+        let mut all = Vec::new();
+        if let Some(running) = reflection.hub.running() {
+            let picked = sessions.iter().find(|it| it.id == running.session);
+            all.push(reading(running, picked));
+        }
+        let mut read: Vec<(&PastSession, Pass)> = Vec::new();
+        for session in sessions {
+            let passes = reflection.kept.about(&session.id).passes.into_iter();
+            read.extend(passes.map(|pass| (session, pass)));
+        }
+        read.sort_by_key(|(_, pass)| std::cmp::Reverse(pass.at));
+        // What a later pass made of a memory is what counts.
+        let mut told = BTreeSet::new();
+        for (session, pass) in &read {
+            for outcome in &pass.outcomes {
+                let stands = stands(outcome, memories);
+                if stands != Stands::Was && told.insert(outcome.name.clone()) {
+                    let session = (*session).clone();
+                    all.push(Of::Lesson(session, outcome.clone(), stands, pass.at));
+                }
+            }
+        }
+        // A session has one row, for the last time.
+        let mut told = BTreeSet::new();
+        for (session, pass) in read {
+            if told.insert(session.id.to_string()) {
+                all.push(Of::Session(session.clone(), pass));
+            }
+        }
+        Self {
+            all,
+            spent: (reflection.kept.spent(), reflection.settings.day_micros),
+            held: held(reflection),
+            redact,
+        }
+    }
+
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        self.all == other.all && self.spent == other.spent && self.held == other.held
+    }
+
+    fn says(&self, text: &str) -> String {
+        (self.redact)(text)
+    }
+
+    /// The session that the row `id` is of.
+    pub(crate) fn session(&self, id: &str) -> Option<&PastSession> {
+        self.all.iter().find(|of| of.id() == id).map(Of::session)
+    }
+
+    /// The memory that the row `id` is of.
+    pub(crate) fn memory(&self, id: &str) -> Option<&str> {
+        self.all.iter().find_map(|of| match of {
+            Of::Lesson(_, outcome, ..) if of.id() == id => Some(outcome.name.as_str()),
+            _ => None,
+        })
+    }
+
+    fn row(&self, of: &Of) -> BrowserRow {
+        let letter = |id: &str, key: char, label: &str| {
+            PageAction::new(id, Some(PageKey::Letter(key)), label)
+        };
+        let open = letter(OPEN, 'o', "Open the session");
+        let (name, says, tone, actions) = match of {
+            Of::Reading(session, doing) => (title(session), *doing, Role::Dim, Vec::new()),
+            Of::Lesson(_, outcome, stands, _) => {
+                let (says, tone) = match stands {
+                    Stands::NoRoom => ("no room yet", Role::Dim),
+                    Stands::Waits if matches!(outcome.from, Shown::Ran { .. }) => {
+                        match outcome.why {
+                            Some(_) => ("may weaken security", Role::Warn),
+                            None => ("to approve", Role::Dim),
+                        }
+                    }
+                    Stands::Waits => ("to approve", Role::Dim),
+                    Stands::Theirs => ("yours", Role::Dim),
+                    _ if outcome.removed => ("removed", Role::Dim),
+                    _ if outcome.was.is_some() => ("changed", Role::Dim),
+                    _ => ("new", Role::Dim),
+                };
+                let undo = (*stands == Stands::Is).then(|| letter(UNDO, 'u', "Undo"));
+                let actions = undo.into_iter().chain([open]).collect();
+                (outcome.name.clone(), says, tone, actions)
+            }
+            Of::Session(session, pass) => {
+                let says = kept_count(pass);
+                let row =
+                    BrowserRow::new(self.says(&title(session)), BrowserCell::default(), vec![0]);
+                return row
+                    .with_id(of.id())
+                    .with_cells(vec![BrowserCell::new(says, Role::Dim)])
+                    .with_actions(vec![open]);
+            }
+        };
+        BrowserRow::new(self.says(&name), BrowserCell::default(), vec![0])
+            .with_id(of.id())
+            .with_cells(vec![BrowserCell::new(says, tone)])
+            .with_actions(actions)
+    }
+
+    /// The rows under their headings, and what each stands for.
+    fn rows(&self) -> (Vec<BrowserRow>, Vec<Option<usize>>) {
+        let (mut rows, mut of) = (Vec::new(), Vec::new());
+        for group in Group::ALL {
+            let label = rows.len();
+            for (at, one) in self.all.iter().enumerate() {
+                if one.group() != group {
+                    continue;
+                }
+                if rows.len() == label {
+                    let title = BrowserRow::new(group.title(), BrowserCell::default(), vec![0]);
+                    rows.push(title.with_kind(BrowserRowKind::Label));
+                    of.push(None);
+                }
+                rows.push(self.row(one).with_under(Some(label)));
+                of.push(Some(at));
+            }
+        }
+        (rows, of)
+    }
+
+    pub(crate) fn page(&self) -> Page {
+        let (rows, of) = self.rows();
+        let mut empty = vec![
+            PagePart::text("Nothing to look at yet."),
+            PagePart::text(""),
+            PagePart::note(
+                "When a session has rested for a few hours, Servo reads it again by itself and \
+                 keeps what would have made it go better, such as something you had to correct.",
+            ),
+            PagePart::text(""),
+            PagePart::note(
+                "What it learns becomes a memory. You can undo each one here or in /memory.",
+            ),
+        ];
+        if let Some(held) = &self.held {
+            let held = PromptAdornmentSpan::new(self.says(held), Role::Warn);
+            empty.push(PagePart::text(""));
+            empty.push(PagePart::Spans { spans: vec![held] });
+        }
+        let (spent, limit) = self.spent;
+        let today = match spent > 0 {
+            true => format!(
+                "{} of {} today",
+                crate::dollars(spent),
+                crate::dollars(limit)
+            ),
+            false => String::new(),
+        };
+        let browser = Browser::new(vec![BrowserView::new("", vec![0])], Vec::new(), rows)
+            .with_actions(vec![PageAction::new(
+                SETUP,
+                Some(PageKey::Letter('s')),
+                "Setup",
+            )])
+            .with_facts(vec![BrowserCell::new(today, Role::Dim)])
+            .with_empty(empty);
+        let source = Rows {
+            look: self.clone(),
+            of,
+        };
+        Page::browser("Reflection", browser, source)
+    }
+
+    /// The page in words, for a surface without pages.
+    pub(crate) fn text(&self) -> String {
+        let mut text = String::new();
+        for group in Group::ALL {
+            let mut rows = self.all.iter().filter(|of| of.group() == group).peekable();
+            if rows.peek().is_none() {
+                continue;
+            }
+            text.push_str(&format!("**{}**\n", group.title()));
+            for of in rows {
+                let row = self.row(of);
+                text.push_str(&format!("- {}: {}\n", row.text, row.cells[0].text));
+            }
+            text.push('\n');
+        }
+        match text.is_empty() {
+            true => "Reflection has read no session yet".to_owned(),
+            false => text.trim().to_owned(),
+        }
+    }
+
+    /// What there is to read of one row.
+    fn details(&self, of: &Of) -> Vec<PagePart> {
+        let mut parts = Vec::new();
+        let say = |parts: &mut Vec<PagePart>, text: &str| {
+            parts.push(PagePart::text(self.says(text)));
+        };
+        match of {
+            Of::Reading(..) => {
+                say(
+                    &mut parts,
+                    "Looks for what would have made this session go better.",
+                );
+                parts.push(PagePart::text(""));
+                parts.push(PagePart::note(
+                    "It goes on in the background when you close this page.",
+                ));
+            }
+            Of::Lesson(session, outcome, stands, at) => {
+                match (outcome.removed, outcome.about.is_empty()) {
+                    (true, _) => say(&mut parts, &format!("It said: {}", outcome.about)),
+                    (false, _) => say(&mut parts, &outcome.about),
+                }
+                if !outcome.details.is_empty() {
+                    parts.push(PagePart::text(""));
+                    say(&mut parts, &outcome.details);
+                }
+                if let Some(was) = outcome.was.as_deref().filter(|_| !outcome.removed) {
+                    let label = match stands {
+                        Stands::Theirs => "Your memory says",
+                        _ => "It said",
+                    };
+                    parts.push(PagePart::note(self.says(&format!("{label}: {was}"))));
+                }
+                if let Some(why) = outcome.why.as_deref().filter(|_| *stands != Stands::Is) {
+                    parts.push(PagePart::heading("Why it waits"));
+                    let why = PromptAdornmentSpan::new(self.says(why), Role::Warn);
+                    parts.push(PagePart::Spans { spans: vec![why] });
+                }
+                self.evidence(&mut parts, &outcome.from);
+                parts.push(PagePart::text(""));
+                match stands {
+                    Stands::Waits => {
+                        parts.push(PagePart::note("Decide on it in /memory."));
+                    }
+                    Stands::NoRoom => parts.push(PagePart::note(
+                        "Ten memories wait in /memory already. This one follows when you have \
+                         decided on some.",
+                    )),
+                    Stands::Theirs => parts.push(PagePart::note(
+                        "You wrote or edited this memory, so it was left as it is. /memory \
+                         changes it.",
+                    )),
+                    _ => {}
+                }
+                let from = format!("{}, {}", title(session), day(*at));
+                parts.push(PagePart::field("From", self.says(&from)));
+            }
+            Of::Session(_, pass) => self.pass(&mut parts, pass),
+        }
+        parts
+    }
+
+    fn evidence(&self, parts: &mut Vec<PagePart>, from: &Shown) {
+        match from {
+            Shown::Said(messages) => {
+                parts.push(PagePart::heading("You said"));
+                for message in messages {
+                    parts.push(PagePart::text(self.says(&format!("\"{message}\""))));
+                }
+            }
+            Shown::Ran { failed, passed } => {
+                parts.push(PagePart::heading("What ran"));
+                parts.push(PagePart::text(self.says(failed)));
+                parts.push(PagePart::note("failed"));
+                parts.push(PagePart::text(self.says(passed)));
+                parts.push(PagePart::note("passed"));
+            }
+            Shown::Reply(reply) => {
+                parts.push(PagePart::heading("The model said"));
+                parts.push(PagePart::text(self.says(reply)));
+            }
+        }
+    }
+
+    fn pass(&self, parts: &mut Vec<PagePart>, pass: &Pass) {
+        parts.push(PagePart::field("Read", day_and_time(pass.at)));
+        if let Some(cost) = pass.cost_micros {
+            parts.push(PagePart::field("Cost", crate::dollars(cost)));
+        }
+        parts.push(PagePart::field("Model", self.says(&pass.model)));
+        parts.push(PagePart::heading("What came of it"));
+        for outcome in &pass.outcomes {
+            let name = &outcome.name;
+            let came = match (outcome.did, outcome.removed, outcome.was.is_some()) {
+                (Did::Made, true, _) => format!("{name} was removed"),
+                (Did::Made, _, true) => format!("{name} was changed"),
+                (Did::Made, ..) => format!("{name} was saved"),
+                (Did::Waits, ..) => format!("{name} was left for you in /memory"),
+                (Did::NoRoom, ..) => format!("{name} has no room in /memory yet"),
+                (Did::Theirs, ..) => format!("{name} is yours, so it was left as it is"),
+            };
+            parts.push(PagePart::text(self.says(&came)));
+        }
+        if pass.outcomes.is_empty() {
+            parts.push(PagePart::text("Nothing that a later session would need."));
+        }
+        if !pass.dropped.is_empty() {
+            parts.push(PagePart::text(""));
+        }
+        for dropped in &pass.dropped {
+            parts.push(PagePart::note(dropped));
+        }
+    }
+}
+
+/// Why less was read than there is, when that is known.
+fn held(reflection: &Reflection) -> Option<String> {
+    match reflection.settings.auto {
+        true => reflection.hub.lock().held.clone(),
+        false => Some("Reflection is off, so no session is read. Setup turns it on.".to_owned()),
+    }
+}
+
+fn reading(running: Running, picked: Option<&PastSession>) -> Of {
+    // One of another project, or one that was deleted meanwhile.
+    let session = picked
+        .cloned()
+        .unwrap_or_else(|| PastSession::new(running.session, Some(running.title), ""));
+    Of::Reading(session, running.doing)
+}
+
+/// `2 memories`, for the row of a session.
+fn kept_count(pass: &Pass) -> String {
+    let theirs = |outcome: &&Outcome| outcome.did != Did::Theirs;
+    match pass.outcomes.iter().filter(theirs).count() {
+        0 => "nothing to keep".to_owned(),
+        1 => "1 memory".to_owned(),
+        many => format!("{many} memories"),
+    }
+}
+
+fn formatted(at: i64, format: &str, of_another_year: &str) -> String {
+    let Ok(at) = Timestamp::from_second(at) else {
+        return "an unknown day".to_owned();
+    };
+    let at = at.to_zoned_datetime(TimeZone::system());
+    let is_this_year = at.year() == jiff::ZonedDateTime::now().year();
+    at.strftime(if is_this_year {
+        format
+    } else {
+        of_another_year
+    })
+    .to_string()
+}
+
+fn day(at: i64) -> String {
+    formatted(at, "%b %-d", "%b %-d, %Y")
+}
+
+fn day_and_time(at: i64) -> String {
+    formatted(at, "%b %-d at %H:%M", "%b %-d, %Y at %H:%M")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Reading,
+    Changed,
+    Waits,
+    Theirs,
+    Sessions,
+}
+
+impl Group {
+    const ALL: [Self; 5] = [
+        Self::Reading,
+        Self::Changed,
+        Self::Waits,
+        Self::Theirs,
+        Self::Sessions,
+    ];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Reading => "Reading",
+            Self::Changed => "Memory it changed",
+            Self::Waits => "Waits in /memory",
+            Self::Theirs => "Speaks against a memory of yours",
+            Self::Sessions => "Sessions it read",
+        }
+    }
+}
+
+impl Of {
+    fn group(&self) -> Group {
+        match self {
+            Self::Reading(..) => Group::Reading,
+            Self::Lesson(_, _, Stands::Waits | Stands::NoRoom, _) => Group::Waits,
+            Self::Lesson(_, _, Stands::Theirs, _) => Group::Theirs,
+            Self::Lesson(..) => Group::Changed,
+            Self::Session(..) => Group::Sessions,
+        }
+    }
+
+    fn id(&self) -> String {
+        match self {
+            Self::Reading(session, _) => format!("reading:{}", session.id),
+            Self::Lesson(_, outcome, ..) => format!("memory:{}", outcome.name),
+            Self::Session(session, _) => format!("session:{}", session.id),
+        }
+    }
+
+    fn session(&self) -> &PastSession {
+        let (Self::Reading(session, _) | Self::Lesson(session, ..) | Self::Session(session, _)) =
+            self;
+        session
+    }
+
+    /// Whether it says `text`, which is in lower case.
+    fn has(&self, text: &str) -> bool {
+        let has = |said: &str| said.to_lowercase().contains(text);
+        match self {
+            Self::Lesson(session, outcome, ..) => {
+                has(&outcome.name)
+                    || has(&outcome.about)
+                    || has(&outcome.details)
+                    || has(&title(session))
+            }
+            Self::Reading(session, _) | Self::Session(session, _) => has(&title(session)),
+        }
+    }
+}
+
+struct Rows {
+    look: Look,
+    /// What each row stands for. A heading has nothing.
+    of: Vec<Option<usize>>,
+}
+
+impl BrowserSource for Rows {
+    fn read(&self, row: usize, _: Sheet) -> Vec<PagePart> {
+        let at = self.of.get(row).copied().flatten();
+        let of = at.and_then(|at| self.look.all.get(at));
+        of.map_or_else(Vec::new, |of| self.look.details(of))
+    }
+
+    fn find(&self, text: &str) -> Vec<usize> {
+        let text = text.to_lowercase();
+        let says = |row: &usize| {
+            let at = self.of.get(*row).copied().flatten();
+            at.is_some_and(|at| self.look.all[at].has(&text))
+        };
+        (0..self.of.len()).filter(says).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;

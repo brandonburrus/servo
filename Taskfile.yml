@@ -372,23 +372,17 @@ tasks:
       - cargo test -p servo-agent-sdk --features schema --test schema_snapshot --locked
 
   app:types:
-    desc: Rewrite the Swift and TypeScript types of `servo rpc` from the schema snapshots
+    desc: Rewrite the TypeScript types of `servo rpc` from the schema snapshots
     cmds:
       - python3 scripts/app-types.py
 
   app:test:
-    desc: Compile the Swift and TypeScript types and read a sample of each (needs Swift 6 and Node)
+    desc: Compile the TypeScript types and a sample of each (needs Node)
     vars:
       SAMPLES: "{{.ROOT_DIR}}/target/app-types"
     cmds:
       - python3 scripts/app-types.py --samples {{.SAMPLES}}
       - npx --yes --package {{.TYPESCRIPT}} tsc --noEmit --strict --target es2022 --module esnext {{.SAMPLES}}/samples.ts
-      - SERVO_SAMPLES={{.SAMPLES}} swift test --package-path clients/swift
-
-  app:speed:
-    desc: Measure how fast Swift reads what `servo rpc` sends, in a release build
-    cmds:
-      - swift test --package-path clients/swift -c release --filter SpeedTests
 
   mac:page:
     desc: Install the packages of the Mac app's page, check its types, and build it (needs Node)

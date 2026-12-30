@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 # Web interface
 
 **Status**: Approved by the owner on 2026-12-24. `servo web` works on this computer and through SSH, and is [not in the help yet](#what-is-built) · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F71`, `F162`, `F163`) · **Decisions**: [ADR-0084](../adr/0084-the-web-interface-signs-in-with-a-key.md), [ADR-0159](../adr/0159-an-access-password-comes-on-top-of-the-link.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F71`, `F162`, `F163`) · **Decisions**: [ADR-0084](../adr/0084-the-web-interface-signs-in-with-a-key.md), [ADR-0160](../adr/0160-an-access-password-comes-on-top-of-the-link.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
 
 `servo web` shows Servo in a browser: on this computer, on another one, and on a phone. The first
 release is for sessions and conversations: find one, follow it, steer it, and answer it. Changes and
@@ -210,7 +210,7 @@ bytes are base64url without padding.
 ### An access password
 
 The owner can set a password that is asked for **on top of** the link, never in its place
-([ADR-0159](../adr/0159-an-access-password-comes-on-top-of-the-link.md)).
+([ADR-0160](../adr/0160-an-access-password-comes-on-top-of-the-link.md)).
 
 - **It is asked for** right after a browser signs in with a link, and when a signed-in one comes back
   after 12 hours away. A page that stays connected is not asked again.
@@ -536,7 +536,7 @@ End-to-end tests run a real `servo web` with a scripted model, and a real browse
 | Push from the first release, off by default | The owner's choice. It is the one thing that involves another company |
 | React | The owner's choice. Most libraries, and what coding agents write best |
 | The Mac app's page and look | The owner's choice. One page to build and to learn |
-| A password only on top of the link | The owner's choice ([ADR-0159](../adr/0159-an-access-password-comes-on-top-of-the-link.md)) |
+| A password only on top of the link | The owner's choice ([ADR-0160](../adr/0160-an-access-password-comes-on-top-of-the-link.md)) |
 | One WebSocket for everything | Browsers allow six ordinary connections to a server across all tabs, and a cookie would be the only way to guard a picture's address |
 | Hidden pages are previews | A tab that is open behind others would otherwise keep a question waiting as if someone were there |
 | A message has an ID, and nothing is replayed | One small addition makes a phone safe after any break. Keeping the connection's state would cover only short ones |

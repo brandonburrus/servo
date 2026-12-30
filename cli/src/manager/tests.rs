@@ -571,6 +571,7 @@ fn published(
             1,
             "2026-12-18T10:00:00.000Z",
             servo_agent_sdk::CommittedPayload::UserMessage {
+                keyed: Vec::new(),
                 typed: None,
                 msg_id: servo_agent_sdk::MsgId::from("msg_1"),
                 content: vec![servo_agent_sdk::ContentPart::Text {

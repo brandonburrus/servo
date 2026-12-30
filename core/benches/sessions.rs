@@ -60,6 +60,7 @@ fn said(seq: u64, text: &str) -> Event {
         seq,
         "2026-12-09T10:00:01.000Z",
         CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             msg_id: MsgId::from(format!("msg_{seq}")),
             content: vec![ContentPart::Text {

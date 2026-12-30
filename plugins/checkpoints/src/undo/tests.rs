@@ -66,6 +66,20 @@ async fn the_model_is_told_at_its_next_message_and_only_then() {
 }
 
 #[tokio::test]
+async fn the_log_says_which_files_were_undone() {
+    let project = after_one_edit().await;
+    run(&project, &Surface::choosing(Some(0)), "").await;
+    run(&project, &Surface::choosing(Some(0)), "").await;
+    let logged = project.handle.logged.lock().unwrap().clone();
+    let said = |of_undo: bool| {
+        let files = ["README", "new.txt"];
+        let data = serde_json::json!({ "files": files, "of_undo": of_undo });
+        ("undone".to_owned(), data)
+    };
+    assert_eq!(logged, [said(false), said(true)]);
+}
+
+#[tokio::test]
 async fn an_undo_can_itself_be_undone() {
     let project = after_one_edit().await;
     run(&project, &Surface::choosing(Some(0)), "").await;
