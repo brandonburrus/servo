@@ -630,10 +630,9 @@ rest stay.
 - **From a `bash` call**, `resume`, `send`, `wait`, `stop`, and `servo run --detach` are refused. A
   detached run would leave its session's limits and permissions behind. Agents are the way to start
   work from work.
-- **What runs outside the sandbox can connect**: MCP servers, hooks, a command the owner let run
+- **What runs outside the sandbox can connect**: the owner's MCP servers and hooks, a command the owner let run
   without it, and everything when there is no sandbox. They run as the owner and could already write
-  to the session's log ([permissions](permissions.md#security)). A project can define them only once
-  it is trusted.
+  to the session's log ([permissions](permissions.md#security)).
 - The environment a client sends is not logged, and no error or debug output shows a value of it. The
   host takes the five names it knows and no other, each with at most 4,096 bytes.
 

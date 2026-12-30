@@ -410,3 +410,21 @@ fn a_linked_worktree_is_compared_by_its_own_index() {
     let files = compared.uncommitted().expect("compares").files;
     assert_eq!(said_of(&files), ["M README +1 -0"]);
 }
+
+#[test]
+fn a_link_in_the_place_of_the_ignore_rules_is_not_followed() {
+    let world = World::new(false);
+    world.write("other", "words\n");
+    let exclude = world.repo.join(".git/info/exclude");
+    fs::create_dir_all(exclude.parent().expect("a folder")).expect("info");
+    let _ = fs::remove_file(&exclude);
+    std::os::unix::fs::symlink(world.repo.join("other"), &exclude).expect("link");
+
+    assert_eq!(world.uncommitted(), ["A other +1 -0"]);
+    let copies = Command::new("find")
+        .arg(world.base.join("plugin"))
+        .args(["-path", "*/info/exclude", "-size", "+0"])
+        .output()
+        .expect("find runs");
+    assert!(copies.status.success() && copies.stdout.is_empty());
+}

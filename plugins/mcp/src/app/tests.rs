@@ -84,7 +84,15 @@ async fn a_look_says_what_a_server_offers_and_stops_it() {
     let resolved = resolved(&["one"]);
     let fake = Arc::new(Fake::offering());
     let secrets = SecretsHandle::new();
-    let looked = check_over(&resolved, "one", None, &secrets, cwd(), fake.clone()).await;
+    let looked = check_over(
+        &resolved,
+        ("one", None),
+        &secrets,
+        cwd(),
+        None,
+        fake.clone(),
+    )
+    .await;
     let looked = looked.expect("it is defined");
     assert_eq!(looked.state, McpCheckState::Ready);
     assert!(!looked.tools.is_empty(), "{looked:?}");
@@ -95,7 +103,15 @@ async fn a_look_says_what_a_server_offers_and_stops_it() {
     // One that nothing defines is tried as it was given.
     let env = serde_json::json!({"command": "x", "env": {"TOKEN": "t"}, "disabled": true});
     let new = parsed("new", env);
-    let looked = check_over(&resolved, "new", Some(new), &secrets, cwd(), fake.clone()).await;
+    let looked = check_over(
+        &resolved,
+        ("new", Some(new)),
+        &secrets,
+        cwd(),
+        None,
+        fake.clone(),
+    )
+    .await;
     assert_eq!(looked.expect("tried").state, McpCheckState::Ready);
     let had = fake.resolved_envs().pop().expect("started");
     assert_eq!(had, [("TOKEN".to_owned(), "t".to_owned())]);
@@ -117,12 +133,12 @@ async fn a_look_says_why_nobody_knows_what_a_server_offers() {
         ("down", McpCheckState::Failed),
         ("locked", McpCheckState::NeedsSignIn),
     ] {
-        let looked = check_over(&resolved, name, None, &secrets, cwd(), fake.clone()).await;
+        let looked = check_over(&resolved, (name, None), &secrets, cwd(), None, fake.clone()).await;
         let looked = looked.expect("it is defined");
         assert_eq!(looked.state, state, "{looked:?}");
         assert!(looked.problem.is_some(), "{looked:?}");
         assert_eq!(fake.attempts() == 0, name == "theirs", "{name}");
     }
-    let unknown = checked(&resolved, "none", None, &secrets, cwd()).await;
+    let unknown = checked(&resolved, "none", None, &secrets, cwd(), None).await;
     assert_eq!(unknown.expect_err("nothing defines it").kind(), Kind::Usage);
 }

@@ -1809,6 +1809,7 @@ async fn outside(handlers: &[Arc<Handler>], cap: Option<Duration>) -> HandlersRu
         payload,
         Path::new("/repo"),
         &redaction,
+        None,
     )
     .await
 }

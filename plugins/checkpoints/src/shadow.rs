@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use servo_agent_sdk::read_unlinked;
+
 use crate::git::{self, Refusal, Repo};
 use crate::settings::Settings;
 
@@ -50,6 +52,9 @@ const EXCLUDE_KEY: &str = "servo.exclude";
 /// The file in the repository that lists what was too large to capture, by path, each
 /// ended by a zero byte.
 const TOO_LARGE_FILE: &str = "servo-too-large";
+
+/// The most that is read of the checkout's own ignore rules. People write them by hand.
+const MAX_EXCLUDE_BYTES: u64 = 1024 * 1024;
 
 /// One lock per shadow repository, shared by every handle to it in the process.
 static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
@@ -815,10 +820,12 @@ impl Shadow {
 
     /// Bring the shadow's ignore rules up to date with the checkout's own
     /// `.git/info/exclude`, then the configured patterns and the files that are too large. Run on every snapshot,
-    /// because the person edits the first while a session runs. The caller holds
-    /// the lock.
+    /// because the person edits the first while a session runs. A command can write that
+    /// one too, and read the copy, so a link in its place is not followed. The caller
+    /// holds the lock.
     fn sync_rules(&self) -> Result<(), Refusal> {
-        let mut exclude = fs::read(self.common.join("info/exclude")).unwrap_or_default();
+        let mut exclude = read_unlinked(&self.common, Path::new("info/exclude"), MAX_EXCLUDE_BYTES)
+            .unwrap_or_default();
         let too_large = self.too_large();
         let more = !self.exclude.is_empty() || !too_large.is_empty();
         if more && !exclude.is_empty() && !exclude.ends_with(b"\n") {
