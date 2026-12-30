@@ -211,7 +211,7 @@ The owner approved this on 2026-12-24, and a mock of it with days and periods on
 - **Logs are read in the background**, with a count while it goes on. `Esc` stops it and goes back to this session.
   Each scope is read once and kept until the screen closes. Nothing is asked of a provider.
 - **An unknown price** gives this session no total, as in `/cost`. The other scopes give the part that is known as
-  `At least $70.56`, since one local model would otherwise hide the total for good. The model is named, with where to set a price.
+  `At least $70.56`, since one such model would otherwise hide the total for good. The model is named, with where to set a price.
 - **What is not counted is said**: sessions that cannot be read, by ID, and for a project how many have no folder any
   more to tell their project by.
 
