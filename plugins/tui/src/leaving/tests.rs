@@ -60,7 +60,7 @@ fn enter_takes_the_row_and_the_first_one_stops() {
 #[test]
 fn a_session_that_can_go_on_is_left_running_first() {
     let drawn = || {
-        let mut leaving = Leaving::new(TURN).or_detach();
+        let mut leaving = Leaving::new(TURN).or_detach(None);
         leaving.shown.set(3);
         leaving.stand();
         leaving
@@ -90,9 +90,19 @@ fn a_session_that_can_go_on_is_left_running_first() {
     assert_eq!(press(&mut wheel, KeyCode::Enter), Answer::Cancel);
 
     // The Enter that sent `/quit`, still held down.
-    let mut held = Leaving::new(TURN).or_detach();
+    let mut held = Leaving::new(TURN).or_detach(None);
     held.shown.set(3);
     assert_eq!(press(&mut held, KeyCode::Enter), Answer::Stay);
+}
+
+#[test]
+fn a_session_of_another_machine_says_how_to_come_back_to_it() {
+    let mini = Machine::new("mini");
+    let leaving = Leaving::new(TURN).or_detach(Some(&mini));
+    assert_eq!(
+        leaving.question.choices[0],
+        "Detach   keep working, come back with servo --on mini -r"
+    );
 }
 
 #[test]

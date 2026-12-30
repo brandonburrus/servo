@@ -414,11 +414,13 @@ A plugin that contributes an `AutoMerge` with `Registry::auto_merge` is asked by
 |---|---|---|
 | `auto_merge.status` | `refresh?`, to ask GitHub first | `pulls`, each with its state, `head`, checks, open comments, whether it is `ready`, what it waits for in words, and, where auto-merge is on, its settings, why it is paused, its pushes, and its cost. `defaults`, `opening`, and `problem` when GitHub can't be asked |
 | `auto_merge.start` | `number?`, `settings?`, `agreed?` | `asks`: what the owner has to agree to first, a sentence each. When there are some, nothing is turned on, and the app sends them back in `agreed`. Without `number` the model opens a pull request |
+| `auto_merge.open` | `draft?`, `settings?` | `{}`. The model [opens a pull request](#opening-one), as a draft with `draft`. Auto-merge looks after it only with `settings` |
 | `auto_merge.set` | `number`, `settings` | `{}` |
 | `auto_merge.stop` | `number?`, or all | `{}` |
 | `auto_merge.continue` | `number` of one that is paused | `{}` |
 | `auto_merge.merge` | `number`, and `head`, the commit that the owner saw | `{}`. Refused with `changed` when the branch has another commit now |
 
+- **`opening`** is there from the request for a pull request until there is one, or the owner stops it. It can outlast the turn: the model can still open it later.
 - **`auto_merge.changed`** has the whole status again, for a client that read it once, whenever it differs.
 - **What began goes on when the client leaves**, a merge included.
 

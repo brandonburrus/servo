@@ -218,6 +218,7 @@ All of them can be set in your config only, not in a project's.
 |---|---|---|---|
 | `reflection.auto` | boolean | `false` | Read finished sessions in the background. |
 | `reflection.model` | string | none | The model that reads them, as `provider/model`. |
+| `reflection.changes` | array of strings | `["memory", "context_files", "permissions"]` | What it may change or suggest: memories, lines in files such as `AGENTS.md`, and commands to deny or ask about. |
 | `reflection.every_minutes` | integer | `30` | Minutes between two looks, from 1 to 1,440. |
 | `reflection.idle_hours` | integer | `3` | Hours without activity before a session is read, from 1 to 168. |
 | `reflection.day_cost` | number | `1` | The most it may cost in a day, in US dollars. |

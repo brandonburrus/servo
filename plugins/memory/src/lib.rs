@@ -4,7 +4,7 @@
 //! each, and the owner looks through them in `/memory`. They are files in the Servo home,
 //! never in the project, and no sandboxed command can open them.
 //!
-//! A note has no authority. It reaches the model in the role of what nobody vouches for, and
+//! A note permits nothing. It reaches the model in the role of what nobody vouches for, and
 //! only the model's own command line can write one, in a turn that the owner started.
 
 use std::sync::Arc;
@@ -32,6 +32,7 @@ mod files;
 mod note;
 mod page;
 mod pages;
+mod remind;
 mod serves;
 mod settings;
 mod shell;
@@ -45,7 +46,10 @@ pub use shell::{Listed, Memories};
 pub const ID: &str = "memory";
 
 /// What only the owner decides: a project could otherwise turn approval off.
-const NARROW: &[NarrowRule] = &[NarrowRule::user_only("approve")];
+const NARROW: &[NarrowRule] = &[
+    NarrowRule::user_only("approve"),
+    NarrowRule::user_only("remind"),
+];
 
 /// The plugin handle for the composition root.
 #[must_use]
@@ -107,6 +111,11 @@ impl Plugin for MemoryPlugin {
             approve: settings.approve.reflections(),
         }));
         registry.opening_text(Arc::new(Opening(Arc::clone(&memory))));
+        if settings.remind {
+            let reminds = Arc::new(remind::Reminds(Arc::clone(&memory)));
+            registry.hook_model_request(reminds.clone());
+            registry.hook_user_message(reminds);
+        }
         registry.hook_tool_after(Arc::new(Says(memory)));
         Ok(())
     }

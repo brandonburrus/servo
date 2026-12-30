@@ -658,16 +658,30 @@ fn a_close_that_failed_fails_the_run_rather_than_the_start() {
     let failed = servo_agent_sdk::Error::Other("the log is not writable".to_owned());
     let palette = servo_agent_sdk::palette::Palette::none();
     assert_eq!(
-        finish(&id, true, TurnReason::Completed, Some(&failed), &palette),
+        finish(
+            &id,
+            true,
+            TurnReason::Completed,
+            Some(&failed),
+            &palette,
+            None
+        ),
         1
     );
     assert_eq!(
-        finish(&id, true, TurnReason::Completed, None, &palette),
+        finish(&id, true, TurnReason::Completed, None, &palette, None),
         0,
         "a session that closed cleanly exits clean"
     );
     assert_eq!(
-        finish(&id, true, TurnReason::Interrupted, Some(&failed), &palette),
+        finish(
+            &id,
+            true,
+            TurnReason::Interrupted,
+            Some(&failed),
+            &palette,
+            None
+        ),
         3,
         "the turn's own reason still decides the code when it says more"
     );

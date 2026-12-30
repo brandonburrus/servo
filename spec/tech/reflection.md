@@ -27,7 +27,7 @@ who has to correct the same thing two or three times is frustrated already.
 | [Reviews](#reviewing-with-a-model) of lines and rules, with `r` or `/reflect review` | Revising the other kinds, once they are suggested |
 | [Which context files the project uses](#which-context-files-the-project-uses), a new line in them, and one in place of a wrong line | Their upkeep, removing a line, and taking something out of a full file |
 | `ask` and `deny` rules for commands, from the owner's words | Skills, agents, workflows, hooks, and updates outside the project |
-| `changes` with `memory`, `context_files`, and `permissions`, under `experimental` until it is released | Its other values, which are refused until then |
+| `changes` with `memory`, `context_files`, and `permissions` | Its other values, which are refused |
 | What the owner declined, by its words and as every call is told of it | Counting what was dropped for it, and the same lesson for another place. It is dropped everywhere until then |
 | Accepting, editing, declining, and taking back | Removing a memory that says what an accepted suggestion says |
 | Lessons from typed words, from commands, and from what the model took back in words | The other rows of [what counts as evidence](#what-counts-as-evidence), and everything that takes two times |

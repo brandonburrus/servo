@@ -60,6 +60,51 @@ pub fn listening(ports: &[u16]) -> Result<Vec<Listener>> {
     read_result(program, status.code(), &stdout, &stderr, ports)
 }
 
+/// Every listener on `ports`, as the kernel lists them. It names no program, and many Linux
+/// systems have no lsof, which would.
+#[cfg(target_os = "linux")]
+pub(crate) fn listened_on(ports: &[u16]) -> Result<Vec<Listener>> {
+    let mut found = Vec::new();
+    for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        match std::fs::read_to_string(file) {
+            Ok(table) => found.extend(in_table(&table, ports)),
+            // A kernel without IPv6 has no second one.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(Error::Process(format!("{file} could not be read: {error}")));
+            }
+        }
+    }
+    Ok(found)
+}
+
+#[cfg(target_os = "linux")]
+fn in_table(table: &str, wanted: &[u16]) -> Vec<Listener> {
+    const LISTENS: &str = "0A";
+    let one = |line: &str| {
+        let mut columns = line.split_whitespace().skip(1);
+        let (address, port) = columns.next()?.split_once(':')?;
+        let port = u16::from_str_radix(port, 16).ok()?;
+        if columns.nth(1)? != LISTENS || !wanted.contains(&port) {
+            return None;
+        }
+        // Words of four bytes, each a number as this computer writes one.
+        let mut bytes = Vec::new();
+        for word in address.as_bytes().chunks(8) {
+            let word = u32::from_str_radix(std::str::from_utf8(word).ok()?, 16).ok()?;
+            bytes.extend(word.to_ne_bytes());
+        }
+        let address = match <[u8; 4]>::try_from(bytes.as_slice()) {
+            Ok(four) => IpAddr::from(four),
+            Err(_) => IpAddr::from(<[u8; 16]>::try_from(bytes).ok()?),
+        };
+        let address = address.to_string();
+        let loopback = is_loopback(&address);
+        Some(Listener::new(port, address, loopback, None, None))
+    };
+    table.lines().skip(1).filter_map(one).collect()
+}
+
 /// Read all of `pipe` on a thread of its own, so that a full pipe never holds lsof up.
 fn read_all(mut pipe: impl std::io::Read + Send + 'static) -> Reader {
     std::thread::spawn(move || {
@@ -172,6 +217,27 @@ mod tests {
         assert_eq!(found[0].port, port);
         assert!(!found[0].loopback);
         assert_eq!(listening(&[quiet]).expect("looked up"), Vec::new());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_kernel_lists_who_listens_and_where() {
+        let held = |address: &str| std::net::TcpListener::bind((address, 0)).expect("listener");
+        let (near, open) = (held("127.0.0.1"), held("0.0.0.0"));
+        let port = |of: &std::net::TcpListener| of.local_addr().expect("address").port();
+        let found = listened_on(&[port(&near), port(&open)]).expect("looked up");
+        let is_near = |port| {
+            found
+                .iter()
+                .find(|it| it.port == port)
+                .expect("it")
+                .loopback
+        };
+        assert!(is_near(port(&near)) && !is_near(port(&open)), "{found:?}");
+        let table = "head\n 0: 00000000000000000000000001000000:1451 0:0 0A x\n\
+                      1: 0100007F:1451 0100007F:1 01 x\n";
+        let found = in_table(table, &[0x1451]);
+        assert_eq!((found.len(), found[0].address.as_str()), (1, "::1"));
     }
 
     #[test]

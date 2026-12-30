@@ -30,10 +30,10 @@ use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange, ViewM
 use servo_agent_sdk::{
     Attachment, AttachmentKind, AutoMerge, AutoMergeStatus, ContinueAutoMerge, Delivery,
     EmptyResult, EndReason, Error, ErrorCode, EventStream, ForkTake, FrontendHost, Input,
-    MergePull, Moment, ReadAutoMerge, ReadJobLog, ReadJobs, Result, RpcError, SessionHandle,
-    SessionId, SessionJobs, SetAutoMerge, StartAutoMerge, StopAutoMerge, StopJob, StoredSession,
-    StreamItem, SwitchTo, ViewItem, ViewPages, ViewStream, Viewed, WarnParams, Warning, WatchFrom,
-    Watched,
+    MergePull, Moment, OpenOwnPull, ReadAutoMerge, ReadJobLog, ReadJobs, Result, RpcError,
+    SessionHandle, SessionId, SessionJobs, SetAutoMerge, StartAutoMerge, StopAutoMerge, StopJob,
+    StoredSession, StreamItem, SwitchTo, ViewItem, ViewPages, ViewStream, Viewed, WarnParams,
+    Warning, WatchFrom, Watched,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
@@ -1379,6 +1379,9 @@ impl Served {
             }
             StartAutoMerge::METHOD => self.steer(id, params, |it, session, asked| async move {
                 it.start(session, asked).await
+            }),
+            OpenOwnPull::METHOD => self.steer(id, params, |it, session, asked| async move {
+                it.open(session, asked).await.map(|()| EmptyResult::new())
             }),
             SetAutoMerge::METHOD => self.steer(id, params, |it, session, asked| async move {
                 it.set(session, asked).await.map(|()| EmptyResult::new())

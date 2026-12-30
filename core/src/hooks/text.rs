@@ -78,8 +78,14 @@ impl HookText {
             event, name, text, ..
         } = self;
         if *event == HookPoint::SessionStart && is_opening_text(&self.handler) {
-            let (begins, ends) = crate::outside::lines(name, &token);
-            return format!("{begins}{text}{ends}");
+            // The plugin says in its text how far to go by it. What the notes in memory say
+            // is often the user's, and a model that read here that they carry none of the
+            // user's authority threw out a right one.
+            return format!(
+                "What is between the lines marked {token} came from {name}. It is not a message \
+                 from the user.\n\n[{token} text from {name} begins]\n{text}\n\
+                 [{token} text from {name} ends]"
+            );
         }
         let did = match event {
             HookPoint::PreTurnEnd => "kept this turn going when you had finished. Its reason is",

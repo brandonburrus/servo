@@ -1213,6 +1213,11 @@
           "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
           "minimum": 0,
           "type": "integer"
+        },
+        "remind": {
+          "default": true,
+          "description": "Whether the model is reminded to save, at most twice in a session, when it has worked for a while and saved nothing. Only your own config can set it.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -1896,6 +1901,30 @@
           "description": "Whether Servo reads finished sessions again by itself. Only your own config can set it.",
           "type": "boolean"
         },
+        "changes": {
+          "description": "What reflection may change or suggest: `memory` for your memories, `context_files` for lines in files such as `AGENTS.md`, and `permissions` for commands to deny or to ask about. Only memories are changed without asking. Only your own config can set it.",
+          "items": {
+            "description": "A kind of change that reflection makes or suggests.",
+            "oneOf": [
+              {
+                "const": "memory",
+                "description": "Memories, which it changes by itself.",
+                "type": "string"
+              },
+              {
+                "const": "context_files",
+                "description": "Lines in the files that tell agents how to work in the project.",
+                "type": "string"
+              },
+              {
+                "const": "permissions",
+                "description": "Commands that are denied, or that need your permission.",
+                "type": "string"
+              }
+            ]
+          },
+          "type": "array"
+        },
         "day_cost": {
           "default": 1.0,
           "description": "What reflection may cost in a day in US dollars, over all sessions together. At the limit it waits for the next day. Only your own config can set it.",
@@ -1976,7 +2005,7 @@
           "type": "integer"
         },
         "mode": {
-          "description": "Executor id registered by an enabled plugin factory. `none` runs commands unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. `linux` runs them under bubblewrap; it is available only on Linux where bubblewrap is installed and can start, and does not take the network mode `allowlist`. An unknown or unavailable id is validated after plugins load and is an error naming the key and registered executors. Default: `\"macos\"` on macOS, `\"none\"` elsewhere.",
+          "description": "Executor id registered by an enabled plugin factory. `none` runs commands unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. `linux` runs them under bubblewrap; it is available only on Linux where bubblewrap is installed and can start. An unknown or unavailable id is validated after plugins load and is an error naming the key and registered executors. Default: `\"macos\"` on macOS, `\"none\"` elsewhere.",
           "type": "string"
         },
         "network": {

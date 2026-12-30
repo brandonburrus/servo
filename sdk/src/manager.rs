@@ -1254,6 +1254,14 @@ pub trait SessionSurfaces: Send + Sync + 'static {
         let _ = cwd;
         crate::ModelNames::default()
     }
+    /// The branch that the folder `cwd` of a session on another [machine](crate::Machine) is
+    /// on, as far as that is known. It answers at once, so a frontend can ask in its loop.
+    ///
+    /// For a session of this machine a frontend looks itself.
+    fn branch(&self, cwd: &Path) -> Option<String> {
+        let _ = cwd;
+        None
+    }
     /// The slash commands of the plugins an open session loaded.
     ///
     /// A frontend that switches sessions routes to these, because the plugin

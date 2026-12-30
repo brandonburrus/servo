@@ -11,7 +11,7 @@ use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::protocol::ContextUse;
 use servo_agent_sdk::{
     COST_UNITS_PER_USD, PermissionMode, Row, RowEntry, RowPart, RowTemplate, RowValue, Rows, Usage,
-    format_usd,
+    display_safe, format_usd,
 };
 
 use crate::app::App;
@@ -61,6 +61,8 @@ pub(crate) struct Facts {
     /// The folder as a person reads it, and as a program opens it.
     pub(crate) cwd: String,
     pub(crate) folder: String,
+    /// The machine it is on, when that is another one.
+    pub(crate) machine: Option<String>,
     pub(crate) branch: Option<String>,
     pub(crate) about: About,
     pub(crate) vim: Option<&'static str>,
@@ -115,6 +117,7 @@ impl Facts {
                 .folder()
                 .map(|folder| folder.display().to_string())
                 .unwrap_or_default(),
+            machine: app.machine.as_ref().map(|it| it.name.clone()),
             branch: app.branch.clone(),
             about: app.about.clone(),
             vim: app.editing_label(),
@@ -156,7 +159,13 @@ impl Facts {
         let near = |much: bool| if much { Role::Warn } else { Role::Dim };
         let usage = self.usage;
         match value {
-            RowValue::Cwd => dim(Some(self.cwd.clone())),
+            RowValue::Cwd => {
+                let machine = self.machine.as_ref().filter(|_| !self.cwd.is_empty());
+                let machine = machine.map(|name| format!("{}:", display_safe(name)));
+                let mut words = plain(machine, Role::Steer);
+                words.extend(dim(Some(self.cwd.clone())));
+                words
+            }
             RowValue::Branch => match &self.branch {
                 Some(branch) => vec![
                     Word::new(format!("{BRANCH} "), Role::Accent),

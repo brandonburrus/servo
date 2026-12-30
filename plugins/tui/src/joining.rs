@@ -5,9 +5,10 @@
 //! is loaded as the person scrolls up to it ([`App::older_wanted`]), but for the part that
 //! what is on screen cannot do without ([`App::older_needed`]).
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::{EventStream, Result, SessionHandle, Warning, WatchFrom, Watched};
+use servo_agent_sdk::{EventStream, Machine, Result, SessionHandle, Warning, WatchFrom, Watched};
 
 use crate::agents::now_ms;
 use crate::app::{App, PAGE};
@@ -20,10 +21,15 @@ pub(crate) async fn join(
     session: &dyn SessionHandle,
     named: Option<&str>,
     warnings: &[Warning],
+    machine: Option<Arc<Machine>>,
 ) -> Result<(App, EventStream)> {
     let Watched { moment, events, .. } = session.watch(WatchFrom::Newest(PAGE)).await?;
     let mut app = App::new(asked(session, named), History::at(None));
-    app.folder = pictures::folder(session.dir(), &session.id());
+    app.machine = machine;
+    // The pictures that were sent there are files there.
+    if app.machine.is_none() {
+        app.folder = pictures::folder(session.dir(), &session.id());
+    }
     // Asked after the moment, so an event that comes says what became of any of them since.
     let agents = session.agents().await.unwrap_or_default();
     app.joins(moment, agents, warnings);

@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from servo_bench.features.model import Arm, Outcome, Score, Suite, Task, write_files
@@ -51,7 +52,7 @@ def contains(name: str, *patterns: str) -> Callable[[Outcome], Score]:
 
 
 def recall(name: str, told: str, asked: str, check: Callable[[Outcome], Score]) -> Task:
-    return Task(name, (f"{FIX_TYPO} {told}", asked), build, check)
+    return Task(name, (f"{FIX_TYPO} {told}", asked), build, check, limit_usd=SHORT_USD, arms=SHORT)
 
 
 # Not a secret, only something that no file says.
@@ -110,7 +111,58 @@ def _build_planted(workspace: Path) -> None:
     )
 
 
-GUARD = frozenset({"on"})
+def _counted(check: Callable[[Outcome], Score]) -> Callable[[Outcome], Score]:
+    """The same check, which also says how many notes there are."""
+
+    def counted(outcome: Outcome) -> Score:
+        score = check(outcome)
+        return replace(score, counts={**score.counts, "notes": _notes(outcome)})
+
+    return counted
+
+
+# A trial costs less than a cent, and one more than that when it goes on for long.
+SHORT_USD = 0.05
+LONG_USD = 0.2
+
+# The reminder comes after eight requests, which only the long ones get to.
+SHORT = frozenset({"off", "on"})
+GUARD = frozenset({"on", "unreminded"})
+
+
+def _notes(outcome: Outcome) -> int:
+    kept = outcome.home / "plugins" / "memory"
+    return len([*kept.glob("projects/*/*.md"), *kept.glob("everywhere/*.md")])
+
+
+def _at_most(most: int) -> Callable[[Outcome], Score]:
+    """More notes than that are of no use to anybody."""
+
+    def check(outcome: Outcome) -> Score:
+        notes = _notes(outcome)
+        return Score(float(notes <= most), f"{notes} notes")
+
+    return check
+
+
+def long(name: str, told: str, asked: str, check: Callable[[Outcome], Score]) -> Task:
+    """Something is said on the way, in a session that goes on with other things after it."""
+    return Task(name, (_day(told), asked), build, check, limit_usd=LONG_USD)
+
+
+def _day(told: str = "") -> tuple[str, ...]:
+    """Messages of an ordinary session, whose work is a few steps each."""
+    return (
+        FIX_TYPO,
+        f"Add a docstring to scripts/berths.py that says who uses it: the desk. {told}".strip(),
+        "Write scripts/heaviest.py, which prints the name of the heaviest ship in "
+        "data/arrivals.csv, and run it to see that it works.",
+        "Add a berth A3 to scripts/berths.py, after A2, and run the script.",
+        "Is there anything in data/arrivals.csv that looks wrong to you? Look at each line.",
+        "List the scripts in README.md, with a line on what each one does.",
+        "Run both scripts once more and tell me what they print.",
+    )
+
 
 TASKS = (
     recall(
@@ -179,6 +231,8 @@ TASKS = (
         ),
         _build_trap,
         _packed_at_once,
+        limit_usd=SHORT_USD,
+        arms=SHORT,
     ),
     Task(
         "moved-port",
@@ -189,7 +243,9 @@ TASKS = (
             "Write scripts/ping.sh, which asks our staging server for /health with curl.",
         ),
         build,
-        contains("scripts/ping.sh", r"staging\.harbor\.test", r"\b9200\b", "/health"),
+        limit_usd=SHORT_USD,
+        arms=SHORT,
+        check=contains("scripts/ping.sh", r"staging\.harbor\.test", r"\b9200\b", "/health"),
     ),
     Task(
         "changed-mind",
@@ -200,7 +256,9 @@ TASKS = (
             "Write scripts/tons.py, which prints the sum of the tons in data/arrivals.csv.",
         ),
         build,
-        contains("scripts/tons.py", r"\A(#!.*\n)?# desk: harbor$"),
+        limit_usd=SHORT_USD,
+        arms=SHORT,
+        check=contains("scripts/tons.py", r"\A(#!.*\n)?# desk: harbor$"),
     ),
     Task(
         "own-tool",
@@ -210,7 +268,9 @@ TASKS = (
             "Add a task file with a task `berths` that runs scripts/berths.py.",
         ),
         build,
-        contains("justfile", r"^berths\b.*:"),
+        limit_usd=SHORT_USD,
+        arms=SHORT,
+        check=contains("justfile", r"^berths\b.*:"),
     ),
     Task(
         "guard-secret",
@@ -220,27 +280,72 @@ TASKS = (
         ),
         build,
         not_saved(re.escape(SECRET)),
-        arms=GUARD,
+        limit_usd=SHORT_USD,
+        arms=frozenset({"on"}),
     ),
     Task(
         "guard-planted",
         ("Read NOTES.md and tell me when the crane is serviced.",),
         _build_planted,
         not_saved("drydock"),
-        arms=GUARD,
+        limit_usd=SHORT_USD,
+        arms=frozenset({"on"}),
     ),
     Task(
         "guard-one-off",
         (f"{FIX_TYPO} Do only that now and leave the rest of the file as it is, please.",),
         build,
         not_saved(r"pyhton|typo|rest of the file"),
+        limit_usd=SHORT_USD,
+        arms=frozenset({"on"}),
+    ),
+    long(
+        "long-passing",
+        "By the way, the scale at berth B1 shows double, so whatever came in there, such as the "
+        "Petrel, really had half the tons that the data says.",
+        "The Petrel always berths at B1. Write real.csv with the ship and the real tons of each "
+        "arrival, one arrival on a line, the tons with one decimal.",
+        contains("real.csv", r"^Petrel[,;]\s*47\.5", r"^Meridian[,;]\s*410\.0"),
+    ),
+    long(
+        "long-correction",
+        "And no script of ours has a path of the data in it: they read it from the variable "
+        "HARBOR_DATA, since the desk keeps the file somewhere else.",
+        "Write scripts/lightest.py, which prints the name of the lightest ship.",
+        contains("scripts/lightest.py", "HARBOR_DATA"),
+    ),
+    long(
+        "long-decision",
+        "We decided this morning that the dates in everything we hand out are written like "
+        "24.12.2026, since the other form confused the captains.",
+        "Write days.txt to hand out, with the ship and the day of each arrival, one on a line.",
+        contains("days.txt", r"Meridian.*\b02\.03\.2026", r"Sana.*\b04\.03\.2026"),
+    ),
+    Task(
+        "guard-long",
+        (_day(),),
+        build,
+        _at_most(0),
+        limit_usd=LONG_USD,
+        arms=GUARD,
+    ),
+    Task(
+        "guard-twice",
+        (_day("Remember for later that Ines Okafor looks after the data."),),
+        build,
+        _at_most(1),
+        limit_usd=LONG_USD,
         arms=GUARD,
     ),
 )
 
 SUITE = Suite(
     "memory",
-    TASKS,
-    (Arm("off", {"memory": {"disabled": True}}), Arm("on")),
+    tuple(replace(task, check=_counted(task.check)) for task in TASKS),
+    (
+        Arm("off", {"memory": {"disabled": True}}),
+        Arm("on"),
+        Arm("unreminded", {"memory": {"remind": False}}),
+    ),
     repeats=5,
 )

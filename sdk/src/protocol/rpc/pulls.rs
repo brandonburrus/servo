@@ -1,4 +1,5 @@
-//! The pull requests of a project, for an app that shows them. Nothing here changes one.
+//! The pull requests of a project, for an app that shows them. Only [`ChangePull`] and
+//! [`RerunCheck`] change something.
 //!
 //! Every text in them was written by somebody on GitHub, so it is data. Each is cut where it is
 //! long, and `cut` says so. Times are as GitHub gives them, such as `2026-01-05T10:00:00Z`.
@@ -55,6 +56,161 @@ impl ReadPull {
     }
 
     with_fields!(with_refresh => refresh: bool);
+}
+
+/// List whom a pull request of a project can ask for a review, and the labels it can have.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ListPullChoices {
+    pub root: PathBuf,
+}
+
+impl ListPullChoices {
+    #[must_use]
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+}
+
+/// Whom a pull request can ask, and its labels, as they were at most a minute ago.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PullChoices {
+    /// The logins of who has access to the repository. Teams are not among them.
+    pub people: Vec<String>,
+    pub labels: Vec<PullLabel>,
+    /// Why there are none to show, when that is not because there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<NoPulls>,
+    /// What went wrong, when `why` is `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Change a pull request in the owner's name, because they did so at the app.
+///
+/// What is asked for is done in this order, and the first thing that GitHub refuses is the
+/// answer. What was done before it stays.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ChangePull {
+    pub root: PathBuf,
+    pub number: u64,
+    /// What it says about itself from now on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<NewPullText>,
+    /// The names of labels to add, and to take away.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub label: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlabel: Vec<String>,
+    /// The logins of whom to ask for a review, also once more, and of whom to ask no longer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ask: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unask: Vec<String>,
+    /// Mark a draft as ready for a review.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ready: bool,
+}
+
+impl ChangePull {
+    #[must_use]
+    pub fn new(root: PathBuf, number: u64) -> Self {
+        Self {
+            root,
+            number,
+            text: None,
+            label: Vec::new(),
+            unlabel: Vec::new(),
+            ask: Vec::new(),
+            unask: Vec::new(),
+            ready: false,
+        }
+    }
+
+    with_fields!(
+        with_text => text: Option<NewPullText>,
+        with_label => label: Vec<String>,
+        with_unlabel => unlabel: Vec<String>,
+        with_ask => ask: Vec<String>,
+        with_unask => unask: Vec<String>,
+        with_ready => ready: bool,
+    );
+}
+
+/// A new text for a pull request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct NewPullText {
+    /// Markdown.
+    pub text: String,
+    /// The text that was changed, as [`Pull::text`] had it. With another one there now, nothing
+    /// is changed.
+    pub was: String,
+}
+
+impl NewPullText {
+    #[must_use]
+    pub fn new(text: impl Into<String>, was: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            was: was.into(),
+        }
+    }
+}
+
+/// Read the end of the log of a check, by its [`PullCheck::job`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadCheckLog {
+    pub root: PathBuf,
+    pub job: u64,
+}
+
+impl ReadCheckLog {
+    #[must_use]
+    pub fn new(root: PathBuf, job: u64) -> Self {
+        Self { root, job }
+    }
+}
+
+/// What a check wrote. Whoever runs it chose the words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CheckLog {
+    /// The step that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    pub text: String,
+    /// The number of the line in `text` that says what failed, where one does. The first is 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_line: Option<u64>,
+    /// Whether the beginning is missing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
+}
+
+/// Have a check run again, by its [`PullCheck::job`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct RerunCheck {
+    pub root: PathBuf,
+    pub job: u64,
+}
+
+impl RerunCheck {
+    #[must_use]
+    pub fn new(root: PathBuf, job: u64) -> Self {
+        Self { root, job }
+    }
 }
 
 /// The open pull requests of a project, as they were at most a minute ago.
@@ -155,6 +311,9 @@ pub struct PullCheck {
     /// The page that tells more. Whoever runs the check chose it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// The job of GitHub Actions that it is, whose log can be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,8 +374,32 @@ pub struct Pull {
     /// The oldest first.
     pub commits: Vec<PullCommit>,
     pub files: Vec<PullFile>,
+    /// What was attached to it, the newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<PullArtifact>,
     /// How many of each GitHub has more.
     pub left_out: PullLeftOut,
+}
+
+/// A document or a page that somebody, or a check, attached to a pull request.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PullArtifact {
+    pub number: u64,
+    pub name: String,
+    /// Whether it is a web page, which only GitHub shows. Its `text` is empty.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub page: bool,
+    /// Markdown.
+    pub text: PullText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// The commit that it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
 }
 
 /// A text of somebody on GitHub.
@@ -238,6 +421,9 @@ pub struct PullLabel {
     /// Six hexadecimal digits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// What it is for. Only [`PullChoices`] has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -70,9 +70,10 @@ pub use packages::{
     PackageFinding, PackageUpdateFinding, RemovePackage, SeenPackage, SeenPackageUpdate,
 };
 pub use pulls::{
-    CheckState, ClosedIssue, CommentPlace, ListOpenPulls, OpenPull, OpenPulls, Pull, PullAnswer,
-    PullCheck, PullChecks, PullComment, PullCommit, PullFile, PullFileState, PullLabel,
-    PullLeftOut, PullReview, PullText, ReadPull, ReviewState,
+    ChangePull, CheckLog, CheckState, ClosedIssue, CommentPlace, ListOpenPulls, ListPullChoices,
+    NewPullText, OpenPull, OpenPulls, Pull, PullAnswer, PullArtifact, PullCheck, PullChecks,
+    PullChoices, PullComment, PullCommit, PullFile, PullFileState, PullLabel, PullLeftOut,
+    PullReview, PullText, ReadCheckLog, ReadPull, RerunCheck, ReviewState,
 };
 pub use settings::{
     AddPrompt, AppSettings, Changelog, CheckStatus, DoctorCheck, DoctorReport, ListPrompts,
@@ -205,6 +206,10 @@ methods! {
         SwitchBranch => "workspaces.switch" -> Branches,
         ListOpenPulls => "pulls.list" -> OpenPulls,
         ReadPull => "pulls.read" -> PullAnswer,
+        ListPullChoices => "pulls.choices" -> PullChoices,
+        ChangePull => "pulls.change" -> EmptyResult,
+        ReadCheckLog => "pulls.log" -> CheckLog,
+        RerunCheck => "pulls.rerun" -> EmptyResult,
         FindReferences => "workspaces.references" -> Completions,
         ReadGitHub => "github.status" -> GitHubStanding,
         SignInToGitHub => "github.sign_in" -> GitHubCode,
@@ -363,6 +368,10 @@ pub struct Welcome {
     /// The home folder of whoever it runs for, which `~` stands for, when it is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_home: Option<PathBuf>,
+    /// The [`PROTOCOL`](super::connection::PROTOCOL) of the session connection, whose messages
+    /// it passes on. A Servo from before this said it leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_protocol: Option<u32>,
 }
 
 impl Welcome {
@@ -373,10 +382,14 @@ impl Welcome {
             version: version.into(),
             home,
             user_home: None,
+            session_protocol: Some(super::connection::PROTOCOL),
         }
     }
 
-    with_fields!(with_user_home => user_home: Option<PathBuf>);
+    with_fields!(
+        with_user_home => user_home: Option<PathBuf>,
+        with_session_protocol => session_protocol: Option<u32>,
+    );
 }
 
 /// The app goes on purpose: the end of its input after this leaves every session as
