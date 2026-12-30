@@ -1,4 +1,6 @@
 import type * as Servo from "servo-protocol";
+import { Browser } from "./browser/browser";
+import { FROM, type Mark, Marks, joined, loadFor, readBeside, split } from "./browser/marks";
 import { type Attached, Attachments, type Given } from "./attach";
 import { Branches } from "./branches";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
@@ -9,7 +11,7 @@ import { Find } from "./find";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import { Jobs } from "./jobs";
-import type { How } from "./names";
+import type { How, Name } from "./names";
 import type { Named } from "./mentions";
 import { fitting } from "./offers";
 import { FullOutput } from "./output";
@@ -50,6 +52,8 @@ interface Letter {
   own?: Attachments;
   way: Way;
   attached: Attachments;
+  /** What the owner marked on a page for it. The text says what they said about each. */
+  marks: Mark[];
 }
 
 /** A message that is on its way. `waits` is what it waits for during a turn, and null when it begins one. */
@@ -67,7 +71,7 @@ interface Chosen {
 }
 
 /** The parts of the side panel, in their order. */
-export const TABS = ["Files", "Changes", "Agents"] as const;
+export const TABS = ["Files", "Changes", "Agents", "Browser"] as const;
 export type Tab = (typeof TABS)[number];
 
 /** One session as the app shows it, or one that has not begun. */
@@ -108,6 +112,8 @@ export class Conversation extends Store {
   readonly changes = new Changes(this.inSession);
   readonly branches = new Branches((method, params) => this.server.ask(method, params as Servo.ListBranches & Servo.SwitchBranch), () => this.cwd);
   readonly files: Files;
+  /** What the model and the owner browse beside it, in an app that can. */
+  readonly browser: Browser | null;
   agents: Servo.AgentInfo[] = [];
   readonly jobs = new Jobs(this.inSession);
   /** For the conversation of an agent, the session that has it, and what that calls it. */
@@ -186,6 +192,7 @@ export class Conversation extends Store {
     super();
     this.draft = "";
     this.files = new Files(() => this.server, this.branches, desk.edits, () => this.isWorking);
+    this.browser = desk.views && new Browser(around(this, (isUrgent) => this.showsBrowser(isUrgent)), desk.views, () => this.server);
   }
 
   static fresh(root: string, desk: Desk): Conversation {
@@ -308,6 +315,8 @@ export class Conversation extends Store {
   }
   private wrote(text: string) {
     this.draft = text;
+    this.browser?.marks.look(text);
+    this.browser?.pins();
     this.keepDraft();
     this.changed();
     // A name that is still being typed is not asked for.
@@ -471,7 +480,7 @@ export class Conversation extends Store {
     this.stands({ is: "opening" });
     try {
       const what: Servo.OpenSession = {
-        ...(answers ? { answers } : {}),
+        ...(answers ? { answers } : {}), ...(this.browser ? { browser: true } : {}),
         ...(this.session
           ? { id: this.session }
           : {
@@ -507,7 +516,8 @@ export class Conversation extends Store {
       await this.view(handle);
       this.stands({ is: "open" });
       for (const it of this.within.values()) if (it.viewers) it.look();
-      this.desk.views();
+      this.desk.tellsWhoIsSeen();
+      this.browser?.offer(handle);
       return handle;
     } catch (error) {
       if (this.stage.is !== "needs") {
@@ -622,6 +632,7 @@ export class Conversation extends Store {
 
   /** `servo rpc` is gone, and the host goes on. */
   wasLost() {
+    this.browser?.wasLost();
     this.close();
     this.files.wasLost();
     if (this.stage.is === "open" || this.stage.is === "opening")
@@ -652,6 +663,7 @@ export class Conversation extends Store {
     this.queue = [];
     this.slash.drop();
     this.jobs.drop();
+    this.browser?.isLeft();
     this.keepUnsent();
   }
 
@@ -685,6 +697,7 @@ export class Conversation extends Store {
     if ([...this.within.values()].some((it) => it.viewers || it.isSending)) return;
     // Servo stores no session without a message, so this one would be gone.
     if (this.isBlank) return;
+    if (this.browser?.leaves.length) return;
     if (this.asks.length || this.outbox.length || this.queue.length || this.undo || !this.slash.isIdle) return;
     this.close();
     this.stands({ is: "stored" });
@@ -703,6 +716,10 @@ export class Conversation extends Store {
   // Hearing
 
   asked(method: string, params: unknown, answer: Answering): boolean {
+    if (method === "browser.run" && this.browser) {
+      void this.browser.run(params as Servo.RunBrowser).then(answer);
+      return true;
+    }
     return this.undoing.some((it) => it.undo.asked(method, params, answer)) || this.slash.asked(method, params, answer);
   }
 
@@ -730,6 +747,7 @@ export class Conversation extends Store {
         if (this.inside) for (const it of this.queue) this.wasHeard(it.text);
         return this.changed();
       }
+      case "browser.cancel": return this.browser?.cancel((params as Servo.CancelBrowser).run);
       case "state": return this.standsAs(params as Servo.State);
       case "view.agent": {
         const { agent, change } = params as Servo.AgentViewed;
@@ -754,6 +772,7 @@ export class Conversation extends Store {
   }
 
   private standsAs(state: Servo.State) {
+    this.browser?.knows(state);
     if (state.session) {
       const title = state.session.title ?? this.title;
       const isNamed = title !== this.title;
@@ -788,6 +807,7 @@ export class Conversation extends Store {
         this.keepUnsent();
         this.refresh();
         this.closeIfIdle();
+        this.browser?.marks.ended(state.activity.last_turn?.reason === "completed");
       }
     }
     this.changed();
@@ -830,6 +850,14 @@ export class Conversation extends Store {
     this.tab = tab ?? this.tab;
     this.changed();
   }
+  /** The model opened a page. A panel that the owner closed stays closed, unless it needs them. */
+  private showsBrowser(isUrgent: boolean) {
+    if (isUrgent || this.panel !== false) this.panel = true;
+    if (isUrgent || !this.hasShownBrowser) this.tab = "Browser";
+    this.hasShownBrowser = true;
+    this.changed();
+  }
+  private hasShownBrowser = false;
 
   /** Something ran that can have changed files. */
   filesChanged(): void {
@@ -952,13 +980,55 @@ export class Conversation extends Store {
   }
   /** Whether it has something that is nowhere else. */
   get holdsFiles() {
-    return this.isAttaching || this.attached.some((it) => it.path === null || !!it.excerpt);
+    return this.isAttaching || this.marks.length > 0 || this.attached.some((it) => it.path === null || !!it.excerpt);
   }
   get attachedCount() {
-    return this.attached.length;
+    return this.attached.length + this.marks.length;
+  }
+  /** What the owner marked on a page for the message. */
+  get marks(): Mark[] {
+    return this.browser?.marks.of(this.draft) ?? [];
+  }
+  /** What is marked changed, which the field shows too. */
+  hasMarked() {
+    this.changed();
+  }
+  /** What the page calls what the message at `order` names so. */
+  markedAs(tag: string, order?: number): string | undefined {
+    const known = this.browser?.marks.names.get(tag);
+    if (known || order === undefined) return known;
+    let beside: string | undefined;
+    // The first one after the message is its own.
+    this.transcript.lastBlock((it, at) => {
+      if (at <= order) return null;
+      if (it.kind === "outside" && it.from === FROM) beside = it.message;
+      return undefined;
+    });
+    return beside && readBeside(beside)?.find((it) => it.tag === tag)?.name;
+  }
+  /** Whether the block right before the one at `order` is a message of the owner's. */
+  isBeside(order: number): boolean {
+    return !!this.transcript.lastBlock((it, at) => (at < order ? it.kind === "user" : undefined));
+  }
+
+  /** Put words where the caret is in the field. */
+  puts(words: string) {
+    if (this.putsNames) this.putsNames(words);
+    else this.write(`${this.draft}${/\S$/u.test(this.draft) ? " " : ""}${words}`);
+  }
+  /** Take one of them off the message again. */
+  unmark(it: Mark) {
+    const without = Marks.without(this.draft, it);
+    if (without !== this.draft) this.write(without);
+    this.browser?.marks.drop(it);
   }
   /** What the draft names, to color it. */
-  namedIn = (text: string) => this.attachments.named(text);
+  namedIn = (text: string): Name[] => {
+    const marks = this.browser?.marks.named(text) ?? [];
+    const names = this.attachments.named(text);
+    if (!marks.length) return names;
+    return [...names, ...marks.map((it): Name => ({ ...it, end: it.to, sign: "#", path: text.slice(it.from + 1, it.to), lines: null, isMark: true }))].sort((a, b) => a.from - b.from);
+  };
   /** Files are being read for the draft. */
   get isAttaching() {
     return this.attachments.isReading;
@@ -982,8 +1052,7 @@ export class Conversation extends Store {
     mine.add(given, () => this.draft, (names) => {
       // The message can be gone by now, and then they go with the next one.
       if (mine !== this.attachments) for (const it of mine.of(names)) this.attachments.addAgain(it);
-      if (this.putsNames) this.putsNames(names);
-      else this.write(`${this.draft}${/\S$/u.test(this.draft) ? " " : ""}${names}`);
+      this.puts(names);
     }).then(
       () => {
         if (before === this.refused) this.settles();
@@ -1080,7 +1149,8 @@ export class Conversation extends Store {
   /** Send what is in the field. During a turn, `way` says what becomes of it. */
   send(way: Way = this.usualWay) {
     const text = this.draft.trim();
-    if (!text || text === "!") return;
+    // What was marked says enough by itself.
+    if ((!text && !this.marks.length) || text === "!") return;
     if (this.inside) {
       if (isShell(text) || COMMAND.test(text))
         return this.say(new Problem("Commands run in the session", "Go back to it, or begin the message with a word.", "warning"));
@@ -1103,13 +1173,18 @@ export class Conversation extends Store {
     this.settles();
     this.attachments = this.noneYet();
     this.wrote("");
+    this.browser?.giveAllBack();
     if (isShell(text)) return void this.shell(text.slice(1).trim());
     const command = COMMAND.exec(text)?.[0];
     if (command) {
       this.ofCommand = own;
       return this.run(command.slice(1), text.slice(command.length));
     }
-    this.post(text, way, own);
+    const marks = this.browser?.marks.take(text) ?? [];
+    this.browser?.marksWith(null);
+    // What Servo did there before is not about these.
+    if (marks.length) for (const { tab } of this.browser!.leaves) if (tab) tab.did = "";
+    this.post(joined(text, marks), way, own, undefined, marks);
   }
   /** What the command that ran last was typed with. */
   private ofCommand: Attachments | null = null;
@@ -1122,7 +1197,7 @@ export class Conversation extends Store {
   }
 
   /** Send `text`. The conversation shows `line` until Servo shows it. */
-  private post(text: string, way: Way, own: Attachments, line?: string) {
+  private post(text: string, way: Way, own: Attachments, line?: string, marks: Mark[] = []) {
     if (!this.slash.said?.isWorking) this.slash.hush();
     this.sentCount += 1;
     const { session } = this.inside?.of ?? this;
@@ -1130,10 +1205,10 @@ export class Conversation extends Store {
     // Servo takes a message with an ID it has seen as the same one, so a message that is sent again
     // after a crash is not there twice.
     const attached = line === undefined ? own : own.asArguments(text, line.replace(COMMAND, "").trim());
-    const letter: Letter = { id: `tauri-${crypto.randomUUID()}`, text, way, attached, ...(line ? { line, own } : {}) };
+    const letter: Letter = { id: `tauri-${crypto.randomUUID()}`, text, way, attached, marks, ...(line ? { line, own } : {}) };
     this.outbox.push(letter);
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
-    this.sending = [...this.sending, { id: letter.id, text: line ?? text, files: attached.of(text), waits }];
+    this.sending = [...this.sending, { id: letter.id, text: line ?? text, files: [...attached.of(text), ...loadFor(marks).pictures.map((it) => pictureOf(it.name, it.data))], waits }];
     this.changed();
     return this.pump();
   }
@@ -1182,7 +1257,7 @@ export class Conversation extends Store {
         const steers = this.isWorking && letter.way === "steer";
         const load = await this.upload(handle, letter);
         await this.server.askIn(handle, steers ? "steer" : "send", { send_id: letter.id, text: letter.text, ...load });
-        this.sent.set(letter.id, letter.attached);
+        this.sent.set(letter.id, letter);
         this.outbox.shift();
       }
     } catch (error) {
@@ -1212,11 +1287,11 @@ export class Conversation extends Store {
   }
 
   /** What was sent and may still be taken back, by the ID of its message. */
-  private sent = new Map<string, Attachments>();
+  private sent = new Map<string, Letter>();
   readonly pictures = new Pictures((asked) => this.server.ask("sessions.blob", { id: this.session!, ...asked }));
 
   /** Give Servo the files of a message. It takes them once, so each time that it is sent they go again. */
-  private async upload(handle: string, { text, attached }: Letter) {
+  private async upload(handle: string, { text, attached, marks }: Letter) {
     await attached.look(text);
     const { files, excerpts, expand } = attached.loadOf(text);
     const attachments: string[] = [];
@@ -1229,7 +1304,14 @@ export class Conversation extends Store {
       attachments.push(taken.attachment_id);
       this.pictures.put(`sha256:${taken.sha256}`, it);
     }
+    const { beside, pictures } = loadFor(marks);
+    for (const { name, data } of pictures) {
+      const taken = await this.server.askIn(handle, "attachment", { name, data_b64: data });
+      attachments.push(taken.attachment_id);
+      this.pictures.put(`sha256:${taken.sha256}`, pictureOf(name, data));
+    }
     return {
+      ...(beside.length ? { beside } : {}),
       ...(attachments.length ? { attachments } : {}), ...(excerpts.length ? { excerpts } : {}),
       ...(expand.length ? { expand } : {}),
     };
@@ -1240,7 +1322,11 @@ export class Conversation extends Store {
     const { outbox } = this;
     this.outbox = [];
     this.sending = [];
-    for (const it of outbox.reverse()) this.comesBack(it.line ?? it.text, it.own ?? it.attached);
+    for (const it of outbox.reverse()) this.letterBack(it);
+  }
+  private letterBack({ line, text, own, attached, marks }: Letter) {
+    this.browser?.marks.back(marks);
+    this.comesBack(line ?? (marks.length ? split(text).text : text), own ?? attached);
   }
   private comesBack(text: string, own: Attachments) {
     this.wrote(this.attachments.before(this.draft, text, own));
@@ -1302,12 +1388,15 @@ export class Conversation extends Store {
       this.sent.delete(id);
       if (!mine) {
         const own = this.noneYet();
-        return this.comesBack(own.took(it), own);
+        const { text, notes } = split(it.text);
+        const isHere = this.browser?.marks.took(it.beside ?? [], notes);
+        return this.comesBack(own.took(isHere ? { ...it, text } : it), own);
       }
       // The files are here, and they are given to Servo again when it is sent.
       for (const { attachment_id } of it.attachments ?? [])
         if (this.handle) this.server.callIn(this.handle, "attachment.release", { attachment_id }, () => {});
-      this.comesBack(it.text, mine);
+      this.browser?.marks.back(mine.marks);
+      this.comesBack(mine.marks.length ? split(it.text).text : it.text, mine.attached);
     });
   }
 
@@ -1460,6 +1549,17 @@ export const isLive = (it: Servo.AgentInfo) => it.state === "running" || it.stat
 /** The agents that `id` is below, the first one first. */
 export const aboveOf = (id: string, agents: Servo.AgentInfo[]) =>
   agents.filter((it) => id.startsWith(`${it.id}.`)).sort((a, b) => a.id.length - b.id.length);
+/** What its browser needs to know of `at`, as it is at that time. */
+const pictureOf = (name: string, data: string): Attached => ({ tag: `@${name}`, name, path: null, is: "picture", data, media: "image/png" });
+
+const around = (at: Conversation, shows: (isUrgent: boolean) => void) => ({
+  shows,
+  get session() { return at.session; },
+  get root() { return at.root; },
+  get handle() { return at.handle; },
+  get draft() { return at.draft; },
+  marked: () => at.hasMarked(),
+});
 
 /** What costs something, or fills the context. */
 const ASKS_AFTER = new Set(["reply", "command", "turn_end", "agent", "note"]);

@@ -1,0 +1,149 @@
+use std::io;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Mutex;
+use std::task::{Context, Poll};
+
+use servo_agent_sdk::testing::FakeSession;
+use servo_agent_sdk::{
+    Audience, BrowserDone, BrowserSurface, Command, CommandEffect, CommandIo, HostContext,
+    Invocation, RunBrowser, SessionOps,
+};
+use tokio::io::AsyncWrite;
+
+use super::*;
+use crate::browser::BrowserCommand;
+
+#[derive(Clone, Default)]
+struct Capture(Arc<Mutex<Vec<u8>>>);
+
+impl Capture {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+impl AsyncWrite for Capture {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Poll::Ready(Ok(buf.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// An app that answers each line with the line.
+struct App;
+
+#[async_trait]
+impl BrowserSurface for App {
+    async fn run(&self, run: RunBrowser) -> Result<BrowserDone> {
+        let said = format!("{} in {}\n", run.args.join("|"), run.cwd);
+        Ok(BrowserDone::new(2, said, "wrong\n"))
+    }
+
+    fn cancel(&self, _: u64) {}
+}
+
+async fn ran(link: &BrowserLink, session: Option<Arc<dyn SessionOps>>) -> (i32, String, String) {
+    let args = ["type", "e1", "two words"].map(str::to_owned).to_vec();
+    let mut invocation = Invocation::new(args, PathBuf::from("/work"));
+    invocation.session = session;
+    let (out, err) = (Capture::default(), Capture::default());
+    let io = CommandIo::new(out.clone(), err.clone());
+    let code = BrowserCommand(link.clone()).invoke(invocation, io).await;
+    (code.expect("it answers"), out.text(), err.text())
+}
+
+fn session() -> Option<Arc<dyn SessionOps>> {
+    Some(Arc::new(FakeSession::new(|_| {
+        unreachable!("nothing asks for a snapshot")
+    })))
+}
+
+async fn commands(host: HostContext) -> Vec<String> {
+    let mut registry = Registry::new(ID);
+    let config = PluginConfig::default().with_host(host);
+    let plugin = plugin();
+    plugin
+        .register(&mut registry, &config)
+        .await
+        .expect("it registers");
+    let there = registry.into_contributions();
+    there
+        .commands()
+        .iter()
+        .map(|it| it.spec().name.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_command_is_there_only_when_an_app_offers_a_browser() {
+    assert!(commands(HostContext::new()).await.is_empty());
+    let none = HostContext::new().with_extension(BrowserLink::default());
+    assert!(commands(none).await.is_empty());
+    let offered = HostContext::new().with_extension(BrowserLink::offered());
+    assert_eq!(commands(offered).await, ["browser"]);
+}
+
+#[tokio::test]
+async fn a_line_goes_to_the_app_as_it_is_and_so_does_what_it_says() {
+    let link = BrowserLink::offered();
+    let (_app, _) = link.attach(Arc::new(App));
+    let (code, out, err) = ran(&link, session()).await;
+    assert_eq!((code, err.as_str()), (2, "wrong\n"));
+    assert_eq!(out, "type|e1|two words in /work\n");
+}
+
+#[tokio::test]
+async fn it_says_when_there_is_nothing_to_use() {
+    let link = BrowserLink::offered();
+    let (code, _, err) = ran(&link, session()).await;
+    assert_eq!(code, 1);
+    assert_eq!(
+        err,
+        "error: the browser is in the Servo app for Mac, which is not running\n\
+         hint: ask the user to open it\n"
+    );
+    let (code, _, err) = ran(&link, None).await;
+    assert_eq!(
+        (code, err.as_str()),
+        (1, "error: browser works only in a session\n")
+    );
+}
+
+#[tokio::test]
+async fn only_the_model_s_own_line_can_use_it() {
+    let command = BrowserCommand(BrowserLink::offered());
+    let line =
+        |words: &[&str]| -> Vec<_> { words.iter().map(|it| Some((*it).to_owned())).collect() };
+    assert!(command.has_model_only() && command.honors_read_only());
+    assert!(command.model_only(&line(&["open", "a.example"])));
+    assert!(command.model_only(&[None]));
+    assert!(!command.model_only(&line(&["--help"])));
+    assert!(!command.model_only(&line(&["open", "--help"])));
+    assert_eq!(command.audience(), Audience::Coordinator);
+    assert_eq!(command.effect(&[]).await, CommandEffect::Session);
+}
+
+#[test]
+fn every_subcommand_has_a_page_that_starts_with_how_it_is_used() {
+    for (name, help) in pages::PAGES {
+        assert!(
+            help.starts_with(&format!("usage: browser {name}")),
+            "{name}"
+        );
+        let listed = pages::HELP.split(['|', ' ', '\n']).any(|word| word == name);
+        assert!(listed, "{name} is not in the help of the command");
+    }
+}

@@ -1,4 +1,4 @@
-//! A request to grant something the sandbox keeps out of reach: today, a job
+//! A request to grant something the sandbox keeps out of reach, such as a job
 //! listening on a local port.
 //!
 //! Each request waits in the conversation's queue and the first is drawn in the
@@ -15,13 +15,15 @@ use super::{Action, App, Conversation, Standing, holds_through_approval};
 use crate::keymap::{KeyAction, Keymap};
 use crossterm::event::KeyEvent;
 
-/// What each choice answers, in the order they are drawn.
-const CHOICES: [(&str, GrantDecision); 4] = [
-    ("No", GrantDecision::Deny),
-    ("Yes, once", GrantDecision::Once),
-    ("Yes, for this session", GrantDecision::Session),
-    ("Yes, always in this project", GrantDecision::Project),
-];
+/// What the choice for `decision` says.
+fn said(decision: GrantDecision) -> &'static str {
+    match decision {
+        GrantDecision::Once => "Yes, once",
+        GrantDecision::Session => "Yes, for this session",
+        GrantDecision::Project => "Yes, always in this project",
+        _ => "No",
+    }
+}
 
 /// One grant request waiting in the prompt slot.
 pub(crate) struct Grant {
@@ -29,6 +31,8 @@ pub(crate) struct Grant {
     /// The question and choices, drawn as the startup question is. Its `question`
     /// is what is asked and its `detail` is the command, when there is one.
     pub(crate) question: StartupQuestion,
+    /// What each choice answers, in the order they are drawn.
+    decisions: &'static [GrantDecision],
     /// The label of the agent that asks, when one below the session did.
     pub(crate) agent: Option<String>,
     /// The choice selected, which starts on `No`.
@@ -40,7 +44,10 @@ pub(crate) struct Grant {
 impl Grant {
     pub(crate) fn new(id: GrantId, request: GrantRequest, agent: Option<AskingAgent>) -> Self {
         let question = safe_line(&request.question());
-        let detail = request.detail().map(safe_line).unwrap_or_default();
+        let detail = request
+            .detail()
+            .map(|it| safe_line(&it))
+            .unwrap_or_default();
         let agent = agent.and_then(|agent| {
             let label = safe_line(&agent.label);
             let label = match label.is_empty() {
@@ -49,13 +56,15 @@ impl Grant {
             };
             (!label.is_empty()).then_some(label)
         });
-        let choices = CHOICES
+        let decisions = request.choices();
+        let choices = decisions
             .iter()
-            .map(|(choice, _)| (*choice).to_owned())
+            .map(|each| said(*each).to_owned())
             .collect();
         Self {
             id,
             question: StartupQuestion::new(detail, question, choices),
+            decisions,
             agent,
             pick: 0,
             standing: Standing::default(),
@@ -69,19 +78,20 @@ impl Grant {
 
     /// The decision the selected choice answers with.
     pub(crate) fn decision(&self) -> GrantDecision {
-        CHOICES[self.pick.min(CHOICES.len() - 1)].1
+        self.decisions[self.pick.min(self.decisions.len() - 1)]
     }
 
     /// Mark the choice that was clicked. It answers nothing.
     pub(super) fn marks(&mut self, choice: usize) {
         if self.standing.seen() {
-            self.pick = choice.min(CHOICES.len() - 1);
+            self.pick = choice.min(self.decisions.len() - 1);
         }
     }
 
     /// Move the selection, going round at either end as an approval does.
     pub(crate) fn step(&mut self, down: bool) {
-        self.pick = (self.pick + if down { 1 } else { CHOICES.len() - 1 }) % CHOICES.len();
+        let count = self.decisions.len();
+        self.pick = (self.pick + if down { 1 } else { count - 1 }) % count;
     }
 }
 

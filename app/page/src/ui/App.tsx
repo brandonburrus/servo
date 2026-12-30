@@ -96,6 +96,12 @@ export function App({ desk, place, looks, shellAnswered }: {
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
       stop: () => place.view?.stop(), sidebar: () => shut((it) => !it), panel: () => panelIs(!place.conversation?.isPanelOpen),
       changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
+      annotate: () => {
+        const browser = place.conversation?.browser;
+        if (!browser?.canMark) return;
+        browser.marksWith(browser.tool ? null : "element");
+        if (browser.tool) panelIs(true, "Browser");
+      },
       search: () => setFinding((it) => !it), sessions: () => place.openAll(),
       settings: () => desk.takeSettings(),
       find: () => findText(place.view), "find-next": () => place.view?.find.go(1), "find-previous": () => place.view?.find.go(-1),

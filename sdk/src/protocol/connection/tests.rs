@@ -375,6 +375,7 @@ fn a_state_says_what_decides_the_commands() {
         always_refused: vec!["sudo".to_owned()],
         files_enforced: true,
         local_ports: Default::default(),
+        sites: Default::default(),
         reviewer: None,
     };
     shaped(

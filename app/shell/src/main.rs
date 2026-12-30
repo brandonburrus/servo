@@ -1,6 +1,7 @@
 //! The windows around the page. It runs `servo rpc`, keeps a few small files, and shows the menus. What
 //! the page may ask of it is all in `commands`.
 
+mod browser;
 mod commands;
 mod look;
 mod menu;
@@ -11,6 +12,7 @@ mod shell_env;
 use tauri::{Manager, RunEvent, WindowEvent};
 
 fn main() {
+    browser::set_up();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_liquid_glass::init())
@@ -41,6 +43,11 @@ fn main() {
             notices::notify,
             notices::withdraw,
             commands::quit,
+            browser::browser_start,
+            browser::browser_open,
+            browser::browser_send,
+            browser::browser_place,
+            browser::browser_close,
         ])
         .setup(|app| {
             std::thread::spawn(notices::clear);
@@ -74,9 +81,11 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("the app starts")
-        .run(|app, event| {
-            if let RunEvent::Reopen { .. } = event {
+        .run(|app, event| match event {
+            RunEvent::Reopen { .. } => {
                 look::front(app);
             }
+            RunEvent::Exit => browser::stop(),
+            _ => {}
         });
 }

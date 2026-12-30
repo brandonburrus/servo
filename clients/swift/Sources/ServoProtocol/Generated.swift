@@ -152,6 +152,79 @@ extension Servo {
         }
     }
 
+    /// Let a profile of the browser through the proxy, or change what it may reach.
+    ///
+    /// Without a server it is the profile of a project, whose pages load what they like from the
+    /// internet. With one it is that of a server of `session`, whose pages reach only what is in
+    /// `allow`.
+    public struct AdmitBrowser: Codable, Hashable, Sendable {
+        /// Where an earlier `servo rpc` had the proxy. Chromium keeps the one that it was started
+        /// with, so the proxy starts there again.
+        public var address: Swift.String?
+        /// The sites that it may reach, such as `fonts.example.com`, `*.example.com`, or
+        /// `localhost:3000`. For a project only those on this computer or in the local network count.
+        public var allow: [Swift.String]
+        /// The sites that it may not reach, whatever else says so.
+        public var deny: [Swift.String]
+        /// The ports of the session's jobs, which it reaches while that job listens there.
+        public var ports: [Servo.JobPort]
+        /// The root of the project.
+        public var project: Swift.String
+        /// A server of the session, such as `localhost:5173`.
+        public var server: Swift.String?
+        public var session: Servo.SessionId?
+
+        public init(
+            address: Swift.String? = nil,
+            allow: [Swift.String] = [],
+            deny: [Swift.String] = [],
+            ports: [Servo.JobPort] = [],
+            project: Swift.String,
+            server: Swift.String? = nil,
+            session: Servo.SessionId? = nil
+        ) {
+            self.address = address
+            self.allow = allow
+            self.deny = deny
+            self.ports = ports
+            self.project = project
+            self.server = server
+            self.session = session
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case address
+            case allow
+            case deny
+            case ports
+            case project
+            case server
+            case session
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            address = try box.decodeIfPresent(Swift.String.self, forKey: .address)
+            allow = try box.decodeIfPresent([Swift.String].self, forKey: .allow) ?? []
+            deny = try box.decodeIfPresent([Swift.String].self, forKey: .deny) ?? []
+            ports = try box.decodeIfPresent([Servo.JobPort].self, forKey: .ports) ?? []
+            project = try box.decode(Swift.String.self, forKey: .project)
+            server = try box.decodeIfPresent(Swift.String.self, forKey: .server)
+            session = try box.decodeIfPresent(Servo.SessionId.self, forKey: .session)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(address, forKey: .address)
+            if allow != [] { try box.encode(allow, forKey: .allow) }
+            if deny != [] { try box.encode(deny, forKey: .deny) }
+            if ports != [] { try box.encode(ports, forKey: .ports) }
+            try box.encode(project, forKey: .project)
+            try box.encodeIfPresent(server, forKey: .server)
+            try box.encodeIfPresent(session, forKey: .session)
+        }
+    }
+
     /// One drawn `PromptAdornment`.
     public struct Adornment: Codable, Hashable, Sendable {
         public var id: Swift.String
@@ -1168,6 +1241,25 @@ extension Servo {
             case error
             case text
             case title
+        }
+    }
+
+    /// Whether a run may do what it wants. The person is asked when nothing settles it.
+    public struct AskForBrowser: Codable, Hashable, Sendable {
+        public var run: Swift.UInt64
+        public var wants: Servo.GrantRequest
+
+        public init(
+            run: Swift.UInt64,
+            wants: Servo.GrantRequest
+        ) {
+            self.run = run
+            self.wants = wants
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case run
+            case wants
         }
     }
 
@@ -2341,6 +2433,73 @@ extension Servo {
         }
     }
 
+    /// How Chromium gets through the proxy with a profile.
+    public struct BrowserAdmitted: Codable, Hashable, Sendable {
+        /// Where the proxy is, which is the same for every profile.
+        public var address: Swift.String
+        /// By which the proxy knows the profile.
+        public var password: Swift.String
+        /// The name of the profile, which stays the same.
+        public var profile: Swift.String
+
+        public init(
+            address: Swift.String,
+            password: Swift.String,
+            profile: Swift.String
+        ) {
+            self.address = address
+            self.password = password
+            self.profile = profile
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case address
+            case password
+            case profile
+        }
+    }
+
+    /// The answer to an `AskForBrowser`.
+    public struct BrowserAllowed: Codable, Hashable, Sendable {
+        /// `once` is for this run alone.
+        public var decision: Servo.GrantDecision
+        /// The files to give, each where it really is. They are the ones that were checked, so a
+        /// page is given these and not the paths that were asked about.
+        public var files: [Swift.String]
+        /// Why not, for the model.
+        public var reason: Swift.String?
+
+        public init(
+            decision: Servo.GrantDecision,
+            files: [Swift.String] = [],
+            reason: Swift.String? = nil
+        ) {
+            self.decision = decision
+            self.files = files
+            self.reason = reason
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case decision
+            case files
+            case reason
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            decision = try box.decode(Servo.GrantDecision.self, forKey: .decision)
+            files = try box.decodeIfPresent([Swift.String].self, forKey: .files) ?? []
+            reason = try box.decodeIfPresent(Swift.String.self, forKey: .reason)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(decision, forKey: .decision)
+            if files != [] { try box.encode(files, forKey: .files) }
+            try box.encodeIfPresent(reason, forKey: .reason)
+        }
+    }
+
     /// A few words in one colour.
     public struct BrowserCell: Codable, Hashable, Sendable {
         public var text: Swift.String
@@ -2417,6 +2576,123 @@ extension Servo {
             try box.encode(name, forKey: .name)
             if optional != false { try box.encode(optional, forKey: .optional) }
             try box.encodeIfPresent(sorted, forKey: .sorted)
+        }
+    }
+
+    /// What a `browser` command came to.
+    public struct BrowserDone: Codable, Hashable, Sendable {
+        /// 0 when it did what it was asked, 1 when it could not, and 2 for a usage error.
+        public var exit: Swift.Int
+        public var stderr: Swift.String
+        public var stdout: Swift.String
+
+        public init(
+            exit: Swift.Int,
+            stderr: Swift.String = "",
+            stdout: Swift.String = ""
+        ) {
+            self.exit = exit
+            self.stderr = stderr
+            self.stdout = stdout
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case exit
+            case stderr
+            case stdout
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            exit = try box.decode(Swift.Int.self, forKey: .exit)
+            stderr = try box.decodeIfPresent(Swift.String.self, forKey: .stderr) ?? ""
+            stdout = try box.decodeIfPresent(Swift.String.self, forKey: .stdout) ?? ""
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(exit, forKey: .exit)
+            if stderr != "" { try box.encode(stderr, forKey: .stderr) }
+            if stdout != "" { try box.encode(stdout, forKey: .stdout) }
+        }
+    }
+
+    /// The answer to an `OfferBrowser`.
+    public struct BrowserOffered: Codable, Hashable, Sendable {
+        /// The session was started without one, so the model has the command only once the session
+        /// loads its settings again.
+        public var waitsForReload: Swift.Bool
+
+        public init(
+            waitsForReload: Swift.Bool
+        ) {
+            self.waitsForReload = waitsForReload
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case waitsForReload = "waits_for_reload"
+        }
+    }
+
+    public enum BrowserRefusal: RawRepresentable, Codable, Hashable, Sendable {
+        /// It is not on the list of the profile.
+        case notAllowed
+        /// The owner's config denies it.
+        case denied
+        /// It is on this computer or in the local network.
+        case nearby
+        /// What listens there is not the job of the session.
+        case notTheJob
+        /// It is a service that Chromium asks by itself.
+        case chromium
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "not_allowed": self = .notAllowed
+            case "denied": self = .denied
+            case "nearby": self = .nearby
+            case "not_the_job": self = .notTheJob
+            case "chromium": self = .chromium
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .notAllowed: "not_allowed"
+            case .denied: "denied"
+            case .nearby: "nearby"
+            case .notTheJob: "not_the_job"
+            case .chromium: "chromium"
+            case .newer(let word): word
+            }
+        }
+    }
+
+    /// The proxy let a page of a profile not reach a site. It is said once for each site, until what
+    /// the profile may reach changes.
+    public struct BrowserRefused: Codable, Hashable, Sendable {
+        public var profile: Swift.String
+        /// The host with its port.
+        public var site: Swift.String
+        public var why: Servo.BrowserRefusal
+
+        public init(
+            profile: Swift.String,
+            site: Swift.String,
+            why: Servo.BrowserRefusal
+        ) {
+            self.profile = profile
+            self.site = site
+            self.why = why
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case profile
+            case site
+            case why
         }
     }
 
@@ -2721,6 +2997,21 @@ extension Servo {
 
         public init(rawValue: Swift.String) {
             self.rawValue = rawValue
+        }
+    }
+
+    /// Nobody waits for this run any more: stop it.
+    public struct CancelBrowser: Codable, Hashable, Sendable {
+        public var run: Swift.UInt64
+
+        public init(
+            run: Swift.UInt64
+        ) {
+            self.run = run
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case run
         }
     }
 
@@ -6559,7 +6850,7 @@ extension Servo {
                     provider: Swift.String? = nil,
                     reasoningEffort: Servo.ReasoningEffort? = nil,
                     recoveredEvents: Swift.UInt64,
-                    schemaVersion: Swift.Int = 13,
+                    schemaVersion: Swift.Int = 14,
                     servoVersion: Swift.String,
                     systemPromptBlob: Servo.BlobRef,
                     systemPromptLayout: Servo.PromptLayout? = nil,
@@ -6597,7 +6888,7 @@ extension Servo {
                     provider = try box.decodeIfPresent(Swift.String.self, forKey: .provider)
                     reasoningEffort = try box.decodeIfPresent(Servo.ReasoningEffort.self, forKey: .reasoningEffort)
                     recoveredEvents = try box.decode(Swift.UInt64.self, forKey: .recoveredEvents)
-                    schemaVersion = try box.decodeIfPresent(Swift.Int.self, forKey: .schemaVersion) ?? 13
+                    schemaVersion = try box.decodeIfPresent(Swift.Int.self, forKey: .schemaVersion) ?? 14
                     servoVersion = try box.decode(Swift.String.self, forKey: .servoVersion)
                     systemPromptBlob = try box.decode(Servo.BlobRef.self, forKey: .systemPromptBlob)
                     systemPromptLayout = try box.decodeIfPresent(Servo.PromptLayout.self, forKey: .systemPromptLayout)
@@ -6611,7 +6902,7 @@ extension Servo {
                     try box.encodeIfPresent(provider, forKey: .provider)
                     try box.encodeIfPresent(reasoningEffort, forKey: .reasoningEffort)
                     try box.encode(recoveredEvents, forKey: .recoveredEvents)
-                    if schemaVersion != 13 { try box.encode(schemaVersion, forKey: .schemaVersion) }
+                    if schemaVersion != 14 { try box.encode(schemaVersion, forKey: .schemaVersion) }
                     try box.encode(servoVersion, forKey: .servoVersion)
                     try box.encode(systemPromptBlob, forKey: .systemPromptBlob)
                     try box.encodeIfPresent(systemPromptLayout, forKey: .systemPromptLayout)
@@ -7005,6 +7296,9 @@ extension Servo {
             public struct MessageQueued: Codable, Hashable, Sendable {
                 /// The files that came with it.
                 public var attachments: [Servo.ContentPart]
+                /// What came with it and is not its sender's, redacted. Each is an
+                /// `outside.message` once the message is read.
+                public var beside: [Servo.OutsideText]
                 /// Lines of files that the person selected, redacted.
                 public var excerpts: [Servo.Excerpt]
                 /// Where in `text` the person typed the name of a file or a skill, in bytes. What
@@ -7030,6 +7324,7 @@ extension Servo {
 
                 public init(
                     attachments: [Servo.ContentPart] = [],
+                    beside: [Servo.OutsideText] = [],
                     excerpts: [Servo.Excerpt] = [],
                     expand: [Servo.Range_of_uint] = [],
                     from: Swift.String? = nil,
@@ -7041,6 +7336,7 @@ extension Servo {
                     typed: Swift.String? = nil
                 ) {
                     self.attachments = attachments
+                    self.beside = beside
                     self.excerpts = excerpts
                     self.expand = expand
                     self.from = from
@@ -7054,6 +7350,7 @@ extension Servo {
 
                 private enum CodingKeys: Swift.String, CodingKey {
                     case attachments
+                    case beside
                     case excerpts
                     case expand
                     case from
@@ -7068,6 +7365,7 @@ extension Servo {
                 public init(from decoder: any Decoder) throws {
                     let box = try decoder.container(keyedBy: CodingKeys.self)
                     attachments = try box.decodeIfPresent([Servo.ContentPart].self, forKey: .attachments) ?? []
+                    beside = try box.decodeIfPresent([Servo.OutsideText].self, forKey: .beside) ?? []
                     excerpts = try box.decodeIfPresent([Servo.Excerpt].self, forKey: .excerpts) ?? []
                     expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
                     from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
@@ -7082,6 +7380,7 @@ extension Servo {
                 public func encode(to encoder: any Encoder) throws {
                     var box = encoder.container(keyedBy: CodingKeys.self)
                     if attachments != [] { try box.encode(attachments, forKey: .attachments) }
+                    if beside != [] { try box.encode(beside, forKey: .beside) }
                     if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
                     if expand != [] { try box.encode(expand, forKey: .expand) }
                     try box.encodeIfPresent(from, forKey: .from)
@@ -8797,17 +9096,21 @@ extension Servo {
             }
 
             public struct GrantForgotten: Codable, Hashable, Sendable {
-                /// Absent when every session grant was taken back.
+                /// Absent, as `site` is then, when every session grant was taken back.
                 public var port: Swift.Int?
+                public var site: Swift.String?
 
                 public init(
-                    port: Swift.Int? = nil
+                    port: Swift.Int? = nil,
+                    site: Swift.String? = nil
                 ) {
                     self.port = port
+                    self.site = site
                 }
 
                 private enum CodingKeys: Swift.String, CodingKey {
                     case port
+                    case site
                 }
             }
 
@@ -11979,6 +12282,12 @@ extension Servo {
     public enum GrantRequest: Codable, Hashable, Sendable {
         /// This job may listen on these ports of this computer.
         case listen(Listen)
+        /// The model may read, click, and type on this site in the browser of an app.
+        case site(Site)
+        /// The model may run this script in a page of this site.
+        case script(Script)
+        /// The model may give these files to a page of this site.
+        case upload(Upload)
         /// A form that is newer than this app, as it was sent.
         case newer(JSONValue)
 
@@ -12003,6 +12312,65 @@ extension Servo {
             }
         }
 
+        /// The model may read, click, and type on this site in the browser of an app.
+        public struct Site: Codable, Hashable, Sendable {
+            /// Where the model wants to go there.
+            public var address: Swift.String
+            /// The host, with its port when that is not the usual one.
+            public var site: Swift.String
+
+            public init(
+                address: Swift.String,
+                site: Swift.String
+            ) {
+                self.address = address
+                self.site = site
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case address
+                case site
+            }
+        }
+
+        /// The model may run this script in a page of this site.
+        public struct Script: Codable, Hashable, Sendable {
+            public var script: Swift.String
+            public var site: Swift.String
+
+            public init(
+                script: Swift.String,
+                site: Swift.String
+            ) {
+                self.script = script
+                self.site = site
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case script
+                case site
+            }
+        }
+
+        /// The model may give these files to a page of this site.
+        public struct Upload: Codable, Hashable, Sendable {
+            public var files: [Swift.String]
+            public var site: Swift.String
+
+            public init(
+                files: [Swift.String],
+                site: Swift.String
+            ) {
+                self.files = files
+                self.site = site
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case files
+                case site
+            }
+        }
+
         private enum CodingKeys: Swift.String, CodingKey {
             case type
         }
@@ -12011,6 +12379,9 @@ extension Servo {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             switch try box.decode(Swift.String.self, forKey: .type) {
             case "listen": self = .listen(try Listen(from: decoder))
+            case "site": self = .site(try Site(from: decoder))
+            case "script": self = .script(try Script(from: decoder))
+            case "upload": self = .upload(try Upload(from: decoder))
             default: self = .newer(try JSONValue(from: decoder))
             }
         }
@@ -12020,6 +12391,18 @@ extension Servo {
             case .listen(let it):
                 var box = encoder.container(keyedBy: CodingKeys.self)
                 try box.encode("listen", forKey: .type)
+                try it.encode(to: encoder)
+            case .site(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("site", forKey: .type)
+                try it.encode(to: encoder)
+            case .script(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("script", forKey: .type)
+                try it.encode(to: encoder)
+            case .upload(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("upload", forKey: .type)
                 try it.encode(to: encoder)
             case .newer(let it):
                 try it.encode(to: encoder)
@@ -12686,6 +13069,26 @@ extension Servo {
             if more != false { try box.encode(more, forKey: .more) }
             try box.encode(text, forKey: .text)
             if truncated != false { try box.encode(truncated, forKey: .truncated) }
+        }
+    }
+
+    /// A port of this computer that a job of the session was allowed to listen on.
+    public struct JobPort: Codable, Hashable, Sendable {
+        /// The process of the job. What listens there has to belong to it.
+        public var pid: Swift.Int
+        public var port: Swift.Int
+
+        public init(
+            pid: Swift.Int,
+            port: Swift.Int
+        ) {
+            self.pid = pid
+            self.port = port
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case pid
+            case port
         }
     }
 
@@ -15063,6 +15466,13 @@ extension Servo {
         }
     }
 
+    /// This client has a browser that the session's commands can use, for as long as it is
+    /// connected.
+    public struct OfferBrowser: Codable, Hashable, Sendable {
+
+        public init() {}
+    }
+
     /// One model a session could ask.
     public struct OfferedModel: Codable, Hashable, Sendable {
         /// The most tokens a conversation may hold.
@@ -15590,6 +16000,9 @@ extension Servo {
         public var answers: Servo.Answers?
         /// How much it counts that this app has it open.
         public var `as`: Servo.Shown
+        /// Whether this app has a browser for the model, for a host that starts for this. The app
+        /// offers it to each host too, with `OfferBrowser`.
+        public var browser: Swift.Bool
         /// MCP servers of the app, for a host that starts for this. To replace those of one that
         /// runs, and to hear what came of them, the app gives them again with
         /// `GiveServers`.
@@ -15640,12 +16053,14 @@ extension Servo {
         public init(
             answers: Servo.Answers? = nil,
             `as`: Servo.Shown = Servo.Shown.surface,
+            browser: Swift.Bool = false,
             mcpServers: [Servo.GivenServer]? = nil,
             onLost: Servo.OnLost? = nil,
             content: Content
         ) {
             self.answers = answers
             self.as = `as`
+            self.browser = browser
             self.mcpServers = mcpServers
             self.onLost = onLost
             self.content = content
@@ -15654,6 +16069,7 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case answers
             case `as`
+            case browser
             case mcpServers = "mcp_servers"
             case onLost = "on_lost"
         }
@@ -15662,6 +16078,7 @@ extension Servo {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             answers = try box.decodeIfPresent(Servo.Answers.self, forKey: .answers)
             `as` = try box.decodeIfPresent(Servo.Shown.self, forKey: .`as`) ?? Servo.Shown.surface
+            browser = try box.decodeIfPresent(Swift.Bool.self, forKey: .browser) ?? false
             mcpServers = try box.decodeIfPresent([Servo.GivenServer].self, forKey: .mcpServers)
             onLost = try box.decodeIfPresent(Servo.OnLost.self, forKey: .onLost)
             content = try Content(from: decoder)
@@ -15672,6 +16089,7 @@ extension Servo {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encodeIfPresent(answers, forKey: .answers)
             if `as` != Servo.Shown.surface { try box.encode(`as`, forKey: .`as`) }
+            if browser != false { try box.encode(browser, forKey: .browser) }
             try box.encodeIfPresent(mcpServers, forKey: .mcpServers)
             try box.encodeIfPresent(onLost, forKey: .onLost)
         }
@@ -18618,6 +19036,8 @@ extension Servo {
         public var readOnlyCommands: [Swift.String]
         /// The model that reviews commands in `auto`, whichever mode the session is in.
         public var reviewer: Servo.ReviewerReport?
+        /// The sites that a browser may open for the model, and those that it may not.
+        public var sites: Servo.SiteGrants?
 
         public init(
             alwaysRefused: [Swift.String] = [],
@@ -18629,7 +19049,8 @@ extension Servo {
             modeSource: Servo.PermissionModeSource,
             projectMode: Servo.ProjectMode? = nil,
             readOnlyCommands: [Swift.String] = [],
-            reviewer: Servo.ReviewerReport? = nil
+            reviewer: Servo.ReviewerReport? = nil,
+            sites: Servo.SiteGrants? = nil
         ) {
             self.alwaysRefused = alwaysRefused
             self.answers = answers
@@ -18641,6 +19062,7 @@ extension Servo {
             self.projectMode = projectMode
             self.readOnlyCommands = readOnlyCommands
             self.reviewer = reviewer
+            self.sites = sites
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
@@ -18654,6 +19076,7 @@ extension Servo {
             case projectMode = "project_mode"
             case readOnlyCommands = "read_only_commands"
             case reviewer
+            case sites
         }
 
         public init(from decoder: any Decoder) throws {
@@ -18668,6 +19091,7 @@ extension Servo {
             projectMode = try box.decodeIfPresent(Servo.ProjectMode.self, forKey: .projectMode)
             readOnlyCommands = try box.decodeIfPresent([Swift.String].self, forKey: .readOnlyCommands) ?? []
             reviewer = try box.decodeIfPresent(Servo.ReviewerReport.self, forKey: .reviewer)
+            sites = try box.decodeIfPresent(Servo.SiteGrants.self, forKey: .sites)
         }
 
         public func encode(to encoder: any Encoder) throws {
@@ -18682,6 +19106,7 @@ extension Servo {
             try box.encodeIfPresent(projectMode, forKey: .projectMode)
             if readOnlyCommands != [] { try box.encode(readOnlyCommands, forKey: .readOnlyCommands) }
             try box.encodeIfPresent(reviewer, forKey: .reviewer)
+            try box.encodeIfPresent(sites, forKey: .sites)
         }
     }
 
@@ -22816,6 +23241,32 @@ extension Servo {
         }
     }
 
+    /// Run one `browser` command in the browser of this client.
+    public struct RunBrowser: Codable, Hashable, Sendable {
+        /// The arguments after `browser`.
+        public var args: [Swift.String]
+        /// The folder the command was run in.
+        public var cwd: Swift.String
+        /// What the client names it by when it [asks](AskForBrowser) something for it.
+        public var run: Swift.UInt64
+
+        public init(
+            args: [Swift.String],
+            cwd: Swift.String,
+            run: Swift.UInt64
+        ) {
+            self.args = args
+            self.cwd = cwd
+            self.run = run
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case args
+            case cwd
+            case run
+        }
+    }
+
     /// Check the install, the config, the credentials, and what else Servo needs.
     public struct RunDoctor: Codable, Hashable, Sendable {
         /// The folder to check it for. Left out, the home folder.
@@ -23684,6 +24135,30 @@ extension Servo {
             case routed
             case serviceTier = "service_tier"
             case systemFingerprint = "system_fingerprint"
+        }
+    }
+
+    /// A local port that a running job of the session may listen on.
+    public struct ServedPort: Codable, Hashable, Sendable {
+        public var job: Swift.String
+        /// The process that the job began with. What listens on the port belongs to it.
+        public var pid: Swift.Int
+        public var port: Swift.Int
+
+        public init(
+            job: Swift.String,
+            pid: Swift.Int,
+            port: Swift.Int
+        ) {
+            self.job = job
+            self.pid = pid
+            self.port = port
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case job
+            case pid
+            case port
         }
     }
 
@@ -24924,6 +25399,66 @@ extension Servo {
         }
     }
 
+    /// The sites that the owner settled for the browser of an app.
+    public struct SiteGrants: Codable, Hashable, Sendable {
+        /// What the config allows and denies.
+        public var config: [Servo.SiteRule]
+        /// Allowed for this project, from `grants.json`.
+        public var project: [Swift.String]
+        /// Allowed for this session, in the order they were given.
+        public var session: [Swift.String]
+
+        public init(
+            config: [Servo.SiteRule] = [],
+            project: [Swift.String] = [],
+            session: [Swift.String] = []
+        ) {
+            self.config = config
+            self.project = project
+            self.session = session
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case config
+            case project
+            case session
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            config = try box.decodeIfPresent([Servo.SiteRule].self, forKey: .config) ?? []
+            project = try box.decodeIfPresent([Swift.String].self, forKey: .project) ?? []
+            session = try box.decodeIfPresent([Swift.String].self, forKey: .session) ?? []
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if config != [] { try box.encode(config, forKey: .config) }
+            if project != [] { try box.encode(project, forKey: .project) }
+            if session != [] { try box.encode(session, forKey: .session) }
+        }
+    }
+
+    /// What the config says of a site.
+    public struct SiteRule: Codable, Hashable, Sendable {
+        public var isAllowed: Swift.Bool
+        /// Such as `example.com`, `*.example.com`, or `localhost:3000`.
+        public var site: Swift.String
+
+        public init(
+            isAllowed: Swift.Bool,
+            site: Swift.String
+        ) {
+            self.isAllowed = isAllowed
+            self.site = site
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case isAllowed = "is_allowed"
+            case site
+        }
+    }
+
     public struct SkillBlock: Codable, Hashable, Sendable {
         public var name: Swift.String
 
@@ -25776,6 +26311,8 @@ extension Servo {
         public var model: Servo.ModelState?
         /// What decides the session's commands. Absent for a host that cannot say.
         public var permissions: Servo.PermissionReport?
+        /// The local ports that those jobs may listen on.
+        public var ports: [Servo.ServedPort]?
         public var prompt: Servo.PromptState?
         public var session: Servo.SessionState?
         /// How many clients are a person's screen, this one included if it is.
@@ -25790,6 +26327,7 @@ extension Servo {
             jobs: [Swift.String]? = nil,
             model: Servo.ModelState? = nil,
             permissions: Servo.PermissionReport? = nil,
+            ports: [Servo.ServedPort]? = nil,
             prompt: Servo.PromptState? = nil,
             session: Servo.SessionState? = nil,
             surfaces: Swift.Int? = nil
@@ -25802,6 +26340,7 @@ extension Servo {
             self.jobs = jobs
             self.model = model
             self.permissions = permissions
+            self.ports = ports
             self.prompt = prompt
             self.session = session
             self.surfaces = surfaces
@@ -25816,6 +26355,7 @@ extension Servo {
             case jobs
             case model
             case permissions
+            case ports
             case prompt
             case session
             case surfaces
@@ -25848,6 +26388,8 @@ extension Servo {
     public struct SteerInput: Codable, Hashable, Sendable {
         /// As for `SendInput::attachments`.
         public var attachments: [Servo.AttachmentId]
+        /// As for `SendInput::beside`.
+        public var beside: [Servo.OutsideText]
         /// As for `SendInput::excerpts`.
         public var excerpts: [Servo.Excerpt]
         /// As for `SendInput::expand`.
@@ -25862,6 +26404,7 @@ extension Servo {
 
         public init(
             attachments: [Servo.AttachmentId] = [],
+            beside: [Servo.OutsideText] = [],
             excerpts: [Servo.Excerpt] = [],
             expand: [Servo.Range_of_uint] = [],
             from: Swift.String? = nil,
@@ -25870,6 +26413,7 @@ extension Servo {
             typed: Swift.String? = nil
         ) {
             self.attachments = attachments
+            self.beside = beside
             self.excerpts = excerpts
             self.expand = expand
             self.from = from
@@ -25880,6 +26424,7 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case attachments
+            case beside
             case excerpts
             case expand
             case from
@@ -25891,6 +26436,7 @@ extension Servo {
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             attachments = try box.decodeIfPresent([Servo.AttachmentId].self, forKey: .attachments) ?? []
+            beside = try box.decodeIfPresent([Servo.OutsideText].self, forKey: .beside) ?? []
             excerpts = try box.decodeIfPresent([Servo.Excerpt].self, forKey: .excerpts) ?? []
             expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
             from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
@@ -25902,6 +26448,7 @@ extension Servo {
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if attachments != [] { try box.encode(attachments, forKey: .attachments) }
+            if beside != [] { try box.encode(beside, forKey: .beside) }
             if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
             if expand != [] { try box.encode(expand, forKey: .expand) }
             try box.encodeIfPresent(from, forKey: .from)
@@ -26578,6 +27125,8 @@ extension Servo {
     public struct Taken: Codable, Hashable, Sendable {
         /// Its files, held for this client so that sending it again uploads nothing.
         public var attachments: [Servo.StagedFile]
+        /// The words that went with it and are not its sender's.
+        public var beside: [Servo.OutsideText]
         /// The lines of files that went with it.
         public var excerpts: [Servo.Excerpt]
         /// Where in `text` its names are, as they were sent.
@@ -26586,11 +27135,13 @@ extension Servo {
 
         public init(
             attachments: [Servo.StagedFile] = [],
+            beside: [Servo.OutsideText] = [],
             excerpts: [Servo.Excerpt] = [],
             expand: [Servo.Range_of_uint] = [],
             text: Swift.String
         ) {
             self.attachments = attachments
+            self.beside = beside
             self.excerpts = excerpts
             self.expand = expand
             self.text = text
@@ -26598,6 +27149,7 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case attachments
+            case beside
             case excerpts
             case expand
             case text
@@ -26606,6 +27158,7 @@ extension Servo {
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             attachments = try box.decodeIfPresent([Servo.StagedFile].self, forKey: .attachments) ?? []
+            beside = try box.decodeIfPresent([Servo.OutsideText].self, forKey: .beside) ?? []
             excerpts = try box.decodeIfPresent([Servo.Excerpt].self, forKey: .excerpts) ?? []
             expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
             text = try box.decode(Swift.String.self, forKey: .text)
@@ -26614,6 +27167,7 @@ extension Servo {
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if attachments != [] { try box.encode(attachments, forKey: .attachments) }
+            if beside != [] { try box.encode(beside, forKey: .beside) }
             if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
             if expand != [] { try box.encode(expand, forKey: .expand) }
             try box.encode(text, forKey: .text)
@@ -28527,6 +29081,7 @@ extension Servo {
     public enum SessionNotification: Hashable, Sendable {
         case agentClosed(Servo.AgentClosed)
         case autoMergeChanged(Servo.AutoMergeStatus)
+        case browserCancel(Servo.CancelBrowser)
         case event(Servo.StreamItem)
         /// The same about one of the session's agents.
         case agentEvent(ForAgent<Servo.StreamItem>)
@@ -28551,6 +29106,7 @@ extension Servo {
             switch method {
             case "agent.closed": self = .agentClosed(try Servo.AgentClosed(from: params))
             case "auto_merge.changed": self = .autoMergeChanged(try Servo.AutoMergeStatus(from: params))
+            case "browser.cancel": self = .browserCancel(try Servo.CancelBrowser(from: params))
             case "event" where try AboutAgent.isSo(params):
                 self = .agentEvent(try ForAgent(from: params))
             case "event": self = .event(try Servo.StreamItem(from: params))
@@ -28575,6 +29131,7 @@ extension Servo {
 
     /// What a session asks an app. It waits for the answer.
     public enum SessionQuestion: Hashable, Sendable {
+        case browserRun(Servo.RunBrowser)
         case uiAgent(Servo.ShowAgent)
         case uiAsk(Servo.AskParams)
         case uiForm(Servo.FillIn)
@@ -28588,6 +29145,7 @@ extension Servo {
 
         init(method: Swift.String, from params: any Decoder) throws {
             switch method {
+            case "browser.run": self = .browserRun(try Servo.RunBrowser(from: params))
             case "ui.agent": self = .uiAgent(try Servo.ShowAgent(from: params))
             case "ui.ask": self = .uiAsk(try Servo.AskParams(from: params))
             case "ui.form": self = .uiForm(try Servo.FillIn(from: params))
@@ -28603,6 +29161,7 @@ extension Servo {
 
     /// What `servo rpc` tells an app.
     public enum Notification: Hashable, Sendable {
+        case browserRefused(Servo.BrowserRefused)
         case filesChanged(Servo.FilesChanged)
         case githubSignedIn(Servo.GitHubSignedIn)
         case mcpSignedIn(Servo.McpSignedIn)
@@ -28623,6 +29182,7 @@ extension Servo {
 
         init(method: Swift.String, from params: any Decoder) throws {
             switch method {
+            case "browser.refused": self = .browserRefused(try Servo.BrowserRefused(from: params))
             case "files.changed": self = .filesChanged(try Servo.FilesChanged(from: params))
             case "github.signed_in": self = .githubSignedIn(try Servo.GitHubSignedIn(from: params))
             case "mcp.signed_in": self = .mcpSignedIn(try Servo.McpSignedIn(from: params))
@@ -28663,6 +29223,11 @@ extension Servo.ReadAgent: ServoCall {
 extension Servo.WriteAgent: ServoCall {
     public static let method = "agents.write"
     public typealias Reply = Servo.AgentWritten
+}
+
+extension Servo.AdmitBrowser: ServoCall {
+    public static let method = "browser.proxy"
+    public typealias Reply = Servo.BrowserAdmitted
 }
 
 extension Servo.ReadChangelog: ServoCall {
@@ -29198,6 +29763,16 @@ extension Servo.ReadBlob: SessionCall {
     public typealias Reply = Servo.BlobPart
 }
 
+extension Servo.AskForBrowser: SessionCall {
+    public static let method = "browser.ask"
+    public typealias Reply = Servo.BrowserAllowed
+}
+
+extension Servo.OfferBrowser: SessionCall {
+    public static let method = "browser.offer"
+    public typealias Reply = Servo.BrowserOffered
+}
+
 extension Servo.SetBudget: SessionCall {
     public static let method = "budget.set"
     public typealias Reply = Servo.EmptyResult
@@ -29410,6 +29985,11 @@ extension Servo.ViewOpen: SessionCall, AgentCall {
     public static let method = "view.open"
     public typealias Reply = Servo.ViewMoment
     public typealias AgentReply = Servo.ViewMoment
+}
+
+extension Servo.RunBrowser: SessionAsk {
+    public static let method = "browser.run"
+    public typealias Reply = Servo.BrowserDone
 }
 
 extension Servo.ShowAgent: SessionAsk {

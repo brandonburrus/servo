@@ -4,7 +4,7 @@ import { leftOf, partsOf } from "../model/typed";
 
 const CLASSES = {
   mark: "mk2", strong: "mb", emphasized: "mi", struck: "ms", code: "mc", heading: "mh", quote: "mq", item: "ml",
-  command: "cmd2", bang: "bang", shell: "mcode", name: "at",
+  command: "cmd2", bang: "bang", shell: "mcode", name: "at", page: "at onpage",
 } as const;
 
 export interface FieldHandle {
@@ -35,7 +35,7 @@ function marksEnd(root: HTMLElement) {
 
 /** Draw `text` with its Markdown. Its marks stay, so what is seen is what is sent. */
 function draw(root: HTMLElement, text: string, names: Name[]) {
-  const parts = [...partsOf(text), ...names.map((it) => ({ from: it.from, to: it.to, kind: "name", level: undefined }) as const)];
+  const parts = [...partsOf(text), ...names.map((it) => ({ from: it.from, to: it.to, kind: it.isMark ? "page" : "name", level: undefined }) as const)];
   const cuts = [...new Set([0, text.length, ...parts.flatMap((it) => [it.from, it.to])])].sort((a, b) => a - b);
   const nodes: Node[] = [];
   for (let at = 0; at + 1 < cuts.length; at += 1) {

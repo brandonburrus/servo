@@ -10,6 +10,8 @@ mod agent_questions;
 mod agents;
 #[path = "connection/attendance.rs"]
 mod attendance;
+#[path = "connection/browsing.rs"]
+mod browsing;
 #[path = "connection/changes.rs"]
 mod changes;
 #[path = "connection/commands.rs"]
@@ -482,6 +484,8 @@ struct Contributed {
     accounts: servo_agent_core::SpendingSources,
     /// The MCP servers of its clients, for a host that takes any.
     given: Option<servo_agent_sdk::GivenServers>,
+    /// The browser that a client can offer, for a host that takes one.
+    browser: Option<servo_agent_sdk::BrowserLink>,
     /// What looks after its pull requests.
     auto_merge: Option<Arc<dyn AutoMerge>>,
     /// What knows its background jobs.
@@ -586,6 +590,9 @@ impl Host {
         }
         if let Some(given) = contributed.given {
             frontend = frontend.with_given_servers(given);
+        }
+        if let Some(browser) = contributed.browser {
+            frontend = frontend.with_browser(browser);
         }
         Self {
             cwd,

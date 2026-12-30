@@ -22,16 +22,30 @@ fn a_port_is_kept_by_project_root_and_unknown_fields_survive() {
 
     let bytes = std::fs::read(store.path()).expect("the file");
     let mut document: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
-    document["projects"][root_key(&project)]["sites"] = serde_json::json!({"example.com": "allow"});
+    document["projects"][root_key(&project)]["later"] = serde_json::json!({"example.com": "allow"});
     std::fs::write(store.path(), serde_json::to_vec(&document).unwrap()).unwrap();
     store.add_listen(&project, 4000).expect("add");
     let after: serde_json::Value =
         serde_json::from_slice(&std::fs::read(store.path()).unwrap()).unwrap();
     assert_eq!(
-        after["projects"][root_key(&project)]["sites"]["example.com"],
+        after["projects"][root_key(&project)]["later"]["example.com"],
         "allow"
     );
     assert_eq!(store.listen(&project), vec![5173, 3000, 4000]);
+}
+
+#[test]
+fn a_site_is_kept_beside_the_ports_until_it_is_forgotten() {
+    let (_dir, store, project) = store();
+    store.add_listen(&project, 5173).expect("add");
+    for site in ["a.example", "localhost:3000", "a.example"] {
+        store.add_site(&project, site).expect("add");
+    }
+    assert_eq!(store.sites(&project), ["a.example", "localhost:3000"]);
+    assert_eq!(store.listen(&project), [5173]);
+    store.forget_site(&project, "a.example").expect("forget");
+    store.forget_site(&project, "b.example").expect("nothing");
+    assert_eq!(store.sites(&project), ["localhost:3000"]);
 }
 
 #[test]

@@ -485,6 +485,21 @@ pub trait SessionOps: SessionRef {
         ))
     }
 
+    /// Ask whether the model may do what `wants` says in the browser of an app: go to a site,
+    /// run a script, or give a page files.
+    ///
+    /// The configuration and the owner's earlier answers can settle it without a question.
+    async fn ask_browser(
+        &self,
+        _wants: crate::GrantRequest,
+        _call_id: Option<&crate::CallId>,
+        _cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<crate::BrowserAllowed> {
+        Err(crate::Error::Invalid(
+            "this session cannot use a browser".to_owned(),
+        ))
+    }
+
     /// Start a child, run its task, and hand back the handle that drives it.
     ///
     /// The child gets its own log directory, its own command socket, and a prompt

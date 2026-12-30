@@ -803,6 +803,24 @@
       ],
       "type": "object"
     },
+    "AskForBrowser": {
+      "description": "Whether a run may do what it wants. The person is asked when nothing settles it.",
+      "properties": {
+        "run": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "wants": {
+          "$ref": "#/$defs/GrantRequest"
+        }
+      },
+      "required": [
+        "run",
+        "wants"
+      ],
+      "type": "object"
+    },
     "AskOnPage": {
       "description": "Ask something on a page that is [`ShowPage::open`].",
       "properties": {
@@ -1719,6 +1737,33 @@
       ],
       "type": "object"
     },
+    "BrowserAllowed": {
+      "description": "The answer to an [`AskForBrowser`].",
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/GrantDecision",
+          "description": "`once` is for this run alone."
+        },
+        "files": {
+          "description": "The files to give, each where it really is. They are the ones that were checked, so a\npage is given these and not the paths that were asked about.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "description": "Why not, for the model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "decision"
+      ],
+      "type": "object"
+    },
     "BrowserCell": {
       "description": "A few words in one colour.",
       "properties": {
@@ -1763,6 +1808,41 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "BrowserDone": {
+      "description": "What a `browser` command came to.",
+      "properties": {
+        "exit": {
+          "description": "0 when it did what it was asked, 1 when it could not, and 2 for a usage error.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stderr": {
+          "type": "string"
+        },
+        "stdout": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "exit"
+      ],
+      "type": "object"
+    },
+    "BrowserOffered": {
+      "description": "The answer to an [`OfferBrowser`].",
+      "properties": {
+        "waits_for_reload": {
+          "description": "The session was started without one, so the model has the command only once the session\nloads its settings again.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "waits_for_reload"
       ],
       "type": "object"
     },
@@ -1978,6 +2058,20 @@
     "CallId": {
       "description": "Identifies a tool call, and names its saved output file.",
       "type": "string"
+    },
+    "CancelBrowser": {
+      "description": "Nobody waits for this run any more: stop it.",
+      "properties": {
+        "run": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "type": "object"
     },
     "CancelSlash": {
       "description": "Cancel the slash command this client is running. One that does not allow it is\nrefused and goes on.",
@@ -3930,7 +4024,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 13,
+              "default": 14,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -4362,6 +4456,13 @@
               "description": "The files that came with it.",
               "items": {
                 "$ref": "#/$defs/ContentPart"
+              },
+              "type": "array"
+            },
+            "beside": {
+              "description": "What came with it and is not its sender's, redacted. Each is an\n`outside.message` once the message is read.",
+              "items": {
+                "$ref": "#/$defs/OutsideText"
               },
               "type": "array"
             },
@@ -6283,12 +6384,18 @@
         {
           "properties": {
             "port": {
-              "description": "Absent when every session grant was taken back.",
+              "description": "Absent, as `site` is then, when every session grant was taken back.",
               "format": "uint16",
               "maximum": 65535,
               "minimum": 0,
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "site": {
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -7467,6 +7574,13 @@
           },
           "type": "array"
         },
+        "beside": {
+          "description": "As for [`SendInput::beside`].",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
+          },
+          "type": "array"
+        },
         "excerpts": {
           "description": "As for [`SendInput::excerpts`].",
           "items": {
@@ -8270,6 +8384,74 @@
             "type",
             "ports",
             "command"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The model may read, click, and type on this site in the browser of an app.",
+          "properties": {
+            "address": {
+              "description": "Where the model wants to go there.",
+              "type": "string"
+            },
+            "site": {
+              "description": "The host, with its port when that is not the usual one.",
+              "type": "string"
+            },
+            "type": {
+              "const": "site",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "address"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The model may run this script in a page of this site.",
+          "properties": {
+            "script": {
+              "type": "string"
+            },
+            "site": {
+              "type": "string"
+            },
+            "type": {
+              "const": "script",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "script"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The model may give these files to a page of this site.",
+          "properties": {
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "site": {
+              "type": "string"
+            },
+            "type": {
+              "const": "upload",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "files"
           ],
           "type": "object"
         }
@@ -9620,6 +9802,10 @@
           "type": "string"
         }
       ]
+    },
+    "OfferBrowser": {
+      "description": "This client has a browser that the session's commands can use, for as long as it is\nconnected.",
+      "type": "object"
     },
     "OfferedModel": {
       "description": "One model a session could ask.",
@@ -11567,6 +11753,10 @@
             }
           ],
           "description": "The model that reviews commands in `auto`, whichever mode the session is in."
+        },
+        "sites": {
+          "$ref": "#/$defs/SiteGrants",
+          "description": "The sites that a browser may open for the model, and those that it may not."
         }
       },
       "required": [
@@ -13715,6 +13905,34 @@
       ],
       "type": "object"
     },
+    "RunBrowser": {
+      "description": "Run one `browser` command in the browser of this client.",
+      "properties": {
+        "args": {
+          "description": "The arguments after `browser`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cwd": {
+          "description": "The folder the command was run in.",
+          "type": "string"
+        },
+        "run": {
+          "description": "What the client names it by when it [asks](AskForBrowser) something for it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "run",
+        "args",
+        "cwd"
+      ],
+      "type": "object"
+    },
     "RunShell": {
       "description": "Run a command for the person, outside any turn.",
       "properties": {
@@ -14242,6 +14460,32 @@
       },
       "type": "object"
     },
+    "ServedPort": {
+      "description": "A local port that a running job of the session may listen on.",
+      "properties": {
+        "job": {
+          "type": "string"
+        },
+        "pid": {
+          "description": "The process that the job began with. What listens on the port belongs to it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "port",
+        "job",
+        "pid"
+      ],
+      "type": "object"
+    },
     "ServerOutcome": {
       "description": "What came of one [`GivenServer`].",
       "properties": {
@@ -14707,6 +14951,50 @@
       },
       "required": [
         "cells"
+      ],
+      "type": "object"
+    },
+    "SiteGrants": {
+      "description": "The sites that the owner settled for the browser of an app.",
+      "properties": {
+        "config": {
+          "description": "What the config allows and denies.",
+          "items": {
+            "$ref": "#/$defs/SiteRule"
+          },
+          "type": "array"
+        },
+        "project": {
+          "description": "Allowed for this project, from `grants.json`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "session": {
+          "description": "Allowed for this session, in the order they were given.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "SiteRule": {
+      "description": "What the config says of a site.",
+      "properties": {
+        "is_allowed": {
+          "type": "boolean"
+        },
+        "site": {
+          "description": "Such as `example.com`, `*.example.com`, or `localhost:3000`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "site",
+        "is_allowed"
       ],
       "type": "object"
     },
@@ -15391,6 +15679,16 @@
           ],
           "description": "What decides the session's commands. Absent for a host that cannot say."
         },
+        "ports": {
+          "description": "The local ports that those jobs may listen on.",
+          "items": {
+            "$ref": "#/$defs/ServedPort"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "prompt": {
           "anyOf": [
             {
@@ -15430,6 +15728,13 @@
           "description": "As for [`SendInput::attachments`].",
           "items": {
             "$ref": "#/$defs/AttachmentId"
+          },
+          "type": "array"
+        },
+        "beside": {
+          "description": "As for [`SendInput::beside`].",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
           },
           "type": "array"
         },
@@ -15831,6 +16136,13 @@
           "description": "Its files, held for this client so that sending it again uploads nothing.",
           "items": {
             "$ref": "#/$defs/StagedFile"
+          },
+          "type": "array"
+        },
+        "beside": {
+          "description": "The words that went with it and are not its sender's.",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
           },
           "type": "array"
         },
@@ -16804,6 +17116,39 @@
       },
       "reply": {
         "$ref": "#/$defs/BlobPart"
+      }
+    },
+    "browser.ask": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/AskForBrowser"
+      },
+      "reply": {
+        "$ref": "#/$defs/BrowserAllowed"
+      }
+    },
+    "browser.cancel": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/CancelBrowser"
+      }
+    },
+    "browser.offer": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/OfferBrowser"
+      },
+      "reply": {
+        "$ref": "#/$defs/BrowserOffered"
+      }
+    },
+    "browser.run": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/RunBrowser"
+      },
+      "reply": {
+        "$ref": "#/$defs/BrowserDone"
       }
     },
     "budget.set": {

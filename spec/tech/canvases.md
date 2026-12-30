@@ -140,16 +140,26 @@ servo.saved;                                            // what was kept, or nul
 
 ### Notes
 
-`Note`, or `⇧⌘N`, turns the pointer into a marker. The owner clicks something on the canvas,
-drags over an area, or has text selected, and types what should change. It works in every kind of
-canvas, the browser included.
+`Annotate`, or `⇧⌘M`, turns the pointer into a marker. The owner clicks something on the canvas, drags
+over an area, or draws on it, and types what should change. The browser has this. The other kinds of
+canvas are to get it when they are built.
 
-- **A note is an attachment** like the others, such as `Note on Costs: "make this wider"`. Several can
-  wait, with numbers that are also shown on the canvas.
-- **It holds** the owner's words, and apart from them what they point at: the element's role, its
-  text, a selector, up to 2 KB of its HTML, and in the Mac app a picture of that place. Only the words
-  are the owner's.
-- **While the marker is on**, the canvas gets no clicks.
+- **An annotation waits above the message field** like an attachment, with a number that is also on
+  the page. At most 20 go with one message, and they can go without a word more.
+- **The owner's words are the message**: what they typed, and then each annotation as `1. #export-csv:
+  Make this the main button`. The name after `#` is made from what the page calls it.
+- **What the page says goes beside them**, as an [`outside.message`](protocols.md#event-schema) from
+  `browser`: for each annotation the page's address, the element's role, its text, a selector, and up to
+  2 KB of its HTML. Only an area and a drawing have a picture, with
+  [secret fields covered](browser.md#pictures-for-the-model).
+- **`#` in the message field lists what is on the open page** before pull requests and issues, and names
+  it without a note. So does `Mention in message`.
+- **While the marker is on**, the page gets no clicks. The app shows a picture of it and draws the page
+  itself out of sight, because a page's own view would lie over whatever the app shows. Scrolling goes to the
+  page.
+- **The numbers are drawn in the page**, where its scripts cannot look into them, so they scroll with it
+  and come back when it is loaded again. They are gone once the turn is over and the owner clears them, or
+  when it did not finish.
 
 ## The frame
 

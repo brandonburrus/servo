@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import type { Chromium, Told } from "../model/browser/views";
 import type { Host, Notice, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
 import { Problem } from "../model/server";
@@ -132,6 +133,22 @@ export class TauriHost implements Host {
   }
   settingsChanged() {
     void invoke("settings_changed");
+  }
+  readonly chromium: Chromium = {
+    start: async (proxy, heard) => {
+      const channel = new Channel<Told>();
+      channel.onmessage = heard;
+      await invoke("browser_start", { proxy, heard: channel });
+    },
+    open: (open) => invoke<void>("browser_open", { open }),
+    send: (tab, messages) => void this.drives("browser_send", { tab, messages }),
+    place: (tab, place) => void this.drives("browser_place", { tab, place }),
+    close: (tab) => void this.drives("browser_close", { tab }),
+  };
+  /** One call after the other here too. */
+  private driving: Promise<unknown> = Promise.resolve();
+  private drives(name: string, given: Record<string, unknown>) {
+    this.driving = this.driving.then(() => invoke(name, given)).catch(() => {});
   }
   quit() {
     void invoke("quit");

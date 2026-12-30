@@ -28,6 +28,8 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["app", "bash_verbosity"],
     &["app", "transcript_verbosity"],
     &["app"],
+    &["browser", "sites"],
+    &["browser"],
     &["search", "exa"],
     &["search", "firecrawl"],
     &["search", "searxng"],

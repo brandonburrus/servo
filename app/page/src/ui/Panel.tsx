@@ -7,6 +7,7 @@ import { Agents, liveCount } from "./Agents";
 import { Changes } from "./Changes";
 import { Files } from "./Files";
 import { Icon, Line, Ui } from "./icons";
+import { Web } from "./Web";
 import { SidePane } from "./Side";
 
 /** `least` is what the owner can make it. In a small window it is `small`, whatever they chose. */
@@ -18,7 +19,7 @@ const WIDE = "M10 2h4v4M14 2l-4.67 4.67M2 14l4.67 -4.67M6 14h-4v-4";
 const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33h4v4";
 
 /** The icon of each part. One that needs a place beside the conversation adds its name to `TABS`. */
-const ICONS = { Files: "files", Changes: "file-diff", Agents: "diamond" } as const satisfies Record<Tab, string>;
+const ICONS = { Files: "files", Changes: "file-diff", Agents: "diamond", Browser: "globe" } as const satisfies Record<Tab, string>;
 
 /** The side panel, which can also take the whole window. The conversation keeps its place under it. */
 export function Panel({ at, place, host, isOpen, isCovered, isWide, hasSide, opensFormatted, flipWide, hide }: {
@@ -27,7 +28,8 @@ export function Panel({ at, place, host, isOpen, isCovered, isWide, hasSide, ope
 }) {
   const own = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("panel")) || null);
-  const tab = useStore(at).panelTab;
+  const { panelTab: tab, browser } = useStore(at);
+  const tabs = TABS.filter((it) => it !== "Browser" || browser);
   const count = liveCount(at);
   // Once it was open, it stays drawn, so that it is still there while it slides away.
   const wasOpen = useRef(isOpen);
@@ -50,7 +52,7 @@ export function Panel({ at, place, host, isOpen, isCovered, isWide, hasSide, ope
     }, { once: true });
   };
   const left = width === null ? SIDEBAR + TALK.usual : (hasSide ? SIDEBAR : 0) + TALK.least;
-  const wideName = isWide ? "Back to the conversation" : "Review in the whole window";
+  const wideName = isWide ? "Back to the conversation" : tab === "Browser" ? "Browse in the whole window" : "Review in the whole window";
   const usual = `min(${width ?? WIDTH.usual}px, max(${WIDTH.small}px, 100vw - ${left}px))`;
   const whole = `calc(100vw - ${hasSide ? 288 : 16}px)`;
   return (
@@ -71,7 +73,7 @@ export function Panel({ at, place, host, isOpen, isCovered, isWide, hasSide, ope
             <div style={{ containerType: "inline-size", containerName: "ptop" }}>
               <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
                 <div className="well segs" role="group" aria-label="Show">
-                  {TABS.map((it) => (
+                  {tabs.map((it) => (
                     <button key={it} type="button" className={`sg ${tab === it ? "on" : ""}`} aria-pressed={tab === it} onClick={() => at.showPanel(true, it)}>
                       <span style={{ display: "flex", marginRight: 5 }}><Ui of={ICONS[it]} size={14} /></span><span className="nm">{it}</span>
                       {it === "Agents" && count > 0 && <span className="cnt" style={{ marginLeft: 6 }}>{count}</span>}
@@ -88,6 +90,7 @@ export function Panel({ at, place, host, isOpen, isCovered, isWide, hasSide, ope
             </div>
             {tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} opensFormatted={opensFormatted} />
             : tab === "Agents" ? <Agents at={at} place={place} isOpen={isOpen} leaveWide={() => isWide && flipWide()} />
+            : tab === "Browser" && browser ? <Web at={at} browser={browser} host={host} isInView={isOpen && !isCovered} isWide={isWide} flipWide={flipWide} />
             : <Changes at={at} host={host} isWide={isWide} isOpen={isOpen} />}
           </>
         )}

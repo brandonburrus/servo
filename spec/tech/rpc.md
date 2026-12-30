@@ -98,7 +98,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 | `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | `blocks`, `older`, and `newer`, as [below](#the-conversation-as-blocks), from the log of the session. It starts no host, asks no trust, and runs nothing. What the log of a session that nobody has open leaves unfinished is shown as stopped |
 | `sessions.blob` | `id`, `blob`, `offset?` | A part of a file that was sent in the session, as `blob.read` answers it, from the store. It starts no host |
-| `sessions.open` | `id`, or `new` {`cwd` or `chat: true`, `model?`, `effort?`, `mode?`, `worktree?`, `base?`}, `as?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
+| `sessions.open` | `id`, or `new` {`cwd` or `chat: true`, `model?`, `effort?`, `mode?`, `worktree?`, `base?`}, `as?`, `browser?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
 | `folders.list` | `path?` | The `folders` inside one, at most 1,000, and which are repositories. Without a path, the listed projects and the home folder. It lists no files, no hidden folders, and nothing in a folder that may not be read. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
 | `sessions.tell` | `on` | `{}`. While it is on, and until this process ends, the app tells the owner what running sessions want of them, and [hosts show no notification of the system](detached-sessions.md#while-nobody-is-attached). `event` of `sessions.watch` has what to tell |
@@ -307,6 +307,17 @@ refuses these calls from a page, so a phone that is signed in cannot turn on thi
 - **No sign-in without a place for it.** `github.sign_in` looks at the secret store first, and is refused with `not_available` and the reason.
 - **No token is in an answer, an event, or a log.**
 
+### The browser
+
+For an app that has a [browser](browser.md#how-it-is-held-to-this), whose requests all go through a proxy in this process.
+
+| Method | Takes | Answers |
+|---|---|---|
+| `browser.proxy` | A profile: `project`, or a `server` of a `session`, such as `localhost:5173`. What it may reach: `allow`, `deny`, and the `ports` of the session's jobs, each with its `pid`. `address?`, where an earlier process had the proxy | The name of the `profile`, the `address` of the proxy, which is the same for all, and the `password` by which it knows the profile |
+
+A second call for a profile takes the place of the first, and its password stays. `browser.refused` says that a page of a `profile` was kept
+from a `site`, and `why`: `not_allowed`, `denied`, `nearby`, `not_the_job`, or `chromium`. It comes once for each site, until what the profile may reach changes.
+
 ### About agents
 
 The [definitions](subagents.md#definition-files) of the owner and of a project, for a settings page.
@@ -492,8 +503,7 @@ A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.a
 `ui.page`, `ui.aside`, `ui.switch`, `ui.submit`, and `ui.progress`.
 
 The [canvases](canvases.md#how-it-fits-together) add calls of their own to the session connection, a block of the kind
-`canvas`, and for the [browser](browser.md#how-it-is-held-to-this) `wants` in the rows of `sessions.watch` and
-`browser.proxy`. They come with `F68` and `F164`.
+`canvas`, and `wants` in the rows of `sessions.watch`. They come with `F68`.
 
 ## Security
 

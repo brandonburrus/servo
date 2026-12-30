@@ -16,6 +16,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use async_trait::async_trait;
 use futures::StreamExt as _;
 use futures::stream::FuturesUnordered;
+use servo_agent_sdk::protocol::connection::ServedPort;
 use servo_agent_sdk::{
     AgentState, BackgroundEntry, BackgroundEntryState, BackgroundKill, BackgroundKind,
     BackgroundProcesses, BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified,
@@ -89,6 +90,8 @@ struct Job {
     excluded: bool,
     /// Local ports this job was allowed to listen on.
     listen: Vec<u16>,
+    /// The process it began with.
+    pid: Option<u32>,
     status: watch::Sender<BackgroundStatus>,
     signal: Option<Arc<dyn ProcessSignal>>,
     kill: AsyncMutex<()>,
@@ -103,6 +106,7 @@ impl Job {
             line: None,
             excluded: false,
             listen: Vec::new(),
+            pid: None,
             status: sender,
             signal,
             kill: AsyncMutex::new(()),
@@ -1155,6 +1159,7 @@ impl Background {
             label: label.clone(),
             excluded: *excluded,
             listen: listen.clone(),
+            pid: child.process_id(),
             ..Job::new(status.clone(), signal)
         };
         let log = self.log(&job, log_file);
@@ -2233,6 +2238,23 @@ impl BackgroundProcesses for Background {
             })
             .map(|(id, _)| id.clone())
             .collect()
+    }
+
+    fn served_ports(&self) -> Vec<ServedPort> {
+        let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut served = Vec::new();
+        for (id, job) in jobs.iter() {
+            let Some(pid) = job.pid.filter(|_| !job.listen.is_empty()) else {
+                continue;
+            };
+            let status = job.status();
+            if status.state.is_running() && status.unverified.is_none() {
+                let ports = job.listen.iter();
+                served.extend(ports.map(|port| ServedPort::new(*port, id, pid)));
+            }
+        }
+        served.sort_by_key(|served| served.port);
+        served
     }
 
     fn unverified(&self) -> Vec<BackgroundUnverified> {

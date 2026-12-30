@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::GivenServers;
+use servo_agent_sdk::{BrowserLink, GivenServers, SiteRule};
 
 use super::*;
 use crate::store::is_in_chats;
@@ -1399,6 +1399,8 @@ pub struct PermissionsConfig {
     pub read_only_commands: bool,
     /// `permissions.auto`: what the reviewer is shown and told.
     pub auto: AutoConfig,
+    /// `browser.sites`, every layer's entries. A project's can only deny.
+    pub sites: Vec<SiteRule>,
 }
 
 /// How the permission mode `auto` reviews.
@@ -1455,6 +1457,7 @@ impl Default for PermissionsConfig {
             files: Vec::new(),
             read_only_commands: true,
             auto: AutoConfig::default(),
+            sites: Vec::new(),
         }
     }
 }
@@ -2213,6 +2216,8 @@ pub struct Sources {
     pub run_trust: Option<RunTrust>,
     /// The MCP servers that clients gave the sessions these are read for, which are no config.
     pub given_servers: GivenServers,
+    /// The browser that a client offered them, which is no config either.
+    pub browser: BrowserLink,
     /// The trust review one operation shares (see [`Sources::review`]).
     pub(super) held: Option<Arc<Held>>,
     /// What the process that began this start found (see [`Sources::with_walk`]).
@@ -2304,6 +2309,7 @@ impl Sources {
             overrides: Vec::new(),
             run_trust: None,
             given_servers: GivenServers::default(),
+            browser: BrowserLink::default(),
             held: None,
             walk: ProjectWalk::default(),
             start: Start::default(),
@@ -2338,6 +2344,7 @@ impl Sources {
             overrides: Vec::new(),
             run_trust: None,
             given_servers: GivenServers::default(),
+            browser: BrowserLink::default(),
             held: None,
             walk: ProjectWalk::default(),
             start: Start::default(),
@@ -2478,6 +2485,12 @@ impl Sources {
     #[must_use]
     pub fn with_given_servers(mut self, given: GivenServers) -> Self {
         self.given_servers = given;
+        self
+    }
+
+    #[must_use]
+    pub fn with_browser(mut self, browser: BrowserLink) -> Self {
+        self.browser = browser;
         self
     }
 

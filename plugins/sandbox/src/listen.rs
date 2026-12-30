@@ -12,7 +12,7 @@ const LSOF_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Every listener lsof reports on `ports`. A failed lookup is an error, so the
 /// monitor never mistakes an unreadable port for a clean one.
-pub(crate) fn listening(ports: &[u16]) -> Result<Vec<Listener>> {
+pub fn listening(ports: &[u16]) -> Result<Vec<Listener>> {
     if ports.is_empty() {
         return Ok(Vec::new());
     }

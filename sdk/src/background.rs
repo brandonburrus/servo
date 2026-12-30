@@ -673,6 +673,13 @@ pub trait BackgroundProcesses: Send + Sync {
     /// The ids of jobs running in this host.
     fn active_ids(&self) -> Vec<String>;
 
+    /// The local ports that the running jobs may listen on.
+    ///
+    /// The default knows of none.
+    fn served_ports(&self) -> Vec<crate::protocol::connection::ServedPort> {
+        Vec::new()
+    }
+
     /// Everything the service holds, processes and agents, in the order of their
     /// ids.
     ///

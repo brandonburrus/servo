@@ -1,3 +1,4 @@
+import type { Chromium } from "./browser/views";
 import type { Look, LookChange } from "./look";
 
 /**
@@ -55,6 +56,8 @@ export interface Host {
   show(): void;
   /** Servo's settings are not what they were, so what shows sessions reads them again. */
   settingsChanged(): void;
+  /** The Chromium of the app, where it has one. */
+  readonly chromium?: Chromium;
   /** The page is ready to leave. */
   quit(): void;
 }

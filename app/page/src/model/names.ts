@@ -6,6 +6,8 @@ export interface Name {
   /** Where Servo is told to look: up to the next space, because a path may end in a dot. */
   end: number;
   sign: "@" | "#";
+  /** Whether it is something on the page beside the conversation. */
+  isMark?: boolean;
   /** What comes after the sign, without quotes and line numbers. */
   path: string;
   lines: [first: number, last: number] | null;

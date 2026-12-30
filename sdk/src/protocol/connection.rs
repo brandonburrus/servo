@@ -56,8 +56,13 @@ use crate::view::{
 };
 use crate::warning::Warning;
 
+mod browser;
 mod surface_env;
 
+pub use browser::{
+    AskForBrowser, BrowserAllowed, BrowserDone, BrowserOffered, CancelBrowser, OfferBrowser,
+    RunBrowser,
+};
 pub use surface_env::SurfaceEnv;
 
 /// The version of this protocol. It moves only when two sides that disagree could
@@ -192,6 +197,8 @@ methods! {
         ForkTake => "session.take" -> EmptyResult,
         Apply => "apply" -> ConfigApplied,
         GiveServers => "servers.give" -> ServersGiven,
+        OfferBrowser => "browser.offer" -> BrowserOffered,
+        AskForBrowser => "browser.ask" -> BrowserAllowed,
         CheckPermissions => "permissions.check" -> PermissionCheck,
         CheckGlob => "permission.covers" -> GlobCheck,
         Answer => "answer" -> EmptyResult,
@@ -235,6 +242,7 @@ methods! {
         ShowPage => "ui.page" -> EmptyResult,
         AskOnPage => "ui.page.ask" -> PageAnswered,
         SwitchTo => "ui.switch" -> Switched,
+        RunBrowser => "browser.run" -> BrowserDone,
     }
     tells {
         StreamItem => "event",
@@ -254,6 +262,7 @@ methods! {
         SayOnPage => "ui.page.say",
         AgentClosed => "agent.closed",
         AutoMergeStatus => "auto_merge.changed",
+        CancelBrowser => "browser.cancel",
         Piece => "piece",
     }
     agents {
@@ -793,6 +802,9 @@ pub struct SteerInput {
     /// As for [`SendInput::send_id`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_id: Option<QueueId>,
+    /// As for [`SendInput::beside`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<OutsideText>,
 }
 
 impl SteerInput {
@@ -807,6 +819,7 @@ impl SteerInput {
             from: None,
             typed: None,
             send_id: None,
+            beside: Vec::new(),
         }
     }
 
@@ -817,6 +830,7 @@ impl SteerInput {
         with_from => from: Option<String>,
         with_typed => typed: Option<String>,
         with_send_id => send_id: Option<QueueId>,
+        with_beside => beside: Vec<OutsideText>,
     );
 }
 
@@ -878,6 +892,9 @@ pub struct Taken {
     /// The lines of files that went with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excerpts: Vec<Excerpt>,
+    /// The words that went with it and are not its sender's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<OutsideText>,
 }
 
 impl Taken {
@@ -888,12 +905,14 @@ impl Taken {
             attachments,
             expand: Vec::new(),
             excerpts: Vec::new(),
+            beside: Vec::new(),
         }
     }
 
     with_fields!(
         with_expand => expand: Vec<Range<usize>>,
         with_excerpts => excerpts: Vec<Excerpt>,
+        with_beside => beside: Vec<OutsideText>,
     );
 }
 
@@ -1975,6 +1994,9 @@ pub struct State {
     /// The ids of the background jobs that are running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jobs: Option<Vec<String>>,
+    /// The local ports that those jobs may listen on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ports: Option<Vec<ServedPort>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents: Option<AgentsState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1997,6 +2019,7 @@ impl State {
         with_guard => guard: Option<GuardState>,
         with_permissions => permissions: Option<PermissionReport>,
         with_jobs => jobs: Option<Vec<String>>,
+        with_ports => ports: Option<Vec<ServedPort>>,
         with_agents => agents: Option<AgentsState>,
         with_display => display: Option<Presentation>,
         with_commands => commands: Option<Vec<SlashState>>,
@@ -2017,6 +2040,7 @@ impl State {
         take(&mut self.guard, change.guard);
         take(&mut self.permissions, change.permissions);
         take(&mut self.jobs, change.jobs);
+        take(&mut self.ports, change.ports);
         take(&mut self.agents, change.agents);
         take(&mut self.display, change.display);
         take(&mut self.commands, change.commands);
@@ -2039,6 +2063,7 @@ impl State {
             guard: changed(&self.guard, &told.guard),
             permissions: changed(&self.permissions, &told.permissions),
             jobs: changed(&self.jobs, &told.jobs),
+            ports: changed(&self.ports, &told.ports),
             agents: changed(&self.agents, &told.agents),
             display: changed(&self.display, &told.display),
             commands: changed(&self.commands, &told.commands),
@@ -2046,6 +2071,28 @@ impl State {
             surfaces: changed(&self.surfaces, &told.surfaces),
         };
         (change != Self::default()).then_some(change)
+    }
+}
+
+/// A local port that a running job of the session may listen on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ServedPort {
+    pub port: u16,
+    pub job: String,
+    /// The process that the job began with. What listens on the port belongs to it.
+    pub pid: u32,
+}
+
+impl ServedPort {
+    #[must_use]
+    pub fn new(port: u16, job: impl Into<String>, pid: u32) -> Self {
+        Self {
+            port,
+            job: job.into(),
+            pid,
+        }
     }
 }
 

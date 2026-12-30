@@ -216,6 +216,9 @@ pub struct PermissionReport {
     /// Local ports the owner allowed for this session or for this project.
     #[serde(default, skip_serializing_if = "LocalPortGrants::is_empty")]
     pub local_ports: LocalPortGrants,
+    /// The sites that a browser may open for the model, and those that it may not.
+    #[serde(default, skip_serializing_if = "SiteGrants::is_empty")]
+    pub sites: SiteGrants,
     /// The model that reviews commands in `auto`, whichever mode the session is in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewer: Option<ReviewerReport>,
@@ -245,6 +248,58 @@ impl LocalPortGrants {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.session.is_empty() && self.project.is_empty()
+    }
+}
+
+/// The sites that the owner settled for the browser of an app.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SiteGrants {
+    /// Allowed for this session, in the order they were given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub session: Vec<String>,
+    /// Allowed for this project, from `grants.json`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project: Vec<String>,
+    /// What the config allows and denies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub config: Vec<SiteRule>,
+}
+
+impl SiteGrants {
+    #[must_use]
+    pub fn new(session: Vec<String>, project: Vec<String>, config: Vec<SiteRule>) -> Self {
+        Self {
+            session,
+            project,
+            config,
+        }
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.session.is_empty() && self.project.is_empty() && self.config.is_empty()
+    }
+}
+
+/// What the config says of a site.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SiteRule {
+    /// Such as `example.com`, `*.example.com`, or `localhost:3000`.
+    pub site: String,
+    pub is_allowed: bool,
+}
+
+impl SiteRule {
+    #[must_use]
+    pub fn new(site: impl Into<String>, is_allowed: bool) -> Self {
+        Self {
+            site: site.into(),
+            is_allowed,
+        }
     }
 }
 

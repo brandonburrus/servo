@@ -131,7 +131,7 @@ export class Notices extends Store {
       this.isFront = is;
       // They may have changed it in the system's settings.
       if (is) void this.read();
-      this.desk.views();
+      this.desk.tellsWhoIsSeen();
       this.look();
     });
     const look = await this.host.look((it) => this.takes(it));
