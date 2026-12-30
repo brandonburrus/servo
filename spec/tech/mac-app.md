@@ -367,6 +367,8 @@ How these pages work:
 - **It scrolls past its end**, as [in the terminal](../DESIGN.md), until a little of the last message is left at the top. What comes next fills the
   room below, and the view moves up again once that is full. Sending a message keeps the room, and `Go to the End` gives it back.
   When something folds at the end, what is above it stays where it is.
+- **While the view follows the end, text only ever moves up** (`S1021`). A command that goes into its fold, a card that closes, and
+  a message field that gets lower leave room, which what comes next fills. When a row in the middle grows, what is above it moves up.
 - **Sending a message moves nothing**, wherever the owner has scrolled to.
 - **The view glides** as a reply grows, and does not go down line by line.
 - **The scroller reaches from below the title to the bottom of the window**, whatever room there is past the end. Its knob is
