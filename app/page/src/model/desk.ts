@@ -209,6 +209,8 @@ export class Desk extends Store implements Listener {
       for (const row of this.rows.values()) if (row.archived && !all.has(row.id)) all.set(row.id, row);
       this.rows = all;
       for (const row of running) this.put(row);
+      // One may have been named while it was read.
+      for (const it of this.conversations.values()) if (it.handle && it.title) this.marksTitle(it);
       this.workspaces = workspaces;
       this.problem = null;
       this.isListed = true;
@@ -281,10 +283,13 @@ export class Desk extends Store implements Listener {
 
   /** An open session has another name. */
   named(it: Conversation) {
+    if (this.marksTitle(it)) this.regroup();
+  }
+  private marksTitle(it: Conversation): boolean {
     const row = it.session && this.rows.get(it.session);
-    if (!row || row.title === it.title) return;
+    if (!row || row.title === it.title) return false;
     this.rows.set(row.id, { ...row, title: it.title });
-    this.regroup();
+    return true;
   }
 
   private regroupSoon() {

@@ -4,6 +4,7 @@ import { askOf } from "../src/model/ask";
 import { type Desk } from "../src/model/desk";
 import { dayOf } from "../src/model/hall";
 import { fileOf, quickly } from "../src/model/manage";
+import { runsHere } from "../src/model/own";
 import { Palette } from "../src/model/palette";
 import { Place } from "../src/model/place";
 import { Settings } from "../src/model/settings";
@@ -202,6 +203,18 @@ describe.skipIf(!SERVO)("managing sessions", { timeout: 30_000 }, () => {
       await until("it did it", () => existsSync(`${world.project}/made`));
       await until("it is done", () => desk.item(id)?.state === "idle");
       expect(desk.manage.toast).toBeNull();
+    }));
+
+  test("/config opens the settings window, and with words goes to Servo", () =>
+    inWorld(1, async (world) => {
+      const { desk, place, id } = await begun(world);
+      place.open(id);
+      let opened = 0;
+      world.desks[0]!.host.openSettings = () => (opened += 1);
+      expect(runsHere(place, place.conversation!, "config", "")).toBe(true);
+      expect(opened).toBe(1);
+      expect(runsHere(place, place.conversation!, "config", "model.default")).toBe(false);
+      expect([opened, desk.manage.toast]).toEqual([1, null]);
     }));
 
   test("a workspace looks the same in the settings and the sidebar", () =>

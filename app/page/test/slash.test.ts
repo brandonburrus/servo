@@ -42,6 +42,8 @@ describe.skipIf(!SERVO)("a command with the real Servo", { timeout: 60_000 }, ()
       say(it, "/rename Tidy up");
       await until("it says so", () => it.slash.said?.isWorking === false);
       expect(it.slash.said).toMatchObject({ name: "rename", text: "The session is now named Tidy up", isWorking: false });
+      // The session says its name just after the command said that it is done.
+      await until("the list has the name", () => named() === "Tidy up");
       // What the list hears a moment later doesn't bring the old name back.
       for (const later = Date.now() + 1500; Date.now() < later;) {
         expect(named()).toBe("Tidy up");
