@@ -71,3 +71,25 @@ fn a_list_keeps_what_can_be_used_and_adds_fusion() {
     assert_eq!(named[0].efforts.as_ref().map(Vec::len), Some(3));
     assert!(listed(&json!({})).is_empty());
 }
+
+#[test]
+fn the_program_gets_what_it_needs_of_the_environment_and_no_other_keys() {
+    for name in [
+        "PATH",
+        "HOME",
+        "GH_TOKEN",
+        "COPILOT_HOME",
+        "https_proxy",
+        "XDG_CONFIG_HOME",
+    ] {
+        assert!(is_handed_on(name), "{name}");
+    }
+    for name in [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "SERVO_TOKEN",
+        "AWS_SECRET_ACCESS_KEY",
+    ] {
+        assert!(!is_handed_on(name), "{name}");
+    }
+}

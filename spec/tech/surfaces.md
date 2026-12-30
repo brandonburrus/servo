@@ -758,6 +758,11 @@ to the model, so neither changes the transcript. Neither writes outside the
 repository the session's directory belongs to, except where a new worktree is
 created.
 
+Git writes the files of a checkout for Servo without the repository's hooks, and with only
+the filters of the owner's own git config. A repository whose own config sets another filter,
+or that uses Git LFS and names a program for connecting to a server, is refused with a hint.
+A switch leaves submodules as they are.
+
 - `/worktree` opens a [page](plugin-system.md#a-page-that-can-be-acted-on) of the
   repository's worktrees under `You are here`, `In use`, and `Free`. A session is in
   the nearest worktree around its directory. The details name the path, the sessions

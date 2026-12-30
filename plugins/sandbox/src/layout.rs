@@ -273,7 +273,9 @@ fn project_config_files(workspace: &Path) -> Vec<PathBuf> {
 /// limit.
 pub(crate) fn project_file_pattern(workspace: &Path) -> Option<String> {
     let workspace = regex_escape(workspace.to_str()?.trim_end_matches('/'));
-    let names = PROJECT_FILES.map(regex_escape).join("|");
+    let names = PROJECT_FILES
+        .map(|name| any_case(&regex_escape(name)))
+        .join("|");
     Some(format!("^{workspace}/(.*/)?({names})$"))
 }
 
@@ -310,42 +312,54 @@ pub(crate) fn regex_escape(value: &str) -> String {
     escaped
 }
 
+/// `pattern` for any case of its letters: on most Macs, a file can be made under one case and
+/// opened under another.
+pub(crate) fn any_case(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len() * 4);
+    for letter in pattern.chars() {
+        if letter.is_ascii_alphabetic() {
+            let (upper, lower) = (letter.to_ascii_uppercase(), letter.to_ascii_lowercase());
+            out.extend(['[', upper, lower, ']']);
+        } else {
+            out.push(letter);
+        }
+    }
+    out
+}
+
 pub(crate) fn git_write_patterns(workspace: &Path) -> Vec<String> {
     let Some(workspace_text) = workspace.to_str() else {
         return Vec::new();
     };
     let escaped_workspace = regex_escape(workspace_text.trim_end_matches('/'));
+    // Only what Servo writes here has its letters doubled: a folder that is there is always
+    // checked under the name it has on the disk.
+    let git = format!("(.*/)?[^/]*{}", any_case("\\.git"));
+    let steers = any_case("(config\\.worktree|config|hooks|commondir)");
+    let modules = any_case("modules");
     let mut patterns = vec![
-        format!("^{escaped_workspace}/(.*/)?[^/]*\\.git$"),
-        format!(
-            "^{escaped_workspace}/(.*/)?[^/]*\\.git/(config\\.worktree|config|hooks|commondir)(/.*)?$"
-        ),
-        format!(
-            "^{escaped_workspace}/(.*/)?[^/]*\\.git/modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$"
-        ),
+        format!("^{escaped_workspace}/{git}$"),
+        format!("^{escaped_workspace}/{git}/{steers}(/.*)?$"),
+        format!("^{escaped_workspace}/{git}/{modules}/(.*/)?{steers}(/.*)?$"),
     ];
     // Another worktree's configuration and pointers decide what git runs there,
     // and moving its directory would take them out from under these rules.
+    let folder = any_case("worktrees");
+    let pointers = any_case("(config\\.worktree|config|hooks|commondir|gitdir|locked)");
     let worktrees = |dir: &str| {
         [
-            format!("^{dir}/worktrees(/[^/]+)?$"),
-            format!(
-                "^{dir}/worktrees/[^/]+/(config\\.worktree|config|hooks|commondir|gitdir|locked)(/.*)?$"
-            ),
+            format!("^{dir}/{folder}(/[^/]+)?$"),
+            format!("^{dir}/{folder}/[^/]+/{pointers}(/.*)?$"),
         ]
     };
-    patterns.extend(worktrees(&format!("{escaped_workspace}/(.*/)?[^/]*\\.git")));
+    patterns.extend(worktrees(&format!("{escaped_workspace}/{git}")));
     for dir in git_write_roots(workspace) {
         let Some(dir) = dir.to_str() else {
             continue;
         };
         let dir = regex_escape(dir.trim_end_matches('/'));
-        patterns.push(format!(
-            "^{dir}/(config\\.worktree|config|hooks|commondir)(/.*)?$"
-        ));
-        patterns.push(format!(
-            "^{dir}/modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$"
-        ));
+        patterns.push(format!("^{dir}/{steers}(/.*)?$"));
+        patterns.push(format!("^{dir}/{modules}/(.*/)?{steers}(/.*)?$"));
         patterns.extend(worktrees(&dir));
     }
     patterns.sort();

@@ -542,7 +542,8 @@ servo mcp approve <name>
   login for each request, so a running session loses it without `/reload`. The grant at the service
   stays, and the output says so.
 - **`approve <name>`** records an exact-definition approval for one project
-  server in the trust store, as approving it in [`/mcp`](#the-page) does. It refuses an untrusted project (with the
+  server in the trust store, as approving it in [`/mcp`](#the-page) does. It prints the definition that it
+  approved, and the page shows all of one before the approval, plain header values included. It refuses an untrusted project (with the
   `servo trust grant` hint), an unknown name, and a user-scope server (always
   approved), naming the problem. Success says the server starts with the next
   session or after `/reload`.

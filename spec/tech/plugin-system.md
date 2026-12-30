@@ -436,6 +436,7 @@ Failure never allows.
   environment variables and redirects, parse JSON on 2xx, and treat non-2xx or
   transport failures as non-blocking handler errors. `headers` values are either
   literal strings or `{"secret": "<name>"}` resolved through the secret store.
+  A project's handler can name only a secret that starts with `hooks-` or `hooks/`.
   stdout, stderr, and HTTP bodies are capped at 1 MiB; overflow is a
   non-blocking handler error.
 - **Validation and trust.** Unknown keys and invalid handler entries fail naming

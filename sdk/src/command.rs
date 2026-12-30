@@ -297,6 +297,12 @@ pub trait Command: Send + Sync {
         false
     }
 
+    /// Whether running this command can send something over the network from outside the
+    /// sandbox. A run that is held to no network is refused it.
+    fn has_network(&self) -> bool {
+        false
+    }
+
     /// Whether this command can be one that [`model_only`](Command::model_only)
     /// refuses for some arguments. A session with none never parses a line only
     /// for this check.

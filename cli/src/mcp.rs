@@ -19,8 +19,9 @@ use servo_agent_core::{
 };
 use servo_agent_plugin_mcp::{
     self as mcp_plugin, Kind, McpError, Resolved, Row, RowStatus, ServerDef, ToolInfo, add_edit,
-    escape_json, forget_removed_login, login_report, logout, logout_report, named_for_editor,
-    overridden, remove_edit, resolve, server_from_json, status_text, toggle_edit, tool_listing,
+    definition_text, escape_json, forget_removed_login, login_report, logout, logout_report,
+    named_for_editor, overridden, remove_edit, resolve, server_from_json, status_text, toggle_edit,
+    tool_listing,
 };
 use servo_agent_sdk::host::SecretsSlot;
 use servo_agent_sdk::{ConfigScope, SecretsHandle, joined};
@@ -420,15 +421,16 @@ fn approve(loaded: &Loaded, name: &str, out: &mut dyn Write) -> Result<u8, Fail>
     let reads = match variables.is_empty() {
         true => String::new(),
         false => format!(
-            "\nIt reads {} from Servo's environment.",
+            "It reads {} from Servo's environment.\n",
             joined(&variables)
         ),
     };
+    let defined = definition_text(&entry.def);
     writeln!(
         out,
         "{}",
         style::stdout(format_args!(
-            "Approved MCP server {name} for project {}{reads}\nIt starts with the next session, or after /reload in a running one.",
+            "Approved MCP server {name} for project {}\n{defined}{reads}It starts with the next session, or after /reload in a running one.",
             content.root()
         ))
     )

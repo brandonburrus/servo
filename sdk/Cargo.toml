@@ -33,6 +33,8 @@ palette = ["plugin"]
 pricing = ["plugin"]
 # The host-process executor, which uses Unix pipes and process signals.
 process = ["plugin", "dep:nix", "tokio/process", "tokio/net"]
+# Reading a file without following a link to it.
+files = ["dep:nix", "nix/fs"]
 # Derives JSON Schema for the protocol wire types. Off by default so plugins do
 # not pay for schemars; the contract snapshot test enables it, and so does a
 # plugin's `schema` feature, for `settings_schema`.

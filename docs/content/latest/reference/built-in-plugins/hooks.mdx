@@ -56,7 +56,7 @@ a configuration error naming the file and key.
 | `command` | string | An absolute program path, run directly and never through a shell. Required for `command`. |
 | `args` | array of strings | Arguments passed unchanged. Default `[]`. Command only. |
 | `url` | string | An `https` URL or a loopback `http` URL (`localhost`, `127.0.0.1`, `::1`) with no user name or password. Required for `http`. |
-| `headers` | object | Extra request headers. Each value is a literal string or `{ "secret": "<name>" }`, resolved through the secret store under the same name rules as MCP headers. HTTP only. |
+| `headers` | object | Extra request headers. Each value is a literal string or `{ "secret": "<name>" }`, resolved through the secret store under the same name rules as MCP headers. In a project's config, the name must start with `hooks-` or `hooks/`. HTTP only. |
 | `matcher` | string | A regular expression matched against the event's subject. Absent matches every subject. |
 | `timeout_s` | integer | Seconds from 1 through 600. Default `30`. |
 

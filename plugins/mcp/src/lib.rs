@@ -45,6 +45,6 @@ pub use given::named_for_editor;
 pub use plugin::plugin;
 pub use project_file::Report as ProjectFileReport;
 pub use surface::{
-    AddRequest, forget_removed_login, login_report, logout_report, parse_scope, server_from_json,
-    status_text, tool_listing,
+    AddRequest, definition_text, forget_removed_login, login_report, logout_report, parse_scope,
+    server_from_json, status_text, tool_listing,
 };

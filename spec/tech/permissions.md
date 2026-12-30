@@ -86,6 +86,10 @@ when it is the file `PATH` would find for that name, or when the glob writes the
 Otherwise a script at `./x/cargo` would pass as `cargo`. A line that changes `PATH` is a limit
 [ADR-0054](../adr/0054-command-permissions.md) accepts.
 
+**So do options in front of a subcommand.** `ask` and `deny` also read the command without the options right after its name, so
+`git push` covers `git -C api push`. Servo does not know which option takes a value, so it tries both readings and may ask once too
+often. An `allow` or an answer covers only the words as they stand.
+
 For a file, only rows 1 to 4 apply, with file rules and file answers. A file no rule matches
 raises no question of its own.
 

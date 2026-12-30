@@ -383,6 +383,11 @@ impl Command for McpCommand {
         CommandSpec::new(name, def.summary(), help)
     }
 
+    /// A program on this machine has it as well, since servers run outside the sandbox.
+    fn has_network(&self) -> bool {
+        true
+    }
+
     /// Listing and reading a resource change nothing, and a tool is what its tags say it is now, because a
     /// server need not say that one changed. Reading them connects to the server as a
     /// call would, so what fails here is remembered for the call that follows.

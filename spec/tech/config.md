@@ -198,21 +198,21 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   `~/.cargo/credentials`, `~/.cargo/credentials.toml`, `~/.claude.json`,
   `~/.claude/.credentials.json`, `~/.codex/auth.json`,
   `~/.config/containers/auth.json`, `~/.config/doctl`, `~/.config/gcloud`,
-  `~/.config/gh`, `~/.config/github-copilot`, `~/.config/glab-cli`,
+  `~/.config/gh`, `~/.config/git/credentials`, `~/.config/github-copilot`, `~/.config/glab-cli`,
   `~/.config/heroku`, `~/.config/hub`, `~/.config/op`, `~/.config/pip/pip.conf`,
   `~/.config/rclone`, `~/.config/sops`, `~/.config/stripe`, `~/.databrickscfg`,
   `~/.docker/config.json`, `~/.fly/config.yml`, `~/.gem/credentials`,
   `~/.gemini/oauth_creds.json`, `~/.git-credentials`, `~/.kaggle`, `~/.kube`,
   `~/.local/share/opencode/auth.json`, `~/.my.cnf`, `~/.netrc`, `~/.npmrc`,
   `~/.pgpass`, `~/.pypirc`, `~/.s3cfg`, `~/.terraform.d/credentials.tfrc.json`,
-  `~/.vault-token`, `~/.bash_history`, `~/.zsh_history`, `~/.sh_history`,
+  `~/.vault-token`, `~/.bash_history`, `~/.zsh_history`, `~/.zsh_sessions`, `~/.sh_history`,
   `~/.local/share/fish/fish_history`, `~/.irb_history`, `~/.mysql_history`,
   `~/.node_repl_history`, `~/.psql_history`, `~/.python_history`,
   `~/.rediscli_history`, `~/.sqlite_history`, `~/Library/Application Support/Arc`,
   `~/Library/Application Support/BraveSoftware`,
   `~/Library/Application Support/Chromium`,
   `~/Library/Application Support/Firefox`,
-  `~/Library/Application Support/Google/Chrome`,
+  `~/Library/Application Support/Google/Chrome`, `~/Library/Application Support/Google/Chrome Beta`, `~/Library/Application Support/Google/Chrome Canary`, `~/Library/Application Support/Google/Chrome Dev`,
   `~/Library/Application Support/Microsoft Edge`,
   `~/Library/Application Support/Vivaldi`,
   `~/Library/Application Support/com.operasoftware.Opera`, `~/Library/Cookies`,
@@ -434,7 +434,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   installed plugins and the core keys, so a typo cannot silently leave a plugin
   enabled.
 - **Skills** (`F49`, [ADR-0024](../adr/0024-publish-the-skills-plugin.md)): the `skills` entry takes two optional lists, and an unknown key or a bad entry is a startup error naming it. A list that is present replaces its default, and `[]` turns that scope off.
-  - `global_dirs`: absolute paths or `~/`-prefixed ones, searched in order. The default is `skills/` under Servo's home (`SERVO_HOME`, else `~/.servo`), then under `~/.agents`, `~/.claude`, `~/.pi`, `~/.codex`, `~/.gemini`, `~/.github`, `~/.copilot`, and `~/.cursor`. A `~/` entry on a session with no `HOME` is skipped with a warning.
+  - `global_dirs`: user-only, absolute paths or `~/`-prefixed ones, searched in order. The default is `skills/` under Servo's home (`SERVO_HOME`, else `~/.servo`), then under `~/.agents`, `~/.claude`, `~/.pi`, `~/.codex`, `~/.gemini`, `~/.github`, `~/.copilot`, and `~/.cursor`. A `~/` entry on a session with no `HOME` is skipped with a warning.
   - `project_dirs`: paths relative to the project root (the trust identity: the nearest ancestor holding `.git`, else the working directory), which may not be absolute or use `..`. The default is `skills/` under `.servo`, `.agents`, `.claude`, `.pi`, `.codex`, `.gemini`, `.github`, `.copilot`, and `.cursor`.
   - A skill's name belongs to the first directory that has it: project directories before global ones, then list order. Project directories are read only when the project is trusted, and the `skills` block is a plugin entry, so a project layer may set it only for a trusted project like any other.
 - **Worktree settings** (`F101`, [ADR-0028](../adr/0028-worktree-plugin.md)) are the

@@ -39,6 +39,9 @@ const SILENCE: Duration = Duration::from_secs(15 * 60);
 /// What the ids of messages that Servo wrote into a conversation start with.
 const IMPORTED: &str = "servo-";
 
+/// A filter that no tool has the name of.
+pub(crate) const NO_TOOL: &str = "custom:servo-has-no-tool-here";
+
 /// The conversations that wait for their next request, the least recent first.
 #[derive(Default)]
 pub(crate) struct Lives(Mutex<Vec<Live>>);
@@ -379,12 +382,16 @@ fn setup(body: &Body, runtime: &Runtime) -> Result<CreateSessionOptions> {
     setup.enable_config_discovery = Some(false);
     setup.events.streaming = Some(true);
     setup.tools.definitions = Some(tools.collect());
-    setup.tools.available_tools = Some(
-        body.tools
-            .iter()
-            .map(|tool| format!("custom:{}", tool.name))
-            .collect(),
-    );
+    let mut available: Vec<String> = body
+        .tools
+        .iter()
+        .map(|tool| format!("custom:{}", tool.name))
+        .collect();
+    if available.is_empty() {
+        // Whether an empty list means none or all is not written down.
+        available.push(NO_TOOL.to_owned());
+    }
+    setup.tools.available_tools = Some(available);
     setup.agents.included_builtin_agents = Some(Vec::new());
     setup.mcp.enable_apps = Some(false);
     setup.state.skip_embedding_retrieval = Some(true);

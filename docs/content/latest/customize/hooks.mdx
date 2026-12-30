@@ -66,7 +66,8 @@ shell environment.
 
 An `http` handler POSTs the same JSON to an `https` URL or a loopback `http`
 URL. It sends only the headers you list, which can be literal values or names of
-stored secrets. It does not use a proxy or follow redirects.
+stored secrets. It does not use a proxy or follow redirects. A handler in a project's
+`.servo.json` can only name a secret that starts with `hooks-` or `hooks/`.
 
 A `user_message` event says in `source` where the message came from. `user` is a
 message that opens a turn, and `steered` is one sent into a running turn. `outside` is

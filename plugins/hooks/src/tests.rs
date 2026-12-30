@@ -1332,3 +1332,29 @@ fn a_handler_is_named_by_its_script_or_host() {
     let hook = http_hook("turn_end", "https://hooks.example.com:8443/x");
     assert_eq!(hook.name(), "hooks.example.com");
 }
+
+#[test]
+fn a_projects_hook_names_only_the_secrets_that_are_for_hooks() {
+    let named = |scope, secret: &str| {
+        let layer = SettingsLayer::new(
+            scope,
+            "/repo/.servo.json",
+            object(serde_json::json!({"handlers": [{
+                "event": "tool_before", "type": "http", "url": "https://example.invalid",
+                "headers": {"Authorization": {"secret": secret}}
+            }]})),
+        );
+        let mut registry = Registry::new(PLUGIN_ID);
+        let config = PluginConfig::new(Map::new())
+            .with_extension(vec![layer])
+            .with_host(HostContext::new().with_project("/repo", true));
+        futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+            .expect("registration waits on nothing")
+    };
+    for secret in ["hooks-token", "hooks/token"] {
+        named(ConfigScope::Project, secret).expect("it is for hooks");
+    }
+    let error = named(ConfigScope::Project, "anthropic").expect_err("it is not");
+    assert!(error.to_string().contains("starts with hooks-"), "{error}");
+    named(ConfigScope::User, "anthropic").expect("the owner's own can name any");
+}

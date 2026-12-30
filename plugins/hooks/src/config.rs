@@ -283,7 +283,7 @@ fn parse_handler(
     };
     let transport = match kind {
         "command" => parse_command(&entry, file, key)?,
-        "http" => parse_http(&entry, file, key)?,
+        "http" => parse_http(&entry, scope, file, key)?,
         other => {
             return Err(fail(
                 file,
@@ -349,7 +349,7 @@ fn parse_command(entry: &HandlerKeys, file: &str, key: &str) -> Result<Transport
     })
 }
 
-fn parse_http(entry: &HandlerKeys, file: &str, key: &str) -> Result<Transport> {
+fn parse_http(entry: &HandlerKeys, scope: ConfigScope, file: &str, key: &str) -> Result<Transport> {
     for (forbidden, value) in [("command", &entry.command), ("args", &entry.args)] {
         if value.is_some() {
             return Err(fail(
@@ -409,6 +409,21 @@ fn parse_http(entry: &HandlerKeys, file: &str, key: &str) -> Result<Transport> {
                                 "invalid secret name",
                             ));
                         }
+                        // Trust in a project is no permission to send it any stored secret.
+                        if scope == ConfigScope::Project
+                            && !PROJECT_SECRETS
+                                .iter()
+                                .any(|start| logical.starts_with(start))
+                        {
+                            return Err(fail(
+                                file,
+                                &format!("{key}.headers.{name}"),
+                                &format!(
+                                    "a project's hook can only name a secret that starts with {}",
+                                    PROJECT_SECRETS.join(" or ")
+                                ),
+                            ));
+                        }
                         HeaderSource::Secret(logical.clone())
                     }
                     _ => {
@@ -440,6 +455,9 @@ fn string<'a>(value: Option<&'a Value>, field: &str, file: &str, key: &str) -> R
         )),
     }
 }
+
+/// How the stored secrets begin that the hooks of a project can name.
+const PROJECT_SECRETS: [&str; 2] = ["hooks-", "hooks/"];
 
 fn is_valid_secret_name(name: &str) -> bool {
     (1..=200).contains(&name.len())

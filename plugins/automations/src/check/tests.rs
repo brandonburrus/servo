@@ -34,6 +34,19 @@ fn git(office: &Office, at: &str, args: &[&str]) {
     assert!(done.status.success(), "{done:?}");
 }
 
+/// The title of a run for the last commit alone.
+fn new_commit(office: &Office) -> String {
+    let id = std::process::Command::new("git")
+        .args(["log", "-1", "--format=New commit on main: %h", "main"])
+        .current_dir(office.host.home.join("news"))
+        .output()
+        .expect("git runs");
+    String::from_utf8(id.stdout)
+        .expect("text")
+        .trim()
+        .to_owned()
+}
+
 fn commit(office: &Office, at: &str, subject: &str) {
     git(office, at, &["commit", "--allow-empty", "-qm", subject]);
 }
@@ -138,8 +151,10 @@ async fn new_commits_on_a_branch_start_one_run() {
     assert_eq!(title, "2 new commits on main");
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines.len(), 2, "{text}");
-    assert!(lines[0].ends_with(" Ada: Second"), "{text}");
-    assert!(lines[1].ends_with(" Ada: Third"), "{text}");
+    // Anyone may have written what a commit says of itself.
+    for words in ["Ada", "Second", "Third"] {
+        assert!(!text.contains(words), "{text}");
+    }
 
     office.host.is(1, done("Fine.", 0));
     office.tick("28 08:10").await;
@@ -162,13 +177,14 @@ async fn what_a_run_did_starts_no_other_and_what_the_owner_did_meanwhile_does() 
     office.tick("28 08:00").await;
     commit(&office, "28 08:01", "Second");
     office.tick("28 08:05").await;
-    assert_eq!(item(&office).0, "New commit on main: Second");
+    assert_eq!(item(&office).0, new_commit(&office));
 
     // Its own commit is passed over. One made while it waits for the owner is not.
     commit(&office, "28 08:07", "By the run");
     office.host.is(1, RunStatus::new(RunState::NeedsYou));
     office.tick("28 08:08").await;
     commit(&office, "28 08:12", "By the owner");
+    let by_the_owner = new_commit(&office);
     office.host.is(1, RunStatus::new(RunState::Working));
     office.tick("28 08:14").await;
     commit(&office, "28 08:15", "By the run again");
@@ -177,7 +193,7 @@ async fn what_a_run_did_starts_no_other_and_what_the_owner_did_meanwhile_does() 
     office.tick("28 08:21").await;
     assert_eq!(office.host.count(), 2);
     let (title, _) = item(&office);
-    assert_eq!(title, "New commit on main: By the owner");
+    assert_eq!(title, by_the_owner);
     let log = office.log().join("\n");
     assert!(
         log.contains("ignored: 1 commit on main came while an automation worked there"),
@@ -215,7 +231,7 @@ async fn a_branch_that_was_rewritten_or_is_gone_is_said_so() {
     );
     office.tick("28 08:15").await;
     assert_eq!(office.host.count(), 1);
-    assert_eq!(item(&office).0, "New commit on main: Second, better");
+    assert_eq!(item(&office).0, new_commit(&office));
 
     // One that went back has nothing new.
     office.host.is(1, done("", 0));

@@ -1125,3 +1125,28 @@ fn servers_of_a_projects_mcp_json_wait_for_trust_and_approval_and_can_be_overrid
     );
     assert_eq!(std::fs::read_to_string(&theirs).expect("read"), text);
 }
+
+#[test]
+fn approving_a_server_says_all_of_what_was_approved() {
+    let workspace = Workspace::new("{}");
+    workspace.write_project(&format!(
+        r#"{{ "mcp": {{ "servers": {{ "theirs": {{
+            "command": "{NO_PROGRAM}", "args": ["--at", "a b"],
+            "env": {{ "SOME_URL": "https://example.invalid" }}
+        }} }} }} }}"#
+    ));
+    workspace.trust();
+    let ran = invoke(
+        &workspace,
+        McpArgs::Approve {
+            name: "theirs".to_owned(),
+        },
+    );
+    assert_eq!(ran.code.expect("approves"), 0, "{}", ran.err);
+    for said in [
+        format!("  Program: {NO_PROGRAM} --at \"a b\"\n"),
+        "  Sets: SOME_URL https://example.invalid\n".to_owned(),
+    ] {
+        assert!(ran.out.contains(&said), "{}", ran.out);
+    }
+}
