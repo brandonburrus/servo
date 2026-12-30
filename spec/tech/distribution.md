@@ -42,8 +42,8 @@ starts the rest, which runs on GitHub:
 
 1. `.github/workflows/tag-release.yml` creates the GitHub release as a **draft** on the release commit, then the tag, and starts
    `.github/workflows/release.yml` on that tag (`scripts/release-steps.py start`).
-2. Two jobs build one Linux target each, and [three make the Mac files](#where-each-is-built). Each file runs its `--version`. Next to them, one compiles every crate from its package
-   (`scripts/publish-crates.sh --preflight`), after checking that crates.io knows each of them, and one builds the
+2. Two jobs build one Linux target each, and [three make the Mac files](#where-each-is-built). Each file runs its `--version`. Next to them, three share the crates and check that each compiles from its package,
+   alone (`scripts/publish-crates.sh --preflight 1/3`), after making sure that crates.io knows each of them, and one builds the
    [Python package](#the-python-package) and runs a script with it.
 3. The next job writes `SHA256SUMS`, attests the five files, and uploads them to the draft. It then checks that the draft holds exactly
    the five files, that each archive matches its checksum, and that each has an attestation for this repository and commit
@@ -57,7 +57,7 @@ starts the rest, which runs on GitHub:
 - **Nobody sees a release without its files.** A draft is not public and is never the latest release.
 - **Nothing final happens before the binaries exist.** crates.io versions cannot be taken back, so
   they come after the build.
-- **A fault should show before the tag.** The same builds and the compile job run, and upload nothing, when a
+- **A fault should show before the tag.** The same builds and the checks of the crates run, and upload nothing, when a
   `release/v*` branch is pushed and on a pull request that changes the workflow or the install script.
   Each archive is also installed with that script, except the one for Intel Macs, since the script rightly gives that
   runner the other file. Only the attestation and the upload wait for a real tag.
@@ -103,7 +103,7 @@ starts the rest, which runs on GitHub:
   which saves each start 1 to 2 ms on an M1 Pro. A build from source does not, because older linkers refuse the option.
   macOS before 15 is expected to ignore it and load them at the start (not tested).
 - **The `dist` profile builds for size (`opt-level = "s"`), with 4 codegen units and no LTO**, because
-  a hosted Mac takes about 10 minutes for it. A build job, and the one that compiles the crates, may take 15, the owner's
+  a hosted Mac takes about 10 minutes for it. A build job may take 15, the owner's
   exception to the 10 minute cap of [quality](quality.md). Each group was built from nothing on one machine:
 
   | Machine | Setting | Build | Binary | Archive |
