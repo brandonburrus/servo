@@ -202,6 +202,12 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
       }],
     },
     {
+      name: "Sessions", rows: [{
+        id: "terminal", label: "Show terminal sessions", help: "Those started in a terminal, in the workspaces you opened here",
+        control: { is: "switch", on: !!look.terminal, set: (on) => prefer({ terminal: on || null }) },
+      }],
+    },
+    {
       name: "Messages", rows: [{
         ...kept("tui.submit_while_running", "Return while a turn runs", "⌘Return does the other one"),
         control: pick("segments", "tui.submit_while_running", choices({ queue: "Queues", steer: "Steers" }), "steer"),

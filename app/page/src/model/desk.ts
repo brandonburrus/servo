@@ -19,8 +19,6 @@ import { Store } from "./store";
 export interface Own {
   roots: string[];
   sessions: string[];
-  /** Whether sessions of a terminal are listed too, in these workspaces. */
-  showsTerminal: boolean;
   closed: string[];
   /** How the sidebar is grouped, ordered, and filtered. */
   view?: Partial<View>;
@@ -28,9 +26,9 @@ export interface Own {
   projects?: string;
 }
 
-export const ownLists = (own: Own, row: Servo.SessionRow) =>
+export const ownLists = (own: Own, row: Servo.SessionRow, showsTerminal: boolean) =>
   own.roots.includes(rootOf(row)) &&
-  (own.showsTerminal || own.sessions.includes(row.id) || row.source === "automation");
+  (showsTerminal || own.sessions.includes(row.id) || row.source === "automation");
 
 /** The workspaces, with what Servo knows of them. */
 export const ownSpaces = (own: Pick<Own, "roots">, known: Servo.Workspace[]): Servo.Workspace[] =>
@@ -57,7 +55,9 @@ export class Desk extends Store implements Listener {
   first: Start | null = null;
   /** Hears which project the first start ended in. */
   settled: (root: string) => void = () => {};
-  own: Own = { roots: [], sessions: [], showsTerminal: false, closed: [] };
+  own: Own = { roots: [], sessions: [], closed: [] };
+  /** Whether sessions of a terminal are listed too. The settings have it as well. */
+  showsTerminal = false;
 
   private rows = new Map<string, Servo.SessionRow>();
   private workspaces: Servo.Workspace[] = [];
@@ -97,6 +97,7 @@ export class Desk extends Store implements Listener {
     this.drafts = await read("drafts", {});
     this.edits.load(await read("edits", {}));
     this.own = await read("workspaces", this.own);
+    this.showsTerminal = (await this.host.look((it) => this.withTerminal(!!it.terminal))).terminal ?? false;
     this.asksFirst();
     void this.notices.start();
     await this.server.start();
@@ -342,7 +343,7 @@ export class Desk extends Store implements Listener {
     if (this.regrouping) clearTimeout(this.regrouping);
     this.regrouping = null;
     const next = listsOf(
-      [...this.rows.values()].filter((row) => ownLists(this.own, row)),
+      [...this.rows.values()].filter(this.isOwn),
       ownSpaces(this.own, this.workspaces),
       {
         ...this.known, view: this.view, whole: this.whole,
@@ -370,9 +371,9 @@ export class Desk extends Store implements Listener {
 
   /** Every session that the app shows, the latest first, whatever the sidebar is filtered by. */
   items(): Item[] {
-    const { known, own, view } = this;
+    const { known, view } = this;
     return [...this.rows.values()]
-      .filter((row) => !isAgent(row) && ownLists(own, row) && (!row.archived || view.archived))
+      .filter((row) => !isAgent(row) && this.isOwn(row) && (!row.archived || view.archived))
       .map((row) => itemOf(row, known)).sort(byUse);
   }
   item(id: string): Item | null {
@@ -380,12 +381,6 @@ export class Desk extends Store implements Listener {
     return row ? itemOf(row, this.known) : null;
   }
   row = (id: string) => this.rows.get(id);
-  /** How many sessions of a terminal are in these workspaces and not shown. */
-  hidden(root?: string | null): number {
-    const { own } = this;
-    return [...this.rows.values()].filter((row) =>
-      !isAgent(row) && !row.archived && own.roots.includes(rootOf(row)) && !ownLists(own, row) && (!root || rootOf(row) === root)).length;
-  }
   /** The branches there are to filter by. */
   get branches(): string[] {
     return [...new Set(this.items().flatMap((it) => it.branch ?? []))].sort((a, b) => a.localeCompare(b));
@@ -466,14 +461,20 @@ export class Desk extends Store implements Listener {
     });
   }
 
+  private withTerminal(shows: boolean) {
+    if (shows === this.showsTerminal) return;
+    this.showsTerminal = shows;
+    this.regroup();
+  }
   toggleTerminal() {
-    this.owns({ showsTerminal: !this.own.showsTerminal });
+    this.withTerminal(!this.showsTerminal);
+    void this.host.prefer({ terminal: this.showsTerminal || null });
   }
 
   get all() {
     return [...this.rows.values()];
   }
-  isOwn = (row: Servo.SessionRow) => ownLists(this.own, row);
+  isOwn = (row: Servo.SessionRow) => ownLists(this.own, row, this.showsTerminal);
   /** Whether this window shows the session. */
   isShown = (id: string) => (this.conversations.get(id)?.viewers ?? 0) > 0;
   /** Whether the app counts as one of those that have the session open. */
@@ -688,7 +689,7 @@ export class Desk extends Store implements Listener {
         const now = row.running;
         if (!now || now.state === "idle") return false;
         const isOpenHere = this.conversations.get(row.id)?.handle != null;
-        return (isOpenHere || ownLists(this.own, row)) && now.surfaces <= (isOpenHere ? 1 : 0);
+        return (isOpenHere || this.isOwn(row)) && now.surfaces <= (isOpenHere ? 1 : 0);
       })
       .map((row) => ({ id: row.id, name: row.title ?? "New session" }))
       .sort((a, b) => a.name.localeCompare(b.name));

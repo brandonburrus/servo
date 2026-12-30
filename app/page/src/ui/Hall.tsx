@@ -32,7 +32,6 @@ export function Hall({ hall, desk, place }: { hall: Model; desk: Desk; place: Pl
   const { picked } = hall;
   const isPicking = picked.length > 0;
   const space = hall.root ? desk.space(hall.root) : null;
-  const hidden = desk.hidden(hall.root);
   const isAtWork = picked.some((it) => !manage.canGo(it));
   const ids = picked.map((it) => it.id);
   const row = (item: Item): RowProps => ({
@@ -108,12 +107,6 @@ export function Hall({ hall, desk, place }: { hall: Model; desk: Desk; place: Pl
           {!groups.length && (
             <p style={{ margin: "60px auto", color: "var(--dim)" }}>
               {hall.search.isBusy ? "Searching what was said…" : hall.text || hall.state ? "No session matches." : "No sessions yet."}
-            </p>
-          )}
-          {hidden > 0 && (
-            <p style={{ margin: 0, color: "var(--dim)", display: "flex", alignItems: "center", gap: 4 }}>
-              {hidden === 1 ? "1 session from the terminal is not shown" : `${hidden} sessions from the terminal are not shown`}
-              <button type="button" className="tx tink" onClick={() => desk.toggleTerminal()}>Show</button>
             </p>
           )}
         </div>

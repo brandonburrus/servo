@@ -51,7 +51,7 @@ export function ViewMenu({ desk, isOpen, close }: { desk: Desk; isOpen: boolean;
   const known = [...new Set([...desk.branches, ...view.branches])];
   const branches = several(known.map((it): [string, string] => [it, it]), view.branches, (all) => desk.arrange({ branches: all }));
   const from = several<From>(
-    [["app", "App"], ...(desk.own.showsTerminal ? [["terminal", "Terminal"] as [From, string]] : []), ["automation", "Automation"]],
+    [["app", "App"], ...(desk.showsTerminal ? [["terminal", "Terminal"] as [From, string]] : []), ["automation", "Automation"]],
     view.from, (all) => desk.arrange({ from: all }),
   );
   const subs: Sub[] = [
@@ -60,7 +60,7 @@ export function ViewMenu({ desk, isOpen, close }: { desk: Desk; isOpen: boolean;
     {
       id: "show", name: "Show", icon: "eye", says: "", picks: [
         ...SHOWS.map(([key, name]): Pick => ({ name, isOn: view[key], pick: () => desk.arrange({ [key]: !view[key] }) })),
-        { name: "Terminal Sessions", isOn: desk.own.showsTerminal, pick: () => desk.toggleTerminal() },
+        { name: "Terminal Sessions", isOn: desk.showsTerminal, pick: () => desk.toggleTerminal() },
       ],
     },
     { id: "status", name: "Status", icon: "message-circle", says: says(states), picks: states },

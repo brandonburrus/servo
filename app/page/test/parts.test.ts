@@ -1,7 +1,8 @@
 import type * as Servo from "servo-protocol";
 import { describe, expect, test } from "vitest";
 import { askOf } from "../src/model/ask";
-import { type Own, ownLists, ownSpaces } from "../src/model/desk";
+import { Desk, type Own, ownLists, ownSpaces } from "../src/model/desk";
+import type { Look, LookChange } from "../src/model/look";
 import { DOTS, FRONT, SIDE, SWAY_TIME, TURN_TIME, facesAt } from "../src/model/mark";
 import { type Tag, namedIn } from "../src/model/html";
 import { alertOf, destination, isTitle, parse, plain, settled } from "../src/model/rich";
@@ -10,6 +11,7 @@ import { linesOf } from "../src/model/server";
 import { type Lists, VIEW, type View, heldAs, itemsOf, listsOf } from "../src/model/sidebar";
 import { COMMAND, isShell, leftOf, partsOf } from "../src/model/typed";
 import * as Words from "../src/model/words";
+import { NodeHost } from "./world";
 
 const row = (
   id: string, minute: number, more: Partial<Servo.SessionRow> = {},
@@ -28,6 +30,8 @@ const lists = (
   spaces: Servo.Workspace[] = [],
 ): Lists => listsOf(rows, spaces, { seen: new Map(), inView: new Set(), whole: new Set(), ...more });
 const names = (all: { name: string }[]) => all.map((it) => it.name);
+
+const LOOK: Look = { glass: false, lights: "monotone", theme: "system" };
 
 describe("the sidebar", () => {
   test("has the latest workspace and session first, and no agents", () => {
@@ -100,12 +104,35 @@ describe("the sidebar", () => {
     ]);
   });
 
+  test("a terminal's sessions come and go with the switch, wherever it was changed", async () => {
+    const host = new NodeHost("/bin/sh", {}, "/tmp");
+    const heard: ((look: Look) => void)[] = [];
+    const kept: LookChange[] = [];
+    Object.assign(host, {
+      look: async (it: (look: Look) => void) => (heard.push(it), { ...LOOK, terminal: true }),
+      prefer: async (it: LookChange) => void kept.push(it),
+    });
+    const desk = new Desk(host);
+    desk.server.start = async () => {};
+    await desk.start();
+    desk.own = { roots: ["/a"], sessions: ["mine"], closed: [] };
+    for (const it of [row("mine", 1), row("terminal", 5)]) desk["rows"].set(it.id, it);
+    const ids = () => desk.items().map((it) => it.id).sort();
+    expect(ids()).toEqual(["mine", "terminal"]);
+    heard.forEach((it) => it(LOOK));
+    expect(ids()).toEqual(["mine"]);
+    desk.toggleTerminal();
+    expect(ids()).toEqual(["mine", "terminal"]);
+    desk.toggleTerminal();
+    expect(kept).toEqual([{ terminal: true }, { terminal: null }]);
+  });
+
   test("lists only what the app set up", () => {
     const rows = [row("mine", 1), row("terminal", 5), row("b", 3, { root: "/b" })];
-    const own: Own = { roots: ["/a", "/c"], sessions: ["mine", "b"], showsTerminal: false, closed: [] };
-    const listed = (it: Own) => rows.filter((one) => ownLists(it, one)).map((one) => one.id);
-    expect(listed(own)).toEqual(["mine"]);
-    expect(listed({ ...own, showsTerminal: true })).toEqual(["mine", "terminal"]);
+    const own: Own = { roots: ["/a", "/c"], sessions: ["mine", "b"], closed: [] };
+    const listed = (shows: boolean) => rows.filter((one) => ownLists(own, one, shows)).map((one) => one.id);
+    expect(listed(false)).toEqual(["mine"]);
+    expect(listed(true)).toEqual(["mine", "terminal"]);
     expect(names(ownSpaces(own, [{ name: "Public API", root: "/a" }]))).toEqual(["Public API", "c"]);
   });
 

@@ -120,8 +120,8 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   is at its bottom left.
 - **It shows what belongs to the app**: the workspaces that the owner opened in it, and in those the sessions that were started or
   continued there, or by an [automation](automations.md). A folder is opened with `Open folder…`, on the first start, or by `servo app`.
-- **The terminal's sessions are hidden at first.** `Terminal Sessions`, under `Show` below and in the menu `View`, shows them in the same
-  workspaces. Nothing in the list says that there are some. What is hidden is also left out
+- **The terminal's sessions are hidden at first.** `Show terminal sessions` in the [settings](#settings), `Terminal Sessions` under `Show` below, and the menu `View` are one switch that shows them in the same
+  workspaces. Nothing else in the app says that there are some. What is hidden is also left out
   of `Needs you`, [all sessions](#all-sessions), the search, the menu bar, and notifications. One that the owner
   continues in the app is shown from then on. A session whose [source](rpc.md#about-sessions) is `run`, or that has none, counts as the terminal's.
 - **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
@@ -211,7 +211,6 @@ or in the toolbar, with only the sessions of that one, and from the heading `Ses
 - **`Finished` and `Idle` are rows**, with the workspace, the branch or pull request, the changes, the cost, and the time. A click opens one, and the
   context menu is that of the sidebar.
 - **Several can be selected**, to stop, archive, export, or delete them. Deleting says once what goes and what stays, for all of them.
-- **At the end it says how many of the terminal's sessions are hidden**, with `Show`.
 - **It stops nothing**, and is a step for back and forward. `Esc` leaves the search, and then the page.
 
 ### Workspaces
@@ -777,7 +776,7 @@ The pages:
 
 | Page | Holds | For one workspace |
 |---|---|---|
-| General | What opens at the start, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the shortcut of the quick window, the version with [what is new](#what-is-new) in it, updates, and the `servo` link | No |
+| General | What opens at the start, whether the terminal's sessions are listed, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the shortcut of the quick window, the version with [what is new](#what-is-new) in it, updates, and the `servo` link | No |
 | Appearance | Theme, fonts and their sizes, how solid the window is, the lights of the message field, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
 | Notifications | Which events tell the owner, what a notification shows, and approving from one | No |
 | Voice | On or off, toggle or hold, language, and the installed model | No |

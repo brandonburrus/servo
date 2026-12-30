@@ -26,6 +26,8 @@ export interface Look {
   tells?: boolean;
   /** What the app opens with. */
   opens?: "last" | "new";
+  /** Whether sessions of a terminal are listed too, in the workspaces of the app. */
+  terminal?: boolean;
 }
 export type LookChange = { [Name in keyof Look]?: Look[Name] | null | undefined };
 
