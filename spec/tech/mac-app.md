@@ -651,7 +651,7 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **Unchanged lines are folded**, wherever the app draws a change that it has the whole file of, such as in `Changes` and in [`Undo`](#undo). Three stay before and after each change, and
   a row stands for the others with their number and the function that follows. A click shows 20 more beside the change, and a button shows the whole file.
 - **`Files`** has the workspace's files, with an icon for each kind. A click shows one with its
-  colors, where the owner can [type in it](#editing-a-file). Files that Git ignores are dimmed, and [those that Servo never
+  colors, where the owner can [type in it](#editing-a-file). Files that Git ignores are dimmed, `.git` is not listed, and [those that Servo never
   reads](terminal-attachments.md#which-paths-may-be-read) are listed and cannot be opened. It begins with the project's `README`. What the session
   changed has its mark in the tree and beside its lines. What changes on the disk is read again.
 - **Several files can be open at once, each in a tab** over the tree and the text. A click in the tree opens a file in a slanted tab, which the next click takes over. A double

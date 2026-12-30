@@ -51,6 +51,14 @@ describe("the files of a project", () => {
     expect(at.watched).toEqual(["README.md", "", "src/ui"]);
   });
 
+  test("are without what Git keeps for itself, which is a file in a worktree", async () => {
+    const { it } = world([".git/HEAD", ".github/ci.yml", ".gitignore", "a.ts", "vendor/.git", "vendor/b.ts"]);
+    it.watch();
+    await until("they are read", () => it.content !== null);
+    await it.fold("vendor");
+    expect(rows(it)).toEqual([".github/", "vendor/", " b.ts", ".gitignore", "a.ts"]);
+  });
+
   test("are read again when Servo says so, and only what is different", async () => {
     const { at, it } = world(["a.ts", "b.ts"]);
     const leave = it.watch();

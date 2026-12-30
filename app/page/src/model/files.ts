@@ -337,7 +337,8 @@ export class Files extends Store {
       page = await this.server().ask("files.list", { root: this.root!, path, after: entries.at(-1)?.name ?? null });
       entries.push(...page.entries);
     } while (page.more && page.entries.length && entries.length < ENTRIES_MOST);
-    return { entries, hasMore: !!page.more };
+    // Git's own folder is nothing to look into. In a worktree and a submodule it is a file.
+    return { entries: entries.filter((it) => it.name !== ".git"), hasMore: !!page.more };
   }
 
   get isRead() {

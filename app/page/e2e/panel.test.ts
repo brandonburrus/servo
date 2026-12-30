@@ -63,6 +63,9 @@ test("changes show the lines around them, and the others on one line", () =>
     await app.click(".ask button", "Trust this folder");
     await app.says("Hello.");
     writeFileSync(join(app.world.project, "src/deep/inner.ts"), CODE.replace("value40 = 40", "value40 = 41"));
+    app.shell.menu("files");
+    await app.box(".nd", "README.md");
+    expect(await app.isThere(".nd", ".git")).toBe(false);
     app.shell.menu("changes");
     await app.box(".ln.a", "");
     for (const width of [1500, 1200]) {
