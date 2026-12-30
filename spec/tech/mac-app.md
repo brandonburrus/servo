@@ -135,7 +135,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **`Chats` is the first group.** A [chat](#chats) belongs to no workspace.
 - **A row is a title with a mark on each side.** The one at the right edge says whether the session needs
   the owner, works, is finished, or has failed, and is not there when it has nothing to do. The one at the
-  left is the [pull request](#pull-requests) of its branch. Under the pointer the time shows, and then [a card](#a-card-about-a-session).
+  left is the [pull request](#pull-requests) of its branch. A name has the whole width, until the time shows under the pointer, and then [a card](#a-card-about-a-session).
 - **A workspace shows its 10 latest sessions**, with one that works always among
   them, and the rest on a click. One without a session says so, and one whose only sessions are under `Needs you` says how many.
 - **A workspace's name opens [its sessions](#all-sessions)**, its icon folds it, and a double click on the name changes it in place: `Return`
@@ -299,12 +299,12 @@ opens the session there. `Return` never takes a result of what stood in the fiel
 ### How it looks and moves
 
 - **It follows Apple's Human Interface Guidelines** for macOS 26. Liquid Glass is on what floats:
-  the sidebar and the toolbar's buttons. The message field and Servo's menus are drawn by Servo to look like it, with a rim and a shadow, and the field with a lit
+  the sidebar. The toolbar's buttons have a soft ground without a rim or a shadow, so that the message field stands out. The message field and Servo's menus are drawn by Servo to look like it, with a rim and a shadow, and the field with a lit
   top edge, because glass over a solid page shows next to nothing. What is read is always on solid ground: the conversation,
   the panel with its code and terminals, dialogs, settings, and the pages of the first start. Glass is never on glass.
 - **Color says something.** It is on a workspace's icon, a state, code, and the button to press next.
   Buttons that are on, folders, what the owner wrote, and the settings have none, and the settings look like
-  those of macOS.
+  those of macOS. In dark, a chosen row and every button that is not the one to press next are gray.
 - **The app's icon is `docs/brand/servo.icon`**, which the project uses from there, so there is one of it.
 - **The title bar has no ground of its own**: no band and no line. The conversation fades out below it.
 - **`⌘+` and `⌘-` zoom every window as a browser does**, from 75% to 200%, and `⌘0` goes back. `⌘=` zooms in too. The
@@ -523,7 +523,7 @@ strikethrough, and `#123` as a link in a project on GitHub.
 
 - **Bold, italic, and inline code have the color of the text around them**, unlike in the terminal. Inline code has a fixed-width font on a quiet ground.
   Links and code blocks have colors.
-- **Replies are 16 points on lines of 26**, in the text's color at 88% over the ground. Bold text and titles have the full color. The user's messages are 16
+- **Replies are 16 points on lines of 26**, in the text's color, as bright as the user's messages. An opened thought is quieter. The user's messages are 16
   on 24, code blocks 13 on 21, and tables 15 on 22.
 - **A title is close to what it is about**: weight 650, 24, 20, or 18 points, with 1.55 times its size above it and 0.4 times the text's size below. Other
   blocks are 0.95 of the text's size apart, and items of a list 0.45. A paragraph that is only bold is a title of the third level.
