@@ -31,4 +31,5 @@ async fn it_works_in_a_plain_folder_and_not_in_a_refused_project() {
     );
     assert!(has(host(), r#"{"approve": "model"}"#).await.is_ok());
     assert!(has(host(), r#"{"approve": "all"}"#).await.is_err());
+    assert_eq!(has(host(), r#"{"remind": true}"#).await.unwrap(), (1, 1, 3));
 }

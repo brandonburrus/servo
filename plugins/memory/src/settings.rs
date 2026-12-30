@@ -23,6 +23,9 @@ pub(crate) struct Raw {
     /// Whose changes to memories wait until you approve them in `/memory`: `none`, or
     /// `model` for those that the model makes. Only your own config can set it.
     pub(crate) approve: Approve,
+    /// Whether the model is reminded to save, at most twice in a session, when it has worked
+    /// for a while and saved nothing.
+    pub(crate) remind: bool,
 }
 
 impl Raw {

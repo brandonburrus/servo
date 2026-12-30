@@ -31,6 +31,7 @@ mod files;
 mod note;
 mod page;
 mod pages;
+mod remind;
 mod settings;
 mod shell;
 mod slash;
@@ -101,6 +102,11 @@ impl Plugin for MemoryPlugin {
         registry.prompt_adornment(Arc::new(ToApprove(Arc::clone(&memory))));
         registry.command(Arc::new(MemoryCommand(Arc::clone(&memory))));
         registry.opening_text(Arc::new(Opening(Arc::clone(&memory))));
+        if settings.remind {
+            let reminds = Arc::new(remind::Reminds(Arc::clone(&memory)));
+            registry.hook_model_request(reminds.clone());
+            registry.hook_user_message(reminds);
+        }
         registry.hook_tool_after(Arc::new(Says(memory)));
         Ok(())
     }
