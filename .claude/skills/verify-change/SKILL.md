@@ -25,6 +25,7 @@ Prove a change with the smallest set of local checks that can fail because of it
 | A manifest, `Cargo.lock`, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/` | `task verify:changed`, which adds the audits and `task invariants` |
 | Signals, resume, sandboxing, or what a terminal user sees | also `task test:e2e`, with a filter for the behavior: `task test:e2e -- -E 'test(resume)'` |
 | The macOS sandbox | also `task test:native` |
+| The Linux sandbox | also `task test:native:linux`, which needs bubblewrap |
 | Wire types in `sdk/src/protocol/` | also `task schema:check` |
 | A config key | `task docs:config`, then commit what it rewrote |
 | `README.md`, or a crate's name, license, or description | `task readmes`, then commit what it rewrote |

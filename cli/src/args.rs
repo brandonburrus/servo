@@ -4576,11 +4576,12 @@ fn hide_denied_commands(text: &str, topic: HelpTopic) -> String {
 }
 
 /// The options of bare `servo` that only a person can use.
-const ROOT_FOR_A_PERSON: [&str; 17] = [
+const ROOT_FOR_A_PERSON: [&str; 18] = [
     "-p",
     "-s",
     "-c",
     "--cwd",
+    "--on",
     "-r",
     "-m",
     "--permissions",

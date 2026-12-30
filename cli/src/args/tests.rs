@@ -1985,7 +1985,13 @@ fn an_empty_session_is_not_the_latest_one() {
 
 #[test]
 fn an_agent_bash_call_cannot_resume_in_the_terminal_or_read_about_it() {
-    for argv in [&["-r"][..], &["--resume", "01ABC"][..], &["-r=x"][..]] {
+    for argv in [
+        &["-r"][..],
+        &["--resume", "01ABC"][..],
+        &["-r=x"][..],
+        &["--on", "mini", "-r"][..],
+        &["--on", "mini", "--cwd", "app"][..],
+    ] {
         let fail = Access::AgentBash
             .denied(&invoke(argv).unwrap())
             .expect("refused");
@@ -1998,6 +2004,7 @@ fn an_agent_bash_call_cannot_resume_in_the_terminal_or_read_about_it() {
     let agent = help(HelpTopic::Root, Access::AgentBash);
     assert!(!agent.contains("--resume"), "{agent}");
     assert!(!agent.contains("--permissions"), "{agent}");
+    assert!(!agent.contains("--on"), "{agent}");
     assert!(agent.contains("--version"), "{agent}");
     let human = help(HelpTopic::Root, Access::Human);
     assert!(human.contains("-r, --resume [<session>]"), "{human}");

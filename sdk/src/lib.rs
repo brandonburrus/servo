@@ -358,8 +358,8 @@ pub use manifest::{
 };
 #[cfg(feature = "plugin")]
 pub use memory_store::{
-    KeptMemory, Memories, MemoryBy, MemoryChange, MemoryEdit, MemoryHandle, MemoryMade,
-    MemoryProblem, MemoryStore, MemoryWhat,
+    KeptMemory, Memories, MemoryBy, MemoryChange, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed,
+    MemoryProblem, MemoryStore, MemoryWhat, SessionMemory,
 };
 #[cfg(feature = "plugin")]
 pub use mention::{MentionedFile, excerpt_block, mention_block, reference_block, split_mentions};

@@ -172,7 +172,7 @@ only that one, and the session goes on in the other.
 | You leave a session you never used | It ends at once and is not listed. |
 | It has been idle for 10 minutes and no terminal shows it | It ends and is saved, like one you quit. |
 | The computer restarts or shuts down | It ends. `servo -r` opens it from what was saved, with the turn it was in marked interrupted. Nothing starts again by itself. |
-| You log out of a Linux system with `KillUserProcesses=yes` in `logind.conf` | The system ends every program you started, sessions included, also when your last SSH connection closes. They are saved, as at a restart. |
+| You log out of Linux, and [the system ends what you left running](#stay-running-after-you-log-out-of-linux) | It ends and is saved, as at a restart. |
 
 A background job that never finishes, such as a dev server, keeps its session running until
 you stop the job or the session.
@@ -180,8 +180,23 @@ you stop the job or the session.
 Updating Servo does not end a session. One that is running goes on with the version it
 started with.
 
-On Linux, [`servo doctor`](/reference/commands/doctor/) warns you when logging out would end your
-sessions. Whoever administers the computer can set `KillUserProcesses=no` to let them go on.
+## Stay running after you log out of Linux
+
+Some Linux systems end your programs when you log out, or when your last SSH connection
+closes. [`servo doctor`](/reference/commands/doctor/) warns you when that would end your
+sessions. If it says that lingering is off, turn it on once:
+
+```sh
+loginctl enable-linger
+```
+
+Your sessions then go on while you are logged out, the ones that already run included.
+`loginctl disable-linger` turns it off again. With lingering on, your own systemd services
+also start with the computer, before you log in.
+
+If `servo doctor` names `KillUserProcesses` instead, Servo cannot keep its sessions apart from
+your login. Whoever administers the computer can set `KillUserProcesses=no` in
+`/etc/systemd/logind.conf`.
 
 ## If it does not work
 

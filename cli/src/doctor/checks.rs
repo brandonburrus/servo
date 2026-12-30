@@ -31,7 +31,7 @@ use super::report::{CheckResult, Status, check};
 
 mod logout;
 
-pub(crate) use logout::{logout_check, logout_probe};
+pub(crate) use logout::logout_check;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const PROBE_OUTPUT_LIMIT: usize = 8 * 1024;
@@ -1082,7 +1082,7 @@ fn run_git(cwd: &Path, args: &[&str]) -> ProbeOutcome {
 }
 
 /// Run a program that may not hold up the report.
-fn run_bounded(mut command: Command) -> ProbeOutcome {
+pub(crate) fn run_bounded(mut command: Command) -> ProbeOutcome {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

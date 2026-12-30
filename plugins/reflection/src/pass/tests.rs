@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use servo_agent_sdk::{MemoryBy, MemoryWhat, OwnReply, PastPart};
+use servo_agent_sdk::{MemoryBy, MemoryNeed, MemoryWhat, OwnReply, PastPart, SessionMemory};
 
 use super::*;
 use crate::testing::{HOUR, World, pasted, ran, replied, settings, typed};
@@ -213,4 +213,79 @@ async fn what_had_no_room_follows_when_there_is_some() {
     assert_eq!(did(), [Did::NoRoom, Did::NoRoom]);
     world.reflection.make_room(store, &sessions).await;
     assert_eq!(did(), [Did::Made, Did::Waits]);
+}
+
+/// The lesson that staging moved, which the note `port` says.
+fn known() -> Value {
+    let mut lesson = seen()["lessons"][0].clone();
+    lesson["known"] = json!("port");
+    lesson["costly"] = json!({ "n": 4, "text": "no, staging" });
+    lesson
+}
+
+fn needs(world: &World) -> Vec<(String, bool, MemoryNeed)> {
+    world.notes.needs.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn a_note_that_would_have_helped_moves_up_and_is_not_saved_again() {
+    let world = World::new();
+    world.note("port", "Staging is on port 8443", MemoryBy::Model);
+    world.note("curl", "Staging has its own certificate", MemoryBy::Model);
+    *world.notes.start.lock().unwrap() = vec![
+        SessionMemory::new("port"),
+        SessionMemory::new("curl").with_listed(true),
+    ];
+    let past = world.had("ses_1", 5 * HOUR, parts());
+    let used = json!([
+        { "name": "curl", "n": 3, "text": null },
+        { "name": "unknown", "n": 3, "text": null },
+    ]);
+    world.says(&json!({ "lessons": [known(), known()], "used": used }));
+    assert_eq!(read(&world, &past).await, Ok(true));
+    let want = [
+        ("port".to_owned(), false, MemoryNeed::Missed),
+        ("curl".to_owned(), false, MemoryNeed::Used),
+    ];
+    assert_eq!(needs(&world), want);
+    assert_eq!(*world.notes.marks.lock().unwrap(), ["port"]);
+    assert!(world.edits().is_empty());
+    assert_eq!(world.asked().len(), 1);
+    let about = world.reflection.kept.about(&past.id);
+    assert_eq!(about.passes[0].marked.as_deref(), Some("port"));
+    assert!(about.passes[0].dropped[0].contains("says it already"));
+
+    // Gone on with, it marks no second one.
+    let mut more = parts();
+    more.push(typed(6, "staging is on port 8443, that cost us a day"));
+    let past = world.had("ses_1", 4 * HOUR, more);
+    let mut lesson = known();
+    lesson["quotes"][0]["n"] = json!(6);
+    world.says(&json!({ "lessons": [lesson], "used": [] }));
+    assert_eq!(read(&world, &past).await, Ok(true));
+    assert_eq!(world.notes.marks.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_mistake_in_spite_of_a_listed_note_gives_it_nothing() {
+    let world = World::new();
+    world.note("port", "Staging is on port 8443", MemoryBy::Model);
+    *world.notes.start.lock().unwrap() = vec![SessionMemory::new("port").with_listed(true)];
+    let past = world.had("ses_1", 5 * HOUR, parts());
+    world.says(&json!({ "lessons": [known()], "used": [] }));
+    assert_eq!(read(&world, &past).await, Ok(true));
+    assert!(needs(&world).is_empty());
+    assert!(world.edits().is_empty());
+}
+
+#[tokio::test]
+async fn a_new_note_is_marked_when_the_owner_said_that_forgetting_it_is_costly() {
+    let world = World::new();
+    let past = world.had("ses_1", 5 * HOUR, parts());
+    // No note has the name that it is said to be known by.
+    world.says(&json!({ "lessons": [known()], "used": [] }));
+    world.says(&written(0, "staging-port"));
+    assert_eq!(read(&world, &past).await, Ok(true));
+    assert_eq!(world.edits().len(), 1);
+    assert_eq!(*world.notes.marks.lock().unwrap(), ["staging-port"]);
 }

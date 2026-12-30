@@ -168,7 +168,7 @@ fn read_min_age(block: &Value, key: impl Fn(&str) -> Vec<String>) -> Result<Opti
 
 /// Whether `name` is a variable that Servo sets for the programs of a package.
 fn is_own(name: &str) -> bool {
-    matches!(name, "PLUGIN_ROOT" | "PLUGIN_DATA") || super::claude::OWN_VARIABLES.contains(&name)
+    super::contents::OWN_VARIABLES.contains(&name)
 }
 
 impl Grant {

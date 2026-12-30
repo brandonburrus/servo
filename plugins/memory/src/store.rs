@@ -7,11 +7,14 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{MemoryMade, MemoryProblem, PLUGIN_STATE_DIR};
+use servo_agent_sdk::{
+    MemoryMade, MemoryNeed, MemoryProblem, PLUGIN_STATE_DIR, SESSIONS_DIR, SessionId,
+};
 use sha2::{Digest as _, Sha256};
 
 use crate::files;
 use crate::note::{By, Important, Note, hex, is_name};
+use crate::state::{self, Start};
 
 const EVERYWHERE: &str = "everywhere";
 const PROJECTS: &str = "projects";
@@ -28,6 +31,8 @@ const EVERYWHERE_NOTES: usize = 100;
 const KEPT_S: i64 = 90 * 24 * 60 * 60;
 /// The most of reflection's changes that wait for a project.
 const REFLECTIONS_WAIT: usize = 10;
+/// How long it counts that a session needed a note. What is older weighs next to nothing.
+const NEEDED_S: i64 = 365 * 24 * 60 * 60;
 /// The most declined changes that are kept for a project, the latest.
 const DECLINED: usize = 1_000;
 
@@ -140,13 +145,42 @@ struct Before {
     reflected: bool,
 }
 
+/// How much one session needed a note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Need {
+    /// When that was found out, in seconds since the epoch.
+    pub(crate) at: i64,
+    pub(crate) points: u8,
+}
+
 /// When a note was last read and listed, in seconds since the epoch.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Used {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) read: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) listed: Option<i64>,
+    /// The sessions that needed it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) needed: BTreeMap<String, Need>,
+}
+
+impl Used {
+    /// Take over what is known of the same note under another name.
+    fn join(&mut self, other: Self) {
+        self.read = self.read.max(other.read);
+        self.listed = self.listed.max(other.listed);
+        for (session, need) in other.needed {
+            self.need(session, need);
+        }
+    }
+
+    /// A session counts once, with the most that it needed the note.
+    fn need(&mut self, session: String, need: Need) {
+        let there = self.needed.entry(session).or_insert(need);
+        there.points = there.points.max(need.points);
+        there.at = there.at.max(need.at);
+    }
 }
 
 pub(crate) type Uses = BTreeMap<String, Used>;
@@ -201,6 +235,7 @@ struct ProjectFile {
 /// The notes that one session, or one shell, can reach.
 #[derive(Clone, Debug)]
 pub(crate) struct Store {
+    home: PathBuf,
     root: PathBuf,
     /// The canonical path that names the project, when one is open.
     project: Option<PathBuf>,
@@ -242,6 +277,7 @@ fn folder_name(path: &Path) -> String {
 impl Store {
     pub(crate) fn new(servo_home: &Path, project: Option<&Path>) -> Self {
         Self {
+            home: servo_home.to_path_buf(),
             root: servo_home.join(PLUGIN_STATE_DIR).join(crate::ID),
             project: project.map(Path::to_path_buf),
         }
@@ -497,7 +533,14 @@ impl Store {
         }
         let there = note_at(&folder, key)?;
         let change = match &last.was {
-            Some(file) => Change::Save(Note::read(file)),
+            Some(file) => {
+                let mut note = Note::read(file);
+                // A mark is no change, so undoing one does not touch it.
+                if let Some(there) = &there {
+                    note.important = there.note.important;
+                }
+                Change::Save(note)
+            }
             None if there.is_none() => return Err(Problem::NothingBefore),
             None => Change::Remove,
         };
@@ -571,19 +614,86 @@ impl Store {
         room(to, &moved, false, &change)?;
         apply(to, &moved, &change, None, false)?;
         apply(from, key, &Change::Remove, Some(&entry), false)?;
+        let mut uses = uses_in(&project)?;
+        if let Some(used) = uses.remove(&key.id()) {
+            uses.entry(moved.id()).or_default().join(used);
+            put_uses(&project, &uses)?;
+        }
         Ok(moved)
     }
 
     /// Say whether the owner finds a note important. This is no change to undo.
     pub(crate) fn mark(&self, key: &Key, important: bool) -> Result<(), Problem> {
         let (folder, _lock) = self.locked(key.scope)?;
-        let mut entry = note_at(&folder, key)?.ok_or(Problem::Unknown)?;
-        entry.note.important = match important {
-            true => Important::Owner,
-            false => Important::No,
-        };
-        files::write(&note_file(&folder, &key.name), &entry.note.file())?;
-        Ok(())
+        let entry = note_at(&folder, key)?.ok_or(Problem::Unknown)?;
+        put_mark(
+            &folder,
+            entry,
+            if important {
+                Important::Owner
+            } else {
+                Important::No
+            },
+        )
+    }
+
+    /// Mark a note as important for reflection, unless it is the owner's or somebody said
+    /// already whether it is.
+    pub(crate) fn mark_reflected(&self, key: &Key) -> Result<bool, Problem> {
+        let (folder, _lock) = self.locked(key.scope)?;
+        let entry = note_at(&folder, key)?.ok_or(Problem::Unknown)?;
+        let is_free = entry.note.by != By::Owner && entry.note.important == Important::Unsaid;
+        if is_free {
+            put_mark(&folder, entry, Important::Reflection)?;
+        }
+        Ok(is_free)
+    }
+
+    /// What there was when `session` started.
+    pub(crate) fn start(&self, session: &SessionId) -> Result<Start, Problem> {
+        let folder = self.home.join(SESSIONS_DIR).join(session.as_str());
+        let folder = folder.join(PLUGIN_STATE_DIR).join(crate::ID);
+        Ok(Start::read(&folder.join(state::FILE))?)
+    }
+
+    /// Note how `session` needed each of `needs`. A note that it did not have at its start, or
+    /// that says something else by now, gets nothing from it.
+    pub(crate) fn needed(
+        &self,
+        session: &SessionId,
+        needs: &[(Key, MemoryNeed)],
+    ) -> Result<(), Problem> {
+        let start = self.start(session)?;
+        let mut points = Vec::new();
+        for (key, need) in needs {
+            let Some(entry) = self.find(&key.name, Some(key.scope))? else {
+                continue;
+            };
+            let worth = match (need, start.listed(key), start.opened(key)) {
+                (MemoryNeed::Missed, false, _) => 4,
+                (MemoryNeed::Used, false, true) => 2,
+                (MemoryNeed::Used, true, _) => 1,
+                // The place in the list was not what was wrong, or nothing shows a use.
+                _ => continue,
+            };
+            if start.had(&entry) {
+                points.push((key, worth));
+            }
+        }
+        if points.is_empty() {
+            return Ok(());
+        }
+        let (folder, _lock) = self.locked(Scope::Project)?;
+        let mut uses = uses_in(&folder)?;
+        let at = now();
+        for (key, points) in points {
+            let used = uses.entry(key.id()).or_default();
+            used.need(session.to_string(), Need { at, points });
+        }
+        for used in uses.values_mut() {
+            used.needed.retain(|_, need| need.at > at - NEEDED_S);
+        }
+        put_uses(&folder, &uses)
     }
 
     /// When each note was read and listed in this project.
@@ -613,9 +723,7 @@ impl Store {
                 false => used.listed = Some(now()),
             }
         }
-        let text = serde_json::to_string(&uses).map_err(io::Error::other)?;
-        files::write(&folder.join(USED_FILE), &format!("{text}\n"))?;
-        Ok(())
+        put_uses(&folder, &uses)
     }
 
     /// The projects with notes whose folder is gone.
@@ -643,6 +751,7 @@ impl Store {
         let (folder, _lock) = self.locked(Scope::Project)?;
         let _theirs = files::lock(&orphan.folder)?;
         let mut left = 0;
+        let (mut uses, mut theirs) = (uses_in(&folder)?, uses_in(&orphan.folder)?);
         for entry in notes_in(&orphan.folder, Scope::Project)? {
             let change = Change::Save(entry.note.clone());
             let free = note_at(&folder, &entry.key)?.is_none()
@@ -653,7 +762,11 @@ impl Store {
             }
             apply(&folder, &entry.key, &change, None, false)?;
             files::remove(&note_file(&orphan.folder, &entry.key.name))?;
+            if let Some(used) = theirs.remove(&entry.key.id()) {
+                uses.entry(entry.key.id()).or_default().join(used);
+            }
         }
+        put_uses(&folder, &uses)?;
         Ok(left)
     }
 }
@@ -800,6 +913,26 @@ fn uses_in(folder: &Path) -> Result<Uses, Problem> {
     let text = files::read(&folder.join(USED_FILE))?.unwrap_or_default();
     // It only orders a list, so one that is broken starts again.
     Ok(serde_json::from_str(&text).unwrap_or_default())
+}
+
+fn put_uses(folder: &Path, uses: &Uses) -> Result<(), Problem> {
+    let text = serde_json::to_string(uses).map_err(io::Error::other)?;
+    files::write(&folder.join(USED_FILE), &format!("{text}\n"))?;
+    Ok(())
+}
+
+/// Write the mark of `entry`. When its text was changed stays as it was.
+fn put_mark(folder: &Path, mut entry: Entry, important: Important) -> Result<(), Problem> {
+    entry.note.important = important;
+    let path = note_file(folder, &entry.key.name);
+    let changed = fs::symlink_metadata(&path)?.modified()?;
+    files::write(&path, &entry.note.file())?;
+    // Only the order of a list hangs on it.
+    let _ = File::options()
+        .write(true)
+        .open(&path)
+        .and_then(|file| file.set_modified(changed));
+    Ok(())
 }
 
 fn waiting_at(folder: &Path, key: &Key) -> Result<Option<Waiting>, Problem> {

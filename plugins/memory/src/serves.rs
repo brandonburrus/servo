@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    KeptMemory, Memories, MemoryBy, MemoryChange, MemoryEdit, MemoryMade, MemoryProblem,
-    MemoryStore, MemoryWhat,
+    KeptMemory, Memories, MemoryBy, MemoryChange, MemoryEdit, MemoryMade, MemoryNeed,
+    MemoryProblem, MemoryStore, MemoryWhat, SessionId, SessionMemory,
 };
 
 use crate::note::{ABOUT_CHARS, By, DETAILS_BYTES, Note, is_name, visible};
@@ -77,6 +77,48 @@ impl MemoryStore for Serves {
     async fn undo(&self, name: &str) -> Result<(), MemoryProblem> {
         let key = Key::new(Scope::Project, name);
         self.with(move |store| store.undo_reflected(&key).map_err(MemoryProblem::from))
+            .await
+    }
+
+    async fn at_start(&self, session: &SessionId) -> Result<Vec<SessionMemory>, MemoryProblem> {
+        let session = session.clone();
+        self.with(move |store| {
+            let start = store.start(&session)?;
+            let had = store.all()?.into_iter().filter(|entry| start.had(entry));
+            let had = had.map(|Entry { key, .. }| {
+                SessionMemory::new(key.name.clone())
+                    .with_everywhere(key.scope == Scope::Everywhere)
+                    .with_listed(start.listed(&key))
+                    .with_opened(start.opened(&key))
+            });
+            Ok(had.collect())
+        })
+        .await
+    }
+
+    async fn needed(
+        &self,
+        session: &SessionId,
+        needs: Vec<(String, bool, MemoryNeed)>,
+    ) -> Result<(), MemoryProblem> {
+        let session = session.clone();
+        let needs: Vec<(Key, MemoryNeed)> = needs
+            .into_iter()
+            .map(|(name, everywhere, need)| {
+                let scope = match everywhere {
+                    true => Scope::Everywhere,
+                    false => Scope::Project,
+                };
+                (Key::new(scope, name), need)
+            })
+            .collect();
+        self.with(move |store| Ok(store.needed(&session, &needs)?))
+            .await
+    }
+
+    async fn mark(&self, name: &str) -> Result<bool, MemoryProblem> {
+        let key = Key::new(Scope::Project, name);
+        self.with(move |store| Ok(store.mark_reflected(&key)?))
             .await
     }
 }

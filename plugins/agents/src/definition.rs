@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::packages::Package;
+use servo_agent_sdk::packages::{Package, PackageAgent};
 use servo_agent_sdk::{ReasoningEffort, Sha256Hex, SpendLimits};
 use sha2::{Digest, Sha256};
 
@@ -48,16 +48,16 @@ pub(crate) fn parse(text: &str, path: &Path) -> Result<Definition, String> {
     read_as(text, path, None)
 }
 
-/// Read one of the Agent Plugin `package`, which is called `name` whatever the file says.
+/// Read `agent` of the Agent Plugin `package`, whose name counts whatever the file says.
 ///
 /// A skill that it names is that of its own package, when there is one.
 pub(crate) fn parse_packaged(
     text: &str,
     path: &Path,
-    name: &str,
+    agent: &PackageAgent,
     package: &Package,
 ) -> Result<Definition, String> {
-    let mut definition = read_as(text, path, Some(name))?;
+    let mut definition = read_as(text, path, Some(agent))?;
     for skill in &mut definition.skills {
         let own = format!("{}:{skill}", package.name);
         if package.skills.iter().any(|skill| skill.name == own) {
@@ -71,13 +71,17 @@ pub(crate) fn parse_packaged(
     Ok(definition)
 }
 
-fn read_as(text: &str, path: &Path, name: Option<&str>) -> Result<Definition, String> {
+fn read_as(text: &str, path: &Path, agent: Option<&PackageAgent>) -> Result<Definition, String> {
     let (yaml, body) = split(text)?;
     let mut front = frontmatter(yaml)?;
+    if agent.is_some_and(|agent| agent.for_copilot) {
+        // It can be a list there, too.
+        front.remove("model");
+    }
 
     let written = text_field(&mut front, "name");
-    let name = match name {
-        Some(name) => name.to_owned(),
+    let name = match agent {
+        Some(agent) => agent.name.clone(),
         None => {
             let name = written?.unwrap_or_default();
             check_name(&name)?;

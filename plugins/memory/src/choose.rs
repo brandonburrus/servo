@@ -12,6 +12,8 @@ const ROOM: usize = 8 * 1024;
 const IMPORTANT_ROOM: usize = 4 * 1024;
 /// What is kept for notes that would not be listed otherwise.
 const UNSEEN_ROOM: usize = 800;
+/// How long it takes until a need counts half.
+const HALF_S: f64 = 60.0 * 24.0 * 60.0 * 60.0;
 /// How long a note is new.
 const NEW_S: i64 = 14 * 24 * 60 * 60;
 
@@ -37,6 +39,11 @@ pub(crate) enum Why {
         read: bool,
         at: i64,
     },
+    /// Sessions needed it more than those that are not. How many did, and when one last did.
+    Needed {
+        sessions: usize,
+        at: i64,
+    },
     New,
     Unseen,
     NotListed,
@@ -59,6 +66,17 @@ fn lately(entry: &Entry, uses: &Uses) -> (i64, bool) {
         Some(read) if read >= entry.changed => (read, true),
         _ => (entry.changed, false),
     }
+}
+
+/// The points of `entry` at `now`, in tenths. What is less is the same as none, so that a
+/// need from long ago does not keep its place for good.
+fn points(entry: &Entry, uses: &Uses, now: i64) -> u64 {
+    let needed = uses.get(&entry.key.id()).map(|used| used.needed.values());
+    let points = needed.into_iter().flatten().map(|need| {
+        let age = (now - need.at).max(0) as f64;
+        f64::from(need.points) * (-age / HALF_S).exp2()
+    });
+    (points.sum::<f64>() * 10.0).round() as u64
 }
 
 /// Room for lines.
@@ -108,6 +126,9 @@ pub(crate) fn choose(entries: &[Entry], uses: &Uses, now: i64) -> Vec<Why> {
         let (when, _) = lately(&entries[at], uses);
         (std::cmp::Reverse(when), &entries[at].key)
     });
+    // Those with the same points stay by when they were read or changed.
+    let mut needed = order.clone();
+    needed.sort_by_key(|&at| std::cmp::Reverse(points(&entries[at], uses, now)));
     let is_yours = |at: &&usize| entries[**at].note.by == By::Owner;
     let is_important = |at: &&usize| entries[**at].note.important.is();
     let by_owner = |at: &&usize| entries[**at].note.important == crate::note::Important::Owner;
@@ -118,14 +139,22 @@ pub(crate) fn choose(entries: &[Entry], uses: &Uses, now: i64) -> Vec<Why> {
     let yours = first.iter().chain(&rest);
     room.fill(entries, &mut whys, yours, usize::MAX, |_| Why::Yours);
 
-    let marked = order.iter().filter(is_important).copied();
+    let marked = needed.iter().filter(is_important).copied();
     let (first, rest): (Vec<usize>, Vec<usize>) = marked.partition(|at| by_owner(&at));
     let marked = first.iter().chain(&rest);
     room.fill(entries, &mut whys, marked, IMPORTANT_ROOM, |_| {
         Why::Important
     });
 
-    room.fill(entries, &mut whys, &order, usize::MAX, |entry| {
+    room.fill(entries, &mut whys, &needed, usize::MAX, |entry| {
+        if points(entry, uses, now) > 0
+            && let Some(used) = uses.get(&entry.key.id())
+        {
+            return Why::Needed {
+                sessions: used.needed.len(),
+                at: used.needed.values().map(|need| need.at).max().unwrap_or(0),
+            };
+        }
         let (at, read) = lately(entry, uses);
         Why::Lately { read, at }
     });

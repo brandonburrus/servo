@@ -6,7 +6,7 @@ use libfuzzer_sys::fuzz_target;
 use servo_agent_core::fuzz_api::{package, package_source};
 
 /// The files of an Agent Plugin that Servo reads before anyone approved it.
-const FILES: [&str; 8] = [
+const FILES: [&str; 10] = [
     "plugin.json",
     "mcp.json",
     ".claude-plugin/plugin.json",
@@ -15,6 +15,8 @@ const FILES: [&str; 8] = [
     "commands/b/c.md",
     "agents/d.md",
     "package.json",
+    ".github/plugin/plugin.json",
+    "com.github.copilot/agents/e.md",
 ];
 
 // The input is a run of files: which one, its length in two bytes, and its text.

@@ -28,6 +28,7 @@ mod hint;
 mod host;
 mod inspect;
 mod logging;
+mod login;
 mod manager;
 mod mcp;
 mod memory;

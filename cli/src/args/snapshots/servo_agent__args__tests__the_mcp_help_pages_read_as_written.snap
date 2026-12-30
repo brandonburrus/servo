@@ -23,6 +23,10 @@ Commands:
   help [command]         Show this text, or one command's
 
 Options:
+      --on <machine>     With no command: open a session on another machine, over
+                         SSH. Servo has to be installed there. Add `-r` for a
+                         stored session, or `--cwd` with a folder there for a new
+                         one
   -h, --help             Show this text, or the one for a command
   -V, --version          Print the version and the build target
 
