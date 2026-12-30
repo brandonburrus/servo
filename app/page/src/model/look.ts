@@ -12,7 +12,7 @@ export interface Look {
   /** How large text and code are, beside what they are by themselves. */
   size?: number;
   codeSize?: number;
-  /** How solid the window is, in percent. */
+  /** How solid the window is, in percent. At 0 there is nearly nothing before the desktop. */
   solid?: number;
   /** Whether workspaces have their icons and colors. */
   icons?: boolean;
@@ -21,7 +21,8 @@ export interface Look {
 }
 export type LookChange = { [Name in keyof Look]?: Look[Name] | null | undefined };
 
-export const SIZES = { Small: 0.9, Medium: 1, Large: 1.15 } as const;
+/** The points that text, and code in the panel, have by themselves. */
+export const POINTS = { size: 16, codeSize: 12 } as const;
 
 /** The families that come with the app, and those of macOS that have no name of their own in its list. */
 export const OWN_FONT = { text: "Geist", code: "JetBrains Mono" } as const;
@@ -37,6 +38,9 @@ export const faceOf = (family: string, kind: "text" | "code") =>
 /** With glass behind it the window shows more of the desktop. */
 export const solidOf = (look: Look) => look.solid ?? (look.glass ? 45 : 80);
 
+/** A window without any ground at all would let clicks through to what is behind it. */
+const LEAST = 0.03;
+
 /** What the root element of a window has. */
 export function rootOf(look: Look, isLight: boolean) {
   return {
@@ -45,7 +49,7 @@ export function rootOf(look: Look, isLight: boolean) {
       look.lights === "none" ? "lt-none" : look.lights === "rainbow" ? "lt-rain" : "",
     ].filter(Boolean).join(" "),
     style: {
-      "--ba": solidOf(look) / 100,
+      "--ba": Math.max(solidOf(look) / 100, LEAST),
       "--ui": faceOf(look.font ?? OWN_FONT.text, "text"),
       "--code": faceOf(look.mono ?? OWN_FONT.code, "code"),
       "--tz": look.size ?? 1, "--cz": look.codeSize ?? 1,
@@ -53,9 +57,25 @@ export function rootOf(look: Look, isLight: boolean) {
   };
 }
 
+/** How long the last of its own changes can take to come back, in milliseconds. */
+const SETTLES = 500;
+
+/** `look` with `change` in it, where `null` takes a value out. */
+function changed(look: Look, change: LookChange): Look {
+  const next = { ...look, ...change } as Record<string, unknown>;
+  for (const name of Object.keys(change)) if (next[name] == null) delete next[name];
+  return next as unknown as Look;
+}
+
 /** How the app looks, the same in all of its windows. */
 export class Looks extends Store {
   now: Look = { glass: false, lights: "monotone", theme: "system" };
+
+  /** What was changed here and isn't sent yet, and what is on its way or was a moment ago. */
+  private waiting: LookChange = {};
+  private sent: LookChange = {};
+  private isSending = false;
+  private rest: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly host: Host) {
     super();
@@ -64,7 +84,8 @@ export class Looks extends Store {
   /** It is known before anything is drawn, so nothing changes its look at the start. */
   async start() {
     this.now = await this.host.look((look) => {
-      this.now = look;
+      // It comes back later than a slider moves, so what was just changed here stays as it is.
+      this.now = changed(look, { ...this.sent, ...this.waiting });
       this.changed();
     });
     this.changed();
@@ -72,10 +93,23 @@ export class Looks extends Store {
 
   /** Show `change` at once. The host keeps it and tells every window. */
   set(change: LookChange) {
-    const next = { ...this.now, ...change } as Record<string, unknown>;
-    for (const name of Object.keys(change)) if (next[name] == null) delete next[name];
-    this.now = next as unknown as Look;
+    this.now = changed(this.now, change);
+    this.waiting = { ...this.waiting, ...change };
     this.changed();
-    this.host.prefer(change);
+    if (!this.isSending) void this.send();
+  }
+
+  /** One change at a time, with all that came together meanwhile. */
+  private async send() {
+    this.isSending = true;
+    clearTimeout(this.rest);
+    while (Object.keys(this.waiting).length) {
+      const change = this.waiting;
+      this.sent = { ...this.sent, ...change };
+      this.waiting = {};
+      await this.host.prefer(change);
+    }
+    this.isSending = false;
+    this.rest = setTimeout(() => (this.sent = {}), SETTLES);
   }
 }

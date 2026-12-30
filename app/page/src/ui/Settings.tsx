@@ -1,12 +1,14 @@
 import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Looks, rootOf } from "../model/look";
-import { type Adding, type Choice, type Control, type Group, type Listed, PAGES, type PageId, type Row, found, pagesOf } from "../model/pages";
+import { type Adding, type Choice, type Control, type Group, type Listed, type Numbered, PAGES, numberIn, type PageId, type Row, found, pagesOf } from "../model/pages";
+import { linesOf, wantsSearch } from "../model/offers";
 import type { Settings } from "../model/settings";
 import { useStore } from "../model/store";
 import { useLight } from "./App";
 import { Icon, Line, Logo, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
 import { Lights } from "./Sidebar";
+import { More, Search } from "./Under";
 
 const isPage = (name: string): name is PageId => (PAGES as readonly string[]).includes(name);
 /** A page that can be asked for, or the first. */
@@ -57,6 +59,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
   };
   return (
     <div className={root.className} style={root.style as CSSProperties} onKeyDown={keys}>
+      <div className="win" style={{ position: "absolute", inset: 0 }}><div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} /></div>
       <div className="setw whole">
         <nav
           className="glass scroll" aria-label="Settings pages"
@@ -176,13 +179,74 @@ function Changer({ control, label, isFixed }: { control: Control; label: string;
       );
     case "range":
       return (
-        <input
-          type="range" min={control.from} max={control.to} value={control.at} aria-label={label} style={{ width: 190 }}
-          disabled={isFixed} onChange={(event) => control.set(Number(event.target.value))}
-        />
+        <span className="slide">
+          <input
+            type="range" min={control.from} max={control.to} value={control.at} aria-label={label} disabled={isFixed}
+            style={{ ["--at" as string]: (control.at - control.from) / (control.to - control.from) }}
+            onChange={(event) => control.set(Number(event.target.value))}
+          />
+          <span>{Math.round(control.at)}%</span>
+        </span>
       );
+    case "number": return <NumberField {...{ control, label, isFixed }} />;
     case "menu": return <Menu {...{ control, label, isFixed }} />;
   }
+}
+
+/** A number to type. It counts once the field is left, or with Return and the arrow keys. */
+function NumberField({ control, label, isFixed }: { control: Numbered; label: string; isFixed: boolean }) {
+  const { at, unit, none, from, to = Infinity, step } = control;
+  const [draft, setDraft] = useState<string | null>(null);
+  const written = at === null ? "" : unit === "$" && !Number.isInteger(at) ? at.toFixed(2) : at.toLocaleString("en-US");
+  const typed = draft === null ? at : numberIn(draft);
+  const isEmpty = draft?.trim() === "";
+  const isWrong = draft !== null && typed === null && !(isEmpty && none);
+  const set = (value: number | null) => {
+    const next = value === null ? null : Math.min(Math.max(value, from), to);
+    if (next !== at) control.set(next);
+  };
+  const keep = () => {
+    if (draft !== null && !isWrong) set(isEmpty ? null : typed);
+    setDraft(null);
+  };
+  const by = (sign: number) => {
+    set(Math.max((typed ?? 0) + sign * step, from));
+    setDraft(null);
+  };
+  const keys = (event: KeyboardEvent) => {
+    if (event.key === "Enter") keep();
+    else if (event.key === "Escape" && draft !== null) setDraft(null);
+    else if (event.key === "ArrowUp") by(1);
+    else if (event.key === "ArrowDown") by(-1);
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  return (
+    <span className="numb">
+      <label className={`well ${isWrong ? "wrong" : ""}`}>
+        {unit === "$" && at !== null && <i>$</i>}
+        <input
+          type="text" inputMode="decimal" aria-label={label} aria-invalid={isWrong} placeholder={none} disabled={isFixed} spellCheck={false}
+          autoComplete="off" value={draft ?? written} onChange={(event) => setDraft(event.target.value)} onBlur={keep} onKeyDown={keys}
+          onFocus={(event) => event.target.select()}
+        />
+        {unit === "pt" && <i>pt</i>}
+      </label>
+      {!none && (
+        <span className="well steps2">
+          {[1, -1].map((sign) => (
+            <button
+              key={sign} type="button" tabIndex={-1} aria-label={`${sign > 0 ? "Larger" : "Smaller"} ${label.toLowerCase()}`}
+              disabled={isFixed || at === (sign > 0 ? to : from)} onClick={() => by(sign)}
+            >
+              <Line d={sign > 0 ? "M5 9.500l3-3 3 3" : "M5 6.500l3 3 3-3"} size={12} stroke={1.500} />
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
+  );
 }
 
 /** What stays free between a menu, its button, and the edge of the window. */
@@ -193,6 +257,11 @@ function Menu({ control, label, isFixed }: { control: Listed; label: string; isF
   const [spot, setSpot] = useState<{ isBelow: boolean; style: CSSProperties } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const [words, setWords] = useState("");
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const hasSearch = wantsSearch(control.choices);
+  const lines = linesOf(control.choices, words, opened);
   const now = control.choices.find((it) => it.id === control.at);
   const isOpen = spot !== null;
   const close = () => {
@@ -200,6 +269,8 @@ function Menu({ control, label, isFixed }: { control: Listed; label: string; isF
     button.current?.focus();
   };
   const open = () => {
+    setWords("");
+    setOpened(new Set());
     const it = button.current!.getBoundingClientRect();
     const below = innerHeight - it.bottom - AWAY - EDGE;
     const above = it.top - AWAY - EDGE;
@@ -216,7 +287,7 @@ function Menu({ control, label, isFixed }: { control: Listed; label: string; isF
     if (!isOpen) return;
     const at = list.current!.querySelector<HTMLElement>('[aria-pressed="true"]') ?? list.current!.querySelector("button");
     at?.scrollIntoView({ block: "center" });
-    at?.focus({ preventScroll: true });
+    (search.current ?? at)?.focus({ preventScroll: true });
     const shut = () => setSpot(null);
     window.addEventListener("resize", shut);
     return () => window.removeEventListener("resize", shut);
@@ -224,8 +295,9 @@ function Menu({ control, label, isFixed }: { control: Listed; label: string; isF
   const keys = (event: KeyboardEvent) => {
     const by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (event.key === "Escape") close();
+    else if (event.key === "Enter" && event.target === search.current) list.current!.querySelector<HTMLElement>(".opt")?.click();
     else if (by) {
-      const all = [...list.current!.querySelectorAll("button")];
+      const all = [...(search.current ? [search.current] : []), ...list.current!.querySelectorAll("button")];
       all[Math.min(Math.max(all.indexOf(document.activeElement as HTMLButtonElement) + by, 0), all.length - 1)]?.focus();
     } else return;
     event.preventDefault();
@@ -243,19 +315,23 @@ function Menu({ control, label, isFixed }: { control: Listed; label: string; isF
       {isOpen && <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed" }} onClick={close} />}
       <div
         className={`glass pop fmenu ${spot?.isBelow === false ? "brt" : "tr"} ${isOpen ? "on" : ""}`} role="group" aria-label={label}
-        inert={!isOpen} style={{ width: 220, zIndex: 9, ...spot?.style }} onKeyDown={keys}
+        inert={!isOpen} style={{ width: hasSearch ? 260 : 220, zIndex: 9, ...spot?.style }} onKeyDown={keys}
       >
+        {hasSearch && <Search field={search} label={label} words={words} set={setWords} />}
         <div ref={list} className="opts scroll">
-          {control.choices.map((it) => <Option key={it.id} it={it} isOn={it.id === control.at} pick={() => { close(); if (it.id !== control.at) control.set(it.id); }} />)}
+          {lines.map((line) => "more" in line
+            ? <More key={`more ${line.of}`} count={line.more} open={() => setOpened(new Set([...opened, line.of]))} />
+            : <Option key={line.it.id} it={line.it} group={line.group} isOn={line.it.id === control.at} pick={() => { close(); if (line.it.id !== control.at) control.set(line.it.id); }} />)}
+          {!lines.length && <p className="fhd">Nothing is called that</p>}
         </div>
       </div>
     </span>
   );
 }
 
-const Option = ({ it, isOn, pick }: { it: Choice; isOn: boolean; pick: () => void }) => (
+const Option = ({ it, group, isOn, pick }: { it: Choice; group: string | undefined; isOn: boolean; pick: () => void }) => (
   <>
-    {it.head && <span className="fhd">{it.head}</span>}
+    {group && <span className="fhd">{group}</span>}
     <button type="button" className="opt" aria-pressed={isOn} style={{ fontFamily: it.face }} onClick={pick}>
       <span style={{ width: 14, flex: "none", display: "flex" }}>{isOn && <Icon of="TICK" />}</span>
       {it.provider && <Logo provider={it.provider} size={15} />}
@@ -315,38 +391,53 @@ function Add({ adding }: { adding: Adding }) {
   );
 }
 
-const DARK = { ground: "#17151c", side: "#292532", ink: "#8b8693", dot: "#49c0b6" };
-const THEMES = [
-  ["system", "System", { ...DARK, ground: "linear-gradient(90deg,#17151c 50%,#fffcf4 50%)" }],
-  ["dark", "Dark", DARK],
-  ["light", "Light", { ground: "#fffcf4", side: "#f3ebd8", ink: "#b8b09c", dot: "#049a8b" }],
-] as const;
+type Theme = "system" | "light" | "dark";
+const THEMES = [["system", "System"], ["light", "Light"], ["dark", "Dark"]] as const;
 
-const Themes = ({ at, set }: { at: string; set: (theme: (typeof THEMES)[number][0]) => void }) => (
-  <div role="group" aria-label="Theme" style={{ display: "grid", gridTemplateColumns: "repeat(3,minmax(0,1fr))", gap: 14, padding: "3px 3px 0" }}>
-    {THEMES.map(([id, name, { ground, side, ink, dot }]) => (
-      <button key={id} type="button" className={`look ${id === at ? "on" : ""}`} aria-pressed={id === at} onClick={() => set(id)}>
-        <span className="mini" aria-hidden style={{ background: ground }}>
-          <i style={{ left: "6%", top: "9%", width: "24%", height: "82%", background: side }} />
-          <i style={{ left: "36%", top: "22%", width: "40%", height: "8%", background: ink }} />
-          <i style={{ left: "36%", top: "38%", width: "52%", height: "8%", background: ink }} />
-          <i style={{ left: "36%", top: "72%", width: "56%", height: "16%", background: side }} />
-          <i style={{ left: "84%", top: "75%", width: "6%", height: "10%", background: dot }} />
-        </span>
-        <span>{name}</span>
-      </button>
-    ))}
-  </div>
+const TINY_ROWS = [["--need", "62%"], ["--accent", "48%"], ["--blue", "70%"], ["--kn", "40%"]] as const;
+
+/** The app's window, small, in its own colors. */
+const Tiny = ({ isLight }: { isLight: boolean }) => (
+  <span className={`sv tiny ${isLight ? "light" : ""}`}>
+    <span className="tside">
+      <span className="tl3"><i /><i /><i /></span>
+      {TINY_ROWS.map(([color, width], n) => (
+        <span key={color} className={`trow ${n === 1 ? "on" : ""}`}><i style={{ background: `var(${color})` }} /><b style={{ width }} /></span>
+      ))}
+    </span>
+    <span className="tmain">
+      <b className="tme" /><b style={{ width: "88%" }} /><b style={{ width: "94%" }} /><b style={{ width: "52%" }} />
+      <span className="tfield"><b /><i /></span>
+    </span>
+  </span>
 );
 
-/** A reply and a line of code, as the chosen fonts draw them. */
+const Themes = ({ at, set }: { at: string; set: (theme: Theme) => void }) => (
+  <section>
+    <h3>Theme</h3>
+    <div className="card2 themes" role="group" aria-label="Theme">
+      {THEMES.map(([id, name]) => (
+        <button key={id} type="button" className={`theme ${id === at ? "on" : ""}`} aria-pressed={id === at} onClick={() => set(id)}>
+          <span className="shot1" aria-hidden>
+            <Tiny isLight={id !== "dark"} />
+            {id === "system" && <span className="half"><Tiny isLight={false} /></span>}
+          </span>
+          <span className="tname">{name}</span>
+        </button>
+      ))}
+    </div>
+  </section>
+);
+
+/** A reply and lines of code, as the chosen fonts draw them, on the ground that the panel has. */
 const Sample = () => (
   <div className="fsm" role="img" aria-label="How it looks">
     <p className="p">The limiter goes right after <code>auth.rs</code>. Each key gets its own bucket.</p>
-    <div className="ln">
-      <span>
-        <span className="kk">pub fn</span> <span className="kf">take</span>(&amp;self, <span className="kv">key</span>: <span className="kt">ApiKey</span>) -&gt; <span className="kt">Result</span>&lt;(), <span className="kt">Duration</span>&gt;
-      </span>
+    <div className="codes">
+      <div className="ln"><span className="n">41</span><span className="k" /><span><span className="kc">{"/// Takes one token, or says how long to wait."}</span></span></div>
+      <div className="ln d"><span className="n">42</span><span className="k">−</span><span><span className="kk">fn</span> <span className="kf">take</span>(&amp;self) -&gt; <span className="kt">bool</span> {"{"}</span></div>
+      <div className="ln a"><span className="n">42</span><span className="k">+</span><span><span className="kk">fn</span> <span className="kf">take</span>(&amp;self, <span className="kv">key</span>: <span className="kt">ApiKey</span>) -&gt; <span className="kt">Wait</span> {"{"}</span></div>
+      <div className="ln"><span className="n">43</span><span className="k" /><span>{"    "}<span className="kk">let</span> <span className="kv">now</span> = <span className="kt">Instant</span>::<span className="kf">now</span>();</span></div>
     </div>
   </div>
 );

@@ -12,7 +12,6 @@ export class TauriHost implements Host {
   shellAnswered = true;
   /** One line after the other, because two calls may overtake each other. */
   private sending: Promise<unknown> = Promise.resolve();
-  private changing: Promise<unknown> = Promise.resolve();
 
   async start(heard: (lines: string[]) => void, over: (said: string) => void) {
     const channel = new Channel<Said>();
@@ -60,7 +59,7 @@ export class TauriHost implements Host {
     return await invoke<Look>("look");
   }
   prefer(change: LookChange) {
-    this.changing = this.changing.then(() => invoke("prefer", { change })).catch(() => {});
+    return invoke<void>("prefer", { change }).catch(() => {});
   }
   fonts() {
     return invoke<{ text: string[]; code: string[] }>("fonts");
