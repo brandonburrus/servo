@@ -21,6 +21,8 @@ Where a lesson goes depends on who needs it:
 - **Nobody should run that command.** It becomes a suggestion for a [permission](/docs/use/permissions/) that denies the
   command, or asks you first.
 
+It also looks over the project's instructions themselves and [suggests what to take out](#keep-the-instructions-short).
+
 Nothing in your project changes until you accept a suggestion.
 
 ## Turn it on
@@ -98,6 +100,22 @@ together with Servo:
 The model can't accept or decline a suggestion. When you say why you don't want one, it can note the reason, and
 reflection takes that into account later. `/reflect review` does the same for the first suggestion in the list.
 
+## Keep the instructions short
+
+Instructions grow, and nobody removes the line about a script that was deleted months ago. When the instruction files of a
+project have changed, reflection looks them over, at most once a week. It suggests to remove an entry that:
+
+- names a file or a script that doesn't exist any more
+- says what another entry says already
+- says the opposite of another entry, so that nobody can follow both
+
+These suggestions start with `Remove:`, and the page shows the reason and the other entry. When two entries contradict each
+other, Servo can't know which one is right. If the suggestion would remove the right one, decline it with `d`, or press `e`
+to write what should stand there instead.
+
+`Files it looked over` in `/reflect` shows when that was last done, what it cost, and which files are longer than Servo
+loads.
+
 ## See what it learned
 
 1. Run `/reflect`. `Memory it changed` lists the memories, beside the words you typed or the commands that led to each.
@@ -127,6 +145,9 @@ model in `/reflect setup`, its provider receives every session that is read.
 [Secrets that Servo knows](/docs/customize/secrets/) are removed first. It can't recognize a password that you typed
 and never stored.
 
+When the instructions are looked over, only their text is sent. It goes to the model you chose, or else to one of the
+provider that you use in the open session.
+
 ## If nothing is learned
 
 `/reflect` says why when it can. These are the usual reasons:
@@ -146,8 +167,9 @@ Choose `Off` in `/reflect setup`. The memories it saved stay, and you can remove
 - Reflection is experimental, and off until you turn it on in `/reflect setup`.
 - It reads a session three hours after you are done with it, for at most $1 a day.
 - `/reflect` shows its suggestions for the project, which change nothing until you accept one.
+- It also suggests what to remove from the project's instructions, at most once a week.
 - `r` on a suggestion lets you talk it over with Servo first.
-- It also shows the memories it saved, and undoes them.
+- `/reflect` also shows the memories it saved, and undoes them.
 - A memory that only the model speaks for, or that may weaken security, waits for you in `/memory`.
 
 ## Next

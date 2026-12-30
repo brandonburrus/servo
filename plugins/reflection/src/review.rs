@@ -94,8 +94,9 @@ fn short(suggestion: &Suggestion) -> &str {
 }
 
 fn kind_in_words(suggestion: &Suggestion) -> &'static str {
-    match suggestion.kind() {
-        Change::Permissions => "a rule for a command",
+    match &suggestion.does {
+        Does::Rule { .. } => "a rule for a command",
+        Does::Remove { .. } => "an entry to take out of the project's instructions",
         _ => "a line in the project's instructions",
     }
 }
@@ -132,13 +133,16 @@ impl Reflection {
                 let word = if *denies { "deny" } else { "ask" };
                 return format!(".servo.json\n+ {word} {}", plain(pattern));
             }
-            Does::Line { .. } => self.project(),
+            Does::Line { .. } | Does::Remove { .. } => self.project(),
         };
         let Some(project) = project else {
             return "Nothing: the context_files plugin is off.".to_owned();
         };
         let edits = match suggest::edits(&project, &suggestion.does) {
             Ok(Some(edits)) => edits,
+            Ok(None) if matches!(suggestion.does, Does::Remove { .. }) => {
+                return "Nothing: the entry or the reason is gone.".to_owned();
+            }
             Ok(None) => return "Nothing: a file of the project says it already.".to_owned(),
             Err(why) => return format!("Nothing: {why}"),
         };
@@ -177,7 +181,15 @@ impl Reflection {
                 "\nBefore it was reworded in a review it said: {before}"
             );
         }
+        if let Does::Remove { because, .. } = &suggestion.does {
+            let (why, other) = because.in_words();
+            let _ = writeln!(text, "\nWhy: {}", plain(&why));
+            if let Some(other) = other {
+                let _ = writeln!(text, "\"{}\"", plain(other));
+            }
+        }
         match self.rests_on(suggestion) {
+            _ if suggestion.session.is_empty() => {}
             Some(Shown::Said(messages)) => {
                 text.push_str("\nWhat the user said in an earlier session:\n");
                 for message in messages {
@@ -218,6 +230,13 @@ impl Reflection {
         };
         let mut text = "**Review together with Servo**\n\n".to_owned();
         text.push_str(&fenced("diff", &self.change_in_words(suggestion)));
+        if let Does::Remove { because, .. } = &suggestion.does {
+            let (why, other) = because.in_words();
+            let _ = write!(text, "\n{}\n", fenced("text", &plain(&why)));
+            if let Some(other) = other {
+                let _ = write!(text, "\n{}", fenced("text", &plain(other)));
+            }
+        }
         match self.rests_on(suggestion) {
             Some(Shown::Said(messages)) => {
                 let said: Vec<String> = messages.iter().map(|it| plain(it)).collect();
@@ -391,6 +410,11 @@ fn revised(now: &Does, kind: Change, text: &str) -> Outcome<Does> {
             folder: folder.clone(),
             instead_of: instead_of.clone(),
         },
+        Does::Remove { from, .. } => Does::Line {
+            line,
+            folder: None,
+            instead_of: Some(from.clone()),
+        },
         Does::Rule { .. } => Does::Line {
             line,
             folder: None,
@@ -494,7 +518,7 @@ impl Call {
         }
         let was = now.says();
         self.change(&now, |there, at| {
-            match suggest::standing(there, &says, Some(&now.id)) {
+            match suggest::standing(there, &does, Some(&now.id)) {
                 Some(State::Declined) => return Err("the user declined that before"),
                 Some(_) => return Err("another suggestion says that already"),
                 None => {}

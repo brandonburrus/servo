@@ -365,6 +365,7 @@ impl Up {
 /// `does` with the text that the owner types for it. `None` when they leave it.
 async fn edited(page: &dyn OpenPage, does: &Does) -> Option<Does> {
     let (title, now) = match does {
+        Does::Remove { from, .. } => ("Write what stands there instead", &from.line),
         Does::Line { line, .. } => ("Edit the line", line),
         Does::Rule { pattern, .. } => ("Edit the command", pattern),
     };
@@ -380,6 +381,13 @@ async fn edited(page: &dyn OpenPage, does: &Does) -> Option<Does> {
     let mut does = does.clone();
     match &mut does {
         Does::Line { line: text, .. } | Does::Rule { pattern: text, .. } => *text = typed,
+        Does::Remove { from, .. } => {
+            does = Does::Line {
+                line: typed,
+                folder: None,
+                instead_of: Some(from.clone()),
+            };
+        }
     }
     Some(does)
 }

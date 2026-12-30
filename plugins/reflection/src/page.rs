@@ -13,9 +13,10 @@ use servo_agent_sdk::{
 };
 
 use crate::kept::{Did, Outcome, Pass, Shown};
-use crate::pass::{Reflection, Running, title};
+use crate::pass::{FILES, Reflection, Running, title};
 use crate::settings::Change;
-use crate::suggest::{self, Draft, Maker, State, Suggestion};
+use crate::suggest::{self, Because, Does, Draft, Maker, State, Suggestion};
+use crate::upkeep::Looked;
 
 pub(crate) const SETUP: &str = "setup";
 pub(crate) const UNDO: &str = "undo";
@@ -59,6 +60,8 @@ enum Of {
     Session(PastSession, Pass),
     /// With the session that it is from, and what it rests on while that session is there.
     Offer(PastSession, Box<Offer>, Option<Shown>),
+    /// What came of looking the project's files over, under a name in place of a session.
+    Files(PastSession, Looked),
 }
 
 /// The page as it stands.
@@ -200,6 +203,12 @@ impl Look {
                 all.push(Of::Session(session.clone(), pass));
             }
         }
+        let looked = reflection.kept.looked_over(&reflection.project);
+        if looked.read > 0 && reflection.may(Change::ContextFiles) {
+            let title = Some("Project instructions".to_owned());
+            let name = PastSession::new(SessionId::from(FILES), title, "");
+            all.push(Of::Files(name, looked));
+        }
         Self {
             all,
             spent: (reflection.kept.spent(), reflection.settings.day_micros),
@@ -226,7 +235,7 @@ impl Look {
     /// The session that the row `id` is of.
     pub(crate) fn session(&self, id: &str) -> Option<&PastSession> {
         let of = self.all.iter().find(|of| of.id() == id)?;
-        let is_there = !matches!(of, Of::Offer(_, _, None));
+        let is_there = !matches!(of, Of::Offer(_, _, None) | Of::Files(..));
         is_there.then(|| of.session())
     }
 
@@ -286,6 +295,7 @@ impl Look {
                 let says = match (&offer.draft, offer.suggestion.kind()) {
                     (Some(Draft::Not(_)), _) => "has no place",
                     (_, Change::Permissions) => "permission",
+                    _ if matches!(offer.suggestion.does, Does::Remove { .. }) => "old line",
                     _ => "instructions",
                 };
                 let mut actions = Vec::new();
@@ -304,6 +314,16 @@ impl Look {
                 }
                 actions.extend(from.is_some().then_some(open));
                 (offer.suggestion.says(), says, Role::Dim, actions)
+            }
+            Of::Files(name, looked) => {
+                let says = match looked.offered.len() {
+                    0 => "nothing to change".to_owned(),
+                    1 => "1 suggestion".to_owned(),
+                    many => format!("{many} suggestions"),
+                };
+                return BrowserRow::new(title(name), BrowserCell::default(), vec![0])
+                    .with_id(of.id())
+                    .with_cells(vec![BrowserCell::new(says, Role::Dim)]);
             }
             Of::Session(session, pass) => {
                 let says = kept_count(pass);
@@ -414,11 +434,12 @@ impl Look {
             parts.push(PagePart::text(self.says(text)));
         };
         match of {
-            Of::Reading(..) => {
-                say(
-                    &mut parts,
-                    "Looks for what would have made this session go better.",
-                );
+            Of::Reading(session, _) => {
+                let looks = match session.id.as_str() {
+                    FILES => "Looks for what is out of date, doubled, or contradicts itself.",
+                    _ => "Looks for what would have made this session go better.",
+                };
+                say(&mut parts, looks);
                 parts.push(PagePart::text(""));
                 parts.push(PagePart::note(
                     "It goes on in the background when you close this page.",
@@ -465,6 +486,7 @@ impl Look {
                 parts.push(PagePart::field("From", self.says(&from)));
             }
             Of::Session(_, pass) => self.pass(&mut parts, pass),
+            Of::Files(_, looked) => self.looked(&mut parts, looked),
             Of::Offer(session, offer, from) => self.offered(&mut parts, session, offer, from),
         }
         parts
@@ -521,8 +543,24 @@ impl Look {
             parts.push(PagePart::heading("It said before"));
             parts.push(PagePart::text(self.says(&suggest::says(before))));
         }
+        if let Does::Remove { because, .. } = &suggestion.does {
+            let (why, other) = because.in_words();
+            parts.push(PagePart::heading("Why"));
+            parts.push(PagePart::text(self.says(&why)));
+            if let Some(other) = other {
+                parts.push(PagePart::text(self.says(&format!("\"{other}\""))));
+            }
+            if waits && matches!(because, Because::Against(_)) {
+                parts.push(PagePart::note(
+                    "Only one of the two can hold. If it is this one, decline.",
+                ));
+            }
+        }
         match from {
             Some(from) => self.evidence(parts, from),
+            None if suggestion.session.is_empty() => parts.push(PagePart::note(
+                "It came from looking over the project's instructions, not from a session.",
+            )),
             None => parts.push(PagePart::note("The session that it came from was deleted.")),
         }
         if matches!(from, Some(Shown::Reply(_))) && waits {
@@ -572,6 +610,31 @@ impl Look {
                 parts.push(PagePart::text(self.says(reply)));
             }
         }
+    }
+
+    fn looked(&self, parts: &mut Vec<PagePart>, looked: &Looked) {
+        parts.push(PagePart::field("Read", day_and_time(looked.read)));
+        if let Some(cost) = looked.cost_micros {
+            parts.push(PagePart::field("Cost", crate::dollars(cost)));
+        }
+        parts.push(PagePart::field("Model", self.says(&looked.model)));
+        parts.push(PagePart::heading("What came of it"));
+        for offered in &looked.offered {
+            let says = format!("It suggested: {offered}");
+            parts.push(PagePart::text(self.says(&says)));
+        }
+        if looked.offered.is_empty() {
+            parts.push(PagePart::text("Nothing that should be taken out."));
+        }
+        for path in &looked.long {
+            let says = format!("{path} is longer than Servo reads, so its end is not loaded.");
+            let says = PromptAdornmentSpan::new(self.says(&says), Role::Warn);
+            parts.push(PagePart::Spans { spans: vec![says] });
+        }
+        parts.push(PagePart::text(""));
+        parts.push(PagePart::note(
+            "It looks again when they have changed, at most once a week.",
+        ));
     }
 
     fn pass(&self, parts: &mut Vec<PagePart>, pass: &Pass) {
@@ -676,11 +739,12 @@ enum Group {
     Waits,
     Theirs,
     Declined,
+    Files,
     Sessions,
 }
 
 impl Group {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Reading,
         Self::Decide,
         Self::Accepted,
@@ -688,6 +752,7 @@ impl Group {
         Self::Waits,
         Self::Theirs,
         Self::Declined,
+        Self::Files,
         Self::Sessions,
     ];
 
@@ -700,6 +765,7 @@ impl Group {
             Self::Changed => "Memory it changed",
             Self::Waits => "Waits in /memory",
             Self::Theirs => "Speaks against a memory of yours",
+            Self::Files => "Files it looked over",
             Self::Sessions => "Sessions it read",
         }
     }
@@ -713,6 +779,7 @@ impl Of {
             Self::Lesson(_, _, Stands::Theirs, _) => Group::Theirs,
             Self::Lesson(..) => Group::Changed,
             Self::Session(..) => Group::Sessions,
+            Self::Files(..) => Group::Files,
             Self::Offer(_, offer, _) => match offer.suggestion.state {
                 State::Waits => Group::Decide,
                 State::Accepted => Group::Accepted,
@@ -726,6 +793,7 @@ impl Of {
             Self::Reading(session, _) => format!("reading:{}", session.id),
             Self::Lesson(_, outcome, ..) => format!("memory:{}", outcome.name),
             Self::Session(session, _) => format!("session:{}", session.id),
+            Self::Files(..) => "files".to_owned(),
             Self::Offer(_, offer, _) => format!("suggestion:{}", offer.suggestion.id),
         }
     }
@@ -734,6 +802,7 @@ impl Of {
         let (Self::Reading(session, _)
         | Self::Lesson(session, ..)
         | Self::Session(session, _)
+        | Self::Files(session, _)
         | Self::Offer(session, ..)) = self;
         session
     }
@@ -748,7 +817,9 @@ impl Of {
                     || has(&outcome.details)
                     || has(&title(session))
             }
-            Self::Reading(session, _) | Self::Session(session, _) => has(&title(session)),
+            Self::Reading(session, _) | Self::Session(session, _) | Self::Files(session, _) => {
+                has(&title(session))
+            }
             Self::Offer(session, offer, _) => has(&offer.suggestion.says()) || has(&title(session)),
         }
     }

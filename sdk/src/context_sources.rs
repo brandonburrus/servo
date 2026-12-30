@@ -47,6 +47,8 @@ pub struct ProjectContext {
     pub generated: Vec<String>,
     /// Files for agents that Servo does not load.
     pub not_loaded: Vec<String>,
+    /// Files that are longer than what is loaded of one, so that their end is not.
+    pub too_long: Vec<String>,
 }
 
 impl ProjectContext {
@@ -61,6 +63,7 @@ impl ProjectContext {
     with_fields!(
         with_generated => generated: Vec<String>,
         with_not_loaded => not_loaded: Vec<String>,
+        with_too_long => too_long: Vec<String>,
     );
 }
 
