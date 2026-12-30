@@ -28,7 +28,7 @@ use crate::clock::{millis_of, rfc3339_millis};
 use crate::config::{OverLimit, StorageConfig};
 use crate::store::{LockedDir, SessionStore, StoreError, last_activity};
 
-pub use archiving::{Marks, archive, marks, pin};
+pub use archiving::{Marks, archive, marks, pin, start_from, started_from};
 pub(crate) use deleting::going;
 pub use deleting::{Contents, Deleting, Going, GoingBranch, GoingRef, GoingWorktree, contents};
 use index::Index;

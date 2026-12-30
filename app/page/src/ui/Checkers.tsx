@@ -3,6 +3,7 @@ import { useState } from "react";
 import { spelled } from "../model/seen";
 import { type Setup, checkerNote, costOfChecks, idOf, receivers } from "../model/setup";
 import { useStore } from "../model/store";
+import { Awaited, ComingRows } from "./Coming";
 import { Icon } from "./icons";
 import { KeyFields, Models, Radio, Wrong } from "./ProviderForm";
 
@@ -23,6 +24,7 @@ export function Checkers({ setup, isBusy, done }: { setup: Setup; isBusy: boolea
         <span className="chkh" style={{ fontWeight: 400 }}>Cost of 100 checks</span>
       </div>
       <div className="card2" role="radiogroup" aria-label="A model checks">
+        {!checkers && <ComingRows label="Reading the models that can check" as="srow" end={48} rows={[[130, 230], [110, 200]]} />}
         {checkers?.map((it) => (
           <div key={it.model} className="chkr">
             <Radio className="chkb" isOn={isOn(it)} pick={() => setup.checksWith({ model: it.model })}>
@@ -78,8 +80,7 @@ export function Checkers({ setup, isBusy, done }: { setup: Setup; isBusy: boolea
       {setup.problem && <Wrong problem={setup.problem} />}
       {setup.isHalf && !setup.isAdding && <p className="says" role="status">Your provider is set up, but the model that checks commands is not</p>}
       <div className="foot1">
-        <span role="status">{says}</span>
-        {(isBusy || setup.isAdding) && <Icon of="SPIN" />}
+        <span role="status">{isBusy || setup.isAdding ? <Awaited>Saving your choices</Awaited> : says}</span>
         {setup.isHalf && !setup.isAdding && (
           <button
             type="button" className="ch"

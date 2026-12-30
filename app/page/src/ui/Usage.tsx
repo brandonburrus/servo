@@ -5,6 +5,7 @@ import type { Desk } from "../model/desk";
 import { Problem } from "../model/server";
 import { RANGES, type Used, dayName, dayOf, share, tokens, usageOf } from "../model/usage";
 import { cost } from "../model/words";
+import { Bar, Coming } from "./Coming";
 import { Dialog } from "./Dialog";
 import { Icon } from "./icons";
 import { Told } from "./Rows";
@@ -83,7 +84,11 @@ export function UsageDialog({ at, desk, offers, close }: { at: Conversation; des
       </Segments>
       <div className="scroll sbody" style={{ gap: 20, minHeight: 220 }}>
         {it instanceof Problem ? <Told isError text={it.message} hint={it.hint} />
-        : !used ? <p className="pnote" style={{ display: "flex", gap: 9 }}><Icon of="SPIN" />Counting</p>
+        : !used ? (
+          <Coming label="Counting" className="ut">
+            {[96, 120, 84].map((w) => <div key={w}><span><Bar w={w} /></span>{[34, 44, 40, 48, 38].map((w, n) => <span key={n} style={{ display: "flex", justifyContent: "flex-end" }}><Bar w={w} /></span>)}</div>)}
+          </Coming>
+        )
         : !used.models.length ? <p className="pnote">{scope === "This session" ? "Nothing was sent in this session yet." : "Nothing was sent in this time."}</p>
         : (
           <>

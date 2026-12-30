@@ -34,6 +34,8 @@ export interface Offers {
   rows: Offer[];
   /** What the list says while it has no rows. */
   none: string;
+  /** The rows are still looked for, and `none` says where. */
+  isComing?: boolean;
   /** There is nothing here that could be named like that, so no list opens. */
   isAbsent?: boolean;
   /** No row is chosen until the arrows go to one, because what was typed may be what is meant. */
