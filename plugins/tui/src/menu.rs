@@ -625,15 +625,11 @@ impl Menu {
         }
         let any = |is: fn(&Candidate) -> bool| self.rows.iter().any(is);
         let agents = any(|row| row.kind == Kind::Agent);
-        // Only a resource has something said about it, among what is no agent.
-        let resources = any(|row| row.kind != Kind::Agent && !row.summary.is_empty());
         let files = any(|row| row.kind != Kind::Agent);
-        match (agents, files, resources) {
-            (true, _, true) => "Agents, files and resources",
-            (true, true, false) => "Agents and files",
-            (true, false, false) => "Agents",
-            (false, _, true) => "Files and resources",
-            (false, _, false) => Source::Files.label(),
+        match (agents, files) {
+            (true, true) => "Agents and files",
+            (true, false) => "Agents",
+            (false, _) => Source::Files.label(),
         }
     }
 

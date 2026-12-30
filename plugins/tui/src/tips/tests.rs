@@ -117,6 +117,33 @@ fn a_tip_about_what_is_not_there_is_not_shown() {
     assert!(!works(Part::Typed("#"), &app));
 }
 
+/// The colors that the field and `/help` give each of them.
+#[test]
+fn what_a_tip_names_has_the_color_it_has_elsewhere() {
+    let palette = Palette::default();
+    for typed in TIPS.iter().flat_map(|tip| parts(tip.says)) {
+        let Part::Typed(typed) = typed else {
+            continue;
+        };
+        let role = match typed {
+            "@" | "@src/cart.rs" => Role::Steer,
+            "@name" => Role::Agent,
+            "#" => Role::GithubOpen,
+            "!" => Role::Shell,
+            _ => Role::Accent,
+        };
+        // Alone on the row, after the mark and the label.
+        let says: &'static str = Box::leak(format!("{{{typed}}}").into_boxed_str());
+        let mut screen = Terminal::new(TestBackend::new(80, 1)).expect("a screen");
+        let drawn = screen
+            .draw(|frame| draw(frame, frame.area(), says, &palette, &Keymap::default()))
+            .expect("it is drawn");
+        let first = &drawn.buffer[(9, 0)];
+        assert!(typed.starts_with(first.symbol()), "{typed}");
+        assert_eq!(Some(first.fg), palette.style(role).fg, "{typed}");
+    }
+}
+
 /// The first one of all is up while the project loads, before any command is known.
 #[test]
 fn a_tip_is_there_before_the_commands_are() {

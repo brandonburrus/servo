@@ -39,10 +39,10 @@ fn servers(home: &Path) -> HashSet<String> {
     servers.keys().cloned().collect()
 }
 
-/// A person looks a prompt up in what the servers offer and sends it, then names a resource
-/// in a message. The model reads both.
+/// A person looks a prompt up in what the servers offer and sends it. The resources of the
+/// servers are for the model, so an `@` lists none of them.
 #[test]
-fn a_prompt_is_found_filled_in_and_sent_and_a_resource_goes_with_a_message() {
+fn a_prompt_is_found_filled_in_and_sent_and_resources_are_not_listed_after_an_at() {
     let scratch = home(json!({
         "docs": { "command": fixture(), "env": { "FIXTURE_OFFERS": "1" } },
     }));
@@ -53,13 +53,8 @@ fn a_prompt_is_found_filled_in_and_sent_and_a_resource_goes_with_a_message() {
         },
         ..says(text)
     };
-    let mock = Mock::start(vec![
-        has("142", "the pull request is reviewed"),
-        has(
-            r#"<resource server=\\"docs\\" uri=\\"guide://money\\"[^>]*>[^<]*Round once"#,
-            "the guide is read",
-        ),
-    ]);
+    let mock = Mock::start(vec![has("142", "the pull request is reviewed")]);
+    std::fs::write(scratch.path().join("docs-notes.md"), "").expect("a file");
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_until_ready();
 
@@ -80,9 +75,16 @@ fn a_prompt_is_found_filled_in_and_sent_and_a_resource_goes_with_a_message() {
     surface.wait_for("the pull request is reviewed");
     surface.wait_until_idle();
 
-    surface.type_at("Follow @docs:guide://money \r");
-    surface.wait_for("the guide is read");
-    surface.wait_until_idle();
+    surface.type_at("Follow @docs");
+    surface.wait_for("@docs-notes.md");
+    surface.settle(Duration::from_millis(300));
+    assert!(
+        !surface.screen.text().contains("guide://"),
+        "{}",
+        surface.screen.text()
+    );
+    surface.type_at(&"\u{7f}".repeat("Follow @docs".len()));
+    surface.wait_until_gone("Follow");
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
