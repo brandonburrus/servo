@@ -642,12 +642,21 @@ rest stay.
 - **Sleep pauses a session.** When the computer wakes, a request that broke is retried as any network
   failure is.
 - **Linux can end a host at logout**, when `KillUserProcesses` is on in systemd's `logind.conf`. A host
-  calls `setsid`, which leaves it in the scope of the login, and logind ends that scope. The session is
-  saved as at a restart. `loginctl enable-linger` changes nothing for it by itself: it helps only a host in
-  the user's service manager. *Later* (`F160`): a host is started there, with
-  `systemd-run --user --scope`. `servo doctor` warns when the setting applies to the user and names
-  `KillUserProcesses=no`. It says nothing when it is off or cannot be read, or when the terminal itself is
-  outside the scope of a login. *Open*: the check has not been tried on such a system.
+  calls `setsid`, which leaves it in the scope of the login, and logind ends that scope. So before it
+  opens its session, a host that logind would end moves itself to a scope of its own in the user's service
+  manager (`StartTransientUnit` with its own process, through `busctl`; `cli/src/login.rs`). It moves
+  itself, in place of being started by `systemd-run --user --scope`, because that cannot give it its
+  name and would hold up every start. It has to be done before it has a child, which would stay behind.
+- **A host moves only when logind would end it.** The service manager ends with the user's last login
+  unless `loginctl enable-linger` is on. Without `KillUserProcesses` the scope of a login goes on after that, so
+  there a host stays where it is.
+- **A host that cannot move opens its session all the same**: without `busctl` or a service manager to
+  reach, and in the login of somebody else, as after `su`. It ends at logout, and is saved as at a restart.
+- **`servo doctor` warns of what is left** (`logout`): lingering is off for a terminal whose hosts are in the
+  service manager, which most terminals of a desktop are themselves, or `KillUserProcesses` ends a host that
+  cannot move. It says nothing when systemd does not say. Servo never turns lingering on by itself.
+- Tried on 2026-12-30 on Ubuntu 24.04 (systemd 255) over SSH, with `KillUserProcesses` on and off, lingering
+  on and off, a second login, and no `busctl`. *Open*: a desktop login, and a systemd before 253.
 - **macOS grants access to protected folders to the terminal app**, and a host keeps it after that app
   quits. Tried on 2026-12-24 with processes that `Terminal` had started, from the installed program and
   from a copy: each still read `~/Documents` and the keychain once `Terminal` was gone. *Open*: what
