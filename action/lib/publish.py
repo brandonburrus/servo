@@ -176,6 +176,18 @@ def branch_name() -> str:
     return name
 
 
+def remote(github: GitHub) -> tuple[str, dict[str, str]]:
+    """The address of the repository, and the variables that let Git in."""
+    server = os.environ["GITHUB_SERVER_URL"]
+    login = base64.b64encode(f"x-access-token:{github.token}".encode()).decode()
+    print(f"::add-mask::{login}", flush=True)
+    return f"{server}/{github.repository}.git", {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": f"http.{server}/.extraheader",
+        "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {login}",
+    }
+
+
 def open_pull(
     github: GitHub, repository: Repository, base: str, answer: str, patch: bytes, status: str
 ) -> str:
@@ -205,15 +217,7 @@ def open_pull(
         .decode()
         .strip()
     )
-    server = os.environ["GITHUB_SERVER_URL"]
-    login = base64.b64encode(f"x-access-token:{github.token}".encode()).decode()
-    print(f"::add-mask::{login}", flush=True)
-    access = {
-        "GIT_CONFIG_COUNT": "1",
-        "GIT_CONFIG_KEY_0": f"http.{server}/.extraheader",
-        "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {login}",
-    }
-    address = f"{server}/{github.repository}.git"
+    address, access = remote(github)
     try:
         # The empty lease holds only when there is no such branch.
         repository.run(
@@ -225,7 +229,7 @@ def open_pull(
             extra=access,
         )
     except ActionError as problem:
-        if "stale info" in str(problem) or "rejected" in str(problem):
+        if "stale info" in str(problem):
             raise ActionError(
                 f"the branch {branch} exists already, and is left as it is"
             ) from problem
@@ -297,14 +301,20 @@ def publish() -> None:
     happened = event()
     sha = os.environ["GITHUB_SHA"]
 
-    prepared = value_of("git")
-    if prepared:
-        # The same job ran the model, and made this before it did.
-        wanted = str(result.get("commit", ""))
-        if SHA.fullmatch(wanted) is None:
-            raise ActionError("the artifact names no commit")
-        repository = Repository(Path(prepared), workspace, wanted)
-        repository.run("read-tree", wanted)
+    ours = value_of("own-commit")
+    if ours and kind == "pull-request":
+        # The same job ran the model, which could change every file of the checkout, the
+        # objects of Git included. So the commit comes from GitHub again.
+        if SHA.fullmatch(ours) is None:
+            raise ActionError("the run names no commit")
+        folder = Path(tempfile.mkdtemp(prefix="servo-git-", dir=os.environ["RUNNER_TEMP"]))
+        (folder / "tree").mkdir()
+        repository = Repository(folder / "git", folder / "tree", ours)
+        kind_of_hash = "sha256" if len(ours) == 64 else "sha1"
+        repository.run("init", "--quiet", "--bare", f"--object-format={kind_of_hash}")
+        address, access = remote(github)
+        repository.run("fetch", "--quiet", "--depth=1", address, ours, extra=access)
+        repository.run("read-tree", ours)
     elif kind == "pull-request":
         wanted = value_of("commit") or sha
         repository = Repository.beside(
@@ -323,7 +333,7 @@ def publish() -> None:
     else:
         repository = None
 
-    verdict = judge(github, happened, repository.commit if repository else sha)
+    verdict = judge(github, happened, repository.commit if repository else ours or sha)
     own = value_of("workflow-token")
     if not verdict.trusted and not (own and hmac.compare_digest(own, github.token)):
         raise ActionError(

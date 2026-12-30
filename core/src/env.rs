@@ -8,8 +8,52 @@
 //! environment needs those bytes to survive exactly, so they are decoded lossily
 //! instead of the process dying on startup.
 
-/// Every variable servo was started with.
+use std::io::Read as _;
+use std::path::Path;
+use std::sync::OnceLock;
+
+/// The name that config gives a key that came in a file, as if it were a variable.
+pub(crate) const HELD_KEY: &str = "SERVO_API_KEY";
+
+/// The most a file with a key may hold.
+const MAX_KEY_BYTES: u64 = 64 << 10;
+
+static HELD: OnceLock<String> = OnceLock::new();
+
+/// Take the provider's key from the file at `path`, and remove the file.
+///
+/// The key is then only in this process's memory. A program that Servo starts, such as
+/// `git`, inherits its variables, and a command of the model can decide which program
+/// that is where nothing contains it. A file that is not there is one that was read before.
+pub fn hold_key(path: &Path) -> std::io::Result<()> {
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let mut key = String::new();
+    file.by_ref().take(MAX_KEY_BYTES).read_to_string(&mut key)?;
+    std::fs::remove_file(path)?;
+    let key = key.trim();
+    if !key.is_empty() {
+        let _ = HELD.set(key.to_owned());
+    }
+    Ok(())
+}
+
+/// The key that [`hold_key`] took.
+pub(crate) fn held_key() -> Option<&'static str> {
+    HELD.get().map(String::as_str)
+}
+
+/// What config may name: every variable servo was started with, and the held key.
 pub(crate) fn vars() -> impl Iterator<Item = (String, String)> {
+    let held = held_key().map(|key| (HELD_KEY.to_owned(), key.to_owned()));
+    inherited().chain(held)
+}
+
+/// Every variable servo was started with, which is what a command may get.
+pub(crate) fn inherited() -> impl Iterator<Item = (String, String)> {
     std::env::vars_os().map(|(key, value)| decode(key, value))
 }
 

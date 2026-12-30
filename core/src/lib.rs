@@ -139,6 +139,7 @@ pub use config::{
     written_key as written_config_key,
 };
 pub use dispatch::{DispatchError, Dispatcher, read_path_ahead};
+pub use env::hold_key;
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
 pub use exec::{LocalExecutor, Offline};
 pub use external_command::ExternalCommand;

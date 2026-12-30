@@ -9,6 +9,7 @@ import re
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -37,7 +38,10 @@ LIB = Path(__file__).resolve().parent
 STATUS = {0: "completed", 2: "usage", 3: "interrupted", 4: "limit", 5: "permission", 6: "schema"}
 RESULTS = ("outputs", "comment", "pull-request")
 MODES = ("auto", "manual", "all")
-KEY = "SERVO_ACTION_KEY"
+# Servo's own name for a key that it takes from a file into its memory.
+KEY = "SERVO_API_KEY"
+# Where isolate.sh puts Servo's folder.
+INSIDE = Path("/servo-action")
 ANSWER_LIMIT = 256 * 1024
 FILE_LIMIT = 10 * 1024 * 1024
 TASK_LIMIT = 100 * 1024
@@ -141,6 +145,10 @@ def refuse_runner(inputs: Inputs) -> None:
             "the job runs as root, as one with container: does. Run it on the runner itself, "
             "so that Servo can work without root"
         )
+    if any(os.access(folder, os.W_OK) for folder in Path.home().parents):
+        raise ActionError(
+            f"the home folder of the job, {Path.home()}, is in a folder that a command could change"
+        )
     asked = subprocess.run(["sudo", "-n", "true"], capture_output=True, check=False)
     if asked.returncode != 0:
         raise ActionError(
@@ -180,9 +188,12 @@ def install(folder: Path) -> None:
         )
 
 
-def configure(inputs: Inputs, home: Path) -> None:
-    """Write the user config of the run."""
-    home.mkdir(mode=0o700)
+def configure(inputs: Inputs, own: Path) -> None:
+    """Write the user config of the run, beside Servo's home, and the key for Servo to take."""
+    (own / "home").mkdir(mode=0o700)
+    if inputs.key:
+        with os.fdopen(os.open(own / "home/key", os.O_WRONLY | os.O_CREAT, 0o600), "w") as file:
+            file.write(inputs.key)
     text = inputs.config
     if not text:
         name = inputs.model.split("/", 1)[0]
@@ -190,19 +201,20 @@ def configure(inputs: Inputs, home: Path) -> None:
         if inputs.key:
             provider["api_key_env"] = KEY
         text = json.dumps({"providers": {name: provider}})
-    (home / "config.json").write_text(text, encoding="utf-8")
+    (own / "config.json").write_text(text, encoding="utf-8")
 
 
-def environment(inputs: Inputs, home: Path, *, key: bool) -> dict[str, str]:
+def environment(inputs: Inputs, own: Path) -> dict[str, str]:
     """The variables that Servo starts with."""
     kept = {name: value for name, value in os.environ.items() if WITHHELD.fullmatch(name) is None}
-    kept["SERVO_HOME"] = str(home)
+    kept["SERVO_HOME"] = str(own / "home")
+    kept["SERVO_CONFIG"] = str(own / "config.json")
     if inputs.model:
         kept["SERVO_MODEL"] = inputs.model
     if inputs.base_url:
         kept["SERVO_BASE_URL"] = inputs.base_url
-    if inputs.key and key:
-        kept[KEY] = inputs.key
+    if inputs.key:
+        kept["SERVO_API_KEY_FILE"] = str(own / "home/key")
         kept["SERVO_API_KEY_ENV"] = KEY
     return kept
 
@@ -214,7 +226,7 @@ def runner_folders() -> list[str]:
     while pid > 1:
         try:
             program = Path(os.readlink(f"/proc/{pid}/exe"))
-            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            line = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
         except OSError:
             break
         if program.name in ("Runner.Worker", "Runner.Listener"):
@@ -225,7 +237,7 @@ def runner_folders() -> list[str]:
                 folder = home / folder.relative_to(home).parts[0]
             folders.append(str(folder))
             return folders
-        pid = int(stat.rsplit(")", 1)[1].split()[1])
+        pid = int(line.rsplit(")", 1)[1].split()[1])
     warning("the folder of the runner was not found, so a command could read it")
     return folders
 
@@ -236,7 +248,7 @@ def apart(command: list[str], variables: dict[str, str], own: Path, plan: Path) 
         return command
     pairs = [f"{name}={value}" for name, value in variables.items()]
     hidden = runner_folders()
-    parts = [os.getuid(), os.getgid(), os.environ["GITHUB_WORKSPACE"], own]
+    parts = [os.getuid(), os.getgid(), os.environ["GITHUB_WORKSPACE"], own, Path.home()]
     parts += [len(hidden), *hidden, len(pairs), *pairs, *command]
     with os.fdopen(os.open(plan, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
         file.write(b"".join(str(part).encode() + b"\0" for part in parts))
@@ -357,10 +369,10 @@ def _servo_below(top: int) -> list[int]:
         if not entry.name.isdigit():
             continue
         try:
-            stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+            line = (entry / "stat").read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        name, rest = stat.split("(", 1)[1].rsplit(")", 1)
+        name, rest = line.split("(", 1)[1].rsplit(")", 1)
         parents.setdefault(int(rest.split()[1]), []).append((int(entry.name), name))
     waiting = [top]
     while waiting:
@@ -382,7 +394,6 @@ def spent(command: list[str], variables: dict[str, str]) -> str:
         text=True,
         stdin=subprocess.DEVNULL,
         check=False,
-        timeout=60,
         cwd=os.environ["GITHUB_WORKSPACE"],
     )
     try:
@@ -395,6 +406,31 @@ def spent(command: list[str], variables: dict[str, str]) -> str:
     return f"{cost:.4f}"
 
 
+# `timeout` is not on every runner, and what runs as another user cannot be stopped from outside.
+ASK_IN_TIME = (
+    "import subprocess, sys\n"
+    "try: sys.exit(subprocess.run(sys.argv[1:], timeout=50).returncode)\n"
+    "except subprocess.TimeoutExpired: sys.exit(1)"
+)
+
+
+def plain_copy(source: Path, target: Path) -> Path:
+    """The files below `source` without its links, which a command could have led anywhere."""
+    target.mkdir()
+    if source.is_symlink():
+        return target
+    for folder, folders, files in os.walk(source, followlinks=False):
+        there = target / Path(folder).relative_to(source)
+        for name in folders:
+            if not Path(folder, name).is_symlink():
+                (there / name).mkdir()
+        for name in files:
+            path = Path(folder, name)
+            if stat.S_ISREG(path.lstat().st_mode):
+                shutil.copyfile(path, there / name)
+    return target
+
+
 def cut(text: str, limit: int, note: str) -> str:
     """`text` in at most `limit` bytes, with `note` when some is left out."""
     data = text.encode()
@@ -403,11 +439,45 @@ def cut(text: str, limit: int, note: str) -> str:
     return data[: limit - len(note.encode())].decode(errors="ignore") + note
 
 
-def patch_of(repository: Repository) -> tuple[bytes, list[str]]:
-    """The changes since the commit, and the files that Git LFS keeps, which are left out."""
+def nested_in(repository: Repository) -> tuple[list[str], bytes]:
+    """The folders that are repositories of their own, and the index's entries of submodules."""
+    entries = [
+        entry
+        for entry in repository.run("ls-files", "--stage", "-z").split(b"\0")
+        if entry.startswith(b"160000 ")
+    ]
+    found = {os.fsdecode(entry.split(b"\t", 1)[1]) for entry in entries}
+    top = str(repository.tree)
+    for folder, folders, files in os.walk(top, followlinks=False):
+        if folder != top and (".git" in folders or ".git" in files):
+            found.add(os.path.relpath(folder, top))
+            folders.clear()
+        elif folder == top and ".git" in folders:
+            folders.remove(".git")
+    return sorted(found), b"".join(entry + b"\0" for entry in entries)
+
+
+def patch_of(repository: Repository) -> tuple[bytes, list[str], list[str]]:
+    """The changes since the commit, and what is left out: files that Git LFS keeps, and
+    repositories inside this one."""
+    # Git starts itself in such a folder, and reads the config there, which a command may have
+    # written. So it never hears of one. What the commit has of them stays as it was.
+    nested, submodules = nested_in(repository)
+    if submodules:
+        gone = [entry.split(b"\t", 1)[1] for entry in submodules.split(b"\0") if entry]
+        repository.run(
+            "update-index",
+            "--force-remove",
+            "-z",
+            "--stdin",
+            stdin=b"".join(name + b"\0" for name in gone),
+        )
+    wanted = [".", *(f":(exclude,literal){name}" for name in nested)]
     # Files of the commit first: one counts also when a new rule ignores it.
-    repository.run("add", "--update", "--", ".")
-    repository.run("add", "--all", "--", ".")
+    repository.run("add", "--update", "--", *wanted)
+    repository.run("add", "--all", "--", *wanted)
+    if submodules:
+        repository.run("update-index", "-z", "--index-info", stdin=submodules)
     base = repository.commit
     names = [
         name
@@ -440,7 +510,7 @@ def patch_of(repository: Repository) -> tuple[bytes, list[str]]:
         "--no-color",
         base,
     )
-    return patch, large
+    return patch, large, nested
 
 
 def warn_about_login(repository_folder: Path) -> None:
@@ -491,8 +561,9 @@ def work() -> None:
     own = base / "servo"
     own.mkdir()
     install(own / "bin")
-    configure(inputs, own / "home")
-    servo = str(own / "bin/servo")
+    configure(inputs, own)
+    seen = INSIDE if platform.system() == "Linux" else own
+    servo = str(seen / "bin/servo")
     command = [servo, "run", "--json"]
     command += ["--trust"] if verdict.trusted else []
     command += [] if inputs.save_session else ["--no-session"]
@@ -502,7 +573,7 @@ def work() -> None:
     if inputs.text and inputs.task.startswith("-"):
         raise ActionError("a task that comes with input cannot start with a dash")
 
-    variables = environment(inputs, own / "home", key=True)
+    variables = environment(inputs, seen)
     code, log = carry_out(
         apart(command, variables, own, base / "plan"), variables, inputs.text or inputs.task
     )
@@ -511,10 +582,21 @@ def work() -> None:
             "Servo could not be kept apart from the rest of the job, so it did not start"
         )
     status = STATUS.get(code, "error")
-    variables = environment(inputs, own / "home", key=False)
-    cost = spent(apart([servo, "usage", "--json"], variables, own, base / "plan"), variables)
+    # Servo removes it, unless it never came that far.
+    (own / "home/key").unlink(missing_ok=True)
+    usage = [sys.executable, "-I", "-c", ASK_IN_TIME, servo, "usage", "--json"]
+    cost = spent(apart(usage, variables, own, base / "plan"), variables)
 
-    patch, large = patch_of(repository)
+    try:
+        patch, large, nested = patch_of(repository)
+    except ActionError as problem:
+        error(f"there is no patch: {problem}")
+        patch, large, nested, status, code = b"", [], [], "error", code or 1
+    if nested:
+        warning(
+            "repositories inside this one, submodules included, are left out of the patch: "
+            + ", ".join(nested[:20])
+        )
     if large:
         warning(f"files that Git LFS keeps are left out of the patch: {', '.join(large[:20])}")
     if len(patch) > FILE_LIMIT:
@@ -549,13 +631,13 @@ def work() -> None:
     # A matrix runs one job several times in one attempt.
     set_output("artifact", f"servo-{'-'.join(names)}-{secrets.token_hex(3)}")
     set_output("folder", str(out))
-    set_output("git", str(base / "git"))
+    set_output("commit", repository.commit)
     if inputs.save_session:
         warning(
             "the saved session holds what Servo read, and anyone who can read this repository "
             "can download it"
         )
-        set_output("sessions", str(own / "home/sessions"))
+        set_output("sessions", str(plain_copy(own / "home/sessions", base / "sessions")))
     summarize(status, cost, files, log.answer)
 
 

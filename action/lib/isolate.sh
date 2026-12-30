@@ -5,7 +5,7 @@
 #
 # The plan is a file of NUL-ended strings, which run.py writes and this deletes:
 #
-#   user id, group id, workspace, folder of Servo, folders to hide (a count, then each),
+#   user id, group id, workspace, folder of Servo, home folder of the user, folders to hide (a count, then each),
 #   variables (a count, then each as NAME=value), then the command
 #
 # The command sees the runner's own files, so every tool that is installed works, but:
@@ -13,6 +13,7 @@
 # - it has no root, no groups, and no way to gain either,
 # - it sees no process that it did not start, so not the runner that holds the job's token,
 # - it has no socket of Docker, systemd, or D-Bus,
+# - Servo's folder is at /servo-action, where no command can move it or change its config,
 # - what it writes outside the workspace and Servo's folder is thrown away when it ends.
 #
 # It shares the network with the job. Nothing outside the command changes: later steps have
@@ -40,13 +41,14 @@ if [ "${1:-}" != --inside ]; then
   exit "$code"
 fi
 
+trap 'fail "line $LINENO did not work"' ERR
 base="$2"
 mapfile -d '' -t plan <"$3"
 rm -f -- "$3"
 
-uid="${plan[0]}" gid="${plan[1]}" workspace="${plan[2]}" servo="${plan[3]}"
+uid="${plan[0]}" gid="${plan[1]}" workspace="${plan[2]}" servo="${plan[3]}" home="${plan[4]}"
 [ "$uid" != 0 ] || fail "the job runs as root"
-at=4
+at=5
 hide=("${plan[@]:at+1:plan[at]}")
 at=$((at + 1 + plan[at]))
 variables=("${plan[@]:at+1:plan[at]}")
@@ -54,7 +56,7 @@ at=$((at + 1 + plan[at]))
 command=("${plan[@]:at}")
 
 root="$base/root"
-mkdir "$base/root" "$base/layers" "$base/tmp" "$base/empty"
+mkdir "$base/root" "$base/layers" "$base/tmp"
 chmod 1777 "$base/tmp"
 mount -t tmpfs -o mode=755 servo "$root"
 
@@ -111,22 +113,31 @@ fi
 for path in "${hide[@]}"; do
   [ -d "$path" ] || continue
   mkdir -p "$root$path"
-  mount --bind "$base/empty" "$root$path"
+  # Each its own, since Servo's folder can be inside one.
+  mount -t tmpfs -o mode=755,nosuid,nodev servo "$root$path"
 done
-for path in "$workspace" "$servo"; do
-  mkdir -p "$root$path"
-  mount --bind "$path" "$root$path"
+mkdir -p "$root$workspace"
+mount --bind "$workspace" "$root$workspace"
+
+# Servo reads its config again while it works. A command that could change that, or put
+# another folder in its place, could have the key sent elsewhere. So it is in the root, which
+# only root changes, and every part but Servo's own home is read-only.
+own="$root/servo-action"
+mkdir "$own"
+mount --bind "$servo" "$own"
+mount --bind "$servo/home" "$own/home"
+mkdir -p "$own/home/packages" "$root$home/.agents"
+for path in "$own/home/packages" "$root$home/.agents"; do
+  mount --bind "$path" "$path"
+  mount -o remount,bind,ro "$path"
 done
+mount -o remount,bind,ro "$own"
 
 mkdir "$root/.old"
 cd "$root"
 pivot_root . .old
 umount -l /.old
 rmdir /.old
-mount -o remount,bind,ro "$servo/bin" 2>/dev/null || {
-  mount --bind "$servo/bin" "$servo/bin"
-  mount -o remount,bind,ro "$servo/bin"
-}
 cd "$workspace"
 
 # This shell stays as the first process, which ends what the command left running.

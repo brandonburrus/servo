@@ -13,7 +13,7 @@ import unittest
 from fakes import REPOSITORY, WorkflowTest, git, pull
 
 # isort: split
-from common import ActionError, Repository
+from common import ActionError
 
 import publish
 
@@ -185,13 +185,16 @@ class PublishTest(WorkflowTest):
         self.assertEqual(self.github.posted("POST", "pulls")[0]["base"], "trunk")
 
     def test_from_the_job_that_ran_the_model(self) -> None:
-        Repository.beside(self.top / "own", self.workspace)
+        """The checkout is the model's, so nothing in it counts: not even Git's own objects."""
+        git(self.server, "config", "uploadpack.allowAnySHA1InWant", "true")
         self.made(self.change("echo 'total = 2' > cart.py"))
         git(self.workspace, "config", "core.hooksPath", str(self.top))
-        (self.workspace / "cart.py").write_text("total = 2\n")
-        self.given(git=str(self.top / "own"))
+        (self.workspace / "cart.py").write_text("total = 3\n")
+        shutil.rmtree(self.workspace / ".git/objects")
+        self.given(own_commit=self.commit)
         self.publish()
         self.assertEqual(git(self.server, "show", "servo/77:cart.py"), "total = 2")
+        self.assertEqual(git(self.server, "rev-parse", "servo/77^"), self.commit)
 
     def test_the_setting_that_keeps_actions_from_opening_one(self) -> None:
         self.made(self.change("echo 'total = 2' > cart.py"))

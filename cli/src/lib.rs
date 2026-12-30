@@ -193,6 +193,16 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     {
         return usage(fail);
     }
+    // Before anything is started, so that nothing finds the file.
+    if access == Access::Human
+        && let Some(path) = std::env::var_os("SERVO_API_KEY_FILE").filter(|path| !path.is_empty())
+        && let Err(error) = servo_agent_core::hold_key(std::path::Path::new(&path))
+    {
+        return usage(Fail::new(
+            format!("could not take the key from $SERVO_API_KEY_FILE: {error}"),
+            "name a file that servo can read and remove",
+        ));
+    }
     // These write the user file, and what they check a write against would
     // include the override: `-c sandbox.mode=none plugin disable sandbox` would
     // pass a check the next plain `servo` fails.

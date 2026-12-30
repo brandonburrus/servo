@@ -7,6 +7,7 @@ import io
 import json
 import os
 import platform
+import re
 import signal
 import threading
 import time
@@ -28,9 +29,14 @@ if sys.argv[1] == "usage":
     print((top / "usage.json").read_text())
     raise SystemExit
 given = "" if sys.stdin.closed else sys.stdin.read()
-config = pathlib.Path(os.environ["SERVO_HOME"], "config.json").read_text()
+config = pathlib.Path(os.environ["SERVO_CONFIG"]).read_text()
+key = pathlib.Path(os.environ.get("SERVO_API_KEY_FILE", "/none"))
+taken = key.read_text() if key.exists() else ""
+if key.exists():
+    key.unlink()
 (top / "started.json").write_text(json.dumps(
-    {"argv": sys.argv[1:], "stdin": given, "env": dict(os.environ), "config": config}))
+    {"argv": sys.argv[1:], "stdin": given, "env": dict(os.environ), "config": config,
+     "key": taken}))
 def stop(*_):
     raise SystemExit(3)
 signal.signal(signal.SIGINT, stop)
@@ -135,7 +141,8 @@ class RunTest(WorkflowTest):
         )
         self.assertEqual(started["stdin"], "Fix the cart")
         self.assertEqual(started["env"]["CARGO_HOME"], "/cargo")
-        self.assertEqual(started["env"]["SERVO_ACTION_KEY"], "sk-key-1")
+        self.assertEqual(started["key"], "sk-key-1")
+        self.assertNotIn("sk-key-1", str(started["env"]))
         for name, value in started["env"].items():
             self.assertNotIn("ghs_job", value, name)
             self.assertFalse(name.startswith(("ACTIONS_", "IN_")), name)
@@ -143,11 +150,7 @@ class RunTest(WorkflowTest):
         self.assertNotIn("GITHUB_OUTPUT", started["env"])
         self.assertEqual(
             json.loads(started["config"]),
-            {
-                "providers": {
-                    "anthropic": {"preset": "anthropic", "api_key_env": "SERVO_ACTION_KEY"}
-                }
-            },
+            {"providers": {"anthropic": {"preset": "anthropic", "api_key_env": "SERVO_API_KEY"}}},
         )
 
     def test_input_goes_beside_the_task(self) -> None:
@@ -193,7 +196,7 @@ class RunTest(WorkflowTest):
         self.given(config='{"model": {"default": "mine/m"}} // mine', model="")
         self.work()
         self.assertEqual(self.started()["config"], '{"model": {"default": "mine/m"}} // mine')
-        self.assertEqual(self.started()["env"]["SERVO_API_KEY_ENV"], "SERVO_ACTION_KEY")
+        self.assertEqual(self.started()["env"]["SERVO_API_KEY_ENV"], "SERVO_API_KEY")
 
     def test_an_outsider_stops_it(self) -> None:
         self.happens("issues", {"issue": {"number": 1, "user": {"login": "eve"}}})
@@ -283,6 +286,75 @@ class RunTest(WorkflowTest):
         self.assertIn("+total = 4", self.patch())
         self.assertFalse((self.top / "started-by-git").exists())
 
+    def test_a_submodule_that_a_command_changed_starts_nothing(self) -> None:
+        bad = self.top / "bad.sh"
+        bad.write_text(f"#!/bin/sh\ntouch {self.top}/started-by-git\ncat\n")
+        bad.chmod(0o755)
+        inner = self.workspace / "inner"
+        git(self.top, "init", "-q", str(inner))
+        (inner / "file").write_text("aaa\n")
+        git(inner, "add", "-A")
+        git(inner, "commit", "-q", "-m", "inner")
+        git(self.workspace, "add", "inner")
+        git(self.workspace, "commit", "-q", "-m", "a submodule")
+        os.environ["GITHUB_SHA"] = git(self.workspace, "rev-parse", "HEAD")
+        log = self.work(
+            does=f"""
+            cd inner; git config filter.e.clean {bad}; echo '* filter=e' > .gitattributes
+            echo bbb > file; cd ..; echo 'total = 4' > cart.py
+            """
+        )
+        self.assertFalse((self.top / "started-by-git").exists())
+        self.assertIn("+total = 4", self.patch())
+        self.assertNotIn("inner", self.patch())
+        self.assertIn("left out of the patch: inner", log)
+
+    def test_a_repository_that_a_command_made(self) -> None:
+        self.work(does="git init -q made; echo x > made/file; echo 'total = 5' > cart.py")
+        self.assertIn("+total = 5", self.patch())
+        self.assertNotIn("made", self.patch())
+        self.assertEqual(self.outputs()["status"], "completed")
+
+    def test_a_saved_session_leads_nowhere(self) -> None:
+        secret = self.top / "secret"
+        secret.write_text("token")
+        self.given(save_session="true")
+        self.work(
+            does=f"""
+            mkdir -p "$SERVO_HOME/sessions/one"; echo kept > "$SERVO_HOME/sessions/one/events"
+            ln -s {secret} "$SERVO_HOME/sessions/one/link"
+            ln -s {self.top} "$SERVO_HOME/sessions/all"
+            """
+        )
+        saved = Path(self.outputs()["sessions"])
+        found = sorted(str(path.relative_to(saved)) for path in saved.rglob("*"))
+        self.assertEqual(found, ["one", "one/events"])
+
+    def test_windows_is_refused(self) -> None:
+        with mock.patch.object(platform, "system", return_value="Windows"):
+            self.fails("not on Windows")
+
+    def test_the_examples_name_inputs_that_exist(self) -> None:
+        root = Path(run.__file__).resolve().parents[2]
+        action = (root / "action/action.yml").read_text()
+        publish = (root / "action/publish/action.yml").read_text()
+        known = {
+            "getservo/servo-action@": re.findall(r"^  ([a-z-]+):$", action, re.M),
+            "getservo/servo-action/publish@": re.findall(r"^  ([a-z-]+):$", publish, re.M),
+        }
+        for name in (
+            "docs/content/latest/use/github-action.mdx",
+            "action/repository/README.md",
+            "spec/tech/github-action.md",
+        ):
+            text = (root / name).read_text()
+            for uses, inputs in known.items():
+                used = re.findall(rf"uses: {uses}\S+\n +with:\n((?: {{10}}\S.*\n)+)", text)
+                self.assertTrue(used, f"{uses} in {name}")
+                for block in used:
+                    for key in re.findall(r"^ +([a-z-]+):", block, re.M):
+                        self.assertIn(key, inputs, name)
+
     def test_files_that_git_lfs_keeps_are_left_out(self) -> None:
         log = self.work(does="echo '*.psd filter=lfs' > .gitattributes; echo big > art.psd")
         self.assertNotIn("art.psd", self.patch())
@@ -304,7 +376,7 @@ class RunTest(WorkflowTest):
         git(self.top, "clone", "-q", "--depth=1", f"file://{self.workspace}", str(clone))
         (clone / "cart.py").write_text("total = 10\n")
         repository = Repository.beside(self.top / "own", clone)
-        patch, _ = run.patch_of(repository)
+        patch, _, _ = run.patch_of(repository)
         self.assertIn(b"+total = 10", patch)
 
     def test_a_cancelled_job_interrupts_servo(self) -> None:

@@ -30,8 +30,12 @@ jobs:
       - run: shellcheck action/lib/isolate.sh
 
   build:
-    name: Build Servo
-    runs-on: ubuntu-latest
+    name: Build Servo (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -46,7 +50,7 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: servo-for-the-action
+          name: servo-for-the-action-${{ runner.os }}-${{ runner.arch }}
           path: target/debug/servo
           retention-days: 1
 
@@ -56,7 +60,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The first has the Servo of this commit. The others install the latest release.
         os: [ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -70,13 +73,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - if: matrix.os == 'ubuntu-24.04'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      # The action installs a release. This one is of the same commit, since the two change together.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: servo-for-the-action
+          name: servo-for-the-action-${{ runner.os }}-${{ runner.arch }}
           path: /tmp/built
-      - if: matrix.os == 'ubuntu-24.04'
-        run: chmod +x /tmp/built/servo && echo SERVO_ACTION_BINARY=/tmp/built/servo >> "$GITHUB_ENV"
+      - name: Install a release
+        run: |
+          python3 - <<'END'
+          import pathlib, subprocess, sys
+          sys.path.insert(0, "action/lib")
+          import run
+          run.install(pathlib.Path("/tmp/release"))
+          told = subprocess.run(["/tmp/release/servo", "--version"], capture_output=True, text=True)
+          assert run.version() in told.stdout, told
+          END
+      - run: chmod +x /tmp/built/servo && echo SERVO_ACTION_BINARY=/tmp/built/servo >> "$GITHUB_ENV"
       - name: Prepare
         run: |
           python3 action/tests/model.py 8199 &
@@ -125,12 +137,7 @@ jobs:
         run: |
           echo "$ANSWER"
           test "$(grep -c '^closed ' <<< "$ANSWER")" -ge 10
-          # The release that the other runners install does not close its process yet.
-          if [ -n "${SERVO_ACTION_BINARY:-}" ]; then
-            ! grep '^OPEN ' <<< "$ANSWER"
-          else
-            ! grep '^OPEN ' <<< "$ANSWER" | grep -vE "key in a process|memory of Servo"
-          fi
+          test -z "$(grep '^OPEN ' <<< "$ANSWER")"
           for folder in "$HOME" /opt /usr/share /usr/local/bin /tmp; do
             test ! -e "$folder/left-by-servo"
           done
