@@ -1,0 +1,46 @@
+WEBVTT
+
+00:00.400 --> 00:02.750
+Somebody may have built just what you need.
+
+00:02.750 --> 00:05.109
+With Agent Plugins, you can use it, too.
+
+00:05.760 --> 00:11.190
+One plugin can bring skills, commands, agents, hooks, and MCP servers.
+
+00:11.190 --> 00:13.640
+The ones made for Claude Code work here as well.
+
+00:14.240 --> 00:17.890
+Let's install the skills that Matt Pocock shares on GitHub.
+
+00:17.890 --> 00:22.305
+Type /plugin, press A, and enter the name of the repository.
+
+00:22.800 --> 00:25.530
+Before anything is installed, you see what's in it.
+
+00:25.530 --> 00:27.177
+This one only brings skills.
+
+00:28.080 --> 00:31.370
+If a plugin has servers or hooks, they come first.
+
+00:31.370 --> 00:35.110
+Read those well, because they run outside the sandbox, with your rights.
+
+00:35.810 --> 00:38.460
+If it looks good, press I to install it.
+
+00:38.460 --> 00:42.182
+Its skills start with the plugin's name, so they never replace your own.
+
+00:42.980 --> 00:44.870
+Press U to look for an update.
+
+00:44.870 --> 00:46.903
+You see what changed before you install it.
+
+00:47.610 --> 00:50.594
+And if you don't need it anymore, press X to take it away.

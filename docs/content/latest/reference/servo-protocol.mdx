@@ -27,7 +27,8 @@ A session without an owner, such as headless and child sessions, omits
 owner-only commands (`Command::requires_owner`) from its shims and dispatcher
 catalog, so a direct invocation of one is an unknown command (`-32002`). Commands
 for a run of an automation (`Command::automation_only`) are omitted in the same way
-from every session in which no automation's run is at work.
+from every session in which no automation's run is at work, and those with a purpose
+(`Command::purpose`) from every session that was not opened for it.
 
 ```text
 $SERVO_HOME/run/servo-<uid>/<ulid>.sock
@@ -238,7 +239,7 @@ A session that opens in a terminal starts like this:
 | `open` | `limit?` (400, at most 4,000) or `after?`, a `seq` | `page` `{events, more}`, `live`, `waiting`, `queue`, `unsent?`, `position`, and `warnings?`, what starting the session had to say. Events follow from there. |
 | `history` | `before`, a `seq`, and `limit?` | `events`, `more` |
 | `place` | `from?`, the session that the next message was typed in, when this one took its place | `note?`, `moved?` `{session_id, cwd?, warnings?}`: whether the session goes on in a worktree of its own. Asked before the first message. |
-| `send` | `text`; `attachments?`, the ids of uploaded files; `expand?`, the byte ranges of `text` that name a file or a skill; `front?`, to go ahead of the messages that wait; `typed?`, the line the person typed when a command made `text` differ from it; `keyed?`, the byte ranges of what the person typed that came from their keyboard; `from?`, where the text came from when it is not the sender's own; `excerpts?`, at most 20 `{path, first, last, text, old?, part?}`, lines of files to send with it; `beside?`, a list of `{from, text}`: text that goes with it and is not the sender's own | `turn_id`. The message is in the log before the answer. |
+| `send` | `text`, and the optional fields under [Fields of send](#fields-of-send) | `turn_id`. The message is in the log before the answer. |
 | `steer` | As `send`, without `front` | `delivery` (`steered` or `queued`), `turn_id` |
 | `queue.take` | `queue_id` | `text`, `attachments?` [`{attachment_id, name}`], `expand?`, `keyed?`, `excerpts?`, `beside?`. The message is then the client's. |
 | `queue.drop` | `queue_id` | `{}`. Also for a message that was not sent before the session was opened again. |
@@ -273,6 +274,19 @@ A session that opens in a terminal starts like this:
 | `leave` | None | `{}`. The session goes on. |
 | `stop` | None | `{}`. The session ends. |
 
+#### Fields of send
+
+| Field | What it is |
+|---|---|
+| `text` | The message. |
+| `attachments?` | The ids of uploaded files. |
+| `expand?` | The byte ranges of `text` that name a file or a skill. |
+| `front?` | Go ahead of the messages that wait. |
+| `typed?` | The line the person typed, when a command made `text` differ from it. |
+| `keyed?` | The byte ranges of what the person typed that came from their keyboard. |
+| `from?` | Where the text came from, when it is not the sender's own. |
+| `excerpts?` | Lines of files to send with it, at most 20 `{path, first, last, text, old?, part?}`. |
+| `beside?` | A list of `{from, text}`: text that goes with it and is not the sender's own. |
 `open`, `history`, `send`, `steer`, and `interrupt` take an optional `agent`, such as `3` or
 `3.1`, and are then done to that agent. Every other method refuses one.
 
@@ -303,7 +317,7 @@ notifications.
 | `ui.page.show` | `page_id`, `title`, `content`: what to show in place of an open page. Without `content`, close it. |
 | `ui.page.say` | `page_id`, `text`: one line to show on an open page. |
 | `ui.page.ask` | `page_id`, `question`, `previews?`: a question on an open page. Answered with `answer`, either `{"chosen": n}` or `{"typed": text}`, or without it when the person went back. |
-| `ui.switch` | The session to show next, stored or new. Answered with the `id` and `cwd` opened. |
+| `ui.switch` | The session to show next, stored or new. Pass the `purpose` and `read_only` of a new one on in the `new` of the call that starts it. Answered with the `id` and `cwd` opened. |
 
 The first `state` has every group but `agents`, which follows as soon as they are read. Two
 groups say how the session stands:

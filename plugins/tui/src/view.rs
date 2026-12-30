@@ -173,6 +173,8 @@ pub(crate) struct View<'a> {
     /// Where the session runs.
     pub(crate) cwd: &'a str,
     pub(crate) status: &'a Status,
+    /// What is said while the machine of the session cannot be reached.
+    pub(crate) cut_off: Option<[String; 2]>,
     /// The live status a plugin reports, shown above the prompt.
     pub(crate) plugin_status: Option<&'a str>,
     /// What the surface itself is waiting on, shown in the same place.
@@ -606,6 +608,7 @@ impl<'a> From<&'a App> for View<'a> {
             agents_held: !app.agent_asks.is_empty(),
             cwd: &app.cwd,
             status: &app.status,
+            cut_off: app.cut_off.as_ref().map(|it| it.says(Instant::now())),
             plugin_status: app.plugin_status.as_deref(),
             // A command that waits for the person is not something to report as busy.
             activity: app.activity.as_deref().filter(|_| up.is_none()),
@@ -977,9 +980,12 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // The completion list takes its rows before the field asks for any: it stands
     // over the transcript, never over the field the reader is typing into.
     let dock = dock_rows(&view.steering, &view.unsent, &view.queued) as usize;
+    let activity = if view.cut_off.is_some() { 2 } else { 1 };
+    // What the activity takes beside its one row is no room for the rest either.
+    let around = dock + activity - 1;
     let menu = view.menu.clone().filter(|_| !modal).map(|menu| {
         // One row of the field and its edges, and one of the conversation.
-        let around = chrome(1, dock, 1) + 1;
+        let around = chrome(1, around, 1) + 1;
         menu.within((area.height as usize).saturating_sub(around).max(1))
     });
     let listing = menu.as_ref().map_or(0, |menu| menu.height() + 1);
@@ -992,7 +998,7 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // The earlier prompts take the list's rows, and their search the field's.
     let listing = match view.recall {
         Some(recall) => {
-            let most = (area.height as usize).saturating_sub(chrome(1, dock, 1) + 1);
+            let most = (area.height as usize).saturating_sub(chrome(1, around, 1) + 1);
             recall.height(area.width as usize, most) + 1
         }
         None => listing,
@@ -1001,8 +1007,8 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // take the room the transcript would keep: a short terminal still has to show the
     // question and its choices or the answer being typed.
     let most = match modal {
-        true => (area.height as usize).saturating_sub(6 + dock),
-        false => (area.height as usize).saturating_sub(chrome(listing, dock, floor)),
+        true => (area.height as usize).saturating_sub(6 + around),
+        false => (area.height as usize).saturating_sub(chrome(listing, around, floor)),
     };
     // The field grows upward with what is typed into it and stops before the
     // transcript would be left with nothing to show but its last row. What the
@@ -1029,7 +1035,7 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         Constraint::Length(1),
         Constraint::Min(if modal { 0 } else { floor as u16 }),
         Constraint::Length(dock as u16),
-        Constraint::Length(1),
+        Constraint::Length(activity as u16),
         Constraint::Length(listing as u16),
         Constraint::Length((rows + 2) as u16),
         Constraint::Length(1),
@@ -3423,6 +3429,19 @@ fn fewer_items(spans: Vec<(bool, Span<'static>)>, room: usize, more: Style) -> P
 /// stands where the prompt would show it.
 fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let area = inset(area);
+    if let Some([lost, next]) = &view.cut_off {
+        let lines = vec![
+            Line::from(vec![
+                Span::styled(" ▲ ", view.palette.style(Role::Warn)),
+                Span::styled(lost.clone(), view.palette.style(Role::Prose)),
+            ]),
+            Line::from(vec![
+                Span::raw("   "),
+                Span::styled(next.clone(), view.palette.style(Role::Dim)),
+            ]),
+        ];
+        return frame.render_widget(Paragraph::new(lines), area);
+    }
     let covered = view.startup.is_some() && !view.approving && !view.leaving;
     let kept = covered && !view.prompt.trim().is_empty();
     let plugin = view.plugin_status;

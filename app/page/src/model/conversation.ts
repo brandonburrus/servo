@@ -19,6 +19,7 @@ import { type Named, namedOf } from "./mentions";
 import { fitting } from "./offers";
 import { FullOutput } from "./output";
 import { Pictures } from "./pictures";
+import { Merging } from "./merging";
 import { type PullMark, type Pulls, PullsView } from "./pulls";
 import { orderOf } from "./rows";
 import { Problem } from "./server";
@@ -145,7 +146,10 @@ export class Conversation extends Store {
   readonly slash = new Slash({
     ask: this.inSession.ask,
     ended: () => this.closeIfIdle(),
-    free: () => Promise.all(this.undoing.map((it) => it.over)),
+    free: async () => {
+      await Promise.all(this.undoing.map((it) => it.over));
+      this.goesOnIn = null;
+    },
     fails: (problem, line) => {
       if (line && !this.draft) this.comesBack(line, this.ofCommand ?? this.noneYet());
       if (this.stage.is !== "needs") this.fail(problem);
@@ -162,6 +166,7 @@ export class Conversation extends Store {
       this.goesOnIn = next;
       return { id: next.session!, cwd: next.cwd };
     },
+    wentTo: () => this.goesOnIn?.slash ?? null,
   });
   /** The session that the running command changed to. What it sends goes there. */
   private goesOnIn: Conversation | null = null;
@@ -197,6 +202,8 @@ export class Conversation extends Store {
   private beganHere = false;
   /** Where a new session works, as the owner or a command wants it. */
   private worktree: Servo.WorktreeChoice | null = null;
+  /** What a plugin opens it for, when one does. */
+  private purpose: Pick<Servo.NewSession, "purpose" | "read_only"> = {};
   /** The branch of the pull request that it was started from, until Servo has written that down. */
   fromPull: string | null = null;
   /** The branch that its worktree starts from, when that is not the one its folder is on. */
@@ -209,6 +216,14 @@ export class Conversation extends Store {
       read: () => (this.session ? desk.tabsOf(this.session) : null),
       // One that has not begun is gone with the app.
       write: (it) => this.session && desk.keepTabs(this.session, it),
+    });
+    this.merging = new Merging(this, {
+      asks: this.inSession, server: () => this.server, settingsChanged: () => desk.takeSettings(),
+      fails: (error) => this.stage.is !== "needs" && this.fail(Problem.of(error)),
+      shows: (number) => {
+        this.pulls.show(number);
+        this.showPanel(true, "Pull requests");
+      },
     });
     this.terminals = desk.host.shells ? new Terminals(desk.host.shells, () => this.cwd) : null;
     this.browser = desk.views && new Browser(around(this, (isUrgent) => this.showsBrowser(isUrgent)), desk.views, () => this.server);
@@ -225,6 +240,11 @@ export class Conversation extends Store {
     const it = new Conversation(desk, cwd, root);
     it.worktree = worktree;
     return it;
+  }
+
+  /** Have it opened for what the plugin that asked for it says. */
+  isFor({ purpose, read_only }: Servo.NewSession) {
+    this.purpose = { ...(purpose ? { purpose } : {}), ...(read_only ? { read_only } : {}) };
   }
 
   /** The conversation of an agent, which is only read. */
@@ -522,7 +542,7 @@ export class Conversation extends Store {
               new: {
                 cwd: this.cwd, effort: this.chosen.effort ?? null, mode: this.chosen.mode ?? null,
                 model: this.chosen.model ?? null, ...(this.worktree ? { worktree: this.worktree } : {}),
-                ...(this.base ? { base: this.base } : {}),
+                ...(this.base ? { base: this.base } : {}), ...this.purpose,
               },
             }),
       };
@@ -854,6 +874,7 @@ export class Conversation extends Store {
         this.closeIfIdle();
         this.browser?.marks.ended(state.activity.last_turn?.reason === "completed");
       }
+      this.merging.looks();
     }
     this.changed();
   }
@@ -1214,6 +1235,8 @@ export class Conversation extends Store {
 
   /** What the panel shows of the project's pull requests. */
   readonly pulls = new PullsView();
+  /** How its own comes about, and what auto-merge does with it. */
+  readonly merging: Merging;
   /** How auto-merge stands, once Servo has said so. */
   merge: Servo.AutoMergeStatus | null = null;
   get repository(): Pulls {
@@ -1226,7 +1249,10 @@ export class Conversation extends Store {
   /** Its own pull request: of a branch that it worked on, or the one it was started from. */
   get pull(): PullMark | null {
     const worked = this.session ? this.desk.row(this.session)?.worked : undefined;
-    return this.repository.ofWork([...(this.fromPull ? [this.fromPull] : []), ...(worked ?? [])]);
+    const it = this.repository.ofWork([...(this.fromPull ? [this.fromPull] : []), ...(worked ?? [])]);
+    // One that was made just now is not in the lists yet.
+    const { made } = this.merging;
+    return made && (!it || it.number < made.number) ? made : it;
   }
   /** The pull request of the branch that its folder is on, whoever worked there. */
   get pullHere(): PullMark | null {
@@ -1244,6 +1270,7 @@ export class Conversation extends Store {
   }
   private takesMerge(merge: Servo.AutoMergeStatus) {
     this.merge = merge;
+    this.merging.looks();
     this.changed();
     this.desk.mergeChanged();
   }
@@ -1352,7 +1379,7 @@ export class Conversation extends Store {
   opensToFix(pull: number, it: ToFix | null) {
     if (!this.repository.isShown) return;
     this.showPanel(true, "Pull requests");
-    this.pulls.show(pull, it?.is === "comment" ? "files" : it?.is === "check" ? "checks" : "talk");
+    this.pulls.show(pull, it?.is === "comment" ? "files" : it?.is === "check" ? "checks" : "overview");
     if (it?.is === "comment") this.pulls.choose(it.remark.path);
   }
 

@@ -83,6 +83,7 @@ impl Conversation {
         before.replaying = true;
         before.folder = self.folder.clone();
         before.names = self.names.clone();
+        before.machine = self.machine.clone();
         before.costs = self.costs.clone();
         before.older = first(&page).filter(|_| page.more);
         let unplaced = std::mem::take(&mut self.unplaced);

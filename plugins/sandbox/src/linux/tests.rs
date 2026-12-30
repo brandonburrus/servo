@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{
     AuditSink, ExecChild, Executor, ExecutorContext, ExecutorFactory as _, ExitStatus, FileAccess,
-    FileRule, NetworkDenial, NetworkMode, NetworkPolicy, PathGlob, PermissionAccess,
+    FileRule, HostPort, NetworkDenial, NetworkMode, NetworkPolicy, PathGlob, PermissionAccess,
     PermissionVerdict, ReadScope, Signal, SpawnSpec,
 };
 use tokio::io::AsyncReadExt as _;
@@ -161,12 +161,10 @@ fn created(context: &ExecutorContext) -> Arc<dyn Executor> {
 async fn ended(mut child: Box<dyn ExecChild>) -> (ExitStatus, String) {
     let mut output = String::new();
     let mut from = child.output();
-    let read = async {
-        let _ = from.read_to_string(&mut output).await;
-    };
     let limit = Duration::from_secs(20);
-    tokio::time::timeout(limit, read).await.expect("in time");
-    (child.wait().await.expect("status"), output)
+    let both = async { tokio::join!(from.read_to_string(&mut output), child.wait()) };
+    let (_, status) = tokio::time::timeout(limit, both).await.expect("in time");
+    (status.expect("status"), output)
 }
 
 async fn run(executor: &Arc<dyn Executor>, spec: SpawnSpec) -> (bool, String) {
@@ -359,14 +357,133 @@ async fn the_network_is_open_or_gone() {
     let off = NetworkPolicy::default().with_mode(NetworkMode::Off);
     let off = created(&home.context().with_policy(off));
     assert_each(&home, &off, false, &[&line]).await;
-    let listening = off.spawn(home.spec("true").with_listen(vec![4000]));
+}
+
+/// A server outside that answers each connection with `ok`.
+fn answers() -> u16 {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("server");
+    let port = server.local_addr().expect("address").port();
+    std::thread::spawn(move || {
+        for stream in server.incoming().flatten() {
+            let mut stream = stream;
+            let mut asked = [0; 1024];
+            let _ = std::io::Read::read(&mut stream, &mut asked);
+            let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+            let _ = std::io::Write::write_all(&mut stream, answer);
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn a_command_reaches_the_hosts_on_the_list_and_no_other() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let (listed, other) = (answers(), answers());
+    let host = |port| HostPort::parse(&format!("127.0.0.1:{port}")).expect("a host");
+    let mut policy = NetworkPolicy::default().with_mode(NetworkMode::Allowlist);
+    policy.allow = vec![host(listed)];
+    let executor = created(&home.context().with_policy(policy));
+    let works = [
+        format!("test \"$(curl -sS http://127.0.0.1:{listed}/)\" = ok"),
+        format!("for n in 1 2 3 4 5 6 7 8; do curl -sSf http://127.0.0.1:{listed}/ & done; wait"),
+        // Nothing beside a command that it did not start itself.
+        "python3 -c 'import os; os.wait()' 2>&1 | grep -q ChildProcessError".to_owned(),
+    ];
+    let works: Vec<&str> = works.iter().map(String::as_str).collect();
+    assert_each(&home, &executor, true, &works).await;
+    let fails = [
+        format!("curl -sSf http://127.0.0.1:{other}/"),
+        format!("curl -sSf --noproxy '*' http://127.0.0.1:{listed}/"),
+        format!("env -i curl -sSf http://127.0.0.1:{listed}/"),
+        format!("curl -sSf -x ${{http_proxy/servo:*@/}} http://127.0.0.1:{listed}/"),
+        "python3 -c 'import socket; socket.create_connection((\"1.1.1.1\", 53), 2)'".to_owned(),
+        // The socket behind the proxy leads to what is listed and nowhere else.
+        format!(
+            "python3 -c 'import socket,struct; s=socket.socket(1); \
+             s.connect(\"/run/servo-door/door\"); s.settimeout(3); \
+             s.send(b\"o\"+struct.pack(\">H\",{other})+b\"GET / HTTP/1.0\\r\\n\\r\\n\"); \
+             assert s.recv(9)'"
+        ),
+        "echo x > /run/servo-door/x || rm /run/servo-door/door".to_owned(),
+    ];
+    let fails: Vec<&str> = fails.iter().map(String::as_str).collect();
+    assert_each(&home, &executor, false, &fails).await;
+    let offline = home.spec(works[0]).with_offline(true);
+    assert!(!run(&executor, offline).await.0);
+}
+
+#[tokio::test]
+async fn a_listed_port_of_the_computer_can_be_reached_without_a_network() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let (listed, other) = (answers(), answers());
+    let mut policy = NetworkPolicy::default().with_mode(NetworkMode::Off);
+    policy.connect = vec![listed];
+    let executor = created(&home.context().with_policy(policy));
+    let ask = |port| format!("curl -sSf --max-time 5 http://localhost:{port}/");
+    assert_each(&home, &executor, true, &[&ask(listed)]).await;
+    assert_each(&home, &executor, false, &[&ask(other)]).await;
+}
+
+#[tokio::test]
+async fn a_job_is_reached_on_its_port_from_this_computer_only() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let port = {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        free.local_addr().expect("address").port()
+    };
+    let off = NetworkPolicy::default().with_mode(NetworkMode::Off);
+    let executor = created(&home.context().with_policy(off));
+    // On every address of its own, which is not one of the computer's.
+    let line = format!("exec python3 -m http.server {port} --bind 0.0.0.0");
+    let mut job = executor
+        .spawn(home.spec(&line).with_listen(vec![port]))
+        .expect("started");
+    let got = || {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+        let mut answer = String::new();
+        std::io::Write::write_all(&mut stream, b"GET /file HTTP/1.0\r\n\r\n").ok()?;
+        std::io::Read::read_to_string(&mut stream, &mut answer).ok()?;
+        answer.ends_with("ordinary").then_some(())
+    };
+    let started = Instant::now();
+    while got().is_none() {
+        assert!(started.elapsed() < Duration::from_secs(10), "no answer");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for _ in 0..20 {
+        got().expect("one after another");
+    }
+    let found = executor.listening(&[port]).expect("looked up");
     assert!(
-        listening
+        !found.is_empty() && found.iter().all(|it| it.loopback),
+        "{found:?}"
+    );
+    let taken = executor.spawn(home.spec("true").with_listen(vec![port]));
+    assert!(
+        taken
             .err()
             .expect("refused")
             .message()
-            .contains("network is off")
+            .contains("cannot be listened on")
     );
+
+    job.signal_group(Signal::Kill).expect("sent");
+    job.wait().await.expect("status");
+    drop(job);
+    let started = Instant::now();
+    while !executor.listening(&[port]).expect("looked up").is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(5), "still open");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[tokio::test]
@@ -604,22 +721,64 @@ async fn what_a_command_leaves_running_goes_on() {
     }
 }
 
-#[test]
-fn what_it_cannot_hold_is_refused() {
-    let context = ExecutorContext::new("/", None, None, None, "/tmp");
-    let policy = |mode| NetworkPolicy::default().with_mode(mode);
-    for (context, about) in [
-        (
-            context.clone().with_policy(policy(NetworkMode::Allowlist)),
-            "hosts",
-        ),
-        (
-            context.clone().with_reads(ReadScope::Only(Vec::new())),
-            "reads",
-        ),
-    ] {
-        let error = check(&context).expect_err("refused");
-        assert!(error.message().contains(about), "{}", error.message());
+/// What a check script of an automation gets.
+#[tokio::test]
+async fn a_closed_command_reads_its_list_and_writes_its_temporary_files() {
+    if !can_run() {
+        return;
     }
-    assert!(check(&context.with_policy(policy(NetworkMode::Open))).is_ok());
+    let home = Home::new();
+    home.write("given/file", "ordinary");
+    home.write("given/closed/file", "ordinary");
+    std::os::unix::fs::symlink(home.at("given"), home.at("link")).expect("a link");
+    let mut context = home
+        .context()
+        .with_policy(NetworkPolicy::default().with_mode(NetworkMode::Off))
+        .with_reads(ReadScope::Only(vec![home.at("link"), home.at(".ssh")]));
+    context.read_deny.push(home.at("given/closed"));
+    let executor = created(&context);
+    let spec = |line: &str| {
+        let mut spec = home.spec(line);
+        spec.cwd = home.at(".servo/sessions/s/tmp");
+        spec
+    };
+    let line = "cat ~/given/file ~/link/file ~/.servo/sessions/s/events.jsonl && \
+                echo x > kept && echo x > /tmp/x && ls -A / ~ && cat /proc/mounts";
+    let (ok, output) = run(&executor, spec(line)).await;
+    assert!(ok, "{output}");
+    assert!(home.at(".servo/sessions/s/tmp/kept").exists());
+    for hidden in ["work", ".bashrc", ".aws", "home/other"] {
+        assert!(!output.lines().any(|line| line == hidden), "{output}");
+    }
+    let refused = [
+        "cat ~/.bashrc",
+        "cat ~/work/file",
+        "cat ~/given/closed/file",
+        "cat ~/.ssh/id_ed25519",
+        "cat ~/.servo/config.json",
+        "cat ~/.servo/sessions/other/events.jsonl",
+        "cat /etc/passwd",
+        "echo x > ~/given/file",
+        "echo x > ~/new",
+        "echo x > /new",
+        "echo x > /usr/new",
+        "rm -r ~/given",
+    ];
+    let mut wrong = Vec::new();
+    for line in refused {
+        let spec = spec(line).with_grant(Some(Grant::Unsandboxed));
+        if run(&executor, spec).await.0 {
+            wrong.push(line);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+
+    let (listed, other) = (answers(), answers());
+    let mut policy = NetworkPolicy::default().with_mode(NetworkMode::Allowlist);
+    policy.allow = vec![HostPort::parse(&format!("127.0.0.1:{listed}")).expect("a host")];
+    let executor = created(&context.with_policy(policy));
+    let ask = |port| spec(&format!("curl -sSf http://127.0.0.1:{port}/"));
+    let (ok, output) = run(&executor, ask(listed)).await;
+    assert!(ok, "{output}");
+    assert!(!run(&executor, ask(other)).await.0);
 }

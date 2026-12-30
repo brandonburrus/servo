@@ -1,0 +1,34 @@
+WEBVTT
+
+00:00.400 --> 00:03.410
+How do you build this project? Which tests should run?
+
+00:03.410 --> 00:06.215
+Write it down once, and Servo knows it every time.
+
+00:06.870 --> 00:10.772
+Make a file called AGENTS.md, at the top of your project.
+
+00:11.370 --> 00:12.580
+Keep it short.
+
+00:12.580 --> 00:16.413
+Write down the rules that apply everywhere, and how to work in the codebase.
+
+00:17.110 --> 00:20.532
+If you already have a Claude or Gemini file, that works, too.
+
+00:21.230 --> 00:24.120
+Big project? Put another one in a subfolder.
+
+00:24.120 --> 00:25.896
+Servo reads it when it works there.
+
+00:29.530 --> 00:32.820
+For your own habits, use the one in your Servo folder.
+
+00:32.820 --> 00:34.428
+It counts in every project.
+
+00:35.130 --> 00:38.068
+And what you say in the conversation always comes first.

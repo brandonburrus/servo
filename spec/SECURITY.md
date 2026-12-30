@@ -87,7 +87,7 @@ Each of these is worth having, and none is a boundary. Never justify removing a 
 | Redaction of secrets | A secret that is encoded, split up, or not known to Servo yet |
 | Refusing the model some `servo` commands (`SERVO_BASH`) | A command that removes the variable |
 | Write protection of git hooks and `.servo.json` | A folder built elsewhere and moved into the project |
-| Who may write a [memory](tech/memory.md), and that it has no authority | The model saves something false that it read, and a later session believes it. Without the sandbox, a command can also edit the files |
+| Who may write a [memory](tech/memory.md), and that it permits nothing | The model saves something false that it read, and a later session believes it. Without the sandbox, a command can also edit the files |
 | Checkpoints | Anything outside the project's files, and what has left the computer |
 
 ## When Servo may interrupt
@@ -135,7 +135,7 @@ A new one is added here, with what it protects:
 - **Trust is asked about in a repository that brings nothing to trust**, where a yes gives nothing new any power.
 - **The trust question does not say what changed**, except in a linked worktree, so the owner cannot tell a new hook from a new skill.
 - **Only the questions about commands can be turned off for good.** The others have no setting for it.
-- **Only macOS has a sandbox by default.** On Linux the owner can [turn one on](tech/executors.md#linux-containment), which does not hold host rules yet.
+- **Only macOS has a sandbox by default.** On Linux the owner can [turn one on](tech/executors.md#linux-containment).
   Making it the default is planned (`F39`). Until then, Linux has few questions and little protection.
 
 ## What the owner still carries

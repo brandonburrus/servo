@@ -148,9 +148,11 @@ entry and `{{task.title}}` one of its fields.
 
 ### Conditions
 
-`=`, `!=`, `<`, `<=`, `>`, and `>=` compare a result with a word, a number, or an input. Join
-several with `and` or with `or`, and not with both. A result with many entries needs `any of`,
-`all of`, `none of`, `most of`, or `at least 2 of` in front.
+`=`, `!=`, `<`, `<=`, `>`, and `>=` compare a result with a word, a number, or an input.
+
+- Join several comparisons with `and` or with `or`, and not with both.
+- A result with many entries needs `any of`, `all of`, `none of`, `most of`, or `at least 2 of` in
+  front.
 
 `Build.failed = yes` asks whether a step with `retry: 0 or skip` has failed.
 
@@ -272,6 +274,12 @@ trust. A workflow with a new name is trusted by the yes to its first start.
 
 The plugin has no settings of its own. `workflows.disabled: true` turns it off, and nothing of
 it is left: no command, no slash command, and no prompt text.
+
+```jsonc title="~/.servo/config.json"
+{
+  "workflows": { "disabled": true }
+}
+```
 
 ## Related
 

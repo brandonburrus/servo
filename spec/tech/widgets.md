@@ -96,7 +96,6 @@ Where widgets can't run, which is `servo run`, agents, and a system without the 
 
 - Whether an [Agent Plugin](agent-plugins.md) may carry a widget. The answer is no until widgets have been in use for a while.
 - Whether a page of a widget and a [panel](canvases.md#panels) of the Mac app become one thing. A panel is a web page, and a widget's page is rows.
-- They start on macOS only at first. The [`linux` executor](executors.md) refuses a list of what may be read and a list of sites, and a widget needs both.
 
 ## Testing
 

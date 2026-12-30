@@ -50,6 +50,10 @@ async fn cycle(session: &dyn SessionHandle) -> Result<(PermissionMode, Option<St
 pub(super) struct Chosen(Arc<Mutex<Option<PermissionMode>>>);
 
 impl Chosen {
+    pub(super) fn of(mode: PermissionMode) -> Self {
+        Self(Arc::new(Mutex::new(Some(mode))))
+    }
+
     fn is(&self, mode: PermissionMode) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(mode);
     }

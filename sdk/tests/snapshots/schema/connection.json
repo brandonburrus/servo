@@ -1205,7 +1205,7 @@
           "description": "What a pull request starts with, once the owner has chosen it."
         },
         "opening": {
-          "description": "Whether the model is opening a pull request, which auto-merge is on for then.",
+          "description": "Whether the model was asked to open a pull request and has not done so yet. It may still do\nso when the turn for it is over.",
           "type": "boolean"
         },
         "problem": {
@@ -3931,6 +3931,13 @@
             "provider": {
               "description": "The configured endpoint name, not the encoder.",
               "type": "string"
+            },
+            "purpose": {
+              "description": "What a plugin opened it for, whose [commands for that](crate::Command::purpose) it\nhas. A fork of it has none.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "reasoning_effort": {
               "anyOf": [
@@ -9783,6 +9790,17 @@
             "null"
           ]
         },
+        "purpose": {
+          "description": "What a plugin opens it for, in a word that the plugin chose. It has the\n[commands for that](crate::Command::purpose), which no other session has.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "read_only": {
+          "description": "Whether it may not write to its project, where the sandbox can hold it to that.\nElsewhere it is a session like any other.",
+          "type": "boolean"
+        },
         "worktree": {
           "$ref": "#/$defs/WorktreeChoice",
           "default": "auto",
@@ -10169,6 +10187,27 @@
             "integer",
             "null"
           ]
+        }
+      },
+      "type": "object"
+    },
+    "OpenOwnPull": {
+      "description": "Have the model open a pull request for what the session did, in a turn of its own once the\nsession has nothing else to do.",
+      "properties": {
+        "draft": {
+          "description": "Whether it is a draft first.",
+          "type": "boolean"
+        },
+        "settings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutoMergeSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What auto-merge does for it. Without them that stays off."
         }
       },
       "type": "object"
@@ -12630,6 +12669,15 @@
         "ended_at": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job of GitHub Actions that it is, whose log can be read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -17291,6 +17339,15 @@
       "from": "client",
       "params": {
         "$ref": "#/$defs/MergePull"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "auto_merge.open": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/OpenOwnPull"
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"

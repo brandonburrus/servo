@@ -178,6 +178,7 @@ fn open_with(model: &str, log: Vec<Event>, hooks: Vec<RegisteredHook>) -> Opened
         parent_id: None,
         depth: 0,
         automation: None,
+        purpose: None,
         source: None,
         cwd: cwd.path().display().to_string(),
         model: model.to_owned(),

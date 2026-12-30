@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::time::Instant;
 
 use crossterm::event::{KeyEvent, KeyEventKind};
-use servo_agent_sdk::{SessionHandle, StartupQuestion};
+use servo_agent_sdk::{Machine, SessionHandle, StartupQuestion};
 
 use crate::app::{SETTLE, Standing};
 use crate::keymap::{KeyAction, Keymap};
@@ -149,9 +149,13 @@ impl Leaving {
     }
 
     /// Offer to let the session go on, before anything else.
-    pub(crate) fn or_detach(mut self) -> Self {
-        let row = "Detach   keep working, come back with servo session resume";
-        self.question.choices.insert(0, row.to_owned());
+    pub(crate) fn or_detach(mut self, machine: Option<&Machine>) -> Self {
+        let back = match machine {
+            Some(machine) => format!("servo --on {} -r", machine.name),
+            None => "servo session resume".to_owned(),
+        };
+        let row = format!("Detach   keep working, come back with {back}");
+        self.question.choices.insert(0, row);
         self.answers.insert(0, Answer::Detach);
         self
     }

@@ -207,12 +207,19 @@ impl App {
             },
         };
         let StartSession {
-            effort, mode, base, ..
+            effort,
+            mode,
+            base,
+            purpose,
+            read_only,
+            ..
         } = new.unwrap_or_default();
         let start = Start {
             effort,
             permissions: mode,
             base,
+            purpose,
+            read_only_if_held: read_only,
             source: Some(SessionSource::App),
             walk,
             ..self.library.start_in(session, dir.as_deref())
@@ -232,10 +239,7 @@ impl App {
             }
             (None, true) => Ok(chats_folder(&self.home)),
             (Some(cwd), false) if cwd.is_absolute() && cwd.is_dir() => Ok(cwd.clone()),
-            (Some(cwd), false) => Err(Error::Invalid(format!(
-                "{} is not a whole path of a folder",
-                cwd.display()
-            ))),
+            (Some(cwd), false) => Err(Error::Invalid(no_folder(cwd))),
             _ => Err(Error::Invalid(
                 "a new session has either cwd or chat: true".to_owned(),
             )),
@@ -294,11 +298,19 @@ impl App {
     }
 }
 
+/// Why no session can be opened at `path`.
+fn no_folder(path: &Path) -> String {
+    if path.is_absolute() {
+        format!("there is no folder {}", path.display())
+    } else {
+        format!("{} is not a whole path", path.display())
+    }
+}
+
 /// Ask about the project of a folder as opening a session there does, and open none.
 pub(super) async fn trust(app: Arc<App>, asked: TrustFolder) -> Result<FolderTrust> {
     if !asked.path.is_absolute() || !asked.path.is_dir() {
-        let problem = format!("{} is not a whole path of a folder", asked.path.display());
-        return Err(refusal(Error::Invalid(problem)));
+        return Err(refusal(Error::Invalid(no_folder(&asked.path))));
     }
     let settled = app.trusted(&asked.path, asked.answer).await?;
     Ok(FolderTrust::new(settled.err()))

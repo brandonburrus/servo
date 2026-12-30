@@ -10,8 +10,8 @@ What is measured, and why, is in [`spec/tech/quality.md`](../../spec/tech/qualit
 
 | Suite | Tasks | Compared |
 | --- | --- | --- |
-| `public` | 18 of Terminal-Bench 4.1, listed in `tasks.txt` | OpenCode and Servo |
-| `memory` | 12, and 3 guards | Memory off and on |
+| `public` | 17 of Terminal-Bench 4.1, listed in `tasks.txt` | OpenCode and Servo |
+| `memory` | 15, and 5 guards | Memory off and on, and on without the reminder to save in long sessions |
 | `goals` | 3 so far | A message and `/goal` |
 | `wide` | 4 so far | Subagents off, on, and asked for, and a workflow |
 
@@ -42,6 +42,9 @@ The same command goes on where it stopped. It exits with `3` when it stopped at 
 uv run python -m servo_bench report results/first
 uv run python -m servo_bench compare results/old-build results/new-build
 ```
+
+To compare two builds in one run, give the older one as `--base-servo-bin`, or its commit as `base` on GitHub. It then
+takes the place of OpenCode, and of the feature turned off.
 
 A run's folder has a line for each attempt in `trials.jsonl`, and what each one left in `trials/`.
 

@@ -19,12 +19,14 @@ pub enum Error {
 }
 ```
 
-The enum is `#[non_exhaustive]`. Helpers: `retry_after()`, `status()`,
-`error_type()`, `code()`, `param()`, `error_kind()`, `is_quota()`, `is_context_length()`, and
-`is_retryable()` (true for `Connect`, `Timeout`, `Stream`, and statuses `408`,
-`409`, `429`, and `5xx`, except a `429` that is a spent quota). Construct the
-variant you mean, for example `Error::Invalid(...)` for bad arguments and
-`Error::Other(...)` for an unexpected plugin failure.
+The enum is `#[non_exhaustive]`. Construct the variant you mean, for example `Error::Invalid(...)` for bad
+arguments and `Error::Other(...)` for an unexpected plugin failure. It has these helpers:
+
+`retry_after()`, `status()`, `error_type()`, `code()`, `param()`, `error_kind()`, `is_quota()`,
+`is_context_length()`, `is_retryable()`
+
+`is_retryable()` is true for `Connect`, `Timeout`, `Stream`, and statuses `408`, `409`, `429`, and `5xx`,
+except a `429` that is a spent quota.
 
 `api_error` is what the response's `{"error": {"type", "code", "param"}}` object
 said, as an `Option<Box<ApiError>>`. Its fields `kind`, `code`, and `param` are
@@ -41,16 +43,18 @@ let mut api_error = ApiError::default();
 api_error.error_kind = Some(ErrorKind::new(ErrorKind::OVERLOADED));
 ```
 
-`ErrorKind` has a constant for each kind: `RATE_LIMIT`, `OVERLOADED`, `SERVER`,
-`QUOTA`, `INVALID_KEY`, `CONTEXT_LENGTH`, and `INVALID_REQUEST`. The log records the
-stated kind as [`error_kind`](/reference/servo-events/). A status error with no
-stated kind, `quota`, or `context_length` is recorded as `http_status`. Converting an
-`Error` to a `ProviderError` drops the stated kind.
+`ErrorKind` has a constant for each kind:
 
-`is_quota()` is true for a stated `QUOTA`, and for a `402` or `429` whose `code` or
-`type` is `insufficient_quota`. It is permanent and so not retried.
-`is_context_length()` is true for a stated `CONTEXT_LENGTH`, and when `code` or `type`
-is `context_length_exceeded`. That sets the over-limit signal.
+`RATE_LIMIT`, `OVERLOADED`, `SERVER`, `QUOTA`, `INVALID_KEY`, `CONTEXT_LENGTH`, `INVALID_REQUEST`
+
+The log records the stated kind as [`error_kind`](/reference/servo-events/). A status error with no stated
+kind, `quota`, or `context_length` is recorded as `http_status`. Converting an `Error` to a `ProviderError`
+drops the stated kind.
+
+- `is_quota()` is true for a stated `QUOTA`, and for a `402` or `429` whose `code` or `type` is
+  `insufficient_quota`. It is permanent and so not retried.
+- `is_context_length()` is true for a stated `CONTEXT_LENGTH`, and when `code` or `type` is
+  `context_length_exceeded`. That sets the over-limit signal.
 
 `retry_after_ms` is the endpoint's own wait, whether it wrote `retry-after-ms`,
 `Retry-After` in seconds, or `Retry-After` as a date. A hint over the 60s retry
@@ -58,11 +62,13 @@ ceiling is cut to 60s and the request is retried, unless the hint is longer than
 60s for each attempt left. Then the request fails without another attempt, even
 though `is_retryable()` is still true.
 
-`kind()` returns the error's `ErrorCode`: `Connect`, `Timeout`,
-`ProviderStatus`, `ProviderRefused`, `Stream`, `Decode`, `Process`, `Invalid`,
-`Reentrant`, `Locked`, `Secret`, `Plugin`, or `Other`. `envelope()` returns an
-`ErrorEnvelope` of `code`, `message`, `hint`, `retryable`, and `status`, which is
-safe to log.
+`kind()` returns the error's `ErrorCode`:
+
+`Connect`, `Timeout`, `ProviderStatus`, `ProviderRefused`, `Stream`, `Decode`, `Process`, `Invalid`,
+`Reentrant`, `Locked`, `Secret`, `Plugin`, `Other`
+
+`envelope()` returns an `ErrorEnvelope` of `code`, `message`, `hint`, `retryable`, and `status`, which is safe
+to log.
 
 Narrower types convert into `Error`, so `?` works from them:
 

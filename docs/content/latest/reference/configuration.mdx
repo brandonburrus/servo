@@ -26,14 +26,18 @@ in [Keybinds](/reference/configuration/keybinds/#customize-keybinds).
 
 ## Precedence
 
-From lowest to highest: the shared user file at `~/.agents/servo.json`, the user
-file at `~/.servo/config.json`, project
-`.servo.json` files from the repository root down to the working directory, the
-environment, `-c <key>=<value>` overrides, then `-m` or `--model`, `--effort` or
-`--thinking`, `--bash-verbosity LEVEL`, `--approve`, and `--permissions` on
-`servo run`. Bare `servo` and `servo session resume` take the model, effort, and
-permission options too. The
-[config.json reference](/reference/configuration/config-json/#layers-and-precedence)
+From lowest to highest:
+
+1. The shared user file at `~/.agents/servo.json`.
+2. The user file at `~/.servo/config.json`.
+3. Project `.servo.json` files, from the repository root down to the working directory.
+4. The environment.
+5. `-c <key>=<value>` overrides.
+6. `-m` or `--model`, `--effort` or `--thinking`, `--bash-verbosity LEVEL`, `--approve`,
+   and `--permissions` on `servo run`. Bare `servo` and `servo session resume` take the
+   model, effort, and permission options too.
+
+The [config.json reference](/reference/configuration/config-json/#layers-and-precedence)
 details how each layer applies and what user-only keys restrict.
 
 ## Related

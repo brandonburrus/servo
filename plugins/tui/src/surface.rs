@@ -151,7 +151,7 @@ impl Drop for Raised<'_> {
 
 /// Takes down what a command has up once the command waits for it no longer, however that
 /// came about: answered, cancelled, or in a panic.
-struct Down<'a>(&'a Shared);
+struct Down<'a>(&'a Board);
 
 impl Drop for Down<'_> {
     fn drop(&mut self) {
@@ -454,12 +454,26 @@ impl Shared {
                 "set one, such as EDITOR=vi, and start servo again".to_owned(),
             ));
         };
+        let edited = self.lent(work(&editor)).await.map_err(|problem| {
+            (
+                problem,
+                "restart the terminal or run servo from one that supports suspending, then open the editor again".to_owned(),
+            )
+        })?;
+        edited.map_err(|problem| (problem, hint.to_owned()))
+    }
+
+    /// Do `work` with the terminal given up to it, or say why it could not be taken back.
+    pub(crate) async fn lent<T>(
+        &self,
+        work: impl Future<Output = T>,
+    ) -> std::result::Result<T, String> {
         self.hear_page().await;
         self.screen
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .suspend();
-        let edited = work(&editor).await;
+        let done = work.await;
         let resumed = self
             .screen
             .lock()
@@ -479,13 +493,10 @@ impl Shared {
             terminal.swap_buffers();
             terminal.swap_buffers();
         }
-        resumed.map_err(|error| {
-            (
-                format!("the terminal could not be taken back: {error}"),
-                "restart the terminal or run servo from one that supports suspending, then open the editor again".to_owned(),
-            )
-        })?;
-        edited.map_err(|problem| (problem, hint.to_owned()))
+        match resumed {
+            Ok(()) => Ok(done),
+            Err(error) => Err(format!("the terminal could not be taken back: {error}")),
+        }
     }
 
     /// A surface that draws into nothing and owns no terminal, for a test that
@@ -1027,6 +1038,8 @@ impl Shared {
                 let mut opts = CreateOpts::none();
                 opts.cwd = new.cwd;
                 opts.worktree = new.worktree;
+                opts.purpose = new.purpose;
+                opts.read_only = new.read_only;
                 sessions.create(opts).await?
             }
             _ => {
@@ -1124,7 +1137,7 @@ impl Shared {
     pub(crate) async fn wait_at<T>(&self, shown: Shown, answer: impl Future<Output = T>) -> T {
         // Declared first, so it goes last: what is up counts as abandoned once `answer`
         // has let go of its end of the channel.
-        let _down = Down(self);
+        let _down = Down(&self.board);
         self.app().show_modal(shown);
         self.ask_for_frame();
         answer.await

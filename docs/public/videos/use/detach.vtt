@@ -1,0 +1,46 @@
+WEBVTT
+
+00:00.400 --> 00:03.710
+Servo is in the middle of a big task, and you have to go.
+
+00:03.710 --> 00:04.583
+No problem.
+
+00:05.230 --> 00:06.800
+Type /detach.
+
+00:06.800 --> 00:09.123
+You're back in your shell, and Servo keeps working.
+
+00:10.230 --> 00:12.200
+You can also just close the window.
+
+00:12.200 --> 00:13.832
+The session goes on without it.
+
+00:14.380 --> 00:17.550
+If Servo has a question, it waits for your answer,
+
+00:17.550 --> 00:19.533
+and your computer shows a notification.
+
+00:20.130 --> 00:22.460
+When you're back, run servo -r.
+
+00:22.460 --> 00:23.972
+Everything that happened is there.
+
+00:26.470 --> 00:30.500
+Got more than one going? servo -s shows which ones need you,
+
+00:30.500 --> 00:32.270
+which are running, and which are finished.
+
+00:32.870 --> 00:35.312
+One thing to know: when your computer sleeps,
+
+00:35.312 --> 00:37.157
+the work pauses until it wakes up.
+
+00:37.760 --> 00:40.643
+So go and get that coffee. Servo will carry on.

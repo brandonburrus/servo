@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0165: An agent can be another program"
+title: "ADR-0167: An agent can be another program"
 description: The owner's own Claude Code or Codex can work as an agent of a session, with its own loop, tools, and sandbox, after a question that says what Servo doesn't guard.
 tags: [spec, adr, agents, permissions]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 ---
 
-# ADR-0165: An agent can be another program
+# ADR-0167: An agent can be another program
 
 **Status**: Proposed
 **Date**: 2026-12-30

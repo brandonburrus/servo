@@ -89,6 +89,7 @@ fn settings(cwd: &Path, hooks: Vec<RegisteredHook>) -> SessionSettings {
         parent_id: None,
         depth: 0,
         automation: None,
+        purpose: None,
         source: None,
         cwd: cwd.display().to_string(),
         model: "test-model".to_owned(),

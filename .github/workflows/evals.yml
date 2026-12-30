@@ -10,7 +10,7 @@ on:
         description: Which suites (memory, goals, wide, public)
         default: memory goals wide public
       tasks:
-        description: Only these tasks. The ones given here are the pilot; empty is all of them
+        description: Only these tasks, or all. The ones given here are the pilot
         default: >-
           staging-port pack-trap guard-planted fix-all error-classes review small-fix
           html-js-filter photonic-waveguide-routing
@@ -26,6 +26,10 @@ on:
       month_share:
         description: The most it may use of a month of the subscription, in percent
         default: "5"
+      base:
+        description: >-
+          A commit, to compare its build with this one, in place of OpenCode and of the feature
+          off. Empty compares with those
       goes_on:
         description: The number in the address of an earlier run that this one finishes
 
@@ -47,8 +51,8 @@ jobs:
   build:
     name: Build Servo
     runs-on: ubuntu-latest
-    # The build of a release, which has the same limit in release.yml.
-    timeout-minutes: 15
+    # Twice the limit of a release's build in release.yml, since there can be two.
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -64,6 +68,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # Before anybody is asked to approve a run that would stop at once.
+      - name: Check the inputs
+        env:
+          SUITES: ${{ inputs.suites }}
+          TASKS: ${{ inputs.tasks }}
+          REPEATS: ${{ inputs.repeats }}
+          TOTAL_USD: ${{ inputs.total_usd }}
+          MONTH_SHARE: ${{ inputs.month_share }}
+          PART: 1/${{ inputs.jobs }}
+          BASE: ${{ inputs.base }}
+        run: evals/benchmark/run.sh --plan
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
@@ -78,11 +95,29 @@ jobs:
         run: |
           cargo build --profile dist --locked -p servo-agent --bin servo \
             --target x86_64-unknown-linux-musl
+      - name: Get the other commit
+        if: inputs.base != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.base }}
+          path: base
+          persist-credentials: false
+      # In a folder for its output of its own: the two builds share no files.
+      - name: Build the other commit
+        if: inputs.base != ''
+        working-directory: base
+        run: |
+          cargo build --profile dist --locked -p servo-agent --bin servo \
+            --target x86_64-unknown-linux-musl
+          mv target/x86_64-unknown-linux-musl/dist/servo \
+            ../target/x86_64-unknown-linux-musl/dist/servo-base
       - name: Keep the binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: servo
-          path: target/x86_64-unknown-linux-musl/dist/servo
+          path: |
+            target/x86_64-unknown-linux-musl/dist/servo
+            target/x86_64-unknown-linux-musl/dist/servo-base
           if-no-files-found: error
           retention-days: 7
 
@@ -125,7 +160,7 @@ jobs:
             "https://registry.npmjs.org/opencode-linux-x64/-/opencode-linux-x64-$OPENCODE_VERSION.tgz"
           test "sha512-$(openssl dgst -sha512 -binary opencode.tgz | base64 --wrap=0)" = "$OPENCODE_INTEGRITY"
           tar -xzf opencode.tgz --strip-components=2 --directory bin package/bin/opencode
-          chmod 0755 bin/servo bin/opencode
+          chmod 0755 bin/servo* bin/opencode
       - name: Get what the earlier run did
         if: inputs.goes_on != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -143,17 +178,10 @@ jobs:
           TOTAL_USD: ${{ inputs.total_usd }}
           MONTH_SHARE: ${{ inputs.month_share }}
           PART: ${{ matrix.part }}/${{ inputs.jobs }}
+          BASE: ${{ inputs.base }}
         run: |
-          options=(--part "$PART" --total-usd "$TOTAL_USD" --month-share "$MONTH_SHARE")
-          read -ra suites <<< "$SUITES"
-          for suite in "${suites[@]}"; do options+=(--suite "$suite"); done
-          read -ra tasks <<< "$TASKS"
-          for task in "${tasks[@]}"; do options+=(--task "$task"); done
-          if [ -n "$REPEATS" ]; then options+=(--repeats "$REPEATS"); fi
           code=0
-          uv run --locked --project evals/benchmark python -m servo_bench run --out out \
-            --servo-bin bin/servo --opencode-bin bin/opencode \
-            --terminal-bench terminal-bench --image "$IMAGE" "${options[@]}" || code=$?
+          evals/benchmark/run.sh || code=$?
           # Stopped at a limit: what is done counts, and another run can go on.
           if [ "$code" = 3 ]; then echo "::warning::Part $PART stopped at a limit"; else exit "$code"; fi
       # Agents run in containers that hold the key, and anyone can read what is kept here.

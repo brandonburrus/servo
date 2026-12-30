@@ -1,0 +1,37 @@
+WEBVTT
+
+00:00.400 --> 00:02.690
+Servo's settings come from two places.
+
+00:02.690 --> 00:04.611
+Your own, and the project you're in.
+
+00:05.260 --> 00:08.350
+Yours are in one file, and count everywhere.
+
+00:08.350 --> 00:11.158
+Type /config to look through them and change them.
+
+00:11.860 --> 00:16.534
+A project can bring its own settings, in a file called .servo.json.
+
+00:17.230 --> 00:19.560
+But it only gets a say in some things.
+
+00:19.560 --> 00:22.624
+It can make your safety settings stricter, but never looser.
+
+00:23.630 --> 00:25.080
+Before a project's skills, hooks,
+
+00:25.080 --> 00:28.840
+or servers can do anything, Servo asks if you trust it.
+
+00:29.540 --> 00:33.492
+Take a look at the project first, and say yes if you know where it comes from.
+
+00:34.200 --> 00:37.134
+If those settings change later, Servo asks you again.
+
+00:37.830 --> 00:40.859
+Wondering where a setting comes from? This command tells you.

@@ -60,7 +60,7 @@ async fn the_page_shows_what_was_learned_and_undoes_it() {
 }
 
 /// Have two suggestions wait, from a session that is there.
-fn offered(world: &World) -> Vec<String> {
+pub(crate) fn offered(world: &World) -> Vec<String> {
     let kept = &world.reflection.kept;
     let said = Shown::Said(vec!["use pnpm, hunter2".to_owned()]);
     let line = Does2::Line {
@@ -212,6 +212,128 @@ async fn the_session_behind_a_memory_can_be_opened() {
     assert!(went.contains("one"), "{went}");
 }
 
+/// The review of the project, when the owner goes there from elsewhere or is in it.
+#[tokio::test]
+async fn a_review_opens_once_with_the_suggestion_that_was_chosen() {
+    let world = suggest::tests::world("- Be kind\n");
+    let ids = offered(&world);
+    let kept = &world.reflection.kept;
+    for id in ["fresh", "ses_now"] {
+        std::fs::create_dir_all(world.home.path().join("sessions").join(id)).unwrap();
+    }
+    let about = |id: &str| kept.review(&SessionId::from(id)).map(|it| it.suggestion);
+    let goes = async |args: &str, does: Vec<Does>, opens: &'static str| {
+        let mut screen = Screen::doing(does);
+        screen.opens = Some(opens);
+        runs(&on(&world), args, &screen, &world).await;
+        (
+            screen.went.into_inner().unwrap().concat(),
+            screen.said.into_inner().unwrap().concat(),
+        )
+    };
+
+    let (went, said) = goes("review", Vec::new(), "fresh").await;
+    assert!(went.starts_with("New("), "{went}");
+    assert!(went.contains(PURPOSE) && went.contains("read_only: true"));
+    assert_eq!(about("fresh").as_ref(), Some(&ids[0]));
+    assert!(said.contains("+ - Use pnpm"), "{said}");
+    assert!(said.contains("use pnpm, [redacted]"), "{said}");
+
+    // One that nobody has open is over.
+    let list = |is_open: bool| {
+        let past = PastSession::new("fresh".into(), None, "2020-01-01T00:00:00Z")
+            .with_purpose(Some(PURPOSE.to_owned()))
+            .with_is_open(is_open);
+        let mut list = world.session.past.list.lock().unwrap();
+        list.retain(|one| one.id.as_str() != "fresh");
+        list.push(past);
+    };
+    list(false);
+    let (went, _) = goes("review", Vec::new(), "fresh").await;
+    assert!(went.starts_with("New("), "{went}");
+    list(true);
+    let (went, said) = goes("", vec![act(page::REVIEW, &ids[1])], "fresh").await;
+    assert!(went.starts_with("Stored("), "{went}");
+    assert_eq!(about("fresh").as_ref(), Some(&ids[1]));
+    assert!(said.contains("+ ask git push"), "{said}");
+
+    let here = About {
+        suggestion: ids[0].clone(),
+        told: true,
+    };
+    kept.set_review(&"ses_now".into(), &here).unwrap();
+    let (went, _) = goes("", vec![act(page::REVIEW, &ids[1])], "fresh").await;
+    assert_eq!(went, "");
+    assert_eq!(about("ses_now").as_ref(), Some(&ids[1]));
+
+    let none = World::new();
+    let screen = Screen::default();
+    runs(&on(&none), "review", &screen, &none).await;
+    assert_eq!(
+        *screen.said.lock().unwrap(),
+        ["There is nothing to decide on"]
+    );
+}
+
+#[tokio::test]
+async fn what_a_review_changed_is_told_and_not_accepted_unseen() {
+    let world = suggest::tests::world("- Be kind\n");
+    let ids = offered(&world);
+    let project = &world.reflection.project;
+    let reword = |to: &str| {
+        let change = |there: &mut Vec<Suggestion>| {
+            let one = &mut there[0];
+            let does = Does2::Line {
+                line: to.to_owned(),
+                folder: None,
+                instead_of: None,
+            };
+            let before = std::mem::replace(&mut one.does, does);
+            one.before.get_or_insert(before);
+            one.note = Some("only in the tests".to_owned());
+        };
+        world.reflection.kept.change_suggestions(project, change)
+    };
+    reword("Use pnpm in web").unwrap();
+    let screen = Screen::doing([act(page::EDIT, &ids[0]), Does::Types("Use pnpm 9")]);
+    let slash = on(&world);
+    let shown = {
+        let up = Up {
+            reflection: Arc::clone(&world.reflection),
+            session: world.handle(),
+            redact: Arc::new(str::to_owned),
+            sessions: world.session.past.list.lock().unwrap().clone(),
+            config: screen.config(),
+        };
+        let look = up.look().await.unwrap();
+        let PageContent::Browser { sheets, .. } = look.page().content else {
+            panic!("rows are shown");
+        };
+        let read = lines(sheets.read(1, Sheet::default())).join("\n");
+        reword("Use yarn").unwrap();
+        let page = screen.open_page(look.page()).await.unwrap();
+        let said = up
+            .decide(
+                page.as_ref(),
+                page::ACCEPT,
+                look.offer(&format!("suggestion:{}", ids[0])).unwrap(),
+            )
+            .await;
+        assert_eq!(said.unwrap(), "It changed meanwhile. Read it once more");
+        read
+    };
+    let parts = [
+        "Written by the model in a review.\n# It said before\nUse pnpm\n# You said",
+        "# Noted in a review\nonly in the tests",
+    ];
+    for part in parts {
+        assert!(shown.contains(part), "{shown}");
+    }
+    runs(&slash, "", &screen, &world).await;
+    let one = &world.reflection.suggestions()[0];
+    assert_eq!((one.says().as_str(), &one.before), ("Use pnpm 9", &None));
+}
+
 #[tokio::test]
 async fn setup_opens_from_the_page_and_by_its_name() {
     let world = World::new();
@@ -274,7 +396,7 @@ fn help_says_what_it_is() {
     let slash = ReflectSlash::Refused;
     assert_eq!(
         (slash.name(), slash.usage(), slash.opens()),
-        ("reflect", "[setup]", true)
+        ("reflect", "[review|setup]", true)
     );
     assert!(slash.details().contains("/reflect setup"));
     assert_eq!(slash.activity(), CommandActivity::new("Opening reflection"));

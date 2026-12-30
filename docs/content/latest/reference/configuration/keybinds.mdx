@@ -21,7 +21,7 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 
 | Key | Action |
 |---|---|
-| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, it [acts on the selected row](#completion) first. A line you typed that starts with `!` runs as a shell command instead of reaching the model, and the status line says `Enter Run`. If a large paste is part of that command, the first `Enter` shows the paste in full and the second runs it. Before the session is open, or while a slash command runs, the line [waits](/reference/built-in-plugins/tui/#lines-that-wait). |
+| `Enter` | Submit the prompt. See [What Enter does](#what-enter-does). |
 | `Ctrl+Enter` | Submit the prompt without accepting a selected row. While a turn runs, do the other of steering and queueing than `Enter` does. Only terminals that report the modifier can tell it from `Enter`. |
 | `Alt+Enter` | The same alternate submit, for terminals that cannot send `Ctrl+Enter` (it arrives as a plain `Enter`). On macOS, `Option+Enter`. The status line names whichever key your terminal can send. |
 | `Shift+Enter` | Insert a newline. |
@@ -39,12 +39,60 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 | `Ctrl+T` | Start or stop [dictation](/reference/plugin-sdk/dictation/#in-the-terminal) when a plugin provides it. Does nothing otherwise. |
 | `Ctrl+V` | [Attach the image](/reference/built-in-plugins/tui/#attached-files) on the clipboard. |
 | `Ctrl+Y` | Open the [permission questions your agents wait on](/docs/use/permissions/#when-an-agent-asks), one after another. The draft stays. Does nothing when no agent asks. |
-| Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one pale purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. A paste that is only the full paths of images, PDFs, or recordings [attaches them](/reference/built-in-plugins/tui/#attached-files). Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
+| Paste | Insert the text. See [Pasting](#pasting). |
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
-| `Esc` | Close the completion list if it is open. Otherwise, in [vim mode](#vim-editing) with the prompt in INSERT, go to NORMAL. Otherwise put back a waiting message that is open. Otherwise interrupt a running turn, or when idle close everything you opened in the conversation, or open the force-stop question if background jobs are running. While a slash command runs, [cancel it if it can be](/reference/built-in-plugins/tui/#while-a-command-runs). |
-| `Ctrl+C` | Put back a waiting message that is open. Otherwise interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. If anything is still running, [Servo asks first](#question-before-leaving). While a cancellable slash command runs, cancel it instead of leaving. |
+| `Esc` | Close, put back, or interrupt what is open. See [What Esc and Ctrl+C do](#what-esc-and-ctrlc-do). |
+| `Ctrl+C` | Interrupt, clear the draft, or exit. See [What Esc and Ctrl+C do](#what-esc-and-ctrlc-do). |
+
+### What Enter does
+
+| When | `Enter` |
+|---|---|
+| The completion list is open | [Acts on the selected row](#completion) first. |
+| Nothing runs | Submits the prompt. |
+| A turn runs | Steers the line into that turn, or queues it for the next one if `tui.submit_while_running` is `"queue"`. |
+| A line you typed starts with `!` | Runs it as a shell command instead of sending it to the model. The status line says `Enter Run`. |
+| A large paste is part of that command | The first `Enter` shows the paste in full and the second runs it. |
+| The session is not open yet, or a slash command runs | The line [waits](/reference/built-in-plugins/tui/#lines-that-wait). |
+
+### Pasting
+
+- A paste of more than 10 lines or 1,000 characters shows as one pale purple
+  `[Pasted N lines]` placeholder and is sent in full. The cursor crosses it, and
+  `Backspace` or `Delete` removes it, as a single character.
+- A paste that is only the full paths of images, PDFs, or recordings
+  [attaches them](/reference/built-in-plugins/tui/#attached-files).
+- Pasted text is never a command, a shell line, or an `@` mention.
+- A paste while the approval question or the force-stop question is up is dropped.
+
+### What Esc and Ctrl+C do
+
+Each key does the first of these that applies.
+
+`Esc`:
+
+1. Closes the completion list if it is open.
+2. In [vim mode](#vim-editing) with the prompt in INSERT, goes to NORMAL.
+3. Puts back a waiting message that is open.
+4. Interrupts a running turn.
+5. When idle, closes everything you opened in the conversation, or opens the
+   force-stop question if background jobs are running.
+
+`Ctrl+C`:
+
+1. Puts back a waiting message that is open.
+2. Interrupts a running turn.
+3. When idle, clears the draft.
+4. Exits Servo if the prompt is empty. If anything is still running,
+   [Servo asks first](#question-before-leaving).
+
+While a slash command runs, both keys
+[cancel it if it can be](/reference/built-in-plugins/tui/#while-a-command-runs), and
+`Ctrl+C` does that instead of leaving.
+
+### How this page names keys
 
 This page writes keys in words. On a Mac the terminal draws `Ctrl` as `⌃` and `Option` or
 `Alt` as `⌥`, so `Ctrl+O` is `⌃O`. A key held with `Shift` stays in words there too. Set
@@ -272,7 +320,9 @@ the line as you typed it.
 | Key | Action |
 |---|---|
 | `Tab` / `Shift+Tab`, `Down` / `Up` | Move to the next or previous row, round both ends. When there is only one row, `Tab` puts it in the line without sending it. |
-| `Enter` on an agent, skill, or file | Put the name in the line with a space after it, and close the list. Press `Enter` again to send. A path with whitespace is quoted, as in `@"my notes.txt"`. A directory goes on into it as `@src/`, with no space, and the list opens again on what is inside. |
+| `Enter` on an agent or skill | Put the name in the line with a space after it, and close the list. Press `Enter` again to send. |
+| `Enter` on a file | The same. A path with whitespace is quoted, as in `@"my notes.txt"`. |
+| `Enter` on a directory | Go on into it as `@src/`, with no space. The list opens again on what is inside. |
 | `Enter` on a command | Run it. A command that cannot go without an argument, such as `/rename`, is put in the line with a space for you to finish. |
 | `Enter` on an argument | Run the command with it, once you have moved to a row. |
 | `Esc` | Close the list and keep the current line. Editing the line opens it again. |
@@ -440,11 +490,14 @@ non-blank.
 
 The prompt's `submit_alternate` keys also submit.
 
-Status hints name `Enter Submit`, `Shift+Enter Newline`, and `Esc Decline` for
-free-form; `↑↓ Move`, `Enter Choose`, `Tab Context`, and `Esc Decline` for
-single-select; and `↑↓ Move`, `Space Toggle`, `Enter Submit`, `Tab Context`,
-and `Esc Decline` for multi-select. Focused context shows `Enter Submit`,
-`Shift+Enter Newline`, `Tab Choices`, and `Esc Decline`.
+Status hints name the keys of each kind of question:
+
+| Question | Hints |
+|---|---|
+| Free-form | `Enter Submit`, `Shift+Enter Newline`, `Esc Decline` |
+| Single-select | `↑↓ Move`, `Enter Choose`, `Tab Context`, `Esc Decline` |
+| Multi-select | `↑↓ Move`, `Space Toggle`, `Enter Submit`, `Tab Context`, `Esc Decline` |
+| Focused context | `Enter Submit`, `Shift+Enter Newline`, `Tab Choices`, `Esc Decline` |
 
 An approval, permission, or startup question takes precedence and hides this box without
 discarding the draft, chosen options, or context. The turn and total duration
@@ -705,11 +758,12 @@ changed files each their own) already runs the key, the screen asks before it mo
 Ctrl+B already runs Page up. Move it here? (Page up keeps PageUp)
 ```
 
-Press `Enter` to move it. The other action loses only that key and keeps the
-rest, or ends with no key when it was its only one, which the question says as
-`(Page up will have no key)`. Press `Esc` to keep it where it is. A key is never
-taken from another action, or swapped, without that question. After a move the
-line reads `Cursor left is now Ctrl+B, and Page up no longer runs on it`.
+- `Enter` moves it. The other action loses only that key and keeps the rest. If it was
+  its only key, it ends with none, and the question says so: `(Page up will have no key)`.
+- `Esc` keeps it where it is.
+
+A key is never taken from another action, or swapped, without that question. After
+a move the line reads `Cursor left is now Ctrl+B, and Page up no longer runs on it`.
 
 #### Reset an action
 
@@ -728,11 +782,12 @@ A Fixed row refuses both `Enter` and `Ctrl+R`
 #### What it writes
 
 Every change is written to `keybinds.json` as you make it, creating the file and
-its directory if they are missing. Only the entries the change touches are
-edited: comments, every other entry, and their order stay as they were. An
-action that ends back on its defaults has no entry, and a context left with no
-entries is removed. The screen writes each action's keys as a list, such as
-`"newline": ["alt+j"]`.
+its directory if they are missing. Only the entries the change touches are edited:
+
+- Comments, every other entry, and their order stay as they were.
+- An action that ends back on its defaults has no entry.
+- A context left with no entries is removed.
+- Each action's keys are written as a list, such as `"newline": ["alt+j"]`.
 
 The keys in force change with the file. The next key you press means what the
 screen said, and the status line's hints name the new key, with no restart.
@@ -786,9 +841,11 @@ each action is a key or a list of keys:
   another key, list both.
 - `[]` leaves the action with no key.
 - Actions the file does not name keep their default keys.
-- The contexts are `prompt`, `transcript`, `browse`, `completion`, `picker`, `approval`,
-  `question`, `aside`, `force_stop`, `agents`, `diff`, `cost`, `usage`, and `sessions`.
-  The tables below list every action in each.
+
+The tables below list every action in each context:
+
+`prompt`, `transcript`, `browse`, `completion`, `picker`, `approval`, `question`,
+`aside`, `force_stop`, `agents`, `diff`, `cost`, `usage`, and `sessions`.
 
 The status line's hints show your keys: each names the first
 key of its action, and a hint for an action with no key is left out.
@@ -804,12 +861,12 @@ A key is modifiers and one key joined with `+`, in any order and in any case:
 | Named keys | `enter` (or `return`), `esc` (or `escape`), `tab`, `backspace`, `delete` (or `del`), `insert`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f12` |
 | Characters | A single character such as `a`, `/`, or `7`. Write `space` and `plus` for those two. |
 
-`shift` cannot be combined with a character, because a character's case is the
-character: write a capital letter by itself, such as `N`. A letter
-held with `ctrl` or `alt` is always the lowercase letter, since a terminal
-cannot tell `Ctrl+Shift+A` from `Ctrl+A`. `Enter` with `Ctrl` or `Shift` reaches
-Servo only on a terminal that reports modifiers; elsewhere it arrives as a plain
-`Enter`.
+- `shift` cannot be combined with a character, because a character's case is the
+  character. Write a capital letter by itself, such as `N`.
+- A letter held with `ctrl` or `alt` is always the lowercase letter, since a
+  terminal cannot tell `Ctrl+Shift+A` from `Ctrl+A`.
+- `Enter` with `Ctrl` or `Shift` reaches Servo only on a terminal that reports
+  modifiers. Elsewhere it arrives as a plain `Enter`.
 
 ### Actions
 
@@ -1044,11 +1101,14 @@ The list `/sessions` opens.
 - **Fixed actions.** The actions marked Fixed keep their keys, and a key a fixed
   action holds in the same group of contexts cannot be given to another action.
 - **Text keys.** A plain character (including `space`, or a character held with
-  only `shift`) types text wherever you write or answer a line, so you cannot
-  bind one in `prompt`, `transcript`, `completion`, `approval`, or `question`.
-  Hold `ctrl` or `alt` with it. You can bind plain characters in `picker`,
-  `aside`, `force_stop`, `agents`, `diff`, `cost`, and `usage`, where nothing is typed,
-  and in `sessions`, where they are text during a search.
+  only `shift`) types text wherever you write or answer a line. What you can bind
+  depends on the context:
+
+  | Contexts | A plain character |
+  |---|---|
+  | `prompt`, `transcript`, `completion`, `approval`, `question` | Cannot be bound. Hold `ctrl` or `alt` with it. |
+  | `picker`, `aside`, `force_stop`, `agents`, `diff`, `cost`, `usage` | Can be bound, because nothing is typed there. |
+  | `sessions` | Can be bound, and is text during a search. |
 - **One key, one action.** The prompt and the transcript share the keyboard, so
   a key runs one action across both contexts. The completion list, a picker, the
   approval question, the answer sidebar, the owner question, the force-stop
@@ -1061,11 +1121,16 @@ The list `/sessions` opens.
   Hyper, and Meta, then without `alt`, then without `shift`, then without
   `ctrl`.
 
-  So `Alt+Left` moves the cursor like `Left`, `Alt+Shift+Up` scrolls like
-  `Shift+Up`, `Ctrl+Shift+Home` jumps like `Ctrl+Home`, and `Shift+Esc`
-  interrupts like `Esc`. A character keeps its `ctrl` (`Ctrl+Alt+C` interrupts
-  like `Ctrl+C`, but `Ctrl+X` is not `X`), and `Enter` never falls back, so
-  `Super+Enter` does nothing.
+  | You press | It acts like |
+  |---|---|
+  | `Alt+Left` | `Left`, which moves the cursor |
+  | `Alt+Shift+Up` | `Shift+Up`, which scrolls |
+  | `Ctrl+Shift+Home` | `Ctrl+Home`, which jumps |
+  | `Shift+Esc` | `Esc`, which interrupts |
+  | `Ctrl+Alt+C` | `Ctrl+C`, which interrupts |
+
+  A character keeps its `ctrl`, so `Ctrl+X` is not `X`. `Enter` never falls back,
+  so `Super+Enter` does nothing.
 
   While the completion list or the approval question is open, only the exact
   keys listed for it act on it, apart from `Esc` (and `Tab` on the list), so

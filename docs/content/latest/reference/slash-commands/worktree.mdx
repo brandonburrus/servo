@@ -116,11 +116,14 @@ Before asking, it prints what removing the worktree would take or leave behind:
 - for a detached HEAD, the commits nothing else reaches, which are lost;
 - the count of ignored files, which git removes with the worktree.
 
-A report too long to read around the list opens on a page first; close it to get
-the list. It then asks from a list that starts on **Keep**, so `Enter` alone
-removes nothing. If the worktree has uncommitted changes and they are no longer
-the ones you were shown, because a hook or the closing session wrote to it, it
-is kept and you are told to run the command again. On **Remove** it:
+A report too long to read around the list opens on a page first; close it to get the list.
+It then asks from a list that starts on **Keep**, so `Enter` alone removes nothing.
+
+If the worktree has uncommitted changes and they are no longer the ones you were shown,
+because a hook or the closing session wrote to it, it is kept and you are told to run the
+command again.
+
+On **Remove** it:
 
 1. removes the worktree with `git worktree remove`, adding `--force` only when
    there are uncommitted changes, or when git's status output was cut off and

@@ -38,6 +38,10 @@ pub struct PastSession {
     pub model: Option<ModelRef>,
     /// Whether it is the session that asks.
     pub is_this: bool,
+    /// Whether a process has it open.
+    pub is_open: bool,
+    /// What a plugin opened it for ([`NewSession::purpose`](crate::NewSession)).
+    pub purpose: Option<String>,
 }
 
 impl PastSession {
@@ -49,12 +53,16 @@ impl PastSession {
             updated_at: updated_at.into(),
             model: None,
             is_this: false,
+            is_open: false,
+            purpose: None,
         }
     }
 
     with_fields!(
         with_model => model: Option<ModelRef>,
         with_is_this => is_this: bool,
+        with_is_open => is_open: bool,
+        with_purpose => purpose: Option<String>,
     );
 }
 

@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use crate::agents::{AgentInfo, AgentLoad, AgentSent};
 use crate::attention::Standing;
 use crate::auto_merge::{
-    AutoMergeStarted, AutoMergeStatus, ContinueAutoMerge, MergePull, ReadAutoMerge, SetAutoMerge,
-    StartAutoMerge, StopAutoMerge,
+    AutoMergeStarted, AutoMergeStatus, ContinueAutoMerge, MergePull, OpenOwnPull, ReadAutoMerge,
+    SetAutoMerge, StartAutoMerge, StopAutoMerge,
 };
 use crate::browser::{Browser, Sheet};
 use crate::changes::{ChangeSet, ChangeView, FileDiff};
@@ -219,6 +219,7 @@ methods! {
         ReadModels => "session.models" -> ModelOffers,
         ReadAutoMerge => "auto_merge.status" -> AutoMergeStatus,
         StartAutoMerge => "auto_merge.start" -> AutoMergeStarted,
+        OpenOwnPull => "auto_merge.open" -> EmptyResult,
         SetAutoMerge => "auto_merge.set" -> EmptyResult,
         StopAutoMerge => "auto_merge.stop" -> EmptyResult,
         ContinueAutoMerge => "auto_merge.continue" -> EmptyResult,

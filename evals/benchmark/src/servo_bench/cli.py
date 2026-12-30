@@ -34,6 +34,12 @@ def _parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="run suites against the model, which uses the plan")
     run.add_argument("--out", type=Path, required=True, help="folder of the run; the same goes on")
     run.add_argument("--servo-bin", type=Path, required=True)
+    run.add_argument(
+        "--base-servo-bin",
+        type=Path,
+        help="another build, in place of OpenCode, and of the feature off",
+    )
+    run.add_argument("--plan", action="store_true", help="only check the options, use nothing")
     run.add_argument("--suite", action="append", choices=NAMES, help="default: all")
     run.add_argument("--task", action="append", help="only these tasks")
     run.add_argument("--repeats", type=int, help="in place of the number of each suite")
@@ -64,13 +70,17 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _run(args: argparse.Namespace) -> int:
-    key = os.environ.get(KEY)
-    if not key:
+    names = args.suite or NAMES
+    key = os.environ.get(KEY, "")
+    if not (key or args.plan):
         print(f"error: {KEY} is not set", file=sys.stderr)
         return 2
-    names = args.suite or NAMES
     try:
         trials = _trials(names, args)
+        _can_start(trials, args)
+        if args.plan:
+            print(f"{len(trials)} runs")
+            return 0
         run = _runner(names, args)
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)
@@ -97,13 +107,29 @@ def _run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _can_start(trials: Sequence[Any], args: argparse.Namespace) -> None:
+    """Refuse a total with which the run would stop before it did anything."""
+    share = args.total_usd / args.part[1]
+    needed = args.at_once * max((trial.limit_usd for trial in trials), default=0.0)
+    if needed > share:
+        raise ValueError(
+            f"each part has ${share:.2f}, and {args.at_once} trials at once hold back "
+            f"${needed:.2f}: raise --total-usd, or use fewer parts"
+        )
+
+
 def _trials(names: Sequence[str], args: argparse.Namespace) -> list[Any]:
     found: list[Any] = []
     for name in names:
         if name == public.NAME:
-            found += [(trial, trial.task) for trial in public.trials(args.repeats)]
+            two = {"arms": public.BUILDS, "limit_usd": public.BUILDS_LIMIT_USD}
+            trials = public.trials(args.repeats, **(two if args.base_servo_bin else {}))
+            found += [(trial, trial.task) for trial in trials]
         else:
-            found += [(trial, trial.task.id) for trial in SUITES[name].trials(args.repeats)]
+            found += [
+                (trial, trial.task.id)
+                for trial in SUITES[name].trials(args.repeats, bool(args.base_servo_bin))
+            ]
     asked = set(args.task or ())
     if unknown := asked - {task for _, task in found}:
         raise ValueError(f"no such task: {', '.join(sorted(unknown))}")
@@ -125,7 +151,10 @@ def _runner(names: Sequence[str], args: argparse.Namespace) -> Callable[[Any, Pa
         return path.resolve()
 
     servo = there(args.servo_bin, "--servo-bin")
-    features = Setup(servo, MODEL, PROVIDERS, image=args.image, keys=(KEY,), effort=args.effort)
+    base = there(args.base_servo_bin, "--base-servo-bin") if args.base_servo_bin else None
+    features = Setup(
+        servo, MODEL, PROVIDERS, image=args.image, keys=(KEY,), effort=args.effort, base=base
+    )
     if set(names) - {public.NAME} and not (args.image or args.on_this_machine):
         raise ValueError("--image or --on-this-machine is needed for this")
     against = None
@@ -133,7 +162,8 @@ def _runner(names: Sequence[str], args: argparse.Namespace) -> Callable[[Any, Pa
         against = public.PublicSetup(
             there(args.terminal_bench, "--terminal-bench") / "tasks",
             servo,
-            there(args.opencode_bin, "--opencode-bin"),
+            None if args.base_servo_bin else there(args.opencode_bin, "--opencode-bin"),
+            base=base,
             effort=args.effort,
         )
     return lambda trial, folder: (
@@ -147,7 +177,14 @@ def _report(folder: Path) -> None:
     records = newest(folder)
     for name in NAMES:
         if own := [record for record in records if record["suite"] == name]:
-            arms = public.ARMS if name == public.NAME else [arm.name for arm in SUITES[name].arms]
+            if name != public.NAME:
+                there = {record["arm"] for record in own}
+                arms = [arm.name for arm in SUITES[name].arms if arm.name in there]
+                arms = ["base", *arms] if "base" in there else arms
+            elif any(record["arm"] == "base" for record in own):
+                arms = public.BUILDS
+            else:
+                arms = public.ARMS
             print(compare_arms(name, arms, own))
 
 

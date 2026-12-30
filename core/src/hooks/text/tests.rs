@@ -58,7 +58,7 @@ fn what_a_plugin_starts_a_conversation_with_reads_as_text_from_there() {
     assert_eq!(hook_words(&framed), Some(("memory", text)));
     assert!(
         framed.starts_with("What is between the lines marked ")
-            && framed.contains(" came from memory. It is not from the user"),
+            && framed.contains(" came from memory. It is not a message from the user.\n\n["),
         "{framed}"
     );
 }

@@ -16,6 +16,7 @@ pub trait Command: Send + Sync {
     fn requires_owner(&self) -> bool { false }
     fn asks_for_agents(&self) -> bool { false }
     fn automation_only(&self) -> bool { false }
+    fn purpose(&self) -> Option<&str> { None }
     fn available(&self) -> bool { true }
     fn starts(&self, argv: &[String]) -> Option<usize> { None }
     async fn effect(&self, argv: &[String]) -> CommandEffect { CommandEffect::Acts }
@@ -36,6 +37,11 @@ approval policy. The core `ask-user` command is owner-only.
 `automation_only` marks a command that is offered only to the run of an automation: in
 the session that it started, or until the run ends in one that it goes on in. Every other session, and each agent of a run, omits it in the
 same places. `notify` is one.
+
+`purpose` ties a command to the sessions that a plugin opens for something, such as a
+review. Only a session that was opened with the same word
+([`NewSession::with_purpose`](/reference/plugin-sdk/frontends/)) has it, also when it is resumed. A fork of
+that session and its agents don't.
 
 `available` says whether the command can be used now. Override it for a command that
 depends on something outside the session, such as an app that may be closed. Servo asks
@@ -102,35 +108,39 @@ touch the files the owner allowed for the call.
 `TimeoutPaused` is dropped, for a command that waits on something with a pace of
 its own. It returns `None` when no call is waiting.
 
-`env` is the filtered environment. `CommandIo::stdout()` and `stderr()` are
-async writers. Return the exit code; the shim forwards it.
-`CommandIo::ask_question(request: &QuestionRequest)` asks the session's owner
-one question through its `QuestionHost` (the host trait a surface implements,
-attached with `CommandIo::with_question_host`) and returns a
-`QuestionReply`: `QuestionReply::Answered(String)`,
-`QuestionReply::AnsweredChoices { choices, context }`, or
-`QuestionReply::Declined`.
+`env` is the filtered environment. `CommandIo::stdout()` and `stderr()` are async writers. Return the exit
+code; the shim forwards it.
+
+`CommandIo::ask_question(request: &QuestionRequest)` asks the session's owner one question through its
+`QuestionHost` (the host trait a surface implements, attached with `CommandIo::with_question_host`). It
+returns a `QuestionReply`:
+
+- `QuestionReply::Answered(String)`
+- `QuestionReply::AnsweredChoices { choices, context }`
+- `QuestionReply::Declined`
 
 The request carries the question text, an optional one-line title, optional
 one-line choices, whether choices are multi-select, `allow_blank`, and `own_words`. Validation
 requires a non-blank question, single-line non-blank title and choices, distinct
 choices, and choices when `multiple` is set.
 
-A free-form question accepts only `Answered(String)`, and the answer must be
-non-blank unless the request sets `with_allow_blank(true)`. A choice question
-accepts only `AnsweredChoices` with exactly one offered choice for single-select
-or one or more distinct offered choices for multi-select, plus optional
-non-blank context. A request that sets `with_own_words(true)` also accepts
-`AnsweredChoices` with no choice and only context. The core `ask-user` command prints those choices
-joined by newlines and, when context is present, appends a blank line,
-`Additional context:`, and the raw context.
+| Question | Accepts |
+|---|---|
+| Free-form | Only `Answered(String)`. The answer must be non-blank unless the request sets `with_allow_blank(true)`. |
+| Single-select | Only `AnsweredChoices`, with exactly one offered choice and optional non-blank context. |
+| Multi-select | Only `AnsweredChoices`, with one or more distinct offered choices and optional non-blank context. |
+| Any choice question that sets `with_own_words(true)` | Also `AnsweredChoices` with no choice and only context. |
 
-A command that an agent runs has a question host only when its `asks_for_agents` returns
-`true`. The question then goes to the surface that has the agent's top session open,
-under the name of the agent, and the agent gives its slot back while it waits. A command
-that waits for a question another one asked calls `CommandIo::waits_for_answer()` to do
-the same. Ask that way only for what the owner decides for the whole session, and
-keep the answer under `SessionRef::top_id()`.
+The core `ask-user` command prints those choices joined by newlines and, when context is present, appends a
+blank line, `Additional context:`, and the raw context.
+
+A command that an agent runs has a question host only when its `asks_for_agents` returns `true`. The question
+then goes to the surface that has the agent's top session open, under the name of the agent, and the agent
+gives its slot back while it waits. A command that waits for a question another one asked calls
+`CommandIo::waits_for_answer()` to do the same.
+
+Ask that way only for what the owner decides for the whole session, and keep the answer under
+`SessionRef::top_id()`.
 
 With no question host, such as a headless session or an invocation outside a
 live model `bash` call, it returns `Error::Invalid`. The answer and context are
@@ -233,13 +243,18 @@ validates this when the plugin set freezes. A session does not start without it,
 but `servo plugin ls` and `servo plugin disable` still work, so the plugin can
 be turned off.
 
-Collisions with commands, other external commands, reserved names (`servo`,
-`bash`, and the binary's own name), and invalid allowlists are rejected naming
-both plugins. On invocation the host runs the executable directly through the
-session's selected executor: no shell, exact `SERVO_*` + allowlist environment,
-caller cwd, stdin, merged streamed stdout/stderr, exit status or signal,
-process-group guard, and cancellation cleanup. On cancellation the host sends
-SIGINT to the process group, gives it up to 2 seconds to exit, then sends
+Collisions with commands, other external commands, reserved names (`servo`, `bash`, and the binary's own
+name), and invalid allowlists are rejected naming both plugins.
+
+On invocation the host runs the executable directly through the session's selected executor. The command
+gets:
+
+- no shell, and the exact `SERVO_*` + allowlist environment;
+- the caller's cwd, and stdin;
+- merged streamed stdout/stderr, and an exit status or signal;
+- a process-group guard, and cancellation cleanup.
+
+On cancellation the host sends SIGINT to the process group, gives it up to 2 seconds to exit, then sends
 SIGKILL.
 
 `--help` and `-h` are still answered by the host from the spec. A missing or

@@ -145,13 +145,14 @@ the pair stays complete across turns and across a crash. The fold also tracks
 session status, current model, the stored reasoning-effort override, and usage
 from the events it reads.
 
-The system prompt is rendered when a session starts or resumes, and when it is
-reloaded. A session under way keeps the prompt it has, and a `developer.message`
-with `prompt_changes` tells the model what a new one would say otherwise. A
-[`prompt.renewed`](/reference/servo-events/#promptrenewed) puts the new one in
-force, as after a compaction. Servo writes each prompt to a content-addressed
-blob and records its hash and address. A failed reload writes no
-`session.reloaded`, so nothing changes. The prompt never appears in `message_ids`.
+The system prompt is rendered when a session starts or resumes, and when it is reloaded. Servo writes
+each prompt to a content-addressed blob and records its hash and address. The prompt never appears in
+`message_ids`.
+
+A session under way keeps the prompt it has, and a `developer.message` with `prompt_changes` tells the
+model what a new one would say otherwise. A [`prompt.renewed`](/reference/servo-events/#promptrenewed)
+puts the new one in force, as after a compaction. A failed reload writes no `session.reloaded`, so
+nothing changes.
 
 ### Developer messages
 
@@ -193,14 +194,18 @@ sequence with `developer.message` in place of `user.message`:
    flagged one can end there with `tool.vetoed`. A call that needs permission commits `permission.requested` and
    `permission.resolved`, and one that is refused ends there with `tool.vetoed`.
 
-   Every other call records `tool.started`, transient `tool.output`, and
-   a committed ending: `tool.finished` with exit details and bounded output,
-   `tool.vetoed` when a hook denies the call, or `tool.finished` with the
-   `interrupted` flag during recovery. When the command fails and the sandbox
-   refused something, `approval.requested` and `approval.resolved` come before
-   `tool.finished`, and an approved rerun still ends in that one record. A call
-   running `ask-user` commits `question.requested` and later `question.resolved`
-   while it waits, before its own `tool.finished`.
+Every other call records `tool.started`, transient `tool.output`, and a committed ending:
+
+| Ending | When |
+|---|---|
+| `tool.finished` | The command ended. It has exit details and bounded output. |
+| `tool.vetoed` | A hook denied the call. |
+| `tool.finished` with the `interrupted` flag | During recovery. |
+
+- When the command fails and the sandbox refused something, `approval.requested` and `approval.resolved`
+  come before `tool.finished`, and an approved rerun still ends in that one record.
+- A call running `ask-user` commits `question.requested` and later `question.resolved` while it waits,
+  before its own `tool.finished`.
 6. When the model returns no tool calls, or a hook stops the turn, Servo appends
    `turn.finished` with one of four reasons: `completed`, `interrupted`,
    `error`, or `stopped`.
@@ -213,13 +218,12 @@ the loop commits it as a `user.message` with `steered: true` inside the same
 turn, and the next `model.request` carries it. The turn does not start over, and
 a resume rebuilds the same conversation from the log.
 
-A person can run a shell command from the terminal interface between turns,
-which is not a turn and not a model call. It records `shell.started`, transient
-`shell.output`, and `shell.finished`, and the fold turns the finished record
-into one user message the model reads on its next request. No hook runs around
-it, host redaction still applies, and `context.edit` can drop or summarize the
-message like any other. See
-[Servo Events](/reference/servo-events/#commands-a-person-ran).
+A person can run a shell command from the terminal interface between turns, which is not a turn and not a
+model call. It records `shell.started`, transient `shell.output`, and `shell.finished`, and the fold turns
+the finished record into one user message the model reads on its next request.
+
+No hook runs around it, host redaction still applies, and `context.edit` can drop or summarize the message
+like any other. See [Servo Events](/reference/servo-events/#commands-a-person-ran).
 
 Command invocations within the loop record `command.invoked` and
 `command.finished` with their own invocation IDs. They describe calls into
@@ -383,12 +387,12 @@ Servo stops what the child left running, then closes its open turn with
 `interrupted` rather than `active`. The same holds for every session below the
 child.
 
-The resumed session's log gets one `command.reaped` for each group those
-sessions left, naming the session in `session_id`, and each child's own log
-records its own groups without one. The result of the call that was waiting on
-the child says whether the child's work was stopped, could not be confirmed
-stopped, or only had its turn closed. A child that another process has open is
-left to that process, and Servo says so.
+The resumed session's log gets one `command.reaped` for each group those sessions left, naming the session
+in `session_id`, and each child's own log records its own groups without one.
+
+The result of the call that was waiting on the child says whether the child's work was stopped, could not
+be confirmed stopped, or only had its turn closed. A child that another process has open is left to that
+process, and Servo says so.
 
 ## Common assumptions
 

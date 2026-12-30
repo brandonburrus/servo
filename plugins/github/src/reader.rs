@@ -109,6 +109,14 @@ impl GitHubReader for Reader {
         Ok(writer.map(|writer| Arc::new(writer) as Arc<dyn GitHubWriter>))
     }
 
+    async fn owners_writer(&self) -> Result<Arc<dyn GitHubWriter>, GitHubProblem> {
+        if let Some(servo) = self.writer().await? {
+            return Ok(servo);
+        }
+        let repository = self.wanted().await?;
+        Ok(Arc::new(self.github.gh_writer(&self.folder, repository)))
+    }
+
     async fn need(&self) -> Option<GitHubNeed> {
         let repository = self.found().await?;
         let account = self.github.account_for(repository)?;

@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 # Claude Code and Codex as agents
 
 **Status**: The owner approved the screens of the [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4#agents) on 2026-12-30. Nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F223`) · **Decision**: [ADR-0165](../adr/0165-an-agent-can-be-another-program.md) (proposed) · **Builds on**: [Subagents](subagents.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F223`) · **Decision**: [ADR-0167](../adr/0167-an-agent-can-be-another-program.md) (proposed) · **Builds on**: [Subagents](subagents.md)
 
 An owner who pays for a Claude or ChatGPT plan can use it only in the tools of that company. Here Servo hands a task to the Claude Code or Codex that they installed, as it does to any other agent, and the plan
 pays for it. It also gives a second opinion from a tool that works differently.
@@ -24,7 +24,7 @@ Have @claude-code review the refund change, and fix nothing
 - **Two agents, `claude-code` and `codex`**, that need no definition file. One is offered when its program is installed. A definition of the owner with the same name wins.
 - **They start like any agent**: the owner mentions one or uses `/agents`, and the session's model runs `agent start --agent codex`. They take a slot, count for the depth, are listed, stopped, and continued, and their
   answer comes back as [every agent's result](subagents.md#results), as text that is not trusted.
-- **They are not Servo sessions.** The program runs its own loop with its own tools and its own model. This is what ADR-0165 allows.
+- **They are not Servo sessions.** The program runs its own loop with its own tools and its own model. This is what ADR-0167 allows.
 - **They can't start Servo's agents**, and get no command of Servo's. What agents of their own they start is their own affair.
 - **Colors.** `@claude-code` is Claude's orange, `#d97757` on dark and `#b04a28` on light. `@codex` is the blue of Codex's icon, `#7a9dff` and `#3941ff`. Every other agent stays purple. The `ansi` theme has purple for all.
 

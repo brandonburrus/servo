@@ -29,7 +29,7 @@ A session is read when all of these hold:
 - It belongs to the project you have open, and you did not decline to trust that project.
 - You typed something in it, or dictated it with [`/voice`](/docs/use/voice/).
 - Nothing has happened in it for three hours (`idle_hours`), and it was used in the last 14 days.
-- It is not the session of an agent or an automation, and it was saved.
+- It is not the session of an agent or an automation, nor a [review](#the-reflect-command), and it was saved.
 - It has something in it that was not read before.
 
 Servo looks for such sessions 60 seconds after the first message of a session, and then every 30 minutes
@@ -140,6 +140,29 @@ lines, Copilot at 80, and Cursor at 20, it goes into the first two.
 
 With the `context_files` plugin off, no lines are suggested.
 
+### The `reflect` command
+
+`r` in `/reflect` opens a [review](/reference/slash-commands/reflect/#review), a session to talk a suggestion over with
+a model. Only there the model has this command:
+
+| Command | Does |
+|---|---|
+| `reflect show [<id>]` | Prints the suggestions that wait, or one with its evidence and its exact change |
+| `reflect revise <id> [--as <kind>]` | Replaces what a suggestion says with the line on standard input. `--as` makes it another kind, `context_files` or `permissions` |
+| `reflect note <id> <why>` | Keeps why you don't want it, in one line |
+
+A rule is written as `deny <pattern>` or `ask <pattern>`. The command can't accept or decline a suggestion, and it works
+only in a turn that you started. It refuses a text that:
+
+- you declined before, or that another suggestion or a file of the project has already
+- may weaken security
+- is longer than one line, or has a secret that Servo knows in it
+- is of a kind that `reflection.changes` leaves out
+
+A note stays with the suggestion. The page shows it, and later passes are told of it when you declined that suggestion.
+
+A fork of a review and the agents that it starts don't have the command.
+
 ## Which memories are listed first
 
 A session starts with a list of memories that has [room for 8 KiB](/reference/built-in-plugins/memory/#what-a-session-starts-with).
@@ -183,6 +206,7 @@ A session that couldn't be read is left alone for six hours.
 | Path | Holds |
 |---|---|
 | `~/.servo/sessions/<id>/plugins/reflection/passes.json` | What came of the session, with your words that it rests on. It is deleted with the session. |
+| `~/.servo/sessions/<id>/plugins/reflection/review.json` | Which suggestion a review is about |
 | `~/.servo/plugins/reflection/state.json` | What today cost, and when each project was last looked at |
 | `~/.servo/plugins/reflection/suggestions.json` | The suggestions for each project, with those you accepted or declined |
 
@@ -190,10 +214,23 @@ A session that couldn't be read is left alone for six hours.
 
 All of them can be set in your config only, not in a project's.
 
+To read finished sessions in the background, for at most 50 cents a day:
+
+```jsonc title="~/.servo/config.json"
+{
+  "reflection": {
+    "auto": true,
+    "model": "anthropic/claude-haiku-5-5",
+    "day_cost": 0.5
+  }
+}
+```
+
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `reflection.auto` | boolean | `false` | Read finished sessions in the background. |
 | `reflection.model` | string | none | The model that reads them, as `provider/model`. |
+| `reflection.changes` | array of strings | `["memory", "context_files", "permissions"]` | What it may change or suggest: memories, lines in files such as `AGENTS.md`, and commands to deny or ask about. |
 | `reflection.every_minutes` | integer | `30` | Minutes between two looks, from 1 to 1,440. |
 | `reflection.idle_hours` | integer | `3` | Hours without activity before a session is read, from 1 to 168. |
 | `reflection.day_cost` | number | `1` | The most it may cost in a day, in US dollars. |

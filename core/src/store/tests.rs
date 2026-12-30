@@ -176,6 +176,7 @@ fn spawned(id: &SessionId, cwd: &str, parent: Option<&SessionId>, depth: u8) -> 
             reasoning_effort: None,
             forked_from: None,
             automation: None,
+            purpose: None,
             source: None,
             chat: false,
         },
@@ -327,6 +328,23 @@ fn a_fork_starts_with_none_of_its_sources_plugin_state() {
         restore_points.join("HEAD").is_file(),
         "the source keeps its own"
     );
+}
+
+/// A plugin opens a session for something, and a fork is one that the user made.
+#[test]
+fn a_fork_is_not_for_what_its_source_was_opened_for() {
+    let (_home, store) = store();
+    let (source, dir) = forkable(&store);
+    let log = fs::read_to_string(dir.join(EVENTS_FILE)).expect("the log");
+    let for_review = log.replacen("\"depth\":0", "\"depth\":0,\"purpose\":\"review\"", 1);
+    fs::write(dir.join(EVENTS_FILE), for_review).expect("the log");
+    let purpose =
+        |id: &SessionId| crate::session::recorded_purpose(store.open(id).expect("opens").events());
+    assert_eq!(purpose(&source).as_deref(), Some("review"));
+
+    let forked = store.fork(&source, None).expect("a fork");
+
+    assert_eq!(purpose(&forked.id), None);
 }
 
 /// What the fork spawns after the cut is its own: the cut is where its history
@@ -3511,6 +3529,10 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
     (
         "0.28.0",
         include_bytes!("../../tests/fixtures/logs/0.28.0.jsonl"),
+    ),
+    (
+        "0.29.0",
+        include_bytes!("../../tests/fixtures/logs/0.29.0.jsonl"),
     ),
 ];
 

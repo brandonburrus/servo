@@ -1,7 +1,8 @@
 //! Asking GitHub through `gh`, which holds the owner's login.
 //!
-//! It runs on the host, outside the sandbox, so what is asked is fixed here: requests that
-//! only read, to the host and the repository that were found, with no shell. What `gh` prints
+//! It runs on the host, outside the sandbox, so what is asked is fixed here: requests
+//! to the host and the repository that were found, with no shell. Only [`Gh::change`] changes
+//! something. What `gh` prints
 //! about a failure is read for its kind and never shown.
 
 use std::ffi::OsString;
@@ -9,7 +10,9 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt as _};
+use serde_json::Value;
+use servo_agent_sdk::GitHubRefusal;
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::Command;
 
 use crate::repository::Repository;
@@ -168,17 +171,55 @@ impl Gh {
         self.run_for(folder, host, args, limit, Wanted::All).await
     }
 
-    async fn run_for(
+    /// Have GitHub change what `args` name, to `body`.
+    pub(crate) async fn change(
         &self,
         folder: &Path,
         host: &str,
         args: &[&str],
+        body: &Value,
         limit: Duration,
-        wanted: Wanted,
-    ) -> Result<Vec<u8>, Problem> {
+    ) -> Result<Value, GitHubRefusal> {
+        let failed = |problem| GitHubRefusal::new(problem, None, None);
+        let mut command = self.command(folder);
+        command
+            .args(["api", "--hostname", host])
+            .args(args)
+            .args(["--input", "-"])
+            .stdin(Stdio::piped());
+        let sent = body.to_string();
+        let asked = async {
+            let mut child = command.spawn().map_err(|error| failed(not_begun(&error)))?;
+            let (input, out) = (child.stdin.take(), child.stdout.take());
+            let send = async {
+                if let Some(mut input) = input {
+                    // One that stops reading says why.
+                    let _ = input.write_all(sent.as_bytes()).await;
+                }
+            };
+            let ((), said, problem) = tokio::join!(
+                send,
+                bounded(out, ANSWER_MAX),
+                bounded(child.stderr.take(), PROBLEM_MAX)
+            );
+            let ended = child.wait().await.map_err(|_| failed(Problem::GhFailed))?;
+            let answer = said.and_then(|said| serde_json::from_slice(&said).ok());
+            if ended.success() {
+                // Some of what is done has no answer.
+                return Ok(answer.unwrap_or(Value::Null));
+            }
+            let problem = problem.unwrap_or_default();
+            let problem = String::from_utf8_lossy(&problem);
+            let kind = kind_of(&problem, ended.code(), host);
+            Err(GitHubRefusal::new(kind, status_in(&problem), answer))
+        };
+        let answer = tokio::time::timeout(limit, asked).await;
+        answer.unwrap_or_else(|_| Err(failed(Problem::TimedOut)))
+    }
+
+    fn command(&self, folder: &Path) -> Command {
         let mut command = Command::new(&self.program);
         command
-            .args(args)
             .current_dir(folder)
             // Nothing sends the request somewhere else, and nothing asks or adds to what is
             // printed.
@@ -196,11 +237,21 @@ impl Gh {
             .stderr(Stdio::piped())
             // A wait that is given up ends it.
             .kill_on_drop(true);
+        command
+    }
+
+    async fn run_for(
+        &self,
+        folder: &Path,
+        host: &str,
+        args: &[&str],
+        limit: Duration,
+        wanted: Wanted,
+    ) -> Result<Vec<u8>, Problem> {
+        let mut command = self.command(folder);
+        command.args(args);
         let asked = async {
-            let mut child = command.spawn().map_err(|error| match error.kind() {
-                std::io::ErrorKind::NotFound => Problem::NotInstalled,
-                _ => Problem::GhFailed,
-            })?;
+            let mut child = command.spawn().map_err(|error| not_begun(&error))?;
             let out = child.stdout.take();
             let said = async {
                 match wanted {
@@ -287,12 +338,22 @@ async fn bounded(from: Option<impl AsyncRead + Unpin>, most: u64) -> Option<Vec<
     (read.len() as u64 <= most).then_some(read)
 }
 
+fn not_begun(error: &std::io::Error) -> Problem {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => Problem::NotInstalled,
+        _ => Problem::GhFailed,
+    }
+}
+
+/// The status in what `gh` says of a failure.
+fn status_in(said: &str) -> Option<u16> {
+    let mut after = said.split("HTTP ").skip(1);
+    after.find_map(|rest| rest.get(..3)?.parse().ok())
+}
+
 /// What kind of failure `gh` reports with `said`, such as `gh: Not Found (HTTP 404)`.
 fn kind_of(said: &str, code: Option<i32>, host: &str) -> Problem {
-    let status = said
-        .split("HTTP ")
-        .skip(1)
-        .find_map(|rest| rest.get(..3)?.parse::<u16>().ok());
+    let status = status_in(said);
     if code == Some(NOT_SIGNED_IN) || status == Some(401) {
         return Problem::NotSignedIn(host.to_owned());
     }

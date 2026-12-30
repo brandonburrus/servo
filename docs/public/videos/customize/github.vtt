@@ -1,0 +1,43 @@
+WEBVTT
+
+00:00.400 --> 00:03.470
+Connect Servo to GitHub, and it can read your issues,
+
+00:03.470 --> 00:05.190
+and look after your pull requests.
+
+00:05.840 --> 00:08.811
+Type /github, and choose "Sign in with a code".
+
+00:09.410 --> 00:12.760
+Servo shows you a code, and it's already on your clipboard.
+
+00:12.760 --> 00:15.210
+Open the page on GitHub, and paste it in.
+
+00:16.410 --> 00:18.126
+Back in Servo, you're signed in.
+
+00:19.030 --> 00:23.220
+For your private projects, choose which repositories Servo may see.
+
+00:23.220 --> 00:24.856
+You can change that at any time.
+
+00:25.630 --> 00:28.637
+Now type a hash sign to bring an issue into your message.
+
+00:30.130 --> 00:33.040
+Servo doesn't change anything on GitHub with this,
+
+00:33.040 --> 00:34.704
+until you turn on Auto-Merge.
+
+00:35.500 --> 00:36.510
+One safety tip.
+
+00:36.510 --> 00:39.710
+Only enter a code that you see in your own Servo,
+
+00:39.710 --> 00:41.460
+never one that somebody sends you.

@@ -40,13 +40,17 @@ sessions/<ulid>/
   bin/                   # command shims, rebuilt at each start
 ```
 
-`meta.json` is a cache written atomically on creation, title, status, or model change.
-It is derived from the log and rebuilt when lost. It holds the id, working directory, title,
-creation and update times, model, provider, API, parent and depth, where a fork came from, status,
-and Servo version. A rebuilt cache gives a session whose last turn never finished the status
-`active`. The title is the latest
-`session.renamed`, or the first line of the first message when the session was never
-named.
+`meta.json` is a cache written atomically on creation, title, status, or model change. It is derived from
+the log and rebuilt when lost. It holds:
+
+- the id, working directory, and title;
+- the creation and update times;
+- the model, provider, and API;
+- the parent and depth, and where a fork came from;
+- the status and Servo version.
+
+A rebuilt cache gives a session whose last turn never finished the status `active`. The title is the latest
+`session.renamed`, or the first line of the first message when the session was never named.
 
 A session is dated by the `ts` of its last event, not by the cache; a rename and a move
 are not counted as events for this. When the log has no readable record, `updated_at` in
@@ -269,12 +273,14 @@ intact record from an edited one.
   the bytes its version wrote; a version it does not support is refused rather
   than re-encoded with current rules.
 
-  In `chat_completions`, version `4` writes the canonical effort
-  overriding `params` and `extra_body` for that key and removes a configured
-  `reasoning_effort` when none is asked for. Version `5` refuses a request with
-  `n` above 1, and version `6` writes a tool result's text parts as one
-  flattened string, ignoring its error flag. Version `7` sends what agents
-  answered in the `user` role.
+  In `chat_completions`, these versions changed the request:
+
+  | Version | Change |
+  |---|---|
+  | `4` | Writes the canonical effort overriding `params` and `extra_body` for that key, and removes a configured `reasoning_effort` when none is asked for. |
+  | `5` | Refuses a request with `n` above 1. |
+  | `6` | Writes a tool result's text parts as one flattened string, ignoring its error flag. |
+  | `7` | Sends what agents answered in the `user` role. |
 
   A request written in a non-default dialect (the `developer` system role,
   another reasoning echo shape, strict tool schemas, or Google's newer form of a
@@ -292,12 +298,12 @@ intact record from an edited one.
   verifies an older blob against its address, and reports `fidelity: "parsed_reply"`
   with `raw_wire_bytes: false` unless raw wire bytes were recorded.
 
-Blob references are validated as sixty-four lowercase hex digits before being
-joined to `blobs/`, so a hand-edited record cannot name a file outside the
-session directory. A blob is trusted only when its bytes hash to its name; an
-empty, corrupt, or replaced blob is written again under a unique temporary name,
-synced, renamed into place, and its directory synced, so concurrent writes
-leave a complete copy and failures remove their temporary file.
+Blob references are validated as sixty-four lowercase hex digits before being joined to `blobs/`, so a
+hand-edited record cannot name a file outside the session directory.
+
+A blob is trusted only when its bytes hash to its name. An empty, corrupt, or replaced blob is written again
+under a unique temporary name, synced, renamed into place, and its directory synced. Concurrent writes
+therefore leave a complete copy, and failures remove their temporary file.
 
 ## Related
 

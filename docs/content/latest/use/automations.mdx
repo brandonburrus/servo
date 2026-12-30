@@ -9,6 +9,8 @@ you choose, or when a branch gets new commits. Each run is an ordinary session t
 beforehand what it may do and what it may cost. This page assumes you have
 [started a session](/docs/first-session/) before.
 
+<Video name="use/automations" title="Automations" length="0:48" />
+
 ## Ask for one
 
 Say you want to hear each morning which new issues need you. Ask for it in the folder it is about:
@@ -222,9 +224,9 @@ it goes on. After 24 hours the answer is no. Change that with `on_ask`:
 A question is never answered yes for you. To let a run use a command without asking, add an
 [entry for it](/docs/use/permissions/#ask-before-a-command-runs) to your permissions.
 
-<Callout type="warning" label="No sandbox on Linux">
-On Linux there is no sandbox yet. Any command that you allow there can also change the files of your
-automations and turn one on. Prefer `permissions: manual`, and read what `servo automation ls` lists.
+<Callout type="warning" label="No sandbox on Linux by default">
+On Linux, [turn the sandbox on](/docs/use/sandbox/#use-the-sandbox-on-linux) first. Without it, any command
+that you allow can also change the files of your automations and turn one on.
 </Callout>
 
 Text that strangers write, such as a web page, can try to instruct the model that reads
@@ -291,5 +293,5 @@ more times runs once. Write `missed: skip` to leave those out.
 ## Next
 
 - [Permissions](/docs/use/permissions/)
-- [Leaving a Session Running](/docs/use/detach/)
+- [Leave a Session Running](/docs/use/detach/)
 - [Automations reference](/reference/built-in-plugins/automations/)

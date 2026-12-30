@@ -495,6 +495,8 @@ pub(crate) struct Screen {
     pub(crate) went: Mutex<Vec<String>>,
     /// Whether it can show no page.
     pub(crate) plain: bool,
+    /// The session that is there whatever it is told to go to. Without one it goes to none.
+    pub(crate) opens: Option<&'static str>,
 }
 
 impl Screen {
@@ -715,7 +717,8 @@ impl FrontendServices for Screen {
 
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
         self.went.lock().unwrap().push(format!("{to:?}"));
-        not_here()
+        self.opens
+            .map_or_else(not_here, |id| Ok(Switched::new(id.into())))
     }
 
     fn slash_docs(&self) -> Vec<CommandDoc> {

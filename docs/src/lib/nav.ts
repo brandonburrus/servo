@@ -1,13 +1,16 @@
 import { getCollection, type CollectionEntry } from 'astro:content';
 import { manifest } from './site';
 import { archivesEnabled } from './build-mode';
+import { llmsIndexes, type LlmsIndexes } from './llms';
 import {
   appendPluginSdkApiLink,
   archivedReleases,
   assertKnownVersion,
   CHANGELOG_AREA,
-  DOC_GROUP_LABELS,
-  DOC_GROUP_ORDER,
+  DOC_TAB_ORDER,
+  DOC_TABS,
+  docTabNav,
+  onwardNav,
   groupNav,
   parseDocKey,
   parseVersionedEntryId,
@@ -16,13 +19,11 @@ import {
   SECTION_DESCRIPTIONS,
   SECTION_ICONS,
   SECTION_LABELS,
-  SECTION_ORDER,
   SECTION_TONES,
-  sectionHref,
   sectionLandingHref,
   sectionOfKey,
   versionOptions as allVersionOptions,
-  type AnyDocGroup,
+  type DocTabKey,
   type IconTone,
   type Manifest,
   type NavEntry,
@@ -59,8 +60,8 @@ export function sectionEntries(entries: DocEntry[], section: Section): DocEntry[
   return entries.filter((entry) => sectionOfKey(docKeyOf(entry)) === section);
 }
 
-export function sectionNavGroups(entries: DocEntry[], version: string, section: Section): NavGroup[] {
-  const items: NavEntry[] = sectionEntries(entries, section)
+function sectionNavEntries(entries: DocEntry[], version: string, section: Section): NavEntry[] {
+  return sectionEntries(entries, section)
     .filter((entry) => !entry.data.hidden)
     .map((entry) => {
       const key = docKeyOf(entry);
@@ -75,6 +76,26 @@ export function sectionNavGroups(entries: DocEntry[], version: string, section: 
         href: routeForVersion(manifest, version, key),
       };
     });
+}
+
+export interface DocTabNavigation {
+  /** What the sidebar shows, with its links to other tabs. */
+  sidebar: NavGroup[];
+  /** The pages of every tab in reading order, for the links to the previous and next page. */
+  reading: NavGroup[];
+}
+
+/** The navigation of one tab of the current edition. */
+export function docTabNavigation(entries: DocEntry[], tab: DocTabKey): DocTabNavigation {
+  const items = sectionNavEntries(entries, manifest.current, 'docs');
+  return {
+    sidebar: [...docTabNav(items, tab), ...onwardNav(items, tab)],
+    reading: DOC_TAB_ORDER.flatMap((key) => docTabNav(items, key)),
+  };
+}
+
+export function sectionNavGroups(entries: DocEntry[], version: string, section: Section): NavGroup[] {
+  const items = sectionNavEntries(entries, version, section);
   if (section === 'docs') return groupNav(items);
   if (items.length === 0) return [];
   const sorted = [...items].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
@@ -82,6 +103,15 @@ export function sectionNavGroups(entries: DocEntry[], version: string, section: 
   const nested = nestNavEntries(sorted);
   const withSdkApi = section === 'reference' ? appendPluginSdkApiLink(nested, release) : nested;
   return [{ area: section, label: SECTION_LABELS[section], items: withSdkApi }];
+}
+
+/** The parts of the current manual, as `/llms.txt` lists them. */
+export async function manualIndexes(): Promise<LlmsIndexes> {
+  const entries = await latestEntries();
+  return llmsIndexes(
+    docTabNavigation(entries, 'start').reading,
+    sectionNavGroups(entries, manifest.current, 'reference'),
+  );
 }
 
 export function flattenedNav(groups: NavGroup[]): NavEntry[] {
@@ -134,7 +164,7 @@ export function versionOptions(
   return allVersionOptions({ ...manifest, releases }, activeVersion, docKey, slugs);
 }
 
-export type AreaKey = Section | typeof CHANGELOG_AREA.key;
+export type AreaKey = DocTabKey | 'reference' | typeof CHANGELOG_AREA.key;
 
 export interface AreaLink {
   key: AreaKey;
@@ -145,35 +175,22 @@ export interface AreaLink {
   tone: IconTone;
 }
 
-export async function docsAreaLinks(version: string = manifest.current): Promise<AreaLink[]> {
+/** The topbar's links, which always lead to the current edition. */
+export async function docsAreaLinks(): Promise<AreaLink[]> {
   const entries = await latestEntries();
-  const sections: AreaLink[] = SECTION_ORDER.map((section) => {
-    const groups = sectionNavGroups(entries, version, section);
-    const href = groups.length > 0 ? sectionLandingHref(groups) : sectionHref(version, section, manifest.current);
-    return {
-      key: section,
-      label: SECTION_LABELS[section],
-      icon: SECTION_ICONS[section],
-      description: SECTION_DESCRIPTIONS[section],
-      href,
-      tone: SECTION_TONES[section],
-    };
+  const tabs = DOC_TAB_ORDER.map((key) => {
+    const { label, icon, description, tone } = DOC_TABS[key];
+    return { key, label, icon, description, tone, href: sectionLandingHref(docTabNavigation(entries, key).sidebar) };
   });
-  return [...sections, { ...CHANGELOG_AREA, href: '/changelog/' }];
-}
-
-export function activeArea(docKey: string | undefined): Section | undefined {
-  if (!docKey || docKey === 'home') return undefined;
-  try {
-    return sectionOfKey(docKey);
-  } catch {
-    return undefined;
-  }
-}
-
-export function activeGroup(docKey: string | undefined): AnyDocGroup | undefined {
-  if (!docKey || docKey === 'home') return undefined;
-  return parseDocKey(docKey).group;
+  const reference: AreaLink = {
+    key: 'reference',
+    label: SECTION_LABELS.reference,
+    icon: SECTION_ICONS.reference,
+    description: SECTION_DESCRIPTIONS.reference,
+    href: sectionLandingHref(sectionNavGroups(entries, manifest.current, 'reference')),
+    tone: SECTION_TONES.reference,
+  };
+  return [...tabs, reference, { ...CHANGELOG_AREA, href: '/changelog/' }];
 }
 
 export function baseFor(_manifest: Manifest, version: string): string {
@@ -200,5 +217,3 @@ export function validateVersionedContent(entries: CollectionEntry<'versioned'>[]
     }
   }
 }
-
-export { DOC_GROUP_LABELS, DOC_GROUP_ORDER, SECTION_LABELS, SECTION_ORDER };

@@ -367,10 +367,13 @@ The agents your session starts follow every rule of the [`agent` command](#the-a
 message one yourself, without a request to the model, use
 [`/agents`](/reference/slash-commands/agents/#starting-one).
 
-The name has to match in full and in the same case. Punctuation that ends the word is left out, so
-`@reviewer, check it` works. A name in quotes, or one with a `/` or a `.`, is always a file, so `@./reviewer` reaches a file of
-an agent's name. Pasted text, lines that start with `/` or `!`, an agent's own conversation, `servo run`, and
-`servo session send` have no agent mentions.
+- The name has to match in full and in the same case.
+- Punctuation that ends the word is left out, so `@reviewer, check it` works.
+- A name in quotes, or one with a `/` or a `.`, is always a file, so `@./reviewer` reaches
+  a file of an agent's name.
+
+There are no agent mentions in pasted text, lines that start with `/` or `!`, an agent's own
+conversation, `servo run`, and `servo session send`.
 
 ## Settings
 

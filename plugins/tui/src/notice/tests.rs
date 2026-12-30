@@ -75,3 +75,21 @@ fn a_line_takes_the_tone_of_the_surfaces_theme() {
     assert!(line.starts_with(&palette.ansi(Role::Alert)), "{line:?}");
     assert_ne!(palette.ansi(Role::Alert), sixteen().ansi(Role::Alert));
 }
+
+#[test]
+fn a_session_of_another_machine_is_opened_again_over_there() {
+    let (plain, id) = (Palette::none(), SessionId::from("01H".to_owned()));
+    let mini = Machine::new("mini");
+    assert_eq!(
+        resume(&plain, &id, Some(&mini)),
+        "Resume with: servo --on mini -r 01H"
+    );
+    assert_eq!(
+        come_back(&plain, "Detached.", &id, Some(&mini)),
+        "Detached. Come back with: servo --on mini -r 01H"
+    );
+    assert_eq!(
+        come_back(&plain, "Detached.", &id, None),
+        "Detached. Come back with: servo session resume 01H"
+    );
+}

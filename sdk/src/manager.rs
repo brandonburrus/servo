@@ -290,6 +290,11 @@ pub struct CreateOpts {
     /// The host deletes them, not [`SessionHandle::close`]: `servo run` as it exits,
     /// and otherwise the next Servo a person starts.
     pub unsaved: bool,
+    /// What a plugin opens it for, in a word that the plugin chose. It has the
+    /// [commands for that](crate::Command::purpose), which no other session has.
+    pub purpose: Option<String>,
+    /// Whether it may not write to its project, where the sandbox can hold it to that.
+    pub read_only: bool,
     /// How the session is opened.
     pub open: OpenOptions,
 }
@@ -336,12 +341,39 @@ impl CreateOpts {
         self
     }
 
+    /// The same options, for a session that is opened for `purpose`.
+    #[must_use]
+    pub fn with_purpose(mut self, purpose: Option<String>) -> Self {
+        self.purpose = purpose;
+        self
+    }
+
+    /// The same options, for a session that only reads where that can be enforced.
+    #[must_use]
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
     /// The same options, opened with `open`.
     #[must_use]
     pub fn with_open(mut self, open: OpenOptions) -> Self {
         self.open = open;
         self
     }
+}
+
+/// What came of trying to reach a machine again that the connection was lost to.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Reconnected {
+    /// The session is open again, with everything it did meanwhile. It is a new one with
+    /// another ID when nobody had written in it, since nothing keeps such a session.
+    Opened(Opened),
+    /// The machine did not answer. It can later.
+    NotYet,
+    /// What connects to it has to ask the person something, such as a passphrase.
+    Asks,
 }
 
 /// Where a session belongs before its first prompt is sent.
@@ -1179,6 +1211,20 @@ pub trait SessionControl: Send + Sync + 'static {
         let _ = session;
         Ok(Placed::Kept { note: None })
     }
+    /// Whether the sessions are on another machine, and the connection to it was lost. They
+    /// go on there.
+    fn is_cut_off(&self) -> bool {
+        false
+    }
+    /// Reach that machine again, and open the session `id` from there.
+    ///
+    /// With `may_ask` the terminal has been given up, so that what connects can ask the
+    /// person something in it. Without that nothing may be read from it or written to it.
+    /// An error means that trying again is no use.
+    async fn reconnect(&self, id: &SessionId, may_ask: bool) -> Result<Reconnected> {
+        let _ = (id, may_ask);
+        Ok(Reconnected::NotYet)
+    }
     /// The process that holds a stored session open, if any.
     ///
     /// The answer is a probe of the session's lock that never waits, so it is
@@ -1234,6 +1280,14 @@ pub trait SessionSurfaces: Send + Sync + 'static {
     fn model_names(&self, cwd: &Path) -> crate::ModelNames {
         let _ = cwd;
         crate::ModelNames::default()
+    }
+    /// The branch that the folder `cwd` of a session on another [machine](crate::Machine) is
+    /// on, as far as that is known. It answers at once, so a frontend can ask in its loop.
+    ///
+    /// For a session of this machine a frontend looks itself.
+    fn branch(&self, cwd: &Path) -> Option<String> {
+        let _ = cwd;
+        None
     }
     /// The slash commands of the plugins an open session loaded.
     ///

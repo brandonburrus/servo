@@ -10,6 +10,7 @@ use servo_agent_sdk::{
 };
 
 use crate::files;
+use crate::remind::{EVERY, MOST};
 use crate::store::{Entry, Key, Scope};
 
 /// The most notes that a session changes.
@@ -33,6 +34,12 @@ struct Kept {
     changed: usize,
     /// The digest of each note as this session saw it last.
     seen: BTreeMap<String, String>,
+    /// The requests to the model since the start, a save, or a reminder.
+    #[serde(default)]
+    requests: usize,
+    /// How many reminders it had.
+    #[serde(default)]
+    reminded: usize,
     #[serde(default, flatten)]
     start: Start,
 }
@@ -170,7 +177,35 @@ impl Sessions {
     }
 
     pub(crate) fn count_change(&self, session: &dyn SessionOps) {
-        self.keep(session, |kept| kept.changed += 1);
+        self.keep(session, |kept| {
+            kept.changed += 1;
+            kept.requests = 0;
+        });
+    }
+
+    /// The model was asked once more. It is written down only until a reminder is due, which
+    /// is a few small writes in a session.
+    pub(crate) fn asked(&self, session: &dyn SessionOps) {
+        let due = self.with(session, |state| {
+            state.kept.requests >= EVERY || state.kept.reminded >= MOST
+        });
+        if !due {
+            self.keep(session, |kept| kept.requests += 1);
+        }
+    }
+
+    /// Whether a reminder is due, which is then taken as given.
+    pub(crate) fn reminds(&self, session: &dyn SessionOps) -> bool {
+        let due = self.with(session, |state| {
+            state.kept.requests >= EVERY && state.kept.reminded < MOST
+        });
+        if due {
+            self.keep(session, |kept| {
+                kept.requests = 0;
+                kept.reminded += 1;
+            });
+        }
+        due
     }
 
     /// Note what the call `call` did, for its result in the log.

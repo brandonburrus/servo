@@ -5,11 +5,14 @@ order: 30
 ---
 
 Servo ships its core behavior as plugins. The default build links twenty-nine:
-`core`, `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`,
-`agents`, `btw`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
-`workflows`, `memory`, `reflection`, `search`, `canvas`, `github`, `auto_merge`, `goals`,
-`mcp`, `budgeting`, `hooks`, `reviewer`, and `automations`. A build can leave out the terminal
-interface, and another surface can link its own frontend in its place.
+
+`core`, `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`, `agents`,
+`btw`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`, `workflows`, `memory`,
+`reflection`, `search`, `canvas`, `github`, `auto_merge`, `goals`, `mcp`, `budgeting`, `hooks`,
+`reviewer`, and `automations`.
+
+A build can leave out the terminal interface, and another surface can link its own frontend in its
+place.
 
 ## Load order
 
@@ -128,7 +131,7 @@ These plugins have settings of their own. Any other key in their blocks is an er
 | [`voice`](/reference/configuration/plugin-settings/#voice) | `language`, `record`, `max_recording_s` |
 | [`context_files`](/reference/configuration/plugin-settings/#context_files) | `files`, `read_nested`, `max_context_read_tokens`, `max_context_read_lines`, `rule_files`, `instruction_files` |
 | [`skills`](/reference/built-in-plugins/skills/#configuration) | `global_dirs`, `project_dirs` |
-| [`memory`](/reference/configuration/plugin-settings/#memory) | `approve` |
+| [`memory`](/reference/configuration/plugin-settings/#memory) | `approve`, `remind` |
 | [`reflection`](/reference/configuration/plugin-settings/#reflection) | `auto`, `model`, `every_minutes`, `idle_hours`, `day_cost` |
 | [`search`](/reference/configuration/plugin-settings/#search) | `strategy`, `tavily`, `firecrawl`, `exa`, `searxng`, `page_service` |
 | [`github`](/reference/configuration/plugin-settings/#github) | `repo`, `include_body` |

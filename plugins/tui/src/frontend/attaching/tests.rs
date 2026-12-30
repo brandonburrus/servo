@@ -139,3 +139,15 @@ fn files_refused_for_one_reason_share_a_warning() {
         ]
     );
 }
+
+/// A picture comes from the machine that the person sits at, whose own rules hold for it.
+#[tokio::test]
+async fn a_file_for_another_machine_is_looked_for_on_this_one() {
+    let session = crate::agents::fake::FakeTree::of([]);
+    *session.cwd.lock().expect("not poisoned") = Some("/work/project".into());
+    assert_eq!(places(&*session, None).folder, Some("/work/project".into()));
+    let mini = Machine::new("mini").with_read_denied(vec!["/home/ada/.ssh".into()]);
+    let there = places(&*session, Some(&mini));
+    assert_eq!(there.folder, None);
+    assert_eq!(there.denied, Some(vec!["/home/ada/.ssh".into()]));
+}

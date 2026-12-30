@@ -5,12 +5,16 @@ order: 32
 ---
 
 `servo usage` adds up what your sessions used, also the ones you
-[deleted](#deleted-sessions). It reads the summary saved beside each session's log while it still
-describes that log, and the log itself otherwise, prices the tokens at the prices in force (the ones in your config, else
-the [models.dev](https://models.dev) catalog's), and prints a table with a row
-for each UTC day and model. It never contacts a provider. The
-[`budgeting`](/reference/built-in-plugins/budgeting/) plugin produces the
-report, so it needs that plugin on.
+[deleted](#deleted-sessions), and prints a table with a row for each UTC day and model.
+It never contacts a provider.
+
+- **Tokens** come from the summary saved beside each session's log while it still
+  describes that log, and from the log itself otherwise.
+- **Prices** are the ones in force: the ones in your config, else the
+  [models.dev](https://models.dev) catalog's.
+
+The [`budgeting`](/reference/built-in-plugins/budgeting/) plugin produces the report, so
+it needs that plugin on.
 
 ## Synopsis
 
@@ -111,8 +115,8 @@ TOTAL                            4      4         37,300  3,300   22,400      - 
 | `TURNS` | Turns that sent at least one request in this row. |
 | `REQUESTS` | Model requests, one for each round trip; a retry is not another. The summaries a [compaction](/reference/built-in-plugins/compaction/) asked for are counted here and in no turn. |
 | `INPUT`, `OUTPUT` | Tokens the provider reported for the replies. `INPUT` is the whole prompt, including any tokens read from or written to a prompt cache, and `COST` prices those at their own cache rates. |
-| `CACHE READ`, `CACHE WRITE` | Tokens the providers reported as read from, and written to, their prompt cache. They are parts of `INPUT`, not additions to it. `-` when no request in the row reported the figure, which is what a provider that does not report its cache looks like. A reported zero is shown as `0`. |
-| `HIT RATE` | `CACHE READ` as a share of `INPUT`, shown as a percentage to one decimal (`72.9%`), counting only the requests that reported cache reads, so a request whose provider reports no cache figure is left out of both sides. `-` when no request in the row reported one. |
+| `CACHE READ`, `CACHE WRITE` | Tokens the providers reported as read from, and written to, their prompt cache. They are parts of `INPUT`, not additions to it. A reported zero is `0`. `-` means that no request in the row reported the figure. |
+| `HIT RATE` | `CACHE READ` as a share of `INPUT`, as a percentage to one decimal (`72.9%`). Only requests that reported cache reads count, on both sides. `-` when no request in the row reported one. |
 | `COST` | USD at the prices in force now: four decimals under a dollar, two from a dollar up. `-` when the model has no known price. |
 
 The `TOTAL` row adds the rows, and its `HIT RATE` is worked out over every
@@ -150,11 +154,20 @@ Each note is one line, and appears only when it applies.
 | Note | Meaning |
 |---|---|
 | `A turn that sent requests on more than one day or model is counted in each row, so TURNS adds up to more than the total.` | The rows add up to more turns than the `TOTAL` row. |
-| `1 request used a model with no known price; its cost is not counted` | The model has no price in your config and none in the catalog, or no catalog is cached, so its tokens are in the table and its cost is not. With several, `<n> requests used models with no known price; their cost is not counted`. |
-| `1 request recorded no token usage, so its tokens and cost are not counted` | The reply came back reporting zero tokens in and out, which an endpoint that does not report usage does. With several, `<n> requests recorded no token usage, so their tokens and cost are not counted`. A request that was cut off is not one of these. |
+| `1 request used a model with no known price; its cost is not counted` | The model has no price in your config and none in the catalog, or no catalog is cached. Its tokens are in the table and its cost is not. |
+| `1 request recorded no token usage, so its tokens and cost are not counted` | The reply came back reporting zero tokens in and out, which an endpoint that does not report usage does. A request that was cut off is not one of these. |
 | `14 requests were cut off. Their $0.3800 is an estimate.` | Part of the table is Servo's estimate, because a provider reports what a request used only when the reply ends. With an unknown price the note gives only the number. See [Requests that were cut off](#requests-that-were-cut-off). |
-| `1 session could not be read and is not counted: <id>` | A stored session's log could not be read (it is corrupt, or it is a symbolic link, which is not followed), so it is left out of every figure. With several, `<n> sessions could not be read and are not counted: <id>, <id>`, in id order. `usage/kept.jsonl` in place of an id is the file of [deleted sessions](#deleted-sessions), or some lines of it. |
+| `1 session could not be read and is not counted: <id>` | A stored session's log is corrupt, or it is a symbolic link, which is not followed. It is left out of every figure. `usage/kept.jsonl` in place of an id is the file of [deleted sessions](#deleted-sessions), or some lines of it. |
 
+With several, the three notes about a price, token usage, and a session read:
+
+```text
+<n> requests used models with no known price; their cost is not counted
+<n> requests recorded no token usage, so their tokens and cost are not counted
+<n> sessions could not be read and are not counted: <id>, <id>
+```
+
+The ids are in id order.
 ### Requests that were cut off
 
 A request is cut off when you interrupt it, when its reply breaks off, or when it takes too
@@ -216,11 +229,16 @@ should check that the array is empty. The `total` of a report with no rows has
 
 ## Run through the model's bash tool
 
-A command the model runs through its `bash` tool (`SERVO_BASH` set) gets the
-same columns and the same JSON keys with the cache figures withheld.
-`CACHE READ`, `CACHE WRITE`, and `HIT RATE` show `-` (`cached_tokens`,
-`cache_write_tokens`, and `cache_hit_rate` are `null` in `--json`), and `COST`
-prices every input token at the input rate, as if no provider had reported its
+A command the model runs through its `bash` tool (`SERVO_BASH` set) gets the same columns
+and the same JSON keys with the cache figures withheld:
+
+| Column | JSON key | Value |
+|---|---|---|
+| `CACHE READ` | `cached_tokens` | `-`, or `null` in `--json` |
+| `CACHE WRITE` | `cache_write_tokens` | `-`, or `null` in `--json` |
+| `HIT RATE` | `cache_hit_rate` | `-`, or `null` in `--json` |
+
+`COST` prices every input token at the input rate, as if no provider had reported its
 cache.
 
 From your terminal you see every figure above. The model reads what its commands
@@ -232,12 +250,25 @@ rate, or a cost that fell with hits, would show it.
 | Exit | Meaning |
 |---|---|
 | `0` | The report printed, including a report with nothing in it, and a report that skipped a session it could not read. |
-| `2` | `--session` names no session or more than one, `--since` is not a date, the `budgeting` plugin is off, an option is unknown, `--session` or `--since` is repeated, `--here` is given with `--session`, or the one session asked for has a log that cannot be read. |
+| `2` | The command was given something it cannot use (see below), or the `budgeting` plugin is off. |
 
-A stored session whose log cannot be read is skipped in an aggregate, because
-the rest of the store is still worth reporting. Each one is a `warning:` line on
-stderr (sessions written by a newer Servo share one line), an entry in `skipped_sessions` in the JSON, and a note under the table,
-so a script reading stdout alone can tell that the figures are an undercount.
+Exit code `2` covers these mistakes:
+
+- `--session` names no session or more than one, or the one session asked for has a log
+  that cannot be read;
+- `--since` is not a date;
+- `--session` or `--since` is repeated;
+- `--here` is given with `--session`;
+- an option is unknown.
+
+A stored session whose log cannot be read is skipped in an aggregate, because the rest of
+the store is still worth reporting. A script reading stdout alone can tell that the
+figures are an undercount, because each skipped session is named in:
+
+- a `warning:` line on stderr (sessions written by a newer Servo share one line);
+- an entry in `skipped_sessions` in the JSON;
+- a note under the table.
+
 The report still exits `0`:
 
 ```text

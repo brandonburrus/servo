@@ -16,7 +16,8 @@ through the interactive terminal session surface.
 |---|---|
 | `-c <key>=<value>` | Set a config key for this invocation only; repeatable, and placed before the command. Never written to a file. See [one-run overrides](/reference/commands/config/#one-run-overrides-with--c). |
 | `--cwd <dir>` | Run as if Servo had been started in `<dir>`. See [Run in another folder](#run-in-another-folder). |
-| `-r`, `--resume [<session>]` | With no command, open a session that is running or saved in the terminal instead of a new one. `<session>` is an id or words from a title, after a space or `=`; without it, a session running in this checkout or [another worktree](/reference/commands/session/#which-sessions-are-here) of the repository, else the latest one you started. The same operation as [`servo session resume`](/reference/commands/session/#servo-session-resume-session). |
+| `--on <machine>` | With no command, open a session on another machine over SSH. Needs `-r` or `--cwd`. See [Open a session on another machine](#open-a-session-on-another-machine). |
+| `-r`, `--resume [<session>]` | With no command, open a session that is running or saved in the terminal instead of a new one. The same operation as [`servo session resume`](/reference/commands/session/#servo-session-resume-session). See [Which session --resume opens](#which-session---resume-opens). |
 | `-s`, `--sessions` | With no command, open the list of sessions instead of a new one. Only `--cwd` and `-c` go with it. See [Open the list of sessions](#open-the-list-of-sessions). |
 | `-p`, `--prompt <text>` | With no command, open the terminal and send `<text>` as if you had typed it there. See [Open with a first message](#open-with-a-first-message). |
 | `-P`, `--permissions <mode>` | With no command, start the interactive session in permission mode `all`, `auto`, or `manual`. See [permission modes](/docs/use/permissions/#choose-what-happens-to-everything-else). |
@@ -39,6 +40,12 @@ opens, and `/new` goes back to the config. `--simple` holds until you leave Serv
 Before a command they are a usage error, exit `2`; for a headless run, write them
 after `run`. `--name` is for the terminal only.
 
+### Which session --resume opens
+
+`<session>` is an id or words from a title, after a space or `=`. Without it, Servo opens a
+session running in this checkout or
+[another worktree](/reference/commands/session/#which-sessions-are-here) of the repository,
+else the latest one you started.
 ## Short flags
 
 A short flag means the same in every command that has it: `-j` is always `--json`, and `-y`
@@ -56,10 +63,14 @@ A flag that loosens what a run may do, such as `--allow` or `--trust`, has no sh
 
 ## Tables in a narrow terminal
 
-A table keeps to the width of your terminal. Long titles, branches, and folders are cut with
-`…`, and a session id is shortened to its first 12 characters, which every command accepts in
-place of the whole id. A description takes at most two lines. Columns that do not fit are left out, and a line below the table names
-them. In a very narrow window, each row becomes a block with one line for each column.
+A table keeps to the width of your terminal:
+
+- Long titles, branches, and folders are cut with `…`.
+- A session id is shortened to its first 12 characters, which every command accepts in
+  place of the whole id.
+- A description takes at most two lines.
+- Columns that do not fit are left out, and a line below the table names them.
+- In a very narrow window, each row becomes a block with one line for each column.
 
 Piped output is never cut. Use `--json` for a script.
 
@@ -144,6 +155,27 @@ The terminal shows a line about it below the prompt field until you leave, and
 `servo run` prints the line once on stderr. Nothing is saved, so the next start is
 back to normal. From a `bash` call in a session it is refused.
 
+## Open a session on another machine
+
+```sh
+servo --on mini -r                      # the latest session there
+servo --on mini -r "login test"         # one by its id or title
+servo --on mini --cwd ~/code/app        # a new one in that folder
+```
+
+`<machine>` is what `ssh` takes, such as `mini` or `me@mini.local`. Servo has to be installed on both
+machines. See [Working on Another Machine](/docs/use/ssh/) for what happens where.
+
+- `--cwd <dir>` is a folder there. A relative path starts at the home folder there, and a path below
+  your home folder means the same path below that one. It is refused with a session you name.
+- `--model`, `--effort`, `--permissions`, `--prompt`, `--attach`, `--name`, `--worktree`, and `--base` work
+  as they do without `--on`. `--attach` takes files of this machine.
+- `-c` takes only `theme` and `tui` keys, since every other setting is the other machine's.
+
+It exits `2` with `--fork`, `--agent`, `--read-only`, `--simple`, `--sessions`, or a command after it, and
+`1` when the machine cannot be reached, has no Servo, has one that this one cannot attach to, or
+has no session to resume.
+
 ## Run in another folder
 
 ```sh
@@ -204,18 +236,22 @@ those.
 
 ## Aliases
 
-Wherever a command lists, `list` works as well as `ls`: `servo session list`,
-`servo skill list`, `servo workflow list`, `servo memory list`, `servo mcp list`, `servo plugin list`, `servo secret list`,
-and `servo config list`. `servo secret rm`, `servo mcp rm`, and `servo memory rm` also answer to
-`remove` and `delete`. Each command's help names its aliases, and
-`servo help <command> <alias>` opens the page of the spelling it stands for.
+Two sets of commands have other spellings:
+
+| Alias | Works for |
+|---|---|
+| `list`, for `ls` | `servo session list`, `servo skill list`, `servo workflow list`, `servo memory list`, `servo mcp list`, `servo plugin list`, `servo secret list`, `servo config list` |
+| `remove` and `delete`, for `rm` | `servo secret rm`, `servo mcp rm`, `servo memory rm` |
+
+Each command's help names its aliases, and `servo help <command> <alias>` opens the page of
+the spelling it stands for.
 
 The slash commands that list take `list` too. `/jobs` does not take `ls`: use
 `/jobs list`, or `/jobs` on its own.
 
 ## Related
 
-- [Leaving a Session Running](/docs/use/detach/)
+- [Leave a Session Running](/docs/use/detach/)
 - [Installation](/docs/install/)
 - [Set Up a Model Provider](/docs/setup-provider/)
 - [Configuration reference](/reference/configuration/)
