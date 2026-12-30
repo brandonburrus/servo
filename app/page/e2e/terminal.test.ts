@@ -209,7 +209,8 @@ test("a zoomed window draws its letters as fine as the screen can, and selects w
     app.shell.menu("zoom-in");
     const zoom = await app.until("it is zoomed", () => {
       const now = Number(document.querySelector<HTMLElement>(".sv")!.style.getPropertyValue("--zoom"));
-      return now > 1 && now;
+      // The first step alone is 1.1.
+      return now > 1.1 && now;
     });
     await wait(300);
     expect(await fine()).toBeCloseTo(zoom, 1);
