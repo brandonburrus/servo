@@ -125,7 +125,7 @@ header>.narrow{display:none!important}
 .half{flex:1;min-width:0;overflow-x:auto;overflow-y:hidden}.half.after{border-left:1px solid var(--hair)}
 .ln.gap{color:var(--dim);cursor:default;background:var(--well)}.ln.gap .n{cursor:default}.ln.gap .n:hover{color:var(--dim)}
 .ln.gap.more{width:100%;box-sizing:border-box;height:21px;border-radius:0;text-align:left;cursor:pointer;background:color-mix(in srgb,var(--c2) 13%,transparent)}.ln.gap.more:hover,.ln.gap.more:focus-visible{color:var(--ink);background:color-mix(in srgb,var(--c2) 22%,transparent)}
-.unfl{position:sticky;left:0;display:flex;min-width:0;max-width:100%}.unfl .n{display:flex!important;align-items:center;justify-content:flex-end;cursor:pointer!important;color:inherit!important}.unfl .fn{margin-left:1.5em;opacity:.75}
+.unfl{position:sticky;left:0;display:flex;min-width:0;max-width:100%}.unfl .n{display:flex!important;align-items:center;justify-content:flex-end;cursor:pointer!important;color:inherit!important}.unfl>*{white-space:nowrap}.unfl>:not(.fn){flex:none}.unfl .fn{min-width:0;margin-left:1.5em;opacity:.75}
 .ln.lack{height:21px;background:var(--well);opacity:.6;cursor:default}
 .ln .n{height:21px;padding:0;user-select:none;-webkit-user-select:none}
 .ln{-webkit-user-select:none}.ln.s{box-shadow:none}
@@ -181,3 +181,5 @@ span.tx.why:hover{background:none}
 .full .tls{display:none}.full .sv{--clear:12px}
 .tls{display:flex;flex:none;width:max(90px/var(--zoom) - 38px,0px);height:0;align-items:center;gap:calc(8px/var(--zoom))}
 .tls .tl{flex:none;width:calc(12px/var(--zoom));height:calc(12px/var(--zoom));position:relative;left:calc(26px/var(--zoom) - 26px)}
+/* `.crumb` says how it is laid out, which would keep the project's name in a narrow conversation, where the title needs the room. */
+@container (max-width:520px){.crumb.hide-s{display:none!important}}

@@ -77,7 +77,14 @@ export class TauriHost implements Host {
   picks(heard: (name: string) => void) {
     // Only what this window is told, and not what another one is.
     void getCurrentWebviewWindow().listen<string>("picked", (it) => heard(it.payload));
-    window.addEventListener("focus", () => heard("active"));
+    // The page can have the focus already when the window gets it, and then hears nothing itself.
+    let last = 0;
+    const active = () => {
+      if (Date.now() - last > 500) heard("active");
+      last = Date.now();
+    };
+    window.addEventListener("focus", active);
+    void getCurrentWebviewWindow().listen("tauri://focus", active);
   }
   async look(heard: (look: Look) => void) {
     await getCurrentWebviewWindow().listen<Look>("look", (it) => heard(it.payload));
