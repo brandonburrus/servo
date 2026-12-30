@@ -2160,9 +2160,9 @@ dependencies = [
 
 [[package]]
 name = "keyring-core"
-version = "1.1.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "281c851dbae0de36d405299dd463126df4826dc32665c1314e931696b8cdee77"
+checksum = "b62474079ee378452204a211fd13a2ba8fe769f6e57505bdf6265cc60aa951a2"
 dependencies = [
  "log",
 ]
@@ -3677,9 +3677,9 @@ dependencies = [
 
 [[package]]
 name = "serde-saphyr"
-version = "3.1.0"
+version = "3.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5587fbafefea75483aab6909a20bb990d235b20b98e9d021e41c761cc9b38d02"
+checksum = "34d6267b8456f3b735f8b11b9ac358f269f18fddcc948ec588f0fa64cfc230fe"
 dependencies = [
  "annotate-snippets",
  "encoding_rs_io",
@@ -3854,6 +3854,7 @@ dependencies = [
  "servo-agent-plugin-memory",
  "servo-agent-plugin-reviewer",
  "servo-agent-plugin-sandbox",
+ "servo-agent-plugin-search",
  "servo-agent-plugin-secrets",
  "servo-agent-plugin-skills",
  "servo-agent-plugin-voice",
@@ -4242,6 +4243,21 @@ dependencies = [
  "insta",
  "libc",
  "regex",
+ "serde_json",
+ "servo-agent-sdk",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "servo-agent-plugin-search"
+version = "0.25.0"
+dependencies = [
+ "async-trait",
+ "jiff 1.1.1",
+ "reqwest 0.12.28",
+ "schemars 1.2.3",
+ "serde",
  "serde_json",
  "servo-agent-sdk",
  "tempfile",

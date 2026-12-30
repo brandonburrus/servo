@@ -399,6 +399,9 @@ pub(crate) fn prepare_from(
         .with_seeds(config.credential_values_from_env(&sources.env))
         .with_seeds(given_server_secrets(&sources.given_servers));
     redaction.withhold(config.secret_env_names());
+    let secret_env = plugins.contributions().secret_env();
+    redaction.withhold(secret_env.iter().cloned());
+    redaction.add_seeds(secret_env.iter().filter_map(|name| sources.env.get(name)));
     let home = sources
         .servo_home()
         .map(|home| crate::sessions::absolute_home(&home))

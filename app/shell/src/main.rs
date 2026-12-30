@@ -46,6 +46,8 @@ fn main() {
             let look = look::Look::load(app.handle());
             menu::set(app.handle(), &look)?;
             let window = look::window(app.handle())?;
+            look::corners(app.handle())?;
+            look.scale(&window);
             look.show(&window)?;
             look.color(app.handle());
             app.manage(std::sync::Mutex::new(look));
@@ -57,6 +59,10 @@ fn main() {
                 WindowEvent::CloseRequested { api, .. } if window.label() == look::MAIN => {
                     api.prevent_close();
                     let _ = window.hide();
+                }
+                // Full screen begins and ends with one.
+                WindowEvent::Resized(_) => {
+                    let _ = look::corners(window.app_handle());
                 }
                 WindowEvent::Destroyed => {
                     let (app, label) = (window.app_handle().clone(), window.label().to_owned());

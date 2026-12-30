@@ -185,6 +185,65 @@ pub fn add_provider<E: From<ConfigError>>(
     })
 }
 
+/// Set each of `settings`, a path below the block of `plugin` and its value, in the user
+/// config in one write.
+///
+/// # Errors
+///
+/// One of them is not a plugin's to set, the file cannot be read or written, or this build
+/// would refuse or ignore what the file then says.
+pub fn save_plugin_settings(
+    sources: &Sources,
+    plugin: &str,
+    settings: &[(Vec<String>, Value)],
+) -> Result<ConfigEdit, ConfigError> {
+    let is_plugin =
+        servo_agent_sdk::Manifest::is_valid_id(plugin) && !schema::is_reserved_root(plugin);
+    let is_free = |path: &[String]| {
+        path.first()
+            .is_some_and(|first| !edit::UNEDITABLE_PLUGIN_KEYS.contains(&first.as_str()))
+    };
+    if !is_plugin || !settings.iter().all(|(path, _)| is_free(path)) {
+        return Err(ConfigError::global(
+            format!("{plugin} cannot change these settings"),
+            "change them in the config file directly",
+        ));
+    }
+    let under = |path: &[String]| -> Vec<String> {
+        std::iter::once(plugin.to_owned())
+            .chain(path.to_vec())
+            .collect()
+    };
+    let edits: Vec<_> = settings
+        .iter()
+        .map(|(path, value)| {
+            let path = under(path);
+            let names: Vec<&str> = path.iter().map(String::as_str).collect();
+            (experimental::placed_path(&names), Some(value.clone()))
+        })
+        .collect();
+    let file = user_file(sources)?;
+    write::edit_keys_if(file, &edits, |_, after| {
+        check_user_settings(sources, file, after)?;
+        let none = Value::Object(serde_json::Map::new());
+        let applied = experimental::apply(sources, &none, after.clone(), file).value;
+        let holds = |(path, value): &(Vec<String>, Value)| {
+            let found = under(path)
+                .iter()
+                .try_fold(&applied, |at, name| at.get(name));
+            found == Some(value)
+        };
+        match settings.iter().all(holds) {
+            true => Ok(()),
+            false => Err(ConfigError::file(
+                file,
+                format!("would not have the settings of {plugin} apply"),
+                "run servo doctor to see what is ignored",
+            )),
+        }
+    })
+}
+
 /// Have new sessions start on `model`, which is `provider/model`, in one write, when `check`
 /// accepts the whole file that makes. Without an `effort` that is left to the model.
 ///

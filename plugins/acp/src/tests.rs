@@ -1118,6 +1118,23 @@ async fn a_question_without_forms_waits_for_who_can_answer() {
     );
 }
 
+/// An editor can show and keep what is typed in a form, so it never gets a secret.
+#[tokio::test]
+async fn a_question_for_a_secret_is_not_a_form() {
+    let mut talk = Talk::new(FORMS).await;
+    talk.open().await;
+    let mut asked = question();
+    asked["secret"] = json!(true);
+    asked["one_line"] = json!(true);
+    talk.block("3.0", Some("t1"), "live", asked).await;
+    let answer = talk.servo.heard("session.answer").await;
+    assert!(
+        answer["params"].to_string().contains("unavailable"),
+        "{answer}"
+    );
+    assert!(!talk.editor.is_told("elicitation/create"));
+}
+
 /// Nobody could tell here if the page was read, so not even an editor with forms asks it.
 #[tokio::test]
 async fn a_question_with_a_page_waits_for_a_terminal() {

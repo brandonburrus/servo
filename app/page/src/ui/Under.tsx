@@ -1,5 +1,5 @@
 import type * as Servo from "servo-protocol";
-import { type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { choicesOf, linesOf, wantsSearch } from "../model/listing";
@@ -8,11 +8,14 @@ import { isShell } from "../model/typed";
 import { MODES, cost, effortName } from "../model/words";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";
 import { ModelCard } from "./ModelCard";
+import { Heading, More, Search, useLit } from "./menus";
 
 interface Option {
   id: string;
   name: string;
   icon?: ReactNode;
+  /** Whose logo stands beside the name of its group. */
+  provider?: string;
   about?: string;
   group?: string | undefined;
   isRare?: boolean;
@@ -51,24 +54,6 @@ const EDGE = 10;
 /** How high the field over a long list is. */
 const FIND = 44;
 
-/** The field over a menu with many choices. */
-export const Search = ({ field, label, words, set }: {
-  field: RefObject<HTMLInputElement | null>; label: string; words: string; set: (words: string) => void;
-}) => (
-  <label className="well mfind">
-    <Icon of="FIND" />
-    <input
-      ref={field} type="text" aria-label={`Search: ${label}`} placeholder="Search" spellCheck={false} autoComplete="off" autoCorrect="off"
-      value={words} onChange={(event) => set(event.target.value)}
-    />
-  </label>
-);
-
-/** The line that opens the rest of a group. */
-export const More = ({ count, open }: { count: number; open: () => void }) => (
-  <button type="button" className="opt more1" onClick={open}><Icon of="DOWN" />{count} more</button>
-);
-
 export function Under({ at, desk, place, offers, load }: {
   at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; load: () => void;
 }) {
@@ -78,7 +63,7 @@ export function Under({ at, desk, place, offers, load }: {
   const [spot, setSpot] = useState<{ isBelow: boolean; style: CSSProperties }>({ isBelow: false, style: { bottom: 0 } });
   const menu = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
-  const [pointed, setPointed] = useState<string | null>(null);
+  const { lit, setLit, lights } = useLit();
   const search = useRef<HTMLInputElement>(null);
   const [words, setWords] = useState("");
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
@@ -86,7 +71,7 @@ export function Under({ at, desk, place, offers, load }: {
     if (kind === "Model" && hasNone) return desk.setUp(at);
     const next = open === kind ? null : kind;
     setOpen(next);
-    setPointed(null);
+    setLit(null);
     setWords("");
     setOpened(new Set());
     if (next) setLast(next);
@@ -101,7 +86,7 @@ export function Under({ at, desk, place, offers, load }: {
     calls.current = asked.calls;
     setOpen(asked.kind);
     setLast(asked.kind);
-    setPointed(null);
+    setLit(null);
     setWords("");
     setOpened(new Set());
     if (asked.kind === "Model") load();
@@ -122,7 +107,7 @@ export function Under({ at, desk, place, offers, load }: {
     switch (kind) {
       case "Model":
         return choicesOf(offers?.providers ?? [], current, (it) => it.display_name ?? it.name).map((it) => ({
-          ...it, icon: <Logo provider={it.provider} size={15} />, isOn: it.id === current,
+          ...it, isOn: it.id === current,
           pick: () => void at.set({ model: it.id }).then(load),
         }));
       case "Effort":
@@ -168,7 +153,8 @@ export function Under({ at, desk, place, offers, load }: {
   const hasSearch = last === "Model" && wantsSearch(all);
   const lines = linesOf(all, hasSearch ? words : "", opened);
   useEffect(() => {
-    if (open) search.current?.focus({ preventScroll: true });
+    // The arrows go on from here.
+    if (open) (search.current ?? menu.current)?.focus({ preventScroll: true });
   }, [open, hasSearch]);
   const keys = (event: KeyboardEvent) => {
     const by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
@@ -206,30 +192,33 @@ export function Under({ at, desk, place, offers, load }: {
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [open, lines.length, width]);
-  const seen = open === "Model" ? all.find((it) => it.id === pointed) : undefined;
+  const seen = open === "Model" ? all.find((it) => it.id === lit) : undefined;
   return (
     <>
       {open && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setOpen(null)} />}
       <div
         ref={menu}
         className={`glass pop ${last === "Project" ? (spot.isBelow ? "tr" : "brt") : spot.isBelow ? "tl2" : "bl"} ${open ? "on" : ""}`}
-        role="group" aria-label={last} inert={!open}
-        onMouseLeave={() => setPointed(null)} onKeyDown={keys}
+        role="group" aria-label={last} inert={!open} tabIndex={-1}
+        onMouseLeave={() => setLit(null)} onKeyDown={keys}
         style={{
           position: "absolute", width, ...spot.style,
-          boxSizing: "border-box", borderRadius: 16, zIndex: 3,
+          boxSizing: "border-box", borderRadius: 16, zIndex: 3, outline: "none",
         }}
       >
-        {hasSearch && <Search field={search} label="Model" words={words} set={setWords} />}
-        <div className="opts">{lines.map((line) => "more" in line ? (
-          <More key={`more ${line.of}`} count={line.more} open={() => setOpened(new Set([...opened, line.of]))} />
+        {hasSearch && <Search field={search} label="Model" words={words} set={(to) => { setWords(to); setLit(null); }} />}
+        <div className="opts lit1">{lines.map((line) => "more" in line ? (
+          <More
+            key={`more ${line.of}`} count={line.more} isLit={lit === `more ${line.of}`} lights={lights(`more ${line.of}`)}
+            open={() => setOpened(new Set([...opened, line.of]))}
+          />
         ) : (({ it, group }) => (
           <div key={it.id} style={{ position: "relative" }}>
             {it.isApart && <div className="sepl" />}
-            {group && <h3 className="mh">{group}</h3>}
+            {group && <Heading name={group} provider={it.provider} />}
             <button
-              type="button" className={`opt ${it.about ? "md2" : ""} ${seen === it ? "hov" : ""}`} aria-pressed={it.isOn}
-              onMouseEnter={() => setPointed(it.id)} onFocus={() => setPointed(it.id)}
+              type="button" className={`opt ${it.about ? "md2" : ""} ${it.provider ? "in" : ""} ${lit === it.id ? "hov" : ""}`} aria-pressed={it.isOn}
+              {...lights(it.id)}
               onClick={() => {
                 setOpen(null);
                 if (!it.isOn) it.pick();

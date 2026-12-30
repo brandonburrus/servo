@@ -1961,6 +1961,23 @@
       },
       "type": "object"
     },
+    "search": {
+      "additionalProperties": false,
+      "description": "Searches the web through a service you choose.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "secrets": {
       "additionalProperties": false,
       "description": "Keeps keys in your keychain and out of the transcript.",

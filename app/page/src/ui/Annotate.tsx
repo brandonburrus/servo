@@ -7,6 +7,7 @@ import { Problem } from "../model/server";
 import { spelled } from "../model/seen";
 import type icons from "../design/ui.json";
 import { Icon, Ui } from "./icons";
+import { zoomAt } from "./zoom";
 
 const TOOLS: [Tool, string, keyof typeof icons, string][] = [
   ["element", "Element", "square-dashed-mouse-pointer", "Click what you mean"], ["area", "Area", "square-dashed", "Drag over what you mean"],
@@ -109,9 +110,11 @@ export function Marking({ at, browser, leaf, tool, isReady }: {
   }, [tool, leaf.address]);
 
   const scroll = shot?.scroll ?? [0, 0];
+  // The page is not zoomed with the window. Everything in here is laid out in its sizes, and made smaller again.
+  const zoom = own.current ? zoomAt(own.current) : 1;
   const pointOf = (event: React.MouseEvent): Point => {
     const { left, top } = own.current!.getBoundingClientRect();
-    return [event.clientX - left, event.clientY - top];
+    return [(event.clientX - left) * zoom, (event.clientY - top) * zoom];
   };
   const onPage = ([x, y]: Point): Point => [x + scroll[0], y + scroll[1]];
   /** One question at a time, always about where the pointer is by then. */
@@ -177,7 +180,7 @@ export function Marking({ at, browser, leaf, tool, isReady }: {
   const mine = at.marks;
   return (
     <div
-      ref={own} className={`wmk ${tool}`} tabIndex={-1} role="group" aria-label="The page, to annotate"
+      ref={own} className={`wmk ${tool}`} style={zoom === 1 ? undefined : { width: `${zoom * 100}%`, height: `${zoom * 100}%`, transform: `scale(${1 / zoom})` }} tabIndex={-1} role="group" aria-label="The page, to annotate"
       onWheel={rolls} onMouseLeave={() => setHover(null)}
       onMouseMove={(event) => {
         if (about) return;
@@ -217,7 +220,7 @@ export function Marking({ at, browser, leaf, tool, isReady }: {
       {about?.kind === "element" && <div className="whov" style={placeOf(about.box, scroll, 3)} />}
       {about && (
         <Note
-          key={about.edits?.tag ?? pathOf([[about.box.x, about.box.y]])} about={about} isFull={browser.marks.isFull} style={boxPlace(about, scroll, own.current!)}
+          key={about.edits?.tag ?? pathOf([[about.box.x, about.box.y]])} about={about} isFull={browser.marks.isFull} style={boxPlace(about, scroll, own.current!, zoom)}
           add={(note) => void adds(about, note)} close={closes}
         />
       )}
@@ -226,13 +229,14 @@ export function Marking({ at, browser, leaf, tool, isReady }: {
 }
 
 /** Under what it is about, and over it when there is no room. */
-function boxPlace({ box, kind }: About, [left, top]: Point, { offsetWidth, offsetHeight }: HTMLElement): CSSProperties {
+function boxPlace({ box, kind }: About, [left, top]: Point, { offsetWidth, offsetHeight }: HTMLElement, zoom: number): CSSProperties {
+  const [wide, high] = [BOX.width * zoom, BOX.height * zoom];
   const room = kind === "draw" ? 18 : 12;
-  const x = box.x - left + box.width / 2 - BOX.width / 2;
+  const x = box.x - left + box.width / 2 - wide / 2;
   const under = box.y - top + box.height + room;
-  const over = box.y - top - room - BOX.height;
-  const y = under + BOX.height < offsetHeight ? under : over > 0 ? over : offsetHeight - BOX.height - 8;
-  return { width: BOX.width, left: Math.max(8, Math.min(offsetWidth - BOX.width - 8, x)), top: Math.max(8, y) };
+  const over = box.y - top - room - high;
+  const y = under + high < offsetHeight ? under : over > 0 ? over : offsetHeight - high - 8;
+  return { width: BOX.width, left: Math.max(8, Math.min(offsetWidth - wide - 8, x)), top: Math.max(8, y), ...(zoom === 1 ? {} : { transform: `scale(${zoom})`, transformOrigin: "0 0" }) };
 }
 
 function Note({ about, isFull, style, add, close }: {

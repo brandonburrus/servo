@@ -8,6 +8,7 @@ import { useStore } from "../model/store";
 import type icons from "../design/ui.json";
 import { MarkList, Marking, Tools, countOf } from "./Annotate";
 import { Icon, Ui } from "./icons";
+import { zoomAt } from "./zoom";
 import { MenuItem, useMenuKeys } from "./RowMenu";
 
 /** So long after something happened the place of the page can still move, as when the panel slides. */
@@ -199,7 +200,8 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
       }
       if (!covers && isCovered) setPicture(null);
       isCovered = covers;
-      const place = { x: goes ? OUT_OF_SIGHT : x, y, width, height, is_shown: isInView && hasPage && (!covers || isHeld) && width > 0 && height > 0 };
+      const zoom = zoomAt(div);
+      const place = { x: goes ? OUT_OF_SIGHT : x * zoom, y: y * zoom, width: width * zoom, height: height * zoom, is_shown: isInView && hasPage && (!covers || isHeld) && width > 0 && height > 0 };
       const now = JSON.stringify(place);
       if (now !== last) browser.place(leaf, place);
       last = now;
