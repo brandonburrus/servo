@@ -14,8 +14,12 @@ function inside() {
   let hasInput = false;
   addEventListener("input", (it) => (hasInput ||= it.isTrusted), true);
   addEventListener("submit", () => (hasInput = false), true);
+  /** What Servo itself put on the page. The page did not change by that. */
+  const ours = new WeakSet<Node>();
+  const isOurs = ({ addedNodes, removedNodes, target }: MutationRecord) =>
+    ours.has(target) || (addedNodes.length + removedNodes.length > 0 && [...addedNodes, ...removedNodes].every((it) => ours.has(it)));
   const watch = new MutationObserver((all) => {
-    changedAt = performance.now();
+    if (!all.every(isOurs)) changedAt = performance.now();
     for (const it of all) if (it.oldValue?.toLowerCase() === "password") were.add(it.target as Element);
   });
   watch.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true });
@@ -156,6 +160,15 @@ function inside() {
       styled(dot, { left: `${x + width + room - 12}px`, top: `${Math.max(y - room - 10, 2)}px` });
     }
   };
+  /** Something of Servo's over the page, which takes no clicks and is not read. */
+  const over = (position: string) => {
+    const it = document.createElement("div");
+    ours.add(it);
+    it.setAttribute("aria-hidden", "true");
+    return styled(it, { all: "initial", position, left: "0", top: "0", width: "0", height: "0", "z-index": "2147483647", "pointer-events": "none" });
+  };
+  let hit: HTMLElement | null = null;
+  let isBare = false;
   const ticks = () => {
     if (!host) return;
     if (!host.isConnected) document.documentElement.append(host);
@@ -294,9 +307,7 @@ function inside() {
         return;
       }
       const isNew = !host;
-      host ??= document.createElement("div");
-      host.setAttribute("aria-hidden", "true");
-      styled(host, { all: "initial", position: "absolute", left: "0", top: "0", width: "0", height: "0", "z-index": "2147483647", "pointer-events": "none" });
+      host ??= over("absolute");
       roots.set(host, roots.get(host) ?? host.attachShadow({ mode: "closed" }));
       const root = roots.get(host)!;
       root.replaceChildren();
@@ -325,9 +336,33 @@ function inside() {
     },
     /** Where the numbers of the pins are. */
     dots: () => pinned.flatMap(({ pin, parts }) => (parts[1]!.style.display === "none" ? [] : { tag: pin.tag, box: boxOf(parts[1]!) })),
-    /** Hide the pins for a picture that is not to have them. */
+    /** Hide the pins, and the mark of a click, for a picture that is not to have them. */
     pinsShown(isShown: boolean) {
-      host?.style.setProperty("visibility", isShown ? "visible" : "hidden");
+      isBare = !isShown;
+      for (const it of [host, hit]) it?.style.setProperty("visibility", isShown ? "visible" : "hidden");
+    },
+    /** Show the owner where Servo clicks, for a moment. */
+    clicks(x: number, y: number) {
+      hit?.remove();
+      const mine = over("fixed");
+      hit = mine;
+      if (isBare) mine.style.setProperty("visibility", "hidden");
+      const ring = styled(document.createElement("div"), {
+        position: "absolute", left: `${x - 18}px`, top: `${y - 18}px`, width: "36px", height: "36px", "box-sizing": "border-box", "border-radius": "50%",
+        border: "3px solid #12a594", background: "rgba(18,165,148,.16)",
+        "box-shadow": "0 0 0 2px #fff,0 0 0 3px rgba(0,0,0,.4),0 3px 12px rgba(0,0,0,.3),inset 0 0 0 1px rgba(255,255,255,.7)",
+      });
+      mine.attachShadow({ mode: "closed" }).append(ring);
+      document.documentElement.append(mine);
+      const easing = "cubic-bezier(.2,.8,.2,1)";
+      if (!matchMedia("(prefers-reduced-motion:reduce)").matches) {
+        ring.animate([{ opacity: 0, transform: "scale(1.7)" }, { opacity: 1, transform: "none" }], { duration: 160, easing });
+        ring.animate([{ opacity: 1 }, { opacity: 0 }], { delay: 1060, duration: 400, easing, fill: "forwards" });
+      }
+      setTimeout(() => {
+        mine.remove();
+        if (hit === mine) hit = null;
+      }, 1460);
     },
     describe: (it: Element) => {
       const name = it.id ? `#${it.id}` : it.classList[0] ? `.${it.classList[0]}` : "";

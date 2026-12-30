@@ -7,7 +7,7 @@
 
 use crate::{
     keys::{self, Refusal},
-    look::{self, Look, MAIN},
+    look::{self, Look, MAIN, SETTINGS},
 };
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
@@ -305,13 +305,20 @@ impl Panel {
     }
 }
 
-/// What the page tells the other one: the panel's the main window's, and the other way around. Both are
-/// Servo's own, and the shell reads nothing of it.
+/// What the page tells another one: the panel's and that of the settings the main window's, and the other
+/// way around. All are Servo's own, and the shell reads nothing of it.
 #[tauri::command]
 pub async fn pass_on(app: AppHandle, window: WebviewWindow, said: Value) -> Result<(), String> {
-    let to = if window.label() == QUICK { MAIN } else { QUICK };
-    app.emit_to(to, "told", said)
-        .map_err(|error| error.to_string())
+    let to: &[&str] = if window.label() == MAIN {
+        &[QUICK, SETTINGS]
+    } else {
+        &[MAIN]
+    };
+    for to in to {
+        app.emit_to(*to, "told", &said)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 /// How many sessions need the owner, and whether any works, on the item in the menu bar.

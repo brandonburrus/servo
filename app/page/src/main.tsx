@@ -11,6 +11,7 @@ import "./design/pulls.css";
 import "./design/inspector.css";
 import "./design/browser.css";
 import type { WebHost } from "./host/web";
+import { Keeper } from "./model/browser/keeper";
 import { Desk } from "./model/desk";
 import type { Host } from "./model/host";
 import { Looks } from "./model/look";
@@ -53,5 +54,6 @@ if (page !== null && !web) {
   web?.settles(host as WebHost, looks);
   root.render(<App desk={desk} place={place} looks={looks} shellAnswered={() => host.shellAnswered ?? true} />);
   if (host.panel) new Quick(desk, place, host.panel).start();
+  if (host.panel) new Keeper(desk, host.panel).start();
   void desk.start();
 }
