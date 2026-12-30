@@ -245,12 +245,12 @@ The `mcp` plugin adapts MCP servers: one command per server with tools as subcom
 
 ## System prompt
 
-Built by the prompt builder from ordered **prompt contributions**, each tagged `<plugin>.<id>` for the budget breakdown. The rendered result for a session with commands is the draft below. Its three sentences on how to work are the only rules in it.
+Built by the prompt builder from ordered **prompt contributions**, each tagged `<plugin>.<id>` for the budget breakdown. The rendered result for a session with commands is the draft below. Its five sentences on how to work are the only rules in it.
 
 ```text
 You are servo, a helpful coding agent.
 
-Keep going until the task is done, and check your work by running it. Do what was asked and no more. In your last message, say what changed and name anything you could not finish or check.
+Keep going until the task is done, and check your work by running it. Do what was asked and no more. Once what was asked works and your checks pass, stop: don't harden or polish it further. Put steps in one command when you don't need to read a result in between. In your last message, say what changed and name anything you could not finish or check.
 
 The commands below are installed on PATH for this session. Run them with the `bash` tool,
 and run `<name> --help` before first use.

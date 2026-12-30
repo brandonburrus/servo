@@ -55,7 +55,8 @@ const INTRODUCTION: &str = "You are servo, a helpful coding agent.";
 
 /// How to work. The rest of what a model does is left to the model.
 const HABITS: &str = "Keep going until the task is done, and check your work by running it. Do what was \
-asked and no more.";
+asked and no more. Once what was asked works and your checks pass, stop: don't harden or polish it \
+further. Put steps in one command when you don't need to read a result in between.";
 
 /// How a session ends, which a step of a workflow is told otherwise.
 const SUMMARY: &str =
