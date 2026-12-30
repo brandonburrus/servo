@@ -473,3 +473,15 @@ async fn a_goal_that_cannot_be_kept_is_worked_on_all_the_same() {
     );
     assert_eq!(world.goal().stands, Stands::Working);
 }
+
+#[tokio::test]
+async fn changes_at_the_same_time_are_all_written_down() {
+    let world = World::new();
+    let track = world.set(wish("x")).await;
+    std::thread::scope(|threads| {
+        for _ in 0..4 {
+            threads.spawn(|| (0..50).for_each(|_| track.update(|_| ())));
+        }
+    });
+    assert!(world.warned.lock().unwrap().is_empty());
+}

@@ -124,6 +124,8 @@ impl Hub {
 pub(crate) struct Track {
     pub(crate) ctx: SessionCtx,
     state: Mutex<State>,
+    /// Held while the goal is written, so that the newest is what stays.
+    keeping: Mutex<()>,
     changed: watch::Sender<u64>,
     /// Held while a claim is looked at, which takes a while.
     pub(crate) judging: tokio::sync::Mutex<()>,
@@ -166,6 +168,7 @@ impl Track {
         Self {
             ctx,
             state: Mutex::new(state),
+            keeping: Mutex::default(),
             changed: watch::Sender::new(0),
             judging: tokio::sync::Mutex::default(),
         }
@@ -199,12 +202,13 @@ impl Track {
 
     /// Change the goal, keep it, and have pages show it.
     pub(crate) fn update<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
-        let (out, goal) = {
-            let mut state = self.state();
-            let out = change(&mut state);
-            (out, state.goal.clone())
+        let out = change(&mut self.state());
+        let kept = {
+            let _keeping = lock(&self.keeping);
+            let goal = self.state().goal.clone();
+            self.keep(goal)
         };
-        if let Err(error) = self.keep(goal) {
+        if let Err(error) = kept {
             self.ctx.warn(
                 &format!("The goal couldn't be written down: {error}"),
                 "check the disk space and the permissions of the session's folder",
