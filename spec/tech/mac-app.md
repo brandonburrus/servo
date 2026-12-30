@@ -518,6 +518,11 @@ strikethrough, and `#123` as a link in a project on GitHub.
   over the whole window.
   - The page takes only shapes, texts, and their colors from the picture that mermaid makes, and builds its own elements from them. A link in it is only its text, and
     pictures and styles are left out.
+  - Its colors are those of the terminal ([ADR-0137](../adr/0137-servo-draws-the-kinds-the-renderer-does-not.md)): boxes and lines are gray, and the kind of a
+    node is in the color of its name. Steps are blue, decisions yellow, starts and ends green, databases teal, and other shapes violet. Members of
+    classes and entities have the colors of code, and words beside the lines that say how something went, such as `valid` or `404`, have theirs.
+    `drawing-tones.ts` has the same rules and words as `plugins/tui/src/diagram/`, so a change to one goes into the other. Colors that a diagram
+    brings along are left out, as in the terminal.
   - A search looks in the text of a diagram, which is shown while the search is at a place in it.
 - **HTML is shown as text**, and a picture from the network is a link. A page that the model read could
   otherwise have it load an address with something in it.
