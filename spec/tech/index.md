@@ -11,7 +11,7 @@ the topic that owns the contract you are changing.
 * [Provider APIs](provider-apis.md) - The built-in messages, responses, interactions, and generate_content encoders: how each carries the conversation, thinking, effort, caching, files, and structured answers, and when thinking can be sent back.
 * [GitHub Copilot](copilot.md) - The copilot plugin: Copilot's models and Copilot Fusion through GitHub's own runtime, how a conversation is kept and rebuilt, what reaches Servo from each Fusion step, sign-in, cost, and failures.
 * [Provider setup and backup models](provider-setup.md) - The guided setup, built-in provider presets, local server detection, key storage, the servo provider and /provider commands, the /model picker, and backup models.
-* [Executors and sandboxing](executors.md) - The Executor seam, the default `none` and `macos` executors, network policy and denial audit, and the planned Linux and Docker sandboxes.
+* [Executors and sandboxing](executors.md) - The Executor seam, the `none`, `macos`, and `linux` executors, network policy and denial audit, and the planned Docker sandbox.
 * [Sessions and storage](sessions.md) - Session filesystem layout, the authoritative event log, crash recovery and resume, and the SessionHandle API a frontend drives.
 * [Configuration](config.md) - Config layering, provider definitions, model resolution, environment overrides, and the keys only user config may set.
 

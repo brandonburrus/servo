@@ -1,0 +1,292 @@
+//! The view of the files that one command gets, as arguments of bubblewrap.
+//!
+//! The place that names a path most closely decides about it, so what is opened inside of a
+//! closed folder stays open, and the other way round.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::os::unix::fs::FileTypeExt as _;
+use std::path::{Path, PathBuf};
+
+use servo_agent_sdk::{SESSION_TMP_DIR, SSH_READABLE, SpawnSpec};
+
+use super::places::names_in;
+use crate::layout::{Layout, normalized};
+
+/// What every view starts from: all files to be read and none to be written, processes and
+/// devices of its own, and nothing of what the system keeps in `/run`, where its sockets are.
+///
+/// The kernel's settings in `/proc` belong to the user root, so a Servo that root runs could
+/// change them there, for the whole system.
+///
+/// Bubblewrap can put a command in a session of its own, which keeps it from the terminal.
+/// It would also keep a signal for the command's group from it, so the terminal is covered.
+pub(super) const ALWAYS: [&str; 31] = [
+    "--unshare-user",
+    "--unshare-pid",
+    "--unshare-ipc",
+    "--unshare-uts",
+    "--unshare-cgroup-try",
+    "--cap-drop",
+    "ALL",
+    "--ro-bind",
+    "/",
+    "/",
+    "--dev",
+    "/dev",
+    "--ro-bind",
+    "/dev/null",
+    "/dev/tty",
+    "--proc",
+    "/proc",
+    "--ro-bind-try",
+    "/proc/sys",
+    "/proc/sys",
+    "--ro-bind-try",
+    "/proc/sysrq-trigger",
+    "/proc/sysrq-trigger",
+    "--ro-bind-try",
+    "/proc/fs",
+    "/proc/fs",
+    "--ro-bind-try",
+    "/proc/acpi",
+    "/proc/acpi",
+    "--tmpfs",
+    "/run",
+];
+
+/// What of `/run` commands need: how names are looked up, and the programs of a NixOS.
+const OF_RUN: [&str; 7] = [
+    "/run/systemd/resolve/resolv.conf",
+    "/run/systemd/resolve/stub-resolv.conf",
+    "/run/NetworkManager/resolv.conf",
+    "/run/resolvconf/resolv.conf",
+    "/run/current-system",
+    "/run/booted-system",
+    "/run/opengl-driver",
+];
+
+/// The folders that a view starts without what the system has in them.
+const REPLACED: [&str; 2] = ["/run", "/tmp"];
+
+/// What a view does with a path and all below it. At the same path, the later one here wins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Kind {
+    /// Shown where the view would have nothing.
+    Shown,
+    /// Can be written. It is a mount, so it cannot be moved or removed itself.
+    Open,
+    /// Can be read only.
+    Fixed,
+    /// Can be neither read nor written.
+    Closed,
+}
+
+#[derive(Debug)]
+pub(super) struct View {
+    places: BTreeMap<PathBuf, Kind>,
+    /// Those that are open although a folder above them is closed.
+    through: BTreeMap<PathBuf, Kind>,
+    /// What is at `/tmp`, when the session has a folder for temporary files.
+    tmp: Option<PathBuf>,
+    scratch: Vec<PathBuf>,
+}
+
+impl View {
+    pub(super) fn new(
+        layout: &Layout,
+        spec: &SpawnSpec,
+        own_state: Option<&Path>,
+        online: bool,
+    ) -> Self {
+        let of_session = layout
+            .own_session
+            .as_ref()
+            .map(|session| session.join(SESSION_TMP_DIR));
+        let tmp = layout
+            .scratch
+            .iter()
+            .find(|folder| Some(*folder) == of_session.as_ref())
+            .or(layout.scratch.first());
+        let mut view = Self {
+            places: BTreeMap::new(),
+            through: BTreeMap::new(),
+            tmp: tmp.filter(|folder| folder.is_dir()).cloned(),
+            scratch: layout.scratch.clone(),
+        };
+        // Rarely in one of the folders replaced, but a checkout in `/tmp` is one to work in.
+        let known = layout.own_session.iter().chain(&layout.readable);
+        let known = known.chain(&layout.write_denied);
+        for path in known.chain([&normalized(&spec.cwd)]) {
+            if REPLACED.iter().any(|folder| path.starts_with(folder)) {
+                view.set(path, Kind::Shown);
+            }
+        }
+        let cache = layout.caches.own.as_ref();
+        for path in &layout.writable {
+            if Some(path) != cache && !layout.scratch.contains(path) {
+                view.set(path, Kind::Open);
+            }
+        }
+        for path in &layout.write_denied {
+            view.set(path, Kind::Fixed);
+        }
+        // A folder that holds one of these keeps its place, or another could be put there. A
+        // file or a link that is named is what it is about.
+        for path in &layout.write_denied_entries {
+            let open = view.nearest(path).is_some_and(|kind| kind == Kind::Open);
+            if open && path.is_dir() {
+                view.set(path, Kind::Open);
+            } else if open {
+                view.set(path, Kind::Fixed);
+            }
+        }
+        // The session's own worktree, inside of a home that is closed for writing.
+        if let Some(path) = &layout.own_folder {
+            view.set(path, Kind::Open);
+        }
+        for path in layout.protected.iter().chain(&layout.read_deny) {
+            view.set(path, Kind::Closed);
+        }
+        if let Some(ssh) = &layout.ssh {
+            for name in names_in(ssh) {
+                if name.ends_with(".pub") || SSH_READABLE.contains(&name.as_str()) {
+                    view.pass(&ssh.join(name), Kind::Fixed);
+                }
+            }
+        }
+        let cache = cache.filter(|_| online);
+        for path in layout.scratch.iter().chain(cache) {
+            view.pass(path, Kind::Open);
+        }
+        if let Some(own) = own_state {
+            view.pass(own, Kind::Open);
+        }
+        let socket = spec.env.iter().find(|(name, _)| name == "SERVO_SOCKET");
+        if let Some((_, socket)) = socket {
+            view.pass(&normalized(Path::new(socket)), Kind::Fixed);
+        }
+        view
+    }
+
+    /// Do this with `path`, unless something stronger is done with it already.
+    pub(super) fn set(&mut self, path: &Path, kind: Kind) {
+        // A mount would go where a link leads.
+        if path.parent().is_none() || !is_there(path) || path.is_symlink() {
+            return;
+        }
+        let place = self.places.entry(path.to_path_buf()).or_insert(kind);
+        *place = (*place).max(kind);
+    }
+
+    /// The same, whatever is closed above it.
+    fn pass(&mut self, path: &Path, kind: Kind) {
+        if is_there(path) && !path.is_symlink() {
+            self.through.insert(path.to_path_buf(), kind);
+        }
+    }
+
+    /// What the view does with `path`, when that is not what it does with every file.
+    pub(super) fn nearest(&self, path: &Path) -> Option<Kind> {
+        path.ancestors()
+            .find_map(|folder| self.through.get(folder).or(self.places.get(folder)))
+            .copied()
+    }
+
+    /// Cover each of these sockets that a command could reach. That a file can only be read
+    /// keeps nobody from connecting to it.
+    pub(super) fn cover_sockets(&mut self, sockets: &[PathBuf]) {
+        for socket in sockets {
+            let named = normalized(socket);
+            let own = self.scratch.iter().any(|folder| named.starts_with(folder));
+            let gone = REPLACED.iter().any(|folder| named.starts_with(folder))
+                && self.nearest(&named).is_none();
+            if !own && !gone && !self.through.contains_key(&named) {
+                self.set(&named, Kind::Closed);
+            }
+        }
+    }
+
+    /// The arguments for bubblewrap, up to the ones about the program.
+    pub(super) fn args(&self, online: bool) -> Vec<OsString> {
+        let mut args: Vec<OsString> = ALWAYS.map(OsString::from).to_vec();
+        if !online {
+            args.push("--unshare-net".into());
+        }
+        for path in OF_RUN {
+            args.extend(["--ro-bind-try", path, path].map(OsString::from));
+        }
+        match &self.tmp {
+            Some(folder) => args.extend(["--bind".into(), folder.into(), "/tmp".into()]),
+            None => args.extend(["--perms", "1777", "--tmpfs", "/tmp"].map(OsString::from)),
+        }
+        let mut places: Vec<(&PathBuf, Kind)> = self
+            .places
+            .iter()
+            .filter(|(path, _)| !self.is_below_closed(path))
+            .chain(&self.through)
+            .map(|(path, kind)| (path, *kind))
+            .collect();
+        places.sort_by_key(|(path, _)| (path.components().count(), *path));
+        let mut closed = Vec::new();
+        for (path, kind) in places {
+            match kind {
+                Kind::Open => args.extend(["--bind".into(), path.into(), path.into()]),
+                Kind::Shown | Kind::Fixed => {
+                    args.extend(["--ro-bind".into(), path.into(), path.into()]);
+                }
+                Kind::Closed if path.is_dir() => {
+                    // It can be passed through and not listed.
+                    args.extend(["--perms", "0111", "--tmpfs"].map(OsString::from));
+                    args.push(path.into());
+                    closed.push(path);
+                }
+                // Bubblewrap lets no device be opened that it binds this way, so this one
+                // refuses, which an empty file would not.
+                Kind::Closed => args.extend(["--ro-bind".into(), "/dev/null".into(), path.into()]),
+            }
+        }
+        // Last, because the places inside of one are made in it.
+        for folder in closed {
+            args.extend(["--remount-ro".into(), folder.into()]);
+        }
+        args
+    }
+
+    fn is_below_closed(&self, path: &Path) -> bool {
+        path.ancestors()
+            .skip(1)
+            .any(|folder| self.places.get(folder) == Some(&Kind::Closed))
+    }
+}
+
+fn is_there(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+/// The sockets with a name in the file system that a program has open.
+pub(super) fn named_sockets() -> Vec<PathBuf> {
+    let listed = std::fs::read("/proc/net/unix").unwrap_or_default();
+    sockets_in(&String::from_utf8_lossy(&listed))
+        .into_iter()
+        .filter(|path| {
+            path.symlink_metadata()
+                .is_ok_and(|found| found.file_type().is_socket())
+        })
+        .collect()
+}
+
+fn sockets_in(listed: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = listed
+        .lines()
+        .skip(1)
+        // Seven columns come before the name, which can hold spaces.
+        .filter_map(|line| line.find(" /").map(|at| PathBuf::from(&line[at + 1..])))
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+#[cfg(test)]
+mod tests;
