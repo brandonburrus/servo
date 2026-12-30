@@ -1,0 +1,37 @@
+WEBVTT
+
+00:00.400 --> 00:03.433
+Here's how to install Servo on macOS or Linux.
+
+00:03.900 --> 00:06.515
+Open a terminal, and run the install script.
+
+00:07.300 --> 00:11.150
+It downloads the newest release, checks that the file is intact,
+
+00:11.150 --> 00:14.190
+and puts Servo in a folder in your home directory.
+
+00:14.190 --> 00:15.399
+It never uses sudo.
+
+00:15.800 --> 00:20.130
+If that folder isn't on your PATH yet, the script prints a line to add it.
+
+00:20.130 --> 00:22.748
+Run that line, so your shell can find Servo.
+
+00:23.100 --> 00:26.250
+Then open a new terminal, and check that Servo runs.
+
+00:26.250 --> 00:27.336
+You'll see its version.
+
+00:27.700 --> 00:30.324
+Now go to one of your projects, and start Servo.
+
+00:31.300 --> 00:34.390
+The first time, it helps you set up a model provider.
+
+00:34.390 --> 00:36.072
+After that, you're ready to go.

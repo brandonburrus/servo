@@ -76,6 +76,96 @@ function initPage() {
     );
   }
 
+  /* ---------- Videos ---------- */
+  function setLoading(frame, loading) {
+    frame.toggleAttribute('data-loading', loading);
+    frame.setAttribute('aria-busy', String(loading));
+  }
+
+  /* Only the poster of the page's theme loads, so a theme change can start another one. */
+  function reflectPoster(link) {
+    if (!link.isConnected) return;
+    const poster = link.querySelector(`.doc-video-poster--${currentTheme()}`);
+    setLoading(link.parentElement, !poster.complete);
+  }
+
+  /* Both editions of a video are cut alike, so a theme change goes on at the same moment. */
+  function matchVideo(player, theme) {
+    const source = player.dataset[theme];
+    if (!source || player.getAttribute('src') === source) return;
+    const { currentTime, paused, ended, playbackRate } = player;
+    player.removeAttribute('poster');
+    setLoading(player.parentElement, true);
+    player.src = source;
+    player.addEventListener(
+      'loadedmetadata',
+      () => {
+        player.currentTime = currentTime;
+        player.playbackRate = playbackRate;
+        if (!paused && !ended) player.play().catch(() => {});
+      },
+      { once: true, signal },
+    );
+  }
+
+  function matchVideos(theme) {
+    for (const player of document.querySelectorAll('.doc-video-player')) matchVideo(player, theme);
+    for (const link of document.querySelectorAll('.doc-video-open')) reflectPoster(link);
+  }
+
+  for (const link of document.querySelectorAll('.doc-video-open')) {
+    for (const poster of link.querySelectorAll('.doc-video-poster')) {
+      poster.addEventListener('load', () => reflectPoster(link), { signal });
+      poster.addEventListener('error', () => reflectPoster(link), { signal });
+    }
+    reflectPoster(link);
+    link.addEventListener(
+      'click',
+      (event) => {
+        /* A modified click opens the file in a tab of its own, as any link does. */
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        const player = document.createElement('video');
+        player.className = 'doc-video-player';
+        player.controls = true;
+        player.playsInline = true;
+        player.dataset.light = link.dataset.light;
+        player.dataset.dark = link.dataset.dark;
+        player.setAttribute('aria-label', link.dataset.title);
+        const captions = document.createElement('track');
+        captions.kind = 'captions';
+        captions.srclang = 'en';
+        captions.label = 'English';
+        captions.src = link.dataset.captions;
+        player.append(captions);
+        player.src = link.dataset[currentTheme()];
+        player.poster = link.querySelector(`.doc-video-poster--${currentTheme()}`).src;
+        const frame = link.parentElement;
+        const note = frame.parentElement.querySelector('.doc-video-note');
+        note.textContent = '';
+        /* A browser that saves data can stop at the metadata of a paused video. */
+        player.addEventListener('loadedmetadata', () => player.paused && setLoading(frame, false), { signal });
+        player.addEventListener('loadeddata', () => setLoading(frame, false), { signal });
+        player.addEventListener(
+          'error',
+          () => {
+            const focused = document.activeElement === player;
+            player.replaceWith(link);
+            reflectPoster(link);
+            if (focused) link.focus();
+            note.textContent = 'The video did not load. Check your connection, then try again.';
+          },
+          { signal },
+        );
+        link.replaceWith(player);
+        setLoading(frame, true);
+        player.focus();
+        player.play().catch(() => {});
+      },
+      { signal },
+    );
+  }
+
   reflectTheme(currentTheme());
 
   for (const button of themeButtons) {
@@ -88,6 +178,7 @@ function initPage() {
           localStorage.setItem('servo-theme', next);
         } catch (error) {}
         reflectTheme(next);
+        matchVideos(next);
       },
       { signal },
     );
