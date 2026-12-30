@@ -48,6 +48,20 @@ const isSame = (one: Omit<Attached, "tag">, other: Omit<Attached, "tag">) =>
   one.path === other.path && one.data === other.data && one.staged === other.staged && one.excerpt?.text === other.excerpt?.text &&
   !!one.excerpt?.old === !!other.excerpt?.old && !!one.excerpt?.part === !!other.excerpt?.part;
 
+const allOf = (path: string, text: string): Servo.Excerpt => ({ path, first: 1, last: text.replace(/\n$/, "").split("\n").length, text });
+
+function textOf(bytes: Uint8Array): string | null {
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return text.includes("\0") ? null : text;
+  } catch {
+    return null;
+  }
+}
+/** A text that a browser gave, which says no path. This one can't be taken for a file of the project. */
+const textFrom = (name: string, text: string): Omit<Attached, "tag"> =>
+  ({ name, path: null, is: "text", excerpt: allOf(`/uploaded/${name}`, text) });
+
 export function base64Of(bytes: Uint8Array): string {
   let text = "";
   for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
@@ -164,7 +178,7 @@ export class Attachments {
     const own = { name, path, is: "text" } as const;
     if (isInside(path)) return own;
     // Servo reads no text from there for a message, so what is in it goes along.
-    return { ...own, excerpt: { path, first: 1, last: text.replace(/\n$/, "").split("\n").length, text } };
+    return { ...own, excerpt: allOf(path, text) };
   }
 
   private linesOf({ name, path, content }: Servo.FileToAttach, [first, last]: [number, number]): Omit<Attached, "tag"> | null {
@@ -238,14 +252,18 @@ export class Attachments {
     }
   }
 
-  private bytesOf({ name, bytes }: { name: string; bytes: Uint8Array }): Omit<Attached, "tag"> {
+  private bytesOf({ name: given, bytes }: { name: string; bytes: Uint8Array }): Omit<Attached, "tag"> {
+    // The text of the message has to be able to say it.
+    const name = given.replace(/["<>\p{Cc}]/gu, "_");
     if (bytes.length > FILE_MOST) {
       const size = Math.ceil(bytes.length / 1024 / 1024);
       throw new Problem(`${name} is ${size} MiB, over the 32 MiB limit for one attachment`, "Attach a smaller file.");
     }
     const media = mediaOf(bytes);
     if (!media) {
-      throw new Problem(`${name || "What you copied"} can't be attached from the clipboard`, "Drop the file here, or type @ and its path.");
+      const text = name && textOf(bytes);
+      if (text) return textFrom(name, text);
+      throw new Problem(`${name || "What you copied"} can't be attached`, "Pictures, PDFs and text can. For another file, write its path.");
     }
     // A picture that was copied has no name, or one that says nothing.
     const isNamed = name && !/^image\.\w+$/.test(name);

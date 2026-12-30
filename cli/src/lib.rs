@@ -64,6 +64,7 @@ mod verbs;
 mod version;
 mod voice_cmd;
 mod waits;
+mod web;
 mod workflow_cmd;
 mod workflows;
 mod worktree;
@@ -246,6 +247,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             overrides,
         ),
         Command::Acp { setup: false } => match rpc::run_acp(overrides) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Web(args) => match web::run(args, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },

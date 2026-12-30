@@ -1,0 +1,18 @@
+/* What only a browser shows. The rest of the page is that of the Mac app. */
+.away{background:#222126}@media (prefers-color-scheme:light){.away{background:#fff8e8}}
+/* The room for the buttons of a window, which a browser draws outside of the page. */
+.away .tls{display:none}
+.layer{position:absolute!important;height:0!important}.layer .sheet{left:0}
+.front{position:relative;width:400px;max-width:calc(100% - 48px);height:100%;margin:0 auto;padding-bottom:36px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;font-size:14px}
+.front code{font-family:var(--code);font-size:.92em}
+.sv .codef{width:100%;height:46px;box-sizing:border-box;border-radius:13px;font-size:16px;font-family:var(--code);letter-spacing:.09em;text-transform:uppercase}
+.acts1{display:flex;justify-content:flex-end;margin-top:14px}.acts1 .ch:disabled{opacity:.45}
+.trail{display:flex;align-items:center;flex-wrap:wrap;margin:-4px 0 -6px -8px}
+.fds{height:252px;margin:0 -8px;overflow:auto;overscroll-behavior:contain}.fds p{margin:0;padding:8px;color:var(--dim)}
+.sv .fds button{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 8px;border-radius:9px;font-size:14px}.fds button:hover{background:var(--hov)}
+.flr{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--dim)}
+.sv .codef.pass{font-family:var(--ui);letter-spacing:normal;text-transform:none}
+/* The settings, as large over the page as their window is in the app. */
+.oset{position:fixed;inset:0;width:min(940px,calc(100% - 48px));height:min(780px,calc(100% - 48px));max-width:none;max-height:none;margin:auto;padding:0;border:0;border-radius:22px;overflow:hidden;background:none;outline:none;box-shadow:0 0 0 .5px rgba(0,0,0,.5),0 40px 100px -10px rgba(0,0,0,.7)}.oset::backdrop{background:rgba(0,0,0,.18)}
+/* It is as high as the dialog, not as the window. The page under it doesn't shine through, and there are no buttons of a window to leave room for. */
+.oset .sv{height:100%;background:var(--sheet)}.oset nav>div:first-child{display:none!important}

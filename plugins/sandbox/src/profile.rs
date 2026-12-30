@@ -89,6 +89,8 @@ pub(crate) struct Own<'a> {
     pub(crate) state: Option<&'a Path>,
     /// The ports that it may listen on.
     pub(crate) listen: &'a [u16],
+    /// The ports of the web interface, which nobody in the sandbox may be at.
+    pub(crate) web: &'a [u16],
     /// Whether it gets no network, whatever was granted, and no cache.
     pub(crate) offline: bool,
 }
@@ -106,6 +108,7 @@ impl Profile {
         let Own {
             state: own_state,
             listen,
+            web,
             offline,
         } = own;
         let tagged = format!("(with message {})", quote(tag));
@@ -381,15 +384,25 @@ impl Profile {
                 let service = quote(service);
                 out.push_str(&format!("(allow mach-lookup (global-name {service}))\n"));
             }
+            // For every address, since a rule for `localhost` lets `::ffff:127.0.0.1` through.
+            // Without the tag, because no answer of the owner's opens them.
+            for port in web {
+                out.push_str(&format!(
+                    "(deny network-outbound (remote ip \"*:{port}\"))\n\
+                     (deny network-bind (local ip \"*:{port}\"))\n\
+                     (deny network-inbound (local ip \"*:{port}\"))\n"
+                ));
+            }
         } else {
             // TCP alone, because that is what `listen` looks at.
-            for port in listen {
+            for port in listen.iter().filter(|port| !web.contains(port)) {
                 out.push_str(&format!(
                     "(allow network-bind (local tcp \"localhost:{port}\"))\n\
                      (allow network-inbound (local tcp \"localhost:{port}\"))\n"
                 ));
             }
-            for port in self.policy.connect_ports().into_iter().filter(|_| !offline) {
+            let connect = self.policy.connect_ports().into_iter();
+            for port in connect.filter(|port| !offline && !web.contains(port)) {
                 out.push_str(&format!(
                     "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
                 ));

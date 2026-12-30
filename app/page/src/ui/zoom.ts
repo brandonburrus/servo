@@ -8,7 +8,7 @@ export const zoomAt = (it: Element) => Number(getComputedStyle(it).getPropertyVa
 export function useZoomKey(looks: Looks) {
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
-      if (event.key !== "=" || !event.metaKey || event.ctrlKey || event.altKey) return;
+      if (!looks.hasZoom || event.key !== "=" || !event.metaKey || event.ctrlKey || event.altKey) return;
       event.preventDefault();
       looks.zoom("zoom-in");
     };

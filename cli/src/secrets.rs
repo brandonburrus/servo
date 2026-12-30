@@ -245,31 +245,38 @@ pub(crate) fn read_secret(name: &str) -> Result<SecretValue, Fail> {
     trim_value(raw).map(SecretValue::new)
 }
 
+/// Read a line that a person types without seeing it, after `prompt`, or all of stdin when that
+/// is no terminal.
+#[cfg(feature = "web")]
+pub(crate) fn read_unseen(prompt: &str) -> Result<SecretValue, Fail> {
+    let (raw, _guard) = read_after(prompt)?;
+    trim_value(raw).map(SecretValue::new)
+}
+
+fn read_value(name: &str) -> Result<(String, EchoGuard), Fail> {
+    read_after(&format!("Enter secret value for {name}: "))
+}
+
 /// Read the value from stdin. On a terminal the prompt goes to stderr and echo
 /// is off. The raw input reaches `set`, which normalizes it once.
-fn read_value(name: &str) -> Result<(String, EchoGuard), Fail> {
+fn read_after(prompt: &str) -> Result<(String, EchoGuard), Fail> {
     let tty = io::stdin().is_terminal();
     let mut echo = EchoGuard::quiet(tty);
     let mut stdin = io::stdin().lock();
     let mut stderr = io::stderr();
-    let result = read_value_from(name, &mut stdin, tty, &mut stderr)?;
+    let result = read_value_from(prompt, &mut stdin, tty, &mut stderr)?;
     echo.restore_echo();
     Ok((result, echo))
 }
 
 fn read_value_from(
-    name: &str,
+    asks: &str,
     reader: &mut dyn BufRead,
     tty: bool,
     prompt: &mut dyn Write,
 ) -> Result<String, Fail> {
     if tty {
-        write!(
-            prompt,
-            "{}",
-            style::stderr(format_args!("Enter secret value for {name}: "))
-        )
-        .map_err(write_error)?;
+        write!(prompt, "{}", style::stderr(asks)).map_err(write_error)?;
         prompt.flush().map_err(write_error)?;
     }
     let mut raw = String::new();
