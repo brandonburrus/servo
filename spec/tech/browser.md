@@ -256,8 +256,8 @@ its own.
   site does. A form that is sent across, and a popup that talks to the page that opened it, do not
   survive that. The owner is told when it happens.
 - **They are in `~/.servo/browser/chromium/`**, by the project's root and by session, which no command can
-  read or write. Cookies are encrypted with a key in the keychain, the entry `Chromium Safe Storage`. Chromium gives it that
-  name, so on a Mac that has another Chromium macOS can ask once whether the app may use it.
+  read or write. Cookies are encrypted with a key in the keychain, the entry `Servo Safe Storage`. It is not
+  the one that Chromium's other apps share, so macOS has nothing to ask the owner about.
 - **The settings list each project** with its size, the sites that have cookies, and the sites that
   were allowed. Each can be cleared. Deleting a project's last session offers to.
 - **A session in a worktree** uses its project's.
