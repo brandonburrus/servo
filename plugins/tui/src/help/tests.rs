@@ -170,6 +170,66 @@ fn it_opens_on_the_topics_with_the_commands_of_the_first_beside_them() {
     assert!(last.contains("come back later."), "{text}");
 }
 
+/// A command can list a person's own things, and each of them can be a command as well.
+#[test]
+fn no_topic_is_listed_twice() {
+    let entry = |name: &str| {
+        HelpEntry::new(name, "Fixes what is wrong")
+            .with_fact("From", "project")
+            .with_text("The steps")
+            .with_insert(format!("/workflows start {name} "))
+    };
+    let own = |name: &str, kind: &str| {
+        CommandDoc::new(name, "Fixes what is wrong")
+            .with_usage("goal")
+            .with_details("The steps")
+            .with_kind(Some(kind.to_owned()))
+    };
+    let section = |name: &str, entries| {
+        Some(HelpSection::new(name, "Plans that Servo runs.").with_entries(entries))
+    };
+    let mut all = docs();
+    all.extend([
+        own("fix", "Workflow"),
+        doc("workflows", HelpTopic::Background, "Start one")
+            .with_section(section("Workflows", vec![entry("deploy"), entry("fix")])),
+        doc("more", HelpTopic::Background, "More of them")
+            .with_section(section("Workflows", vec![entry("other")])),
+        doc("skills", HelpTopic::Setup, "See them").with_section(section("Skills", Vec::new())),
+        own("server:ask", "MCP prompt"),
+    ]);
+    let mut seen = Seen::of(all, 130, 40);
+
+    let topics = &seen.screen.topics;
+    let names: Vec<&str> = topics.iter().map(|topic| &*topic.name).collect();
+    let mut once = names.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(once.len(), names.len(), "{names:?}");
+    assert_eq!(
+        names[names.len() - 4..],
+        ["Agents", "Workflows", "MCP prompts", "Skills"]
+    );
+    let workflows = topics.iter().find(|topic| topic.name == "Workflows");
+    let workflows = workflows.unwrap();
+    assert_eq!(workflows.about, "Plans that Servo runs.");
+    let items = workflows.items.iter().map(|item| &*item.name);
+    assert_eq!(
+        items.collect::<Vec<_>>(),
+        ["deploy", "/fix", "other"],
+        "one whose name another command has stays an entry"
+    );
+
+    // It is the command, with what the entry says of it, and its steps are there once.
+    seen.look_for("/fix");
+    let text = seen.text();
+    assert_eq!(seen.path(), "Help › Workflows › /fix");
+    assert!(text.contains("/fix goal"), "{text}");
+    assert!(text.contains("From") && text.contains("project"), "{text}");
+    assert_eq!(text.matches("The steps").count(), 1, "{text}");
+    assert_eq!(seen.press(ENTER), Outcome::Write("/fix ".to_owned()));
+}
+
 #[test]
 fn enter_goes_into_a_topic_and_then_writes_the_command() {
     let mut seen = Seen::wide();
