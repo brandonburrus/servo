@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { Changes, shownOf } from "../src/model/changes";
+import { Changes, changedBy, shownOf } from "../src/model/changes";
 import type { Conversation } from "../src/model/conversation";
 import { Diff, type Line, blockAt, excerptOf, languageOf, reach } from "../src/model/diff";
 import { firstOf, treeOf } from "../src/model/tree";
@@ -216,6 +216,16 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
         leave();
       },
     ));
+
+  test("names the last command that changed a file, and who did after it", () => {
+    const at_ms = Date.now();
+    const [mine, command] = [{ at_ms, label: "" }, { at_ms, label: "Write a.txt", call: "1" }];
+    expect(changedBy(undefined)).toBeNull();
+    expect(changedBy([])?.text).toBe("Changed before this session");
+    expect(changedBy([mine])?.text).toBe("Changed by you or another program, just now");
+    expect(changedBy([mine, command])?.text).toBe("Changed by “Write a.txt”, just now");
+    expect(changedBy([command, mine])?.text).toBe("Changed by “Write a.txt”, just now, and after that by you or another program");
+  });
 
   test("says which files the session did not change", () =>
     inRepository([{ run: ["echo new > made.txt"] }, { text: "Done." }], async (world) => {
