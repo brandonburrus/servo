@@ -3,7 +3,8 @@ import Icon from './Icon.astro';
 
 // A short video that shows a page. Nothing of it but the poster loads before a visitor
 // presses play. `public/site.js` then puts the player in place of the link, and keeps it
-// in the page's theme. Without scripts the link opens the video itself.
+// in the page's theme. A skeleton covers the frame while the poster or the video loads.
+// Without scripts the link opens the video itself.
 //
 // `name` is the docs section's folder and the page's name, as in `start/install`. The files
 // are in `public/videos/`: a poster for each theme as `<name>-light.webp` and
@@ -24,31 +25,34 @@ const file = (suffix: string) => `/videos/${name}${suffix}`;
 ---
 
 <figure class="doc-video" data-pagefind-ignore>
-  <a
-    class="doc-video-open"
-    href={file('-light.mp4')}
-    data-light={file('-light.mp4')}
-    data-dark={file('-dark.mp4')}
-    data-captions={file('.vtt')}
-    data-title={title}
-    aria-label={`Play video: ${title}, ${spoken}`}
-  >
-    {['light', 'dark'].map((theme) => (
-      <img
-        class={`doc-video-poster doc-video-poster--${theme}`}
-        src={file(`-${theme}.webp`)}
-        width="1600"
-        height="1200"
-        alt=""
-        loading="lazy"
-        decoding="async"
-      />
-    ))}
-    <span class="doc-video-button" aria-hidden="true">
-      <Icon name="play" size={15} />
-      <span>Watch</span>
-      <span class="doc-video-length">{length}</span>
-    </span>
-  </a>
+  <div class="doc-video-frame">
+    <a
+      class="doc-video-open"
+      href={file('-light.mp4')}
+      data-light={file('-light.mp4')}
+      data-dark={file('-dark.mp4')}
+      data-captions={file('.vtt')}
+      data-title={title}
+      aria-label={`Play video: ${title}, ${spoken}`}
+    >
+      {['light', 'dark'].map((theme) => (
+        <img
+          class={`doc-video-poster doc-video-poster--${theme}`}
+          src={file(`-${theme}.webp`)}
+          width="1600"
+          height="1200"
+          alt=""
+          loading="lazy"
+          decoding="async"
+        />
+      ))}
+      <span class="doc-video-button" aria-hidden="true">
+        <Icon name="play" size={15} />
+        <span>Watch</span>
+        <span class="doc-video-length">{length}</span>
+      </span>
+    </a>
+    <span class="doc-video-skeleton" aria-hidden="true"></span>
+  </div>
   <p class="doc-video-note" role="status"></p>
 </figure>

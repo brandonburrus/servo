@@ -3128,6 +3128,11 @@ details[open] > summary .ft-icon--open {
   margin: 22px 0 26px;
 }
 
+.doc-video-frame {
+  position: relative;
+  isolation: isolate;
+}
+
 .doc-video-open,
 .doc-video-player {
   display: block;
@@ -3136,11 +3141,10 @@ details[open] > summary .ft-icon--open {
   overflow: hidden;
   border: 1px solid var(--edge);
   border-radius: var(--radius);
-  background: var(--page);
+  background: var(--tint);
 }
 
 .doc-video-open {
-  position: relative;
   transition: border-color var(--dur-fast) var(--ease-out);
 }
 
@@ -3149,6 +3153,44 @@ details[open] > summary .ft-icon--open {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+/* Over the poster and the player, and under the button. */
+.doc-video-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--tint);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur) var(--ease-out);
+}
+
+/* The wait keeps a file that loads at once from flashing the skeleton. */
+[data-loading] > .doc-video-skeleton {
+  opacity: 1;
+  transition-delay: 120ms;
+}
+
+[data-loading] > .doc-video-skeleton::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, var(--glass-highlight) 50%, transparent 80%);
+  content: '';
+  animation: video-skeleton 1.6s linear infinite;
+}
+
+@keyframes video-skeleton {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(100%);
+  }
 }
 
 /* A picture that is not displayed is not loaded either. */
@@ -3161,6 +3203,7 @@ html:not([data-theme='dark']) .doc-video-poster--dark {
   position: absolute;
   bottom: 7%;
   left: 50%;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -6076,8 +6119,13 @@ html.has-entrance-ready .has-landing-entrance .landing-areas .area-card {
   .tui-mock-spinner,
   .tui-command-outcome.is-running,
   .tui-mock-caret,
-  .prompt-block-caret {
+  .prompt-block-caret,
+  [data-loading] > .doc-video-skeleton::after {
     animation: none;
+  }
+
+  [data-loading] > .doc-video-skeleton::after {
+    display: none;
   }
 
   .tui-mock-caret,

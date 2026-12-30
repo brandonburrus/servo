@@ -77,11 +77,25 @@ function initPage() {
   }
 
   /* ---------- Videos ---------- */
+  function setLoading(frame, loading) {
+    frame.toggleAttribute('data-loading', loading);
+    frame.setAttribute('aria-busy', String(loading));
+  }
+
+  /* Only the poster of the page's theme loads, so a theme change can start another one. */
+  function reflectPoster(link) {
+    if (!link.isConnected) return;
+    const poster = link.querySelector(`.doc-video-poster--${currentTheme()}`);
+    setLoading(link.parentElement, !poster.complete);
+  }
+
   /* Both editions of a video are cut alike, so a theme change goes on at the same moment. */
   function matchVideo(player, theme) {
     const source = player.dataset[theme];
     if (!source || player.getAttribute('src') === source) return;
     const { currentTime, paused, ended, playbackRate } = player;
+    player.removeAttribute('poster');
+    setLoading(player.parentElement, true);
     player.src = source;
     player.addEventListener(
       'loadedmetadata',
@@ -96,9 +110,15 @@ function initPage() {
 
   function matchVideos(theme) {
     for (const player of document.querySelectorAll('.doc-video-player')) matchVideo(player, theme);
+    for (const link of document.querySelectorAll('.doc-video-open')) reflectPoster(link);
   }
 
   for (const link of document.querySelectorAll('.doc-video-open')) {
+    for (const poster of link.querySelectorAll('.doc-video-poster')) {
+      poster.addEventListener('load', () => reflectPoster(link), { signal });
+      poster.addEventListener('error', () => reflectPoster(link), { signal });
+    }
+    reflectPoster(link);
     link.addEventListener(
       'click',
       (event) => {
@@ -119,19 +139,26 @@ function initPage() {
         captions.src = link.dataset.captions;
         player.append(captions);
         player.src = link.dataset[currentTheme()];
-        const note = link.parentElement.querySelector('.doc-video-note');
+        player.poster = link.querySelector(`.doc-video-poster--${currentTheme()}`).src;
+        const frame = link.parentElement;
+        const note = frame.parentElement.querySelector('.doc-video-note');
         note.textContent = '';
+        /* A browser that saves data can stop at the metadata of a paused video. */
+        player.addEventListener('loadedmetadata', () => player.paused && setLoading(frame, false), { signal });
+        player.addEventListener('loadeddata', () => setLoading(frame, false), { signal });
         player.addEventListener(
           'error',
           () => {
             const focused = document.activeElement === player;
             player.replaceWith(link);
+            reflectPoster(link);
             if (focused) link.focus();
             note.textContent = 'The video did not load. Check your connection, then try again.';
           },
           { signal },
         );
         link.replaceWith(player);
+        setLoading(frame, true);
         player.focus();
         player.play().catch(() => {});
       },

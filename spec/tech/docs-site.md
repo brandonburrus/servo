@@ -109,7 +109,8 @@ when a current page keeps a component tag, so a new component needs both.
 ## Videos
 
 A page can show a short video with `<Video>`. The site serves the files itself, so a page
-loads nothing from another host, and a video loads only when a visitor presses play. The
+loads nothing from another host, and a video loads only when a visitor presses play. A
+skeleton holds its place while the poster or the video loads. The
 Markdown of a page links to it. The posters and captions are in `docs/public/videos/`.
 Both have a folder for each docs section, and a video has its page's path, such as
 `start/install`.
