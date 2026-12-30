@@ -1,0 +1,92 @@
+---
+title: Working on Another Machine
+description: "Open a session that runs on another computer in the terminal of this one, over SSH."
+order: 13
+---
+
+You can keep Servo running on one computer and use it from another. The session, its files, and
+its commands stay on the other machine, and the terminal you type in is yours, with your theme
+and your clipboard.
+
+## Before you start
+
+You need two things:
+
+- `ssh <machine>` already works from your terminal.
+- Servo is [installed](/docs/install/) on both computers, and has a model provider on the other one.
+
+Servo uses your SSH setup as it is, so a name from `~/.ssh/config` works, and so does
+`me@mini.local`. There is nothing to turn on and no port to open.
+
+## Open a session
+
+Say you left a refactor running on a Mac mini at home, and you are on the train with a laptop.
+Open it:
+
+```sh
+servo --on mini -r
+```
+
+This opens the latest session on `mini`. You see the conversation as far as it got, and you type
+in it as usual. The line at the top says where you are:
+
+```text
+mini:~/code/app ⤷ main
+```
+
+For another session, add its ID or a few words from its title:
+
+```sh
+servo --on mini -r "login test"
+```
+
+To start a new one, name the folder on the other machine:
+
+```sh
+servo --on mini --cwd ~/code/app
+```
+
+A path below your home folder means the same path below your home folder there. If the project
+is not trusted there yet, Servo asks you first.
+
+## Leave and come back
+
+`/detach`, `/quit`, and closing the window do the same as [on one computer](/docs/use/detach/).
+After `/detach`, Servo prints the command that brings you back:
+
+```text
+Detached. Come back with: servo --on mini -r 01K3TA5V7W9XACDEFGHJKMNPQR
+```
+
+If the connection drops, the session goes on over there. Run the command again once you are
+online.
+
+## What happens where
+
+| On the other machine | On yours |
+|---|---|
+| Files, commands, and git | Theme, colors, and keybinds |
+| Config, trust, and permission mode | Copying, and pasting images |
+| Models and their keys | Files you attach with `--attach` or by dragging them in |
+| Skills, MCP servers, and memory | Voice input and notifications |
+
+A setting you change from a session, such as the default model, is saved on the other machine.
+`/theme` changes yours.
+
+A few things need a terminal on the other machine. `/sessions`, `/provider`, and `/update` tell
+you so, `/usage` shows only the open session, and a file in `/diff` does not open in your editor. For
+those, run `ssh mini` and then `servo`.
+
+## If it does not work
+
+| What you see | What to do |
+|---|---|
+| `mini could not be reached` | Run `ssh mini`. Servo connects when that does. |
+| `Servo was not found on mini` | Install it there. If it is installed, put it on the `PATH` of your login shell there. |
+| `mini has Servo 0.28.0, which this Servo ... cannot attach to` | Update the one that the hint names. |
+| `Servo on mini has no model provider` | Run `servo` there once and set one up. A key in `~/.zshrc` alone is not read over SSH, so put it in `~/.zprofile`. |
+
+## Next
+
+- [Leaving a Session Running](/docs/use/detach/)
+- [Worktrees](/docs/use/worktrees/), for a second task in the same project

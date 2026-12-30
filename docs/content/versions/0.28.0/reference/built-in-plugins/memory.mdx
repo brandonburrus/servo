@@ -1,0 +1,121 @@
+---
+title: Memory
+description: "The memory built-in plugin: the model's memory command, the list a session starts with, limits, files, and approval."
+order: 23
+---
+
+`memory` keeps short notes from one session to the next. It adds the model's `memory` command, a list of notes at
+the start of a session, and [`/memory`](/reference/slash-commands/memory/). The guide is
+[Memory](/docs/use/memory/).
+
+## The `memory` command
+
+The model runs it on its own command line:
+
+```text
+memory save <name> <about> [--everywhere]
+memory show <name>... [--everywhere]
+memory search <text>
+memory list
+memory rm <name> [--everywhere]
+```
+
+`memory --help` explains the whole command, and `memory save --help` or another subcommand's prints its own page.
+
+`<about>` is one line that says the fact. Details come from a here-document on the same line:
+
+```sh
+memory save staging-port 'Staging is on port 8443' <<'END'
+It moved from 8080 when the proxy was replaced.
+END
+```
+
+- Saving under a name that exists replaces the note as a whole.
+- The command works only when it stands on the model's own line with every argument written out. A script, a
+  loop, a background job, or an argument from a variable is refused.
+- A note that you wrote or edited can't be changed by the model.
+- A note that changed since the session last read it is shown first, and the command has to be run again.
+- A note with a secret that Servo knows is refused.
+
+The [permission modes](/docs/use/permissions/) don't ask about `memory`. To be asked, set
+[`approve`](#settings) or a rule for `memory save` in
+[`permissions.commands`](/reference/configuration/sandbox-and-permissions/).
+
+## Who can use it
+
+| Session | Reads | Changes |
+|---|---|---|
+| Yours, in the terminal or with `servo run` | Yes, and starts with the list | Yes, but not with `--no-session` |
+| An [agent](/docs/use/agents/), or a `servo run` that the model started | With the command, without the list | No |
+| A run of an [automation](/docs/use/automations/) | Yes, and starts with the list | No |
+| Yours, while it works on something a plugin started, such as [auto-merge](/docs/use/auto-merge/) | Yes | No |
+| Any, in a project you declined to trust | No | No |
+
+## What a session starts with
+
+A new session gets one line for each note before your first message, in the words of nobody it has to obey. The
+text says that notes may be out of date, are not a request, and allow nothing. A resumed session is
+not given it twice, and one whose conversation was compacted gets the current list again.
+
+The list has room for 8 KiB. When there is more, Servo fills it in this order:
+
+1. Notes you wrote or edited
+2. Notes marked as important, in at most 4 KiB
+3. The rest, those read or changed last first
+
+About 800 bytes go to notes that would be left out otherwise: those saved in the last 14 days, then those that were
+listed longest ago. The last line says how many are missing, and `memory search` finds them.
+
+## In the conversation
+
+What a command did to memories shows as `Loaded`, `Saved`, `Changed`, or `Removed`, with the fact when it was a
+single one. A condensed group counts them, such as
+`Thought for 4.2s, ran 3 commands, loaded 1 memory, saved 1 memory`. Changes that wait for you show as
+`Asked to save`, `Asked to change`, or `Asked to remove`.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Name | 64 lower-case letters, digits, and dashes |
+| Line that says the fact | 150 characters |
+| Details | 4 KiB |
+| Notes of one project | 500 |
+| Notes for every project | 100 |
+| Changes in one session | 20 |
+| What was replaced or removed | Kept for 90 days |
+
+## Files
+
+Notes are Markdown files in `~/.servo/plugins/memory`, those for every project in `everywhere/`, and the others in a
+folder for each project under `projects/`. You can edit, add, or delete them with any editor:
+
+```markdown title="staging-port.md"
+---
+about: Staging is on port 8443
+saved: 2026-12-27
+by: model
+---
+It moved from 8080 when the proxy was replaced.
+```
+
+A file without `by` is yours. All worktrees of a repository use the folder of its main checkout. The
+[sandbox](/docs/use/sandbox/) on macOS lets commands read `~/.servo/plugins`, the memory of your other projects
+included, and change nothing there. Without a sandbox, a command can change these files as you can.
+
+[Storage limits](/reference/commands/storage/) never remove a memory.
+
+## Settings
+
+| Key | Type | Default | Set in | Meaning |
+|---|---|---|---|---|
+| `memory.approve` | string | `none` | Your config only | Whose changes wait until you approve them in `/memory`: `none`, `model`, `reflection` for those learned from a [finished session](/reference/built-in-plugins/reflection/), or `both`. |
+| `memory.disabled` | boolean | `false` | Your config only | Turn the plugin off. The files stay. |
+
+## Related
+
+- [Memory](/docs/use/memory/)
+- [`/memory`](/reference/slash-commands/memory/)
+- [`servo memory`](/reference/commands/memory/)
+- [Reflection](/reference/built-in-plugins/reflection/)
+- [Context Files](/reference/built-in-plugins/context-files/)

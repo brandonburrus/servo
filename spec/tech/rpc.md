@@ -43,10 +43,9 @@ All of this page, unless a line says otherwise. TypeScript types are generated f
   terminal](detached-sessions.md#when-the-terminal-is-lost).
 - **Standard error is for people**: one line for a fatal problem. Nothing there is part of the
   protocol.
-- **Over SSH** it works the same: `ssh host servo rpc`. That is how `F137` is meant to attach. A
-  file path in an answer is then a path on that machine, and hosts get the environment of that
-  login. A shell can print something before `servo rpc` starts, so an app skips up to 64 KiB before
-  the answer to `hello`.
+- **[Over SSH](#over-ssh)** it works the same: `ssh host servo rpc`. A file path in an answer is then a
+  path on that machine, and hosts get the environment of that login. A shell can print something
+  before `servo rpc` starts, so a client skips up to 64 KiB before the answer to `hello`.
 - **Refused for the agent** (`SERVO_BASH`), since whoever holds it can approve commands. That is a
   guardrail, as a command can unset the variable. What holds a command back is the sandbox.
 
@@ -57,11 +56,12 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1,"client":{"name":"servo-mac","version":"0.15.0"}}}
-{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo","user_home":"/Users/me"}}
+{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo","user_home":"/Users/me","session_protocol":4}}
 ```
 
 - **The number changes only when it must**, by the rule of [versions and
-  updates](detached-sessions.md#versions-and-updates). It is apart from the session connection's.
+  updates](detached-sessions.md#versions-and-updates). It is apart from the session connection's,
+  which `session_protocol` gives.
 - **An open session has a handle**, such as `s1`, that is good for the life of this process. A
   session's ID can change, when its first prompt moves it into a worktree. The handle does not.
   `sessions.moved` then gives the new ID and folder.
@@ -515,6 +515,35 @@ A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.a
 
 The [canvases](canvases.md#how-it-fits-together) add calls of their own to the session connection, a block of the kind
 `canvas`, and `wants` in the rows of `sessions.watch`. They come with `F68`.
+
+## Over SSH
+
+`servo --on <machine>` shows a session of another machine in the terminal of this one. The machine is
+whatever `ssh` takes, so its config says who connects and how. There is no server, port, or login of
+Servo's own, and both machines need Servo.
+
+- **The terminal starts `ssh <machine>` with `servo rpc`** in a login shell, with `~/.local/bin` added to
+  `PATH`, since a shell that is not one mostly finds neither `servo` nor a provider's key. `ssh` may ask
+  for a passphrase before anything is drawn. `Ctrl+C` in the session does not reach it.
+- **The terminal keeps its own drawing.** It opens the session with `sessions.open`, takes what is said about
+  it out of its handle, and gives it to the client of a session on this machine, unchanged. That client's
+  `hello` is answered here, `present` and `leave` become `sessions.present` and `sessions.close`, and
+  `sessions.moved` is told as the session's own switch to another.
+- **Both have to speak alike.** The versions of both protocols are compared, and the message says which
+  Servo to update. The version of Servo itself may differ.
+- **What belongs to the terminal is this machine's:** the theme, `tui.*`, keys, the clipboard, voice input,
+  notifications, and files that are pasted or attached. What may be attached follows the config here.
+- **Everything else is the other machine's:** the folder, config, trust, permissions, keys of
+  providers, and commands. A setting that is not the terminal's is written there. A folder is one there:
+  a relative one starts at the home there, and one below the home here means the same below that one.
+- **No path of the session is read here.** A folder with the same name can be on both machines. The end of a
+  long output comes from the log, the branch from `workspaces.branches`, and a file of `/diff` opens in no
+  editor.
+- **A connection that is lost leaves the session**, as `/detach` does (`on_lost`). `ssh` notices one that
+  is dead within 30 seconds.
+- **`-r` opens the newest session there**, or one by its ID or title. `--cwd` starts one, and the project is
+  trusted by the same question. `--fork`, `--agent`, `--read-only`, `--simple`, and `--sessions` are refused,
+  as are `/sessions`, `/provider`, and `/update`, which would act on this machine.
 
 ## Security
 

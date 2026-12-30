@@ -512,16 +512,17 @@ system does not let it make a sandbox.
 |---|---|
 | Files | All of them read-only, except the writable paths. `/tmp` is the session's temporary folder, and `/run` is empty except for name resolution. |
 | Processes | Its own only. It has no capabilities and no terminal. |
-| Network | All of it with `open`, and none with `off`. |
+| Network | All of it with `open`. With `off` or `allowlist`, a network of its own that leads only to the allowed hosts and the ports in `network.connect`. |
+| A job's `--port` | Reached from this computer only, on `127.0.0.1` and `::1`, also when the server listens on every address. |
 | Sockets of other programs | None with a path. From Linux 6.12 on, no abstract ones either. |
 
-These are refused at startup: `network.mode` set to `allowlist`, `network.connect` while the
-network is `off`, and a file rule that matches more than 1,000 files.
+A file rule that matches more than 1,000 files is refused at startup.
 
 Limits:
 
 - A blocked command is not offered a rerun.
-- The check script of an automation runs as it does without a sandbox.
+- With `off` or `allowlist`, what a command leaves running has no network once the command
+  ends.
 - A new `.servo.json`, git hook folder, or git config that did not exist when the command
   started is not blocked. The session shows a warning that names the file.
 - Git repositories and project files are looked for in the first 5,000 folders of the

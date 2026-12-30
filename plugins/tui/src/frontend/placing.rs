@@ -11,8 +11,8 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    EndReason, Error, EventStream, Input, Opened, Placed, Result, SessionControl, SessionHandle,
-    SessionSurfaces,
+    EndReason, Error, EventStream, Input, Machine, Opened, Placed, Result, SessionControl,
+    SessionHandle, SessionSurfaces,
 };
 
 use super::command::{Job, Ran, Refused};
@@ -119,8 +119,9 @@ impl Next {
     async fn read(
         session: &Arc<dyn SessionHandle>,
         surfaces: Option<&dyn SessionSurfaces>,
+        machine: Option<Arc<Machine>>,
     ) -> Result<Self> {
-        let (mut app, stream) = join(&**session, None, &[]).await?;
+        let (mut app, stream) = join(&**session, None, &[], machine).await?;
         let workspace = app.workspace.clone();
         apply_presentation(&mut app, surfaces, &workspace);
         Ok(Self {
@@ -187,9 +188,14 @@ impl Attended<'_> {
                     "nothing was sent; press Enter to try placing the session again",
                 );
                 // For when the session is gone, and nobody can try that.
+                let machine = self.shared.app().machine.clone();
+                let gone = machine.map_or_else(
+                    || GONE.to_owned(),
+                    |machine| format!("come back to it once {} can be reached", machine.name),
+                );
                 self.fell = Some(Refused {
                     problem: error.to_string(),
-                    hint: crate::error_hint::hint(&error, GONE),
+                    hint: crate::error_hint::hint(&error, &gone),
                 });
                 let mut app = self.shared.app();
                 let Some(outgoing) = outgoing else {
@@ -238,6 +244,7 @@ impl Attended<'_> {
         let session = Arc::clone(&next);
         let chosen = self.chosen.take();
         let modes = Arc::clone(&self.monitor.modes);
+        let machine = self.shared.app().machine.clone();
         self.begins(
             Job::Open {
                 next,
@@ -257,7 +264,7 @@ impl Attended<'_> {
                     }
                     None => Ok(()),
                 };
-                let read = Next::read(&session, surfaces.as_deref()).await;
+                let read = Next::read(&session, surfaces.as_deref(), machine).await;
                 Ran::Read(read.map(|next| Box::new(Next { carried, ..next })))
             },
         );

@@ -239,7 +239,7 @@ Context files load regardless of project trust.
 ## `memory`
 
 Settings of the [`memory`](/reference/built-in-plugins/memory/) plugin, which keeps short notes from one session
-to the next. Both are user-only.
+to the next. All are user-only.
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -250,11 +250,12 @@ to the next. Both are user-only.
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `approve` | string | `"none"` | `"model"` holds each change of the model until you approve it in [`/memory`](/reference/slash-commands/memory/), `"reflection"` those learned from a [finished session](/reference/built-in-plugins/reflection/), and `"both"` all of them. |
+| `remind` | boolean | `true` | Whether the model is [reminded to save](/reference/built-in-plugins/memory/#the-reminder-to-save) in a long session. |
 | `disabled` | boolean | `false` | Turns the plugin off. The notes stay on disk. |
 
 ## `reflection`
 
-Settings of the [`reflection`](/reference/built-in-plugins/reflection/) plugin, which learns memories from finished
+Settings of the [`reflection`](/reference/built-in-plugins/reflection/) plugin, which learns from finished
 sessions. It is experimental, and off by default. All are user-only, and
 [`/reflect setup`](/reference/slash-commands/reflect/#setup) changes them for you.
 
@@ -268,6 +269,7 @@ sessions. It is experimental, and off by default. All are user-only, and
 |---|---|---|---|
 | `auto` | boolean | `false` | Reads finished sessions in the background. |
 | `model` | string | none | The model that reads them, as `provider/model`. Without it, your own `model.summarizer` or a model of the provider the session ran on. |
+| `changes` | array of strings | `["memory", "context_files", "permissions"]` | What it may change or suggest: `memory` for memories, `context_files` for lines in files such as `AGENTS.md`, and `permissions` for commands to deny or ask about. Only memories change without asking. |
 | `every_minutes` | integer | `30` | Minutes between two looks for sessions to read, from 1 to 1,440. |
 | `idle_hours` | integer | `3` | Hours without activity before a session is read, from 1 to 168. |
 | `day_cost` | number | `1` | The most it may cost in a day, in US dollars, over all projects. |

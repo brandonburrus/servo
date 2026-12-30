@@ -12784,6 +12784,15 @@
           "minimum": 0,
           "type": "integer"
         },
+        "session_protocol": {
+          "description": "The [`PROTOCOL`](super::connection::PROTOCOL) of the session connection, whose messages\nit passes on. A Servo from before this said it leaves it out.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "user_home": {
           "description": "The home folder of whoever it runs for, which `~` stands for, when it is known.",
           "type": [

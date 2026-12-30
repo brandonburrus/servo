@@ -1013,7 +1013,7 @@ Future domains, owned by existing roadmap slices, are:
   built. Planned are `canvas.sites`, the same for what a page may load from, and `canvas.panels.<name>`, `{ "sites": { "<site>": "allow" | "deny" },
   "sessions": "allow" | "deny" }`. Only the user's own config can allow, and a project can deny, through a new narrowing check,
   `DenyOnly` ([canvases](canvases.md#sites), [browser canvas](browser.md#which-sites)).
-- **Memory** (`F131`): the user-only `memory.approve`, `none` or `model` ([memory](memory.md#configuration)).
+- **Memory** (`F131`): the user-only `memory.approve`, `none`, `model`, `reflection`, or `both`, and `memory.remind`, `true` unless set ([memory](memory.md#configuration)).
 - **Local ports in the sandbox** (`F166`): the user-only lists `sandbox.network.listen` and
   `sandbox.network.connect`, empty by default, each an array of ports from 1 to 65535 ([executors](executors.md#listening-on-this-computer)).
 - **TUI:** the user-only

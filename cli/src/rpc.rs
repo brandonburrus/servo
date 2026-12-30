@@ -626,4 +626,4 @@ fn failure(fail: &Fail) -> RpcError {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

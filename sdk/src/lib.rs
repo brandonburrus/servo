@@ -304,10 +304,11 @@ pub use executor::{
 pub use frontend::{
     CommandActivity, CommandDoc, CommandLevel, Completion, CompletionKind, Completions,
     EditingMode, FormActivity, Frontend, FrontendHost, FrontendServices, FrontendStart, HelpEntry,
-    HelpSection, HelpTopic, KeyNames, Logo, NewSession, Page, PageContent, PageDetail, PagePart,
-    PageRow, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan,
-    PromptLights, SlashCommand, SlashCommandEntry, SlashCommandOptions, SlashCommandSource,
-    StoredSession, SubmitWhileRunning, SwitchTo, Switched, ThinkingVerbosity, TranscriptVerbosity,
+    HelpSection, HelpTopic, KeyNames, Logo, Machine, NewSession, Page, PageContent, PageDetail,
+    PagePart, PageRow, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
+    PromptAdornmentSpan, PromptLights, SlashCommand, SlashCommandEntry, SlashCommandOptions,
+    SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, ThinkingVerbosity,
+    TranscriptVerbosity,
 };
 #[cfg(feature = "plugin")]
 pub use given::GivenServers;

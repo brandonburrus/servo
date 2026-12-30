@@ -1,4 +1,4 @@
-# 18 tasks of Terminal-Bench 4.1: software and security, no GPU, at most 4 CPUs and less
+# 17 tasks of Terminal-Bench 4.1: software and security, no GPU, at most 4 CPUs and less
 # than 16 GB. Changing the list starts a new series of results.
 bun-sourcemap-leak
 cumulative-layout-shift
@@ -9,7 +9,6 @@ kv-live-surgery
 mvcc-lsm-compaction
 nextjs-performance
 ontology-kg-querying
-payments-pipeline-fix
 photonic-waveguide-routing
 react-lead-form
 rs-archive-clone

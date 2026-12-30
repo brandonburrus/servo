@@ -104,6 +104,7 @@ impl Ready {
             reason,
             closed.as_ref().err(),
             &self.app.palette,
+            self.app.machine.as_deref(),
         )
     }
 
@@ -156,7 +157,9 @@ impl Ready {
 pub(crate) fn blank(start: &FrontendStart, keymap: Keymap, history: History) -> App {
     let mut app = App::new(String::new(), history);
     app.branch = None;
-    if start.resume.is_some() {
+    app.machine = start.machine.clone().map(Arc::new);
+    // Neither is in the folder that this was started in.
+    if start.resume.is_some() || app.machine.is_some() {
         app.cwd.clear();
     }
     app.keymap = Arc::new(keymap);
@@ -961,7 +964,13 @@ async fn read(
     warnings: &[Warning],
 ) -> Result<Ready> {
     let folded = std::time::Instant::now();
-    let (mut app, stream) = join(&*session, start.model.as_deref(), warnings).await?;
+    let (mut app, stream) = join(
+        &*session,
+        start.model.as_deref(),
+        warnings,
+        start.machine.clone().map(Arc::new),
+    )
+    .await?;
     app.set_theme(start.theme.clone());
     app.present(&start.presentation);
     Beside::of(&*session).show(&mut app);

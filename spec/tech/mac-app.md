@@ -1224,4 +1224,4 @@ The browser, the item in the menu bar, and the quick window are used in the real
 - **Editing files**, and accepting or rejecting changes (`F115`).
 - **Buttons that commit or merge.** The owner asks Servo for it.
 - **A terminal that Servo can use.** The model has `bash` and jobs.
-- **Sessions on another machine.** `servo rpc` over SSH makes that possible later (`F137`).
+- **Sessions on another machine.** `servo rpc` over SSH makes that possible, as the [terminal](rpc.md#over-ssh) does it.

@@ -26,6 +26,13 @@ pub use ahead::follow_ahead;
 pub use broker::upstream::reserved_address;
 pub use listen::listening;
 
+/// Be the helper of the Linux sandbox, when this program was started as one. A program with
+/// this plugin calls it before all else. It returns at once in every other case.
+pub fn enter() {
+    #[cfg(target_os = "linux")]
+    linux::door::enter();
+}
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -144,22 +151,7 @@ impl ExecutorFactory for MacosExecutorFactory {
             layout.caches.make();
             let files = FileRules::new(context, &layout)?;
             files.check(problem_with)?;
-            let broker = if context.policy.mode == NetworkMode::Allowlist {
-                let audit_path = context.audit_path.clone().or_else(|| {
-                    resolved_servo_home(context)
-                        .map(|home| servo_agent_sdk::network_denials_path(&home))
-                });
-                Some(Arc::new(Broker::start_with(
-                    context.policy.clone(),
-                    audit_path,
-                    context.audit.clone(),
-                    context.session_id.clone(),
-                    context.redactor.clone(),
-                    Resolver::without_web(resolved_servo_home(context)),
-                )?))
-            } else {
-                None
-            };
+            let broker = broker(context)?;
             let profile = Profile {
                 layout,
                 policy: context.policy.clone(),
@@ -209,6 +201,28 @@ impl ExecutorFactory for MacosExecutorFactory {
         )
         .with_keeps_read_only(true))
     }
+}
+
+/// The way to the hosts that the policy lists, when it has a list.
+#[cfg(unix)]
+fn broker(context: &ExecutorContext) -> Result<Option<Arc<Broker>>> {
+    if context.policy.mode != NetworkMode::Allowlist {
+        return Ok(None);
+    }
+    let home = resolved_servo_home(context);
+    let audit_path = context
+        .audit_path
+        .clone()
+        .or_else(|| home.as_deref().map(servo_agent_sdk::network_denials_path));
+    let broker = Broker::start_with(
+        context.policy.clone(),
+        audit_path,
+        context.audit.clone(),
+        context.session_id.clone(),
+        context.redactor.clone(),
+        Resolver::without_web(home),
+    )?;
+    Ok(Some(Arc::new(broker)))
 }
 
 /// The paths the session's profiles name, refused when its directory has become a
@@ -538,23 +552,7 @@ impl Executor for MacosExecutor {
                     .collect(),
                 _ => Vec::new(),
             };
-            let minted = broker.credential(spec.command_id.as_deref(), hosts)?;
-            let address = format!("servo:{minted}@127.0.0.1:{}", broker.port);
-            token = Some(minted);
-            for name in [
-                "HTTP_PROXY",
-                "HTTPS_PROXY",
-                "ALL_PROXY",
-                "http_proxy",
-                "https_proxy",
-                "all_proxy",
-            ] {
-                spec.env.retain(|(key, _)| key != name);
-                spec.env
-                    .push((name.to_owned(), format!("http://{address}")));
-            }
-            spec.env
-                .retain(|(key, _)| !key.eq_ignore_ascii_case("no_proxy"));
+            token = Some(broker.name_in(&mut spec.env, spec.command_id.as_deref(), hosts)?);
         }
         let socket = spec
             .env

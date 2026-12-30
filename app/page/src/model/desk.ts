@@ -295,8 +295,11 @@ export class Desk extends Store implements Listener {
       if (mine !== this.listing) return;
       // The archived ones are listed apart, when the owner wants to see them.
       for (const row of this.rows.values()) if (row.archived && !all.has(row.id)) all.set(row.id, row);
+      const before = this.rows;
       this.rows = all;
       for (const row of running) this.put(row);
+      // All that this listing saw is not told as a change any more. The first one comes with the first reading.
+      if (this.isListed) this.readsAfter(before);
       // One may have been named while it was read.
       for (const it of this.conversations.values()) if (it.handle && it.title) this.marksTitle(it);
       for (const it of this.conversations.values()) this.startedFrom(it);
@@ -358,8 +361,8 @@ export class Desk extends Store implements Listener {
   }
 
   private sessionsChanged(change: Servo.SessionsChanged) {
-    // One can end before the list had it, such as a short one of a terminal.
-    const isOver = change.changed.some((it) => it.worked?.length && it.running.state === "idle" && this.rows.get(it.id)?.running?.state !== "idle");
+    const before = new Map(this.rows);
+    // One can end before the list had it, such as a short one of a terminal. The list sees that then.
     const isAllKnown = change.changed.map((it) => this.put(it)).every(Boolean) && change.removed.every((id) => this.rows.has(id));
     for (const id of change.removed) {
       const row = this.rows.get(id);
@@ -374,8 +377,7 @@ export class Desk extends Store implements Listener {
     }
     if (isAllKnown) this.regroupSoon();
     else void this.list();
-    // The turn may have opened a pull request, or changed one.
-    if (isOver) for (const it of change.changed) if (it.worked?.length) this.pullsOf(it.root ?? it.cwd).readBranches(true, true);
+    this.readsAfter(before);
     for (const row of change.changed) {
       const shown = this.conversations.get(row.id);
       if (!shown) continue;
@@ -383,6 +385,13 @@ export class Desk extends Store implements Listener {
       // It was started elsewhere, such as in a terminal.
       if (shown.viewers > 0 && shown.stage.is === "stored") shown.look();
     }
+  }
+
+  /** Read the pull requests of each project where a turn is over since `before`. It may have opened one, or changed one. */
+  private readsAfter(before: ReadonlyMap<string, Servo.SessionRow>) {
+    const isOver = (row: Servo.SessionRow) => !!row.worked?.length && row.running?.state === "idle" && before.get(row.id)?.running?.state !== "idle";
+    const roots = new Set([...this.rows.values()].filter(isOver).map(rootOf));
+    for (const root of roots) this.pullsOf(root).readBranches(true, true);
   }
 
   /** An open session has another name. */

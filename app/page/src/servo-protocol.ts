@@ -10365,6 +10365,11 @@ export interface Welcome {
   /** The folder of Servo's files on the machine it runs on. */
   home: string;
   protocol: number;
+  /**
+   * The `PROTOCOL` of the session connection, whose messages
+   * it passes on. A Servo from before this said it leaves it out.
+   */
+  session_protocol?: number | null;
   /** The home folder of whoever it runs for, which `~` stands for, when it is known. */
   user_home?: string | null;
   /** The Servo version. */

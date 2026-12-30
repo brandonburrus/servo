@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type * as Servo from "servo-protocol";
 import { describe, expect, test } from "vitest";
 import { Attachments, FROM_GITHUB } from "../src/model/attach";
+import { Desk } from "../src/model/desk";
 import { Diff } from "../src/model/diff";
 import { GitHub } from "../src/model/github";
 import type { Host } from "../src/model/host";
@@ -12,7 +13,7 @@ import { Problem, type Server } from "../src/model/server";
 import { VIEW, listsOf } from "../src/model/sidebar";
 import { fromBranch, fromPull } from "../src/model/starts";
 import { Place } from "../src/model/place";
-import { SERVO, World, until } from "./world";
+import { NodeHost, SERVO, World, until } from "./world";
 
 const text = (it: string): Servo.PullText => ({ text: it });
 const summary = (more: Partial<Servo.OpenPull> = {}): Servo.OpenPull => ({
@@ -50,6 +51,32 @@ describe("the pull requests of a project", () => {
     all.readOpen();
     calls.pop()!.answer({ pulls: [], why: "signed_out" });
     expect([all.isShown, all.open.length, all.of("limit")]).toEqual([false, 0, null]);
+  });
+
+  test("are read again after a turn, also when the list was the first to see that it is over", async () => {
+    const desk = new Desk(new NodeHost("/bin/sh", {}, "/tmp"));
+    const at = "2026-12-01T00:00:00Z";
+    const running = (state: Servo.RunState) => ({ id: "s", cwd: "/api", root: "/api", worked: ["limit"], running: { state, since: at } });
+    let row = running("working");
+    const read: object[] = [];
+    const answers: Record<string, unknown> = { "workspaces.list": { workspaces: [] }, "sessions.watch": { sessions: [] } };
+    Object.assign(desk.server, {
+      ask: async (method: string) => {
+        if (method === "sessions.list") return { sessions: [{ ...row, created_at: at, updated_at: at }], more: false };
+        if (method in answers) return answers[method];
+        throw new Problem("not_found", method);
+      },
+      call: (method: string, params: object) => void (method === "workspaces.pulls" && read.push(params)),
+    });
+    await desk.list();
+    expect([desk.isListed, read]).toEqual([true, []]);
+    row = running("idle");
+    await desk.list();
+    expect(read).toEqual([{ root: "/api", refresh: true }]);
+    // It is told of the same end after that, and lists once more.
+    desk.told("sessions.changed", { changed: [row], removed: [] });
+    await desk.list();
+    expect(read.length).toBe(1);
   });
 
   test("an answer for the login before is not taken", () => {
