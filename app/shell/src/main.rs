@@ -40,6 +40,7 @@ fn main() {
             menu::set(app.handle(), &look)?;
             let window = look::window(app.handle())?;
             look::corners(app.handle())?;
+            look.scale(&window);
             look.show(&window)?;
             look.color(app.handle());
             app.manage(std::sync::Mutex::new(look));

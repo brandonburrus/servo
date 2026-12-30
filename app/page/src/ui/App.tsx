@@ -17,6 +17,7 @@ import { flash } from "./Parts";
 import { OpenLink } from "./Rich";
 import { Session } from "./Session";
 import { Lights, Sidebar } from "./Sidebar";
+import { useZoomKey } from "./zoom";
 import { StartPage } from "./Start";
 import { places, slip } from "./slip";
 import { UndoDialog } from "./UndoDialog";
@@ -107,9 +108,10 @@ export function App({ desk, place, looks, shellAnswered }: {
         const at = document.activeElement;
         if (at?.matches(".mdin")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
         else document.execCommand(name);
-      } else acts[name]?.();
+      } else if (!looks.zoom(name)) acts[name]?.();
     });
-  }, [desk, place]);
+  }, [desk, place, looks]);
+  useZoomKey(looks);
 
   useEffect(() => {
     // Before the message field, where Escape stops the turn.
@@ -227,7 +229,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
   return (
     <header
       data-tauri-drag-region
-      style={{ position: "absolute", top: 0, left: 0, right: 0, height: 60, boxSizing: "border-box", padding: "0 14px", display: "flex", alignItems: "center", gap: 8 }}
+      style={{ position: "absolute", top: 0, left: 0, right: 0, height: "var(--strip)", boxSizing: "border-box", padding: "0 14px", display: "flex", alignItems: "center", gap: 8 }}
     >
       <span className={hasSide ? "narrow" : ""} style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ marginLeft: 12, display: "flex" }}><Lights margin={6} /></span>
