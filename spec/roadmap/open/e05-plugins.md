@@ -61,5 +61,17 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S1038** — Put the files that `@path` names in a context file into the prompt, inside the workspace only, and name to the model each one that was not read.
   - [ ] **S1039** — Load agents from `.cursor/agents`, commands from `.claude/commands`, and servers from `.cursor/mcp.json`, each behind the project's trust.
   - [ ] **S1040** — Copy the ignored files that a trusted project's `.worktreeinclude` lists into each new worktree, and leave them out of what keeps an unused one.
-- [ ] **F218 — Critic (proposed)** (M21) (P5) (after `F54`) ([spec](../../tech/critic.md))
+- [ ] **F218 — Critic** (M21) (P5) (after `F54`) ([spec](../../tech/critic.md))
   - [ ] **S1041** — Look for problems in a plan or a change with `/critic`, in a read-only agent on a model from another company, which only the owner starts.
+- [ ] **F223 — Claude Code and Codex as agents** (M20) (P4) (after `F54`) ([ADR-0165](../../adr/0165-an-agent-can-be-another-program.md), [spec](../../tech/program-agents.md))
+  - [ ] **S1054** — Prove with the real programs that a task, a question about a command, a message on the way, a stop, and a continuation work, whether either runs inside Servo's sandbox, and what OpenAI's terms say. The ADR is accepted or dropped on this.
+  - [ ] **S1055** — Ask the owner once in each project, with what Servo doesn't guard, let only the model's own line start one, and have `auto` review its task.
+  - [ ] **S1056** — Run `@claude-code` as an agent in a worktree of its own, with its questions answered in Servo and its answer delivered to the session.
+  - [ ] **S1057** — Run `@codex` the same way, and both at once.
+  - [ ] **S1058** — Show both in `/agents` and as mentions in their own colors, with the plan in place of a price, and offer them for `/handoff` (after `S1052`).
+- [ ] **F224 — Widgets (proposed)** (M21) (P4) ([spec](../../tech/widgets.md))
+  - [ ] **S1059** — Mock a line, a band, a page, the question before one is turned on, and `/widgets`, for the owner to approve.
+  - [ ] **S1060** — Run a widget from `~/.servo/widgets` in the sandbox, and draw the rows it describes in the terminal within its limits.
+  - [ ] **S1061** — List, preview, turn on, and remove widgets with `/widgets`, and ask again when the files of one change.
+  - [ ] **S1062** — Have the model make one with `/widgets new <words>`, and check it with `widget check <folder>`.
+  - [ ] **S1063** — Draw the same rows in the Mac app and the web interface (after `F66`, `F71`).

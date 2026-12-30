@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Handoff
 
-**Status**: Proposed, nothing built. The owner approved the command on 2026-12-30, not yet this design or its texts · **Owner**: @brandonburrus
+**Status**: The owner approved the screens on 2026-12-30, not yet the texts for the model. Nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F217`)
 
 A long session costs more with each message and loses its thread. Compaction keeps it going with a summary that nobody reads first. `/handoff` starts a fresh session
@@ -28,7 +28,7 @@ instead, with a first message that says what matters for the next step, and the 
 ```
 
 1. Servo asks the session's own model to write the message. The [activity line](../DESIGN.md) says `Writing the handoff`, and `Esc` stops it with nothing changed.
-2. The prompt field holds the message. One line above it says where it came from, and one says [who gets it](#who-gets-it): a new session on the same model, unless the owner chooses otherwise.
+2. The prompt field holds the message. It counts as pasted, so a `!`, `/`, or `@` that the model wrote does nothing, and what the owner types into it works as always. One line above it says where it came from, and one says [who gets it](#who-gets-it): a new session on the same model, unless the owner chooses otherwise.
 3. The owner edits it and presses `Enter`. Until then nothing is sent and no session, agent, or workflow is started. `Esc` goes back and drops the message.
 
 Without words, the message is about what is left to do.
@@ -92,7 +92,7 @@ The new session's model reads what the owner sends as a user message, and is tol
 - **Servo suggesting or starting a handoff.** The owner acts ([ADR-0146](../adr/0146-the-model-or-the-user-acts.md)).
 - **A `handoff` command for the model.** An agent already does work apart from the conversation.
 - **Reading the earlier session from the new one**, which is out of scope for [every session](session-library.md#out-of-scope).
-- **A handoff to another harness.** The owner can copy the text out of the field.
+- **A handoff to another harness**, except to [`@claude-code` and `@codex`](program-agents.md) once they are agents. They take no model or effort. For others the owner can copy the text out of the field.
 
 ## Tests
 

@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Critic
 
-**Status**: Proposed at the lowest priority (P5), nothing built. The screens are in the [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4#critic), for the owner to approve · **Owner**: @brandonburrus
+**Status**: The owner approved the screens of the [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4#critic) on 2026-12-30, not yet the text of the definition. Lowest priority (P5), and nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F218`) · **Builds on**: [Subagents](subagents.md)
 
 A model rarely finds its own mistakes. One from another company makes different ones, so it is worth asking before a plan is followed or a change is pushed. Today the owner can do
@@ -21,11 +21,11 @@ that with an agent definition of their own. This ships one.
 
 Without words it looks at the last plan or answer, and the changes of the session.
 
-- **It is an agent**, with a definition named `critic` that is built in: `read_only`, no agents of its own, at most 20 requests. A definition of the owner with that name wins.
+- **It is an agent**, with a definition named `critic` that is built in: `read_only`, no agents of its own, at most 20 requests, a limit that needs the `budgeting` plugin. A definition of the owner with that name wins.
 - **Its model** is `agents.critic_model`. Only the owner's own config sets it, never a project's. Without one, the first use [asks](#which-model), and keeps the answer.
-- **Only the owner starts it.** The definition is not in the list that the model reads, so it costs nothing until it is used.
+- **Only the owner starts it.** The definition is not in the list that the model reads, so it costs nothing until it is used, and `agent start --agent critic` is refused to the model.
 - **It gets** the task in the owner's words, what to look at, and the project. It doesn't get the conversation, which would bring the same assumptions along.
-- **Its answer** comes back as [every agent's result](subagents.md#results). The session's model checks each point and asks which to fix, with those it accepts ticked. It changes nothing before the answer. For a plan or an answer it says what it would change and asks in words. With nothing found it says that in a line.
+- **Its answer** comes back as [every agent's result](subagents.md#results). The session's model checks each point and asks which to fix, with those it accepts ticked. Choices that start ticked are new for `ask-user`. It changes nothing before the answer. For a plan or an answer it says what it would change and asks in words. With nothing found it says that in a line.
 
 ## Which model
 
@@ -44,9 +44,9 @@ to check it. Put what blocks the work first. If you find nothing that matters, s
 one line. Don't praise, don't restate the work, and don't suggest style.
 ```
 
-**It needs a sandbox** that enforces `read_only`, as every read-only agent does, so today it works on macOS only and is refused elsewhere with the reason.
+**It needs a sandbox** that enforces `read_only`, as every read-only agent does, so today it works on macOS only. Elsewhere it is refused with the reason, unless the owner set `agents.allow_unenforced_read_only`.
 
-**It changes a rule.** [Subagents](subagents.md) leaves built-in agents out, because they would steer how the owner works. This one does nothing until the owner calls it, and that line changes when this is approved.
+**It changes a rule.** [Subagents](subagents.md) leaves built-in agents out, because they would steer how the owner works. This one does nothing until the owner calls it, and that line changes when this is built.
 
 **Left out**: starting by itself after a plan or an edit, several critics at once, and a model that steps into a running turn.
 

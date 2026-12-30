@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Other harnesses
 
-**Status**: Proposed, nothing built. The owner approved the direction on 2026-12-30, not yet this design · **Owner**: @brandonburrus
+**Status**: The owner approved the direction of the project files and the screens of `/import` on 2026-12-30. Nothing is built, and reading more of a project needs a decision on [trust](#project-files) first · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F220`, `F216`) · **Builds on**: [ADR-0125](../adr/0125-user-level-context-files.md), [ADR-0127](../adr/0127-project-mcp-json-interoperability.md)
 
 A person who comes from another harness should lose nothing. Two parts do that, and the line between them is who owns the file:
