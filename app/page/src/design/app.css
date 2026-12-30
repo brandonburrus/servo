@@ -44,6 +44,7 @@ html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-be
 .line1{display:block;margin:3px 0 0 42px;color:var(--dim)}
 .notice{display:flex;align-items:flex-start;gap:9px;margin:0 0 8px;padding:10px 8px 10px 14px;border-radius:14px;line-height:20px}
 /* What stands over the conversation lets nothing of it through. */
+.glass:is(.toend,.agents,.ask){background:linear-gradient(180deg,var(--g1),var(--g2)),var(--sheet)}
 .notice,.saidl,.waits{background:linear-gradient(var(--paper),var(--paper)),var(--sheet);box-shadow:inset 0 0 0 .75px var(--hair)}
 .notice>svg{margin-top:2px;color:var(--need);flex:none}
 .notice .tx{margin:-4px 0}
