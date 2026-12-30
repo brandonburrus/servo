@@ -1,6 +1,7 @@
 import type { Conversation, Tab } from "./conversation";
 import type { Desk } from "./desk";
 import { Hall } from "./hall";
+import { Inspector } from "./inspector";
 import { runsHere } from "./own";
 import { NewProject } from "./project";
 import type * as Servo from "servo-protocol";
@@ -10,10 +11,12 @@ import { type From, fromPull } from "./starts";
 import { Store } from "./store";
 
 /**
- * `agent` is the one of the session that was entered. A page with all sessions is known by its number, since it goes
- * on as it was left.
+ * `agent` is the one of the session that was entered, and `inspect` the one whose steps the inspector shows, or nothing
+ * for those of the session. A page with all sessions is known by its number, since it goes on as it was left.
  */
-type Spot = { root: string } | { session: string; agent?: string } | { hall: number };
+type Spot = { root: string } | { session: string; agent?: string; inspect?: string } | { hall: number };
+/** How many sessions stay read for the inspector. Servo keeps eight open for all of the app. */
+const INSPECTED = 3;
 const same = (a: Spot | null, b: Spot | null) => JSON.stringify(a) === JSON.stringify(b);
 
 /** What the window shows, and what it showed before. */
@@ -24,12 +27,16 @@ export class Place extends Store {
   areJobsOpen = false;
   /** The page with all sessions, which is in the place of a conversation. */
   hall: Hall | null = null;
+  /** What shows each step of the session, in the place of its conversation. */
+  inspector: Inspector | null = null;
+  private inspectors: Inspector[] = [];
   /** Goes to where a search found something in a conversation, by the number of its event. */
   finds: (at: Conversation, seq: number, text: string) => void = () => {};
   /** Show a file of the project at `root`: beside the conversation, and without one in the owner's editor. */
   showsFile(root: string, path: string) {
     const at = this.conversation;
     if (at?.root !== root) return this.desk.host.edit(`${root}/${path}`);
+    this.leaveInspector();
     at.files.reveal(path);
     at.showPanel(true, "Files");
   }
@@ -67,7 +74,7 @@ export class Place extends Store {
     const it = this.conversation;
     if (this.hall) return { hall: this.halls.indexOf(this.hall) };
     if (!it?.session) return it && { root: it.root };
-    return { session: it.session, ...(this.agent ? { agent: this.agent.inside!.id } : {}) };
+    return { session: it.session, ...(this.agent ? { agent: this.agent.inside!.id } : {}), ...(this.inspector ? { inspect: this.inspector.level } : {}) };
   }
 
   /** What is in view: the conversation, or that of its agent. */
@@ -79,6 +86,35 @@ export class Place extends Store {
   enter(agent: string | null) {
     const session = this.conversation?.session;
     if (session) this.go({ session, ...(agent ? { agent } : {}) });
+  }
+
+  /** Look through what the session did, as it is now. An agent that is in view is looked at itself. */
+  inspect(isForCost = false) {
+    const it = this.conversation;
+    if (!it?.session || it.isBlank) return it?.slash.sayOf(isForCost ? "cost" : "inspect", "Nothing has happened here yet");
+    const { session } = it;
+    const isIn = !!this.inspector;
+    if (!isIn) {
+      const next = new Inspector(it, this.desk.server, this.agent?.title ?? null);
+      const others = this.inspectors.filter((one) => one.of !== it);
+      this.inspectors.filter((one) => one.of === it).concat(others.splice(0, Math.max(0, others.length + 1 - INSPECTED))).forEach((one) => one.close());
+      this.inspectors = [...others, next];
+      void next.read();
+      this.go({ session, ...(this.agent ? { agent: this.agent.inside!.id } : {}), inspect: next.level });
+    }
+    if (isForCost) this.inspector?.lookAtCost();
+  }
+  /** Show the steps of an agent, or with nothing those of the session. */
+  inspectAgent(key: string) {
+    const { spot } = this;
+    if (spot && "inspect" in spot) this.go({ ...spot, inspect: key });
+  }
+  /** Go back to the conversation. */
+  leaveInspector() {
+    const { spot } = this;
+    if (!spot || !("inspect" in spot)) return;
+    const { inspect: _, ...rest } = spot;
+    this.go(rest);
   }
 
   /** Show the session, at the event `found` when a search led there. */
@@ -145,7 +181,7 @@ export class Place extends Store {
       this.at = this.past.length - 1;
       this.show(next, spot);
     }
-    this.toField();
+    if (!this.inspector) this.toField();
   }
 
   /** The session that was new when it was shown has an ID by now. */
@@ -163,7 +199,7 @@ export class Place extends Store {
     const { agent: left } = this;
     const at = next instanceof Hall ? null : next;
     const agent = (at && "agent" in spot && spot.agent && at.agent(spot.agent)) || null;
-    if (next === (old ?? this.hall) && agent === left) return;
+    if (next === (old ?? this.hall) && agent === left && !this.inspector && !("inspect" in spot)) return;
     this.last = this.root;
     this.hall = next instanceof Hall ? next : null;
     this.conversation = at;
@@ -172,6 +208,9 @@ export class Place extends Store {
       this.areJobsOpen = false;
       if (at) this.desk.shows(at);
     }
+    const inspected = at && "inspect" in spot ? this.inspectors.find((it) => it.of === at) : undefined;
+    this.inspector = inspected ?? null;
+    if (inspected && spot && "inspect" in spot) inspected.enter(spot.inspect ?? "");
     if (agent && agent !== left) this.desk.shows(agent);
     if (left && agent !== left) this.desk.leaves(left);
     if (old && at !== old) this.desk.leaves(old);
@@ -180,6 +219,7 @@ export class Place extends Store {
 
   /** Show a part of the side panel. */
   toTab(tab: Tab) {
+    this.leaveInspector();
     this.conversation?.showPanel(true, tab);
     this.changed();
   }
@@ -224,10 +264,12 @@ export class Place extends Store {
     this.changed();
   }
   toCard() {
+    this.leaveInspector();
     this.cardCalls += 1;
     this.changed();
   }
   toEnd() {
+    this.leaveInspector();
     this.endCalls += 1;
     this.changed();
   }

@@ -11,8 +11,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e07-desktop.md](../delivered/e07-desktop.md)
 
-- [ ] **F67 — Visual session inspector** (M14) (P3) (after `F22`, `F157`) ([spec](../../tech/mac-app.md#the-inspector))
-  - [ ] **S184** — Show each step with its records, the prompt and context, and the exact request with whether it matches its hash.
 - [ ] **F66 — Mac app** (M14) (P3) (after `F157`, `F139`, `F125`, `F75`, `F95`) ([ADR-0082](../../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0150](../../adr/0150-the-mac-app-is-a-tauri-app.md), [spec](../../tech/mac-app.md))
   - [x] **S967** — Show every session by workspace, start or open one, and hold a conversation in it: steering, queueing, stopping, permissions, sandbox reruns, and questions, over `servo rpc` alone and through its end ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [ ] **S182** — Drive Servo from a Mac app through `servo rpc`, linking no crate of Servo's, carrying a `servo` of its own version, and leading from a folder to a first session on the first start.

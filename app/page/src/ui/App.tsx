@@ -12,6 +12,7 @@ import { lastInView } from "./FindInTalk";
 import { Hall } from "./Hall";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Diamond } from "./Agents";
+import { Inspector } from "./Inspector";
 import { JobList, JobsButton } from "./JobList";
 import { Loading } from "./Loading";
 import { ManageSheet } from "./ManageSheet";
@@ -54,8 +55,11 @@ export function App({ desk, place, looks, shellAnswered }: {
   // The panel belongs to a conversation. It can open by itself, so what it moves is measured before it is drawn.
   const at = useSyncExternalStore(place.subscribe, () => place.conversation);
   const project = useSyncExternalStore(place.subscribe, () => place.project);
-  const hasPanel = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at?.isPanelOpen);
-  const hasQuestion = useSyncExternalStore(at ? at.slash.subscribe : nobody, () => !!at?.slash.isSideOpen);
+  const inspects = useSyncExternalStore(place.subscribe, () => !!place.inspector);
+  const isPanelOpen = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at?.isPanelOpen);
+  const isSideOpen = useSyncExternalStore(at ? at.slash.subscribe : nobody, () => !!at?.slash.isSideOpen);
+  // The inspector has the place of the conversation and of what is beside it, which are as they were after it.
+  const [hasPanel, hasQuestion] = [isPanelOpen && !inspects, isSideOpen && !inspects];
   const [isWide, setWide] = useState(false);
   const width = useSyncExternalStore(resized, () => window.innerWidth);
   const [column, setColumn] = useState(() => Number(localStorage.getItem("question")) || null);
@@ -82,6 +86,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   if (drawn.current.at === at && drawn.current.shape !== shape) before.current ??= places();
   drawn.current = { at, shape };
   const panelIs = (is: boolean, tab: Tab | null = null) => {
+    if (is) place.leaveInspector();
     place.conversation?.showPanel(is, tab);
     if (!is) setWide(false);
   };
@@ -113,7 +118,7 @@ export function App({ desk, place, looks, shellAnswered }: {
     const acts: Record<string, () => void> = {
       new: () => place.newHere(), project: () => place.projects(true), folder: () => void place.chooseFolder(), back: () => place.move(-1),
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
-      stop: () => place.view?.stop(), sidebar: () => flipSide.current(), panel: () => panelIs(!place.conversation?.isPanelOpen),
+      stop: () => place.view?.stop(), sidebar: () => flipSide.current(), panel: () => panelIs(!!place.inspector || !place.conversation?.isPanelOpen), inspector: () => (place.inspector ? place.leaveInspector() : place.inspect()),
       changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
       pulls: () => place.conversation?.repository.isShown && panelIs(true, "Pull requests"),
       terminal: () => {
@@ -178,6 +183,16 @@ export function App({ desk, place, looks, shellAnswered }: {
         it.stopPropagation();
         return;
       }
+      const { inspector } = place;
+      if (!veil && inspector && !target.closest?.(".slot.side")) {
+        const { outer } = inspector;
+        if (inspector.back()) { /* It had something to close. */ }
+        else if (outer !== null) place.inspectAgent(outer);
+        else place.leaveInspector();
+        it.preventDefault();
+        it.stopPropagation();
+        return;
+      }
       const next = veil || inPanel();
       if (!next) return;
       it.preventDefault();
@@ -206,7 +221,7 @@ export function App({ desk, place, looks, shellAnswered }: {
               </div>
               <Main
                 desk={desk} place={place} hasSide={hasSide} isGone={isOver} show={() => showSide(true)}
-                {...(at && !hasPanel ? { showPanel: () => panelIs(true) } : {})}
+                {...(at && !hasPanel && !inspects ? { showPanel: () => panelIs(true) } : {})}
               />
               {at && (
                 <Panel
@@ -268,6 +283,12 @@ function findText(place: Place) {
     field?.select();
     return;
   }
+  if (place.inspector) {
+    const field = document.querySelector<HTMLInputElement>(".itb [data-find]");
+    field?.focus();
+    field?.select();
+    return;
+  }
   const inPanel = place.conversation;
   if (inPanel && isInFile(inPanel, !at || at.isBlank)) {
     // An editor has a selection of its own, and draws it itself.
@@ -299,7 +320,7 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
 }) {
   useStore(place);
   const at = place.conversation;
-  const { hall, view } = place;
+  const { hall, view, inspector } = place;
   const { state } = desk.server;
   useEffect(() => {
     if (at?.session && !at.isBlank) localStorage.setItem(LAST, at.session);
@@ -309,7 +330,15 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
       {state.is === "failed" ? (
         <Page title={state.problem.message} text={state.problem.hint} act="Try again" press={() => void desk.server.start()} />
       ) : hall ? <Hall key={keyOf(hall)} hall={hall} desk={desk} place={place} />
-      : view && <Session key={keyOf(view)} at={view} desk={desk} place={place} />}
+      : view && (
+        <>
+          {/* It stays as it is behind the inspector, so that it is where it was after it. */}
+          <div style={inspector ? { display: "contents", visibility: "hidden" } : { display: "contents" }} inert={!!inspector}>
+            <Session key={keyOf(view)} at={view} desk={desk} place={place} />
+          </div>
+          {inspector && <Inspector key={`steps ${keyOf(inspector)}`} it={inspector} place={place} />}
+        </>
+      )}
       <Header {...{ desk, place, hasSide, show, ...(showPanel ? { showPanel } : {}) }} />
       {at && <JobList key={`jobs ${keyOf(at)}`} at={at} place={place} />}
     </main>
@@ -355,6 +384,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
       )}
       <span style={{ flex: 1 }} data-tauri-drag-region />
       {at && <JobsButton at={at} place={place} />}
+      {place.inspector && <button type="button" className="glass br" title="Back to the conversation  esc" onClick={() => place.leaveInspector()}>Done</button>}
       {showPanel && (
         <span className="glass cap topanel">
           <button type="button" className="ib" aria-label="Show the side panel" title="Show the side panel" onClick={showPanel}><Icon of="PANEL" /></button>
@@ -364,19 +394,29 @@ function Header({ desk, place, hasSide, show, showPanel }: {
   );
 }
 
+/** A part of the way to what is in view, which goes back there. */
+interface Over { name: string; isAgent?: boolean; go: () => void }
+
 function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["conversation"]>; place: Place }) {
   useStore(at);
   const [upAt, setUpAt] = useState<number | null>(null);
   const manage = useStore(desk.manage);
   // The name of an agent is not the owner's to give.
-  const id = at.isBlank || place.agent ? null : at.session;
+  const id = at.isBlank || place.agent || place.inspector ? null : at.session;
   const renames = id !== null && manage.renames?.id === id && manage.renames.at === "title";
   const space = desk.space(at.root);
   const session = at.title ?? "New session";
-  const { agent } = place;
-  const name = agent ? spelled(agent.title ?? "Agent") : session;
+  const { agent, inspector } = place;
+  useSyncExternalStore(inspector ? inspector.subscribe : nobody, () => inspector?.version);
+  const way = inspector?.way ?? [];
+  const isAgent = inspector ? way.length > 0 : !!agent;
+  const name = inspector ? spelled(way.at(-1)?.name ?? "Inspector") : agent ? spelled(agent.title ?? "Agent") : session;
   // Where it is in: the session, and the agents above the one that is shown.
-  const over = agent ? [{ id: null, name: session }, ...agent.above.map((it) => ({ id: it.id, name: spelled(it.label) }))] : [];
+  const over: Over[] = inspector ? [
+    { name: session, go: () => place.enter(null) },
+    ...(isAgent ? [{ name: "Inspector", go: () => place.inspectAgent("") }] : []),
+    ...way.slice(0, -1).map((it) => ({ name: spelled(it.name), isAgent: true, go: () => place.inspectAgent(inspector.keyOf(it.at)) })),
+  ] : agent ? [{ name: session, go: () => place.enter(null) }, ...agent.above.map((it) => ({ name: spelled(it.label), isAgent: true, go: () => place.enter(it.id) }))] : [];
   const middle = over.length > 1 ? "hide-m" : "";
   const branch = agent?.branch ?? at.branch;
   return (
@@ -387,9 +427,9 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
           {desk.nameOf(at.root)}
         </button>
         <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
-        {over.map((it) => (
-          <Fragment key={it.id}>
-            <button type="button" className={`crumb cut ${middle}`} title={it.name} onClick={() => place.enter(it.id)}>{it.id && <Diamond />}{it.name}</button>
+        {over.map((it, n) => (
+          <Fragment key={n}>
+            <button type="button" className={`crumb cut ${middle}`} title={it.name} onClick={it.go}>{it.isAgent && <Diamond />}{it.name}</button>
             <span className={middle} style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
           </Fragment>
         ))}
@@ -402,7 +442,7 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
             <span className="show-m" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
           </>
         )}
-        {agent && <Diamond />}
+        {isAgent && <Diamond />}
         {renames ? (
           <span style={{ position: "relative", display: "flex", width: 280, minWidth: 0 }}>
             <NameField name={name} label="Name of the session" done={(next) => {
@@ -414,7 +454,7 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
           </span>
         ) : (
           <h1
-            className="cut" title={id ? `${name}\nDouble-click to rename` : name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}
+            className={inspector && !isAgent ? "" : "cut"} title={id ? `${name}\nDouble-click to rename` : name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}
             {...(id ? { onDoubleClick: () => manage.rename(id, "title") } : {})}
           >
             {name}
@@ -432,12 +472,12 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
           <div className="glass pop tl2 on" role="group" aria-label="Where this is" style={{ position: "absolute", top: 54, left: upAt, minWidth: 180, borderRadius: 16, padding: 6, zIndex: 4 }}>
             {over.map((it, n) => (
               <button
-                key={it.id} type="button" className="opt" style={{ paddingLeft: 10 + n * 14 }}
+                key={n} type="button" className="opt" style={{ paddingLeft: 10 + n * 14 }}
                 onClick={() => {
                   setUpAt(null);
-                  place.enter(it.id);
+                  it.go();
                 }}
-              >{it.id && <Diamond />}<span className="cut">{it.name}</span></button>
+              >{it.isAgent && <Diamond />}<span className="cut">{it.name}</span></button>
             ))}
           </div>
         </>

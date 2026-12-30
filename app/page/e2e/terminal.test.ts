@@ -222,3 +222,38 @@ test("a zoomed window draws its letters as fine as the screen can, and selects w
     expect(app.world.requests().at(-1)).toContain("beta");
   });
 });
+
+test("what is lit reaches as far to the right as to the left, and nothing shows through the bar beside it", async () => {
+  await inApp({}, async (app) => {
+    await terminal(app);
+    await runs(app, "printf 'alpha\\nbeta\\ngamma\\ndelta\\n'", 2);
+    const gaps = (css: string) => app.page.run((css) => {
+      const [paper, it] = [document.querySelector(".term")!, document.querySelector(css)!].map((one) => one.getBoundingClientRect());
+      return { left: it!.left - paper!.left, right: paper!.right - it!.right };
+    }, css);
+    await app.page.move(await row(app, 2));
+    await app.box(".tcover");
+    const lit = await gaps(".tcover");
+    expect(lit.right).toBeCloseTo(lit.left, 0);
+    // The rows end with a whole letter, so up to one letter is left.
+    const rows = await gaps(".tscr canvas");
+    const letter = await app.page.run((columns) => document.querySelector(".tscr canvas")!.getBoundingClientRect().width / columns, app.shell.size!.columns);
+    expect(rows.right).toBeGreaterThanOrEqual(rows.left - 1);
+    expect(rows.right).toBeLessThan(rows.left + letter + 1);
+    await app.page.drag(await row(app, 1, 1), await row(app, 2, 60));
+    await app.box(".selbar", "2 lines");
+    for (const isLight of [true, false])
+      for (const isSolid of [true, false]) {
+        const ground = await app.page.run((isLight, isSolid) => {
+          const root = document.querySelector(".sv")!;
+          const own = root.className;
+          root.classList.toggle("light", isLight);
+          root.classList.toggle("solid", isSolid);
+          const color = getComputedStyle(document.querySelector(".selbar")!).backgroundColor;
+          root.className = own;
+          return color;
+        }, isLight, isSolid);
+        expect(ground, `light ${isLight}, solid ${isSolid}`).toMatch(/^rgb\(/);
+      }
+  });
+});

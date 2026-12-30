@@ -12,6 +12,7 @@ use super::beside::{blocked, calls};
 use super::compaction::{Came, Unsent};
 use super::figures::{self, Figures, Span, count, covered, many, summarizing, time};
 use super::message::plus;
+use super::permissions::let_run_by;
 use super::words::{Outcome, Told, asked_reviewer, ended, first, line, said, told};
 
 /// Whether `step` is the command that the call `id` ran.
@@ -97,6 +98,8 @@ pub(super) struct Book {
     said: OnceLock<Vec<String>>,
     /// What people call the models.
     pub(super) names: ModelNames,
+    /// Whether a command that was let through says by whom.
+    says_who: bool,
 }
 
 impl Book {
@@ -186,7 +189,14 @@ impl Book {
             prompt,
             said: OnceLock::new(),
             names: ModelNames::default(),
+            says_who: false,
         }
+    }
+
+    /// Say of each command who let it run.
+    pub(super) fn with_who(mut self) -> Self {
+        self.says_who = true;
+        self
     }
 
     /// Call the models by `names`.
@@ -528,7 +538,10 @@ impl Book {
             cells[TOOK] = BrowserCell::new(time(own.wait_ms), Role::Faint);
         }
         cells[STATUS] = outcome.cell();
-        cells[ALLOWED] = outcome.allowed();
+        cells[ALLOWED] = match let_run_by(step) {
+            Some(who) if self.says_who && outcome.ran() => BrowserCell::new(who, Role::Dim),
+            _ => outcome.allowed(),
+        };
         let mut views = vec![EVERYTHING, COMMANDS];
         let hosts = blocked(step) as u64;
         let calls = calls(step, self.lines[row].as_deref()).len() as u64;
@@ -540,7 +553,8 @@ impl Book {
         if outcome.is_problem() || hosts > 0 {
             views.push(PROBLEMS);
         }
-        if was_judged(step) {
+        // Where each command says who let it run, the ones that nobody looked at are listed too.
+        if was_judged(step) || (self.says_who && let_run_by(step).is_some()) {
             views.push(PERMISSIONS);
         }
         let person = step.kind == StepKind::Shell;
