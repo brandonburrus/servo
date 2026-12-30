@@ -21,7 +21,7 @@ export interface Host {
   /** The paths of the files that the owner copied, such as in the Finder. */
   copiedFiles(): Promise<string[]>;
   /** Hear of files that are dropped on the window, until the answer is called. */
-  drops(heard: (paths: string[]) => void): () => void;
+  drops(heard: (paths: string[]) => void, over: (isOver: boolean) => void): () => void;
   openLink(url: string): void;
   reveal(path: string): void;
   /** Open a file in the app that the owner uses for text. It never runs it. */

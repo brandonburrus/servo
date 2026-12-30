@@ -2,6 +2,9 @@
 //!
 //! The surface sends what the person saw, so nothing is read here for the model. The file
 //! is opened only to say if it has other lines there by now.
+//!
+//! A person can send a text from outside the workspace too, such as one that they dropped on
+//! a window. It has an absolute path, and the file itself is never opened here.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -62,7 +65,10 @@ pub(super) fn blocks(excerpts: &[Excerpt], root: Option<&Path>, protected: &[Pat
         if let Some(Ok(label)) = place {
             named.path = label;
         }
-        let there = excerpt.old || root.is_some_and(|root| still_has(root, excerpt, protected));
+        let is_elsewhere = Path::new(&named.path).is_absolute();
+        let there = excerpt.old
+            || is_elsewhere
+            || root.is_some_and(|root| still_has(root, excerpt, protected));
         out.push_str(&excerpt_block(&named, !there));
     }
     out
@@ -98,6 +104,10 @@ fn place_of(root: &Path, path: &str, protected: &[PathBuf]) -> Result<String, Re
         .fold(canonical, |path, name| path.join(name));
     if canonical == root {
         return Err(Refused::Directory);
+    }
+    // Only the whole path of a file is one outside of the workspace, and never a link.
+    if asked == canonical && !canonical.starts_with(root) {
+        return files::allowed(Path::new(""), &canonical, protected);
     }
     files::allowed(root, &canonical, protected)
 }

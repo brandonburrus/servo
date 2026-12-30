@@ -142,7 +142,8 @@ export class SceneHost implements Host {
   async copiedFiles() {
     return [];
   }
-  drops() {
+  drops(_: (paths: string[]) => void, over: (isOver: boolean) => void) {
+    (window as { drag?: unknown }).drag = over;
     return () => {};
   }
   openLink() {}

@@ -71,6 +71,28 @@ fn an_empty_last_line_and_other_line_ends_are_no_change() {
 }
 
 #[test]
+fn a_text_from_outside_the_workspace_goes_under_its_whole_path() {
+    let mut place = place();
+    let root = place.folder.root.canonicalize().expect("it is there");
+    let beside = root.with_file_name("beside").display().to_string();
+    // It is sent as the person saw it, and nothing looks at what is there by now.
+    let excerpt = Excerpt::new(beside.as_str(), 1, 1, "seen");
+    assert_eq!(
+        sent(std::slice::from_ref(&excerpt), &place.folder),
+        format!("\n\n<file path=\"{beside}\" lines=\"1\">\nseen\n</file>")
+    );
+    #[cfg(unix)]
+    {
+        let link = place.folder.root.join("link");
+        std::os::unix::fs::symlink("../beside", &link).expect("a link");
+        let link = Excerpt::new(link.display().to_string(), 1, 1, "x");
+        check(&[link], &place.folder).expect_err("a link in the workspace leads nowhere else");
+    }
+    place.folder.protected.push(beside.into());
+    check(&[excerpt], &place.folder).expect_err("it is protected");
+}
+
+#[test]
 fn what_a_mention_may_not_read_is_refused() {
     let place = place();
     #[cfg(unix)]
@@ -80,7 +102,6 @@ fn what_a_mention_may_not_read_is_refused() {
     let long = "x".repeat(256 * 1024 + 1);
     let refused = [
         Excerpt::new("../beside", 1, 1, "x"),
-        Excerpt::new("/etc/hosts", 1, 1, "x"),
         Excerpt::new("kept/key", 1, 1, "secret"),
         Excerpt::new("kept/gone", 1, 1, "secret"),
         #[cfg(unix)]
