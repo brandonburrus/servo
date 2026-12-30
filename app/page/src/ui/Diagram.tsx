@@ -1,0 +1,104 @@
+import { type ReactNode, createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { diagrams } from "../model/diagram";
+import type { Drawing, Shape } from "../model/drawing";
+import { Dialog } from "./Dialog";
+import { Icon, Line } from "./icons";
+import { useCopy } from "./Parts";
+
+const GROW = "M9.5 2.500H13.500V6.500M13.500 2.500 9 7M6.500 13.500H2.500V9.500M2.500 13.500 7 9";
+
+const watchLook = (heard: () => void) => {
+  const it = document.querySelector(".sv");
+  const watch = new MutationObserver(heard);
+  if (it) watch.observe(it, { attributes: true, attributeFilter: ["class"] });
+  return () => watch.disconnect();
+};
+const useIsLight = () => useSyncExternalStore(watchLook, () => !!document.querySelector(".sv.light"));
+
+const camel = (name: string) => name.replace(/-(\w)/g, (_, it: string) => it.toUpperCase());
+
+/** The picture as the page's own elements. Its names begin with `id`, since a picture can be on the page twice. */
+function Picture({ it, id, label }: { it: Drawing; id: string; label: string }) {
+  const own = (value: string) => value.replace(/(url\(\s*["']?#)/g, `$1${id}`);
+  const draw = (shape: Shape | string, at: number): ReactNode => {
+    if (typeof shape === "string") return shape;
+    const { class: className, id: name, ...rest } = shape.attributes;
+    return createElement(
+      shape.name,
+      {
+        key: at, className, ...(name ? { id: id + name } : {}),
+        ...Object.fromEntries(Object.entries(rest).map(([key, value]) => [camel(key), own(value)])),
+        style: Object.fromEntries(Object.entries(shape.style).map(([key, value]) => [key.startsWith("--") ? key : camel(key), own(value)])),
+        ...(shape === it.root ? { width: it.width, height: it.height, role: "img", "aria-label": label } : {}),
+      },
+      ...shape.inside.map(draw),
+    );
+  };
+  return draw(it.root, 0);
+}
+
+/** A `mermaid` fence: its picture, or its text while there is none and when the owner asks for it. */
+export function Diagram({ code, isOpen, children }: { code: string; isOpen: boolean; children: ReactNode }) {
+  const isLight = useIsLight();
+  const id = useId().replace(/\W/g, "");
+  const [, came] = useState(0);
+  const [isSource, setSource] = useState(false);
+  const [isSought, setSought] = useState(false);
+  const [isWhole, setWhole] = useState(false);
+  const [isWide, setWide] = useState(false);
+  const [isDone, copy] = useCopy(() => code);
+  const own = useRef<HTMLDivElement>(null);
+  const place = useRef<HTMLDivElement>(null);
+  const last = useRef<{ code: string; it: Drawing } | null>(null);
+
+  const now = isOpen ? null : diagrams.drawn(code, isLight);
+  useEffect(() => {
+    if (isOpen || now !== undefined) return;
+    let isOver = false;
+    void diagrams.draw(code, isLight).then(() => !isOver && came((n) => n + 1));
+    return () => {
+      isOver = true;
+    };
+  }, [code, isLight, isOpen]);
+  if (now) last.current = { code, it: now };
+  // In the other look it stays as it is until the new one is drawn.
+  const drawing = now ?? (now === undefined && last.current?.code === code ? last.current.it : null);
+  const picture = useMemo(() => drawing && <Picture it={drawing} id={id} label="Diagram" />, [drawing, id]);
+  const shows = !!picture && !isSource && !isSought;
+
+  // A search goes to a word of the text, which is shown for as long as it is there.
+  useEffect(() => {
+    const it = own.current!;
+    const seek = (event: Event) => setSought((event as CustomEvent<boolean>).detail);
+    it.addEventListener("sought", seek);
+    return () => it.removeEventListener("sought", seek);
+  }, []);
+  useLayoutEffect(() => {
+    const it = place.current;
+    if (!it || !drawing) return;
+    const measure = () => setWide(it.scrollWidth > it.clientWidth + 1);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(it);
+    return () => watch.disconnect();
+  }, [drawing, shows]);
+
+  return (
+    <div className="cb" ref={own} data-dia={shows ? "drawn" : "text"}>
+      <div className="cbh">
+        <span style={{ flex: 1 }}>Diagram</span>
+        {picture && <button type="button" className="tx" aria-pressed={!shows} onClick={() => (setSource(shows), setSought(false))}>{shows ? "Show source" : "Show diagram"}</button>}
+        {shows && isWide && <button type="button" className="ib sm" aria-label="Show the whole diagram" title="Show the whole diagram" onClick={() => setWhole(true)}><Line d={GROW} size={14} /></button>}
+        <button type="button" className="ib sm" aria-label="Copy the diagram" title="Copy the diagram" onClick={copy}><Icon of={isDone ? "CHECK" : "COPY"} /></button>
+      </div>
+      {/* A search counts the words of the text also while the picture is shown. */}
+      <pre hidden={shows} style={now === undefined && !drawing ? { visibility: "hidden" } : {}}>{children}</pre>
+      {shows && <div className="scroll diap" ref={place}><div className="dia">{picture}</div></div>}
+      {isWhole && drawing && (
+        <Dialog title="Diagram" className="whole" width={1400} close={() => setWhole(false)}>
+          <div className="scroll paper diaw" data-first tabIndex={0} role="group" aria-label="The whole diagram"><div className="dia"><Picture it={drawing} id={`${id}w`} label="Diagram" /></div></div>
+        </Dialog>
+      )}
+    </div>
+  );
+}

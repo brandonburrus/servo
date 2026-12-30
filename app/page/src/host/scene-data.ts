@@ -222,6 +222,26 @@ fn main() {
 
 <script>alert("no")</script>`;
 
+/** One diagram of most kinds that mermaid draws. */
+const DIAGRAMS: [string, string][] = [
+  ["Flowchart", "flowchart LR\n  A[Test signs in] --> B[Server signs<br/>the token]\n  B --> C{Same clock?}\n  C -->|Yes| D[Passes]\n  C -->|No| E[Fails]"],
+  ["Sequence", "sequenceDiagram\n  Client->>Router: GET /\n  Router->>Limits: take(key)\n  Limits-->>Router: wait 12s\n  Note over Router,Limits: One bucket for all workers\n  Router-->>Client: 429"],
+  ["Wide", "flowchart LR\n  A[Request] --> B[Read the key] --> C[Find its bucket] --> D[Take a token] --> E[Check the limit] --> F[Ask the worker] --> G[Write the answer] --> H[Count the cost] --> I[Close]"],
+  ["Groups", "flowchart TD\n  subgraph Gateway\n    A(Router) --> B[(Redis)]\n  end\n  subgraph Workers\n    C([First]) --> D((Done))\n  end\n  B -.-> C\n  A ==> C"],
+  ["Class", "classDiagram\n  class Bucket {\n    +int tokens\n    +take(key) bool\n  }\n  Limits <|-- Bucket\n  Bucket --> Clock : reads"],
+  ["State", "stateDiagram-v2\n  [*] --> Open\n  Open --> Empty: last token\n  Empty --> Open: refill\n  Empty --> [*]"],
+  ["Entities", "erDiagram\n  KEY ||--o{ REQUEST : makes\n  KEY {\n    string id\n    int rate\n  }"],
+  ["Gantt", "gantt\n  title Release\n  dateFormat YYYY-MM-DD\n  section Limits\n  Bucket :done, a, 2026-01-01, 3d\n  Headers :active, b, after a, 2d\n  section Docs\n  Guide :c, after b, 2d"],
+  ["Pie", "pie title Requests\n  \"Passed\" : 70\n  \"Limited\" : 20\n  \"Failed\" : 10"],
+  ["Git", "gitGraph\n  commit\n  branch limits\n  commit\n  commit\n  checkout main\n  merge limits"],
+  ["Mind map", "mindmap\n  root((Limits))\n    Bucket\n      Tokens\n      Refill\n    Window\n    Headers"],
+  ["Timeline", "timeline\n  title Limits\n  2024 : Window\n  2025 : Bucket : Headers"],
+  ["Journey", "journey\n  title A caller\n  section Ask\n    Send: 5: Client\n    Wait: 2: Client, Router"],
+  ["Chart", "xychart-beta\n  title \"Requests\"\n  x-axis [Mon, Tue, Wed]\n  y-axis \"Count\" 0 --> 100\n  bar [40, 70, 90]\n  line [30, 60, 80]"],
+  ["Quadrants", "quadrantChart\n  title Reach and effort\n  x-axis Low --> High\n  y-axis Small --> Large\n  Bucket: [0.3, 0.6]\n  Window: [0.7, 0.2]"],
+  ["Not a diagram", "flowchart LR\n  A[Never closed"],
+];
+
 /** What a long run of tests printed, one of which failed. */
 const CASES = ["accepts", "counts", "refuses", "resets", "shares", "keeps"].flatMap((verb) =>
   ["a_key", "two_keys", "an_expired_key", "a_burst", "a_slow_client", "a_full_bucket", "no_header", "an_admin"].flatMap((what) =>
@@ -245,6 +265,10 @@ export const SCENES: Record<string, Scene> = {
       block("failure", { cause: "invalid_key", provider: "anthropic", model: "claude-opus-5-6", hint: "Check the key, or set another one" }, { text: "Anthropic refused the key" }),
       block("turn_end", { reason: "error" }, {}),
     ],
+  },
+  diagrams: {
+    session: "rate", cost: 2.1e11, full: 12,
+    blocks: [user("How does a request go through the limiter? Draw it."), ...DIAGRAMS.map(([title, text]) => reply(`### ${title}\n\n\`\`\`mermaid\n${text}\n\`\`\``)), end(9_000)],
   },
   /** Finding text, and all of a long output. */
   reading: {

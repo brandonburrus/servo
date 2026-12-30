@@ -40,6 +40,15 @@ export function FindInTalk({ at, box, read, rows }: {
     };
   }, [now?.order]);
 
+  /** The diagram whose text is shown because the search is in it. */
+  const diagram = useRef<Element | null>(null);
+  const seek = (it: Element | null) => {
+    if (diagram.current === it) return;
+    diagram.current?.dispatchEvent(new CustomEvent("sought", { detail: false }));
+    diagram.current = it;
+    it?.dispatchEvent(new CustomEvent("sought", { detail: true }));
+  };
+
   const mark = useRef(() => {});
   mark.current = () => {
     if (!isOpen || !pattern) return lightOff();
@@ -59,19 +68,24 @@ export function FindInTalk({ at, box, read, rows }: {
   };
 
   useLayoutEffect(() => {
-    if (!spot) seen.current = "";
+    if (!spot) {
+      seen.current = "";
+      seek(null);
+    }
     if (now && pattern && seen.current !== spot) {
       const it = box.current!.querySelector(`[data-b="${now.order}"]`);
       const ranges = it ? rangesIn(it, pattern) : [];
       const range = ranges[Math.min(now.nth, ranges.length - 1)];
       if (range && at.transcript.isPeeked(now.order)) {
         seen.current = spot;
+        seek(range.startContainer.parentElement?.closest("[data-dia]") ?? null);
         const show = () => {
           reveal(range, box.current!);
           read.current?.see(range);
         };
         show();
-        // What was open before closes above it.
+        // What was open before closes above it, and the text of a diagram comes in its place.
+        requestAnimationFrame(() => seen.current === spot && range.startContainer.isConnected && show());
         setTimeout(() => seen.current === spot && range.startContainer.isConnected && show(), 230);
       }
     }

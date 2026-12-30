@@ -141,3 +141,21 @@ span.tx.why:hover{background:none}
 .oall{flex:1;min-height:0;height:100vh;overflow:auto;border-radius:12px;padding:12px 16px;font:12.5px/20px var(--code);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;user-select:text;-webkit-user-select:text;outline-offset:-2px}
 .opiece{content-visibility:auto}
 .sheet.whole{left:0}
+
+/* A diagram of mermaid. Its colors are the page's. */
+.cb pre[hidden]{display:none}
+.diap{overflow:auto;padding:6px 14px 14px}
+.dia{width:max-content;margin:0 auto;--node:rgba(73,192,182,.12);--under:#1b1820;--mermaid-fontFamily:Geist,var(--ui);--mermaid-background:transparent;--mermaid-textColor:var(--ink);--mermaid-primaryTextColor:var(--ink);--mermaid-nodeTextColor:var(--ink);--mermaid-titleColor:var(--ink);--mermaid-mainBkg:var(--node);--mermaid-nodeBorder:var(--accent);--mermaid-lineColor:var(--dim);--mermaid-arrowheadColor:var(--dim);--mermaid-edgeLabelBackground:var(--under);--mermaid-flowchartEdgeLabelColor:var(--dim);--mermaid-erEdgeLabelColor:var(--dim);--mermaid-erMarkerFill:var(--under);--mermaid-clusterBkg:var(--hov);--mermaid-clusterBorder:var(--fill2);--mermaid-noteBkgColor:color-mix(in srgb,var(--c6) 16%,var(--under));--mermaid-noteBorderColor:color-mix(in srgb,var(--c6) 45%,transparent);--mermaid-noteTextColor:var(--ink);--mermaid-gridColor:var(--hair);--mermaid-sectionBkgColor:transparent;--mermaid-altSectionBkgColor:var(--hov);--mermaid-doneTaskBkgColor:var(--fill2);--mermaid-doneTaskBorderColor:transparent;--mermaid-activeTaskBkgColor:var(--node);--mermaid-activeTaskBorderColor:var(--accent);--mermaid-taskBkgColor:var(--hov);--mermaid-taskBorderColor:var(--fill2);--mermaid-taskTextColor:var(--ink);--mermaid-taskTextDarkColor:var(--ink);--mermaid-pieStrokeColor:var(--under);--mermaid-pieOuterStrokeColor:transparent;--mermaid-commitLabelColor:var(--dim);--mermaid-commitLabelBackground:var(--under);--mermaid-faceColor:var(--under)}
+.light .dia{--node:rgba(23,117,108,.1);--under:#fffefb}
+.dia>svg{display:block;max-width:none;user-select:text;-webkit-user-select:text}
+.dia .m-edgeLabel rect{stroke:none}.dia .m-node>rect:not([rx],.m-outer-path){rx:9px}
+.dia .m-cluster>rect{fill:var(--hov);stroke:var(--fill2);rx:12px}
+.dia .m-branchLabel text,.dia .m-pieTitleText,.dia .m-titleText{fill:var(--ink)}
+.dia .m-actor-line{stroke:var(--fill2);stroke-dasharray:3 4}.dia rect.m-actor{rx:9px;ry:9px}.dia .m-note rect,.dia rect.m-note{rx:7px}
+.dia .m-face{stroke:var(--dim)}.dia .m-eye,.dia .m-mouth{fill:var(--dim);stroke:var(--dim)}
+.dia .m-legend-entry circle,.dia .m-task circle[class*=m-actor]{stroke:none}
+.dia .m-actor-0{fill:var(--c2)}.dia .m-actor-1{fill:var(--c6)}.dia .m-actor-2{fill:var(--c3)}.dia .m-actor-3{fill:var(--c4)}.dia .m-actor-4{fill:var(--c7)}.dia .m-actor-5{fill:var(--c5)}
+.dia .m-journey-section rect,.dia .m-task>rect{stroke:none}
+.dia .m-eventWrapper .m-node-bkg{fill:color-mix(in srgb,var(--ink) 7%,var(--under))}.dia .m-lineWrapper line{stroke:var(--fill2)}.dia .m-lineWrapper path{fill:var(--dim)}
+.diaw{flex:1;min-height:0;height:100vh;overflow:auto;border-radius:12px;padding:24px;display:flex;outline-offset:-2px}
+.diaw .dia{margin:auto}

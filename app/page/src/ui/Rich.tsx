@@ -1,10 +1,12 @@
 import type { List, ListItem, Nodes, PhrasingContent, RootContent, Table } from "mdast";
 import { Fragment, type ReactNode, createContext, createElement, memo, useContext, useId, useMemo, useRef } from "react";
 import { colored } from "../model/colors";
+import { isClosed } from "../model/diagram";
 import { type Named, type Tag, isPhrase, namedIn, paragraphs } from "../model/html";
 import { alertOf, destination, isTitle, parse, plain, settled } from "../model/rich";
 import { spelled } from "../model/seen";
 import { capital, language } from "../model/words";
+import { Diagram } from "./Diagram";
 import { Icon } from "./icons";
 import { useCopy } from "./Parts";
 
@@ -14,6 +16,8 @@ export const OpenLink = createContext<(url: string) => void>(() => {});
 const NONE: number[] = [];
 const Names = createContext<Named & { id: string }>({ links: new Map(), notes: [], id: "" });
 const InLink = createContext(false);
+/** Whether a fence can still be open: that of the last part of a text that is still written. */
+const Unended = createContext(false);
 /** A part fades in for 250 ms. After that it is text like the rest. */
 const FADE = 400;
 
@@ -42,7 +46,9 @@ export const Rich = memo(function Rich({ text: all, isLive = false, order }: { t
         const isFresh = fresh.length > 0 && end > fresh[0]!;
         return (
           <Fresh.Provider key={at} value={isFresh ? fresh : NONE}>
-            <Block it={it} source={`${said}\n${text.slice(it.position?.start.offset ?? 0, end)}`} at={it.position?.start.offset ?? 0} />
+            <Unended.Provider value={isLive && at === root.children.length - 1 && !isClosed(text.slice(it.position?.start.offset ?? 0, end))}>
+              <Block it={it} source={`${said}\n${text.slice(it.position?.start.offset ?? 0, end)}`} at={it.position?.start.offset ?? 0} />
+            </Unended.Provider>
           </Fresh.Provider>
         );
       })}
@@ -172,6 +178,13 @@ function Grid({ table }: { table: Table }) {
 function Code({ code, name }: { code: string; name: string | null | undefined }) {
   const lines = useMemo(() => colored(spelled(code), name), [code, name]);
   const [isDone, copy] = useCopy(() => code);
+  const isOpen = useContext(Unended);
+  const written = lines.map((line, at) => (
+    <div key={at} style={{ minHeight: 20 }}>
+      {line.map((it, n) => <span key={n} style={it.color ? { color: `var(${it.color})` } : {}}>{it.text}</span>)}
+    </div>
+  ));
+  if (name?.toLowerCase() === "mermaid") return <Diagram code={code} isOpen={isOpen}>{written}</Diagram>;
   return (
     <div className="cb">
       <div className="cbh">
@@ -180,13 +193,7 @@ function Code({ code, name }: { code: string; name: string | null | undefined })
           <Icon of={isDone ? "CHECK" : "COPY"} />
         </button>
       </div>
-      <pre>
-        {lines.map((line, at) => (
-          <div key={at} style={{ minHeight: 20 }}>
-            {line.map((it, n) => <span key={n} style={it.color ? { color: `var(${it.color})` } : {}}>{it.text}</span>)}
-          </div>
-        ))}
-      </pre>
+      <pre>{written}</pre>
     </div>
   );
 }
