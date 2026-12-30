@@ -25,6 +25,7 @@ use crate::background::JobPass;
 use crate::dispatch::{Caller, Dispatcher, Origin};
 use crate::events::Emitter;
 use crate::hooks::{HookChain, Verdict};
+use crate::keyed;
 use crate::permissions::{
     Allowed, Examined, ModelOnlyPlace, Permissions, Policy, Surroundings, examine, examine_command,
     sort_refused,
@@ -117,17 +118,26 @@ impl Desk {
         by: ApprovalBy,
         reason: Option<&str>,
     ) {
-        let answer = match answer {
+        let answered = answer;
+        let answer = match answered {
             PermissionAnswer::Once => PermissionDecision::Once,
             PermissionAnswer::Session(_) => PermissionDecision::Session,
             PermissionAnswer::Always(_) => PermissionDecision::Always,
             _ => PermissionDecision::Deny,
         };
+        let told = reason.map(|reason| self.redaction.redact_text(reason));
+        let keyed = match (answered, by, reason, &told) {
+            (PermissionAnswer::Deny { keyed, .. }, ApprovalBy::User, Some(reason), Some(told)) => {
+                keyed::moved(reason, told, keyed)
+            }
+            _ => Vec::new(),
+        };
         self.emitter.commit(CommittedPayload::PermissionResolved {
             permission_id: permission_id.clone(),
             answer,
             by,
-            reason: reason.map(|reason| self.redaction.redact_text(reason)),
+            reason: told,
+            keyed,
         });
     }
 }

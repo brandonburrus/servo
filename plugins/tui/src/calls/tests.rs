@@ -95,6 +95,7 @@ fn steering(desk: &Desk) -> Vec<String> {
 /// The turn read `text`, which was steered into it.
 fn read(session: &FakeTree, text: &str) {
     session.commit(CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from(text),
         content: vec![ContentPart::Text {
@@ -308,7 +309,7 @@ async fn an_answer_to_a_box_is_sent_once_and_does_not_hold_the_loop() {
         (
             permission(),
             "perm_1 Once",
-            Some("perm_1 Deny { reason: None }"),
+            Some("perm_1 Deny { reason: None, keyed: [] }"),
         ),
     ] {
         let desk = working().await;
@@ -351,7 +352,7 @@ async fn an_answer_that_was_not_taken_is_not_the_next_sessions() {
     let next = desk.is_put_away().await;
     let gone = Error::Invalid("nobody waits for it".to_owned());
     session.answers("perm_1 Once", Err(gone));
-    desk.asks("perm_1 Deny { reason: None }").await;
+    desk.asks("perm_1 Deny { reason: None, keyed: [] }").await;
     settled().await;
     assert!(!next.heard().iter().any(|call| call.contains("perm_1")));
     let screen = desk.screen();

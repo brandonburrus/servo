@@ -159,6 +159,7 @@ fn resolve(id: &str, answer: PermissionAnswer) -> Action {
 
 fn resolved(id: &str, answer: PermissionDecision) -> StreamItem {
     event(CommittedPayload::PermissionResolved {
+        keyed: Vec::new(),
         permission_id: id.into(),
         answer,
         by: ApprovalBy::User,
@@ -1081,6 +1082,7 @@ fn a_file_is_remembered_by_its_path_and_how_it_is_used() {
 
 fn answered(id: &str, answer: PermissionDecision, by: ApprovalBy) -> StreamItem {
     event(CommittedPayload::PermissionResolved {
+        keyed: Vec::new(),
         permission_id: id.into(),
         answer,
         by,
@@ -1203,6 +1205,7 @@ fn a_refusal_nothing_else_records_leaves_a_line() {
     let line = "git push origin main";
     let refused = |by, reason: Option<&str>| {
         event(CommittedPayload::PermissionResolved {
+            keyed: Vec::new(),
             permission_id: "perm_1".into(),
             answer: PermissionDecision::Deny,
             by,
@@ -1701,6 +1704,7 @@ fn a_settled_question_is_taken_down_wherever_it_waits() {
     type_in(&mut app, "x");
     app.apply(Asking::by_agent("perm_1", "1", "make a").event());
     app.apply(event(CommittedPayload::PermissionResolved {
+        keyed: Vec::new(),
         permission_id: "perm_1".into(),
         answer: PermissionDecision::Deny,
         by: ApprovalBy::Policy,

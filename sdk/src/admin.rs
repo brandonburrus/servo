@@ -179,6 +179,8 @@ pub struct PluginListing {
     /// Why the session that was asked about cannot do without it, as a sentence for the
     /// person. `None` when it can be turned off, and in a listing that is about no session.
     pub needed: Option<String>,
+    /// Whether it reads the project's other sessions.
+    pub reads_sessions: bool,
     /// Every contribution it made while enabled; empty when disabled.
     pub contributions: PluginContributionsListing,
 }
@@ -216,6 +218,7 @@ impl PluginListing {
             required: false,
             owns_frontend: false,
             needed: None,
+            reads_sessions: false,
             contributions: PluginContributionsListing::default(),
         }
     }
@@ -225,6 +228,7 @@ impl PluginListing {
         with_required => required: bool,
         with_owns_frontend => owns_frontend: bool,
         with_needed => needed: Option<String>,
+        with_reads_sessions => reads_sessions: bool,
         with_contributions => contributions: PluginContributionsListing,
     );
 }

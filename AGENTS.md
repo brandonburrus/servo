@@ -121,9 +121,9 @@ Load the skill before the work, not after it goes wrong.
 `core/`, `sdk/`, `cli/`, and `plugins/<name>/` are the shipped crates;
 [Architecture](spec/ARCHITECTURE.md) says what each does. The rest:
 
-- `clients/`: Swift and TypeScript types of `servo rpc`, written by `task app:types` from
-  the schema snapshots. Run it after a wire type changes. `task app:test` tries them.
 - `app/`: the Mac app, a Tauri shell around a page. `task mac:test` checks it, and `task mac:build` builds it.
+  After a wire type changes, run `task app:types`, which writes the TypeScript types of
+  `servo rpc` into it from the schema snapshots. `task app:test` tries them.
 - `testing/testkit/`: in-process fakes. `testing/e2e/`: real-binary tests, only for
   process behavior.
 - `testing/project-walk/`: cases that hold core's project walk and the sandbox

@@ -154,7 +154,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S965** — Say why a turn failed, try it again without a new message, tell whether an edited permission glob covers the command, and take an answer in the owner's own words to a question with choices, for an app.
   - [x] **S981** — List, look at, approve, update, and remove Agent Plugins, and list, check, save, and sign in to MCP servers, for an app ([spec](../../tech/rpc.md#about-agent-plugins-and-mcp-servers)).
   - [x] **S1013** — Give an agent's own conversation as blocks, while it works and after it ended ([spec](../../tech/rpc.md#the-conversation-as-blocks)).
-  - [x] **S721** — Generate Swift and TypeScript types from the schema, with a name for every event, block, and call, and compile and try them in CI.
+  - [x] **S721** — Generate TypeScript types from the schema, with a name for every event, block, and call, and compile and try them in CI.
 - [x] **F100 — Local automations** (M15) (P3) (after `F136`, `F91`, `F38`) ([ADR-0083](../../adr/0083-automations-run-from-a-small-service.md), [ADR-0104](../../adr/0104-an-automation-can-use-auto.md), [spec](../../tech/automations.md), [code](../../../plugins/automations/src/lib.rs))
   - [x] **S337** — Define an automation as one file in the owner's Servo home, with what starts it, where it goes, its limits, and the task.
   - [x] **S338** — Start runs at repeated times or once, from a small service that is there only while an automation is on, and make up for missed times once.

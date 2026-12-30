@@ -249,8 +249,28 @@ to the next. Both are user-only.
 
 | Key | Type | Default | Notes |
 |---|---|---|---|
-| `approve` | string | `"none"` | `"model"` holds each change of the model until you approve it in [`/memory`](/reference/slash-commands/memory/). |
+| `approve` | string | `"none"` | `"model"` holds each change of the model until you approve it in [`/memory`](/reference/slash-commands/memory/), `"reflection"` those learned from a [finished session](/reference/built-in-plugins/reflection/), and `"both"` all of them. |
 | `disabled` | boolean | `false` | Turns the plugin off. The notes stay on disk. |
+
+## `reflection`
+
+Settings of the [`reflection`](/reference/built-in-plugins/reflection/) plugin, which learns memories from finished
+sessions. All are user-only. [`/reflect setup`](/reference/slash-commands/reflect/#setup) changes them for you.
+
+```jsonc title="~/.servo/config.json"
+{
+  "reflection": { "auto": true, "day_cost": 0.5 }
+}
+```
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `auto` | boolean | `false` | Reads finished sessions in the background. |
+| `model` | string | none | The model that reads them, as `provider/model`. Without it, your own `model.summarizer` or a model of the provider the session ran on. |
+| `every_minutes` | integer | `30` | Minutes between two looks for sessions to read, from 1 to 1,440. |
+| `idle_hours` | integer | `3` | Hours without activity before a session is read, from 1 to 168. |
+| `day_cost` | number | `1` | The most it may cost in a day, in US dollars, over all projects. |
+| `disabled` | boolean | `false` | Turns the plugin off, with `/reflect`. |
 
 ## `search`
 

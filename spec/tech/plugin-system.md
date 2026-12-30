@@ -631,7 +631,8 @@ pub struct SlashCommandOptions { /* yielding: no, to named commands, or to every
 /// What /help groups a command by. A topic this build does not know is read as `Other`.
 pub enum HelpTopic { Sessions, Conversation, Model, Files, Background, Permissions, Setup, Other }
 
-/// Things a person set up and can use through a command, such as their own agents.
+/// Things a person set up and can use through a command, such as their own agents. Commands of
+/// the kind `Workflow` join a section named `Workflows`, each as one item with its entry.
 pub struct HelpSection { pub name: String, pub about: String, pub empty: String, pub entries: Vec<HelpEntry> }
 pub struct HelpEntry { pub name: String, pub summary: String, pub facts: Vec<(String, String)>,
                        pub text: String,     // the Markdown it consists of
@@ -1199,6 +1200,10 @@ pub trait SessionOps: SessionRef {
     /// SummarizerRequest { purpose, instructions, input } in, SummarizerReply { text,
     /// end, usage } out. Dropping the call abandons it. Defaults to an error.
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply>;
+    /// A model outside the conversation that no project setting chooses.
+    fn own_model(&self, choice: &OwnChoice) -> Result<Arc<dyn OwnModel>>;
+    /// The project's other sessions, in short.
+    fn past_sessions(&self) -> Result<Arc<dyn PastSessions>>;
     /// The files of the session's folder that finish `typed`, what follows an `@` as far
     /// as it goes. Completions { rows, reading } out; it never waits for the folder to be
     /// read, and `reading` says that it still is. A command's arguments are finished by
@@ -1406,6 +1411,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `goals` | servo-agent-plugin-goals | `/goal`, the `goal` command of the model, and the turns that keep a session working until the goal is met ([goals](goals.md)) |
 | `automations` | servo-agent-plugin-automations | `automation` command (`propose`, `enable`, `ls`, `show`) and `/automation`, for tasks that start without the owner ([automations](automations.md)) |
 | `search` | servo-agent-plugin-search | `search` command: pages of the web through a service that the owner chose, asked for in the first search ([web search](web-search.md)) |
+| `reflection` | servo-agent-plugin-reflection | Reads finished sessions again in the background and changes memories by them, `/reflect`, and `/reflect setup` ([reflection](reflection.md)) |
 | `workflows` | servo-agent-plugin-workflows | `workflow` command, `/workflows`, `servo workflow`, and the runs of a `WORKFLOW.md` ([workflows](workflows.md)) |
 | `github` | servo-agent-plugin-github | A [name source](#other-contribution-traits) for `#` ([GitHub references](github.md)) |
 | `external` (deferred, `F53`) | servo-agent-plugin-external | Loads subprocess plugins and adapts them to the traits above |

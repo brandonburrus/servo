@@ -83,14 +83,14 @@ impl Run {
 
 /// What a session begins with.
 pub(super) enum First {
-    Task(Input),
+    Task(Box<Input>),
     Workflow(Box<Ready>),
 }
 
 /// Give `session` what it begins with, which is in the log once this is done.
 pub(super) async fn begin(session: &Arc<dyn SessionHandle>, first: First) -> Result<(), Fail> {
     let begun = match first {
-        First::Task(task) => session.send(task).await.map(drop),
+        First::Task(task) => session.send(*task).await.map(drop),
         First::Workflow(workflow) => workflow.start(Arc::clone(session) as _).await,
     };
     begun.map_err(|error| Fail::read(error.message(), super::start::HINT))

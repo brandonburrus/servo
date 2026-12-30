@@ -1177,6 +1177,7 @@ fn restoring_no_history_changes_nothing() {
 
 fn asked(text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: "msg_1".into(),
         content: vec![servo_agent_sdk::ContentPart::Text {
@@ -1848,6 +1849,7 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
         ),
         (
             CommittedPayload::MessageQueued {
+                keyed: Vec::new(),
                 reader: None,
                 typed: None,
                 queue_id: "queue_1".into(),

@@ -634,6 +634,7 @@ fn refused_permission(open: &OpenPermission<'_>) -> CommittedPayload {
         answer: PermissionDecision::Deny,
         by: ApprovalBy::Policy,
         reason: Some("servo ended before the user answered".to_owned()),
+        keyed: Vec::new(),
     }
 }
 

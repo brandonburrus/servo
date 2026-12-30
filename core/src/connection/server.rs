@@ -1077,6 +1077,7 @@ impl Served {
                     let mut input = files
                         .input(sent.text, &sent.attachments)?
                         .with_expand(sent.expand)
+                        .with_keyed(sent.keyed)
                         .with_excerpts(sent.excerpts)
                         .with_front(sent.front)
                         .with_from(sent.from);
@@ -1098,6 +1099,7 @@ impl Served {
                     let mut input = files
                         .input(sent.text, &sent.attachments)?
                         .with_expand(sent.expand)
+                        .with_keyed(sent.keyed)
                         .with_excerpts(sent.excerpts)
                         .with_from(sent.from);
                     input.typed = sent.typed;
@@ -1128,6 +1130,7 @@ impl Served {
                 let kept = blocking(keep).await?;
                 Ok(Taken::new(input.text, kept)
                     .with_expand(input.expand)
+                    .with_keyed(input.keyed)
                     .with_excerpts(input.excerpts)
                     .with_beside(input.beside))
             }),

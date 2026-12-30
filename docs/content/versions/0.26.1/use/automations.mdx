@@ -1,0 +1,275 @@
+---
+title: Automations
+description: "Have Servo start a task by itself, at set times or when something new turns up, see everything it may do before you turn it on, and keep its cost inside a daily limit."
+order: 36
+---
+
+An automation is a task that Servo starts by itself: every weekday morning, once at a time
+you choose, or when a branch gets new commits. Each run is an ordinary session that nobody watches, so you decide
+beforehand what it may do and what it may cost. This page assumes you have
+[started a session](/docs/first-session/) before.
+
+## Ask for one
+
+Say you want to hear each morning which new issues need you. Ask for it in the folder it is about:
+
+<Prompt>
+  every weekday at 9, tell me which issues opened since yesterday need me
+</Prompt>
+
+The model writes the automation and Servo shows you all of it: when it runs next, the whole task,
+the folder it works in, how its commands are allowed, and what it can cost in a day. Read it to the
+end, then choose:
+
+| Choice | What happens |
+|---|---|
+| `Save and turn on` | It runs at its next time. |
+| `Save` | It is kept, and does nothing until you turn it on. |
+| `No` | Nothing is saved, and you can say what should be different. |
+
+To turn on one that you saved, ask for that too. Servo shows you the same page and asks. The model
+can propose and ask, and only you turn an automation on, run it, or remove it.
+
+## See what it did
+
+Type `/automation` in a session. The list shows when each one runs next, how its last run ended, and
+what it cost today. Open one to see its last runs, and open a run to go to its session. There you can
+read everything the run did and write to it, as in any session.
+
+From a shell:
+
+```sh
+servo automation ls
+servo automation log new-issues
+```
+
+When you start `servo`, a line under the prompt says how many automations ran since the last time, and
+how many of them did not finish. It goes away when you send a message.
+
+By default Servo notifies you when a run has a question, fails, or stops at a limit. To hear about
+each run, add `tell: always` to the file.
+
+A run can also notify you with words of its own. Say so in the task, such as "notify me if a build is
+red".
+
+## Write one yourself
+
+```sh
+cd ~/project
+servo automation add new-issues
+```
+
+Your editor opens a template. Fill it in and save it:
+
+```markdown title="~/.servo/automations/new-issues.md"
+---
+description: Say which new issues need me
+cwd: ~/project
+on:
+  - cron: "0 9 * * 1-5"
+limits: { cost: 1, day_cost: 3 }
+---
+Read the issues that were opened since yesterday with `gh issue list`. Say which ones need me, and
+why, in at most five lines.
+```
+
+Servo then shows the same page as for a proposal and asks whether to turn it on. The settings are
+above the second `---`, and the task is below it. Write the task for somebody who knows nothing of
+your conversation: a run gets this text and the last answer of the run before it.
+
+The [reference](/reference/built-in-plugins/automations/#the-file) lists every setting and every way
+to write a time.
+
+## Start when something turns up
+
+Times are not the only thing that can start a run. Say you want the docs checked whenever `main` moves:
+
+<Prompt>
+  whenever main has new commits, check whether the docs still match the code and tell me what is off
+</Prompt>
+
+In the file, that is a check in place of a time:
+
+```yaml
+on:
+  - git: { branch: main }
+```
+
+| You want a run when | Write |
+|---|---|
+| A branch has new commits | `git: { branch: main }` |
+| Files change | `files: { paths: ["docs/**"] }` |
+| One of your sessions in the folder ends | `session: { ends: true }` |
+| A script finds something | `check: watch-prices.py` |
+| Something happens on GitHub | `github: { repo: owner/name, event: ci_failed }` |
+
+Servo looks every 5 minutes and tells the run what it found. What is there when you turn the automation
+on starts nothing. A run's own commits and files start nothing either, so an automation does not set
+itself off.
+
+To see what a check finds without starting anything:
+
+```sh
+servo automation test check-docs
+```
+
+For anything else that a program can look up, such as a price or a build, use a script. On a Mac you can
+ask the model to write it. You see the whole script before it runs, with the hosts, files, and secrets that
+it asks for, and a sandbox keeps it to those. The
+[reference](/reference/built-in-plugins/automations/#check-scripts) says what a script prints and what
+it can use.
+
+## Fix a failed check on GitHub
+
+Say you want somebody to look when a check fails on one of your pull requests:
+
+<Prompt>
+  when CI fails on one of my pull requests in ada/news, fix it and push
+</Prompt>
+
+```yaml
+on:
+  - github: { repo: ada/news, event: ci_failed, mine: true }
+worktree: true
+```
+
+Servo looks with the login of your [GitHub CLI](https://cli.github.com), so run `gh auth login` once
+before. A run gets the names of the failed checks with their links, and works in a worktree of its own
+because of `worktree: true`.
+
+When a run pushed a fix and the checks fail again, the same session gets two more tries. It knows what
+it tried before. After the third failure Servo leaves the branch alone and tells you. It starts again
+once the checks pass, when you push a commit yourself, or when you turn the automation on again.
+
+Four other events start runs:
+
+| You want a run when | Write as `event` |
+|---|---|
+| Your review is asked for | `review_requested` |
+| An issue or pull request is assigned to you | `assigned` |
+| An issue or pull request gets a label | `labeled`, with `label: bug` beside it |
+| Someone comments | `commented` |
+
+Anybody can write on GitHub, and text can try to instruct the model that reads it. A run gets only the
+words of people who can write to the repository. `by: anyone` lifts that, and needs a sandbox.
+
+## Keep runs in one session
+
+Each run starts a new session unless the file says otherwise:
+
+| `goes_to` | A run goes to |
+|---|---|
+| `new` | A session of its own. |
+| `continue` | One session, in which each run goes on. It suits a task that builds on what came before, such as a daily summary. |
+| `dispatch` | The session that knows the matter. A small model picks one of the last 20, a new one, or none. |
+
+With `continue`, `session: <id>` names a session of yours to go on in. While somebody works there, the
+run waits.
+
+A session that goes on keeps all that it has read, so each run in it costs a little more than the one
+before.
+
+## Change one
+
+Ask the model to change it, or edit the file in `~/.servo/automations/`.
+
+- **A change that the model proposes** starts with what is different. The version you turned on keeps
+  running until you turn the new one on.
+- **A change to the file itself** stops the automation, whoever made it, until you look at the
+  difference and turn it on again with `servo automation enable new-issues`.
+
+## Decide what happens without you
+
+A run uses your own permission mode, rules, and sandbox. If your mode is `auto`, which is the default, a
+run gets `manual`, because you did not choose a reviewing model for work that nobody watches. It then asks
+about each command that no rule allows. For a run that should not wait, allow the commands it needs, or
+put one of these in its file:
+
+- `permissions: auto` has a [model review](/docs/use/permissions/) the commands that no rule decides, so a
+  run can push a fix without asking you. The page names the model before you turn the automation on, and
+  what the reviews cost counts toward the run.
+- `permissions: all` asks nothing.
+
+When a run needs an answer, it stops there and Servo notifies you. Open the session and answer, and
+it goes on. After 24 hours the answer is no. Change that with `on_ask`:
+
+| `on_ask` | A question |
+|---|---|
+| `24h`, or another time such as `30m` | Waits that long, and is then answered no. |
+| `wait` | Waits until you answer. |
+| `refuse` | Is answered no at once. The model can look for another way. |
+
+A question is never answered yes for you. To let a run use a command without asking, add an
+[entry for it](/docs/use/permissions/#ask-before-a-command-runs) to your permissions.
+
+<Callout type="warning" label="No sandbox on Linux">
+On Linux there is no sandbox yet. Any command that you allow there can also change the files of your
+automations and turn one on. Prefer `permissions: manual`, and read what `servo automation ls` lists.
+</Callout>
+
+Text that strangers write, such as a web page, can try to instruct the model that reads
+it. On a Mac a run's commands can read most of your files, and have the network unless you
+[limit it](/docs/use/sandbox/#limit-network-access). Give such a run a small task and few allowed commands.
+
+A run has no network when a stranger could have a say in it: with `by: anyone`, when somebody
+who cannot write to the repository wrote what it is about, or after a script with `hosts`. Its
+commands then cannot push, install, or call `gh` or an MCP server, unless you allow one to run outside the sandbox.
+Later runs in the same session have none either.
+
+## Keep the cost in bounds
+
+Every automation has limits, also when its file names none:
+
+| Limit | Default |
+|---|---|
+| `cost` of one run | $2 |
+| `day_cost` of the automation | $10 |
+| `day_runs` | 20 |
+| `time` a run may work | 1 hour, without the time it waits for you |
+
+All your automations together stop at $25 a day. A run that reaches a limit stops and keeps its work.
+When a day is used up, nothing starts by itself until midnight, and Servo tells you once.
+
+You can still start a run yourself, for example to test a change. When a limit of the day is reached,
+`Run now` in `/automation` says which one and asks whether to run it anyway.
+
+If Servo does not know the price of the model, set `tokens` and `day_tokens` under `limits`. The
+automation cannot be turned on without them.
+
+## When it runs
+
+Turning on the first automation installs a small background service, and turning off the last one
+removes it. It works while you are logged in, with every Servo window closed.
+
+A computer that is off or asleep starts nothing. When it is back, an automation that missed one or
+more times runs once. Write `missed: skip` to leave those out.
+
+## If it does not work
+
+| What you see | What to do |
+|---|---|
+| `STATE` is `changed` | The file is not the one you turned on. Run `servo automation enable <name>` to see the difference. |
+| `STATE` is `broken` | A setting cannot be read. `servo automation show <name>` says which one. |
+| `STATE` is `off` after a script failed 5 times in a row | `servo automation test <name>` shows what the script says. Fix it, then turn the automation on again. |
+| `gh is not logged in` | Run `gh auth login`. The automation stays on and tries again every hour. |
+| `Gave up on 1 branch` | The checks of that branch failed after three tries. Open the last run in `/automation` to see what it tried. |
+| A check finds nothing | Run `servo automation test <name>`. `servo automation show <name>` says when it last looked, and what it found. |
+| Nothing starts at its time | Run `servo doctor`. Its `automations` line says whether the service runs. |
+| `systemctl daemon-reload did not work` | This Linux has no systemd session for you, as in many containers. Keep `servo automation serve` running yourself. |
+| macOS does not let `servo` read Documents, Desktop, or Downloads | Allow it in System Settings, under Privacy & Security, Files & Folders. |
+
+## Recap
+
+- Ask for an automation in a session, or write one with `servo automation add`.
+- It starts at set times, or when a check finds something new, also on GitHub.
+- A fix that fails goes back to its session twice, and then Servo tells you.
+- Nothing starts by itself until you have seen all of it and turned it on.
+- Each run is a session that you can open, answer, and stop.
+- A question waits 24 hours, and then the answer is no.
+- Limits always apply. The defaults are $2 a run and $10 a day.
+
+## Next
+
+- [Permissions](/docs/use/permissions/)
+- [Leaving a Session Running](/docs/use/detach/)
+- [Automations reference](/reference/built-in-plugins/automations/)

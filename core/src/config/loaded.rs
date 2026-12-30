@@ -122,38 +122,14 @@ pub(super) fn reviewer(
     providers: &BTreeMap<String, ProviderConfig>,
     named: bool,
 ) -> Result<Option<ReviewerModel>, ConfigError> {
-    let env_provides = env_provides(&sources.env);
-    let of_role = |name: &str| {
-        owners
-            .pointer(&format!("/model/{name}"))
-            .and_then(Value::as_str)
-            .map(|spec| {
-                resolve_file_role(name, spec, origins, providers, env_provides, None)
-                    .map(|model| (model, format!("model.{name}")))
-            })
-            .transpose()
-    };
-    // Not the model a session is on, which an agent's definition can choose.
-    let flag = sources.overrides.iter().rev();
-    let flag = flag
-        .filter(|item| item.key.is_empty())
-        .find_map(|item| item.value.as_str());
+    let of_role = |name: &str| owned(name, sources, (owners, origins), providers);
     let own = if named { of_role("permissions")? } else { None };
     let chosen = if let Some(chosen) = own {
         Some(chosen)
     } else if let Some(chosen) = of_role("decision")? {
         Some(chosen)
-    } else if let Some(spec) = flag {
-        let source = "--model";
-        let model = model::resolve(spec, providers, env_provides, source)?;
-        Some((model, source.to_owned()))
-    } else if let Some(spec) = env_model(&sources.env, merged) {
-        let source = "$SERVO_MODEL";
-        let model = model::resolve(spec, providers, env_provides, source)
-            .map_err(|error| error.with_source(source))?;
-        Some((model, source.to_owned()))
     } else {
-        of_role("default")?
+        starting(sources, (owners, origins), merged, providers)?
     };
     Ok(chosen.map(|(model, chosen_by)| {
         // The two roles name a model for this. The others name one to work with.
@@ -173,6 +149,67 @@ pub(super) fn reviewer(
             },
         }
     }))
+}
+
+/// The model that the owner's own files name for `role`, and the key that does.
+fn owned(
+    role: &str,
+    sources: &Sources,
+    (owners, origins): (&Value, &Origins),
+    providers: &BTreeMap<String, ProviderConfig>,
+) -> Result<Option<(ResolvedModel, String)>, ConfigError> {
+    let env_provides = env_provides(&sources.env);
+    let spec = owners.pointer(&format!("/model/{role}"));
+    let model = spec.and_then(Value::as_str).map(|spec| {
+        resolve_file_role(role, spec, origins, providers, env_provides, None)
+            .map(|model| (model, format!("model.{role}")))
+    });
+    model.transpose()
+}
+
+/// The model the owner starts sessions on, and what says so. Not the one a session is on,
+/// which an agent's definition can choose.
+fn starting(
+    sources: &Sources,
+    owners: (&Value, &Origins),
+    merged: &Origins,
+    providers: &BTreeMap<String, ProviderConfig>,
+) -> Result<Option<(ResolvedModel, String)>, ConfigError> {
+    let env_provides = env_provides(&sources.env);
+    let flag = sources.overrides.iter().rev();
+    let flag = flag
+        .filter(|item| item.key.is_empty())
+        .find_map(|item| item.value.as_str());
+    if let Some(spec) = flag {
+        let source = "--model";
+        let model = model::resolve(spec, providers, env_provides, source)?;
+        return Ok(Some((model, source.to_owned())));
+    }
+    if let Some(spec) = env_model(&sources.env, merged) {
+        let source = "$SERVO_MODEL";
+        let model = model::resolve(spec, providers, env_provides, source)
+            .map_err(|error| error.with_source(source))?;
+        return Ok(Some((model, source.to_owned())));
+    }
+    owned("default", sources, owners, providers)
+}
+
+impl Config {
+    /// The model for work beside a session on `model`, on the owner's own account: their own
+    /// `model.summarizer`, else a small one of the same provider, else `model`.
+    pub(crate) fn beside(
+        &self,
+        model: ResolvedModel,
+        env: &BTreeMap<String, String>,
+    ) -> ResolvedModel {
+        if let Some(own) = &self.own_summarizer {
+            return own.clone();
+        }
+        // What serves the model somewhere else may not serve the small one.
+        let moved = set_in(env, "SERVO_BASE_URL");
+        let small = small_beside(&model, &self.providers).filter(|_| !moved);
+        small.unwrap_or(model)
+    }
 }
 
 /// The small model that the provider of `model` serves beside it, when that is a
@@ -458,6 +495,13 @@ impl LoadedConfig {
         );
         let described = |provider: &str| env_provider.as_deref() == Some(provider);
         let reviewer = reviewer(sources, &owners, origins, &settings.providers, true)?;
+        let own_summarizer = owned(
+            "summarizer",
+            sources,
+            (&owners.0, &owners.1),
+            &settings.providers,
+        )?
+        .map(|(model, _)| model);
         // A mode that nobody set must not keep a session from starting.
         if reviewer.is_none()
             && settings.permissions.mode == PermissionMode::Auto
@@ -538,6 +582,7 @@ impl LoadedConfig {
             model_roles: roles,
             backups,
             reviewer,
+            own_summarizer,
             owner_extra_body: owner_extra_body(&owners.0),
             endpoint,
             providers,

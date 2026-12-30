@@ -140,6 +140,7 @@ mod tests {
 
     fn answered(id: &str, answer: PermissionDecision, by: ApprovalBy) -> EventPayload {
         EventPayload::PermissionResolved {
+            keyed: Vec::new(),
             permission_id: PermissionId::from(id),
             answer,
             by,
