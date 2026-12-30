@@ -42,7 +42,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S726** — Release the app signed and notarized with each version, signed in CI after the owner approves, and update it.
   - [ ] **S948** — Draw every shortcut in menus, hints, settings, and the quick window with Apple's symbols in Apple's order (`⌘K`, `⇧⌘Z`, `⌥⌘Esc`), never `Cmd+K`.
 - [ ] **F158 — Mac integrations** (M14) (P3) (after `F66`, `F67`) ([spec](../../tech/mac-app.md#the-release-after-the-first))
-  - [ ] **S727** — Show sessions in widgets.
+  - [ ] **S727** — Show sessions in macOS widgets.
   - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight.
   - [ ] **S729** — Start a session from Finder, and take text, links, and pictures from other apps.
 - [ ] **F160 — Linux app** (M18) (P3) (after `F71`, `F163`, `F165`, `F76`) ([ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
@@ -69,3 +69,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S747** — Show the pages of MCP servers (MCP Apps), with their calls decided by the permission rules.
   - [ ] **S748** — Let a plugin add a panel through the SDK that calls the plugin, follows the session, and keeps data.
   - [ ] **S749** — Let a panel start, message, and stop sessions of its project, once the owner approved that plugin.
+- [ ] **F222 — Evidence at the end of a task (deferred)**
+  - [ ] **S1068** — Parked by the owner on 2026-12-30, who liked the idea. The [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4#evidence) shows it: after the last edit, one line in the terminal and a card in the Mac app say which checks ran since, from Servo's own record of the commands, with the session's screenshots to compare and mark with notes. Servo runs no check and takes no picture itself.
