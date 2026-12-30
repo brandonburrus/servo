@@ -188,7 +188,12 @@ fn eventually(what: &str, mut so: impl FnMut() -> bool) {
 /// What a command printed, once it is known that it did not fail.
 fn printed(output: &Output) -> String {
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr);
+    // A computer that cannot run the sandbox hears so at each start.
+    let mut said = said
+        .lines()
+        .filter(|line| !line.starts_with("warning: no sandbox: "));
+    assert_eq!(said.next(), None, "{output:?}");
     String::from_utf8(output.stdout.clone()).expect("text")
 }
 

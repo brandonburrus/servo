@@ -3140,7 +3140,9 @@ fn a_startup_warning_clears_when_the_first_line_is_sent() {
         delay_ms: 0,
         ..Reply::default()
     }]);
-    let mut surface = Surface::start(scratch.path(), &mock);
+    // The only warning, also on a computer that cannot run the sandbox.
+    let args = ["-c", "sandbox.mode=none"];
+    let mut surface = Surface::start_in(scratch.path(), scratch.path(), &args, &mock);
     surface.wait_for("share a name");
     surface.wait_until_ready();
 

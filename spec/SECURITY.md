@@ -139,6 +139,8 @@ A new one is added here, with what it protects:
   has to be told once to allow it. Where it cannot run, Servo starts without a sandbox, says so at each start, and names the fix in `servo doctor`.
   There the owner has few questions and little protection.
 - **The Linux sandbox does not hold a protected name that nothing has yet**, such as a new `.servo.json`. Servo warns when a command made one in the project.
+- **On Linux a protected file that another program replaces while a command runs is free for the rest of that command.** Linux takes the
+  protection off with the file. The next command is held again.
 
 ## What the owner still carries
 
