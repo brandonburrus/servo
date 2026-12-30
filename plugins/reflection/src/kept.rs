@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{PLUGIN_STATE_DIR, SESSIONS_DIR, SessionId};
 
 use crate::files;
+use crate::suggest::Offered;
 
 const STATE_FILE: &str = "state.json";
 const LOCK_FILE: &str = ".lock";
@@ -88,6 +89,12 @@ pub(crate) struct Outcome {
     /// Whether the owner typed that forgetting it is costly.
     #[serde(skip)]
     pub(crate) costly: bool,
+    /// Whether everybody who works in the project needs it.
+    #[serde(skip)]
+    pub(crate) everybody: bool,
+    /// The command that the owner forbids, or with `false` wants to be asked about.
+    #[serde(skip)]
+    pub(crate) stops: Option<(String, bool)>,
 }
 
 /// One time that a session was read.
@@ -99,6 +106,9 @@ pub(crate) struct Pass {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cost_micros: Option<u64>,
     pub(crate) outcomes: Vec<Outcome>,
+    /// What it suggested.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) offered: Vec<Offered>,
     /// The memory that it marked as important.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) marked: Option<String>,
@@ -146,7 +156,7 @@ impl Kept {
         }
     }
 
-    fn folder(&self) -> PathBuf {
+    pub(crate) fn folder(&self) -> PathBuf {
         self.home.join(PLUGIN_STATE_DIR).join(crate::ID)
     }
 
