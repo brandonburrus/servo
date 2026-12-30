@@ -80,7 +80,18 @@ pub enum GitHubProblem {
     NotInstalled,
     /// There is no login for this host.
     NotSignedIn(String),
+    /// Nothing came back.
     Unreachable,
+    /// Whoever answered has no certificate that says it is GitHub.
+    NotGitHub,
+    /// It answered with this status, which none of the others stands for.
+    Status(u16),
+    /// It took the question and gave this error, by the name that GitHub has for it.
+    Failed(String),
+    /// Servo's sign-in ended, and a new one could not be had for this reason.
+    NotRenewed(String),
+    /// `gh` failed for a reason that is none of the others.
+    GhFailed,
     TimedOut,
     /// It answered with something that cannot be read.
     Unreadable,
@@ -97,6 +108,13 @@ impl fmt::Display for GitHubProblem {
             }
             Self::NotSignedIn(host) => write!(f, "gh is not signed in to {host}"),
             Self::Unreachable => f.write_str("couldn't reach GitHub"),
+            Self::NotGitHub => f.write_str(
+                "the server that answered couldn't prove to be GitHub: a proxy or VPN may be in between",
+            ),
+            Self::Status(status) => write!(f, "GitHub answered with an error (HTTP {status})"),
+            Self::Failed(kind) => write!(f, "GitHub answered with an error ({kind})"),
+            Self::NotRenewed(why) => write!(f, "the GitHub sign-in couldn't be renewed: {why}"),
+            Self::GhFailed => f.write_str("gh couldn't ask GitHub: run gh auth status to see why"),
             Self::TimedOut => f.write_str("timed out"),
             Self::Unreadable => f.write_str("GitHub's answer couldn't be read"),
         }

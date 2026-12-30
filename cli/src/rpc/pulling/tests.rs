@@ -108,7 +108,11 @@ async fn why_there_are_none_is_said_and_soon_asked_again() {
             NoPulls::SignedOut,
             None,
         ),
-        (GitHubProblem::TimedOut, NoPulls::Failed, Some("timed out")),
+        (
+            GitHubProblem::TimedOut,
+            NoPulls::Failed,
+            Some("GitHub didn't answer in time"),
+        ),
     ] {
         let github = Said::new(Err(problem));
         let pulling = Pulling::default();
