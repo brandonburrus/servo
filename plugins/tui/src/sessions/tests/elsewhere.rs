@@ -109,3 +109,21 @@ async fn an_export_says_which_machine_has_the_file() {
     surface.does("Export as Markdown");
     surface.until("on mini. It can still hold").await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn that_nothing_could_be_read_is_said_until_it_can_be() {
+    let library = mini();
+    let mut surface = there(Arc::clone(&library), "", None).await;
+    let lost = servo_agent_sdk::Error::Other("Lost the connection to mini".to_owned());
+    let same = library.running.lock().expect("not poisoned").clone();
+    let screen = surface.app.sessions.as_mut().expect("it is up");
+    assert!(screen.runs(Err(lost)));
+    let frame = surface.frame(80, 24);
+    assert!(frame.contains("Lost the connection to mini"), "{frame}");
+
+    let screen = surface.app.sessions.as_mut().expect("it is up");
+    assert!(screen.runs(Ok(same.clone())), "there is less to draw");
+    assert!(!screen.runs(Ok(same)));
+    let frame = surface.frame(80, 24);
+    assert!(!frame.contains("Lost the connection"), "{frame}");
+}

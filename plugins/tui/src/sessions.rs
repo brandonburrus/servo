@@ -286,6 +286,8 @@ pub(crate) struct Screen {
     gone: Vec<SessionId>,
     over: Option<Over>,
     notice: Option<Notice>,
+    /// Whether the running sessions could not be read the last time, which the notice says.
+    running_unread: bool,
     /// How the surface draws and edits, for the preview.
     look: Look,
     drafts: Drafts,
@@ -326,6 +328,7 @@ impl Screen {
             gone: Vec::new(),
             over: None,
             notice: None,
+            running_unread: false,
             look: Look::of(app),
             drafts,
             clicks: Clicks::default(),
@@ -1096,9 +1099,15 @@ impl Screen {
 
     /// Take the sessions that run now. Says whether that changed anything.
     fn runs(&mut self, running: Result<Vec<RunningSession>>) -> bool {
+        let was_unread = std::mem::replace(&mut self.running_unread, running.is_err());
         match running {
-            Ok(running) if self.running.as_ref() == Some(&running) => false,
             Ok(running) => {
+                if was_unread {
+                    self.notice = None;
+                }
+                if self.running.as_ref() == Some(&running) {
+                    return was_unread;
+                }
                 self.running = Some(running);
                 self.arrange();
                 true

@@ -17,8 +17,9 @@ use servo_agent_sdk::protocol::rpc::{
 use servo_agent_sdk::{
     AttentionKind, Deleted, Deletion, Ended, ExportRequest, FoundSession, HistoryPage, Input,
     Listing, Preview, Result, RunningSession, RunningState, SearchItem, SearchStream,
-    SessionDriver as _, SessionId, SessionLibrary, SessionQuery, SessionRef as _, StorageAdmin,
-    StorageReport, StoredList, TrimReport, TrimRequest, UsageNews, UsageQuery, UsageStream,
+    SessionControl as _, SessionDriver as _, SessionId, SessionLibrary, SessionQuery,
+    SessionRef as _, StorageAdmin, StorageReport, StoredList, TrimReport, TrimRequest, UsageNews,
+    UsageQuery, UsageStream,
 };
 
 use super::PAGE;
