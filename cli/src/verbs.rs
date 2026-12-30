@@ -2090,8 +2090,8 @@ pub(crate) fn resolve(parent: HelpTopic, word: &str) -> Option<&'static Verb> {
         .find(|verb| verb.parent == parent && (verb.name == word || verb.aliases.contains(&word)))
 }
 
-/// The command that Servo's own apps start and no person types, and the web interface until all
-/// that its spec asks for is there. Neither the index nor a shell completion offers them, though
+/// The command that Servo's own apps start and no person types, and the web interface until the
+/// owner makes it public. Neither the index nor a shell completion offers them, though
 /// they run and `--help` after one opens its page.
 const UNLISTED: &[HelpTopic] = &[HelpTopic::Rpc, HelpTopic::Web];
 

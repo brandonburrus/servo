@@ -37,8 +37,9 @@ as signing in, gets a mock first (`S735`).
 for the port, Tailscale, phones, notifications, a line that says that the connection is lost, and
 the preview of a hidden page.
 
-`servo --help` and the completions leave it out until the released binaries hold the page. Until then `task mac:page` builds the page
-and the next `cargo build` packs it.
+`servo --help`, the completions, the docs, and the changelog leave it out until the owner makes it
+public, together with the Mac app. The released binaries don't hold the page yet: `task mac:page`
+builds it and the next `cargo build` packs it.
 
 ## Commands
 
