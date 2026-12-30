@@ -52,6 +52,25 @@ test("a file turns into its icon and name once the text goes on, with its path o
     await app.gone(".ftip");
   }));
 
+// The shell zooms the whole page, so places in it stay in its own points, and only this value tells it of the zoom.
+test("the path stands right over its name at any zoom", () =>
+  inApp({ files: FILES }, async (app) => {
+    const { page, shell } = app;
+    await page.type("See @src/limit.ts:22-26 now");
+    await isSeen(app, IN, ["limit.ts:22-26"]);
+    for (const zoom of [1, 1.25, 0.8, 2]) {
+      shell.look = { ...shell.look, zoom };
+      shell.emit("look", shell.look);
+      await app.until(`the zoom is ${zoom}`, (zoom) => Number(getComputedStyle(document.querySelector(".sv")!).getPropertyValue("--zoom")) === zoom, zoom);
+      await page.move({ x: 700, y: 100 });
+      await app.gone(".ftip");
+      const name = await app.hover(IN);
+      const tip = await app.box(".ftip", "src/limit.ts, lines 22 to 26");
+      expect(name.top - tip.bottom, `over it at ${zoom}`).toBeCloseTo(7, 0);
+      expect(name.left - tip.left, `beside it at ${zoom}`).toBeCloseTo(9, 0);
+    }
+  }));
+
 test("a mention is one thing for the caret and the keys", () =>
   inApp({ files: FILES }, async (app) => {
     const { page } = app;
