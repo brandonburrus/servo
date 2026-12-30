@@ -221,6 +221,7 @@ fn questions_are_logged_with_their_text_optional_and_never_an_answer() {
                 own_words: false,
                 look: servo_agent_sdk::QuestionLook::default(),
                 page: None,
+                agent: None,
             },
         );
         handle.observe(

@@ -7717,6 +7717,7 @@ fn owner_question_full(
         own_words: false,
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
+        agent: None,
     })
 }
 
@@ -8102,6 +8103,7 @@ fn paged_question(id: &str) -> StreamItem {
         own_words: false,
         look: servo_agent_sdk::QuestionLook::default(),
         page: Some(Box::new(page)),
+        agent: None,
     })
 }
 

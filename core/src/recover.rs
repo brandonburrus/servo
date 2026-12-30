@@ -386,9 +386,10 @@ fn turn_recovery(
 
     // A question the model asked and nobody answered closed as cancelled, never
     // as an answer, before the call it was about is closed. This runs even when
-    // the turn finished: a dangling request is never actionable on resume.
+    // the turn finished: a dangling request is never actionable on resume. The whole
+    // log is read, because an agent can ask in one turn and still wait in a later one.
     let mut pending_questions: Vec<(&QuestionId, &CallId)> = Vec::new();
-    for event in &in_flight {
+    for event in events {
         match &event.payload {
             EventPayload::QuestionRequested {
                 question_id,

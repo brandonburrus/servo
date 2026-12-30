@@ -56,6 +56,7 @@ pub(crate) async fn ask(
         own_words: request.own_words,
         look: request.look,
         page: request.page,
+        agent: None,
     });
     if !requested {
         return Asked::Cancelled("the session log cannot record a question".to_owned());
@@ -70,15 +71,15 @@ pub(crate) async fn ask(
             attempt.finish(QuestionOutcome::Declined);
             Asked::Unattended
         }
+        Ok(Ok(QuestionReply::Cancelled)) | Err(_) => {
+            attempt.finish(QuestionOutcome::Cancelled);
+            Asked::Cancelled("the question was cancelled".to_owned())
+        }
         // A reply kind this build does not know answers nothing that was asked, so it is
         // a decline rather than an accept.
         Ok(Ok(_)) => {
             attempt.finish(QuestionOutcome::Declined);
             Asked::Declined
-        }
-        Err(_) => {
-            attempt.finish(QuestionOutcome::Cancelled);
-            Asked::Cancelled("the question was cancelled".to_owned())
         }
     }
 }

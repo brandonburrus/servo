@@ -40,9 +40,6 @@ impl QuestionOutcome {
 }
 
 /// The owner's reply to a pending question.
-///
-/// Cancellation and unavailability are errors to the waiting command, not an
-/// owner reply.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -67,6 +64,9 @@ pub enum QuestionReply {
     /// This surface has no way to put the question to a person. It is not a no: the model is
     /// told that it can ask in its reply instead.
     Unavailable,
+    /// The owner stopped the command that asks, and decided nothing. A surface offers it for
+    /// the question of an agent, whose command it could not stop otherwise.
+    Cancelled,
 }
 
 /// A secret on its way from the owner to the command that asked for it.
@@ -101,12 +101,12 @@ impl fmt::Debug for SecretAnswer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Asked {
-    /// The owner answered. This is never [`QuestionReply::Declined`] or
-    /// [`QuestionReply::Unavailable`].
+    /// The owner answered. This is never [`QuestionReply::Declined`],
+    /// [`QuestionReply::Unavailable`], or [`QuestionReply::Cancelled`].
     Answered(QuestionReply),
     /// The owner refused to answer.
     Declined,
-    /// The turn, the call, or the session ended first.
+    /// The turn, the call, or the session ended first, or the owner stopped the command.
     Cancelled,
     /// Nobody answers here, for the reason given.
     Nobody(String),

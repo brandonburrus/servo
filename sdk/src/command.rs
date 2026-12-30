@@ -331,6 +331,14 @@ pub trait Command: Send + Sync {
         false
     }
 
+    /// Whether the command may ask the owner a question when an agent runs it.
+    ///
+    /// The question then goes to the surface that has the top session open, under the name of
+    /// the agent. Of a command that answers `false`, nobody is asked there.
+    fn asks_for_agents(&self) -> bool {
+        false
+    }
+
     /// Which sessions the command is for.
     fn audience(&self) -> Audience {
         Audience::Every
@@ -559,6 +567,9 @@ pub trait QuestionHost: Send + Sync {
     /// Ask one question and wait for what becomes of it. Fails for a question that cannot
     /// be put, such as a blank one.
     async fn ask_question(&self, request: &QuestionRequest) -> Result<Asked>;
+
+    /// The command waits for the answer to a question that another command asked.
+    fn waits_for_answer(&self) {}
 }
 
 /// The host service that hands a command's pictures to the model.
@@ -638,6 +649,15 @@ impl CommandIo {
                     "no user can answer a question in this session".to_owned(),
                 )),
             }
+        }
+    }
+
+    /// Say that the command waits from here on for the answer to a question that another
+    /// command asked, as when many of them need the same one. An agent then holds no slot
+    /// that another could work in, as while it asks itself.
+    pub fn waits_for_answer(&self) {
+        if let Some(host) = &self.question_host {
+            host.waits_for_answer();
         }
     }
 

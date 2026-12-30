@@ -14,6 +14,7 @@ with `Registry::command`.
 pub trait Command: Send + Sync {
     fn spec(&self) -> CommandSpec;
     fn requires_owner(&self) -> bool { false }
+    fn asks_for_agents(&self) -> bool { false }
     fn automation_only(&self) -> bool { false }
     fn available(&self) -> bool { true }
     fn starts(&self, argv: &[String]) -> Option<usize> { None }
@@ -124,12 +125,12 @@ non-blank context. A request that sets `with_own_words(true)` also accepts
 joined by newlines and, when context is present, appends a blank line,
 `Additional context:`, and the raw context.
 
-`CommandIo::picture(name, bytes)` shows the model a picture along with the
-command's output. It takes PNG, JPEG, GIF, and WebP files, up to four for each
-`bash` call. Scale a picture to at most 1,568 pixels a side first: a larger one
-costs more tokens, and some providers refuse it. The call fails for a model that
-takes no images, in a background job, and outside a `bash` call. Print the
-error's message, so that the model reads why it sees nothing.
+A command that an agent runs has a question host only when its `asks_for_agents` returns
+`true`. The question then goes to the surface that has the agent's top session open,
+under the name of the agent, and the agent gives its slot back while it waits. A command
+that waits for a question another one asked calls `CommandIo::waits_for_answer()` to do
+the same. Ask that way only for what the owner decides for the whole session, and
+keep the answer under `SessionRef::top_id()`.
 
 With no question host, such as a headless session or an invocation outside a
 live model `bash` call, it returns `Error::Invalid`. The answer and context are
@@ -141,6 +142,13 @@ Neither the question text, answer, nor context is recorded in a transcript
 message; question text, title, and choices are redacted before they reach the
 event or surface, and the answer and context return to the model only as command
 output.
+
+`CommandIo::picture(name, bytes)` shows the model a picture along with the
+command's output. It takes PNG, JPEG, GIF, and WebP files, up to four for each
+`bash` call. Scale a picture to at most 1,568 pixels a side first: a larger one
+costs more tokens, and some providers refuse it. The call fails for a model that
+takes no images, in a background job, and outside a `bash` call. Print the
+error's message, so that the model reads why it sees nothing.
 
 `cancel` fires when the call is interrupted, the shim disconnects, or the
 session shuts down. A command that starts child work should watch it, stop that

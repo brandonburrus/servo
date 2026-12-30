@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
+use servo_agent_sdk::AskingAgent;
 use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::NameNote;
@@ -926,12 +927,23 @@ pub struct ResumeFindings {
 struct QuestionCleanup {
     owner: Arc<Approvals>,
     call_id: CallId,
+    /// Where an agent's questions wait, and what its call is named there.
+    above: Option<(Arc<Approvals>, CallId)>,
 }
 
 impl Drop for QuestionCleanup {
     fn drop(&mut self) {
         self.owner.cancel_questions_for_call(&self.call_id);
+        if let Some((owner, call_id)) = &self.above {
+            owner.cancel_questions_for_call(call_id);
+        }
     }
+}
+
+/// What the log of the session above calls `call_id`, a call of `agent`. Providers name calls
+/// alike, so the bare name could be one of that session's own.
+pub(crate) fn call_of(agent: &AskingAgent, call_id: &CallId) -> CallId {
+    CallId::new(format!("{}/{call_id}", agent.id))
 }
 
 /// What the model is told when a turn goes on after a reply of its that broke off.
@@ -2665,6 +2677,9 @@ impl Session {
             self.redaction.clone(),
         );
         permissions.ask_at(self.desk());
+        if self.owner_questions {
+            permissions.take_questions();
+        }
         self.follow_history(&permissions, true);
         permissions.restore(self.remembered.clone());
         let workspace = &self.shell.settings().workspace_root;
@@ -2746,6 +2761,7 @@ impl Session {
     /// questions. Without this, `ask-user` is neither visible nor able to wait.
     pub fn enable_owner_questions(&mut self) {
         self.owner_questions = true;
+        self.permissions.take_questions();
         if let Some(dispatcher) = self.settings.dispatcher.as_ref() {
             dispatcher.install_questions(
                 Arc::clone(&self.approvals),
@@ -5556,6 +5572,10 @@ impl Session {
         let _cleanup = QuestionCleanup {
             owner: Arc::clone(&self.approvals),
             call_id: call_id.clone(),
+            above: self.place.agent.as_ref().and_then(|agent| {
+                let desk = self.permissions.question_desk()?;
+                Some((desk.owner, call_of(agent, &call_id)))
+            }),
         };
 
         // What the command writes goes to a frontend as it arrives. It is a

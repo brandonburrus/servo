@@ -9199,6 +9199,17 @@
           },
           "type": "array"
         },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingAgent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The agent that asks, when it is not the session itself."
+        },
         "allow_blank": {
           "type": "boolean"
         },
