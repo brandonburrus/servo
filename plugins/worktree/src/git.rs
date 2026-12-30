@@ -1023,22 +1023,21 @@ const SUBMODULES: &str = "--ignore-submodules=dirty";
 ///
 /// `dir` is not in a working tree, or git refused.
 pub fn dirty_files(dir: &Path, untracked: bool) -> Result<Vec<String>, Refusal> {
-    let args: &[&str] = if untracked {
-        &[
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=all",
-            SUBMODULES,
-        ]
+    let untracked = if untracked {
+        "--untracked-files=all"
     } else {
-        &[
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=no",
-            SUBMODULES,
-        ]
+        "--untracked-files=no"
     };
-    Ok(git_guarded(dir, args, &Guard::of(&[dir])?)?
+    // Looking must not take the index's lock, which would fail what the owner or Servo
+    // does in the repository meanwhile.
+    let args = [
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        untracked,
+        SUBMODULES,
+    ];
+    Ok(git_guarded(dir, &args, &Guard::of(&[dir])?)?
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(str::to_owned)
@@ -1334,6 +1333,38 @@ pub fn branches(dir: &Path) -> Result<Vec<Branch>, Refusal> {
             })
         })
         .collect())
+}
+
+/// Whether [`switch`] would find `name`, as a local branch or as one of `origin`.
+///
+/// # Errors
+///
+/// git could not be run.
+pub fn has_branch(dir: &Path, name: &str) -> Result<bool, Refusal> {
+    let remote = format!("refs/remotes/origin/{name}");
+    let of_origin = ["show-ref", "--verify", "--quiet", "--", &remote];
+    Ok(branch_exists(dir, name)? || git_ok(dir, &of_origin)?)
+}
+
+/// Make the branch `name` where `dir`'s checkout is, and have it on that. What is not
+/// committed stays as it is.
+///
+/// # Errors
+///
+/// `name` is not a valid branch name or there is one already, or git refused.
+pub fn create(dir: &Path, name: &str) -> Result<(), Refusal> {
+    // Unlike with `--branch`, one that stands for another branch is no name.
+    if name.starts_with('-') || !git_ok(dir, &["check-ref-format", &format!("refs/heads/{name}")])?
+    {
+        return Err(Refusal::new(format!("{name} is not a valid branch name")));
+    }
+    if has_branch(dir, name)? {
+        return Err(Refusal::hinted(
+            format!("there is a branch {name} already"),
+            "choose another name, or switch to it",
+        ));
+    }
+    git(dir, &["switch", "--quiet", "--no-track", "-c", name, "--"]).map(drop)
 }
 
 /// Switch `dir`'s checkout to `name` in place: the local branch, else

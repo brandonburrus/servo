@@ -41,6 +41,7 @@ fn hunks_of(patch: &str) -> Result<FileDiff, Problem<String>> {
     hunks(
         |args, stdin| git.run(args, stdin),
         &changed(Some(OLD), Some(NEW)),
+        3,
     )
 }
 
@@ -183,6 +184,7 @@ fn what_is_not_read_for_its_lines_runs_no_git() {
         hunks(
             |_, _| -> Result<Vec<u8>, String> { panic!("git ran") },
             file,
+            3,
         )
     };
     let mut filtered = changed(Some(OLD), Some(NEW));
@@ -232,6 +234,7 @@ fn an_id_that_git_did_not_give_never_reaches_it() {
         let answer = hunks(
             |_, _| -> Result<Vec<u8>, String> { panic!("git ran") },
             &changed(Some(OLD), Some(id)),
+            3,
         );
         assert_eq!(unreadable(answer), "the file names no content", "{id:?}");
     }
@@ -243,6 +246,7 @@ fn a_new_file_is_compared_with_an_empty_one() {
     let diff = hunks(
         |args, stdin| git.run(args, stdin),
         &changed(None, Some(NEW)),
+        3,
     );
     let expected = Hunk::new(0, 1, "", vec![DiffLine::new(LineSide::After, "one")]);
     assert_eq!(
@@ -257,4 +261,15 @@ fn a_new_file_is_compared_with_an_empty_one() {
             .0
             .ends_with(&["e69de29".to_owned(), NEW.to_owned()])
     );
+}
+
+/// The app folds the unchanged lines itself, so it asks for all of them.
+#[test]
+fn as_many_unchanged_lines_come_as_are_asked_for() {
+    for (around, option) in [(3, "--unified=3"), (u32::MAX, "--unified=1048576")] {
+        let mut git = Scripted::new(&["@@ -1 +1 @@\n-one\n+two\n"]);
+        let file = changed(Some(OLD), Some(NEW));
+        hunks(|args, stdin| git.run(args, stdin), &file, around).expect("reads");
+        assert!(git.asked[0].0.contains(&option.to_owned()));
+    }
 }

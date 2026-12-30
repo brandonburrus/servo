@@ -1,0 +1,108 @@
+import { expect, test } from "vitest";
+import { FIELD, inApp } from "./app";
+import { covered } from "./level";
+
+const SIDEBAR = 'nav[aria-label="Sessions"] [data-id]';
+
+for (const panel of [false, true]) {
+  test(`every button in view can be clicked, at each size of the window${panel ? " with the panel" : ""}`, () =>
+    inApp({ replies: [{ run: ["echo hello"] }, { text: "Hello." }], files: { "a.md": "# A\n" } }, async (app) => {
+      await app.send("Hi");
+      await app.says("Hello.");
+      if (panel) app.shell.menu("files");
+      for (const width of [1500, 1280, 1000, 780]) {
+        await app.page.size(width, 760);
+        await app.frames(25);
+        expect(await app.page.run(covered), `at ${width}`).toEqual([]);
+        const [all, own] = await app.page.run(() => [document.documentElement.scrollWidth, innerWidth]);
+        expect(all, `the page fits at ${width}`).toBeLessThanOrEqual(own!);
+      }
+    }));
+}
+
+test("each menu opens with a click, and closes with Escape and with a click beside it", () =>
+  inApp({ replies: [{ text: "Hello." }] }, async (app) => {
+    await app.send("Hi");
+    await app.says("Hello.");
+    await app.box(SIDEBAR, "The title");
+    const menus: [button: string, shown: string, text: string][] = [
+      ["New", '[role="menu"][aria-label="New"].on .opt', "New Session"],
+      ["Group, sort and filter", ".pop.on", ""],
+      ["Add to the message", ".plus .pop.on .opt", "File or image"],
+      ["Model", '.pop.on[aria-label="Model"] .opt', "scenario"],
+      ["Permission mode", '.pop.on[aria-label="Permission mode"] .opt', "Auto"],
+    ];
+    for (const [button, shown, text] of menus) {
+      await app.click("button", button);
+      await app.box(shown, text);
+      await app.page.press("Escape");
+      await app.gone(shown);
+      await app.click("button", button);
+      await app.box(shown, text);
+      await app.page.click({ x: 900, y: 420 });
+      await app.gone(shown);
+    }
+  }));
+
+test("sessions are switched, renamed, and opened again", () =>
+  inApp({ replies: [{ text: "First answer." }, { text: "Second answer." }] }, async (app) => {
+    await app.send("One");
+    await app.says("First answer.");
+    await app.box(SIDEBAR, "The title");
+    await app.click("h1", "The title", 2);
+    await app.box(".renm");
+    await app.page.press("Control", "a");
+    await app.page.type("Kept name");
+    await app.page.press("Enter");
+    await app.box(SIDEBAR, "Kept name");
+    await app.click("nav button", "New");
+    await app.click('[role="menu"] .opt', "New Session");
+    await app.box("h2", "New session in work");
+    // The field takes what is typed right away.
+    await app.page.type("Two");
+    await app.page.press("Enter");
+    await app.says("Second answer.");
+    await app.click(SIDEBAR, "Kept name");
+    await app.says("First answer.");
+    await app.click("button", "Back");
+    await app.says("Second answer.");
+    await app.again();
+    await app.says("Second answer.");
+    await app.box(SIDEBAR, "Kept name");
+  }));
+
+test("everything is searched from the keyboard", () =>
+  inApp({ replies: [{ text: "Hello." }] }, async (app) => {
+    await app.send("Hi");
+    await app.says("Hello.");
+    app.shell.menu("search");
+    await app.box(".pal input");
+    await app.page.type("appearance");
+    await app.box(".pal .hit");
+    await app.page.press("Escape");
+    await app.gone(".pal");
+    await app.page.type("typed on");
+    expect((await app.field()).text).toBe("typed on");
+  }));
+
+test("the sidebar hides and comes back", () =>
+  inApp({}, async (app) => {
+    const wide = await app.box("main");
+    await app.click("button", "Hide the sidebar");
+    await app.gone('nav[aria-label="Sessions"]');
+    await app.frames(20);
+    expect((await app.box("main")).width).toBeGreaterThan(wide.width + 200);
+    await app.click("button", "Show the sidebar");
+    await app.box('nav[aria-label="Sessions"]');
+    await app.click("button", "Settings");
+    await expect.poll(() => app.shell.asked).toContain("open_settings");
+  }));
+
+test("the first start leads from a folder to an answer", () =>
+  inApp({ hasProject: false, replies: [{ text: "Welcome." }] }, async (app) => {
+    app.shell.chosen = app.world.project;
+    await app.click("button", "Choose a folder");
+    await app.box(FIELD);
+    await app.send("Hi");
+    await app.says("Welcome.");
+  }));

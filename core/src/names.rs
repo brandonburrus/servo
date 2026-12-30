@@ -29,7 +29,7 @@ use servo_agent_sdk::{
 };
 
 mod excerpts;
-mod files;
+pub(crate) mod files;
 pub(crate) mod index;
 mod skills;
 mod sources;

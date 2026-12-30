@@ -203,6 +203,26 @@ fn an_app_reads_the_files_of_a_folder_that_was_chosen() {
 
             let said = other.call("files.read", read).await;
             assert_eq!(said["result"]["text"], "fn main() {}\n", "{said}");
+            let hash = &said["result"]["sha256"];
+            let write = |root: &Path, path: &str, text: &str| json!({"root": root, "path": path, "text": text, "sha256": hash});
+            let main = "src/main.rs";
+            let saved = other
+                .call("files.write", write(&project, main, "fn it() {}\n"))
+                .await;
+            assert!(saved["result"]["sha256"].is_string(), "{saved}");
+            let refused = other
+                .call("files.write", write(&project, main, "late"))
+                .await;
+            assert_eq!(code(&refused), "changed");
+            let refused = other
+                .call("files.write", write(&project, "key.pem", "x"))
+                .await;
+            assert_eq!(code(&refused), "denied");
+            let refused = other.call("files.write", write(&root, "x", "x")).await;
+            assert_eq!(code(&refused), "denied");
+            let text = fs::read_to_string(project.join(main)).expect("read");
+            assert_eq!(text, "fn it() {}\n");
+            fs::write(project.join(main), "fn main() {}\n").expect("written");
             let listed = other.call("files.list", json!({"root": project})).await;
             let entries = &listed["result"]["entries"];
             assert_eq!(entries[0], json!({"name": "src", "kind": "folder"}));
@@ -212,6 +232,14 @@ fn an_app_reads_the_files_of_a_folder_that_was_chosen() {
             let refused = other.call("files.read", read).await;
             assert_eq!(code(&refused), "denied");
             assert!(!refused.to_string().contains("s3cret"));
+            let attach = |path: &str| json!({"folder": project, "path": path});
+            let said = other.call("files.attach", attach("src/main.rs")).await;
+            assert_eq!(said["result"]["name"], "main.rs", "{said}");
+            assert_eq!(said["result"]["content"]["text"], "fn main() {}\n");
+            let refused = other.call("files.attach", attach("key.pem")).await;
+            assert_eq!(code(&refused), "denied");
+            let refused = other.call("files.attach", attach("src")).await;
+            assert_eq!(code(&refused), "invalid", "{refused}");
             let find = json!({"root": project, "text": "ma"});
             let found = other.call("files.find", find).await;
             assert_eq!(found["result"], json!({"paths": ["src/main.rs"]}));
@@ -296,6 +324,12 @@ fn a_project_without_pull_requests_says_why() {
                 let asked = json!({"root": other_project, "number": 7});
                 let said = other.call(method, asked).await;
                 assert_eq!(said["result"]["why"], "untrusted", "{said}");
+            }
+            for root in [&project, &other_project] {
+                let typed = json!({"root": root, "typed": ""});
+                let said = other.call("workspaces.references", typed).await;
+                let none = json!({"absent": true});
+                assert_eq!(said["result"], none, "{said}");
             }
             let said = other.call("workspaces.pulls", json!({"root": root})).await;
             assert_eq!(code(&said), "not_found");

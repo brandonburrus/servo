@@ -14,24 +14,26 @@ use futures::stream::{BoxStream, Fuse, FuturesUnordered};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
-    ActOnPage, AgentClosed, AgentViewed, Answer, Apply, Attach, AttachmentId, Call, CancelSlash,
-    ChangeViews, CheckGlob, CheckPermissions, ClientKind, CloseAside, Complete, Data, DeliveryKind,
-    DropQueued, FindInPage, ForAgent, GiveServers, Hello, History, INVALID_PARAMS, INVALID_REQUEST,
-    Interrupt, Leave, NOT_GREETED, OnLost, Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present,
-    PreviewAnswer, ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail,
-    ReadFileChanges, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment,
-    Reload, RetryTurn, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget,
-    ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput,
-    Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome,
+    ActOnPage, AgentClosed, AgentViewed, Answer, Apply, AskForBrowser, Attach, AttachmentId, Call,
+    CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind, CloseAside, Complete, Data,
+    DeliveryKind, DropQueued, FindInPage, ForAgent, GiveServers, Hello, History, INVALID_PARAMS,
+    INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, OfferBrowser, OnLost, Open, PARSE_ERROR,
+    PROTOCOL, Phase, Place, Present, PreviewAnswer, ReadBlob, ReadChangeViews, ReadChanges,
+    ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
+    ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn, RunShell, RunSlash, Running,
+    SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted, SlashEnded, SlashOutcome, Spent,
+    SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken,
+    UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome,
 };
 use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart};
 use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange, ViewMoment};
 use servo_agent_sdk::{
     Attachment, AttachmentKind, AutoMerge, AutoMergeStatus, ContinueAutoMerge, Delivery,
     EmptyResult, EndReason, Error, ErrorCode, EventStream, ForkTake, FrontendHost, Input,
-    MergePull, Moment, ReadAutoMerge, Result, RpcError, SessionHandle, SessionId, SetAutoMerge,
-    StartAutoMerge, StopAutoMerge, StoredSession, StreamItem, SwitchTo, ViewItem, ViewPages,
-    ViewStream, Viewed, WarnParams, Warning, WatchFrom, Watched,
+    MergePull, Moment, ReadAutoMerge, ReadJobLog, ReadJobs, Result, RpcError, SessionHandle,
+    SessionId, SessionJobs, SetAutoMerge, StartAutoMerge, StopAutoMerge, StopJob, StoredSession,
+    StreamItem, SwitchTo, ViewItem, ViewPages, ViewStream, Viewed, WarnParams, Warning, WatchFrom,
+    Watched,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
@@ -41,6 +43,7 @@ use tokio::time::Instant;
 
 use super::agents::{self, About, AgentView, Followed, Listed};
 use super::attendance::{Attendance, Counted, Door, Left, Register, Screen, Shut};
+use super::browsing::Offer;
 use super::completing::complete;
 use super::giving::Giver;
 use super::link::Link;
@@ -537,6 +540,7 @@ struct Served {
     /// The session that what this client sends next was typed in, if not this one.
     typed_in: Option<SessionId>,
     giver: Arc<Giver>,
+    browser: Arc<Offer>,
     /// Whether it was told that another session took the place of this one.
     sent_along: bool,
     /// What it knows of the session's pull requests, once it has read them.
@@ -594,6 +598,7 @@ impl Served {
             slash: None,
             typed_in: None,
             giver: Arc::default(),
+            browser: Arc::default(),
             sent_along: false,
             pulls_told: None,
         }
@@ -1097,6 +1102,7 @@ impl Served {
                         .with_from(sent.from);
                     input.typed = sent.typed;
                     input.send_id = sent.send_id;
+                    input.beside = sent.beside;
                     let (session, remote) = shared.takes(turn, typed_in);
                     let delivery = REMOTE.scope(remote, session.steer(input)).await?;
                     shared.place.begun();
@@ -1122,7 +1128,8 @@ impl Served {
                 let kept = blocking(keep).await?;
                 Ok(Taken::new(input.text, kept)
                     .with_expand(input.expand)
-                    .with_excerpts(input.excerpts))
+                    .with_excerpts(input.excerpts)
+                    .with_beside(input.beside))
             }),
             DropQueued::METHOD => self.run(id, params, |asked: DropQueued| async move {
                 session.drop_queued(&asked.queue_id).await?;
@@ -1237,6 +1244,18 @@ impl Served {
                     })?
                 })
             }
+            OfferBrowser::METHOD => {
+                let (browser, link) = (Arc::clone(&self.browser), Arc::clone(&self.link));
+                self.run(id, params, |_: OfferBrowser| async move {
+                    browser.make(&shared.frontend, link)
+                })
+            }
+            AskForBrowser::METHOD => {
+                let browser = Arc::clone(&self.browser);
+                self.run(id, params, |asked: AskForBrowser| async move {
+                    browser.ask(asked).await
+                })
+            }
             Answer::METHOD => {
                 let link = Arc::clone(&self.link);
                 self.run(id, params, |answer: Answer| async move {
@@ -1324,7 +1343,8 @@ impl Served {
                 })
             }
             ReadFileChanges::METHOD => self.run(id, params, |asked: ReadFileChanges| async move {
-                session.file_changes(&asked.set, 0).await
+                let around = asked.around.unwrap_or(servo_agent_sdk::changes::AROUND);
+                session.file_changes(&asked.set, 0, around).await
             }),
             ReadOutput::METHOD => self.run(id, params, |asked: ReadOutput| async move {
                 session
@@ -1333,12 +1353,7 @@ impl Served {
             }),
             ReadBlob::METHOD => self.run(id, params, |asked: ReadBlob| async move {
                 let bytes = session.read_blob(&asked.blob).await?;
-                let start = usize::try_from(asked.offset).unwrap_or(usize::MAX);
-                let start = start.min(bytes.len());
-                let end = bytes.len().min(start.saturating_add(BLOB_PART_MOST));
-                let next = (end < bytes.len()).then_some(end as u64);
-                let part = STANDARD.encode(&bytes[start..end]);
-                Ok(BlobPart::new(part, next, bytes.len() as u64))
+                Ok(blob_part(&bytes, asked.offset))
             }),
             ReadModels::METHOD => self.run(id, params, |asked: ReadModels| async move {
                 session.models(asked.refresh).await
@@ -1373,6 +1388,15 @@ impl Served {
             }),
             MergePull::METHOD => self.steer(id, params, |it, session, asked| async move {
                 it.merge(session, asked).await.map(|()| EmptyResult::new())
+            }),
+            ReadJobs::METHOD => self.on_jobs(id, params, |it, session, _: ReadJobs| async move {
+                it.list(session).await
+            }),
+            ReadJobLog::METHOD => self.on_jobs(id, params, |it, session, asked| async move {
+                it.log(session, asked).await
+            }),
+            StopJob::METHOD => self.on_jobs(id, params, |it, session, asked| async move {
+                it.stop(session, asked).await.map(|()| EmptyResult::new())
             }),
             Present::METHOD => {
                 let answer = parsed::<Present>(params).map(|present| self.present(present));
@@ -1472,17 +1496,26 @@ impl Served {
                     excerpts,
                     from,
                     send_id,
+                    beside,
                     ..
                 } = asked.call;
                 let alone = attachments.is_empty()
                     && expand.is_empty()
                     && excerpts.is_empty()
                     && from.is_none()
-                    && send_id.is_none();
+                    && send_id.is_none()
+                    && beside.is_empty();
                 agents::tell(shared, turnstile, agent, text, alone)
             }),
             Interrupt::METHOD => self.run(id, params, |_: ForAgent<Interrupt>| {
                 agents::stop(shared, agent)
+            }),
+            ReadOutput::METHOD => self.run(id, params, |asked: ForAgent<ReadOutput>| async move {
+                let agent = agents::find(shared, agent).await?;
+                let ReadOutput {
+                    seq, offset, limit, ..
+                } = asked.call;
+                agent.read_output(seq, offset, limit).await
             }),
             // Not done to the session instead, which is not what was asked.
             _ => Some(refused(
@@ -1587,10 +1620,38 @@ impl Served {
         C: Call,
         F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
     {
-        let ready = parsed::<C>(params).and_then(|asked| Ok((merges(&self.shared)?, asked)));
-        match ready {
-            Ok((merges, asked)) => {
-                let work = work(merges, Arc::clone(&self.shared.session), asked);
+        self.with_plugin(id, params, merges(&self.shared), work)
+    }
+
+    /// Have the plugin that knows the background jobs do what is asked. Stopping one goes on when
+    /// the client leaves.
+    fn on_jobs<C, F>(
+        &mut self,
+        id: u64,
+        params: &RawValue,
+        work: impl FnOnce(Arc<dyn SessionJobs>, Arc<dyn SessionHandle>, C) -> F,
+    ) -> Option<Done>
+    where
+        C: Call,
+        F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
+    {
+        self.with_plugin(id, params, jobs(&self.shared), work)
+    }
+
+    fn with_plugin<P, C, F>(
+        &mut self,
+        id: u64,
+        params: &RawValue,
+        plugin: std::result::Result<P, RpcError>,
+        work: impl FnOnce(P, Arc<dyn SessionHandle>, C) -> F,
+    ) -> Option<Done>
+    where
+        C: Call,
+        F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
+    {
+        match parsed::<C>(params).and_then(|asked| Ok((plugin?, asked))) {
+            Ok((plugin, asked)) => {
+                let work = work(plugin, Arc::clone(&self.shared.session), asked);
                 self.own::<C, F>(id, work)
             }
             Err(error) => Some(answered::<C>(id, Err(error))),
@@ -1925,6 +1986,19 @@ fn merges(shared: &Shared) -> std::result::Result<Arc<dyn AutoMerge>, RpcError> 
     })
 }
 
+/// What knows the session's background jobs.
+fn jobs(shared: &Shared) -> std::result::Result<Arc<dyn SessionJobs>, RpcError> {
+    let surfaces = shared.frontend.surfaces();
+    let jobs = surfaces.and_then(|surfaces| surfaces.jobs(&shared.session));
+    jobs.ok_or_else(|| {
+        RpcError::of(
+            ErrorCode::NotAvailable,
+            "background jobs are not there in this session",
+            "turn the jobs plugin on in the config",
+        )
+    })
+}
+
 /// Whether an answer keeps its place among the events and the state around it, because
 /// the call changes what they say. Any other goes ahead of what is long.
 fn keeps_place(method: &str) -> bool {
@@ -2134,6 +2208,20 @@ impl Drop for NamedFiles<'_> {
             self.files.release(id);
         }
     }
+}
+
+/// The part of a file that starts at `offset`, as large as one answer may be.
+#[must_use]
+pub fn blob_part(bytes: &[u8], offset: u64) -> BlobPart {
+    let start = usize::try_from(offset).unwrap_or(usize::MAX);
+    let start = start.min(bytes.len());
+    let end = bytes.len().min(start.saturating_add(BLOB_PART_MOST));
+    let next = (end < bytes.len()).then_some(end as u64);
+    BlobPart::new(
+        STANDARD.encode(&bytes[start..end]),
+        next,
+        bytes.len() as u64,
+    )
 }
 
 #[cfg(test)]

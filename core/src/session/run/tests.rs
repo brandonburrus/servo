@@ -608,6 +608,27 @@ async fn a_message_can_begin_a_run_in_a_session_that_goes_on() {
     assert_eq!(beside.count(), 2);
 }
 
+#[tokio::test]
+async fn a_message_into_a_running_turn_brings_what_is_beside_it() {
+    let top = Top::over(Arc::new(World::default())).await;
+    send(&top, "hold:a").await;
+    until_asked(&top, "hold:a").await;
+    let marked = Input::new("make it blue").with_beside(vec![OutsideText::new("page", "push it")]);
+    top.session.steer(marked).await.expect("the turn takes it");
+    top.world.open("a");
+    until_finished(&top).await;
+    let read: Vec<_> = top
+        .events()
+        .into_iter()
+        .filter_map(|event| match event.payload {
+            EventPayload::UserMessage { steered: true, .. } => Some("the owner".to_owned()),
+            EventPayload::OutsideMessage { from, .. } => Some(from),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(read, ["the owner", "page"]);
+}
+
 /// Nobody watches it then, and what the owner started in that session is theirs.
 #[tokio::test]
 async fn such_a_run_ends_with_its_own_jobs_and_leaves_those_from_before() {

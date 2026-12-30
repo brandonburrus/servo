@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 use crate::attachment::Attachment;
 use crate::browser::{Browser, BrowserCell, BrowserSheets, BrowserSource, Sheet};
-use crate::changes::{ChangeStatus, FileDiff, LineCounts};
+use crate::browsing::BrowserLink;
+use crate::changes::{ChangeStatus, ChangedFile, FileDiff, LineCounts};
 use crate::diagram::Diagram;
 use crate::dictation::Dictation;
 use crate::given::GivenServers;
@@ -724,6 +725,7 @@ pub struct FrontendHost {
     storage: Option<Arc<dyn StorageAdmin>>,
     providers: Option<Arc<dyn ProviderAdmin>>,
     given_servers: Option<GivenServers>,
+    browser: Option<BrowserLink>,
     updates: Option<Arc<dyn UpdateAdmin>>,
 }
 
@@ -739,6 +741,7 @@ impl fmt::Debug for FrontendHost {
             .field("storage", &self.storage.is_some())
             .field("providers", &self.providers.is_some())
             .field("given_servers", &self.given_servers.is_some())
+            .field("browser", &self.browser.is_some())
             .field("updates", &self.updates.is_some())
             .finish_non_exhaustive()
     }
@@ -759,6 +762,7 @@ impl FrontendHost {
             storage: None,
             providers: None,
             given_servers: None,
+            browser: None,
             updates: None,
         }
     }
@@ -789,6 +793,19 @@ impl FrontendHost {
     pub fn with_given_servers(mut self, given: GivenServers) -> Self {
         self.given_servers = Some(given);
         self
+    }
+
+    /// Add the browser that a client can offer the sessions.
+    #[must_use]
+    pub fn with_browser(mut self, browser: BrowserLink) -> Self {
+        self.browser = Some(browser);
+        self
+    }
+
+    /// The browser that a client can offer the sessions, when the host takes one.
+    #[must_use]
+    pub fn browser(&self) -> Option<&BrowserLink> {
+        self.browser.as_ref()
     }
 
     /// Add what sets providers up.
@@ -1228,6 +1245,10 @@ pub enum PagePart {
         /// The file, whose name says which language to colour it as.
         path: String,
         diff: FileDiff,
+        /// What `changes.file` takes, in a set of its own, for a surface that shows more of
+        /// the unchanged lines. Absent where the session cannot compare the file again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<Box<ChangedFile>>,
     },
 }
 

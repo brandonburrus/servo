@@ -29,8 +29,9 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::packages::{PackageWarning, Packages};
 use servo_agent_sdk::{
-    AuditSink, BuildInfo, CommittedPayload, GivenServers, HostContext, ModelNames, NetworkDenial,
-    ProjectApproval, PromptEnv, SecretStore, SessionId, SpendLimit, TextRedactor, Warning,
+    AuditSink, BrowserLink, BuildInfo, CommittedPayload, GivenServers, HostContext, ModelNames,
+    NetworkDenial, ProjectApproval, PromptEnv, SecretStore, SessionId, SpendLimit, TextRedactor,
+    Warning,
 };
 
 /// What the command line says about every config read of this process, which the
@@ -48,6 +49,9 @@ pub(crate) struct Given {
     /// What an editor or an app gave the session of this process.
     #[serde(default)]
     pub(crate) servers: GivenServers,
+    /// Whether an app has a browser for it.
+    #[serde(default)]
+    pub(crate) browser: BrowserLink,
 }
 
 impl From<Vec<ConfigOverride>> for Given {
@@ -58,6 +62,7 @@ impl From<Vec<ConfigOverride>> for Given {
             trust: None,
             simple: false,
             servers: GivenServers::default(),
+            browser: BrowserLink::default(),
         }
     }
 }
@@ -361,6 +366,7 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
     let packages = installed_packages(sources, &host);
     host.with_extension(packages)
         .with_extension(sources.given_servers.clone())
+        .with_extension(sources.browser.clone())
 }
 
 /// What `loaded` comes to for a session, which was read as `given` says.
@@ -504,7 +510,8 @@ pub(crate) fn sources_at(
         .with_overrides(&overrides.overrides)
         .with_overrides(&overrides.entries.now())
         .with_run_trust(overrides.trust.clone())
-        .with_given_servers(overrides.servers.clone()))
+        .with_given_servers(overrides.servers.clone())
+        .with_browser(overrides.browser.clone()))
 }
 
 /// Add what the project at `folder` asks about or refuses to `permissions`. One that is

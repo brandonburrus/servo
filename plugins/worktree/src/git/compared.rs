@@ -253,11 +253,11 @@ impl Compared {
     }
 
     /// How one of the files that a comparison found differs.
-    pub(crate) fn hunks(&self, file: &ChangedFile) -> Result<FileDiff, Refusal> {
+    pub(crate) fn hunks(&self, file: &ChangedFile, around: u32) -> Result<FileDiff, Refusal> {
         let own = Repo::at(&self.checkout.root)?;
         let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let private = self.private(&own, &self.checkout)?;
-        compare::hunks(|args, stdin| private.run(args, stdin), file).map_err(refused)
+        compare::hunks(|args, stdin| private.run(args, stdin), file, around).map_err(refused)
     }
 
     /// The files of `copy` that are not as the commit `from` has them, or every file when

@@ -808,6 +808,7 @@ pub(crate) struct Installed {
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
     pub(crate) dictations: Vec<Arc<dyn servo_agent_sdk::Dictation>>,
     pub(crate) auto_merge: Option<Arc<dyn servo_agent_sdk::AutoMerge>>,
+    pub(crate) jobs: Option<Arc<dyn servo_agent_sdk::SessionJobs>>,
 }
 
 impl Installed {
@@ -826,6 +827,7 @@ impl Installed {
             statuses: crate::plugins::statuses(&prepared.plugins),
             dictations: crate::plugins::dictations(&prepared.plugins),
             auto_merge: prepared.plugins.contributions().auto_merge(),
+            jobs: prepared.plugins.contributions().jobs(),
         }
     }
 

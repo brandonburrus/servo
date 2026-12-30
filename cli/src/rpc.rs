@@ -10,8 +10,11 @@
 //! and the definitions of agents in `agents.rs`.
 //! Agent Plugins are in `packing.rs`, and MCP servers in `mcp.rs`.
 //! The records behind a session are in `inspecting.rs`, and voice input is in `voicing.rs`.
+//! What holds the browser of an app to its sites is in `browsing.rs`.
 
 mod agents;
+mod branching;
+mod browsing;
 mod card;
 mod files;
 mod inspecting;
@@ -42,24 +45,27 @@ use serde_json::value::RawValue;
 use servo_agent_core::connection::{
     Incoming, Lane, Outbound, Reader, encode_refusal, encode_reply, encode_tell, pass_reply,
 };
+use servo_agent_core::host::Teller;
 use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
 use servo_agent_sdk::protocol::connection::{
     Call, INVALID_PARAMS, INVALID_REQUEST, NOT_GREETED, PARSE_ERROR, Tell, UNKNOWN_METHOD,
 };
 use servo_agent_sdk::protocol::rpc::{
-    AddPrompt, AddProvider, ApprovePackage, ArchiveSession, Bye, CancelGitHubSignIn,
-    CancelMcpSignIn, ChangePackage, CheckMcpServer, CheckProvider, CloseRecords, CloseSession,
-    CreateWorkspace, DeleteAgent, DeleteSession, ExportSession, FindFiles, FindPackage,
-    FindPackageUpdate, FindRecords, ForkSession, Hello, IN_SESSION, InSession, KeepSession,
-    ListAgents, ListChoices, ListFiles, ListFolders, ListMcpServers, ListModels, ListOpenPulls,
-    ListPackages, ListPrompts, ListProviders, ListPulls, ListSessions, ListSettings,
-    ListWorkspaces, MakeProject, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
+    AddPrompt, AddProvider, AdmitBrowser, ApprovePackage, ArchiveSession, AttachFile, Bye,
+    CancelGitHubSignIn, CancelMcpSignIn, ChangePackage, CheckMcpServer, CheckProvider,
+    CloseRecords, CloseSession, CreateWorkspace, DeleteAgent, DeleteSession, ExportSession,
+    FindFiles, FindPackage, FindPackageUpdate, FindRecords, FindReferences, ForkSession, Hello,
+    IN_SESSION, InSession, KeepSession, ListAgents, ListBranches, ListChoices, ListFiles,
+    ListFolders, ListMcpServers, ListModels, ListOpenPulls, ListPackages, ListPrompts,
+    ListProviders, ListPulls, ListReviewers, ListSessions, ListSettings, ListWorkspaces,
+    MakeProject, MoveToWorktree, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
     PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog, ReadDeletion, ReadFile,
-    ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadSession, ReadStorage,
-    ReadUsage, ReadVoice, RemoveMcpServer, RemovePackage, RemoveProvider, RenameSession, RunDoctor,
-    SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel, SetSetting, SetWorkspace,
-    SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StopSession, TakeFork,
-    TestProvider, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent,
+    ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadSession, ReadSessionBlob,
+    ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer, RemovePackage, RemoveProvider,
+    RenameSession, RunDoctor, SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel,
+    SetProviderKey, SetSetting, SetWorkspace, SignInToGitHub, SignInToMcp, SignOutOfGitHub,
+    SignOutOfMcp, StopSession, SwitchBranch, TakeFork, TellOwner, TestProvider, TrustFolder,
+    UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent, WriteFile,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -74,6 +80,7 @@ use crate::host::{self, Hosts, Library};
 use crate::projects::Projects;
 use crate::sessions::{self, stopping};
 use crate::version::VERSION as SERVO_VERSION;
+use browsing::Browsing;
 use files::Watching;
 use inspecting::Inspecting;
 use keeping::Searching;
@@ -87,9 +94,11 @@ use signing::Signing;
 use workspaces::Places;
 
 /// The calls that a key can be in.
-const HOLD_A_KEY: [&str; 4] = [
+const HOLD_A_KEY: [&str; 6] = [
     CheckProvider::METHOD,
     AddProvider::METHOD,
+    SetProviderKey::METHOD,
+    ListReviewers::METHOD,
     CheckMcpServer::METHOD,
     SaveMcpServer::METHOD,
 ];
@@ -172,6 +181,9 @@ struct App {
     reading: Reading,
     inspecting: Inspecting,
     searching: Searching,
+    /// Kept while the app tells the owner what the sessions want.
+    teller: Mutex<Option<Teller>>,
+    browsing: Browsing,
     #[cfg(feature = "voice")]
     voicing: voicing::Voicing,
     greeting: Mutex<Greeting>,
@@ -222,6 +234,8 @@ impl App {
             reading: Reading::new(&home),
             inspecting: Inspecting::default(),
             searching: Searching::default(),
+            teller: Mutex::default(),
+            browsing: Browsing::default(),
             #[cfg(feature = "voice")]
             voicing: voicing::Voicing::new(std::env::current_exe().ok()),
             home,
@@ -323,6 +337,11 @@ impl App {
             ReadSession::METHOD => self.run(id, params, |app, asked: ReadSession| async move {
                 app.reading.page(asked).await.map_err(refusal)
             }),
+            ReadSessionBlob::METHOD => {
+                self.run(id, params, |app, asked: ReadSessionBlob| async move {
+                    app.reading.blob(asked).await.map_err(refusal)
+                })
+            }
             OpenSession::METHOD => match read::<OpenSession>(params) {
                 Ok(asked) => drop(tokio::spawn(Arc::clone(self).open_session(id, asked))),
                 Err(error) => self.refuse(id, &error),
@@ -339,6 +358,7 @@ impl App {
                 }
             }
             PresentSession::METHOD => self.run(id, params, opening::present),
+            TellOwner::METHOD => self.run(id, params, keeping::tell),
             StopSession::METHOD => self.run(id, params, |_, asked: StopSession| async move {
                 let stopped = stopping::stop(&asked.id).await;
                 stopped.map_err(|fail| failure(&fail))?;
@@ -354,6 +374,7 @@ impl App {
             ReadDeletion::METHOD => self.run(id, params, keeping::deletion),
             DeleteSession::METHOD => self.run(id, params, keeping::delete),
             MakeProject::METHOD => self.run(id, params, projecting::make),
+            MoveToWorktree::METHOD => self.run(id, params, branching::relocate),
             ExportSession::METHOD => self.run(id, params, keeping::export),
             ForkSession::METHOD => self.run(id, params, keeping::fork),
             ReadForkChanges::METHOD => self.run(id, params, keeping::fork_changes),
@@ -364,6 +385,8 @@ impl App {
             ListChoices::METHOD => self.run(id, params, providing::choices),
             CheckProvider::METHOD => self.run(id, params, providing::check),
             AddProvider::METHOD => self.run(id, params, providing::add),
+            SetProviderKey::METHOD => self.run(id, params, providing::set_key),
+            ListReviewers::METHOD => self.run(id, params, providing::reviewers),
             RemoveProvider::METHOD => self.run(id, params, providing::remove),
             TestProvider::METHOD => self.run(id, params, providing::test),
             ListModels::METHOD => self.run(id, params, providing::models),
@@ -371,6 +394,7 @@ impl App {
             ListWorkspaces::METHOD => self.run(id, params, workspaces::list),
             SetWorkspace::METHOD => self.run(id, params, workspaces::set),
             CreateWorkspace::METHOD => self.run(id, params, workspaces::create),
+            FindReferences::METHOD => self.run(id, params, pulling::references),
             ListPulls::METHOD => self.run(id, params, pulling::list),
             ListOpenPulls::METHOD => self.run(id, params, pulling::list_open),
             ReadPull::METHOD => self.run(id, params, pulling::read),
@@ -378,11 +402,16 @@ impl App {
             SignInToGitHub::METHOD => self.run(id, params, signing::sign_in),
             CancelGitHubSignIn::METHOD => self.run(id, params, signing::cancel),
             SignOutOfGitHub::METHOD => self.run(id, params, signing::sign_out),
+            ListBranches::METHOD => self.run(id, params, branching::list),
+            SwitchBranch::METHOD => self.run(id, params, branching::switch),
             ListFolders::METHOD => self.run(id, params, workspaces::folders),
             OpenFolder::METHOD => self.run(id, params, workspaces::open),
+            TrustFolder::METHOD => self.run(id, params, opening::trust),
             ListFiles::METHOD => self.run(id, params, files::list),
             FindFiles::METHOD => self.run(id, params, files::find),
             ReadFile::METHOD => self.run(id, params, files::read),
+            WriteFile::METHOD => self.run(id, params, files::write),
+            AttachFile::METHOD => self.run(id, params, files::attach),
             WatchFiles::METHOD => self.run(id, params, files::watch),
             ReadAppSettings::METHOD => self.run(id, params, settings::app),
             ListSettings::METHOD => self.run(id, params, settings::list),
@@ -418,6 +447,7 @@ impl App {
                     Ok(servo_agent_sdk::protocol::rpc::VoiceState::Unsupported),
                 );
             }
+            AdmitBrowser::METHOD => self.run(id, params, browsing::admit),
             ListAgents::METHOD => self.run(id, params, agents::list),
             ReadAgent::METHOD => self.run(id, params, agents::read),
             WriteAgent::METHOD => self.run(id, params, agents::write),
@@ -451,7 +481,8 @@ impl App {
         *self.greeting.lock().unwrap_or_else(PoisonError::into_inner) = greeting;
         #[cfg(feature = "voice")]
         self.voicing.greet(hello.local_voice);
-        Ok(Welcome::new(SERVO_VERSION, self.home.clone()))
+        let user = std::env::home_dir().filter(|home| home.is_absolute());
+        Ok(Welcome::new(SERVO_VERSION, self.home.clone()).with_user_home(user))
     }
 
     /// Read what a call is given, and have `work` answer it in a task of its own.
@@ -560,7 +591,7 @@ fn refusal(error: Error) -> RpcError {
 
 /// `fail` with its hint, which an [`Error`] would lose.
 fn failure(fail: &Fail) -> RpcError {
-    RpcError::of(ErrorCode::Other, fail.message(), fail.hint())
+    RpcError::of(ErrorCode::Other, fail.problem(), fail.hint())
 }
 
 #[cfg(test)]

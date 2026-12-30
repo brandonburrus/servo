@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-start"
+description = "Enables the browser_start command without any pre-configured scope."
+commands.allow = ["browser_start"]
+
+[[permission]]
+identifier = "deny-browser-start"
+description = "Denies the browser_start command without any pre-configured scope."
+commands.deny = ["browser_start"]

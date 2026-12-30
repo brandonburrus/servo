@@ -413,6 +413,23 @@
       },
       "type": "object"
     },
+    "canvas": {
+      "additionalProperties": false,
+      "description": "Lets the model use the browser of the Servo app.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "checkpoints": {
       "additionalProperties": false,
       "description": "Records the files before each change, so you can go back.",

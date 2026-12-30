@@ -45,6 +45,13 @@ fn an_app_finds_names_keeps_and_archives_a_stored_session() {
             assert_eq!(row["title"], "The shed", "{listed}");
             assert_eq!(row["kept"], true, "{listed}");
 
+            let there = || servo_agent_core::host::Teller::is_there(&root.join("home/.servo"));
+            for on in [true, true, false] {
+                let told = other.call("sessions.tell", json!({"on": on})).await;
+                assert_eq!(told["result"], json!({}), "{told}");
+                assert_eq!(there(), on);
+            }
+
             let archive = json!({"id": STORED, "archived": true});
             let archived = other.call("sessions.archive", archive).await;
             assert_eq!(archived["result"], json!({}), "{archived}");

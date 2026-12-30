@@ -52,15 +52,26 @@ pub(crate) struct Question {
 impl Question {
     /// What the question is about, for an app that asks it in its own words.
     pub(crate) fn need(&self) -> TrustNeed {
-        let files = self.content.files().into_iter().map(str::to_owned);
-        TrustNeed::new(
-            self.content.root().as_path().to_path_buf(),
-            self.content.digest().as_str(),
-        )
-        .with_why(self.why.clone())
-        .with_files(files.collect())
-        .with_keys(self.keys.clone())
-        .with_opens_without(self.deny == TrustDenyBehavior::NoConfig)
+        let root = self.content.root().as_path();
+        let mut files: Vec<String> = self
+            .content
+            .files()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        // Trust doesn't cover what is in it, since the owner approves each server, but without
+        // trust none is offered.
+        let servers = self.sources.cwd.join(PROJECT_MCP_FILE);
+        if servers.is_file()
+            && let Ok(servers) = servers.strip_prefix(root)
+        {
+            files.push(servers.to_string_lossy().into_owned());
+        }
+        TrustNeed::new(root.to_path_buf(), self.content.digest().as_str())
+            .with_why(self.why.clone())
+            .with_files(files)
+            .with_keys(self.keys.clone())
+            .with_opens_without(self.deny == TrustDenyBehavior::NoConfig)
     }
 
     /// The question the surface shows.

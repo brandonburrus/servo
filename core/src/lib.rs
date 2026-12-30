@@ -131,7 +131,7 @@ pub use config::{
     locate_key as locate_config_key, parse_key as parse_config_key,
     parse_value as parse_config_value, read_user_config, remove_provider, replace_user_config_if,
     resolved_value as resolved_config_value, save_plugin_settings, set_default_model,
-    set_user_key_if as set_user_config_key_if, settings as config_settings,
+    set_provider_key, set_user_key_if as set_user_config_key_if, settings as config_settings,
     unset_user_key_if as unset_user_config_key_if, user_file_setting,
     written_key as written_config_key,
 };

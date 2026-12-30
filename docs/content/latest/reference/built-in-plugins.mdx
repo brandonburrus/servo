@@ -4,12 +4,12 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 30
 ---
 
-Servo ships its core behavior as plugins. The default build links twenty-seven:
+Servo ships its core behavior as plugins. The default build links twenty-eight:
 `core`, `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`,
 `agents`, `btw`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
-`workflows`, `memory`, `search`, `github`, `auto_merge`, `goals`, `mcp`, `budgeting`,
-`hooks`, `reviewer`, and `automations`. A build can leave out the terminal interface, and
-another surface can link its own frontend in its place.
+`workflows`, `memory`, `search`, `canvas`, `github`, `auto_merge`, `goals`, `mcp`,
+`budgeting`, `hooks`, `reviewer`, and `automations`. A build can leave out the terminal
+interface, and another surface can link its own frontend in its place.
 
 ## Load order
 
@@ -35,14 +35,15 @@ explicit priority arrive predictably:
 17. `workflows`
 18. `memory`
 19. `search`
-20. `github`
-21. `auto_merge`
-22. `goals`
-23. `mcp`
-24. `budgeting`
-25. `hooks`
-26. `reviewer`
-27. `automations`
+20. `canvas`
+21. `github`
+22. `auto_merge`
+23. `goals`
+24. `mcp`
+25. `budgeting`
+26. `hooks`
+27. `reviewer`
+28. `automations`
 
 Test builds can also link the `fixtures` plugin. It is not part of a released
 binary.
@@ -75,6 +76,7 @@ To turn any other plugin off, set `<plugin>.disabled` to `true`:
 | [`workflows`](/reference/built-in-plugins/workflows/) | The `workflow` command, `/workflows`, and the slash command of each workflow. `servo workflow` reports the plugin off. |
 | [`memory`](/reference/built-in-plugins/memory/) | The `memory` command, the notes a session starts with, and `/memory`. `servo memory` reports the plugin off. The notes stay on disk. |
 | [`search`](/reference/built-in-plugins/search/) | The `search` and `fetch` commands. |
+| `canvas` | The `browser` command, which a session has only while an app offers it a browser. The terminal does not. |
 | [`github`](/reference/built-in-plugins/github/) | Issues and pull requests in a prompt. A `#` is an ordinary character, and Servo no longer runs `gh`. `/auto-merge` can start nothing. |
 | [`auto_merge`](/reference/built-in-plugins/auto-merge/) | `/auto-merge`, and the pull requests under the prompt. |
 | [`goals`](/reference/built-in-plugins/goals/) | `/goal`, and the `goal` command. A goal that is open is not worked on. |

@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::connection::{ForAgent, History, Interrupt, Open, SendInput};
+use servo_agent_sdk::protocol::connection::{
+    ForAgent, History, Interrupt, Open, OutputPart, ReadOutput, SendInput,
+};
 use servo_agent_sdk::{
     AgentInfo, AgentOutcome, AgentSent, ChildHandle, Event, EventStream, HistoryPage, Moment,
     Result, StreamItem, WatchFrom, Watched,
@@ -237,6 +239,11 @@ impl ChildHandle for Agent {
 
     async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
         let asked = History::new(before).with_limit(Some(limit));
+        self.session()?.call(self.about(asked)).await
+    }
+
+    async fn read_output(&self, seq: u64, offset: u64, limit: Option<usize>) -> Result<OutputPart> {
+        let asked = ReadOutput::new(seq, offset).with_limit(limit);
         self.session()?.call(self.about(asked)).await
     }
 }

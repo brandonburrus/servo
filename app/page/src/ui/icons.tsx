@@ -1,4 +1,4 @@
-import { type CSSProperties, createElement } from "react";
+import { type CSSProperties, createContext, createElement, useContext } from "react";
 import drawn from "../design/icons.json";
 import logos from "../design/logos.json";
 import lucide from "../design/lucide.json";
@@ -45,17 +45,23 @@ export const Ui = ({ of, ...rest }: { of: keyof typeof ui; size?: number; stroke
   <Line d={ui[of]} {...rest} />
 );
 
-const COLORS: Record<string, string> = {
-  red: "--c5", orange: "--c8", amber: "--c6", yellow: "--c9", lime: "--c10", green: "--c7",
-  teal: "--c1", cyan: "--c11", blue: "--c2", indigo: "--c12", violet: "--c3", magenta: "--c4",
-  rose: "--c13", gray: "--c0",
+/** The colors that a workspace can have, and where the design keeps each. */
+export const COLORS: Record<string, string> = {
+  gray: "--c0", red: "--c5", orange: "--c8", amber: "--c6", yellow: "--c9", lime: "--c10", green: "--c7",
+  teal: "--c1", cyan: "--c11", blue: "--c2", indigo: "--c12", violet: "--c3", magenta: "--c4", rose: "--c13",
 };
+/** The names of the icons that a workspace can have. */
+export const SPACE_ICONS = Object.keys(lucide);
+/** Whether every workspace is a gray folder. */
+export const PlainSpaces = createContext(false);
+
 /** The icon that the owner gave a workspace. */
 export function SpaceIcon({ icon, color, size = 16, stroke }: {
   icon: string | null; color: string | null; size?: number; stroke?: number;
 }) {
-  const name = icon && Object.hasOwn(lucide, icon) ? (icon as keyof typeof lucide) : "folder";
-  const own = color && COLORS[color.toLowerCase()];
+  const isPlain = useContext(PlainSpaces);
+  const name = !isPlain && icon && Object.hasOwn(lucide, icon) ? (icon as keyof typeof lucide) : "folder";
+  const own = !isPlain && color && COLORS[color.toLowerCase()];
   return <Line d={lucide[name]} size={size} color={own ? `var(${own})` : "var(--dim)"} {...(stroke ? { stroke } : {})} />;
 }
 
@@ -65,9 +71,13 @@ export const WorkIcon = ({ kind }: { kind: Kind }) => (
   </svg>
 );
 
+/** In place of a logo that there is none of. */
+export const NoLogo = ({ size = 14 }: { size?: number }) => <Ui of="server" size={size} stroke={1.4} color="var(--dim)" />;
+
+/** The logo of a provider, or the stand-in for one that has none. */
 export function Logo({ provider, size = 14 }: { provider: string; size?: number }) {
   const found = Object.entries(logos).find(([name]) => provider.toLowerCase().startsWith(name.toLowerCase()));
-  if (!found) return null;
+  if (!found) return provider ? <NoLogo size={size} /> : null;
   return (
     <svg
       aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd"

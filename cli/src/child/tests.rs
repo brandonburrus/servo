@@ -215,8 +215,8 @@ fn an_agent_is_prompted_with_its_instructions_and_what_it_is() {
                     .unwrap_or_else(|| panic!("{text}: {prompt}"))
             };
             assert!(at("You are servo") < at("Report only what you can prove."));
-            assert!(at("Report only what you can prove.") < at("Run `<name> --help`"));
-            assert!(at("Run `<name> --help`") < at("Your last message is your answer"));
+            assert!(at("Report only what you can prove.") < at("run `<name> --help`"));
+            assert!(at("run `<name> --help`") < at("Your last message is your answer"));
             assert_eq!(commands, ["context", "job", "wake"]);
             assert_eq!(notes, Vec::<String>::new());
         },

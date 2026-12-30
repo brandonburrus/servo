@@ -10,10 +10,7 @@ fn selected_bytes(content: &[u8], selection: LogSelection) -> Option<Vec<u8>> {
     let path = temp.path().join("job.log");
     fs::write(&path, content).unwrap();
     match read_log_selection(&path, selection).unwrap() {
-        LogSelectionRead::Selected {
-            bytes,
-            selected_start,
-        } => Some(bytes[selected_start..].to_vec()),
+        LogSelectionRead::Selected { selected, .. } => Some(selected),
         LogSelectionRead::PastEnd(_) => None,
     }
 }
@@ -96,12 +93,8 @@ fn redaction_context_stops_secret_fragments_at_the_selection_boundary() {
         let path = temp.path().join("job.log");
         fs::write(&path, content).unwrap();
         match read_log_selection(&path, LogSelection::From(offset)).unwrap() {
-            LogSelectionRead::Selected {
-                bytes,
-                selected_start,
-            } => {
-                let (context, selected) = bytes.split_at(selected_start);
-                render_redacted_log(context, selected, &redact)
+            LogSelectionRead::Selected { context, selected } => {
+                render_redacted_log(&context, &selected, &redact)
             }
             LogSelectionRead::PastEnd(_) => panic!("offset should be in log"),
         }

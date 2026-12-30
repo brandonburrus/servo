@@ -7,9 +7,9 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Config, ConfiguredProviders, KeyVerdict, LoadedConfig, ModelCatalog, NewProvider, OffersAsked,
-    PRESETS, PluginSet, Preset, ProjectConfigPolicy, PromptSetup, ProviderCheck, Providers as _,
-    ResolvedModel, Sources, parse_config_key, running_locally, user_file_setting,
+    Config, ConfiguredProviders, KeySource, KeyVerdict, LoadedConfig, ModelCatalog, NewProvider,
+    OffersAsked, PRESETS, PluginSet, Preset, ProjectConfigPolicy, PromptSetup, ProviderCheck,
+    Providers as _, ResolvedModel, Sources, parse_config_key, running_locally, user_file_setting,
 };
 use servo_agent_sdk::{
     ConfiguredProvider, ModelOffers, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
@@ -170,6 +170,65 @@ impl Admin {
             Ok(edit.path.display().to_string())
         })
         .await
+    }
+
+    /// The models that could review commands, where new sessions send them to the default model.
+    pub(crate) async fn reviewers_beside_default(&self) -> Result<ReviewerChoices> {
+        let default = self.loaded("the look at the config", |_, setup, _| {
+            let model = setup.runtime.default_model();
+            Ok(model.map(|model| format!("{}/{}", model.provider, model.id)))
+        });
+        let used = Vec::from_iter(default.await?);
+        self.reviewers(&used, None).await
+    }
+
+    /// Give the configured provider called `name` another key, once it has taken that one.
+    pub(crate) async fn set_key(&self, name: String, key: SetupKey) -> Result<ProviderChecked> {
+        let wanted = name.clone();
+        let (sources, plugins, endpoint, source, given) = self
+            .beside("the look at the config", move |admin| {
+                let (sources, _, plugins) = admin.load()?;
+                let loaded = LoadedConfig::read(&sources).map_err(app::fail_from)?;
+                let config = provider_cmd::prepared_for(&loaded, &admin.given, &wanted)?.config;
+                let mut endpoint = config
+                    .provider_endpoint(&wanted, &sources.env)
+                    .map_err(app::fail_from)?;
+                let own = config
+                    .providers
+                    .get(&wanted)
+                    .map(|provider| provider.key_source(&wanted));
+                let (source, given) = match key {
+                    SetupKey::Env(variable) => (KeySource::Env(variable), None),
+                    SetupKey::Given(key) => {
+                        let secret = match own {
+                            Some(KeySource::Secret(secret)) => secret,
+                            _ => format!("provider/{wanted}"),
+                        };
+                        (KeySource::Secret(secret), Some(key))
+                    }
+                    _ => {
+                        return Err(Fail::new(
+                            "no key was given",
+                            "give a key, or the name of a variable that holds one",
+                        ));
+                    }
+                };
+                endpoint.key = source.clone();
+                Ok((sources, plugins, endpoint, source, given))
+            })
+            .await?;
+        let checked = super::check_at(&sources, &plugins, &endpoint, given.as_ref()).await;
+        let check = checked.map_err(|error| {
+            let fail = unanswered(&name, &endpoint.key, true, &error);
+            failed(fail.unwrap_or_else(|fail| fail))
+        })?;
+        let said = note(&check);
+        self.beside("keeping the key", move |_| {
+            super::set_key(&sources, &plugins, &name, &source, given.as_ref())
+        })
+        .await?;
+        (self.added)();
+        Ok(ProviderChecked::new(Vec::new(), said))
     }
 
     /// Run `work` on what the config and the plugins say now.

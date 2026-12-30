@@ -1,12 +1,32 @@
 import type * as Servo from "servo-protocol";
+import { Browser } from "./browser/browser";
+import { FROM, type Mark, Marks, joined, loadFor, readBeside, split } from "./browser/marks";
+import { type Attached, Attachments, type Given } from "./attach";
+import { Branches } from "./branches";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
+import { Changes } from "./changes";
 import type { Desk } from "./desk";
+import { Files } from "./files";
+import { Find } from "./find";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
+import { Jobs } from "./jobs";
+import type { How, Name } from "./names";
+import type { Named } from "./mentions";
+import { fitting } from "./offers";
+import { FullOutput } from "./output";
+import { Pictures } from "./pictures";
+import { orderOf } from "./rows";
 import { Problem } from "./server";
+import { Slash } from "./slash";
 import { Store } from "./store";
 import { Transcript } from "./transcript";
+import { COMMAND, isShell } from "./typed";
+import { type Answering, type Asks, Undo } from "./undo";
 import { capital } from "./words";
+
+/** How many blocks are read at once when they are not to be drawn at once. It is the most there is. */
+const PAGE = 1000;
 
 export type Stage =
   /** Nothing of it is stored yet. The first message starts it. */
@@ -27,13 +47,20 @@ export const otherWay = (way: Way): Way => (way === "steer" ? "queue" : "steer")
 interface Letter {
   id: string;
   text: string;
+  /** What the owner typed for it, when that is not the text. */
+  line?: string;
+  own?: Attachments;
   way: Way;
+  attached: Attachments;
+  /** What the owner marked on a page for it. The text says what they said about each. */
+  marks: Mark[];
 }
 
 /** A message that is on its way. `waits` is what it waits for during a turn, and null when it begins one. */
 export interface Sending {
   id: string;
   text: string;
+  files: Attached[];
   waits: "Now" | "Next" | null;
 }
 
@@ -42,6 +69,10 @@ interface Chosen {
   effort?: string | undefined;
   mode?: Servo.PermissionMode | undefined;
 }
+
+/** The parts of the side panel, in their order. */
+export const TABS = ["Files", "Changes", "Agents", "Browser"] as const;
+export type Tab = (typeof TABS)[number];
 
 /** One session as the app shows it, or one that has not begun. */
 export class Conversation extends Store {
@@ -65,6 +96,8 @@ export class Conversation extends Store {
   activity: Servo.ActivityState | null = null;
   model: Servo.ModelState | null = null;
   mode: Servo.PermissionMode | null = null;
+  /** The mode that it starts in when the owner chooses none. */
+  usualMode: Servo.PermissionMode | null = null;
   context: Servo.ContextUse | null = null;
   spending: Servo.SpendingTotals | null = null;
   /** What a message does during a turn when nothing else is said. */
@@ -72,6 +105,61 @@ export class Conversation extends Store {
   /** What the first message starts it with, as far as the owner chose. */
   chosen: Chosen = {};
   draft: string;
+
+  private readonly inSession: Asks = {
+    ask: async (method, params) => this.server.askIn(await this.open(), method, params),
+  };
+  readonly changes = new Changes(this.inSession);
+  readonly branches = new Branches((method, params) => this.server.ask(method, params as Servo.ListBranches & Servo.SwitchBranch), () => this.cwd);
+  readonly files: Files;
+  /** What the model and the owner browse beside it, in an app that can. */
+  readonly browser: Browser | null;
+  agents: Servo.AgentInfo[] = [];
+  readonly jobs = new Jobs(this.inSession);
+  /** For the conversation of an agent, the session that has it, and what that calls it. */
+  readonly inside: { of: Conversation; id: string } | null = null;
+  /** The conversations of its agents that were shown. */
+  private within = new Map<string, Conversation>();
+  /** What can be run here, once Servo said so. */
+  commands: Servo.SlashState[] | null = null;
+  /** Whether the owner opened or closed the side panel for it. Until then it opens at the first changed file. */
+  panel: boolean | null = null;
+  /** What the side panel shows, once the owner or a command said so. */
+  private tab: Tab | null = null;
+  private hasChanged = false;
+  private looksForChanges: ReturnType<typeof setTimeout> | null = null;
+  /** The dialog that puts files back, while it is open. */
+  undo: Undo | null = null;
+  /** The commands behind those dialogs that have not ended, the oldest first. Servo runs one at a time. */
+  private undoing: { undo: Undo; over: Promise<void> }[] = [];
+  /** The slash command that runs, and the dialogs of it. */
+  readonly slash = new Slash({
+    ask: this.inSession.ask,
+    ended: () => this.closeIfIdle(),
+    free: () => Promise.all(this.undoing.map((it) => it.over)),
+    fails: (problem, line) => {
+      if (line && !this.draft) this.comesBack(line, this.ofCommand ?? this.noneYet());
+      if (this.stage.is !== "needs") this.fail(problem);
+    },
+    fill: (text) => {
+      if (!this.draft) this.write(text);
+    },
+    submit: (text, line) => {
+      (this.goesOnIn ?? this).post(text, this.usualWay, this.ofCommand ?? this.noneYet(), line);
+      this.goesOnIn = null;
+    },
+    switches: async (to) => {
+      const next = await this.desk.switches(this, to);
+      this.goesOnIn = next;
+      return { id: next.session!, cwd: next.cwd };
+    },
+  });
+  /** The session that the running command changed to. What it sends goes there. */
+  private goesOnIn: Conversation | null = null;
+
+  /** The search in it, which `⌘F` opens. */
+  readonly find: Find = new Find(this.transcript, (before) =>
+    new Promise((done, fail) => this.pageBefore(before, (it) => (it instanceof Problem ? fail(it) : done(it)), PAGE)));
 
   handle: string | null = null;
   viewers = 0;
@@ -84,22 +172,87 @@ export class Conversation extends Store {
   private hasView = false;
   /** How many messages the owner sent from here. */
   sentCount = 0;
+  /** The provider whose key the owner is changing. */
+  fixes: string | null = null;
+  /** The key was changed, so trying again is what comes next. */
+  hasNewKey = false;
   /** A turn that failed is being tried again. */
   private isTrying = false;
   private movedFrom: string | null = null;
   private lastAsked = -Infinity;
   private asksLater: ReturnType<typeof setTimeout> | null = null;
 
+  private beganHere = false;
+  /** Where a new session works, as the owner or a command wants it. */
+  private worktree: Servo.WorktreeChoice | null = null;
+  /** The branch that its worktree starts from, when that is not the one its folder is on. */
+  private base: string | null = null;
+
   private constructor(private readonly desk: Desk, public cwd: string, public root: string) {
     super();
     this.draft = "";
+    this.files = new Files(() => this.server, this.branches, desk.edits, () => this.isWorking);
+    this.browser = desk.views && new Browser(around(this, (isUrgent) => this.showsBrowser(isUrgent)), desk.views, () => this.server);
   }
 
   static fresh(root: string, desk: Desk): Conversation {
     const it = new Conversation(desk, root, root);
-    it.draft = desk.draftOf(desk.draftKey(it));
+    it.restore(desk.draftOf(desk.draftKey(it)));
     return it;
   }
+
+  /** One that begins without a message, as a command asks for it. */
+  static begun(root: string, cwd: string, worktree: Servo.WorktreeChoice | null, desk: Desk): Conversation {
+    const it = new Conversation(desk, cwd, root);
+    it.worktree = worktree;
+    return it;
+  }
+
+  /** The conversation of an agent, which is only read. */
+  static ofAgent(session: string, at: Conversation): Conversation {
+    const it = new Conversation(at.desk, at.cwd, at.root);
+    it.session = session;
+    it.stage = { is: "stored" };
+    it.transcript.detail = at.transcript.detail;
+    return it;
+  }
+
+  /** The conversation of the agent `id`, which the owner can write to. */
+  agent(id: string): Conversation | null {
+    const known = this.within.get(id);
+    const info = this.agents.find((it) => it.id === id);
+    if (known || !info) return known ?? null;
+    const it = new Conversation(this.desk, this.cwd, this.root);
+    (it as { inside: Conversation["inside"] }).inside = { of: this, id };
+    it.stage = { is: "stored" };
+    it.isAs(info);
+    it.restore(this.desk.draftOf(this.desk.draftKey(it)));
+    this.within.set(id, it);
+    return it;
+  }
+  /** What Servo says of the agent. */
+  get info(): Servo.AgentInfo | null {
+    return this.inside?.of.agents.find((it) => it.id === this.inside!.id) ?? null;
+  }
+  /** The agents that this one is below, the first one first. An agent's ID begins with that of the one that started it. */
+  get above(): Servo.AgentInfo[] {
+    return this.inside ? aboveOf(this.inside.id, this.inside.of.agents) : [];
+  }
+  private isAs(info: Servo.AgentInfo) {
+    const was = this.wasLive;
+    this.wasLive = isLive(info);
+    this.title = info.label;
+    this.session = info.session_id ?? null;
+    this.branch = info.branch ?? null;
+    if (was !== this.wasLive) this.read();
+    if (was && !this.wasLive) this.keepUnsent();
+    // It is put back to work, or it has a session only now.
+    if (this.viewers && !this.hasView && (this.wasLive || this.wasLive !== was)) this.look();
+    this.changed();
+  }
+  private wasLive = false;
+  /** Whether nothing follows what is shown of the agent. */
+  private isOver = false;
 
   static stored(row: Servo.SessionRow, desk: Desk): Conversation {
     const it = new Conversation(desk, row.cwd, row.root ?? row.cwd);
@@ -108,7 +261,7 @@ export class Conversation extends Store {
     it.branch = row.branch ?? null;
     it.storedModel = `${row.provider}/${row.model}`;
     it.stage = { is: "stored" };
-    it.draft = desk.draftOf(row.id);
+    it.restore(desk.draftOf(row.id));
     return it;
   }
 
@@ -116,13 +269,35 @@ export class Conversation extends Store {
     return this.desk.server;
   }
   get modelName() {
-    return this.model?.name ?? this.storedModel;
+    return (this.inside ? this.info?.model : this.model?.name) ?? this.storedModel;
+  }
+  /**
+   * The model, effort, and mode to show. Until the session says its own, such as while Servo asks about
+   * trust, they are what it will start with, as far as that is known.
+   */
+  get now(): Chosen {
+    const own = { model: this.modelName, effort: this.model?.reasoning.effort, mode: this.mode };
+    const { chosen } = this;
+    const [first, then] = this.isNew ? [chosen, own] : [own, chosen];
+    return {
+      model: first.model ?? then.model ?? undefined, effort: first.effort ?? then.effort ?? undefined,
+      mode: first.mode ?? then.mode ?? this.usualMode ?? undefined,
+    };
   }
   get isWorking() {
-    return this.activity?.phase === "working";
+    return this.inside ? this.wasLive : this.activity?.phase === "working";
+  }
+  /** The question that the field answers. */
+  get answering(): Question | null {
+    const question = this.asks[0]?.question;
+    return question?.takesWords ? question : null;
   }
   get isNew() {
     return this.stage.is === "new";
+  }
+  /** Nothing was said in it yet, also when a command had it opened already. */
+  get isBlank() {
+    return this.isNew || (this.beganHere && this.transcript.isEmpty && !this.sending.length);
   }
   get turnBegan(): number | null {
     return this.isWorking ? (this.activity?.turn_started_at_ms ?? null) : null;
@@ -134,10 +309,29 @@ export class Conversation extends Store {
     return known.length ? known.reduce((a, b) => a + b, 0) : null;
   }
 
-  write(text: string) {
+  write(text: string, how: How | "undone" = "typed") {
+    this.attachments.edited(this.draft, text, how);
+    this.wrote(text);
+  }
+  private wrote(text: string) {
     this.draft = text;
-    this.desk.keepDraft(this.desk.draftKey(this), text);
+    this.browser?.marks.look(text);
+    this.browser?.pins();
+    this.keepDraft();
     this.changed();
+    // A name that is still being typed is not asked for.
+    clearTimeout(this.looking);
+    this.looking = setTimeout(() => this.lookUp(), 200);
+  }
+  private lookUp() {
+    if (this.server.state.is === "ready") void this.attachments.look(this.draft);
+  }
+  private restore(text: string) {
+    this.attachments.edited("", text, "back");
+    this.draft = text;
+  }
+  private keepDraft() {
+    this.desk.keepDraft(this.desk.draftKey(this), this.attachments.forDisk(this.draft));
   }
 
   say(notice: Problem | null) {
@@ -155,6 +349,12 @@ export class Conversation extends Store {
   /** Bring what is shown up to date. It starts no host. */
   look() {
     const { session } = this;
+    this.lookUp();
+    if (this.inside) {
+      // One that waits for its turn has said nothing.
+      if (session && !(this.isOver && !this.wasLive)) void this.open().catch((error: unknown) => this.fail(Problem.of(error)));
+      return;
+    }
     if (this.stage.is !== "stored" || !session) return;
     if (this.desk.isRunning(session)) return void this.open().catch(() => {});
     this.server.call("sessions.read", { id: session }, (it) => {
@@ -180,7 +380,7 @@ export class Conversation extends Store {
     const asks = this.transcript.waiting.flatMap((it) => askOf(it, ran) ?? []);
     if (JSON.stringify(asks) !== JSON.stringify(this.asks)) this.asks = asks;
     this.failed =
-      this.isWorking || this.isTrying
+      this.inside || this.isWorking || this.isTrying
         ? null
         : (this.transcript.lastBlock((it, order): Failed | null | undefined => {
             if (["turn_end", "note", "warning", "hook"].includes(it.kind)) return undefined;
@@ -201,11 +401,51 @@ export class Conversation extends Store {
       this.changed();
     };
     this.isLoadingOlder = true;
-    if (this.handle && this.hasView)
-      this.server.callIn(this.handle, "view.history", { before: first }, got);
-    else if (this.session)
-      this.server.call("sessions.read", { before: first, id: this.session }, got);
-    else this.isLoadingOlder = false;
+    this.pageBefore(first, got);
+  }
+  /** `heard` runs before anything that was told after the answer, which applies to it. */
+  private pageBefore(before: Servo.BlockId, heard: (it: Servo.BlockPage | Problem) => void, limit?: number) {
+    const what = { before, ...(limit ? { limit } : {}) };
+    const { inside } = this;
+    if (inside) {
+      const ask = (handle: string) => this.server.callOf(handle, "view.history", { ...what, agent: inside.id }, heard);
+      // One that has ended is followed again for it.
+      if (this.handle && this.hasView) ask(this.handle);
+      else this.open().then(ask, (error: unknown) => heard(Problem.of(error)));
+    } else if (this.handle && this.hasView) this.server.callIn(this.handle, "view.history", what, heard);
+    else if (this.session) this.server.call("sessions.read", { ...what, id: this.session }, heard);
+    else heard({ blocks: [] });
+  }
+
+  /** Load what is older until the block `order` is there. */
+  loadBack(order: number): Promise<void> {
+    return new Promise((done) => {
+      const next = () => {
+        const first = this.transcript.oldest;
+        if (!this.transcript.hasOlder || !first || orderOf(first)! <= order) return done();
+        this.pageBefore(first, (it) => {
+          if (it instanceof Problem) {
+            this.fail(it);
+            return done();
+          }
+          if (this.transcript.oldest === first) this.transcript.putOlder(it.blocks, !!it.older && it.blocks.length > 0);
+          next();
+        }, PAGE);
+      };
+      next();
+    });
+  }
+
+  /** All that a command printed. Its file is read through the session, which is opened for it. */
+  outputOf(saved: number): FullOutput {
+    const { inside } = this;
+    if (!inside) return new FullOutput(async (offset) => this.server.askIn(await this.open(), "output.read", { seq: saved, offset }));
+    // The events of an agent have numbers of their own.
+    return new FullOutput(async (offset) => {
+      const handle = await inside.of.open();
+      return new Promise((done, fail) =>
+        this.server.callOf(handle, "output.read", { agent: inside.id, seq: saved, offset }, (it) => (it instanceof Problem ? fail(it) : done(it))));
+    });
   }
 
   private fail(problem: Problem) {
@@ -218,24 +458,36 @@ export class Conversation extends Store {
   /** The handle of the session, which is opened when it is not. */
   open(answers?: Servo.Answers): Promise<string> {
     if (this.handle && this.hasView) return Promise.resolve(this.handle);
-    this.opening ??= this.reallyOpen(answers).finally(() => {
+    this.opening ??= (this.inside ? this.openIn(this.inside.of) : this.reallyOpen(answers)).finally(() => {
       this.opening = null;
     });
     return this.opening;
   }
 
+  /** Follow an agent, over the connection of its session. */
+  private async openIn(of: Conversation): Promise<string> {
+    const handle = await of.open();
+    this.handle = handle;
+    await this.view(handle);
+    // That nothing follows can come with the answer, and is heard before this goes on.
+    if (this.hasView) this.stands({ is: "open" });
+    return handle;
+  }
+
   private async reallyOpen(answers?: Servo.Answers): Promise<string> {
     const wasNew = this.isNew;
+    this.beganHere ||= wasNew;
     this.stands({ is: "opening" });
     try {
       const what: Servo.OpenSession = {
-        ...(answers ? { answers } : {}),
+        ...(answers ? { answers } : {}), ...(this.browser ? { browser: true } : {}),
         ...(this.session
           ? { id: this.session }
           : {
               new: {
                 cwd: this.cwd, effort: this.chosen.effort ?? null, mode: this.chosen.mode ?? null,
-                model: this.chosen.model ?? null,
+                model: this.chosen.model ?? null, ...(this.worktree ? { worktree: this.worktree } : {}),
+                ...(this.base ? { base: this.base } : {}),
               },
             }),
       };
@@ -257,10 +509,15 @@ export class Conversation extends Store {
       if (!("opened" in opening))
         throw new Problem("This Servo is newer than the app", "Update the app.");
       const { handle, warnings } = opening.opened;
+      this.worktree = null;
+      this.base = null;
       this.warn(warnings);
       if (wasNew || this.transcript.isEmpty) await this.place(handle);
       await this.view(handle);
       this.stands({ is: "open" });
+      for (const it of this.within.values()) if (it.viewers) it.look();
+      this.desk.tellsWhoIsSeen();
+      this.browser?.offer(handle);
       return handle;
     } catch (error) {
       if (this.stage.is !== "needs") {
@@ -295,12 +552,13 @@ export class Conversation extends Store {
   }
 
   private view(handle: string): Promise<void> {
-    return new Promise((done, fail) =>
+    return new Promise((done, fail) => {
       // What is told after the answer applies to it, so it is taken at once.
-      this.server.callIn(handle, "view.open", {}, (it) => {
+      const got = (it: Servo.ViewMoment | Problem) => {
         if (it instanceof Problem) return fail(it);
         if (this.handle === handle) {
           this.hasView = true;
+          this.isOver = false;
           this.queue = it.queue ?? [];
           this.unsent = it.unsent ?? [];
           this.shown(this.queue.map((one) => one.id));
@@ -308,8 +566,10 @@ export class Conversation extends Store {
           this.refresh();
         }
         done();
-      }),
-    );
+      };
+      if (this.inside) this.server.callOf(handle, "view.open", { agent: this.inside.id }, got);
+      else this.server.callIn(handle, "view.open", {}, got);
+    });
   }
 
   /** Open it once more, such as after its host crashed, or with what Servo asked for. */
@@ -324,6 +584,11 @@ export class Conversation extends Store {
     );
   }
 
+  /** Choose a provider first. The session goes on by itself when there is one. */
+  setUp() {
+    this.desk.setUp(this);
+  }
+
   /** Leave the question alone. What waited to be sent goes back to the field. */
   dismissNeed() {
     this.stands({ is: this.session ? "stored" : "new" });
@@ -331,14 +596,16 @@ export class Conversation extends Store {
   }
 
   moves(id: string, cwd: string | null) {
-    if (id === this.session) return;
+    if (id === this.session) {
+      if (cwd) this.worksIn(cwd);
+      return;
+    }
     this.movedFrom = this.session;
-    const { draft } = this;
     this.desk.keepDraft(this.desk.draftKey(this), "");
     this.desk.moved(this, this.session, id);
     this.session = id;
     if (cwd) this.cwd = cwd;
-    this.desk.keepDraft(id, draft);
+    this.keepDraft();
     this.changed();
   }
 
@@ -365,34 +632,99 @@ export class Conversation extends Store {
 
   /** `servo rpc` is gone, and the host goes on. */
   wasLost() {
+    this.browser?.wasLost();
     this.close();
+    this.files.wasLost();
     if (this.stage.is === "open" || this.stage.is === "opening")
       this.stage = { is: this.session ? "stored" : "new" };
     this.changed();
   }
 
+  /** It goes on in another folder, whose files and branch are others. */
+  private worksIn(cwd: string) {
+    if (cwd === this.cwd) return;
+    this.cwd = cwd;
+    void this.branches.read();
+    this.files.touch();
+    this.changes.touch();
+    this.changed();
+  }
+
+  /** When the app last had it open, before now. */
+  leftAt = -Infinity;
   private close() {
+    if (this.handle) this.leftAt = Date.now();
     this.handle = null;
     this.hasView = false;
+    for (const it of this.within.values()) it.wasLost();
+    this.inView = true;
     this.activity = null;
     this.asks = [];
     this.queue = [];
+    this.slash.drop();
+    this.jobs.drop();
+    this.browser?.isLeft();
     this.keepUnsent();
+  }
+
+  /** A session takes it for granted that its owner has it in view, until it hears otherwise. */
+  private inView = true;
+  private saysView: Promise<unknown> = Promise.resolve();
+  isInView(is: boolean) {
+    const { handle } = this;
+    if (!handle || this.stage.is !== "open" || is === this.inView) return;
+    this.inView = is;
+    // One after the other, since Servo answers calls at the same time.
+    this.saysView = this.saysView.then(async () => {
+      if (this.handle === handle) await this.server.ask("sessions.present", { handle, as: "surface", in_view: is });
+    }).catch(() => {});
+  }
+
+  /** Close it and end its host, unless somebody else has it open. */
+  async end() {
+    const { handle } = this;
+    if (!handle) return;
+    this.close();
+    this.stands({ is: "stored" });
+    await this.server.ask("sessions.close", { handle, end: true }).catch(() => {});
   }
 
   /** Close it when nobody looks and nothing goes on. What it said stays. */
   closeIfIdle() {
     const { handle } = this;
+    if (this.inside) return this.leaveAgent();
     if (this.viewers || this.stage.is !== "open" || !handle || this.isWorking) return;
-    if (this.asks.length || this.outbox.length || this.queue.length) return;
+    if ([...this.within.values()].some((it) => it.viewers || it.isSending)) return;
+    // Servo stores no session without a message, so this one would be gone.
+    if (this.isBlank) return;
+    if (this.browser?.leaves.length) return;
+    if (this.asks.length || this.outbox.length || this.queue.length || this.undo || !this.slash.isIdle) return;
     this.close();
     this.stands({ is: "stored" });
     this.server.call("sessions.close", { handle }, () => {});
   }
 
+  /** Follow an agent no longer. It works on. */
+  private leaveAgent() {
+    const { handle } = this;
+    if (this.viewers || this.stage.is !== "open" || !handle || this.outbox.length) return;
+    this.close();
+    this.stands({ is: "stored" });
+    this.server.callOf(handle, "view.close", { agent: this.inside!.id }, () => {});
+  }
+
   // Hearing
 
+  asked(method: string, params: unknown, answer: Answering): boolean {
+    if (method === "browser.run" && this.browser) {
+      void this.browser.run(params as Servo.RunBrowser).then(answer);
+      return true;
+    }
+    return this.undoing.some((it) => it.undo.asked(method, params, answer)) || this.slash.asked(method, params, answer);
+  }
+
   told(method: string, params: unknown) {
+    if (this.undoing.some((it) => it.undo.told(method, params)) || this.slash.told(method, params)) return;
     switch (method) {
       case "view.block": {
         const block = params as Servo.Block;
@@ -400,6 +732,7 @@ export class Conversation extends Store {
         this.transcript.put(block);
         this.read();
         if (block.state === "done" && ASKS_AFTER.has(block.kind)) this.refresh();
+        if (block.state === "done" && WRITES.has(block.kind)) this.filesChanged();
         return;
       }
       case "view.text": return this.transcript.grow(params as Servo.ViewText);
@@ -411,9 +744,18 @@ export class Conversation extends Store {
         this.queue = waiting.queue ?? [];
         this.unsent = waiting.unsent ?? [];
         this.shown(this.queue.map((it) => it.id));
+        if (this.inside) for (const it of this.queue) this.wasHeard(it.text);
         return this.changed();
       }
+      case "browser.cancel": return this.browser?.cancel((params as Servo.CancelBrowser).run);
       case "state": return this.standsAs(params as Servo.State);
+      case "view.agent": {
+        const { agent, change } = params as Servo.AgentViewed;
+        const it = this.within.get(agent);
+        for (const [kind, what] of Object.entries(change)) it?.told(`view.${kind}`, what);
+        return;
+      }
+      case "agent.closed": return this.within.get((params as Servo.AgentClosed).agent)?.isClosed();
       case "ui.warn": {
         const it = params as { message: string; hint?: string };
         return this.say(new Problem(it.message, it.hint || undefined, "warning"));
@@ -422,11 +764,36 @@ export class Conversation extends Store {
     }
   }
 
+  /** Nothing more comes of the agent, unless it is put back to work. What it said stays. */
+  private isClosed() {
+    this.hasView = false;
+    this.isOver = true;
+    this.stands({ is: "stored" });
+  }
+
   private standsAs(state: Servo.State) {
+    this.browser?.knows(state);
     if (state.session) {
-      this.title = state.session.title ?? this.title;
-      this.branch = state.session.branch ?? null;
-      this.cwd = state.session.cwd ?? this.cwd;
+      const title = state.session.title ?? this.title;
+      const isNamed = title !== this.title;
+      this.title = title;
+      if (isNamed) this.desk.named(this);
+      const { branch = null, cwd } = state.session;
+      if (cwd) this.worksIn(cwd);
+      if (branch !== this.branch) {
+        this.branch = branch;
+        void this.branches.read();
+        this.files.touch();
+      }
+    }
+    if (state.agents) {
+      this.agents = state.agents.list;
+      for (const it of this.agents) this.within.get(it.id)?.isAs(it);
+    }
+    if (state.jobs) this.jobs.run(state.jobs);
+    if (state.commands) {
+      this.commands = state.commands;
+      this.desk.learns(this.root, state.commands);
     }
     if (state.model) this.model = state.model;
     if (state.permissions) this.mode = state.permissions.mode;
@@ -440,6 +807,7 @@ export class Conversation extends Store {
         this.keepUnsent();
         this.refresh();
         this.closeIfIdle();
+        this.browser?.marks.ended(state.activity.last_turn?.reason === "completed");
       }
     }
     this.changed();
@@ -447,7 +815,7 @@ export class Conversation extends Store {
 
   /** Ask what it cost and how full the context is, at most every two seconds. */
   private refresh() {
-    if (this.asksLater !== null) return;
+    if (this.asksLater !== null || this.inside) return;
     this.asksLater = setTimeout(
       () => {
         this.asksLater = null;
@@ -468,34 +836,399 @@ export class Conversation extends Store {
     );
   }
 
+  // What it changed
+
+  get isPanelOpen() {
+    return this.panel ?? this.hasChanged;
+  }
+  /** What the panel shows. Before a session has begun nothing can have changed. */
+  get panelTab(): Tab {
+    return this.tab ?? (this.isBlank ? "Files" : "Changes");
+  }
+  showPanel(is: boolean, tab: Tab | null = null) {
+    this.panel = is;
+    this.tab = tab ?? this.tab;
+    this.changed();
+  }
+  /** The model opened a page. A panel that the owner closed stays closed, unless it needs them. */
+  private showsBrowser(isUrgent: boolean) {
+    if (isUrgent || this.panel !== false) this.panel = true;
+    if (isUrgent || !this.hasShownBrowser) this.tab = "Browser";
+    this.hasShownBrowser = true;
+    this.changed();
+  }
+  private hasShownBrowser = false;
+
+  /** Something ran that can have changed files. */
+  filesChanged(): void {
+    if (this.inside) return this.inside.of.filesChanged();
+    this.changes.touch();
+    this.files.touch();
+    if (this.panel !== null || this.hasChanged || this.looksForChanges !== null) return;
+    this.looksForChanges = setTimeout(async () => {
+      const { handle } = this;
+      this.hasChanged = !!handle && (await Changes.hasAny({ ask: (method, params) => this.server.askIn(handle, method, params) }));
+      this.looksForChanges = null;
+      if (this.hasChanged) this.changed();
+    }, 500);
+  }
+
+  /** Open the dialog that puts files back, at the state before `message` when it is given. */
+  openUndo(message: string | null = null) {
+    if (this.undo) return;
+    const undo = new Undo(this.inSession, message, (said, isDone) => {
+      this.undo = null;
+      if (isDone) this.filesChanged();
+      if (said instanceof Problem) this.fail(said);
+      else if (said) this.say(isDone ? undo.report(said) : new Problem(said, undefined, "warning"));
+      else this.changed();
+    });
+    this.undo = undo;
+    const before = Promise.all([this.undoing.at(-1)?.over, this.slash.over]);
+    const mine = { undo, over: before.then(() => undo.run()) };
+    this.undoing.push(mine);
+    void mine.over.then(() => {
+      this.undoing = this.undoing.filter((it) => it !== mine);
+    });
+    this.changed();
+  }
+
+  // Where it works
+
+  /** Whether the first message gets a new worktree. */
+  get makesWorktree() {
+    return this.isNew && this.worktree !== null && typeof this.worktree === "object";
+  }
+  /** What the branch button says, or null where there is no branch. */
+  get branchLabel(): string | null {
+    const { now } = this.branches;
+    const current = (this.stage.is === "open" ? this.branch : null) ?? (now ? (now.current ?? null) : this.branch);
+    if (now && !now.repository) return null;
+    if (this.makesWorktree) return `New worktree from ${this.base ?? current ?? "here"}`;
+    return current ?? (now ? "No branch" : null);
+  }
+  /** The branch that the menu marks: the one it is on, or that its worktree starts from. */
+  get branchHere(): string | null {
+    return (this.makesWorktree ? this.base : null) ?? this.branches.now?.current ?? null;
+  }
+
+  /** Begin in a new worktree, or in the folder as it is. */
+  toggleWorktree() {
+    this.worktree = this.makesWorktree ? null : { new: null };
+    this.base = null;
+    this.changed();
+  }
+
+  /** Go to `branch`, or have the new worktree start from it. */
+  async chooseBranch(branch: string, isNew = false) {
+    if (this.makesWorktree) {
+      this.base = branch === this.branches.now?.current ? null : branch;
+      return this.changed();
+    }
+    try {
+      await this.branches.switchTo(branch, isNew);
+      this.branch = this.branches.now?.current ?? null;
+      this.filesChanged();
+      this.changed();
+    } catch (error) {
+      this.fail(Problem.of(error));
+    }
+  }
+
+  /** Whether it can go on in a worktree of its own: it is stored, and in the project's own checkout. */
+  get canMove() {
+    return !this.isBlank && !!this.session && this.branches.now?.repository === true && !this.branches.now.linked;
+  }
+
+  /** Go on in a new worktree, with the files as they are. */
+  async moveToWorktree() {
+    const { session } = this;
+    if (!session || !this.canMove) return;
+    try {
+      await this.branches.during("Making a worktree", async () => {
+        const place = await this.server.ask("sessions.move_to_worktree", { id: session });
+        this.branch = place.branch;
+        this.worksIn(place.cwd);
+        const hint = place.notes?.join(" ") || "The files that were not committed came along. The folder it left stays as it was.";
+        this.say(new Problem(`This session works on ${place.branch} now`, hint, "done"));
+      });
+    } catch (error) {
+      this.fail(Problem.of(error));
+    }
+  }
+
+  // What goes with the message
+
+  /** What the draft names and what goes with it. */
+  private attachments = this.noneYet();
+  /** Where the field wants the names of files, while it is shown. */
+  putsNames: ((names: string) => void) | null = null;
+  /** Go on in the field, for as long as there is one. What was attached is mostly followed by words about it. */
+  toField: (() => void) | null = null;
+  private looking: ReturnType<typeof setTimeout> | undefined;
+
+  private noneYet() {
+    return new Attachments(() => this.server, () => this.cwd, () => this.changed());
+  }
+
+  get attached(): Attached[] {
+    // An agent is told words and nothing else.
+    if (this.inside) return [];
+    const all = this.attachments.of(this.draft);
+    // An answer is only words, so the files that it names are not read.
+    return this.answering ? all.filter((it) => it.is !== "text") : all;
+  }
+  /** Whether it has something that is nowhere else. */
+  get holdsFiles() {
+    return this.isAttaching || this.marks.length > 0 || this.attached.some((it) => it.path === null || !!it.excerpt);
+  }
+  get attachedCount() {
+    return this.attached.length + this.marks.length;
+  }
+  /** What the owner marked on a page for the message. */
+  get marks(): Mark[] {
+    return this.browser?.marks.of(this.draft) ?? [];
+  }
+  /** What is marked changed, which the field shows too. */
+  hasMarked() {
+    this.changed();
+  }
+  /** What the page calls what the message at `order` names so. */
+  markedAs(tag: string, order?: number): string | undefined {
+    const known = this.browser?.marks.names.get(tag);
+    if (known || order === undefined) return known;
+    let beside: string | undefined;
+    // The first one after the message is its own.
+    this.transcript.lastBlock((it, at) => {
+      if (at <= order) return null;
+      if (it.kind === "outside" && it.from === FROM) beside = it.message;
+      return undefined;
+    });
+    return beside && readBeside(beside)?.find((it) => it.tag === tag)?.name;
+  }
+  /** Whether the block right before the one at `order` is a message of the owner's. */
+  isBeside(order: number): boolean {
+    return !!this.transcript.lastBlock((it, at) => (at < order ? it.kind === "user" : undefined));
+  }
+
+  /** Put words where the caret is in the field. */
+  puts(words: string) {
+    if (this.putsNames) this.putsNames(words);
+    else this.write(`${this.draft}${/\S$/u.test(this.draft) ? " " : ""}${words}`);
+  }
+  /** Take one of them off the message again. */
+  unmark(it: Mark) {
+    const without = Marks.without(this.draft, it);
+    if (without !== this.draft) this.write(without);
+    this.browser?.marks.drop(it);
+  }
+  /** What the draft names, to color it. */
+  namedIn = (text: string): Name[] => {
+    const marks = this.browser?.marks.named(text) ?? [];
+    const names = this.attachments.named(text);
+    if (!marks.length) return names;
+    return [...names, ...marks.map((it): Name => ({ ...it, end: it.to, sign: "#", path: text.slice(it.from + 1, it.to), lines: null, isMark: true }))].sort((a, b) => a.from - b.from);
+  };
+  /** Files are being read for the draft. */
+  get isAttaching() {
+    return this.attachments.isReading;
+  }
+
+  /** Whether files can go with what is in the field. */
+  get takesFiles() {
+    return !this.inside && !this.answering && !isShell(this.draft);
+  }
+
+  /** Attach what the owner dropped, pasted, or chose. */
+  attach(given: Given[]) {
+    if (!given.length) return;
+    if (this.inside) return this.refuse(new Problem("A message to an agent can't carry files", "Write where a file is, and the agent reads it.", "warning"));
+    if (this.answering) return this.refuse(new Problem("An answer can't carry files", "Answer first, then send them in a message.", "warning"));
+    if (isShell(this.draft)) return this.refuse(new Problem("A shell command can't carry files", "Run it first, then send them in a message.", "warning"));
+    this.toField?.();
+    const mine = this.attachments;
+    // What was refused while these are read is still to be seen.
+    const before = this.refused;
+    mine.add(given, () => this.draft, (names) => {
+      // The message can be gone by now, and then they go with the next one.
+      if (mine !== this.attachments) for (const it of mine.of(names)) this.attachments.addAgain(it);
+      this.puts(names);
+    }).then(
+      () => {
+        if (before === this.refused) this.settles();
+        const way = this.sendsThen;
+        this.sendsThen = null;
+        if (way) this.send(way);
+      },
+      (error: unknown) => {
+        this.sendsThen = null;
+        this.refuse(Problem.of(error));
+      },
+    );
+    this.changed();
+  }
+  /** Why files did not go with the message. It is said until others do or the message is sent. */
+  private refused: Problem | null = null;
+  private refuse(problem: Problem) {
+    this.refused = problem;
+    this.say(problem);
+  }
+  private settles() {
+    if (this.refused && this.notice === this.refused) this.say(null);
+    this.refused = null;
+  }
+  /** The owner sent it while a file was still being read. */
+  private sendsThen: Way | null = null;
+
+  async chooseFiles() {
+    const paths = await this.desk.host.chooseFiles().catch(() => []);
+    this.attach(paths.map((path) => ({ path })));
+  }
+
+  /** The files and agents that `typed` can be a name of, also before a session is open. */
+  async findNames(typed: string): Promise<Named> {
+    const open = await this.complete({ kind: "file", typed });
+    if (open) {
+      const [agents, files] = [true, false].map((is) => (open.rows ?? []).filter((it) => (it.kind === "agent") === is));
+      return {
+        files: files!.map((it) => it.value), agents: agents!.map((it) => ({ name: it.value, note: it.detail ?? "" })),
+        isReading: !!open.reading,
+      };
+    }
+    const agents = this.server.ask("agents.list", { cwd: this.cwd }).then((it) => it.agents, () => []);
+    const { paths } = await this.server.ask("files.find", { root: this.root, text: typed });
+    const under = this.cwd === this.root ? "" : `${this.cwd.slice(this.root.length + 1)}/`;
+    return {
+      files: paths.filter((it) => it.startsWith(under) && it !== under).map((it) => it.slice(under.length)),
+      agents: fitting(await agents, typed, (it) => it.name).map((it) => ({ name: it.name, note: it.description })),
+      isReading: false,
+    };
+  }
+  /** The issues and pull requests that can be named here. */
+  async numbers(): Promise<Servo.Completions> {
+    return (await this.complete({ kind: "reference", typed: "" })) ??
+      this.server.ask("workspaces.references", { root: this.root, typed: "" });
+  }
+
+  detach(it: Attached) {
+    this.write(this.attachments.without(this.draft, it));
+  }
+
+  /** Name lines of a file at the end of the draft, with what the owner says about them. */
+  attachLines({ excerpt, note }: { excerpt: Servo.Excerpt; note?: string }) {
+    const name = this.attachments.addLines(excerpt);
+    this.toField?.();
+    // The same lines once more say nothing new, but a note about them does.
+    if (!note && this.attachments.of(this.draft).some((it) => it.tag === name)) return;
+    const said = `${name} ${note ? `${note}\n` : ""}`;
+    this.write(this.draft + (note && this.draft && !this.draft.endsWith("\n") ? "\n" : /\S$/u.test(this.draft) ? " " : "") + said);
+  }
+
   // Saying
+
+  /** Run a slash command. */
+  run(name: string, args = "") {
+    if (this.session) this.desk.takes(this.session);
+    const all = this.desk.commandsFor(this) ?? [];
+    const known = all.find((it) => it.name === name) ?? all.find((it) => it.aliases?.includes(name));
+    this.desk.runs(this, known?.name ?? name, args.trim());
+  }
+
+  /** Run a command line in the session's folder. Servo gets what it prints. */
+  async shell(command: string) {
+    if (this.session) this.desk.takes(this.session);
+    this.sentCount += 1;
+    try {
+      await this.inSession.ask("shell", { command });
+    } catch (error) {
+      if (!this.draft) this.write(`!${command}`);
+      if (this.stage.is !== "needs") this.fail(Problem.of(error));
+    }
+  }
 
   /** Send what is in the field. During a turn, `way` says what becomes of it. */
   send(way: Way = this.usualWay) {
     const text = this.draft.trim();
-    if (!text) return;
-    const refused = refusal(text);
-    if (refused) return this.say(refused);
+    // What was marked says enough by itself.
+    if ((!text && !this.marks.length) || text === "!") return;
+    if (this.inside) {
+      if (isShell(text) || COMMAND.test(text))
+        return this.say(new Problem("Commands run in the session", "Go back to it, or begin the message with a word.", "warning"));
+      this.settles();
+      this.wrote("");
+      return this.post(text, "steer", this.noneYet());
+    }
+    if (this.isAttaching) {
+      this.sendsThen = way;
+      return;
+    }
+    this.write(this.draft.trimEnd());
+    this.write(text);
+    const own = this.attachments;
+    try {
+      own.loadOf(text);
+    } catch (error) {
+      return this.refuse(Problem.of(error));
+    }
+    this.settles();
+    this.attachments = this.noneYet();
+    this.wrote("");
+    this.browser?.giveAllBack();
+    if (isShell(text)) return void this.shell(text.slice(1).trim());
+    const command = COMMAND.exec(text)?.[0];
+    if (command) {
+      this.ofCommand = own;
+      return this.run(command.slice(1), text.slice(command.length));
+    }
+    const marks = this.browser?.marks.take(text) ?? [];
+    this.browser?.marksWith(null);
+    // What Servo did there before is not about these.
+    if (marks.length) for (const { tab } of this.browser!.leaves) if (tab) tab.did = "";
+    this.post(joined(text, marks), way, own, undefined, marks);
+  }
+  /** What the command that ran last was typed with. */
+  private ofCommand: Attachments | null = null;
+
+  /** Send what the owner wrote outside of the window. The draft stays as it is. */
+  async reply(text: string) {
+    const { notice } = this;
+    await this.post(text, this.usualWay, this.noneYet());
+    if (this.notice && this.notice !== notice && this.notice.code !== "warning") throw this.notice;
+  }
+
+  /** Send `text`. The conversation shows `line` until Servo shows it. */
+  private post(text: string, way: Way, own: Attachments, line?: string, marks: Mark[] = []) {
+    if (!this.slash.said?.isWorking) this.slash.hush();
     this.sentCount += 1;
-    this.write("");
-    if (this.session) this.desk.takes(this.session);
+    const { session } = this.inside?.of ?? this;
+    if (session) this.desk.takes(session);
     // Servo takes a message with an ID it has seen as the same one, so a message that is sent again
     // after a crash is not there twice.
-    const letter = { id: `tauri-${crypto.randomUUID()}`, text, way };
+    const attached = line === undefined ? own : own.asArguments(text, line.replace(COMMAND, "").trim());
+    const letter: Letter = { id: `tauri-${crypto.randomUUID()}`, text, way, attached, marks, ...(line ? { line, own } : {}) };
     this.outbox.push(letter);
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
-    this.sending = [...this.sending, { id: letter.id, text, waits }];
+    this.sending = [...this.sending, { id: letter.id, text: line ?? text, files: [...attached.of(text), ...loadFor(marks).pictures.map((it) => pictureOf(it.name, it.data))], waits }];
     this.changed();
-    void this.pump();
+    return this.pump();
   }
 
   /** A message has the ID that it was sent with as its `queue_id`. */
   private arrives = (block: Servo.Block) => {
-    if (block.kind === "user" && block.queue_id) this.shown([block.queue_id]);
+    if (block.kind !== "user") return;
+    if (this.inside) this.wasHeard(block.message);
+    else if (block.queue_id) this.shown([block.queue_id]);
   };
+
+  /** A message to an agent has no ID, so it is known by its words. */
+  private wasHeard(text: string) {
+    const mine = this.sending.find((it) => it.text === text.trim());
+    if (mine) this.shown([mine.id]);
+  }
 
   /** Servo shows these itself now. */
   private shown(ids: string[]) {
+    for (const id of ids) if (!this.queue.some((it) => it.id === id)) this.sent.delete(id);
     if (this.sending.some((it) => ids.includes(it.id)))
       this.sending = this.sending.filter((it) => !ids.includes(it.id));
   }
@@ -515,36 +1248,99 @@ export class Conversation extends Store {
     this.isPumping = true;
     try {
       for (let letter = this.outbox[0]; letter; letter = this.outbox[0]) {
+        if (this.inside) {
+          await this.tellAgent(this.inside, letter.text);
+          this.outbox.shift();
+          continue;
+        }
         const handle = await this.open();
         const steers = this.isWorking && letter.way === "steer";
-        const input = { send_id: letter.id, text: letter.text };
-        await this.server.askIn(handle, steers ? "steer" : "send", input);
+        const load = await this.upload(handle, letter);
+        await this.server.askIn(handle, steers ? "steer" : "send", { send_id: letter.id, text: letter.text, ...load });
+        this.sent.set(letter.id, letter);
         this.outbox.shift();
       }
     } catch (error) {
       const problem = Problem.of(error);
       // It is sent once Servo is there again, or once the owner has answered.
-      if (problem.code === "gone" || problem.code === "needs") return;
+      if (!this.inside && (problem.code === "gone" || problem.code === "needs")) return;
       this.giveBack();
-      this.fail(problem);
+      if (this.inside && problem.code === "gone")
+        this.say(new Problem("Servo stopped while this was sent", "See whether the agent has it before you send it again.", "warning"));
+      else this.fail(problem);
     } finally {
       this.isPumping = false;
       this.changed();
     }
   }
 
+  /** An agent that has ended goes on with what it is told. */
+  private async tellAgent({ of, id }: { of: Conversation; id: string }, text: string) {
+    const handle = await of.open();
+    await new Promise<void>((done, fail) =>
+      this.server.callOf(handle, "send", { agent: id, text }, (it) => (it instanceof Problem ? fail(it) : done())),
+    );
+    if (this.viewers && !this.hasView) {
+      this.isOver = false;
+      this.look();
+    }
+  }
+
+  /** What was sent and may still be taken back, by the ID of its message. */
+  private sent = new Map<string, Letter>();
+  readonly pictures = new Pictures((asked) => this.server.ask("sessions.blob", { id: this.session!, ...asked }));
+
+  /** Give Servo the files of a message. It takes them once, so each time that it is sent they go again. */
+  private async upload(handle: string, { text, attached, marks }: Letter) {
+    await attached.look(text);
+    const { files, excerpts, expand } = attached.loadOf(text);
+    const attachments: string[] = [];
+    for (const it of files) {
+      if (it.data === undefined) {
+        attachments.push(it.staged!);
+        continue;
+      }
+      const taken = await this.server.askIn(handle, "attachment", { name: it.name, data_b64: it.data });
+      attachments.push(taken.attachment_id);
+      this.pictures.put(`sha256:${taken.sha256}`, it);
+    }
+    const { beside, pictures } = loadFor(marks);
+    for (const { name, data } of pictures) {
+      const taken = await this.server.askIn(handle, "attachment", { name, data_b64: data });
+      attachments.push(taken.attachment_id);
+      this.pictures.put(`sha256:${taken.sha256}`, pictureOf(name, data));
+    }
+    return {
+      ...(beside.length ? { beside } : {}),
+      ...(attachments.length ? { attachments } : {}), ...(excerpts.length ? { excerpts } : {}),
+      ...(expand.length ? { expand } : {}),
+    };
+  }
+
   /** Put what was not sent back into the field. */
   private giveBack() {
-    const texts = [...this.outbox.map((it) => it.text), this.draft].filter(Boolean);
+    const { outbox } = this;
     this.outbox = [];
     this.sending = [];
-    this.write(texts.join("\n\n"));
+    for (const it of outbox.reverse()) this.letterBack(it);
+  }
+  private letterBack({ line, text, own, attached, marks }: Letter) {
+    this.browser?.marks.back(marks);
+    this.comesBack(line ?? (marks.length ? split(text).text : text), own ?? attached);
+  }
+  private comesBack(text: string, own: Attachments) {
+    this.wrote(this.attachments.before(this.draft, text, own));
   }
 
   /** Do what the owner chose about the turn that failed. */
   async take(remedy: Remedy) {
     if (!this.failed || this.isTrying) return;
+    if (remedy === "fixKey") {
+      this.fixes = this.failed.provider;
+      return this.changed();
+    }
     this.isTrying = true;
+    this.hasNewKey = false;
     this.read();
     try {
       const handle = await this.open();
@@ -558,11 +1354,27 @@ export class Conversation extends Store {
     }
   }
 
+  /** The window for the key was closed, and `isFixed` when there is another one now. */
+  hasFixed(isFixed: boolean) {
+    this.fixes = null;
+    if (isFixed) {
+      this.hasNewKey = true;
+      // An open session reads the key again, and one that is not reads it when it opens.
+      if (this.handle) this.server.callIn(this.handle, "reload", {}, this.heard);
+    }
+    this.changed();
+  }
+
   private heard = (it: unknown) => {
     if (it instanceof Problem) this.fail(it);
   };
 
   stop() {
+    if (this.inside) {
+      const { of, id } = this.inside;
+      if (of.handle && this.isWorking) this.server.callOf(of.handle, "interrupt", { agent: id }, this.heard);
+      return;
+    }
     if (this.handle && this.isWorking)
       this.server.callIn(this.handle, "interrupt", {}, this.heard);
   }
@@ -572,7 +1384,19 @@ export class Conversation extends Store {
     if (!this.handle) return;
     this.server.callIn(this.handle, "queue.take", { queue_id: id }, (it) => {
       if (it instanceof Problem) return this.fail(it);
-      this.write([it.text, this.draft].filter(Boolean).join("\n\n"));
+      const mine = this.sent.get(id);
+      this.sent.delete(id);
+      if (!mine) {
+        const own = this.noneYet();
+        const { text, notes } = split(it.text);
+        const isHere = this.browser?.marks.took(it.beside ?? [], notes);
+        return this.comesBack(own.took(isHere ? { ...it, text } : it), own);
+      }
+      // The files are here, and they are given to Servo again when it is sent.
+      for (const { attachment_id } of it.attachments ?? [])
+        if (this.handle) this.server.callIn(this.handle, "attachment.release", { attachment_id }, () => {});
+      this.browser?.marks.back(mine.marks);
+      this.comesBack(mine.marks.length ? split(it.text).text : it.text, mine.attached);
     });
   }
 
@@ -619,6 +1443,10 @@ export class Conversation extends Store {
   /** Answer in the owner's own words, which come back when Servo does not take them. */
   replyWith(question: Question, text: string) {
     if (!this.handle) return;
+    if (this.attached.length) {
+      return this.refuse(new Problem("An answer can't carry files", "Take them out, and send them in a message after the answer.", "warning"));
+    }
+    this.settles();
     this.write("");
     const reply: Servo.QuestionReply = question.choices.length
       ? { answered_choices: { choices: [], context: text } }
@@ -657,6 +1485,27 @@ export class Conversation extends Store {
     }
   }
 
+  /** How hard its model can think, and how hard it does. */
+  efforts(offers: Servo.ModelOffers | null): { levels: string[]; current: string | null } {
+    const { now } = this;
+    const name = now.model ?? offers?.current;
+    const known = offers?.providers
+      .flatMap((it) => it.models.map((model) => ({ model, name: `${it.name}/${model.id}` })))
+      .find((it) => it.name === name)?.model;
+    return {
+      levels: (!this.isNew && this.model?.reasoning.supported) || known?.efforts || [],
+      current: now.effort ?? known?.effort ?? null,
+    };
+  }
+
+  spent = (): Promise<Servo.Spent> => this.inSession.ask("spending", {});
+
+  /** What could be meant by typed words. It answers nothing while no session is open. */
+  async complete(what: Servo.Complete): Promise<Servo.Completions | null> {
+    if (!this.handle || !this.hasView) return null;
+    return this.server.askIn(this.handle, "complete", what).catch(() => null);
+  }
+
   /** The models that this session could ask. */
   offers(): Promise<Servo.ModelOffers> {
     return this.handle && this.hasView
@@ -664,27 +1513,56 @@ export class Conversation extends Store {
       : this.server.ask("models.list", { cwd: this.cwd });
   }
 
+  /** Read what it starts with, as long as it has not begun. */
+  readUsual() {
+    const { cwd } = this;
+    if (!this.isNew) return;
+    this.server.call("config.app", { cwd }, (it) => {
+      if (cwd !== this.cwd) return;
+      this.usualMode = (it instanceof Problem ? null : it.permission_mode) ?? null;
+      this.changed();
+    });
+  }
+
   /** Work in another project, before the first message. */
   chooseRoot(root: string) {
     if (!this.isNew || root === this.root) return;
-    const { draft } = this;
     this.desk.keepDraft(this.desk.draftKey(this), "");
     this.root = root;
     this.cwd = root;
     this.chosen = {};
-    this.write(draft || this.desk.draftOf(this.desk.draftKey(this)));
+    this.worktree = null;
+    this.base = null;
+    void this.branches.read();
+    this.files.touch();
+    this.usualMode = null;
+    this.attachments.moves();
+    if (this.draft) return this.wrote(this.draft);
+    this.restore(this.desk.draftOf(this.desk.draftKey(this)));
+    this.wrote(this.draft);
   }
 }
+
+/** Whether an agent works, or waits for its turn to. */
+export const isLive = (it: Servo.AgentInfo) => it.state === "running" || it.state === "queued";
+
+/** The agents that `id` is below, the first one first. */
+export const aboveOf = (id: string, agents: Servo.AgentInfo[]) =>
+  agents.filter((it) => id.startsWith(`${it.id}.`)).sort((a, b) => a.id.length - b.id.length);
+/** What its browser needs to know of `at`, as it is at that time. */
+const pictureOf = (name: string, data: string): Attached => ({ tag: `@${name}`, name, path: null, is: "picture", data, media: "image/png" });
+
+const around = (at: Conversation, shows: (isUrgent: boolean) => void) => ({
+  shows,
+  get session() { return at.session; },
+  get root() { return at.root; },
+  get handle() { return at.handle; },
+  get draft() { return at.draft; },
+  marked: () => at.hasMarked(),
+});
 
 /** What costs something, or fills the context. */
 const ASKS_AFTER = new Set(["reply", "command", "turn_end", "agent", "note"]);
 
-/** Why a line that a terminal runs itself is not sent. The model would get it as a message. */
-export function refusal(text: string): Problem | null {
-  const hint = "or begin with another word to send it as a message.";
-  if (text.startsWith("!") && text.length > 1)
-    return new Problem("The app can't run `!` lines yet", `Run it in a terminal, ${hint}`, "warning");
-  // The path of a file has another slash or a dot.
-  const word = /^\/\p{L}[\p{L}\p{N}\-_:]*(?=\s|$)/u.exec(text)?.[0];
-  return word ? new Problem(`The app can't run ${word} yet`, `Use it in a terminal, ${hint}`, "warning") : null;
-}
+/** What can change files, beside the owner. */
+const WRITES = new Set(["command", "shell", "agent", "turn_end"]);
