@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Widgets
 
-**Status**: Proposed, nothing built. The owner approved the direction and the name on 2026-12-30. The screens are [mocked](https://claude.ai/artifact/8Y7DsK9hstq8T5HiAEdJxN) and wait for approval (`S1059`) · **Owner**: @brandonburrus
+**Status**: Planned, nothing built. The owner approved the direction, the name, and the [screens](https://claude.ai/artifact/8Y7DsK9hstq8T5HiAEdJxN) on 2026-12-30 · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F224`) · **Builds on**: [External plugin protocol](protocols.md#external-plugin-protocol), [Title line and status line](title-and-status-rows.md)
 
 People want a small thing of their own on the screen: what the week has cost, whether the checks of a pull request passed, which files the last turn touched. A widget is a small program that adds one, and Servo can write it for them.
@@ -63,12 +63,28 @@ A [hook](plugin-system.md#hooks) stays the way to refuse a command or to tell th
 /widgets new <what it should show>
 ```
 
-- **`/widgets new` gives the session's model the task**, with a short guide to the format. That text is new for the model, so the owner sees it before it is merged. The model writes it in the project or the session's temporary folder, because commands can't write in
+- **`/widgets new` gives the session's model the task**, and tells it about [its command](#when-the-model-has-the-command). `/widget` is the same command. The model writes it in the project or the session's temporary folder, because commands can't write in
   `~/.servo`. It tries it with `widget check <folder>`, a command of Servo's that starts the program in the same sandbox as later, feeds it a recorded session, and prints what it would draw.
 - **The model can't turn one on.** `widget add <folder>` copies the files to `~/.servo/widgets`, and Servo asks the owner, and shows a preview, what the widget wants to know, the sites it reaches, and the program it starts.
 - **The answer holds for those files.** When one of them changes, the widget is off until the owner has seen the question again, as for a [package](agent-plugins.md#approval).
 - **In the Mac app** the title is part of the window, so the two upper places both stand under it, in their order. A page is a tab in the side panel, and the list is a page in Settings.
 - **Only the owner's own folder counts.** A project can't bring widgets.
+
+## When the model has the command
+
+`widget` is a command that the model runs with `bash`, and most sessions never need it. So it is not in the prompt's command list, and a session doesn't have it at first: a `widget` program of the user's own runs as usual.
+A session gets it in two cases:
+
+- **The user writes the word** `widget` or `widgets` in a message, in any case and as a word of its own. What the user typed counts. A file they mention, what a command printed, and a task that one agent gives another don't.
+- **The user runs `/widgets new`.**
+
+Servo then says so in a note after the user's message, once for each conversation and again after a compaction dropped it (`UserMessagePatch::with_reminder`). The system prompt stays as it is, so the prompt cache does too. The user often means a widget of
+their own project, so the note says that first. Proposed text, for the owner to approve before it is merged:
+
+> The user's message has the word "widget". They may well mean something else, such as a widget in their own project, so go by the rest of the message. If they mean a widget for Servo: that is a small program that adds an entry, a line, a page, or a slash command to Servo's own interface. Run `widget guide` with the `bash` tool to learn how to make one.
+
+After `/widgets new` there is no doubt, so the note leaves out the first two sentences. `widget guide` prints the format and the other two commands, so that text costs nothing until the model asks for it. It isn't written yet, and the owner sees it before it is merged too.
+Where widgets can't run, which is `servo run`, agents, and a system without the sandbox they need, a session never gets the command.
 
 ## Risks
 
@@ -84,7 +100,7 @@ A [hook](plugin-system.md#hooks) stays the way to refuse a command or to tell th
 
 ## Testing
 
-Each row of the first table as a test, in both directions; a widget that floods, hangs, crashes, or prints escape codes; one whose files change; a session with nobody watching; and keypress-to-render inside its
+A session where nobody says `widget` has no trace of it in its request, one where somebody does keeps its system prompt byte for byte, and `WidgetFactory` or a mentioned file doesn't count as the word. Each row of the first table as a test, in both directions; a widget that floods, hangs, crashes, or prints escape codes; one whose files change; a session with nobody watching; and keypress-to-render inside its
 [target](quality.md#performance-targets) with 8 widgets that redraw as often as they may.
 
 ## Out of scope
