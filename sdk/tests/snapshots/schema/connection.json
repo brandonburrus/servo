@@ -6664,7 +6664,7 @@
           "type": "boolean"
         },
         "path": {
-          "description": "The file, inside the folder the session works in.",
+          "description": "The file, inside the folder the session works in. Absolute for a text from outside of it\nthat the person gave whole.",
           "type": "string"
         },
         "text": {

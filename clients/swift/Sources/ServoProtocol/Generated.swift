@@ -9159,7 +9159,8 @@ extension Servo {
         public var last: Swift.UInt64
         /// Whether a change removed them, so that the file does not have them.
         public var old: Swift.Bool
-        /// The file, inside the folder the session works in.
+        /// The file, inside the folder the session works in. Absolute for a text from outside of it
+        /// that the person gave whole.
         public var path: Swift.String
         /// The lines as the person saw them. The session opens the file only to tell the model
         /// if it has other ones there by now.
