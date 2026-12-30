@@ -2,15 +2,16 @@
 """Pack, sum, and check the files a GitHub release holds.
 
 Usage:
+  release-assets.py version
   release-assets.py pack VERSION TARGET BINARY OUT_DIR
   release-assets.py sums VERSION DIR
   release-assets.py immutable
   release-assets.py check VERSION COMMIT
 
-The release workflow runs `pack` in each build job, `sums` before the upload, and
-`check` on the draft before anything final happens. The release skill runs `immutable`
-before it starts: only an administrator may read that setting, so the workflow cannot.
-`check` downloads the files
+The release workflow runs `version` and `pack` in each job that makes a binary, `sums`
+before the upload, and `check` on the draft before anything final happens. The release
+skill runs `immutable` before it starts: only an administrator may read that setting, so
+the workflow cannot. `check` downloads the files
 and passes only when the release is a draft that holds exactly the expected files,
 each archive matches its checksum and holds what it should, and each file has an
 attestation from the release workflow, run on this version's tag and commit.
@@ -20,11 +21,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 from pathlib import Path
 from typing import NoReturn
 
@@ -59,6 +62,16 @@ def archive_names(version: str) -> list[str]:
 def require_version(version: str) -> None:
     if VERSION.fullmatch(version) is None:
         raise AssetError(f"{version!r} is not a release version")
+
+
+def workspace_version(root: Path = ROOT) -> str:
+    """The version of the workspace, which a run on a tag has to be named after."""
+    manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+    version = manifest["workspace"]["package"]["version"]
+    tag = os.environ.get("GITHUB_REF_NAME")
+    if os.environ.get("GITHUB_REF_TYPE") == "tag" and tag != f"v{version}":
+        raise AssetError(f"the tag is {tag} and the workspace version is {version}")
+    return version
 
 
 def require_exactly(what: str, found: list[str], expected: list[str]) -> None:
@@ -202,6 +215,8 @@ def usage() -> NoReturn:
 def main(arguments: list[str]) -> int:
     try:
         match arguments:
+            case ["version"]:
+                print(f"VERSION={workspace_version()}")
             case ["immutable"]:
                 check_immutable()
                 print("immutable releases are on")

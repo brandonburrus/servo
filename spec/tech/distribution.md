@@ -42,7 +42,7 @@ starts the rest, which runs on GitHub:
 
 1. `.github/workflows/tag-release.yml` creates the GitHub release as a **draft** on the release commit, then the tag, and starts
    `.github/workflows/release.yml` on that tag (`scripts/release-steps.py start`).
-2. Four jobs build one target each and run its `--version`. Next to them, one compiles every crate from its package
+2. Two jobs build one Linux target each, and [three make the Mac files](#where-each-is-built). Each file runs its `--version`. Next to them, one compiles every crate from its package
    (`scripts/publish-crates.sh --preflight`), after checking that crates.io knows each of them, and one builds the
    [Python package](#the-python-package) and runs a script with it.
 3. The next job writes `SHA256SUMS`, attests the five files, and uploads them to the draft. It then checks that the draft holds exactly
@@ -59,8 +59,8 @@ starts the rest, which runs on GitHub:
   they come after the build.
 - **A fault should show before the tag.** The same builds and the compile job run, and upload nothing, when a
   `release/v*` branch is pushed and on a pull request that changes the workflow or the install script.
-  Each but the Intel Mac job, whose runner the script rightly gives the other file, also installs its
-  archive with that script. Only the attestation and the upload wait for a real tag.
+  Each archive is also installed with that script, except the one for Intel Macs, since the script rightly gives that
+  runner the other file. Only the attestation and the upload wait for a real tag.
 - **A build that fails by accident is run again** on the same tag. A fault in the code or the
   workflow needs a new version, since a tag is never moved. The draft is deleted, and that version
   number is never published anywhere.
@@ -91,10 +91,15 @@ starts the rest, which runs on GitHub:
 - **The jobs that may write compile nothing.** The upload has `contents: write`, and `id-token: write` with
   `attestations: write` for the attestation. Publishing the release has `contents: write`, and `actions: write` to start the docs
   deployment. The comment has `pull-requests: write`. Every action is pinned to a commit.
-- **Where each is built.** Both macOS files on an Apple silicon runner, where the Intel one starts
-  under Rosetta. Each Linux file on a runner of its own processor.
+- <a id="where-each-is-built"></a>**Where each is built.** Each Linux file on a runner of its own processor. The macOS files are
+  compiled on Linux, one job each, and linked in one job on an Apple silicon runner, where the Intel one starts under Rosetta.
+  - A hosted Mac took between 6 and 14 minutes to compile the same code, and the account has five Macs for everything.
+    Linking takes seconds, and is all that needs Apple's linker and SDK, whose license keeps them on a Mac.
+  - `scripts/mac-link.py compile` gives `rustc` a linker that only keeps what it is handed, and `link` hands that to the real one.
+  - `ring` is the only C code in the build. Clang on Linux compiles it without system headers, in the mode `ring` has for that.
+    The job opens an encrypted connection with each linked binary, because `--version` would not use it.
 - **The macOS files load five frameworks only when they are used**: Security for the keychain, and AudioToolbox,
-  CoreAudio, Foundation, and CoreFoundation for voice. The release workflow passes `-delay_framework` to the linker for each,
+  CoreAudio, Foundation, and CoreFoundation for voice. `scripts/mac-link.py` passes `-delay_framework` to the linker for each,
   which saves each start 1 to 2 ms on an M1 Pro. A build from source does not, because older linkers refuse the option.
   macOS before 15 is expected to ignore it and load them at the start (not tested).
 - **The `dist` profile builds for size (`opt-level = "s"`), with 4 codegen units and no LTO**, because
