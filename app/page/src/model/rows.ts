@@ -168,7 +168,8 @@ export function rowsOf(
     const done = run;
     run = [];
     const first = done[0];
-    if (!first) return;
+    // What was allowed is in the line of its command, and says nothing before that has ended.
+    if (!first || done.every((it) => "answer" in it.block)) return;
     // It grows at both ends, so it is open when any of it was opened.
     const isOpen = open.size > 0 && done.some((it) => open.has(idOf(it.order, true)));
     if (done.length === 1) {

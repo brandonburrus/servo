@@ -17,7 +17,7 @@ class Sheet {
   room = 0;
   heard: Record<string, () => void> = {};
   readonly column = this.element({
-    height: () => this.rows.reduce((sum, it) => sum + it.height + 22, this.foot),
+    height: () => this.rows.reduce((sum, it) => sum + it.height + 22, 0),
     more: { children: this.rows },
   });
   readonly box = this.element({ height: () => this.view, more: { firstElementChild: this.column } });
@@ -123,6 +123,16 @@ beforeEach(() => {
 afterEach(() => {
   read.stop();
   vi.unstubAllGlobals();
+});
+
+test("a card that opens never covers the last line, and its text stays when it closes", () => {
+  change(() => {}, 100);
+  for (const height of [140, 200, 260, 290, 300]) {
+    change(() => (sheet.foot = height), 0);
+    expect(under()).toBeGreaterThan(-0.5);
+  }
+  change(() => (sheet.foot = 100), 100);
+  expect([fell < 0.01, Math.round(under())]).toEqual([true, 200]);
 });
 
 /** Where the last row ends, over what covers the end. */
