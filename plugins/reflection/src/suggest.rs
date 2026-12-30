@@ -19,9 +19,11 @@ use servo_agent_sdk::{
     MemoryChange, MemoryWhat, NoDraft, ProjectContext, RuleDraft, SessionHandle, StricterRule,
 };
 
+use crate::entries;
 use crate::files;
 use crate::kept::{Did, Kept, Outcome, Shown, now};
 use crate::settings::Change as KindOf;
+use crate::upkeep;
 
 const FILE: &str = "suggestions.json";
 const LOCK: &str = ".suggestions.lock";
@@ -46,6 +48,8 @@ pub(crate) enum Does {
         /// The line that is wrong now, and the file that has it.
         instead_of: Option<Stands>,
     },
+    /// Take an entry out of a context file.
+    Remove { from: Stands, because: Because },
     /// Hold a command back.
     Rule { pattern: String, denies: bool },
 }
@@ -54,6 +58,38 @@ pub(crate) enum Does {
 pub(crate) struct Stands {
     pub(crate) path: String,
     pub(crate) line: String,
+}
+
+/// Why an entry should go.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Because {
+    /// It is about files or scripts that do not exist any more.
+    Gone(Vec<String>),
+    /// Another one says the same.
+    Same(Stands),
+    /// Another one says the opposite.
+    Against(Stands),
+}
+
+impl Because {
+    /// The reason in words, with the other entry when there is one.
+    pub(crate) fn in_words(&self) -> (String, Option<&str>) {
+        match self {
+            Self::Gone(gone) => {
+                let does = if gone.len() == 1 { "does" } else { "do" };
+                (
+                    format!("{} {does} not exist any more.", gone.join(", ")),
+                    None,
+                )
+            }
+            Self::Same(other) => (format!("{} says the same:", other.path), Some(&other.line)),
+            Self::Against(other) => (
+                format!("{} says the opposite:", other.path),
+                Some(&other.line),
+            ),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +104,7 @@ pub(crate) enum State {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Suggestion {
     pub(crate) id: String,
+    /// The session that showed it. Empty for one that came from the files alone.
     pub(crate) session: String,
     /// When it was made, in seconds since the epoch.
     pub(crate) at: i64,
@@ -91,6 +128,7 @@ pub(crate) struct Suggestion {
 pub(crate) fn says(does: &Does) -> String {
     match does {
         Does::Line { line, .. } => line.clone(),
+        Does::Remove { from, .. } => format!("Remove: {}", from.line),
         Does::Rule { pattern, denies } => match denies {
             true => format!("Never run {pattern}"),
             false => format!("Ask before {pattern}"),
@@ -106,7 +144,7 @@ impl Suggestion {
 
     pub(crate) fn kind(&self) -> KindOf {
         match self.does {
-            Does::Line { .. } => KindOf::ContextFiles,
+            Does::Line { .. } | Does::Remove { .. } => KindOf::ContextFiles,
             Does::Rule { .. } => KindOf::Permissions,
         }
     }
@@ -170,7 +208,11 @@ fn plain(text: &str) -> String {
 /// memory or otherwise.
 pub(crate) fn with_known(memories: &Memories, there: &[Suggestion]) -> Memories {
     let mut all = memories.clone();
-    for one in there {
+    // What should go from a file is no lesson.
+    let lessons = there
+        .iter()
+        .filter(|one| !matches!(one.does, Does::Remove { .. }));
+    for one in lessons {
         let about = match (&one.note, one.state) {
             (Some(note), State::Declined) => {
                 format!("{} (why, as a model noted it: {note})", one.says())
@@ -306,21 +348,34 @@ pub(crate) type Places = Vec<Result<Does, &'static str>>;
 pub(crate) const SAID: &str = "a file of the project says it already";
 
 impl Project {
-    /// The text of each file that is in use, the heaviest strategy first.
-    fn files(&self, context: &ProjectContext) -> Vec<(String, String)> {
-        let paths = context.strategies.iter().flat_map(|it| &it.files);
-        let texts = paths.filter_map(|path| {
+    /// The strategy, the path, and the text of each file that is in use, the heaviest strategy
+    /// first.
+    pub(crate) fn files(&self, context: &ProjectContext) -> Vec<(String, String, String)> {
+        let paths = context
+            .strategies
+            .iter()
+            .flat_map(|it| it.files.iter().map(|path| (&it.name, path)));
+        let texts = paths.filter_map(|(name, path)| {
             let text = fs::read_to_string(self.root.join(path)).ok()?;
-            Some((path.clone(), text))
+            Some((name.clone(), path.clone(), text))
         });
         texts.collect()
+    }
+
+    /// The file without the entry `from`. `None` when that is gone, or no reason is left.
+    fn without(&self, from: &Stands, because: &Because) -> Option<ContextDraft> {
+        let files = self.files(&self.sources.find(&self.root)).into_iter();
+        let (_, path, text) = files.into_iter().find(|(_, path, _)| *path == from.path)?;
+        let new = entries::without(&text, &from.line)?;
+        let holds = upkeep::still_holds(self, &from.path, because);
+        holds.then(|| ContextDraft::new(path, Some(text), new))
     }
 
     /// What the call reads about `lines`. It runs git and reads files.
     pub(crate) fn input(&self, lines: &[String]) -> String {
         let mut room = CONTEXT;
         let files = self.files(&self.sources.find(&self.root)).into_iter();
-        let files = files.map(|(path, text)| {
+        let files = files.map(|(_, path, text)| {
             let mut cut = text.len().min(room);
             while !text.is_char_boundary(cut) {
                 cut -= 1;
@@ -346,8 +401,8 @@ impl Project {
             }
             let instead_of = placed.and_then(|placed| placed.instead_of.clone());
             let stands = |it: &Stands| {
-                let file = files.iter().find(|(path, _)| *path == it.path);
-                file.is_some_and(|(_, text)| replaced(text, &it.line, line).is_some())
+                let file = files.iter().find(|(_, path, _)| *path == it.path);
+                file.is_some_and(|(.., text)| replaced(text, &it.line, line).is_some())
             };
             Ok(Does::Line {
                 line: line.clone(),
@@ -360,6 +415,10 @@ impl Project {
 
     /// The files as they would be with the line of `does`. `Said` also when nothing changes.
     pub(crate) fn drafts(&self, does: &Does) -> Result<Vec<ContextDraft>, NoDraft> {
+        if let Does::Remove { from, because } = does {
+            let draft = self.without(from, because);
+            return draft.map(|draft| vec![draft]).ok_or(NoDraft::Said);
+        }
         let Does::Line {
             line,
             folder,
@@ -371,7 +430,7 @@ impl Project {
         if let Some(wrong) = instead_of {
             let files = self.files(&self.sources.find(&self.root)).into_iter();
             // The same line can stand in the files of two strategies.
-            let drafts = files.filter_map(|(path, text)| {
+            let drafts = files.filter_map(|(_, path, text)| {
                 let new = replaced(&text, &wrong.line, line)?;
                 Some(ContextDraft::new(path, Some(text), new))
             });
@@ -384,8 +443,14 @@ impl Project {
     }
 }
 
-/// `text` with `line` in place of `wrong`, which has to stand there once as a whole line.
+/// `text` with `line` in place of `wrong`, which has to stand there once as a whole line, or as
+/// an entry of several.
 fn replaced(text: &str, wrong: &str, line: &str) -> Option<String> {
+    let new = in_place(text, wrong, line).or_else(|| entries::with(text, wrong, line));
+    new.filter(|all| all != text)
+}
+
+fn in_place(text: &str, wrong: &str, line: &str) -> Option<String> {
     let bare = |line: &str| {
         let line = line.trim();
         let item = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "));
@@ -405,7 +470,7 @@ fn replaced(text: &str, wrong: &str, line: &str) -> Option<String> {
     let ending = if lines[at].ends_with('\r') { "\r" } else { "" };
     let new = format!("{new}{ending}");
     lines[at] = &new;
-    Some(lines.join("\n")).filter(|all| all != text)
+    Some(lines.join("\n"))
 }
 
 /// One file as it is, and as it would be.
@@ -476,7 +541,7 @@ pub(crate) struct Maker {
 impl Maker {
     pub(crate) async fn draft(&self, does: &Does) -> Draft {
         match does {
-            Does::Line { .. } => {
+            Does::Line { .. } | Does::Remove { .. } => {
                 let Some(project) = self.project.clone() else {
                     return Draft::Not("The context_files plugin is off.".to_owned());
                 };
@@ -655,6 +720,11 @@ pub(crate) fn in_words(context: &ProjectContext) -> Option<String> {
     for path in &context.generated {
         text.push_str(&format!(". {path} is generated, so it stays as it is"));
     }
+    for path in &context.too_long {
+        text.push_str(&format!(
+            ". Servo does not read the end of {path}, which is too long"
+        ));
+    }
     for path in &context.not_loaded {
         text.push_str(&format!(". Servo does not read {path}"));
     }
@@ -681,9 +751,25 @@ pub(crate) fn new(session: &str, at: usize, does: Does, from: &Shown) -> Suggest
     }
 }
 
+/// A suggestion that `does` this, from the files of the project alone. It comes after all others.
+pub(crate) fn of_files(at: usize, does: Does) -> Suggestion {
+    let made = now();
+    Suggestion {
+        id: format!("files-{made}-{at}"),
+        session: String::new(),
+        at: made,
+        does,
+        rank: 3,
+        state: State::Waits,
+        told: false,
+        before: None,
+        note: None,
+    }
+}
+
 /// Put `suggestion` with those that are `there`, or say why not.
 pub(crate) fn put(there: &mut Vec<Suggestion>, suggestion: Suggestion) -> Result<(), &'static str> {
-    match standing(there, &suggestion.says(), None) {
+    match standing(there, &suggestion.does, None) {
         Some(State::Declined) => Err("you declined it before"),
         Some(_) => Err("it is suggested already"),
         None => {
@@ -693,16 +779,24 @@ pub(crate) fn put(there: &mut Vec<Suggestion>, suggestion: Suggestion) -> Result
     }
 }
 
-/// How one of those that are `there`, but for `own`, stands that `says` this and keeps it from
-/// being suggested.
-pub(crate) fn standing(there: &[Suggestion], says: &str, own: Option<&str>) -> Option<State> {
-    let wanted = plain(says);
+/// The words by which two suggestions are the same. One to take something out is for its file.
+fn key(does: &Does) -> String {
+    match does {
+        Does::Remove { from, .. } => format!("{} {}", from.path, plain(&says(does))),
+        _ => plain(&says(does)),
+    }
+}
+
+/// How one of those that are `there`, but for `own`, stands that does the same as `does` and
+/// keeps it from being suggested.
+pub(crate) fn standing(there: &[Suggestion], does: &Does, own: Option<&str>) -> Option<State> {
+    let wanted = key(does);
     let is_same = |one: &&Suggestion| {
-        let before = one.before.as_ref().map(self::says);
-        [Some(one.says()), before]
-            .iter()
+        let before = one.before.as_ref();
+        [Some(&one.does), before]
+            .into_iter()
             .flatten()
-            .any(|says| plain(says) == wanted)
+            .any(|does| key(does) == wanted)
     };
     let others = there.iter().filter(|one| Some(&*one.id) != own);
     // An accepted one was accepted on another branch, or taken out since.

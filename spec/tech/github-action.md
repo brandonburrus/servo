@@ -53,7 +53,7 @@ jobs:
 
 The code and its tests are in `action/` of this repository. People use it from
 [`getservo/servo-action`](https://github.com/getservo/servo-action), since the Marketplace lists only an
-action at the root of a repository. A workflow there looks for a new release every hour:
+action at the root of a repository. A workflow there looks for a new release every night:
 
 - It takes only an immutable release that is not a candidate, and runs `scripts/action-repository.py` of
   that tag, which writes the action, the install script, and a `VERSION` file.

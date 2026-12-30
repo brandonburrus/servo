@@ -1,6 +1,6 @@
 ---
 title: Reflection
-description: "The reflection built-in plugin: which finished sessions it reads, what becomes a memory or a suggestion, who receives the text, limits, and settings."
+description: "The reflection built-in plugin: which finished sessions it reads, what becomes a memory or a suggestion, how it looks over instruction files, limits, and settings."
 order: 23
 ---
 
@@ -140,6 +140,31 @@ lines, Copilot at 80, and Cursor at 20, it goes into the first two.
 
 With the `context_files` plugin off, no lines are suggested.
 
+### What is taken out of the instructions
+
+Reflection also looks over the instruction files themselves. It does so after the sessions of a look, when the files
+changed since the last time and that was at least a week ago. It reads the same files that a new line can go into, up to
+48 KiB, and splits them into entries: a list item, or a paragraph.
+
+| It suggests to remove an entry that | Found by |
+|---|---|
+| Names a file or folder, written as code, that a commit deleted | Servo, in the history of git |
+| Names a script that no `package.json` has, as in `npm run lint`, or a task that the `Taskfile.yml` doesn't have | Servo |
+| Says the same as another entry of the same kind of file | The model |
+| Says the opposite of another entry, in any file | The model |
+
+The model gets the entries with what Servo found missing, and answers only with their numbers. It writes no text. An
+entry that names something missing stays when the rest of it is still of use.
+
+- A path that git never had, such as an example or the output of a build, doesn't count as missing.
+- A `Taskfile.yml` with `includes` or `aliases` isn't checked.
+- At most five entries are suggested each time. They come after all other suggestions.
+- Accepting one removes exactly that entry. When its reason is gone, such as a file that is back, it isn't shown any more.
+- No session is read for this, and none is sent. `/reflect` also names the files that are longer than Servo loads.
+
+The model is the one you set, or else `model.summarizer`, or a small model of the provider that the open session uses.
+With `context_files` left out of `reflection.changes`, nothing is looked over.
+
 ### The `reflect` command
 
 `r` in `/reflect` opens a [review](/reference/slash-commands/reflect/#review), a session to talk a suggestion over with
@@ -192,6 +217,7 @@ marked.
 | Memories changed from one session | 20 |
 | Memories that wait for you in a project | 10. More follow when you have decided on some |
 | Suggestions shown at a time in a project | 5. More follow when you have decided on some |
+| Looks at the instructions of a project | One a week |
 | Cost in a day, over all projects | `day_cost`, $1 by default |
 
 Before Servo reads a session, it works out the most that this can cost. When the rest of the daily limit is
@@ -208,6 +234,7 @@ A session that couldn't be read is left alone for six hours.
 | `~/.servo/sessions/<id>/plugins/reflection/passes.json` | What came of the session, with your words that it rests on. It is deleted with the session. |
 | `~/.servo/sessions/<id>/plugins/reflection/review.json` | Which suggestion a review is about |
 | `~/.servo/plugins/reflection/state.json` | What today cost, and when each project was last looked at |
+| `~/.servo/plugins/reflection/files.json` | When the instructions of each project were last looked over, and what came of it |
 | `~/.servo/plugins/reflection/suggestions.json` | The suggestions for each project, with those you accepted or declined |
 
 ## Settings

@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Reflection
 
-**Status**: Editing memory, lines in context files, rules for commands, and reviews are built, and [the rest](#what-is-built) is planned · **Owner**: @brandonburrus
+**Status**: Editing memory, lines in context files and their upkeep, rules for commands, and reviews are built, and [the rest](#what-is-built) is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F194`) · **Decisions**: [ADR-0124](../adr/0124-reflection-edits-memory-and-proposes-the-rest.md), [ADR-0159](../adr/0159-reflection-runs-by-itself-and-is-set-up-on-a-page.md)
 
 Reflection reads sessions that are over and asks what would have made them go better. It looks after two things: the owner's
@@ -23,9 +23,10 @@ who has to correct the same thing two or three times is frustrated already.
 
 | Built | Planned |
 |---|---|
-| Rounds in the background, `/reflect` with what came of them, `/reflect setup`, and the attention line | `/reflect files` |
+| Rounds in the background, `/reflect` with what came of them, `/reflect setup`, and the attention line | |
 | [Reviews](#reviewing-with-a-model) of lines and rules, with `r` or `/reflect review` | Revising the other kinds, once they are suggested |
-| [Which context files the project uses](#which-context-files-the-project-uses), a new line in them, and one in place of a wrong line | Their upkeep, removing a line, and taking something out of a full file |
+| [Which context files the project uses](#which-context-files-the-project-uses), a new line in them, and one in place of a wrong line | Taking something out of a full file |
+| [Upkeep of context files](#upkeep-of-context-files): entries to take out | Upkeep of skills, and a line that the owner contradicted without a new one in its place |
 | `ask` and `deny` rules for commands, from the owner's words | Skills, agents, workflows, hooks, and updates outside the project |
 | `changes` with `memory`, `context_files`, and `permissions` | Its other values, which are refused |
 | What the owner declined, by its words and as every call is told of it | Counting what was dropped for it, and the same lesson for another place. It is dropped everywhere until then |
@@ -163,7 +164,7 @@ files `["context_files", "skills"]`.
 - **It is redacted** as an [export](session-library.md) is, before it is sent.
 - **A session that is still too long** for the model is read from its end.
 
-**Of the project**, for its [upkeep](#upkeep-of-context-files): its context files, its skills, and the names of its files, at most 32 KiB of names.
+**Of the project**, for its [upkeep](#upkeep-of-context-files): its context files, at most 48 KiB, and its skills once their upkeep is built. Code looks up whether what they name is there, so the names of the project's files are not sent.
 
 ## Which context files the project uses
 
@@ -440,17 +441,23 @@ Reflection also reads the files that the [`context_files`](extensions.md) plugin
 
 | Problem | Found by |
 |---|---|
-| A path, or a script of a package or task file, that does not exist | Code |
-| Two places in one strategy that say the same | The model, which quotes both |
-| Two places that say opposite things, also in different strategies | The model, which quotes both |
+| A path that a commit deleted, or a script that no package or task file has | Code. Whether the entry is still of use without it, the model |
+| Two entries in one strategy that say the same | The model, which names both |
+| Two entries that say opposite things, also in different strategies | The model, which names both |
 | A file longer than what is loaded of it, so that its end is not loaded | Code |
 | A line that the owner contradicted in a session | The model, with the owner's words |
 | A skill whose description would not be found for the job it does | The model, only when sessions show it was missed |
 
-It covers context files and skills as far as [`changes`](#what-it-may-change) has them, and with neither, `/reflect files` says that both are off.
+The last two rows are planned. What the owner contradicted is fixed today by the line that [takes its place](#how-it-works).
 
-With `reflection.auto` on, it runs when one of these files changed or a session gave a reason, at most once a week for a project. The most common result should
-be a shorter file.
+- **It runs at the end of a round**, when these files, or whether something in them exists, changed since the last look, and at most once a week for a project. Like all of reflection, [nobody starts it by hand](#when-it-runs), so there is no command for it. `changes` without `context_files` turns it off.
+- **It only suggests to take an entry out**, at most five at a look, after all other suggestions. The most common result should be a shorter file. The owner can write another line in its place with `e`.
+- **The model writes no text.** Code splits the files into entries, each a list item or a paragraph, and gives them numbers. The model answers with the numbers and one of the three reasons. So no text of a file, which a pull can change, comes back as a new line.
+- **Code checks each answer:** something in the entry is gone, both entries are there, the same strategy for doubled ones, and the entry that stays is not taken out by another answer. It checks again when the page is shown, and hides a suggestion whose reason is gone.
+- **Only what was there can be missing.** A path counts when the history of git has a commit that deleted it, so an example, a branch name, and the output of a build do not. A task file with `includes` or `aliases` is not checked.
+- **Of opposite entries, the one that forbids something stays.** Code cannot know which one holds, so the page shows both and says to decline when this is the right one.
+- **The model** is chosen [as for a session](#who-receives-the-text), with the open session as the one that it belongs to: that provider has these files already.
+- **What cannot be loaded of a file** is named on the page under `Files it looked over`, and leads to no suggestion.
 
 ## What the owner sees
 
@@ -593,7 +600,7 @@ model was not fooled either way. It was one request for each run, not the separa
 | Opening a session at a place in it, from a page | A page can only open the session |
 
 What came of a session, with the owner's words that it rests on, is in `plugins/reflection/passes.json` in the folder of that session, so it goes when the session is deleted. What a day cost and when each project was looked at are in
-`~/.servo/plugins/reflection/state.json`. The suggestions of each project, without the owner's words that they rest on, are in `suggestions.json` beside it, with what the owner accepted and declined. A declined memory is kept by the `memory` plugin, with the notes of the project.
+`~/.servo/plugins/reflection/state.json`. The suggestions of each project, without the owner's words that they rest on, are in `suggestions.json` beside it, with what the owner accepted and declined, and the last look at its files in `files.json`. A declined memory is kept by the `memory` plugin, with the notes of the project.
 
 ## Out of scope
 
@@ -623,7 +630,8 @@ What came of a session, with the owner's words that it rests on, is in `plugins/
 | Review | From the page and from the command; nothing waiting; one open already; revised to another kind, to one that is off, to `memory` and `outside`, to something looser, and to something declined; each form of standard input; a suggestion that the owner decided meanwhile; the command in another session, a fork, an agent, and after a resume; a note with a declined one; a review that is not read afterwards |
 | Rounds | Off, on, and turned off during a pass; two sessions open; a project that another process just looked at; an automation's session; a clock that was set back |
 | Setup | Each setting; the value it had already; one written by hand; a model without a price; a project that is not trusted; memory off |
-| What it may change | Each value alone, all, an empty list, and an unknown one; each row of the table of what a lesson becomes instead; an answer of the model of a kind that is off; a kind turned off while a suggestion of it waits, and on again; `/reflect files` with neither of its kinds |
+| What it may change | Each value alone, all, an empty list, and an unknown one; each row of the table of what a lesson becomes instead; an answer of the model of a kind that is off; a kind turned off while a suggestion of it waits, and on again |
+| Upkeep | Each reason; a path that git never had, one that is back, and one in a folder; a task file with includes; doubled in two strategies; two entries that name each other; an answer without use; nothing changed, too soon, and the limit; an entry whose reason went away while it waits |
 | Memories that were needed | Listed and used, listed and not used, found by a search, and missed; a mistake in spite of a listed one; a quote or command that is not there; the same session twice; one marked as important, and one where the owner took the mark off |
 | Applying | A file that changed since; a suggestion that changed on screen; a link out of the checkout; hidden characters; a `deny` that looks stale; a worktree; a project that is trusted, and one with another change; declined before |
 | Cost | The day's limit reached in the middle; a model without a price; a provider that fails |

@@ -434,6 +434,13 @@ impl Project<'_> {
         }
     }
 
+    /// Whether more than what is loaded of one file is in `text`.
+    fn is_too_long(&self, text: &str) -> bool {
+        let limits = self.config.limits;
+        let shown = body(text);
+        shown.lines().count() > limits.lines || shown.len() > limits.bytes
+    }
+
     fn draft(&self, place: &Place) -> Result<Option<ContextDraft>, NoDraft> {
         let file = self.root.join(&place.path);
         let old = match fs::symlink_metadata(&file) {
@@ -457,9 +464,7 @@ impl Project<'_> {
             true => format!("{}\n- {}\n", place.start, place.line),
             false => with_item(text, &place.line),
         };
-        let limits = self.config.limits;
-        let shown = body(&new);
-        if shown.lines().count() > limits.lines || shown.len() > limits.bytes {
+        if self.is_too_long(&new) {
             return Err(NoDraft::Full(place.path.clone()));
         }
         Ok(Some(ContextDraft::new(place.path.clone(), old, new)))
@@ -493,7 +498,12 @@ impl ContextSources for Sources {
         });
         let mut strategies: Vec<ContextStrategy> = strategies.collect();
         strategies.sort_by_key(|strategy| std::cmp::Reverse(strategy.lines));
+        let files = found.strategies.values().flatten();
+        let long = files.filter(|file| project.is_too_long(&file.text));
+        let mut long: Vec<String> = long.map(|file| file.path.clone()).collect();
+        long.sort();
         ProjectContext::new(strategies)
+            .with_too_long(long)
             .with_generated(found.generated)
             .with_not_loaded(found.not_loaded)
     }

@@ -27,6 +27,7 @@ use crate::rounds::Rounds;
 use crate::settings::Settings;
 use crate::slash::ReflectSlash;
 
+mod entries;
 mod files;
 mod kept;
 mod observe;
@@ -39,6 +40,7 @@ mod setup;
 mod slash;
 mod suggest;
 mod text;
+mod upkeep;
 mod weaken;
 mod write;
 

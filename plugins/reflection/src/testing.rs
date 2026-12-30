@@ -279,9 +279,26 @@ impl ContextSources for Files {
         let Ok(text) = std::fs::read_to_string(root.join("AGENTS.md")) else {
             return ProjectContext::default();
         };
-        let files = vec!["AGENTS.md".to_owned()];
+        let mut files = vec!["AGENTS.md".to_owned()];
+        files.extend(
+            root.join("web/AGENTS.md")
+                .is_file()
+                .then(|| "web/AGENTS.md".to_owned()),
+        );
         let main = ContextStrategy::new("AGENTS.md", text.lines().count(), files);
-        ProjectContext::new(vec![main.with_is_main(true)])
+        let mut all = vec![main.with_is_main(true)];
+        if root.join("CLAUDE.md").is_file() {
+            all.push(ContextStrategy::new(
+                "CLAUDE.md",
+                1,
+                vec!["CLAUDE.md".to_owned()],
+            ));
+        }
+        let long = self.is_full.load(Ordering::SeqCst);
+        ProjectContext::new(all).with_too_long(match long {
+            true => vec!["AGENTS.md".to_owned()],
+            false => Vec::new(),
+        })
     }
 
     fn add(
