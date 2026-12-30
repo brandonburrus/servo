@@ -695,6 +695,15 @@ test("each page of the settings", async () => {
   }
   await click(".wsp");
   await isLevel("a workspace");
+  await click(".srow .ch", "Change…");
+  await isLevel("the icons of a workspace");
+  const inView = () => page.run(() => document.querySelector(".icn [aria-current=true]")!.textContent);
+  for (const name of ["Food", "Fun and people", "General"]) {
+    await click(".icn .opt", name);
+    await wait(100);
+    expect(await inView()).toBe(name);
+    await isLevel(`the icons under ${name}`);
+  }
 });
 
 /** Open the menu of one of the sessions in the sidebar. */

@@ -232,7 +232,8 @@ the toolbar, and never on the name. A setting turns icons and colors off.
 
 - **14 colors**, gray among them, each with a shade for light and for dark that has a
   contrast of at least 4.5 to 1 on the sidebar.
-- **74 icons** from [Lucide](https://lucide.dev), found by name in a field.
+- **310 icons** from [Lucide](https://lucide.dev), in 15 categories such as `Code`, `Business`, and `Nature`. The categories stand beside the icons, and a click on one goes there. A
+  field finds an icon by its name, by another word for it, such as `money`, or by its category. An icon that was offered once stays, since a workspace may have it.
 - **[Servo keeps them](rpc.md#about-workspaces)**, by the project's root, in the owner's
   Servo home and never in the repository. So they are personal, and every surface can show them.
 
