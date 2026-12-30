@@ -511,6 +511,8 @@ strikethrough, and `#123` as a link in a project on GitHub.
 
 - **HTML that GitHub allows is drawn**, such as `<details>`, `<kbd>`, `<sub>`, `<br>`, and tables. It becomes the page's own elements, with none of its styles, classes, or
   handlers. Any other tag stays text. A picture is a link, since loading it would tell its server that somebody reads the reply.
+- **A file shows the pictures of its own project**, found from where the file is or, after a `/`, from the top of the project. `<picture>` has the one for the light or the dark look, as on GitHub. A picture
+  from anywhere else stays a link here too, and nothing outside the project is read.
 
 - **Bold, italic, and inline code have the color of the text around them**, unlike in the terminal. Inline code has a fixed-width font on a quiet ground.
   Links and code blocks have colors.
@@ -524,7 +526,7 @@ strikethrough, and `#123` as a link in a project on GitHub.
   app's colors. The library is part of the app and runs in a web view without network, and gets the text of the
   fence and nothing else. `Show source` switches to the text, which is also what is shown while the fence is open and when it
   does not parse. A diagram wider than its place scrolls and can be opened in a window.
-- **HTML is shown as text**, and a picture from the network is a link. A page that the model read could
+- **A picture from the network is a link.** A page that the model read could
   otherwise have it load an address with something in it.
 
 ### Voice
@@ -608,6 +610,7 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **A Markdown file opens formatted**, as [above](#markdown). Two buttons switch between that and the source, and a
   setting says which comes first. In both a part can be picked and attached: a paragraph, a list, or a table of the
   formatted file stands for its lines.
+- **What can be done with a selection stands right by it**, in `Files` and in `Changes`: under it, or over it where there is no room below. It scrolls along, and stays in view while a long selection does.
 - **Files are always a tree, as they are in the project**, in `Changes`, `Files`, and a [pull request](#the-pull-requests-view): folders with their files, and never
   only a flat list or a menu. The tree is left of the code, and above it when the panel is narrow. A button folds it away, and the setting `File tree` puts it at the right or above. Each folder has a row of its own, and what is in it stands further in.
 - **`Agents`** has the tree of [`/agents`](subagents.md) with what each does and costs. One opens in

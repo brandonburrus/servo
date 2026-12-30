@@ -1,11 +1,12 @@
 import type { List, ListItem, Nodes, PhrasingContent, RootContent, Table } from "mdast";
-import { Fragment, type ReactNode, createContext, createElement, memo, useContext, useId, useMemo, useRef } from "react";
+import { Fragment, type ReactNode, createContext, createElement, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { colored } from "../model/colors";
 import { type Named, type Tag, isPhrase, namedIn, paragraphs } from "../model/html";
 import { alertOf, destination, isTitle, parse, plain, settled } from "../model/rich";
 import { spelled } from "../model/seen";
 import { capital, language } from "../model/words";
 import { Icon } from "./icons";
+import { Beside } from "./PickedBar";
 import { useCopy } from "./Parts";
 
 /** Where the parts that just came begin in the source, for text that is still written. */
@@ -14,6 +15,8 @@ export const OpenLink = createContext<(url: string) => void>(() => {});
 const NONE: number[] = [];
 const Names = createContext<Named & { id: string }>({ links: new Map(), notes: [], id: "" });
 const InLink = createContext(false);
+/** Where the pictures of a file of the project come from. A reply has none. */
+export const Pictures = createContext<{ isLight: boolean; of: (link: string) => Promise<string | null> } | null>(null);
 /** A part fades in for 250 ms. After that it is text like the rest. */
 const FADE = 400;
 
@@ -58,7 +61,28 @@ export interface LineSpan {
 }
 
 /** A Markdown file, whose parts can be picked. Each stands for the lines that it is written on. */
-export const Doc = memo(function Doc({ text, picked, pick }: { text: string; picked: LineSpan | null; pick: (it: LineSpan | null, isMore: boolean) => void }) {
+export const Doc = memo(function Doc({ text, picked, pick, children }: {
+  text: string; picked: LineSpan | null; pick: (it: LineSpan | null, isMore: boolean) => void;
+  /** What stands beside the picked parts. */
+  children?: ReactNode;
+}) {
+  const end = useRef<HTMLSpanElement>(null);
+  const [span, setSpan] = useState<{ top: number; bottom: number } | null>(null);
+  // How high the parts are is only known once they are drawn, and changes with the panel and what is in them.
+  useLayoutEffect(() => {
+    if (!picked) return setSpan(null);
+    const parts = [...end.current!.parentElement!.querySelectorAll<HTMLElement>(":scope > .bk")];
+    const see = () => {
+      const on = parts.filter((it) => it.classList.contains("on"));
+      const [first, last] = [on[0], on.at(-1)];
+      const next = first && last ? { top: first.offsetTop, bottom: last.offsetTop + last.offsetHeight } : null;
+      setSpan((was) => (was?.top === next?.top && was?.bottom === next?.bottom ? was : next));
+    };
+    see();
+    const eye = new ResizeObserver(see);
+    for (const it of parts) eye.observe(it);
+    return () => eye.disconnect();
+  }, [picked?.a, picked?.b, text]);
   const id = useId();
   const { root, names } = useMemo(() => {
     const root = parse(text);
@@ -90,6 +114,8 @@ export const Doc = memo(function Doc({ text, picked, pick }: { text: string; pic
         );
       })}
       {names.notes.length > 0 && <Notes />}
+      <span ref={end} hidden />
+      {picked && span && <Beside {...span}>{children}</Beside>}
     </Names.Provider>
   );
 });
@@ -250,11 +276,10 @@ function Span({ it }: { it: PhrasingContent }): ReactNode {
       const to = links.get(it.identifier)?.url ?? "";
       return <Link to={to} text={plain(it)}><Spans of={it.children} /></Link>;
     }
-    // Loading it would tell its server that somebody reads this, so it is a link.
-    case "image": return <Link to={it.url} text={it.alt ?? ""}>{spelled(it.alt || it.url)}</Link>;
+    case "image": return <Picture link={it.url} alt={it.alt} />;
     case "imageReference": {
       const to = links.get(it.identifier)?.url ?? "";
-      return <Link to={to} text={it.alt ?? ""}>{spelled(it.alt || to)}</Link>;
+      return <Picture link={to} alt={it.alt} />;
     }
     case "footnoteReference": {
       const at = notes.findIndex((one) => one.identifier === it.identifier);
@@ -287,6 +312,34 @@ function Link({ to, text, children }: { to: string; text: string; children: Reac
   );
 }
 
+/** A picture of the project. One from elsewhere is a link, since loading it would tell its server that somebody reads this. */
+function Picture({ link, alt, width, height }: { link: string; alt?: string | null | undefined; width?: string | undefined; height?: string | undefined }) {
+  const pictures = useContext(Pictures);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let isOver = false;
+    void pictures?.of(link).then((it) => !isOver && setUrl(it));
+    return () => {
+      isOver = true;
+    };
+  }, [pictures?.of, link]);
+  // GitHub shows such a one only in this look.
+  const look = /#gh-(dark|light)-mode-only$/.exec(link)?.[1];
+  if (pictures && look && (look === "light") !== pictures.isLight) return null;
+  // A width that is too large for the panel gets smaller, and the height with it.
+  if (url) return <img src={url} alt={spelled(alt ?? "")} style={{ width, height: width && height ? "auto" : height, aspectRatio: width && height ? `${parseInt(width)} / ${parseInt(height)}` : undefined }} />;
+  return <Link to={link} text={alt ?? ""}>{spelled(alt || link)}</Link>;
+}
+
+/** The picture for the look that the app has, among those that a `<picture>` names. */
+function Themed({ of }: { of: Tag["children"] }) {
+  const isLight = useContext(Pictures)?.isLight ?? false;
+  const tags = of.filter((it) => it.type === "tag");
+  const own = tags.find((it) => it.name === "img");
+  const other = tags.find((it) => it.name === "source" && it.href && it.look === (isLight ? "light" : "dark"));
+  return own ? <Element tag={other ? { ...own, href: other.href! } : own} /> : <Mixed of={of} />;
+}
+
 /** Words as they are, and anything else below each other. */
 const Mixed = ({ of }: { of: Tag["children"] }) =>
   of.every(isPhrase) ? <Spans of={of} /> : <div className="mdin2"><Blocks of={paragraphs(of)} /></div>;
@@ -300,7 +353,9 @@ function Element({ tag }: { tag: Tag }): ReactNode {
     case "wbr": return <wbr />;
     case "hr": return <hr style={{ width: "100%", height: 1, border: 0, margin: 0, background: "var(--hair)" }} />;
     case "a": return <Link to={tag.href ?? ""} text={plain(tag as Nodes)}><Mixed of={children} /></Link>;
-    case "img": return <Link to={tag.href ?? ""} text={tag.alt ?? ""}>{spelled(tag.alt || tag.href || "")}</Link>;
+    case "img": return <Picture link={tag.href ?? ""} alt={tag.alt} width={tag.width} height={tag.height} />;
+    case "picture": return <Themed of={children} />;
+    case "source": return null;
     case "b":
     case "strong": return <span className="b"><Mixed of={children} /></span>;
     case "i":

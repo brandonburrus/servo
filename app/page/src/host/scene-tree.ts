@@ -2,7 +2,20 @@ import type * as Servo from "servo-protocol";
 import { CHART, CODE } from "./scene-files";
 import { LIMIT, TESTS } from "./scene-changes";
 
+const banner = (ground: string, ink: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 180"><rect width="800" height="180" rx="16" fill="${ground}"/><text x="400" y="112" text-anchor="middle" font-family="sans-serif" font-size="68" font-weight="700" fill="${ink}">api</text></svg>`;
+
 const README = `# api
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg" />
+    <img src="docs/banner-light.svg" alt="The api of the shop" width="100%" />
+  </picture>
+  <br>
+  <a href="https://example.com/build"><img src="https://example.com/build.svg" alt="Build"></a>
+  <img src="https://example.com/version.svg" alt="Version 1.4.0">
+</p>
 
 The service that takes payments for the shop. Each request carries a key, and each key can make **100 requests a minute**.
 
@@ -25,10 +38,20 @@ It reads its settings from \`config.toml\`:
 - The key is not locked, and the next request that has room goes through.
 
 > Webhooks are not counted.
+
+<details>
+<summary>How many requests come in</summary>
+
+![Requests in a day](requests.png)
+
+</details>
+
+Press <kbd>Ctrl</kbd> <kbd>C</kbd> to stop it.
 `;
 
 /** The project of the scenes. A folder is what ends with a slash. */
 const TEXTS: Record<string, string> = {
+  "docs/banner-dark.svg": banner("#16324a", "#7fd6ff"), "docs/banner-light.svg": banner("#d8efff", "#0b4a73"),
   "docs/guides/limits.md": "# Limits\n\nEach key can make 100 requests a minute.\n",
   "src/auth.rs": CODE, "src/limit.rs": LIMIT, "src/main.rs": CODE, "src/rate.rs": CODE,
   "src/router.rs": `use crate::auth::ApiKey;

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Branches } from "../src/model/branches";
 import type { Conversation } from "../src/model/conversation";
-import { Files } from "../src/model/files";
+import { Files, Shown, linked } from "../src/model/files";
 import type { Server } from "../src/model/server";
 import { type Reply, SERVO, World, linesOf, until } from "./world";
 
@@ -96,6 +96,22 @@ describe("the files of a project", () => {
     expect(rows(it)).toEqual(["src/", " ui/", "  b.ts", " c.ts", "a.ts"]);
     it.reveal("a.ts");
     await until("the other one is there", () => it.contentPath === "a.ts");
+  });
+
+  test("have the pictures of a Markdown file from the project alone", async () => {
+    const links = ["b.png", "./b.png?raw=true", "../c%20d.png#x", "/top.svg", "../../../etc/x.png", "https://x.y/b.png", "//x.y/b.png", "data:image/png;base64,AA", "file:///etc/x.png", "#gh-dark-mode-only", "%"];
+    expect(links.map((it) => linked("docs/a/README.md", it))).toEqual(
+      ["docs/a/b.png", "docs/a/b.png", "docs/c d.png", "top.svg", null, null, null, null, null, null, "docs/a/%"]);
+    const asked: string[] = [];
+    const shown = new Shown("docs/README.md", async (path) => {
+      asked.push(path);
+      if (path === "docs/gone.png") throw new Error("there is no such file");
+      return path.endsWith(".png") ? { bytes: 1, kind: "picture", media_type: "image/png", data_b64: "AA==" } : { bytes: 1, kind: "text", text: "<svg/>" };
+    });
+    const found = await Promise.all(["a.png", "a.png", "b.svg", "c.html", "gone.png", "https://x.y/z.png"].map((it) => shown.of(it)));
+    expect(found.map((it) => !!it)).toEqual([true, true, true, false, false, false]);
+    expect(asked).toEqual(["docs/a.png", "docs/b.svg", "docs/c.html", "docs/gone.png"]);
+    shown.forget();
   });
 
   test("hold a folder that went away", async () => {

@@ -2,6 +2,7 @@ import type * as Servo from "servo-protocol";
 import type { Branches } from "./branches";
 import { Diff, type Picked, languageOf } from "./diff";
 import { bytesOf } from "./pictures";
+import { destination } from "./rich";
 import { Problem, type Server } from "./server";
 import { Store } from "./store";
 import { type Node, inOrder } from "./tree";
@@ -27,6 +28,52 @@ const WATCHED_MOST = 200;
 export const isMarkdown = (path: string) => /\.(md|mdx|markdown)$/i.test(path);
 const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 
+/** The file of the project that `link` in the file at `from` is, or `null` for an address and what is outside of it. */
+export function linked(from: string, link: string): string | null {
+  let path = link.replace(/[?#].*$/s, "");
+  if (!path || path.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(path) || destination(link)) return null;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // It is a name with a percent sign in it.
+  }
+  const names = path.startsWith("/") ? [] : from.split("/").slice(0, -1);
+  for (const name of path.split("/")) {
+    if (name === "..") {
+      if (names.pop() === undefined) return null;
+    } else if (name && name !== ".") names.push(name);
+  }
+  return names.join("/") || null;
+}
+
+/** The pictures of the project that a Markdown file shows, each read once. None comes from the network. */
+export class Shown {
+  private readonly known = new Map<string, Promise<string | null>>();
+
+  constructor(private readonly path: string, private readonly read: (path: string) => Promise<Servo.FileContent>) {}
+
+  /** Where the page finds what `link` names, or nothing when that is no picture of the project. */
+  of(link: string): Promise<string | null> {
+    const path = linked(this.path, link);
+    if (!path) return Promise.resolve(null);
+    let found = this.known.get(path);
+    if (!found) this.known.set(path, (found = this.read(path).then((it) => pictureOf(it, path), () => null)));
+    return found;
+  }
+
+  forget() {
+    for (const it of this.known.values()) void it.then((url) => url && URL.revokeObjectURL(url));
+    this.known.clear();
+  }
+}
+
+/** An SVG is text to Servo. As a picture, the page runs and loads nothing of it. */
+function pictureOf(it: Servo.FileContent, path: string): string | null {
+  const [data, type] = it.kind === "picture" ? [bytesOf(it.data_b64 ?? ""), it.media_type ?? ""]
+    : it.kind === "text" && /\.svg$/i.test(path) ? [it.text ?? "", "image/svg+xml"] : [null, ""];
+  return data === null ? null : URL.createObjectURL(new Blob([data], { type }));
+}
+
 /** The files of the folder that a session works in, as the side panel shows them. It only reads. */
 export class Files extends Store {
   /** The top of the tree, once that is known. */
@@ -37,6 +84,8 @@ export class Files extends Store {
   /** The file that `content` is of, while the chosen one is still read. */
   contentPath: string | null = null;
   picked: Picked | null = null;
+  /** The pictures in a Markdown file. */
+  pictures: Shown | null = null;
   /** Whether each Markdown file is shown as its source, where the owner said so. */
   readonly asSource = new Map<string, boolean>();
 
@@ -243,10 +292,15 @@ export class Files extends Store {
     this.content = next;
     this.contentPath = path;
     this.hash = hash;
+    const oldPictures = this.pictures;
+    this.pictures = isMarkdown(path) ? new Shown(path, (one) => this.server().ask("files.read", { root, path: one })) : null;
     // The picked lines are others now.
     this.picked = null;
     this.changed();
-    if (old?.is === "picture") setTimeout(() => URL.revokeObjectURL(old.url), 1000);
+    setTimeout(() => {
+      if (old?.is === "picture") URL.revokeObjectURL(old.url);
+      oldPictures?.forget();
+    }, 1000);
   }
 
   /** Have Servo say when what is shown changes. It watches for one window at a time. */

@@ -3,6 +3,7 @@ import { type Diff, type Fold, type Line, type Picked, type Row, blockAt, isPick
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { Ui } from "./icons";
+import { Beside } from "./PickedBar";
 
 /** The height of a row, as `.ln` has it. All are the same, so that only those near the view are drawn. */
 const HEIGHT = 21;
@@ -62,7 +63,7 @@ function Folded({ fold, diff, column }: { fold: Fold; diff: Diff; column: Side |
 
 /**
  * How a file differs, in one column or with both sides beside each other. With `pick`, the owner can pick lines, and
- * `children` stand under the last picked one.
+ * `children` stand beside the picked ones.
  */
 export function Lines({ diff, columns, picked = null, pick, most, label, marked, children }: {
   /** The numbers of lines that are others than before, in a file that is shown as it is. */
@@ -89,9 +90,12 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
 
   // Picking with the mouse, from the first line to where the button is let go.
   const drag = useRef<{ from: number; side: Side | null } | null>(null);
+  // What stands beside them would be in the way of the pointer.
+  const [isDragging, setDragging] = useState(false);
   useEffect(() => {
     const end = () => {
       drag.current = null;
+      setDragging(false);
     };
     window.addEventListener("mouseup", end);
     return () => window.removeEventListener("mouseup", end);
@@ -108,11 +112,13 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
     if (event.detail > 1) return pick(blockAt(diff, at, side));
     if (event.shiftKey && picked && picked.side === side) {
       drag.current = { from: picked.a, side };
+      setDragging(true);
       return pick(reach(diff, picked.a, at, side));
     }
     // A click on the only line that is picked lets go of it.
     if (picked && picked.a === at && picked.b === at && picked.side === side) return pick(null);
     drag.current = { from: at, side };
+    setDragging(true);
     pick({ a: at, b: at, side });
   };
   const over = (event: React.MouseEvent) => {
@@ -144,9 +150,10 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
   const follow = (event: React.UIEvent<HTMLDivElement>) => {
     for (const it of halves.current) if (it && it !== event.currentTarget) it.scrollLeft = event.currentTarget.scrollLeft;
   };
-  const last = picked && Math.max(picked.a, picked.b);
-  const under = last === null ? -1 : rows.findIndex((it) =>
-    it.kind === "line" ? it.line.at === last : it.kind === "pair" && (it.before?.at === last || it.after?.at === last));
+  const rowOf = (at: number) => rows.findIndex((it) =>
+    it.kind === "line" ? it.line.at === at : it.kind === "pair" && (it.before?.at === at || it.after?.at === at));
+  const first = picked && children ? rowOf(Math.min(picked.a, picked.b)) : -1;
+  const last = picked && children ? rowOf(Math.max(picked.a, picked.b)) : -1;
   const own = rows.slice(near.from, near.to);
   return (
     <div
@@ -168,10 +175,8 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
             </div>
           </div>
         ))}
-        {children && under >= 0 && (
-          <div onMouseDown={(event) => event.stopPropagation()} style={{ position: "absolute", left: picked?.side === "after" ? "50%" : 0, right: 0, top: EDGE + (under + 1) * HEIGHT, height: 0, zIndex: 3 }}>
-            {children}
-          </div>
+        {children && last >= 0 && (
+          <Beside isHidden={isDragging} left={picked?.side === "after" ? "50%" : 0} top={EDGE + (first < 0 ? last : first) * HEIGHT} bottom={EDGE + (last + 1) * HEIGHT}>{children}</Beside>
         )}
       </div>
     </div>
