@@ -17,11 +17,11 @@ use servo_agent_sdk::{
     EventStream, ExportRequest, ForkOpts, Forked, GrantDecision, GrantId, HistoryPage, Input,
     ListFilter, Listing, ModelInfo, Opened, PermissionAnswer, PermissionId, PermissionMode,
     PermissionPattern, PermissionReport, Placed, Presentation, Preview, QuestionId, QuestionReply,
-    QueueId, Result, ResumeOpts, Row, RowEntry, RowTemplate, RunningSession, RunningState,
-    SearchStream, SessionControl, SessionDriver, SessionHandle, SessionId, SessionLibrary,
-    SessionOps, SessionQuery, SessionRef, SessionSnapshot, SessionSurfaces, Sessions,
-    SlashCommandEntry, Spawned, Standing, StatusContribution, StoredList, ThemeAdmin, ThemeList,
-    TurnId, TurnOutcome, TurnReason, UsageQuery, UsageStream, WatchFrom, Watched,
+    QueueId, Reconnected, Result, ResumeOpts, Row, RowEntry, RowTemplate, RunningSession,
+    RunningState, SearchStream, SessionControl, SessionDriver, SessionHandle, SessionId,
+    SessionLibrary, SessionOps, SessionQuery, SessionRef, SessionSnapshot, SessionSurfaces,
+    Sessions, SlashCommandEntry, Spawned, Standing, StatusContribution, StoredList, ThemeAdmin,
+    ThemeList, TurnId, TurnOutcome, TurnReason, UsageQuery, UsageStream, WatchFrom, Watched,
 };
 use tokio::sync::watch;
 
@@ -78,6 +78,8 @@ pub(super) enum Call {
     Library,
     /// The end of a session that is not on screen.
     StopSession,
+    /// The machine of a session that was cut off.
+    Reach,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -186,6 +188,8 @@ pub(super) struct SlowHost {
     pub(super) log: Mutex<Vec<Event>>,
     /// What sessions that are not on screen have to tell, until it is told.
     pub(super) news: Mutex<Vec<String>>,
+    /// Whether its machine cannot be reached, which the next try to do so ends.
+    pub(super) cut_off: Mutex<bool>,
 }
 
 impl SlowHost {
@@ -199,6 +203,7 @@ impl SlowHost {
             moves: Mutex::default(),
             log: Mutex::default(),
             news: Mutex::default(),
+            cut_off: Mutex::default(),
         }
     }
 
@@ -284,6 +289,18 @@ impl SessionControl for SlowHost {
             },
             false => Placed::Kept { note: None },
         })
+    }
+
+    fn is_cut_off(&self) -> bool {
+        *lock(&self.cut_off)
+    }
+
+    /// The machine is there before its session is, as with a real one.
+    async fn reconnect(&self, _: &SessionId, may_ask: bool) -> Result<Reconnected> {
+        lock(&self.did).push(format!("reach {may_ask}"));
+        *lock(&self.cut_off) = false;
+        self.gates.pass(Call::Reach).await?;
+        Ok(Reconnected::Opened(self.open()))
     }
 
     async fn news(&self) -> Vec<String> {

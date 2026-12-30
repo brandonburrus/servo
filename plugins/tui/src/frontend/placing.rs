@@ -11,8 +11,8 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    EndReason, Error, EventStream, Input, Opened, Placed, Result, SessionControl, SessionHandle,
-    SessionSurfaces,
+    EndReason, Error, EventStream, Input, Machine, Opened, Placed, Result, SessionControl,
+    SessionHandle, SessionSurfaces,
 };
 
 use super::command::{Job, Ran, Refused};
@@ -119,8 +119,9 @@ impl Next {
     async fn read(
         session: &Arc<dyn SessionHandle>,
         surfaces: Option<&dyn SessionSurfaces>,
+        machine: Option<Arc<Machine>>,
     ) -> Result<Self> {
-        let (mut app, stream) = join(&**session, None, &[]).await?;
+        let (mut app, stream) = join(&**session, None, &[], machine).await?;
         let workspace = app.workspace.clone();
         apply_presentation(&mut app, surfaces, &workspace);
         Ok(Self {
@@ -238,6 +239,7 @@ impl Attended<'_> {
         let session = Arc::clone(&next);
         let chosen = self.chosen.take();
         let modes = Arc::clone(&self.monitor.modes);
+        let machine = self.shared.app().machine.clone();
         self.begins(
             Job::Open {
                 next,
@@ -257,7 +259,7 @@ impl Attended<'_> {
                     }
                     None => Ok(()),
                 };
-                let read = Next::read(&session, surfaces.as_deref()).await;
+                let read = Next::read(&session, surfaces.as_deref(), machine).await;
                 Ran::Read(read.map(|next| Box::new(Next { carried, ..next })))
             },
         );
@@ -283,6 +285,9 @@ impl Attended<'_> {
                 self.shared.keep_unshown(next);
                 if let Some(outgoing) = outgoing {
                     self.shared.app().stays_unsent(outgoing.typed());
+                }
+                if self.is_lost_again() {
+                    return Ok(());
                 }
                 return Err(error);
             }

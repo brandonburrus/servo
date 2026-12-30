@@ -218,6 +218,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         reviewer_silent: false,
         status,
         plugin_status: None,
+        cut_off: None,
         activity: None,
         cancellable: false,
         scroll: 0,

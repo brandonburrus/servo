@@ -344,6 +344,19 @@ impl CreateOpts {
     }
 }
 
+/// What came of trying to reach a machine again that the connection was lost to.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Reconnected {
+    /// The session is open again, with everything it did meanwhile. It is a new one with
+    /// another ID when nobody had written in it, since nothing keeps such a session.
+    Opened(Opened),
+    /// The machine did not answer. It can later.
+    NotYet,
+    /// What connects to it has to ask the person something, such as a passphrase.
+    Asks,
+}
+
 /// Where a session belongs before its first prompt is sent.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -1179,6 +1192,20 @@ pub trait SessionControl: Send + Sync + 'static {
         let _ = session;
         Ok(Placed::Kept { note: None })
     }
+    /// Whether the sessions are on another machine, and the connection to it was lost. They
+    /// go on there.
+    fn is_cut_off(&self) -> bool {
+        false
+    }
+    /// Reach that machine again, and open the session `id` from there.
+    ///
+    /// With `may_ask` the terminal has been given up, so that what connects can ask the
+    /// person something in it. Without that nothing may be read from it or written to it.
+    /// An error means that trying again is no use.
+    async fn reconnect(&self, id: &SessionId, may_ask: bool) -> Result<Reconnected> {
+        let _ = (id, may_ask);
+        Ok(Reconnected::NotYet)
+    }
     /// The process that holds a stored session open, if any.
     ///
     /// The answer is a probe of the session's lock that never waits, so it is
@@ -1234,6 +1261,14 @@ pub trait SessionSurfaces: Send + Sync + 'static {
     fn model_names(&self, cwd: &Path) -> crate::ModelNames {
         let _ = cwd;
         crate::ModelNames::default()
+    }
+    /// The branch that the folder `cwd` of a session on another [machine](crate::Machine) is
+    /// on, as far as that is known. It answers at once, so a frontend can ask in its loop.
+    ///
+    /// For a session of this machine a frontend looks itself.
+    fn branch(&self, cwd: &Path) -> Option<String> {
+        let _ = cwd;
+        None
     }
     /// The slash commands of the plugins an open session loaded.
     ///

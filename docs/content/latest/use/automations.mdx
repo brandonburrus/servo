@@ -224,9 +224,9 @@ it goes on. After 24 hours the answer is no. Change that with `on_ask`:
 A question is never answered yes for you. To let a run use a command without asking, add an
 [entry for it](/docs/use/permissions/#ask-before-a-command-runs) to your permissions.
 
-<Callout type="warning" label="No sandbox on Linux">
-On Linux there is no sandbox yet. Any command that you allow there can also change the files of your
-automations and turn one on. Prefer `permissions: manual`, and read what `servo automation ls` lists.
+<Callout type="warning" label="No sandbox on Linux by default">
+On Linux, [turn the sandbox on](/docs/use/sandbox/#use-the-sandbox-on-linux) first. Without it, any command
+that you allow can also change the files of your automations and turn one on.
 </Callout>
 
 Text that strangers write, such as a web page, can try to instruct the model that reads

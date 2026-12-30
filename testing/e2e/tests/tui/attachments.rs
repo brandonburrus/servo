@@ -508,7 +508,11 @@ fn a_paste_that_is_all_paths_of_files_attaches_them() {
 #[test]
 fn any_other_paste_is_text() {
     let desk = Desk::new(replies(10));
-    desk.configures(&json!({ "sandbox": { "read_deny": [desk.path("elsewhere/denied")] } }));
+    // Ten messages are enough for the reminder to save, which would come after the pasted text.
+    desk.configures(&json!({
+        "sandbox": { "read_deny": [desk.path("elsewhere/denied")] },
+        "memory": { "remind": false },
+    }));
     desk.writes("elsewhere/shot.png", &png("shot"));
     desk.writes("elsewhere/main.rs", b"fn main() {}\n");
     desk.writes("elsewhere/denied/shot.png", &png("denied"));

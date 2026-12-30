@@ -177,3 +177,19 @@ fn only_what_a_line_shows_is_asked_for() {
     rows.titleline = Row::Script(RowScript::new("/bin/state"));
     assert!(wants(&rows, &[RowValue::Title]), "a program reads it all");
 }
+
+/// Which machine a folder is on is the first thing to know about it, so it stands out.
+#[test]
+fn a_folder_of_another_machine_says_whose_it_is() {
+    let facts = Facts {
+        machine: Some("mini".to_owned()),
+        ..facts()
+    };
+    assert_eq!(reads("{cwd} {branch}", &facts), "mini:~/src/servo ⤷ main");
+    assert_eq!(role("{cwd}", &facts), Role::Steer);
+    let nowhere = Facts {
+        cwd: String::new(),
+        ..facts
+    };
+    assert_eq!(reads("{cwd}", &nowhere), "");
+}

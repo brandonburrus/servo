@@ -356,7 +356,7 @@ jobs:
         run: rustup component add llvm-tools-preview
       # The tests of the Linux sandbox do nothing without it.
       - name: Allow bubblewrap
-        if: contains(matrix.group.packages, 'servo-agent-plugin-sandbox')
+        if: matrix.group.name == 'cli' || contains(matrix.group.packages, 'servo-agent-plugin-sandbox')
         run: |
           scripts/allow-bubblewrap.sh
           echo SERVO_TEST_BUBBLEWRAP=1 >> "$GITHUB_ENV"

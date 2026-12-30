@@ -1,0 +1,69 @@
+---
+title: /reflect
+description: "See what Servo learned from finished sessions, undo it, and set up when and how sessions are read."
+order: 38
+---
+
+`/reflect` shows what [reflection](/reference/built-in-plugins/reflection/) made of the sessions it read in this
+project. It asks no model and sends nothing. Reflection is experimental, and off by default.
+
+```text
+/reflect
+/reflect setup
+```
+
+## Groups
+
+| Group | Holds |
+|---|---|
+| Reading | The session that is being read now |
+| Memory it changed | Memories that it saved, changed, or removed |
+| Waits in /memory | Those you have to approve in [`/memory`](/reference/slash-commands/memory/), and why |
+| Speaks against a memory of yours | What you said later that doesn't fit a memory you wrote. That memory was left as it is |
+| Sessions it read | Each session, with the model, the cost, what came of it, and why something was dropped |
+
+The details of a memory show the words you typed or the commands that ran. The title row says what reflection cost
+today. When less was read than there is, an empty page says why, such as a daily limit that is used up.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `u` | Undo the change to a memory. Reflection doesn't make it again |
+| `o` | Open the session it came from |
+| `s` | Open the [setup](#setup) |
+| `/` | Search |
+| `Ctrl+K` | List everything that can be done |
+| `Esc` | Close the page |
+
+## Setup
+
+`/reflect setup` lists the settings. `Enter` changes the selected one, for all your projects:
+
+| Setting | Choices |
+|---|---|
+| Reflection | On or off. It is off at first |
+| Model | Automatic, or one from the list of all models |
+| How often it looks | Every 15 or 30 minutes, every 2 hours, or once a day |
+| Reads a session after | 1 hour, 3 hours, or 1 day without activity |
+| Most it costs a day | $0.50, $1, $2, $5, or an amount you type |
+
+Automatic uses your own `model.summarizer`, or else a model of the provider that the session ran on. A
+model you choose reads every session, so its provider receives them all. One without a known price is refused,
+because the daily limit could not hold.
+
+The keys behind these settings, with every value they take, are in the
+[plugin's settings](/reference/built-in-plugins/reflection/#settings).
+
+## When it does not open
+
+- In a project you [declined to trust](/docs/customize/configuration-and-trust/), it says so. No session of it is
+  read.
+- With the `memory` plugin off, it says that what is learned has no place to go.
+- With the `reflection` plugin off, `/reflect` is an unknown command.
+
+## Related
+
+- [Reflection plugin](/reference/built-in-plugins/reflection/)
+- [`/memory`](/reference/slash-commands/memory/)
+- [Reflection guide](/docs/use/reflection/)

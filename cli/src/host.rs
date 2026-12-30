@@ -5,6 +5,7 @@
 //! with either after that. It never asks anything: whoever starts one has settled that.
 
 mod early;
+mod here;
 mod hosted;
 mod keep;
 mod library;
@@ -49,8 +50,9 @@ use crate::manager::{Manager, Unopened};
 use crate::sessions;
 use crate::version::VERSION as SERVO_VERSION;
 pub(crate) use early::begin as begin_early;
+pub(crate) use here::{ENDS, LETS_GO, OpenHere, Own, within};
 use hosted::Hosted;
-pub(crate) use hosted::{Own, TOLD_FILE};
+pub(crate) use hosted::TOLD_FILE;
 use keep::{Beside, Kept};
 pub(crate) use library::{Library, unseen};
 use moving::{Mover, Next};

@@ -1,0 +1,118 @@
+---
+title: Memory
+description: "Let Servo keep short notes from one session to the next, and look through, edit, or undo them with /memory."
+order: 39
+---
+
+Servo keeps short notes that later sessions start with, so you don't have to say the same thing
+twice. The model writes them while it works, and you have the last word on each one in `/memory`.
+
+## Have something remembered
+
+Tell the model a fact it will need again, in your own words:
+
+```text
+Staging is on port 8443, not 8080. Remember that.
+```
+
+The conversation shows what was kept:
+
+```text
+◌ Saved 1 memory: Staging is on port 8443
+```
+
+The next session in this project starts with that line. The model also saves things you did not ask for,
+such as a correction that will come up again, a decision with its reason, or a trap that took several
+tries to find. Each one shows in the conversation the same way.
+
+When the model opens a note while it works, you see that too:
+
+```text
+◌ Loaded 1 memory: Staging is on port 8443
+```
+
+## Say it once for every project
+
+A note belongs to the project you are in. Something that is true of you, whatever you work on, can go
+in all of them:
+
+```text
+Remember for all my projects: PR descriptions are three lines and a test plan.
+```
+
+The conversation then says `Saved 1 memory for every project`. All worktrees of a repository share
+their notes. Outside git, a project is the folder you start Servo in.
+
+## Look through your memories
+
+1. Run `/memory`. It lists the notes of this project and those for every project, with the details
+   of the selected one beside them.
+2. Press `e` to change a note in your editor. The first line is the fact, and the rest is the details.
+   A note you edited is yours, and the model can no longer change it.
+3. Press `d` to remove one. Press `u` to bring back what was removed or replaced.
+
+`m` moves a note between this project and all of them, and `o` opens the session it came from.
+See [/memory](/reference/slash-commands/memory/) for every key.
+
+In a shell, `servo memory` lists the same notes, and
+[`servo memory rm <name>`](/reference/commands/memory/) removes one.
+
+## Memory or an AGENTS.md file
+
+| Put it in | When |
+|---|---|
+| [`AGENTS.md`](/docs/customize/instructions/) | Everybody who works on the project has to follow it, or should know it |
+| Memory | It is about you, your machine, or something outside the code, or it changes too often to commit |
+
+Memories stay in your home folder on this computer. They are never written to the repository and never
+shared.
+
+## Approve each memory first
+
+Set `approve` to `model` if you want to see each change before it counts:
+
+```jsonc title="~/.servo/config.json"
+{
+  "memory": { "approve": "model" }
+}
+```
+
+The model's changes then wait, and the line under the prompt says how many do, such as
+`2 memories to approve, review them with /memory`. In `/memory`, `Enter` approves the selected one and
+`d` declines it. Until you decide, no session gets the new note.
+
+## Learn from finished sessions
+
+Servo can also find what the model did not save. [Reflection](/docs/use/reflection/) reads a session again after you are
+done with it. It is experimental, and off by default.
+
+## What a memory can't do
+
+A memory is a note that may be out of date. The model is told to check it before relying on it, and it
+can't allow a command, trust a project, or answer a question for you.
+
+The model can still save something false that it read in a file or on a page. Read the `Saved` line, and
+remove the note in `/memory` when it is wrong. An agent can't save memories, and neither can an automation or a
+script that the model runs.
+
+Servo refuses to save a [secret it knows](/docs/customize/secrets/). It can't recognize one that you never
+stored, so don't paste passwords for it to remember.
+
+## Turn memory off
+
+Run `servo plugin disable memory`. New sessions then start without your notes, and the model can't save
+any. The notes stay on disk and are back when you enable the plugin.
+
+## Recap
+
+- The model saves notes on its own or when you ask, and the conversation shows each one.
+- A new session starts with one line for each note of its project, and those for every project.
+- `/memory` edits, removes, moves, and undoes them.
+- `approve` has the model's changes wait for you.
+- What a whole team needs belongs in `AGENTS.md`.
+
+## Next
+
+- [Reflection](/docs/use/reflection/)
+- [Context Files](/docs/customize/instructions/)
+- [Memory reference](/reference/built-in-plugins/memory/)

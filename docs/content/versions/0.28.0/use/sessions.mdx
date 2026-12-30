@@ -1,0 +1,486 @@
+---
+title: Managing Sessions
+description: "Go back to a conversation, switch between several, and fork, rename, move, export, archive, delete, or inspect them."
+order: 10
+---
+
+A session is one conversation in one working directory. Servo saves it as you
+work, so you can leave it and pick up later with the earlier conversation
+intact. This page covers finding, resuming, naming, and branching sessions.
+
+## Resume a session
+
+Leave a session with `/quit` or `Ctrl+C`. From any folder of the same project,
+go back to it:
+
+```sh
+servo -r
+```
+
+This opens the session that is [still running](/docs/use/detach/) in the project,
+or asks which one when there are several. A session running in the
+[worktree](/docs/use/worktrees/) you are in comes before those in others. When none is
+running, it opens the most recent one you started there.
+
+To reopen another one, add its ID or a few words from its title:
+
+```sh
+servo -r <id>
+servo -r "login test"
+```
+
+If several titles match, Servo lists those sessions with their IDs so you can
+pick one. `servo session resume` does the same as `servo -r`.
+
+The session opens in its stored working directory, which may differ from
+the folder where you ran the command. If you moved or removed that folder, Servo
+names it and does not resume. Put it back at the same path, or
+[move the session](#move-a-session) to where the project is now.
+
+A session comes back on the model, reasoning effort, and permission mode it last
+used. Name others to change them:
+
+```sh
+servo -r "login test" -m openai/gpt-6.2-sol --effort high
+```
+
+If the session is working, the permission mode changes at once. The model and the
+effort change when it is done.
+
+To try something else from where a session is, add `--fork`. Servo opens a copy
+in a [worktree](/docs/use/worktrees/) of its own and leaves the original as it was:
+
+```sh
+servo -r "login test" --fork
+```
+
+Give a new session its name up front with `servo --name "Login page"`.
+
+## Switch sessions inside Servo
+
+You do not have to leave Servo to change sessions, and you do not have to wait for
+a turn. The session you switch away from goes on running, and a line says what is
+still going in it.
+
+Press `Ctrl+G`, or type `/sessions`, to see them all:
+
+```text
+Needs you
+? Billing export      Run git push origin main?                4m
+
+Running
+◜ Rate limiter        Run the load test                        1h
+  Release notes       The notes are ready.                    30m
+
+Finished
+✓ Flaky upload test   The race was in the cleanup.             3h
+
+Saved in ~/servo
+  Theme colors                                             Dec 25
+```
+
+Sessions that run are listed whatever project they work in, and the ones that wait for you
+come first. `Finished` holds work that ended while you were not there. Below that are the
+saved sessions of this project, worktrees included. `Tab` shows those of every project.
+
+Move with the arrow keys, or with `j` and `k`, and press `Enter` to go to a session.
+`Esc` takes you back to where you were. From the shell, `servo -s` opens the same list.
+
+### Search your sessions
+
+Press `/` in the list and type the words you remember:
+
+```text
+token bucket                                    Every project
+
+Titles
+  Token bucket limiter                                 Dec 22
+
+In conversations
+  Fix flaky login test    ~/api                        Dec 19
+  Swap the token bucket for a sliding window          +2 more
+```
+
+`Enter` opens the session where the words were said. Press `Right` first to read what is around
+them. `/sessions search token bucket` starts the same search from the prompt.
+
+### Use an earlier prompt again
+
+`Ctrl+R` in the prompt lists what you sent before, in any session. Type `diff` to find the
+review instructions from last week, and press `Enter`. The prompt is in the field for you to
+change, and nothing is sent yet.
+
+### Answer a session from the list
+
+You do not have to go to a session to see what it wants. Press `Right` on it, and its
+conversation takes the place of the list.
+
+Say `Billing export` asks to run `git push origin main`. The preview shows its last reply
+with the question below it. Pick an answer and press `Enter`, and that session goes on while
+you stay where you were. `Esc` goes back to the list and leaves the question open.
+
+When nothing is asked, there is a message field instead. Type `run the tests again` and press
+`Enter` to send it. A saved session starts again for your message.
+
+### Start a session in the background
+
+You can hand off a task without leaving the session you are in. Press `Ctrl+N` in the list and
+write the task, such as `Update the changelog for the last three releases`. `Enter` starts it in a
+session of its own and takes you back to the list, where you see it work. `Ctrl+Enter` starts it
+and goes there.
+
+To start it in another project, press `Tab` and pick the folder. If two tasks would change the same
+files, give each session [its own worktree](/docs/use/worktrees/).
+
+If you work this way all day, have `servo` open the list in place of a new session. Put this
+in `~/.servo/config.json`:
+
+```json
+{ "tui": { "start": "sessions" } }
+```
+
+### Go straight to a session
+
+Add words from its title:
+
+<Prompt>
+  /sessions parser bug
+</Prompt>
+
+If several titles match, you pick from those. A session ID, or the start of one, works too. See
+[`/sessions`](/reference/slash-commands/sessions/) for renaming and stopping sessions from the
+list.
+
+`/fork` copies the session you are in up to its latest finished turn and
+switches to the copy, which works in a worktree of its own. `/fork 2` keeps only the
+first two turns. Servo prints both IDs, so `/sessions` with the first one takes you back to the original.
+
+`/new` starts an empty session in the folder this one works in. Two sessions that
+work in one folder change the same files, so give the second one a
+[worktree](/docs/use/worktrees/) with `/worktree new` if both have work to do.
+
+Text you typed and did not send stays with its session. It is in the prompt again
+when you switch back in the same terminal.
+
+## Run one-shot tasks against a session
+
+`servo run` resumes without opening the terminal interface:
+
+```sh
+servo run -r "Now run the failing test by itself."
+servo run -r <id> "Try the other approach."
+```
+
+Without an ID, `-r` picks the latest session you started in this project. A
+session that is running is refused, because a terminal may be working in it. Give
+it a message with [`servo session send`](/docs/use/scripting/#send-a-message-to-a-session).
+
+Sessions Servo creates on its own are not picked without an ID, and
+`servo session ls` still lists them. [Scripted Runs](/docs/use/scripting/)
+covers the rest of `servo run`.
+
+To work in another project without leaving the folder you are in, name its folder
+with `--cwd`:
+
+```sh
+servo run --cwd ../api "Run the tests."
+servo --cwd ../api -r
+```
+
+The first starts a session in `../api`, and the second reopens the latest one
+there.
+
+A script that runs often can fill that list with conversations nobody will
+reopen. Add `--no-session`, and Servo deletes the session when the run ends:
+
+```sh
+servo run --no-session "Suggest a name for this branch."
+```
+
+The answer is printed as usual, but you can't resume or inspect the run
+afterwards. See
+[Run without keeping a session](/reference/commands/run/#run-without-keeping-a-session)
+for what happens to worktrees and to a run that is killed.
+
+## Search from the shell
+
+`servo session search` finds the same as [a search in `/sessions`](#search-your-sessions):
+
+```sh
+servo session search token bucket
+```
+
+This looks through the titles, your messages, the replies, and the commands of every project.
+Each session is shown with the lines that match and its ID, which `servo -r` opens. Add `--here`
+to stay in this project, or `--since 2026-12-01` to leave out what is older. The
+[reference](/reference/commands/session/#servo-session-search-text-options) has the rest.
+
+## List and name sessions
+
+List sessions for the project you are in, or for every directory:
+
+```sh
+servo session ls
+servo session ls --all
+servo session ls --limit 10
+```
+
+The newest come first, so `--limit 10` lists the ten you used last.
+
+In a git repository, the project is the whole repository, so it does not matter
+which of its folders or [worktrees](/docs/use/worktrees/) you are in. Outside a
+repository, only sessions started in the same folder count.
+
+The `STATUS` column says which sessions are
+[running](/docs/use/detach/#see-what-is-running), and which saved ones were
+interrupted or ended in an error.
+
+A new session is titled from its first message. Set `session.auto_title` to
+`false` in [`config.json`](/reference/configuration/config-json/#session) to
+turn titles off.
+
+Give a session your own name with `/rename <name>` in the terminal interface, or
+from the shell when the session is not running:
+
+```sh
+servo session rename <id> <name>
+```
+
+A name you give is kept across resumes and forks and is never replaced by a
+generated one. It is one line, cut to 60 characters. Renaming does not change
+the session's last-turn date.
+
+## Move a session
+
+A session runs in the folder it was started in. After you rename or move that
+folder, give the session the new one:
+
+```sh
+servo session move <id> <dir>
+```
+
+Nothing on disk is moved. See
+[`servo session move`](/reference/commands/session/#servo-session-move-id-dir)
+for what carries over.
+
+## Export a session
+
+To show someone how a session went, write it to a file:
+
+```sh
+servo session export <id> --out flaky-test.md
+```
+
+The file has your messages, the replies, and each command with its output, as Markdown. Files you
+attached are only named. Inside Servo, `/sessions export` does the same for the session you are in and
+says where the file is.
+
+Servo removes the secrets it knows, such as your API keys. It cannot know every secret that a command
+printed, so read the file before you share it. The
+[reference](/reference/commands/session/#servo-session-export-id-options) says what else is in it, and
+how to export every event as JSON.
+
+## Archive a session
+
+Archive a session when you are done with it but may want to look something up later:
+
+```sh
+servo session archive <id>
+```
+
+It leaves your lists, and `servo -r` without an ID no longer picks it. Nothing is deleted, and a search
+still finds it. When you go on in it, it is back in the lists. Inside Servo, press `Ctrl+K` on a session
+in the `/sessions` list and choose `Archive`.
+
+To see what you archived:
+
+```sh
+servo session ls --all --archived
+```
+
+## Delete a session
+
+To remove a session for good, with its agents and its prompts in the history:
+
+```sh
+servo session rm <id>
+```
+
+Servo shows what goes and what stays before it asks. A worktree or a branch with work in it stays and
+is named. Nothing brings the session back, so [archive](#archive-a-session) it if you are not sure.
+Inside Servo, press `x` on a session in the `/sessions` list, then `Enter`.
+
+## Fork a session
+
+A fork is a new session that copies another up to a finished turn. Use it to try
+another direction without changing the original.
+
+```sh
+servo session fork <id>
+servo session fork <id> --at 2
+```
+
+Turns count from 1 in the order they ran. The fork keeps the earlier
+conversation, its model and reasoning effort, permission mode, context edits, and
+question history. What you allowed for the session is not copied, so the fork asks
+again. A pending question in the copy is marked canceled. The original is
+untouched and can keep running.
+
+Checkpoints stay with the session that made them, so a fork starts without its
+source's checkpoints. A fork is marked as one in lists, and resumes like any other
+session.
+
+### The files a fork works on
+
+In a git repository, a fork gets a [worktree](/docs/use/worktrees/): a second checkout on
+a branch of its own. The original and the fork can then both change files without
+getting in each other's way. The fork starts with the files as they are now, with your
+uncommitted changes. The command prints the folder and the branch.
+
+Fork at an earlier turn, and the files may no longer be the ones that the conversation is
+about. `/fork 2` then asks which you want. On the command line you say it yourself:
+
+```sh
+servo session fork <id> --at 2 --files turn   # as they were when turn 2 ended
+servo session fork <id> --at 2 --files now    # as they are now
+```
+
+Choose `turn` to go back and try something else from there. Choose `now` to keep the work
+that came after.
+
+Files that git ignores are not copied. If the project keeps its dependencies in such a
+folder, for example `node_modules`, install them again in the fork.
+
+### Bring a fork's work back
+
+When the fork turned out well, type `/fork take` in it. Servo shows what it changed, file by
+file, and `t` copies that into the original's checkout. In the original, `/fork take` lists its
+forks so you can pick one. `/fork take --undo` puts the files back.
+
+For a fork that is closed, the command line does the same:
+
+```sh
+servo session take <id>          # the id of the fork
+servo session take <id> --undo   # put them back
+```
+
+Servo takes what the fork committed and what it did not, and leaves all of it uncommitted,
+so you can review it like your own edits. If a file does not fit because you changed the same lines,
+nothing is copied. Taking again later brings only what is new since the last time.
+
+You can also commit in the fork and merge its branch, as with any other branch.
+`servo worktree rm` removes a worktree you are done with. A worktree that nothing
+was done in goes by itself when the fork closes, and comes back if you resume the fork.
+
+Add `--here` to work in the original's folder instead. Servo also does that when it
+cannot make a worktree, for example outside a git repository, and tells you why. Two
+sessions in one folder change the same files, so let only one of them work at a time.
+
+Only a session you started can be forked.
+
+## Switch models and effort
+
+Use `/model` between turns to switch models while keeping the conversation. Use
+`/effort` to set reasoning effort. Both choices are remembered for the target
+provider and model, and both wait for a running turn to finish or be
+interrupted.
+
+See [Choosing a Model](/docs/use/models/) for what changes when you switch.
+
+## After an interruption
+
+Closing the terminal does not interrupt a session. A crash, a restart of the
+computer, or `servo session stop` does. Servo saves completed steps as they happen,
+so finished work is on disk.
+
+When you reopen the session, Servo marks the unfinished turn as interrupted and
+keeps every completed step. A question still waiting for an answer is marked
+canceled, and the model is told no answer was given. Commands and background
+jobs that were still running are checked on resume. See
+[How Sessions Remember](/docs/understand/sessions-and-memory/) for the full
+behavior.
+
+## Limit what sessions take on disk
+
+Servo keeps your conversations unless you tell it not to. The files around them can go: restore
+points for `/undo`, long command output, and logs of background jobs. Servo
+removes those from sessions you have not used for 30 days, and sooner when all
+sessions together take more than 16 GiB.
+
+The session you are in has a limit of its own, 1 GiB with its agents. Over it,
+the oldest restore points go first, then what agents that have ended saved.
+
+Temporary files are different. What a command writes to `$TMPDIR` goes when the
+session ends, so have it write anything you want back later into your project.
+
+See what is stored, and what goes next:
+
+```sh
+servo storage
+```
+
+A session without those files still resumes, but `/undo` cannot go back past what
+was removed. Keep everything of a session you may want to undo later:
+
+```sh
+servo session keep <id>
+```
+
+Inside Servo, `/storage` shows the same report, `/storage sessions` lets you trim
+or keep one of the largest sessions, and `/sessions keep` keeps the one you are
+in.
+
+Change the limits or the age in your own config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "session": { "storage": { "limit": "40GiB", "session_limit": "2GiB", "trim_after_days": 90 } }
+}
+```
+
+Set `"over_limit": "warn"` there and Servo removes nothing but temporary files by
+itself. It tells you when the sessions pass the limit, and you decide with
+[`servo storage trim`](/reference/commands/storage/#servo-storage-trim).
+
+Set it to `"delete"` and Servo also deletes the oldest conversations when removing
+other files is not enough. Sessions that you keep, or that
+[hold unfinished work](/reference/commands/storage/#deleting-whole-sessions), stay.
+
+## Inspect what the model saw
+
+`servo session inspect` shows the prompt Servo assembled and the requests it
+recorded:
+
+```sh
+servo session inspect --system-prompt
+servo session inspect request <session> <seq>
+servo session inspect response <session> <seq>
+```
+
+The [servo session reference](/reference/commands/session/) covers every flag
+and output field.
+
+## Recap
+
+- `servo -r` opens the running session of the project, or else the latest one. Add
+  an ID or words from a title to choose one.
+- `servo run -r` continues a session without the terminal interface.
+- `servo run --no-session` keeps nothing to resume.
+- `servo session fork <id> --at <turn>` branches from an earlier finished turn, in a
+  worktree of its own. `/fork take` or `servo session take <id>` brings its changes back.
+- `servo -s` and, inside Servo, `Ctrl+G` list your sessions to go to one. `/fork` branches the one you
+  are in. The session you leave goes on running.
+- `servo session export <id>` writes a session as Markdown, and `servo session archive <id>` hides one
+  from the lists.
+- `servo session rm <id>` deletes a session for good, and leaves worktrees with work in them.
+  Its cost [stays in `servo usage`](/reference/commands/usage/#deleted-sessions).
+- `/model` and `/effort` change the model for the conversation that follows.
+- `servo storage` shows what sessions take on disk, and `servo session keep <id>`
+  protects one from the cleanup.
+- `servo session inspect` shows the prompt and the recorded requests.
+
+## Next
+
+- [Leaving a Session Running](/docs/use/detach/)
+- [Choosing a Model](/docs/use/models/)
+- [Worktrees](/docs/use/worktrees/)

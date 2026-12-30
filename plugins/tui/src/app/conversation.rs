@@ -3,7 +3,7 @@ use super::permission::spell::spell;
 use super::*;
 use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::{
-    Change, HookPoint, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
+    Change, HookPoint, Machine, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
     StoppedBy, Transcript, agent_answers, ended_caption, hook_caption, is_opening_text,
     memory_touches, outside_words, skill_turns, split_mentions, wake_caption,
 };
@@ -21,6 +21,11 @@ pub(crate) struct Conversation {
     pub(crate) canonical: Transcript,
     /// The folder the session is kept in, which has the images that were sent.
     pub(crate) folder: Option<PathBuf>,
+    /// The machine that the session works on, when it is not this one. No path that it names
+    /// is read here then.
+    pub(crate) machine: Option<Arc<Machine>>,
+    /// That nothing reaches it right now, and what is done about that.
+    pub(crate) cut_off: Option<crate::cut_off::CutOff>,
     pub(crate) blocks: Blocks,
     pub(crate) model: String,
     /// The model the owner chose, when the log says.
@@ -229,6 +234,8 @@ impl Conversation {
         Self {
             canonical: Transcript::default(),
             folder: None,
+            machine: None,
+            cut_off: None,
             blocks: Blocks::default(),
             model,
             main_model: None,
@@ -1917,7 +1924,10 @@ impl Conversation {
         // output as it was, so a block that read it back would show what the
         // redaction had held out. Its inline text is the whole of what is
         // drawn, and the capture stays for whoever opens it by name.
-        tool.output_path = if person { None } else { output_path };
+        let captured = output_path.is_some() && !person;
+        // The capture of a session on another machine is a file there: of what it holds only
+        // the end that the log has is shown.
+        tool.output_path = output_path.filter(|_| captured && self.machine.is_none());
         tool.output_bytes = Some(output_bytes);
         tool.output_lines = Some(output_lines);
         tool.binary = binary;
@@ -1925,7 +1935,6 @@ impl Conversation {
         // writes a capture when it does not: with nothing to point at, what
         // arrived here is the only copy there is, so it is kept entire and
         // the collapsed preview is what limits the drawing.
-        let captured = tool.output_path.is_some();
         // A resume replays every tool block before the first frame, and
         // reading each capture there would make the first frame wait on the
         // disk for history nobody has opened. The log's inline text is the

@@ -24,8 +24,9 @@ The conversation shows what was kept:
 ```
 
 The next session in this project starts with that line. The model also saves things you did not ask for,
-such as a correction that will come up again, a decision with its reason, or a trap that took several
-tries to find. Each one shows in the conversation the same way.
+such as a preference you mention in passing, a decision with its reason, or a trap that took several
+tries to find. In a longer session, Servo reminds it to look for them. Each one shows in the conversation
+the same way.
 
 When the model opens a note while it works, you see that too:
 
@@ -90,8 +91,8 @@ done with it. It is experimental, and off by default.
 
 ## What a memory can't do
 
-A memory is a note that may be out of date. The model is told to check it before relying on it, and it
-can't allow a command, trust a project, or answer a question for you.
+A memory is a note that may be out of date. The model follows it unless you or the project now say otherwise,
+and it can't allow a command, trust a project, or answer a question for you.
 
 The model can still save something false that it read in a file or on a page. Read the `Saved` line, and
 remove the note in `/memory` when it is wrong. An agent can't save memories, and neither can an automation or a

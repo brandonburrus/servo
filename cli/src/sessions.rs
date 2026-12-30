@@ -266,7 +266,7 @@ pub(crate) fn find(words: &str) -> Result<SessionId, Fail> {
 
 /// The refusal for words that several titles answer, which lists them so the next
 /// command can name one.
-fn several(words: &str, matched: &[&SessionMeta]) -> Fail {
+pub(crate) fn several(words: &str, matched: &[&SessionMeta]) -> Fail {
     let headers = vec![
         column("LAST-ACTIVITY", Gives::Nothing),
         column("DIR", Gives::Start),

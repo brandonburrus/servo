@@ -1,5 +1,7 @@
 //! `servo memory`: the memories of the project here, and those for every project.
 
+use std::io::Write;
+
 use servo_agent_core::ConfigOverride;
 use servo_agent_plugin_memory::Memories;
 
@@ -36,7 +38,11 @@ pub(crate) fn run(args: MemoryArgs, verb: &Verb, overrides: &[ConfigOverride]) -
         )
         .exiting(1)
     })?;
-    let mut out = Out::stdout();
+    answer(args, &memories, &mut Out::stdout())
+}
+
+/// Do what `args` ask of `memories`, and print it to `out`.
+fn answer(args: MemoryArgs, memories: &Memories, out: &mut Out<impl Write>) -> Result<(), Fail> {
     match args {
         MemoryArgs::Ls { json } => {
             let listed = memories.list().map_err(troubled)?;
@@ -113,3 +119,6 @@ fn printed(value: &serde_json::Value) -> String {
     }
     printable_json(whole.to_string())
 }
+
+#[cfg(test)]
+mod tests;
