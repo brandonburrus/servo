@@ -176,6 +176,7 @@ def move(x: float, y: float) -> None:
 
 def click(x: float, y: float) -> None:
     move(x, y)
+    CLICKED[0] = time.monotonic()
     mouse(Quartz.kCGEventLeftMouseDown, x, y)
     mouse(Quartz.kCGEventLeftMouseUp, x, y)
     time.sleep(0.4)
@@ -205,12 +206,17 @@ COMMAND, SHIFT, OPTION = Quartz.kCGEventFlagMaskCommand, Quartz.kCGEventFlagMask
 
 
 def key(code: int, flags: int = 0) -> None:
+    CLICKED[0] = time.monotonic()
     for is_down in (True, False):
         event = Quartz.CGEventCreateKeyboardEvent(None, code, is_down)
         Quartz.CGEventSetFlags(event, flags)
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
         time.sleep(0.05)
     time.sleep(0.3)
+
+
+CLICKED = [0.0]
+"""When something was last clicked or typed."""
 
 
 class Steady:
@@ -224,7 +230,6 @@ class Steady:
         self.is_over = False
 
     def looks(self) -> None:
-        began = time.monotonic()
         while not self.is_over:
             image = Quartz.CGWindowListCreateImage(self.spot, Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID, Quartz.kCGWindowImageDefault)
             if image is None:
@@ -232,7 +237,7 @@ class Steady:
             blue, green, red = bytes(Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image)))[:3]
             self.looked += 1
             if not all(low <= it <= high for it, (low, high) in zip((red, green, blue), PAGE_IS, strict=True)):
-                self.missed.append((round(time.monotonic() - began, 3), (red, green, blue)))
+                self.missed.append((round(time.monotonic() - CLICKED[0], 3), (red, green, blue)))
 
     def __enter__(self) -> None:
         self.thread = threading.Thread(target=self.looks)
@@ -240,10 +245,10 @@ class Steady:
         time.sleep(0.2)
 
     def __exit__(self, *_: object) -> None:
-        time.sleep(1.2)
+        time.sleep(2.3)
         self.is_over = True
         self.thread.join()
-        check(f"{self.what} without a flicker ({self.looked} looks, gone in {self.missed[:6]})", self.looked > 20 and not self.missed)
+        check(f"{self.what} without a flicker ({self.looked} looks, gone so long after the click: {self.missed[:6]})", self.looked > 20 and not self.missed)
 
 
 def seen(what: str, is_right: object, seconds: float = 8) -> Box:
@@ -297,7 +302,7 @@ def goes_through(app: App, theme: str, address: str) -> None:
     def whole_again(what: str) -> None:
         seen(says(what), lambda count, at: is_whole(count, at) and is_about(at, page))
 
-    for turn in ("the first time", "again"):
+    for turn in ("the first time", "again", "a third time", "a fourth time"):
         with Steady(says(f"a menu opens {turn}"), page):
             app.press("More", "AXButton")
         with Steady(says(f"a menu closes {turn}"), page):

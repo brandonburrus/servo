@@ -193,12 +193,13 @@ def keeps_cookies(path: Path, home: Path, page: str) -> None:
     for name, is_there in (("Servo Safe Storage", True), ("Chromium Safe Storage", False)):
         asked = subprocess.run(["security", "find-generic-password", "-s", name], env=env, capture_output=True)
         check(f"the keychain has {'an' if is_there else 'no'} entry “{name}”", (asked.returncode == 0) == is_there)
+    # Chromium marks what it locked with this key with "v11" where its data is not in Chrome's own folder.
     kept = [
         row
         for file in (home / ".servo/browser/chromium").rglob("Cookies")
         for row in sqlite3.connect(f"file:{file}?mode=ro", uri=True).execute("select value, encrypted_value from cookies")
     ]
-    check(f"cookies are kept, and encrypted: {[(plain, locked[:3]) for plain, locked in kept]}", kept and all(not plain and locked[:3] == b"v10" for plain, locked in kept))
+    check(f"cookies are kept, and encrypted: {[(plain, locked[:3]) for plain, locked in kept]}", kept and all(not plain and locked[:3] == b"v11" for plain, locked in kept))
     app = App(path, home)
     app.say(do="start", proxy={"address": serve(Proxy)})
     app.wait(lambda it: it.get("did") == "start", 40)

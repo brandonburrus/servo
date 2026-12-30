@@ -248,6 +248,8 @@ The page is a view of Chromium's over the app, so a menu of the app would be und
 its place, or the owner annotates, a picture of the page is there and the page itself is far outside the window, where it is
 still drawn. **One of the two is always seen**: the page goes only when its picture is on the screen, and the picture only when
 the page is back. The view is not hidden for it, since one that is shown again is empty until Chromium draws it.
+Pictures of a tab are taken one after the other: for one of a part Chromium gives the page that size, and one that begins
+meanwhile would leave the page with it.
 
 ### The icon of a site
 
@@ -272,6 +274,7 @@ its own.
 - **They are in `~/.servo/browser/chromium/`**, by the project's root and by session, which no command can
   read or write. Cookies are encrypted with a key in the keychain, the entry `Servo Safe Storage`. It is not
   the one that Chromium's other apps share, so macOS has nothing to ask the owner about.
+  macOS ties it to who signed the app: a copy that is signed ad hoc is asked about anew after each build.
 - **The settings list each project** with its size, the sites that have cookies, and the sites that
   were allowed. Each can be cleared. Deleting a project's last session offers to.
 - **A session in a worktree** uses its project's.
