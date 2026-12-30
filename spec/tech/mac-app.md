@@ -689,6 +689,12 @@ refuses goes back to what it was, with the reason below it.
 
 What is on the pages below comes with the part of the app that it is about, so a setting without an effect is never shown.
 
+- **The window has the same ground as the main one**, glass included. How solid they are goes from 0, where the desktop
+  shows through nearly unchanged, to 100. The blur goes away together with the ground.
+- **Amounts and sizes are typed**, as in `$25`, `2.5m`, or 16 points. An empty limit means none.
+- **Every menu of models has all that a provider offers**, the newest first, with a line that opens the rest and a
+  search over all of them. The themes are shown as small windows in the app's own colors.
+
 The pages:
 
 | Page | Holds | For one workspace |
