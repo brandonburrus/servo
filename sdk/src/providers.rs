@@ -196,7 +196,8 @@ impl ProviderChoice {
 }
 
 /// The models that could review commands.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ReviewerChoices {
     pub choices: Vec<ReviewerChoice>,
@@ -220,7 +221,8 @@ impl ReviewerChoices {
 }
 
 /// A model that could review commands, and who is sent them when it does.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ReviewerChoice {
     /// As `provider/model`.
@@ -230,19 +232,26 @@ pub struct ReviewerChoice {
     /// What its provider calls itself.
     pub provider: String,
     /// It is made for decisions: it answers with probabilities and writes no reasons.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub decides: bool,
     /// It is the one that reviews while the config names no reviewer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fallback: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<OfferedPrice>,
     /// The probability from which a decision model's answer counts as a yes, written as a
     /// number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flag_above: Option<String>,
     /// Who is sent the commands, in the order they go through. Nobody when it runs on this
     /// machine.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub receives: Vec<String>,
     /// Those of them who are sent none today.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub new_to: Vec<String>,
     /// The provider to add before it can be asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<ProviderChoice>,
 }
 

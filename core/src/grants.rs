@@ -2,12 +2,15 @@
 //! home. The file is host-only state: sandboxed commands can neither read nor
 //! write it, and its format keeps fields this build does not know.
 //!
-//! The contract is `spec/tech/executors.md#listening-on-this-computer`.
+//! The contract is `spec/tech/executors.md#listening-on-this-computer`, and for sites
+//! `spec/tech/browser.md#which-sites`.
 
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{GRANTS_FILE, lock_beside};
 
@@ -15,6 +18,12 @@ use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, atomic_write, lock_exclusive
 
 /// The format this build writes.
 pub(crate) const GRANTS_VERSION: u64 = 1;
+
+/// The ports that jobs of a project may listen on.
+const LISTEN: &str = "listen";
+
+/// The sites that a browser may open for a project.
+const SITES: &str = "sites";
 
 /// The project grants store at `servo_home/grants.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,14 +55,14 @@ impl GrantsStore {
     pub(crate) fn listen(&self, root: &Path) -> Vec<u16> {
         read(&self.path)
             .ok()
-            .and_then(|value| listen_in(&value, root))
+            .and_then(|value| stored_in(&value, root, LISTEN))
             .unwrap_or_default()
     }
 
     /// Add `port` to what this project's root may listen on, writing atomically
     /// under the lock. Unknown fields and other projects are kept.
     pub(crate) fn add_listen(&self, root: &Path, port: u16) -> Result<(), String> {
-        self.edit(root, |ports| {
+        self.edit(root, LISTEN, |ports: &mut Vec<u16>| {
             if !ports.contains(&port) {
                 ports.push(port);
             }
@@ -63,7 +72,7 @@ impl GrantsStore {
 
     /// Remove `port`, or every listen port of this project when `port` is `None`.
     pub(crate) fn forget_listen(&self, root: &Path, port: Option<u16>) -> Result<(), String> {
-        self.edit(root, |ports| {
+        self.edit(root, LISTEN, |ports: &mut Vec<u16>| {
             let before = ports.len();
             match port {
                 Some(port) => ports.retain(|each| *each != port),
@@ -73,7 +82,41 @@ impl GrantsStore {
         })
     }
 
-    fn edit(&self, root: &Path, change: impl FnOnce(&mut Vec<u16>) -> bool) -> Result<(), String> {
+    /// The sites that a browser may open for this project's root, in the order stored. A broken
+    /// file never grants one.
+    #[must_use]
+    pub(crate) fn sites(&self, root: &Path) -> Vec<String> {
+        read(&self.path)
+            .ok()
+            .and_then(|value| stored_in(&value, root, SITES))
+            .unwrap_or_default()
+    }
+
+    /// Add `site` to what a browser may open for this project's root.
+    pub(crate) fn add_site(&self, root: &Path, site: &str) -> Result<(), String> {
+        self.edit(root, SITES, |sites: &mut Vec<String>| {
+            if !sites.iter().any(|each| each == site) {
+                sites.push(site.to_owned());
+            }
+            true
+        })
+    }
+
+    pub(crate) fn forget_site(&self, root: &Path, site: &str) -> Result<(), String> {
+        self.edit(root, SITES, |sites: &mut Vec<String>| {
+            let before = sites.len();
+            sites.retain(|each| each != site);
+            sites.len() != before
+        })
+    }
+
+    /// Change the list under `name` of this project, which goes once it is empty.
+    fn edit<T: Serialize + DeserializeOwned>(
+        &self,
+        root: &Path,
+        name: &str,
+        change: impl FnOnce(&mut Vec<T>) -> bool,
+    ) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
             ensure_private_dir(parent).map_err(|error| {
                 format!(
@@ -148,17 +191,15 @@ impl GrantsStore {
                 self.path.display()
             )
         })?;
-        let mut ports = listen_from_object(project);
-        if !change(&mut ports) {
+        let mut granted = stored(project, name);
+        if !change(&mut granted) {
             return Ok(());
         }
-        if ports.is_empty() {
-            project.remove("listen");
+        if granted.is_empty() {
+            project.remove(name);
         } else {
-            project.insert(
-                "listen".to_owned(),
-                Value::Array(ports.into_iter().map(Value::from).collect()),
-            );
+            let granted = granted.into_iter().map(|each| json!(each)).collect();
+            project.insert(name.to_owned(), Value::Array(granted));
         }
         if project.is_empty() {
             projects.remove(&root_key(root));
@@ -200,23 +241,17 @@ fn read(path: &Path) -> Result<Value, String> {
     }
 }
 
-fn listen_in(value: &Value, root: &Path) -> Option<Vec<u16>> {
+fn stored_in<T: DeserializeOwned>(value: &Value, root: &Path, name: &str) -> Option<Vec<T>> {
     let projects = value.get("projects")?.as_object()?;
     let project = projects.get(&root_key(root))?.as_object()?;
-    Some(listen_from_object(project))
+    Some(stored(project, name))
 }
 
-fn listen_from_object(project: &Map<String, Value>) -> Vec<u16> {
-    project
-        .get("listen")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.as_u64().and_then(|port| u16::try_from(port).ok()))
-                .collect()
-        })
-        .unwrap_or_default()
+/// The list under `name`, without what this build does not understand.
+fn stored<T: DeserializeOwned>(project: &Map<String, Value>, name: &str) -> Vec<T> {
+    let items = project.get(name).and_then(Value::as_array);
+    let items = items.into_iter().flatten();
+    items.filter_map(|item| T::deserialize(item).ok()).collect()
 }
 
 fn ensure_private_dir(path: &Path) -> io::Result<()> {

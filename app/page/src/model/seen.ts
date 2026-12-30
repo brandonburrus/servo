@@ -22,6 +22,9 @@ export function isHidden(character: string): boolean {
   return HIDDEN.some(([from, to]) => code >= from && code <= to);
 }
 
+/** Finds what {@link isHidden} says of, but for the end of a line and a tab. */
+export const HIDDEN_ONES = new RegExp(`(?![ \\t\\n])[\\p{White_Space}\\p{Cc}${HIDDEN.map(([from, to]) => `\\u{${from.toString(16)}}-\\u{${to.toString(16)}}`).join("")}]`, "gu");
+
 export const hasHidden = (text: string) => [...text].some(isHidden);
 
 const nameOf = (character: string) =>
@@ -82,6 +85,8 @@ let home = "";
 export const setHome = (path: string) => {
   home = path;
 };
+
+export const homeFolder = () => home;
 
 /** `path` with `~` for the home folder. */
 export const short = (path: string) =>

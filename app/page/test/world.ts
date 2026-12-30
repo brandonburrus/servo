@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Conversation } from "../src/model/conversation";
 import { Desk } from "../src/model/desk";
-import type { Host } from "../src/model/host";
+import type { Host, Notice, Standing } from "../src/model/host";
 
 export const SERVO = process.env.SERVO_BIN;
 
@@ -15,11 +15,17 @@ export interface Reply {
   pause?: number;
   /** The status of an answer that refuses, such as 401. */
   refuse?: number;
+  /** Words of the first message of the session that it is for, such as an agent's task. */
+  to?: string;
 }
 
 /** A host that runs `servo rpc` as a child, as the Tauri shell does. */
 export class NodeHost implements Host {
   child: ChildProcess | null = null;
+  /** Settles when the program that was started last has ended. */
+  gone: Promise<void> = Promise.resolve();
+  /** What the owner picks in the dialog of the system. */
+  chosen: string | null = null;
   constructor(private readonly program: string, private readonly env: NodeJS.ProcessEnv, readonly folder: string) {
     mkdirSync(folder, { recursive: true });
   }
@@ -30,13 +36,19 @@ export class NodeHost implements Host {
     child.stderr.on("data", (it) => (said = (said + it).slice(-4096)));
     child.stdin.on("error", () => {});
     createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", (it) => heard([it]));
-    child.on("close", () => over(said.trim()));
+    this.gone = new Promise((done) => child.on("close", () => done()));
+    void this.gone.then(() => over(said.trim()));
   }
   send(line: string) {
     this.child?.stdin?.write(`${line}\n`);
   }
+  /** As in the app, it is over only once the process is. */
   async close() {
-    this.child?.stdin?.end();
+    const { child } = this;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const ended = new Promise((done) => child.once("exit", done));
+    child.stdin?.end();
+    await ended;
   }
   kill() {
     this.child?.kill();
@@ -52,11 +64,69 @@ export class NodeHost implements Host {
     writeFileSync(join(this.folder, `${file}.json`), text);
   }
   async chooseFolder() {
-    return null;
+    return this.chosen;
+  }
+  async look() {
+    return { glass: false, lights: "monotone" as const, theme: "system" as const };
+  }
+  async prefer() {}
+  async fonts() {
+    return { text: [], code: [] };
+  }
+  openSettings() {}
+  settingsChanged() {}
+  /** Each notice that is there now, and the text of each that ever was. */
+  readonly notices = new Map<string, Notice>();
+  readonly said: string[] = [];
+  standing: Standing | null = "on";
+  answers: (id: string, act: string | null, text?: string) => void = () => {};
+  comes: (isFront: boolean) => void = () => {};
+  shown = 0;
+  async notifying() {
+    return this.standing;
+  }
+  async allowNotices() {
+    return (this.standing = "on" as const);
+  }
+  noticeSettings() {}
+  notify(it: Notice) {
+    this.notices.set(it.id, it);
+    this.said.push(it.body);
+  }
+  withdraw(id: string) {
+    this.notices.delete(id);
+  }
+  acted(heard: (id: string, act: string | null, text?: string) => void) {
+    this.answers = (id, act, text) => {
+      // The system takes it away once it was used.
+      this.notices.delete(id);
+      heard(id, act, text);
+    };
+  }
+  fronts(heard: (isFront: boolean) => void) {
+    this.comes = heard;
+    heard(true);
+  }
+  show() {
+    this.shown += 1;
+  }
+  async chooseSave() {
+    return this.chosen;
+  }
+  async chooseFiles() {
+    return [];
+  }
+  async copiedFiles() {
+    return [];
+  }
+  drops() {
+    return () => {};
   }
   openLink() {}
   reveal() {}
+  edit() {}
   picks() {}
+  fills() {}
   quit() {}
 }
 
@@ -66,7 +136,10 @@ export class World {
   readonly home = realpathSync(mkdtempSync("/tmp/servo-app-"));
   readonly project = join(this.home, "work");
   readonly desks: { desk: Desk; host: NodeHost }[] = [];
+  readonly config = join(this.home, ".servo/config.json");
   env: Record<string, string> = {};
+  /** Where the model is, for a test that sets it up itself. */
+  address = "";
   private model!: ChildProcess;
 
   static async with(replies: Reply[], mode: string, test: (world: World) => Promise<void>) {
@@ -100,24 +173,41 @@ export class World {
     };
   }
 
-  async desk(name = "app") {
+  async opens(name = "app") {
     const host = new NodeHost(SERVO!, this.env, join(this.home, name));
     const desk = new Desk(host);
     this.desks.push({ desk, host });
     await desk.start();
     await until("the sessions are listed", () => desk.isListed);
-    return desk;
+    return { desk, host };
+  }
+  async desk(name = "app") {
+    return (await this.opens(name)).desk;
   }
 
   async end() {
-    for (const { desk } of this.desks) {
+    for (const { desk, host } of this.desks) {
       await desk.stop(desk.working.map((it) => it.id));
+      await desk.leave();
+      // Until it is, it can still write to the home that is removed below.
+      await host.gone;
+      // A message that was not sent comes back to the field then, and is saved a moment later.
       await desk.leave();
     }
     if (this.env.HOME)
       execFileSync(SERVO!, ["session", "stop", "--all"], { env: this.env, stdio: "ignore" });
     this.model?.kill();
-    rmSync(this.home, { recursive: true, force: true });
+    // Programs that `servo` leaves behind, such as a session's host, make a lock file as they end, also
+    // while the home is being removed. So it is removed until it is gone.
+    await until("the home is removed", () => {
+      try {
+        rmSync(this.home, { recursive: true, force: true });
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOTEMPTY") return false;
+        throw error;
+      }
+    });
   }
 }
 

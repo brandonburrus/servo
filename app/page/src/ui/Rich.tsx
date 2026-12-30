@@ -1,11 +1,14 @@
 import type { List, ListItem, Nodes, PhrasingContent, RootContent, Table } from "mdast";
-import { Fragment, type ReactNode, createContext, createElement, memo, useContext, useId, useMemo, useRef } from "react";
+import { Fragment, type ReactNode, createContext, createElement, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { colored } from "../model/colors";
+import { isClosed } from "../model/diagram";
 import { type Named, type Tag, isPhrase, namedIn, paragraphs } from "../model/html";
 import { alertOf, destination, isTitle, parse, plain, settled } from "../model/rich";
 import { spelled } from "../model/seen";
 import { capital, language } from "../model/words";
+import { Diagram } from "./Diagram";
 import { Icon } from "./icons";
+import { Beside } from "./PickedBar";
 import { useCopy } from "./Parts";
 
 /** Where the parts that just came begin in the source, for text that is still written. */
@@ -14,11 +17,15 @@ export const OpenLink = createContext<(url: string) => void>(() => {});
 const NONE: number[] = [];
 const Names = createContext<Named & { id: string }>({ links: new Map(), notes: [], id: "" });
 const InLink = createContext(false);
+/** Whether a fence can still be open: that of the last part of a text that is still written. */
+const Unended = createContext(false);
+/** Where the pictures of a file of the project come from. A reply has none. */
+export const Pictures = createContext<{ isLight: boolean; of: (link: string) => Promise<string | null> } | null>(null);
 /** A part fades in for 250 ms. After that it is text like the rest. */
 const FADE = 400;
 
 /** Markdown as elements. The tags that GitHub knows become elements too, and other HTML shows as the text that it is. */
-export const Rich = memo(function Rich({ text: all, isLive = false }: { text: string; isLive?: boolean }) {
+export const Rich = memo(function Rich({ text: all, isLive = false, order }: { text: string; isLive?: boolean; order?: number }) {
   const text = isLive ? settled(all) : all;
   const id = useId();
   const { root, names, said } = useMemo(() => {
@@ -36,18 +43,162 @@ export const Rich = memo(function Rich({ text: all, isLive = false }: { text: st
   length.current = text.length;
   const fresh = came.current.map((it) => it.from);
   return (
-    <Names.Provider value={names}><div className="md">
+    <Names.Provider value={names}><div className="md" data-b={order}>
       {root.children.map((it, at) => {
         const end = it.position?.end.offset ?? 0;
         const isFresh = fresh.length > 0 && end > fresh[0]!;
         return (
           <Fresh.Provider key={at} value={isFresh ? fresh : NONE}>
-            <Block it={it} source={`${said}\n${text.slice(it.position?.start.offset ?? 0, end)}`} at={it.position?.start.offset ?? 0} />
+            <Unended.Provider value={isLive && at === root.children.length - 1 && !isClosed(text.slice(it.position?.start.offset ?? 0, end))}>
+              <Block it={it} source={`${said}\n${text.slice(it.position?.start.offset ?? 0, end)}`} at={it.position?.start.offset ?? 0} />
+            </Unended.Provider>
           </Fresh.Provider>
         );
       })}
       {names.notes.length > 0 && <Notes />}
     </div></Names.Provider>
+  );
+});
+
+/** Lines of the source, counted from 0. */
+export interface LineSpan {
+  a: number;
+  b: number;
+  /** Only these words of them. */
+  words?: string;
+}
+
+/** The lines, from 1, that something is written on, for what is selected in it. */
+const written = (it: { position?: Nodes["position"] }) => (it.position ? { "data-l": `${it.position.start.line}-${it.position.end.line}` } : {});
+
+/** The text that is selected in `root`, and the lines that it is written on. */
+function selectedIn(root: HTMLElement): { range: Range; span: LineSpan } | null {
+  const all = getSelection();
+  if (!all?.rangeCount || all.isCollapsed || !all.getRangeAt(0).intersectsNode(root)) return null;
+  const range = all.getRangeAt(0);
+  const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let first: [Text, number] | null = null;
+  let last: [Text, number] | null = null;
+  for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
+    if (!range.intersectsNode(node) || node.parentElement!.closest("button,.mk,.cbh,.beside-pick")) continue;
+    const from = node === range.startContainer ? range.startOffset : 0;
+    const to = node === range.endContainer ? range.endOffset : node.length;
+    if (!node.data.slice(from, to).trim()) continue;
+    first ??= [node, from];
+    last = [node, to];
+  }
+  if (!first || !last) return null;
+  // Only what is in the file, also when the pointer went on past it.
+  all.setBaseAndExtent(...first, ...last);
+  const linesOf = ([node]: [Text, number]) => node.parentElement!.closest<HTMLElement>("[data-l]")?.dataset.l?.split("-").map(Number);
+  const [a, b] = [linesOf(first)?.[0], linesOf(last)?.[1]];
+  const words = all.toString().trim();
+  return a && b && words ? { range: all.getRangeAt(0).cloneRange(), span: { a: a - 1, b: b - 1, words } } : null;
+}
+
+/** A Markdown file, whose parts can be picked, and any text in it. Each stands for the lines that it is written on. */
+export const Doc = memo(function Doc({ text, picked, pick, children }: {
+  text: string; picked: LineSpan | null; pick: (it: LineSpan | null, isMore: boolean) => void;
+  /** What stands beside the picked parts. */
+  children?: ReactNode;
+}) {
+  const end = useRef<HTMLSpanElement>(null);
+  const [span, setSpan] = useState<{ top: number; bottom: number } | null>(null);
+  const range = useRef<Range | null>(null);
+  /** Whether a press only lets go of the text that was selected. */
+  const letsGo = useRef(false);
+  const now = useRef({ picked, pick });
+  now.current = { picked, pick };
+  useEffect(() => {
+    const root = end.current!.parentElement!;
+    let isDown = false;
+    const down = (event: MouseEvent) => {
+      if (event.button !== 0 || (event.target as Element).closest(".beside-pick,button,summary,input")) return;
+      isDown = true;
+      letsGo.current = now.current.picked?.words !== undefined;
+      if (letsGo.current) now.current.pick(null, false);
+    };
+    const up = () => {
+      if (!isDown) return;
+      isDown = false;
+      // A press on selected text lets go of it only after this.
+      setTimeout(() => {
+        const found = root.isConnected ? selectedIn(root) : null;
+        if (!found) return;
+        range.current = found.range;
+        now.current.pick(found.span, false);
+      });
+    };
+    root.addEventListener("mousedown", down);
+    window.addEventListener("mouseup", up);
+    return () => {
+      root.removeEventListener("mousedown", down);
+      window.removeEventListener("mouseup", up);
+    };
+  }, []);
+  const words = picked?.words;
+  // It stays marked while the owner writes a comment, which takes the page's own selection away.
+  useLayoutEffect(() => {
+    if (words === undefined || !range.current || typeof Highlight === "undefined") return;
+    CSS.highlights.set("picked", new Highlight(range.current));
+    return () => void CSS.highlights.delete("picked");
+  }, [words, picked?.a, picked?.b]);
+  // How high the parts are is only known once they are drawn, and changes with the panel and what is in them.
+  useLayoutEffect(() => {
+    if (!picked) return setSpan(null);
+    const parts = [...end.current!.parentElement!.querySelectorAll<HTMLElement>(":scope > .bk")];
+    const see = () => {
+      if (words !== undefined) {
+        const root = end.current!.parentElement!;
+        const own = range.current?.getBoundingClientRect();
+        const by = root.scrollTop - root.getBoundingClientRect().top;
+        return setSpan(own?.height ? { top: own.top + by, bottom: own.bottom + by } : null);
+      }
+      const on = parts.filter((it) => it.classList.contains("on"));
+      const [first, last] = [on[0], on.at(-1)];
+      const next = first && last ? { top: first.offsetTop, bottom: last.offsetTop + last.offsetHeight } : null;
+      setSpan((was) => (was?.top === next?.top && was?.bottom === next?.bottom ? was : next));
+    };
+    see();
+    const eye = new ResizeObserver(see);
+    for (const it of parts) eye.observe(it);
+    return () => eye.disconnect();
+  }, [picked?.a, picked?.b, words, text]);
+  const id = useId();
+  const { root, names } = useMemo(() => {
+    const root = parse(text);
+    return { root, names: { ...namedIn(root), id } };
+  }, [text, id]);
+  return (
+    <Names.Provider value={names}>
+      {root.children.map((it, at) => {
+        // They are drawn where something names them.
+        if (it.type === "definition" || it.type === "footnoteDefinition") return null;
+        const [a, b] = [(it.position?.start.line ?? 1) - 1, (it.position?.end.line ?? 1) - 1];
+        const isOn = !!picked && words === undefined && a >= Math.min(picked.a, picked.b) && b <= Math.max(picked.a, picked.b);
+        const press = (isMore: boolean) => pick(isOn && !isMore ? null : { a, b }, isMore);
+        return (
+          <div
+            key={at} {...written(it)} className={`bk ${isOn ? "on" : ""}`} role="group" tabIndex={0} aria-label={`Lines ${a + 1} to ${b + 1}${isOn ? ", selected" : ""}`}
+            onClick={(event) => {
+              // What is in it keeps its own use, and so does text that was selected to copy it.
+              if (letsGo.current) return void (letsGo.current = false);
+              if (!(event.target as Element).closest("a,button,summary,input") && getSelection()?.isCollapsed !== false) press(event.shiftKey);
+            }}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+              event.preventDefault();
+              press(event.shiftKey);
+            }}
+          >
+            <Block it={it} source={text.slice(it.position?.start.offset ?? 0, it.position?.end.offset ?? 0)} at={it.position?.start.offset ?? 0} />
+          </div>
+        );
+      })}
+      {names.notes.length > 0 && <Notes />}
+      <span ref={end} hidden />
+      {picked && span && <Beside {...span}>{children}</Beside>}
+    </Names.Provider>
   );
 });
 
@@ -62,7 +213,7 @@ function Notes() {
   return (
     <section className="fnotes" aria-label="Footnotes">
       {notes.map((it, at) => (
-        <div key={it.identifier} id={`${id}n${at}`} className="li">
+        <div key={it.identifier} {...written(it)} id={`${id}n${at}`} className="li">
           <span className="mk">{at + 1}.</span>
           <div className="mdin2"><Blocks of={it.children} /></div>
           <a href={`#${id}r${at}`} className="a" aria-label={`Back to footnote ${at + 1} in the text`} onClick={jump(`${id}r${at}`)}>↩</a>
@@ -77,11 +228,16 @@ const Block = memo(
   function Block({ it }: { it: RootContent; source: string; at: number }): ReactNode {
     switch (it.type) {
       case "paragraph":
-        return isTitle(it) ? <Title level={3}>{it.children}</Title> : <p className="px"><Spans of={it.children} /></p>;
+        return isTitle(it) ? <Title level={3}>{it.children}</Title> : <p {...written(it)} className="px"><Spans of={it.children} /></p>;
       case "heading": return <Title level={it.depth}>{it.children}</Title>;
       case "list": return <Items list={it} />;
       case "table": return <Grid table={it} />;
-      case "code": return <Code code={it.value} name={it.lang} />;
+      case "code": {
+        const { start, end } = it.position ?? {};
+        // A fence has a line of its own before the code.
+        const isFenced = !!start && end!.line - start.line > it.value.split("\n").length - 1;
+        return <Code code={it.value} name={it.lang} first={start && start.line + (isFenced ? 1 : 0)} />;
+      }
       case "thematicBreak":
         return <hr style={{ width: "100%", height: 1, border: 0, marginBottom: 0, background: "var(--hair)" }} />;
       case "blockquote": {
@@ -124,7 +280,7 @@ function Items({ list }: { list: List }) {
   return (
     <div role="list" className="lx">
       {rows.map(({ item, depth, mark }, at) => (
-        <div key={at} role="listitem" className="li" style={{ paddingLeft: depth * 22 }}>
+        <div key={at} {...written(item)} role="listitem" className="li" style={{ paddingLeft: depth * 22 }}>
           {item.checked != null ? (
             <span className={`bx ${item.checked ? "on" : ""}`} role="img" aria-label={item.checked ? "Done" : "Not done"}>
               {item.checked && (
@@ -157,11 +313,11 @@ function Grid({ table }: { table: Table }) {
     <div className="tb">
       <table>
         <thead>
-          <tr>{head?.children.map((it, at) => <th key={at} scope="col" className={side(at)}><Spans of={it.children} /></th>)}</tr>
+          <tr {...(head ? written(head) : {})}>{head?.children.map((it, at) => <th key={at} scope="col" className={side(at)}><Spans of={it.children} /></th>)}</tr>
         </thead>
         <tbody>
           {rows.map((row, y) => (
-            <tr key={y}>{row.children.map((it, at) => <td key={at} className={side(at)}><Spans of={it.children} /></td>)}</tr>
+            <tr key={y} {...written(row)}>{row.children.map((it, at) => <td key={at} className={side(at)}><Spans of={it.children} /></td>)}</tr>
           ))}
         </tbody>
       </table>
@@ -169,9 +325,16 @@ function Grid({ table }: { table: Table }) {
   );
 }
 
-function Code({ code, name }: { code: string; name: string | null | undefined }) {
+function Code({ code, name, first }: { code: string; name: string | null | undefined; first?: number | undefined }) {
   const lines = useMemo(() => colored(spelled(code), name), [code, name]);
   const [isDone, copy] = useCopy(() => code);
+  const isOpen = useContext(Unended);
+  const written = lines.map((line, at) => (
+    <div key={at} {...(first ? { "data-l": `${first + at}-${first + at}` } : {})} style={{ minHeight: 20 }}>
+      {line.map((it, n) => <span key={n} style={it.color ? { color: `var(${it.color})` } : {}}>{it.text}</span>)}
+    </div>
+  ));
+  if (name?.toLowerCase() === "mermaid") return <Diagram code={code} isOpen={isOpen}>{written}</Diagram>;
   return (
     <div className="cb">
       <div className="cbh">
@@ -180,13 +343,7 @@ function Code({ code, name }: { code: string; name: string | null | undefined })
           <Icon of={isDone ? "CHECK" : "COPY"} />
         </button>
       </div>
-      <pre>
-        {lines.map((line, at) => (
-          <div key={at} style={{ minHeight: 20 }}>
-            {line.map((it, n) => <span key={n} style={it.color ? { color: `var(${it.color})` } : {}}>{it.text}</span>)}
-          </div>
-        ))}
-      </pre>
+      <pre>{written}</pre>
     </div>
   );
 }
@@ -207,11 +364,10 @@ function Span({ it }: { it: PhrasingContent }): ReactNode {
       const to = links.get(it.identifier)?.url ?? "";
       return <Link to={to} text={plain(it)}><Spans of={it.children} /></Link>;
     }
-    // Loading it would tell its server that somebody reads this, so it is a link.
-    case "image": return <Link to={it.url} text={it.alt ?? ""}>{spelled(it.alt || it.url)}</Link>;
+    case "image": return <Picture link={it.url} alt={it.alt} />;
     case "imageReference": {
       const to = links.get(it.identifier)?.url ?? "";
-      return <Link to={to} text={it.alt ?? ""}>{spelled(it.alt || to)}</Link>;
+      return <Picture link={to} alt={it.alt} />;
     }
     case "footnoteReference": {
       const at = notes.findIndex((one) => one.identifier === it.identifier);
@@ -244,6 +400,34 @@ function Link({ to, text, children }: { to: string; text: string; children: Reac
   );
 }
 
+/** A picture of the project. One from elsewhere is a link, since loading it would tell its server that somebody reads this. */
+function Picture({ link, alt, width, height }: { link: string; alt?: string | null | undefined; width?: string | undefined; height?: string | undefined }) {
+  const pictures = useContext(Pictures);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let isOver = false;
+    void pictures?.of(link).then((it) => !isOver && setUrl(it));
+    return () => {
+      isOver = true;
+    };
+  }, [pictures?.of, link]);
+  // GitHub shows such a one only in this look.
+  const look = /#gh-(dark|light)-mode-only$/.exec(link)?.[1];
+  if (pictures && look && (look === "light") !== pictures.isLight) return null;
+  // A width that is too large for the panel gets smaller, and the height with it.
+  if (url) return <img src={url} alt={spelled(alt ?? "")} style={{ width, height: width && height ? "auto" : height, aspectRatio: width && height ? `${parseInt(width)} / ${parseInt(height)}` : undefined }} />;
+  return <Link to={link} text={alt ?? ""}>{spelled(alt || link)}</Link>;
+}
+
+/** The picture for the look that the app has, among those that a `<picture>` names. */
+function Themed({ of }: { of: Tag["children"] }) {
+  const isLight = useContext(Pictures)?.isLight ?? false;
+  const tags = of.filter((it) => it.type === "tag");
+  const own = tags.find((it) => it.name === "img");
+  const other = tags.find((it) => it.name === "source" && it.href && it.look === (isLight ? "light" : "dark"));
+  return own ? <Element tag={other ? { ...own, href: other.href! } : own} /> : <Mixed of={of} />;
+}
+
 /** Words as they are, and anything else below each other. */
 const Mixed = ({ of }: { of: Tag["children"] }) =>
   of.every(isPhrase) ? <Spans of={of} /> : <div className="mdin2"><Blocks of={paragraphs(of)} /></div>;
@@ -257,7 +441,9 @@ function Element({ tag }: { tag: Tag }): ReactNode {
     case "wbr": return <wbr />;
     case "hr": return <hr style={{ width: "100%", height: 1, border: 0, margin: 0, background: "var(--hair)" }} />;
     case "a": return <Link to={tag.href ?? ""} text={plain(tag as Nodes)}><Mixed of={children} /></Link>;
-    case "img": return <Link to={tag.href ?? ""} text={tag.alt ?? ""}>{spelled(tag.alt || tag.href || "")}</Link>;
+    case "img": return <Picture link={tag.href ?? ""} alt={tag.alt} width={tag.width} height={tag.height} />;
+    case "picture": return <Themed of={children} />;
+    case "source": return null;
     case "b":
     case "strong": return <span className="b"><Mixed of={children} /></span>;
     case "i":

@@ -1,5 +1,6 @@
-//! The pull requests of a project, for an app that shows them. The one of each branch is here,
-//! and the open ones and all of one are in [`open`].
+//! The pull requests of a project, for an app that shows them, and the issues that a message can
+//! name before it has a session. The pull request of each branch is here, and the open ones and all
+//! of one are in [`open`].
 //!
 //! The `github` plugin asks for them, set up as a session in that project would have it: the
 //! owner has to trust the project, whose own files say which repository is asked about.
@@ -7,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -15,11 +16,12 @@ use servo_agent_core::{
     LoadedConfig, PluginSet, PluginSettings, ProjectConfigPolicy, RedactionBoundary,
 };
 use servo_agent_sdk::protocol::rpc::{
-    BranchPull, BranchPulls, ListOpenPulls, ListPulls, NoPulls, OpenPulls, PullAnswer, PullState,
-    ReadPull,
+    BranchPull, BranchPulls, FindReferences, ListOpenPulls, ListPulls, NoPulls, OpenPulls,
+    PullAnswer, PullState, ReadPull,
 };
 use servo_agent_sdk::{
-    ErrorCode, GitHubProblem, GitHubReader, GitHubRepository, HostContext, RpcError, display_safe,
+    Completions, ErrorCode, GitHubProblem, GitHubReader, GitHubRepository, HostContext, NameSign,
+    NameSource, RpcError, display_safe,
 };
 use tokio::time::Instant;
 
@@ -98,6 +100,8 @@ pub(super) struct Pulling {
     branches: Kept<GitHubRepository, BranchPulls>,
     open: Kept<GitHubRepository, OpenPulls>,
     whole: Kept<(GitHubRepository, u64), PullAnswer>,
+    /// What knows the numbers of each project, which reads them once for all that is typed.
+    numbers: Mutex<HashMap<PathBuf, (Instant, Numbers)>>,
 }
 
 /// Answers by what was asked for, each until it is too old. Whoever asks while the same is
@@ -170,12 +174,20 @@ fn lasts(why: Option<NoPulls>, fresh: Duration) -> Duration {
     if why.is_none() { fresh } else { FAILED }
 }
 
+/// Nothing for a project that has none, such as one that is not trusted.
+type Numbers = Option<Arc<dyn NameSource>>;
+
 impl Pulling {
     /// Ask GitHub again, for another login may see something else.
     pub(super) fn forget(&self) {
         self.branches.forget();
         self.open.forget();
         self.whole.forget();
+        self.numbers().clear();
+    }
+
+    fn numbers(&self) -> MutexGuard<'_, HashMap<PathBuf, (Instant, Numbers)>> {
+        self.numbers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn of(&self, reader: &dyn GitHubReader) -> BranchPulls {
@@ -227,11 +239,11 @@ async fn asked(reader: &dyn GitHubReader, of: &GitHubRepository) -> BranchPulls 
 impl App {
     /// The settings of the plugin for a session in `root`, and what it is told of the project.
     fn github_in(&self, root: &Path) -> Result<(PluginSettings, HostContext)> {
-        if !self.places.is_of_a_project(root)? {
+        if !self.places.may_read(root)? {
             return Err(RpcError::of(
                 ErrorCode::NotFound,
                 format!("{} is no project that a session worked in", root.display()),
-                "start a session there, or list the projects again",
+                "start a session there, or open it with folders.open",
             ));
         }
         let mut sources = self.sources(Some(root), ProjectConfigPolicy::IgnoreUntrusted)?;
@@ -245,23 +257,59 @@ impl App {
     }
 }
 
+/// What the plugin has for the project at `root`, unless that is not trusted.
+async fn loaded(app: &Arc<App>, root: PathBuf) -> Result<Option<PluginSet>> {
+    let from = Arc::clone(app);
+    let (settings, host) = beside(move || from.github_in(&root)).await?;
+    if !host.project_trusted() {
+        return Ok(None);
+    }
+    let mut plugins = plugins::builtins();
+    plugins.retain(|plugin| PLUGINS.contains(&plugin.manifest().id.as_ref()));
+    let set = PluginSet::load_in(&plugins, &settings, &[], plugins::program(), &host).await;
+    set.map(Some)
+        .map_err(|error| RpcError::of(ErrorCode::Other, error.to_string(), error.hint()))
+}
+
 /// What asks GitHub about the project at `root`, and what keeps secrets out of an answer.
 async fn reader(
     app: &Arc<App>,
     root: PathBuf,
 ) -> Result<std::result::Result<(Arc<dyn GitHubReader>, RedactionBoundary), NoPulls>> {
-    let from = Arc::clone(app);
-    let (settings, host) = beside(move || from.github_in(&root)).await?;
-    if !host.project_trusted() {
+    let Some(set) = loaded(app, root).await? else {
         return Ok(Err(NoPulls::Untrusted));
-    }
-    let mut plugins = plugins::builtins();
-    plugins.retain(|plugin| PLUGINS.contains(&plugin.manifest().id.as_ref()));
-    let set = PluginSet::load_in(&plugins, &settings, &[], plugins::program(), &host).await;
-    let set =
-        set.map_err(|error| RpcError::of(ErrorCode::Other, error.to_string(), error.hint()))?;
+    };
     let reader = set.contributions().github_reader().ok_or(NoPulls::Off);
     Ok(reader.map(|reader| (reader, set.redaction())))
+}
+
+pub(super) async fn references(app: Arc<App>, asked: FindReferences) -> Result<Completions> {
+    let known = {
+        let mut numbers = app.pulling.numbers();
+        numbers.retain(|_, (at, _)| at.elapsed() < FRESH);
+        numbers.get(&asked.root).map(|(_, source)| source.clone())
+    };
+    let source = match known {
+        Some(source) => source,
+        None => {
+            let set = loaded(&app, asked.root.clone()).await?;
+            let sources = set
+                .map(|set| plugins::name_sources(&set))
+                .unwrap_or_default();
+            let mut sources = sources.into_iter();
+            let source = sources.find(|source| source.sign() == NameSign::Hash);
+            let mut numbers = app.pulling.numbers();
+            // Another call can have been first, and its list is being read already.
+            let first = numbers
+                .entry(asked.root)
+                .or_insert((Instant::now(), source));
+            first.1.clone()
+        }
+    };
+    Ok(match source {
+        Some(source) => source.complete(&asked.typed).await,
+        None => Completions::default().with_absent(true),
+    })
 }
 
 pub(super) async fn list(app: Arc<App>, asked: ListPulls) -> Result<BranchPulls> {

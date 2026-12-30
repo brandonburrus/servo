@@ -134,6 +134,10 @@ impl Surfaces {
             .background()
             .map(|background| background.active_ids())
             .unwrap_or_default();
+        let ports = session
+            .background()
+            .map(|background| background.served_ports())
+            .unwrap_or_default();
         let load = session.agent_load();
         let model = ModelState::new(session.model(), session.reasoning());
         // A path that is not UTF-8 cannot be told, and would keep the rest from being.
@@ -205,6 +209,7 @@ impl Surfaces {
             .with_permissions(session.permissions().now_or_never().and_then(Result::ok))
             .with_model(Some(model))
             .with_jobs(Some(jobs))
+            .with_ports(Some(ports))
             .with_agents(agents.map(|list| AgentsState::new(load, list)))
             .with_display(Some(display))
             .with_commands(commands.map(|commands| {

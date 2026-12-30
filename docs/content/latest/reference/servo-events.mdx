@@ -262,7 +262,8 @@ unless it came from another process.
 | `expand?` | A list of `{start, end}`: the byte ranges of `text` that name a file with `@` or a skill with `/`. |
 | `typed?` | The line the person typed, when a command such as a skill's made `text` differ from it. |
 | `from?` | Where the text came from, when it is not the sender's own. It then becomes an `outside.message`. |
-| `excerpts?` | A list of `{path, first, last, text, old?}`: lines of files that go with it, as the person saw them. `old` marks lines that a change had removed. |
+| `excerpts?` | A list of `{path, first, last, text, old?, part?}`: lines of files that go with it, as the person saw them. `old` marks lines that a change had removed, and `part` a text that is only some of the words of its lines. |
+| `beside?` | A list of `{from, text}`: text that goes with it and is not the person's own. Each becomes an `outside.message` after the `user.message`. |
 
 Servo reads the files and skills in `expand` when the message's turn starts, so their
 content is in the `user.message` and not here.

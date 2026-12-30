@@ -71,6 +71,28 @@ fn an_empty_last_line_and_other_line_ends_are_no_change() {
 }
 
 #[test]
+fn a_text_from_outside_the_workspace_goes_under_its_whole_path() {
+    let mut place = place();
+    let root = place.folder.root.canonicalize().expect("it is there");
+    let beside = root.with_file_name("beside").display().to_string();
+    // It is sent as the person saw it, and nothing looks at what is there by now.
+    let excerpt = Excerpt::new(beside.as_str(), 1, 1, "seen");
+    assert_eq!(
+        sent(std::slice::from_ref(&excerpt), &place.folder),
+        format!("\n\n<file path=\"{beside}\" lines=\"1\">\nseen\n</file>")
+    );
+    #[cfg(unix)]
+    {
+        let link = place.folder.root.join("link");
+        std::os::unix::fs::symlink("../beside", &link).expect("a link");
+        let link = Excerpt::new(link.display().to_string(), 1, 1, "x");
+        check(&[link], &place.folder).expect_err("a link in the workspace leads nowhere else");
+    }
+    place.folder.protected.push(beside.into());
+    check(&[excerpt], &place.folder).expect_err("it is protected");
+}
+
+#[test]
 fn what_a_mention_may_not_read_is_refused() {
     let place = place();
     #[cfg(unix)]
@@ -80,7 +102,6 @@ fn what_a_mention_may_not_read_is_refused() {
     let long = "x".repeat(256 * 1024 + 1);
     let refused = [
         Excerpt::new("../beside", 1, 1, "x"),
-        Excerpt::new("/etc/hosts", 1, 1, "x"),
         Excerpt::new("kept/key", 1, 1, "secret"),
         Excerpt::new("kept/gone", 1, 1, "secret"),
         #[cfg(unix)]
@@ -122,4 +143,24 @@ fn the_end_of_a_block_in_the_lines_does_not_end_it() {
     assert_eq!((&*typed, files.len()), ("Look", 1));
     let range = files[0].range.expect("which lines");
     assert_eq!((range.first, range.last, range.changed), (1, 2, true));
+}
+
+#[test]
+fn a_part_of_a_line_is_no_change_while_its_words_are_there() {
+    let lines = "Each key can make **100 [requests](limits.md) a minute**, or\nfewer.";
+    for part in [
+        "key can make",
+        "ch key can mak",
+        "make 100 requests a minute, or\nfewer",
+        "→",
+    ] {
+        assert!(has_part(lines, part), "{part}");
+    }
+    for part in ["100 requests an hour", "a minute 100", "Each key makes"] {
+        assert!(!has_part(lines, part), "{part}");
+    }
+    let place = place();
+    let gone = Excerpt::new("a.rs", 1, 1, "never\nthere").with_part(true);
+    check(std::slice::from_ref(&gone), &place.folder).expect("one line can show as two");
+    assert!(sent(&[gone], &place.folder).contains(" lines=\"1\" part=\"true\" changed=\"true\">"));
 }

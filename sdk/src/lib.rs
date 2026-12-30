@@ -57,6 +57,8 @@ mod base_env;
 #[cfg(feature = "plugin")]
 mod browser;
 #[cfg(feature = "plugin")]
+mod browsing;
+#[cfg(feature = "plugin")]
 pub mod changes;
 #[cfg(feature = "plugin")]
 mod command;
@@ -93,6 +95,8 @@ mod hosted;
 mod inputs;
 #[cfg(feature = "plugin")]
 mod inspection;
+#[cfg(feature = "plugin")]
+mod jobs;
 pub mod json;
 #[cfg(feature = "plugin")]
 pub mod kept;
@@ -252,6 +256,8 @@ pub use browser::{
     BrowserView, Sheet,
 };
 #[cfg(feature = "plugin")]
+pub use browsing::{Attached as BrowserAttached, BrowserLink, BrowserSurface};
+#[cfg(feature = "plugin")]
 pub use changes::{
     ChangeCause, ChangeSet, ChangeSource, ChangeStatus, ChangeView, ChangedFile, DiffLine,
     FileDiff, Hunk, LineCounts, LineSide,
@@ -319,6 +325,8 @@ pub use inspection::{
     InspectedAgent, InspectedStep, SentRequest, SentRequests, SentReview, StepKind,
 };
 #[cfg(feature = "plugin")]
+pub use jobs::{JobInfo, JobList, JobLog, JobState, ReadJobLog, ReadJobs, SessionJobs, StopJob};
+#[cfg(feature = "plugin")]
 pub use library::{
     Deleted, Deletion, Ended, ExportFormat, ExportRequest, FoundKind, FoundLine, FoundSession,
     Kept, Preview, RunningSession, RunningState, SearchItem, SearchStream, SessionLibrary,
@@ -364,13 +372,13 @@ pub use page_actions::{
 pub use palette::Palette;
 #[cfg(feature = "plugin")]
 pub use paths::{
-    AUTOMATIONS_CHECKS, AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, CACHE_DIR, CHATS_DIR, CONFIG_FILE,
-    CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE, EDITOR_SETTINGS_FILE,
-    ENDED_FILE, EVENTS_FILE, GRANTS_FILE, HISTORY_DIR, HOME_PROTECTED, HOME_WRITE_PROTECTED,
-    JOBS_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE,
-    NETWORK_DENIALS_FILE, OUTPUTS_DIR, PACKAGE_CACHE_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR,
-    PLUGIN_STATE_DIR, PROJECT_FILE, PROJECT_FILES, PROJECT_MCP_FILE, REAPED_FILE, RUN_DIR,
-    SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE,
+    AUTOMATIONS_CHECKS, AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, BROWSER_DIR, CACHE_DIR, CHATS_DIR,
+    CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE,
+    EDITOR_SETTINGS_FILE, ENDED_FILE, EVENTS_FILE, GRANTS_FILE, HISTORY_DIR, HOME_PROTECTED,
+    HOME_WRITE_PROTECTED, JOBS_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR,
+    LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR, PACKAGE_CACHE_DIR, PACKAGES_DATA_DIR,
+    PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, PROJECT_FILES, PROJECT_MCP_FILE, REAPED_FILE,
+    RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE,
     SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSION_USAGE_FILE,
     SESSIONS_DIR, SHARED_CONFIG_FILE, SSH_DIR, SSH_READABLE, STORAGE_FILE, THEMES_DIR, TRUST_FILE,
     TRUST_FILES_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR, WORKSPACES_FILE, WORKTREES_DIR,
@@ -382,7 +390,7 @@ pub use permissions::{
     CommandGlob, FileAccess, FileRule, GlobCheck, LocalPortGrants, NAMES_IGNORE_CASE, PathGlob,
     PathMatcher, PathPlaces, PermissionAnswer, PermissionCheck, PermissionCheckPart,
     PermissionEntry, PermissionModeSource, PermissionReport, PolicyEntry, ProjectMode,
-    ReviewedLine, ReviewerReport, folded_name,
+    ReviewedLine, ReviewerReport, SiteGrants, SiteRule, folded_name,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
@@ -403,6 +411,8 @@ pub use pricing::{
 pub use process::ProcessExecutor;
 #[cfg(feature = "plugin")]
 pub use prompt::{InstructionSource, PromptBlock, PromptContribution, PromptEntry};
+#[cfg(feature = "plugin")]
+pub use protocol::connection::{BrowserAllowed, BrowserDone, RunBrowser};
 #[cfg(feature = "protocol")]
 pub use protocol::*;
 #[cfg(feature = "plugin")]

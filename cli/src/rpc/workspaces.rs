@@ -313,6 +313,12 @@ impl Places {
         Ok(root)
     }
 
+    /// Whether the owner chose `root` in this app, also when no session worked there yet.
+    fn is_open(&self, root: &Path) -> bool {
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.contains_key(root)
+    }
+
     /// The folder at `root`, if the app may read it.
     pub(super) fn browse(&self, root: &Path) -> Result<Arc<Browse>> {
         let config = self.stamps(root)?;
@@ -349,8 +355,20 @@ impl Places {
         Ok(browse)
     }
 
-    /// Whether `root` is a project or a worktree of one.
-    pub(super) fn is_of_a_project(&self, root: &Path) -> Result<bool> {
+    /// Whether the app may read `root`: a project, a worktree of one, or a folder it opened.
+    pub(super) fn may_read(&self, root: &Path) -> Result<bool> {
+        Ok(self.is_open(root) || self.is_of_a_project(root)?)
+    }
+
+    /// The folder that a session works in or would, for a file that its owner names. It opens
+    /// nothing else to the app.
+    pub(super) fn around(&self, folder: &Path) -> Result<Browse> {
+        Ok(Browse::new(&whole(folder)?, self.denied(Some(folder))?)?)
+    }
+
+    /// Whether `root` is a project, or a worktree of one or of a folder that the app opened.
+    /// The first session of such a folder can work in its worktree before it is listed.
+    fn is_of_a_project(&self, root: &Path) -> Result<bool> {
         let all = self.all()?;
         let listed = |path: &Path| all.iter().any(|(row, _)| row.root == path);
         if listed(root) {
@@ -359,7 +377,11 @@ impl Places {
         let Ok(own) = ProjectRoot::resolve(root) else {
             return Ok(false);
         };
-        Ok(own.as_path() == root && listed(own.main_checkout().as_path()))
+        if own.as_path() != root {
+            return Ok(false);
+        }
+        let main = own.main_checkout();
+        Ok(self.is_open(main.as_path()) || listed(main.as_path()))
     }
 
     /// What may not be read, by the owner's config and what the project in `folder` adds.
@@ -370,9 +392,7 @@ impl Places {
         };
         let sources = app::sources_at(folder, policy, self.projects.given());
         let sources = sources.map_err(|fail| failure(&fail))?;
-        let setup = load_sandbox_config(&sources).map_err(|error| {
-            RpcError::of(ErrorCode::Other, error.to_string(), "fix the config first")
-        })?;
+        let setup = load_sandbox_config(&sources).map_err(|error| failure(&error.into()))?;
         Ok(app::read_denied(
             &sources.env,
             Some(&self.home),

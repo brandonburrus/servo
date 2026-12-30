@@ -5,13 +5,19 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{CommandLevel, ConfigScope, ConfigSetting, TranscriptVerbosity, Warning};
+use crate::{
+    CommandLevel, ConfigScope, ConfigSetting, PermissionMode, TranscriptVerbosity, Warning,
+};
 
 /// Read how much of a conversation the owner wants apps to show.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
-pub struct ReadAppSettings {}
+pub struct ReadAppSettings {
+    /// The folder of a session that has not begun, to be told the mode it would start in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+}
 
 /// The settings under `app` in the owner's config.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +28,9 @@ pub struct AppSettings {
     pub bash_verbosity: CommandLevel,
     /// Whether finished work folds.
     pub transcript_verbosity: TranscriptVerbosity,
+    /// The mode that a new session in the folder starts in, when its config can be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<PermissionMode>,
 }
 
 impl AppSettings {
@@ -30,6 +39,15 @@ impl AppSettings {
         Self {
             bash_verbosity,
             transcript_verbosity,
+            permission_mode: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_permission_mode(self, permission_mode: Option<PermissionMode>) -> Self {
+        Self {
+            permission_mode,
+            ..self
         }
     }
 }

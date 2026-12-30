@@ -1,0 +1,105 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { inApp } from "./app";
+
+const CODE = Array.from({ length: 60 }, (_, n) => `const value${n + 1} = ${n + 1};`).join("\n") + "\n";
+const FILES = { "src/deep/inner.ts": CODE, "src/main.ts": "export {};\n", "README.md": "# Hello\n\nSome words to select here.\n" };
+
+test("the file tree has a row and an indent for each folder", () =>
+  inApp({ files: FILES }, async (app) => {
+    app.shell.menu("files");
+    await app.click(".nd", "src");
+    await app.click(".nd", "deep");
+    await app.box(".nd", "inner.ts");
+    const left = async (name: string) => (await app.box(".nd .nn", name)).left;
+    const [src, deep, inner, main] = [await left("src"), await left("deep"), await left("inner.ts"), await left("main.ts")];
+    expect(deep).toBeGreaterThan(src + 8);
+    expect(inner).toBeGreaterThan(deep + 8);
+    expect(Math.abs(main - deep)).toBeLessThan(6);
+    await app.click(".nd", "src");
+    await app.gone(".nd", "deep");
+  }));
+
+test("lines are picked by dragging, and attached with the bar beside them", () =>
+  inApp({ files: FILES }, async (app) => {
+    app.shell.menu("files");
+    await app.click(".nd", "src");
+    await app.click(".nd", "deep");
+    await app.click(".nd", "inner.ts");
+    const from = await app.box(".cm-line", "const value4 =");
+    const to = await app.box(".cm-line", "const value6 =");
+    await app.page.drag({ x: from.left + 8, y: from.y }, { x: from.left + 60, y: to.y }, { x: to.left + 90, y: to.y });
+    const bar = await app.box(".selbar");
+    const away = Math.max(from.top - bar.bottom, bar.top - to.bottom, 0);
+    expect(away, "from the picked lines to the bar").toBeLessThan(30);
+    await app.click(".selbar button", "Attach as context");
+    await app.gone(".selbar");
+    await app.page.type("Why?");
+    expect(await app.field()).toMatchObject({ text: expect.stringContaining("Why?"), hasFocus: true });
+  }));
+
+test("a file is edited and saves itself", () =>
+  inApp({ files: FILES }, async (app) => {
+    app.shell.menu("files");
+    await app.click(".nd", "src");
+    await app.click(".nd", "main.ts");
+    await app.click(".cm-line", "export {}");
+    await app.page.type("//new ");
+    const file = join(app.world.project, "src/main.ts");
+    await expect.poll(() => readFileSync(file, "utf8"), { timeout: 5000 }).toContain("//new ");
+    expect(await app.isThere(".edn")).toBe(false);
+  }));
+
+test("changes show the lines around them, and the others on one line", () =>
+  inApp({ files: FILES, replies: [{ text: "Hello." }] }, async (app) => {
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], { cwd: app.world.project, stdio: "ignore" });
+    git("init");
+    git("add", ".");
+    git("commit", "-m", "first");
+    await app.send("Hi");
+    // Git's own files can run commands, so the folder has to be trusted first.
+    await app.click(".ask button", "Trust this folder");
+    await app.says("Hello.");
+    writeFileSync(join(app.world.project, "src/deep/inner.ts"), CODE.replace("value40 = 40", "value40 = 41"));
+    app.shell.menu("changes");
+    await app.box(".ln.a", "");
+    for (const width of [1500, 1200]) {
+      await app.page.size(width, 860);
+      await app.frames(20);
+      const fold = await app.box(".ln.more", "");
+      expect(fold.height, "height of a fold").toBeLessThan(23);
+      const words = await app.box(".ln.more .unfl > span:nth-of-type(3)");
+      expect(words.height, "one line of words").toBeLessThan(23);
+    }
+    await app.click(".ln.more");
+    await app.box(".ln", "1");
+  }));
+
+test("the panel gets wider and narrower by dragging, and leaves room for the conversation", () =>
+  inApp({ files: FILES, size: [1500, 860] }, async (app) => {
+    await app.click("button", "Show the side panel");
+    await app.frames(30);
+    const panel = () => app.box('aside[aria-label="Side panel"]');
+    const main = () => app.box("main");
+    const grip = async () => ({ x: (await app.box(".grip")).x, y: 400 });
+    const before = await panel();
+    let from = await grip();
+    await app.page.drag(from, { x: from.x - 60, y: 400 }, { x: from.x - 120, y: 400 });
+    await app.frames(30);
+    expect((await panel()).width - before.width).toBeCloseTo(120, -1);
+    from = await grip();
+    await app.page.drag(from, { x: from.x - 300, y: 400 }, { x: 20, y: 400 });
+    await app.frames(30);
+    const widest = await panel();
+    expect((await main()).width).toBeGreaterThanOrEqual(395);
+    expect((await main()).width).toBeLessThan(430);
+    from = await grip();
+    await app.page.drag(from, { x: from.x + 300, y: 400 }, { x: 1490, y: 400 });
+    await app.frames(30);
+    expect((await panel()).width).toBeLessThan(widest.width);
+    await app.click('aside[aria-label="Side panel"] button', "Hide the side panel");
+    await app.box("button", "Show the side panel");
+    await app.gone('aside[aria-label="Side panel"]');
+  }));

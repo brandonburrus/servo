@@ -97,6 +97,29 @@ impl ListPulls {
     }
 }
 
+/// Find the issues and pull requests that finish a number, as `complete` does in a session, for
+/// a message that starts one. It answers at once with what is known: an app asks again while
+/// `reading` says that more is on its way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FindReferences {
+    /// As [`Workspace::root`] has it, or a worktree of one.
+    pub root: PathBuf,
+    /// The digits typed after the `#`.
+    pub typed: String,
+}
+
+impl FindReferences {
+    #[must_use]
+    pub fn new(root: PathBuf, typed: impl Into<String>) -> Self {
+        Self {
+            root,
+            typed: typed.into(),
+        }
+    }
+}
+
 /// The pull requests of a project's branches, as they were at most 5 minutes ago.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -527,6 +550,111 @@ impl ReadFile {
     }
 }
 
+/// Save a text that the owner edited in an app.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WriteFile {
+    /// As [`ListFiles::root`].
+    pub root: PathBuf,
+    /// As [`ListFiles::path`].
+    pub path: String,
+    /// All of the text, at most 4 MiB.
+    pub text: String,
+    /// The [`FileContent::sha256`] of what the owner edited. A file that is another one by now is
+    /// left as it is. Without it there may be no file yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
+impl WriteFile {
+    #[must_use]
+    pub fn new(root: PathBuf, path: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            root,
+            path: path.into(),
+            text: text.into(),
+            sha256: None,
+        }
+    }
+
+    with_fields!(with_sha256 => sha256: Option<String>);
+}
+
+/// Prints the size of the text, never what is in it.
+impl std::fmt::Debug for WriteFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WriteFile")
+            .field("path", &self.path)
+            .field("bytes", &self.text.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A file that was saved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WrittenFile {
+    /// As [`FileContent::sha256`], for the next time that it is saved.
+    pub sha256: String,
+}
+
+impl WrittenFile {
+    #[must_use]
+    pub fn new(sha256: impl Into<String>) -> Self {
+        Self {
+            sha256: sha256.into(),
+        }
+    }
+}
+
+/// Read a file that the owner attaches to a message, from wherever they have it. What Servo
+/// keeps from being read is refused, and so is what no message can carry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AttachFile {
+    /// The folder that the session works in, or that a new one would.
+    pub folder: PathBuf,
+    /// The file: absolute, from `~/` on, or from `folder` on.
+    pub path: String,
+}
+
+impl AttachFile {
+    #[must_use]
+    pub fn new(folder: PathBuf, path: impl Into<String>) -> Self {
+        Self {
+            folder,
+            path: path.into(),
+        }
+    }
+}
+
+/// A file that a message can carry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FileToAttach {
+    pub name: String,
+    /// Where it is: from the folder on, or absolute for one outside of it.
+    pub path: String,
+    /// A text, which a message names with an `@`. All others, a PDF and a recording among them,
+    /// have their `media_type` and `data_b64`, to upload.
+    pub content: FileContent,
+}
+
+impl FileToAttach {
+    #[must_use]
+    pub fn new(name: impl Into<String>, path: impl Into<String>, content: FileContent) -> Self {
+        Self {
+            name: name.into(),
+            path: path.into(),
+            content,
+        }
+    }
+}
+
 /// What is in a file, when an app can show it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -543,10 +671,10 @@ pub struct FileContent {
     /// The hash of its bytes in lower-case hex, for a text or a picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
-    /// Such as `image/png`, for a [`ContentKind::Picture`].
+    /// Such as `image/png`, for a [`ContentKind::Picture`] and every file to upload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_type: Option<String>,
-    /// Base64 of a [`ContentKind::Picture`].
+    /// Base64 of a [`ContentKind::Picture`] and every file to upload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_b64: Option<String>,
 }

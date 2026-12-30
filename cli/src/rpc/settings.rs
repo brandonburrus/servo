@@ -8,7 +8,8 @@ use std::sync::atomic::AtomicBool;
 use serde_json::Value;
 use servo_agent_core::{
     ConfigError, LoadedConfig, ProjectConfigPolicy, ProjectContent, SessionStore, Sources,
-    TrustError, TrustStore, approve_plugin_entry, load_app_config, plugin_config,
+    TrustError, TrustStore, approve_plugin_entry, load_app_config, load_permissions_config,
+    plugin_config,
 };
 use servo_agent_plugin_mcp::{Resolved, resolve};
 use servo_agent_sdk::protocol::rpc::{
@@ -17,8 +18,8 @@ use servo_agent_sdk::protocol::rpc::{
     SetSetting, Settings, UnsetSetting,
 };
 use servo_agent_sdk::{
-    ConfigChange, ConfigScope, EmptyResult, Error, ErrorCode, RpcError, StorageAdmin as _,
-    StorageReport, TrimReport, TrimRequest, UsageNews, UsageReport, Warning,
+    ConfigChange, ConfigScope, EmptyResult, Error, ErrorCode, PermissionMode, RpcError,
+    StorageAdmin as _, StorageReport, TrimReport, TrimRequest, UsageNews, UsageReport, Warning,
 };
 
 use super::workspaces::{Result, beside, whole};
@@ -41,6 +42,17 @@ impl App {
             None => (self.home.clone(), ProjectConfigPolicy::UserOnly),
         };
         app::sources_at(Some(&cwd), policy, self.projects.given()).map_err(|fail| failure(&fail))
+    }
+
+    /// The permission mode that a new session in `cwd` starts in, unless its config is broken.
+    fn mode_in(&self, cwd: &Path) -> Option<PermissionMode> {
+        let sources = self.sources(Some(cwd), ProjectConfigPolicy::IgnoreUntrusted);
+        let (sources, _, set) = app::load_from(&sources.ok()?, Load::Listing).ok()?;
+        let mut permissions = load_permissions_config(&sources).ok()?;
+        if set.contributions().reviewers().is_empty() {
+            permissions.without_reviewer();
+        }
+        Some(permissions.mode)
     }
 
     /// The project at `cwd`, which its owner trusts as it is.
@@ -88,7 +100,7 @@ impl App {
             plugins::check_settings(&setup.plugins, &setup.runtime, &setup.pricing, &sources)
                 .map_err(|error| {
                     let fail = app::fail_plugin(error);
-                    ConfigError::global(fail.message(), fail.hint())
+                    ConfigError::global(fail.problem(), fail.hint())
                 })
         });
         let edit = edit.map_err(|error| failure(&error.into()))?;
@@ -142,14 +154,14 @@ fn mcp_servers(sources: &Sources) -> Result<Resolved> {
         .map_err(|error| refusal(Error::Invalid(error.to_string())))
 }
 
-pub(super) async fn app(app: Arc<App>, _: ReadAppSettings) -> Result<AppSettings> {
+pub(super) async fn app(app: Arc<App>, asked: ReadAppSettings) -> Result<AppSettings> {
     beside(move || {
         let sources = app.sources(None, ProjectConfigPolicy::UserOnly)?;
         let read = load_app_config(&sources).map_err(|error| failure(&error.into()))?;
-        Ok(AppSettings::new(
-            read.bash_verbosity,
-            read.transcript_verbosity,
-        ))
+        Ok(
+            AppSettings::new(read.bash_verbosity, read.transcript_verbosity)
+                .with_permission_mode(asked.cwd.and_then(|cwd| app.mode_in(&cwd))),
+        )
     })
     .await
 }
@@ -160,7 +172,8 @@ pub(super) async fn list(app: Arc<App>, asked: ListSettings) -> Result<Settings>
         let sources = app.sources(asked.cwd.as_deref(), policy)?;
         let settings = config::settings(&sources).map_err(|fail| failure(&fail))?;
         let warnings = LoadedConfig::read(&sources).err().into_iter();
-        let warnings = warnings.map(|error| Warning::new(error.to_string(), error.hint()));
+        let warnings = warnings
+            .map(|error| Warning::new(app::fail_from(error.clone()).problem(), error.hint()));
         Ok(Settings::new(settings, warnings.collect()))
     })
     .await

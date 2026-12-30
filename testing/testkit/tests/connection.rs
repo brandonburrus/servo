@@ -10,6 +10,8 @@ mod agent_questions;
 mod agents;
 #[path = "connection/attendance.rs"]
 mod attendance;
+#[path = "connection/browsing.rs"]
+mod browsing;
 #[path = "connection/changes.rs"]
 mod changes;
 #[path = "connection/commands.rs"]
@@ -67,14 +69,15 @@ use servo_agent_sdk::{
     BackgroundWake, BackgroundWakeListener, BoxStream, Browser, BrowserCell, BrowserRow,
     BrowserSource, BrowserView, ChildSpec, CommandActivity, ConfigAdmin, ContextEntry, ContextInfo,
     ContinueAutoMerge, CreateOpts, EndReason, Error, Event, EventPayload, ForkOpts, Forked,
-    FrontendHost, FrontendServices, ListFilter, Listing, MergePull, ModelDelta, ModelOffers,
-    ModelPick, ModelRequest, Moment, NewSession, NoticeKind, Opened, Page, PagePart, PageRow,
-    PickItem, PickResult, Presentation, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
-    PromptAdornmentSpan, PromptEnv, Provider, QuestionId, QuestionReply, QueueId, QueuedInput,
-    ReasoningInfo, RegisteredHook, Result, ResumeOpts, Role, SandboxPosture, SessionCtx,
-    SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionId, SessionOps,
-    SessionRef, SessionSurfaces, Sessions, SetAutoMerge, Sheet, SlashCommand, SlashCommandEntry,
-    Spawned, StartAutoMerge, StatusContribution, StopAutoMerge, StreamItem, SwitchTo, Switched,
+    FrontendHost, FrontendServices, JobInfo, JobList, JobLog, JobState, ListFilter, Listing,
+    MergePull, ModelDelta, ModelOffers, ModelPick, ModelRequest, Moment, NewSession, NoticeKind,
+    Opened, Page, PagePart, PageRow, PickItem, PickResult, Presentation, PromptAdornment,
+    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, PromptEnv, Provider, QuestionId,
+    QuestionReply, QueueId, QueuedInput, ReadJobLog, ReasoningInfo, RegisteredHook, Result,
+    ResumeOpts, Role, SandboxPosture, SessionCtx, SessionEndAnswer, SessionEndHook,
+    SessionEndInput, SessionHandle, SessionId, SessionJobs, SessionOps, SessionRef,
+    SessionSurfaces, Sessions, SetAutoMerge, Sheet, SlashCommand, SlashCommandEntry, Spawned,
+    StartAutoMerge, StatusContribution, StopAutoMerge, StopJob, StreamItem, SwitchTo, Switched,
     TextDelta, TransientPayload, TurnReason, Warning, WatchFrom, WireRequest,
 };
 use servo_agent_testkit::{MemoryBlobs, RecordingSink, text_reply, tool_call_reply};
@@ -353,6 +356,7 @@ struct Owner {
     adornments: Vec<Arc<dyn PromptAdornment>>,
     statuses: Vec<Arc<dyn StatusContribution>>,
     auto_merge: Option<Arc<dyn AutoMerge>>,
+    known_jobs: Option<Arc<dyn SessionJobs>>,
 }
 
 impl Owner {
@@ -416,6 +420,10 @@ impl SessionSurfaces for Owner {
     fn auto_merge(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn AutoMerge>> {
         self.auto_merge.clone()
     }
+
+    fn jobs(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionJobs>> {
+        self.known_jobs.clone()
+    }
 }
 
 /// The log of a session on a disk that a test can fill.
@@ -476,8 +484,12 @@ struct Contributed {
     accounts: servo_agent_core::SpendingSources,
     /// The MCP servers of its clients, for a host that takes any.
     given: Option<servo_agent_sdk::GivenServers>,
+    /// The browser that a client can offer, for a host that takes one.
+    browser: Option<servo_agent_sdk::BrowserLink>,
     /// What looks after its pull requests.
     auto_merge: Option<Arc<dyn AutoMerge>>,
+    /// What knows its background jobs.
+    known_jobs: Option<Arc<dyn SessionJobs>>,
 }
 
 impl Host {
@@ -570,6 +582,7 @@ impl Host {
             adornments: contributed.adornments,
             statuses: contributed.statuses,
             auto_merge: contributed.auto_merge,
+            known_jobs: contributed.known_jobs,
         });
         let mut frontend = owner.frontend();
         if let Some(config) = contributed.config {
@@ -577,6 +590,9 @@ impl Host {
         }
         if let Some(given) = contributed.given {
             frontend = frontend.with_given_servers(given);
+        }
+        if let Some(browser) = contributed.browser {
+            frontend = frontend.with_browser(browser);
         }
         Self {
             cwd,
@@ -2853,6 +2869,64 @@ async fn a_session_without_auto_merge_says_so() {
         let answer = raw.call(id, method, params.clone()).await;
         assert_eq!(answer["error"]["data"]["code"], "not_available", "{answer}");
     }
+}
+
+/// Knows one job, until it is stopped.
+struct OneJob(AtomicBool);
+
+#[async_trait]
+impl SessionJobs for OneJob {
+    async fn list(&self, _: Arc<dyn SessionHandle>) -> Steered<JobList> {
+        let state = match self.0.load(Ordering::SeqCst) {
+            true => JobState::Running,
+            false => JobState::Stopped,
+        };
+        Ok(JobList::new(vec![JobInfo::new("4", "serve", state, 100)]))
+    }
+
+    async fn log(&self, _: Arc<dyn SessionHandle>, asked: ReadJobLog) -> Steered<JobLog> {
+        Ok(JobLog::new(format!("{} {:?}", asked.id, asked.lines)))
+    }
+
+    async fn stop(&self, _: Arc<dyn SessionHandle>, asked: StopJob) -> Steered<()> {
+        self.0.store(asked.id != "4", Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_client_reads_the_background_jobs_and_stops_one() {
+    let host = Host::with(Contributed {
+        known_jobs: Some(Arc::new(OneJob(AtomicBool::new(true)))),
+        ..Contributed::default()
+    });
+    let mut raw = Raw::over(host.accept());
+    raw.greet().await;
+    let known = raw.call(2, "jobs.list", serde_json::json!({})).await;
+    assert_eq!(
+        known["result"]["jobs"],
+        serde_json::json!([{"id": "4", "command": "serve", "state": "running", "started_at_ms": 100}])
+    );
+    let asked = serde_json::json!({"id": "4", "lines": 7});
+    let log = raw.call(3, "jobs.log", asked).await;
+    assert_eq!(log["result"], serde_json::json!({"text": "4 Some(7)"}));
+    let stopped = raw
+        .call(4, "jobs.stop", serde_json::json!({"id": "4"}))
+        .await;
+    assert!(stopped["result"].is_object(), "{stopped}");
+    let known = raw.call(5, "jobs.list", serde_json::json!({})).await;
+    assert_eq!(known["result"]["jobs"][0]["state"], "stopped");
+    let unread = raw.call(6, "jobs.log", serde_json::json!({})).await;
+    assert!(unread["error"].is_object(), "{unread}");
+}
+
+#[tokio::test]
+async fn a_session_without_background_jobs_says_so() {
+    let host = Host::start();
+    let mut raw = Raw::over(host.accept());
+    raw.greet().await;
+    let answer = raw.call(2, "jobs.list", serde_json::json!({})).await;
+    assert_eq!(answer["error"]["data"]["code"], "not_available", "{answer}");
 }
 
 // The socket.

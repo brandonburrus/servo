@@ -375,6 +375,7 @@ fn a_state_says_what_decides_the_commands() {
         always_refused: vec!["sudo".to_owned()],
         files_enforced: true,
         local_ports: Default::default(),
+        sites: Default::default(),
         reviewer: None,
     };
     shaped(
@@ -761,6 +762,7 @@ fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
         PagePart::Diff {
             path: "a.rs".into(),
             diff: FileDiff::Binary,
+            file: None,
         },
     ];
     shaped(

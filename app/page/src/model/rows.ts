@@ -50,6 +50,9 @@ export function orderOf(id: Servo.BlockId): number | null {
   return found ? Number(found[1]) * 4096 + Number(found[2]) : null;
 }
 
+/** The last order that a block of the event `seq` can have. */
+export const lastOf = (seq: number) => seq * 4096 + 4095;
+
 const blank = (text: string) => !text.trim();
 
 /** Whether it waits for the owner, who answers it on a card. */
@@ -81,7 +84,8 @@ export function isFolded(block: Servo.Block): boolean {
   // The command that was allowed is there itself.
   if (block.kind === "permission" || block.kind === "sandbox" || block.kind === "grant")
     return block.answer != null && block.answer !== "deny";
-  return block.folds ?? false;
+  // What the owner ran themselves is part of the conversation.
+  return block.kind !== "shell" && (block.folds ?? false);
 }
 
 export const tookOf = (block: Servo.Block): number | null =>
@@ -164,7 +168,8 @@ export function rowsOf(
     const done = run;
     run = [];
     const first = done[0];
-    if (!first) return;
+    // What was allowed is in the line of its command, and says nothing before that has ended.
+    if (!first || done.every((it) => "answer" in it.block)) return;
     // It grows at both ends, so it is open when any of it was opened.
     const isOpen = open.size > 0 && done.some((it) => open.has(idOf(it.order, true)));
     if (done.length === 1) {
@@ -212,4 +217,10 @@ export function firstNewer(rows: Row[], newest: number): number {
   const row = rows[at];
   const joins = !!row && (row.isFold || (row.kind === "block" && !!row.block.folds));
   return joins && rows[at - 1]?.isFold ? at - 1 : at;
+}
+
+/** A message as its sender typed it. A skill's command sends the words of the skill, which nobody typed. */
+export function typedIn(message: string): string {
+  const skill = /^<skill name="([^"]+)">\n[\s\S]*?\n<\/skill>(?:\n\nARGUMENTS: ([\s\S]*))?$/u.exec(message);
+  return skill ? `/${skill[1]}${skill[2] ? ` ${skill[2]}` : ""}` : message;
 }

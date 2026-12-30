@@ -155,3 +155,10 @@ export const nudge = (isWorking: boolean, pick: number) =>
 
 /** `XHigh` has two capitals, unlike its name in the config. */
 export const effortName = (level: string) => (level === "xhigh" ? "XHigh" : capital(level));
+
+/** The permission modes: their ID, name, and icon, and what each does. */
+export const MODES = [
+  ["all", "All", "shield-off", "Every command runs without a question, unless a rule asks."],
+  ["auto", "Auto", "shield-check", "A second model checks each command. Safe ones run, and it asks you about risky ones."],
+  ["manual", "Manual", "hand", "You are asked before any command that does more than read."],
+] as const;

@@ -10,7 +10,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::attention::AttentionKind;
-use crate::protocol::Excerpt;
 use crate::protocol::{
     Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
     AssistantBlock, AutomationRun, CacheTtl, ContentPart, Dialect, Escalation, FinishReason,
@@ -21,6 +20,7 @@ use crate::protocol::{
     ReviewResult, RunTerms, ServedBy, SessionSource, ToolCall, UnsentInput, Usage, Withdrawal,
     display_safe, id_type,
 };
+use crate::protocol::{Excerpt, OutsideText};
 
 id_type! {
     /// Identifies a session; also its directory name.
@@ -1082,7 +1082,7 @@ impl PromptLayout {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 13;
+pub const EVENT_SCHEMA_VERSION: u32 = 14;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1784,6 +1784,10 @@ event_payload! {
         /// Lines of files that the person selected, redacted.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         excerpts: Vec<Excerpt>,
+        /// What came with it and is not its sender's, redacted. Each is an
+        /// `outside.message` once the message is read.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        beside: Vec<OutsideText>,
         /// It was left for the turn that was running, which reads it at its next round,
         /// rather than for a turn of its own.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
@@ -2406,9 +2410,11 @@ event_payload! {
     },
     /// The owner took back a session grant, or all of them.
     GrantForgotten("grant.forgotten") {
-        /// Absent when every session grant was taken back.
+        /// Absent, as `site` is then, when every session grant was taken back.
         @serde(default, skip_serializing_if = "Option::is_none")
         port: Option<u16>,
+        @serde(default, skip_serializing_if = "Option::is_none")
+        site: Option<String>,
     },
     /// The model asked the owner a question during a bash call.
     QuestionRequested("question.requested") {

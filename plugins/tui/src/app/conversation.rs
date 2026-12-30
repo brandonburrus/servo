@@ -7,7 +7,7 @@ use servo_agent_sdk::{
     StoppedBy, Transcript, agent_answers, ended_caption, hook_caption, is_opening_text,
     memory_touches, outside_words, skill_turns, split_mentions, wake_caption,
 };
-use servo_agent_sdk::{ReasoningBlock, TextBlock};
+use servo_agent_sdk::{GrantRequest, ReasoningBlock, TextBlock};
 
 /// The headless conversation view-model of a session.
 ///
@@ -802,8 +802,21 @@ impl Conversation {
                 Self::safe_escalation(detail);
             }
             EventPayload::GrantRequested { request, agent, .. } => {
-                if let servo_agent_sdk::GrantRequest::Listen { command, .. } = request {
-                    Self::safe(command);
+                match request {
+                    GrantRequest::Listen { command, .. } => Self::safe(command),
+                    GrantRequest::Site { site, address, .. } => {
+                        Self::safe(site);
+                        Self::safe(address);
+                    }
+                    GrantRequest::Script { site, script, .. } => {
+                        Self::safe(site);
+                        Self::safe(script);
+                    }
+                    GrantRequest::Upload { site, files, .. } => {
+                        Self::safe(site);
+                        files.iter_mut().for_each(Self::safe);
+                    }
+                    _ => {}
                 }
                 if let Some(agent) = agent {
                     Self::safe(&mut agent.id);

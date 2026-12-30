@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { Conversation } from "../src/model/conversation";
 import { Desk } from "../src/model/desk";
@@ -18,8 +18,45 @@ async function begin(world: World, text: string): Promise<{ desk: Desk; it: Conv
 const ends = (it: Conversation) =>
   until("the turn ends", () => linesOf(it).at(-1)?.startsWith("end") === true);
 
+const PNG = Uint8Array.from(
+  atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (it) => it.charCodeAt(0),
+);
+
 /** The app's state against a real `servo rpc`. */
 describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
+  test("shows all that a command printed, and finds text in what is not loaded", () =>
+    inWorld(
+      [
+        { run: ["echo marmalade; seq 1 60000"] }, { text: "Counted." },
+        ...Array.from({ length: 12 }, (_, n) => [{ run: Array.from({ length: 16 }, () => "true") }, { text: `Reply ${n}` }]).flat(),
+      ],
+      async (world) => {
+        const { it } = await begin(world, "Count");
+        await ends(it);
+        const ran = it.transcript.lastBlock((one) => (one.kind === "command" ? one : undefined))!;
+        expect(ran.output!.saved).not.toBeNull();
+        const all = it.outputOf(ran.output!.saved!);
+        await all.go();
+        expect([all.problem, all.lines, all.whole.slice(0, 13), all.whole.slice(-12)]).toEqual([null, 60_001, "marmalade\n1\n2", "\n59999\n60000"]);
+        for (let n = 0; n < 12; n += 1) {
+          it.write(`Go on ${n}`);
+          it.send();
+          await until("it answers", () => linesOf(it).some((line) => line.includes(`Reply ${n}`)) && !it.isWorking && !it.sending.length);
+        }
+        const desk = await world.desk("other");
+        const again = desk.conversation(it.session!)!;
+        desk.shows(again);
+        await until("it is read", () => again.isLoaded);
+        expect(again.transcript.hasOlder).toBe(true);
+        again.find.open(Infinity, "marmalade");
+        await until("all is read", () => !again.find.isReading);
+        // The command and the start of what it printed.
+        expect([again.find.count, again.find.isCut]).toEqual([2, false]);
+        await again.loadBack(again.find.now!.order);
+        again.transcript.peek(again.find.now!.order);
+        expect(again.transcript.rows.some((row) => row.order === again.find.now!.order && row.kind === "block" && row.isOpen)).toBe(true);
+      },
+    ));
   test("starts, works, is left, and is read again", () =>
     inWorld(
       [
@@ -51,6 +88,101 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
       },
     ));
 
+  test("sends files with a message, takes them back, and shows them once they are stored", () =>
+    inWorld(
+      [{ run: ["sleep 2"] }, { text: "Seen." }, { text: "Seen too." }],
+      async (world) => {
+        writeFileSync(`${world.project}/notes.md`, "one\ntwo\nthree\n");
+        writeFileSync(`${world.home}/shot.png`, PNG);
+        const desk = await world.desk();
+        const it = desk.newConversation(await desk.add(world.project));
+        desk.shows(it);
+        const found = await it.findNames("no");
+        expect(found.files).toEqual(["notes.md"]);
+        expect((await it.numbers()).absent).toBe(true);
+
+        it.write("Compare @notes.md:2-3 with ");
+        it.attach([{ path: `${world.home}/shot.png` }, { name: "", bytes: PNG }]);
+        // It waits for the files that are still read.
+        it.send();
+        await until("it works", () => it.isWorking);
+        expect(it.draft).toBe("");
+        it.write("And @notes.md");
+        it.send("queue");
+        it.attach([{ name: "", bytes: Uint8Array.from([...PNG, 1]) }]);
+        await until("it is attached", () => it.draft === "@pasted-1.png ");
+        it.write(`${it.draft}goes too`);
+        it.send("queue");
+        await until("both wait", () => it.queue.length === 2);
+        it.takeBack(it.queue[1]!.id);
+        await until("one is back", () => it.draft === "@pasted-1.png goes too");
+        expect(it.attached.map((one) => one.tag)).toEqual(["@pasted-1.png"]);
+        it.send("queue");
+        await until("all were sent", () => linesOf(it).filter((line) => line.startsWith("user:")).length === 3);
+        await ends(it);
+
+        const said = it.transcript.rows.flatMap((row) => (row.kind === "block" && row.block.kind === "user" ? [row.block] : []));
+        expect(said[0]!.message).toBe("Compare @notes.md:2-3 with @shot.png @pasted-1.png");
+        // Both are named, so both go, also when they are the same picture.
+        expect(said.map((one) => one.attachments?.length ?? 0)).toEqual([2, 0, 1]);
+        expect(said[0]!.files?.[0]).toMatchObject({ path: "notes.md", range: { first: 2, last: 3 } });
+        expect(said[1]!.files?.[0]).toMatchObject({ path: "notes.md", lines: 3 });
+        const { blob, media_type } = said[0]!.attachments![0]!;
+        expect(it.pictures.now(blob)).toBeTruthy();
+
+        desk.leaves(it);
+        const other = await world.desk("other");
+        const again = other.conversation(it.session!)!;
+        other.shows(again);
+        await until("it is read", () => again.isLoaded);
+        const url = await again.pictures.of(blob, media_type);
+        expect(new Uint8Array(await (await fetch(url!)).arrayBuffer())).toEqual(PNG);
+      },
+    ));
+
+  test("takes any file that is dropped, from wherever it is", () =>
+    inWorld([{ text: "Seen." }], async (world) => {
+      writeFileSync(`${world.home}/my notes.md`, "one\ntwo\n");
+      writeFileSync(`${world.home}/a.zip`, new Uint8Array([80, 75, 3, 4, 0, 0]));
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      desk.shows(it);
+      it.attach([{ path: `${world.home}/my notes.md` }, { path: `${world.home}/a.zip` }]);
+      await until("they are named", () => !it.isAttaching);
+      expect(it.draft).toBe(`@"my notes.md" \`${world.home}/a.zip\` `);
+      expect(it.attached.map((one) => one.is)).toEqual(["text"]);
+      it.send();
+      await ends(it);
+      const [said] = it.transcript.rows.flatMap((row) => (row.kind === "block" && row.block.kind === "user" ? [row.block] : []));
+      expect(said!.files).toHaveLength(1);
+      expect(said!.files![0]!.path).toMatch(/^\/.*\/my notes\.md$/);
+      expect(said!.files![0]!.range).toMatchObject({ first: 1, last: 2 });
+    }));
+
+  test("gives a message back with its files when it was not sent", () =>
+    inWorld([], async (world) => {
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      desk.shows(it);
+      it.write("see ");
+      it.attach([{ path: "gone.png" }]);
+      it.send();
+      await until("it says why", () => it.notice !== null);
+      expect(it.notice!.message).toContain("gone.png");
+      expect([it.draft, it.sentCount]).toEqual(["see ", 0]);
+
+      it.attach([{ name: "", bytes: PNG }]);
+      await until("it is attached", () => it.attachedCount === 1);
+      await until("the reason is gone", () => it.notice === null);
+      it.attach([{ path: "gone.png" }]);
+      await until("it says why again", () => it.notice !== null);
+      await it.set({ model: "nobody/nothing" });
+      it.send();
+      expect(it.notice).toBeNull();
+      await until("it is back", () => it.draft === "see @pasted-1.png");
+      expect(it.attachedCount).toBe(1);
+    }));
+
   test("asks before a command, and goes on as the owner says", () =>
     inWorld(
       [{ run: ["touch made.txt"] }, { run: ["touch other.txt"] }, { text: "Fine." }],
@@ -70,6 +202,16 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
       },
       "manual",
     ));
+
+  test("takes over settings that change while it is open", () =>
+    inWorld([{ text: "Hello." }], async (world) => {
+      const { desk, it } = await begin(world, "Hello");
+      await ends(it);
+      expect(it.mode).toBe("all");
+      await desk.server.ask("config.set", { key: "permissions.mode", value: "manual" });
+      desk.takeSettings();
+      await until("its mode is the new one", () => it.mode === "manual");
+    }));
 
   test("keeps a rule as the owner changed it", () =>
     inWorld(
@@ -100,7 +242,7 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
     inWorld([{ refuse: 401 }, { refuse: 401 }, { text: "Now." }], async (world) => {
       const { it } = await begin(world, "Begin");
       await until("it fails", () => it.failed !== null);
-      expect(it.failed!.remedies).toEqual(["tryAgain"]);
+      expect(it.failed!.remedies).toEqual(["fixKey", "tryAgain"]);
       const first = it.failed!.order;
       void it.take("tryAgain");
       expect(it.failed).toBeNull();
@@ -211,9 +353,10 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
       const it = desk.newConversation(await desk.add(world.project));
       expect((await it.offers()).current).toBe("mock/scenario");
       void it.set({ mode: "manual" });
-      it.write("/help");
+      it.write("/nothing");
       it.send();
-      expect([it.draft, it.notice === null]).toEqual(["/help", false]);
+      await until("it is refused", () => it.notice !== null);
+      expect(it.draft).toBe("/nothing");
       it.write("Hello");
       desk.shows(it);
       it.send();

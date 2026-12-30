@@ -64,6 +64,7 @@ servo-agent-plugin-auto-merge = { path = "plugins/auto-merge", version = "0.26.1
 servo-agent-plugin-automations = { path = "plugins/automations", version = "0.26.1" }
 servo-agent-plugin-btw = { path = "plugins/btw", version = "0.26.1" }
 servo-agent-plugin-budgeting = { path = "plugins/budgeting", version = "0.26.1" }
+servo-agent-plugin-canvas = { path = "plugins/canvas", version = "0.26.1" }
 servo-agent-plugin-checkpoints = { path = "plugins/checkpoints", version = "0.26.1" }
 servo-agent-plugin-commands = { path = "plugins/commands", version = "0.26.1" }
 servo-agent-plugin-compaction = { path = "plugins/compaction", version = "0.26.1" }

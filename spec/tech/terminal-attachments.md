@@ -95,7 +95,7 @@ Any surface can send lines of a text file or of a change that the owner selected
 The [Mac app](mac-app.md) is to be the first. The terminal cannot select any, and shows a row such as
 `File · src/limit.rs, lines 22-26` under a message that has them.
 
-- **The surface sends what the owner saw**: `excerpts` [{`path`, `first`, `last`, `text`, `old?`}] in `send`
+- **The surface sends what the owner saw**: `excerpts` [{`path`, `first`, `last`, `text`, `old?`, `part?`}] in `send`
   and `steer`. The host opens the file only to compare, so an edit that the agent makes in the meantime does not
   change what was asked about. `old` marks lines that a change removed.
 - **The model gets a block after the text**, as for a text mention, with the line numbers:
@@ -108,10 +108,15 @@ The [Mac app](mac-app.md) is to be the first. The terminal cannot select any, an
 
   Removed lines have `version="old"` and are not compared. When the file no longer has the others where
   they were, or is gone, the block has `changed="true"`, so the model reads the file before it edits.
+- **A part of the lines can be sent**: `part` marks a `text` that holds only some of the words, such as one name, and the block has `part="true"`.
+  The numbers are those of the lines it is in. A formatted file shows its words without the marks between them, so they count as changed only when the lines no longer have
+  the same words in that order.
 - **It cannot pose as anything else.** `path` is checked as for a mention: inside the workspace,
   [readable](#which-paths-may-be-read), and without quotes, angle brackets, or line breaks. `<file` in the
   text is escaped as in a mentioned file. Nothing in it is read as a mention, and it is redacted like the
   rest of the message.
+- **A text from outside the workspace** that the owner dropped on a surface goes the same way, as all of its lines under its
+  absolute path. The host does not open the file, so it is never marked as changed. The path may not lead through a link or be protected.
 - **What reads the blocks back learns the attributes** (`mention_block`, `split_mentions`). An older Servo
   shows them as part of the file's name.
 - **The limits are those of text mentions**: 256 KiB for each and 1 MiB for a message, mentions included.

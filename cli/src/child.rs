@@ -9,6 +9,7 @@
 //! child's last reply, and the full account of what it did is in its own log.
 
 use std::collections::BTreeSet;
+use std::fs::File;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -212,6 +213,12 @@ impl ChildHost for ChildSessions {
     fn conversation(&self, session: &SessionId) -> PluginResult<StoredConversation> {
         self.store
             .conversation(session)
+            .map_err(|error| Error::Other(error.to_string()))
+    }
+
+    fn saved_output(&self, session: &SessionId, path: &str) -> PluginResult<File> {
+        self.store
+            .saved_output(session, path)
             .map_err(|error| Error::Other(error.to_string()))
     }
 }

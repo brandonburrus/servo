@@ -1,0 +1,191 @@
+import { expect, test } from "vitest";
+import type { Reply } from "../test/world";
+import { type App, inApp } from "./app";
+
+const LONG = Array.from({ length: 40 }, (_, n) => `Line ${n} of a long reply.`).join("\n\n");
+
+test("a message is sent, answered, and listed", () =>
+  inApp({ replies: [{ run: ["echo hello"] }, { text: "It says **hello**." }, { text: "Again." }] }, async (app) => {
+    await app.send("Say hello");
+    expect(await app.field()).toMatchObject({ text: "", hasFocus: true });
+    await app.says("It says hello.");
+    await app.box('nav[aria-label="Sessions"] [data-id]', "The title");
+    // The field still has the focus, so the owner can go on.
+    await app.page.type("Once more");
+    await app.click("button", "Send");
+    await app.says("Again.");
+    expect((await app.field()).text).toBe("");
+  }));
+
+test("a card is answered with one click", () =>
+  inApp({ mode: "manual", replies: [{ run: ["touch made.txt"] }, { text: "Made." }, { run: ["touch other.txt"] }, { text: "Not made." }] }, async (app) => {
+    await app.send("Make a file");
+    await app.click(".ask button", "Once");
+    await app.says("Made.");
+    await app.gone(".ask");
+    await app.send("Make another");
+    await app.click(".ask button", "No");
+    await app.gone(".ask");
+    await app.says("Not made.");
+  }));
+
+/** Note where each block of the conversation stands, at every frame. One that says `other` is not the one that is meant. */
+async function watch(app: App, other = "") {
+  await app.page.run((other: string) => {
+    const own = window as never as { moves: [frame: number, order: string, top: number][] };
+    own.moves = [];
+    let frame = 0;
+    const next = () => {
+      frame += 1;
+      requestAnimationFrame(next);
+      if (other && document.querySelector('[role="log"]')?.textContent?.includes(other)) return;
+      for (const it of document.querySelectorAll<HTMLElement>('[role="log"] [data-b]'))
+        own.moves.push([frame, it.dataset.b!, it.getBoundingClientRect().top]);
+    };
+    requestAnimationFrame(next);
+  }, other);
+  return async () => {
+    const all = await app.page.run(() => (window as never as { moves: [number, string, number][] }).moves);
+    const last = new Map<string, [frame: number, top: number]>();
+    const jumps: string[] = [];
+    let total = 0;
+    for (const [frame, order, top] of all) {
+      const was = last.get(order);
+      if (was && was[0] === frame - 1) {
+        total += Math.abs(top - was[1]);
+        if (top > was[1] + 1) jumps.push(`block ${order} went down by ${(top - was[1]).toFixed(1)} at frame ${frame}`);
+      }
+      last.set(order, [frame, top]);
+    }
+    return { jumps, total, frames: all.at(-1)?.[0] ?? 0 };
+  };
+}
+
+/** Commands that print for a moment and then go into a fold, which makes the end of the conversation shorter. */
+const WORK: Reply[] = [
+  ...Array.from({ length: 5 }, () => ({ run: ["seq 1 12; sleep 0.3"] })),
+  { thought: "Let me look at that for a moment.", text: "Step 0.", run: ["seq 1 30; sleep 0.2", "echo two"], pause: 0.01 },
+  ...Array.from({ length: 3 }, (_, n) => ({ thought: "And the next one.", run: ["seq 1 12; sleep 0.3"], text: `Step ${n + 1}.`, pause: 0.01 })),
+];
+
+test("text only moves up while Servo works", () =>
+  inApp({ replies: [{ text: LONG }, ...WORK, { text: "All done now." }] }, async (app) => {
+    await app.send("Begin");
+    await app.says("Line 39");
+    await app.box('[role="log"] .fold, [role="log"] *', "Completed");
+    await app.frames(30);
+    const seen = await watch(app);
+    await app.send("Go on");
+    await app.says("All done now.");
+    await app.frames(30);
+    const { jumps, total } = await seen();
+    expect(jumps).toEqual([]);
+    // It did follow what came.
+    expect(total).toBeGreaterThan(100);
+  }));
+
+test("a long conversation is at its end as soon as it shows", () =>
+  inApp({ replies: [{ text: LONG }, ...WORK, { text: "All done now." }, { text: "Elsewhere." }] }, async (app) => {
+    const row = 'nav[aria-label="Sessions"] [data-id]';
+    await app.send("Begin");
+    await app.says("Line 39");
+    await app.send("Go on");
+    await app.says("All done now.");
+    await app.click("button", "New");
+    await app.click('[role="menu"] .opt', "New Session");
+    await app.send("Another");
+    await app.says("Elsewhere.");
+    const isAtEnd = async (how: string, seen: Awaited<ReturnType<typeof watch>>) => {
+      await app.says("All done now.");
+      await app.frames(45);
+      const { total } = await seen();
+      expect(total, `${how}: how far all blocks moved`).toBeLessThan(2);
+      const [last, field] = [await app.box('[role="log"] p', "All done now."), await app.box(".field")];
+      expect(last.bottom, how).toBeLessThan(field.top);
+      expect(last.bottom, how).toBeGreaterThan(field.top - 200);
+    };
+    const seen = await watch(app, "Elsewhere.");
+    await app.click(`${row}[aria-current="false"]`);
+    await isAtEnd("another session", seen);
+    let again: Awaited<ReturnType<typeof watch>>;
+    await app.again(async () => { again = await watch(app); });
+    await isAtEnd("the app is opened again", again!);
+  }));
+
+test("what is read stays in place while more comes, and one click leads to the end", () =>
+  inApp({ replies: [{ text: LONG }, ...WORK, { text: "All done now." }] }, async (app) => {
+    await app.send("Begin");
+    await app.says("Line 39");
+    await app.send("Go on");
+    await app.says("Step 0.");
+    const middle = { x: 760, y: 300 };
+    for (let n = 0; n < 5; n += 1) await app.page.wheel(middle, -300);
+    await app.box("button", "Go to the end");
+    await app.frames(5);
+    const top = () => app.page.run(() => {
+      const it = [...document.querySelectorAll('[role="log"] p')].find((one) => one.textContent === "Line 20 of a long reply.");
+      return it!.getBoundingClientRect().top;
+    });
+    const before = await top();
+    await app.says("All done now.");
+    await app.frames(10);
+    expect(Math.abs((await top()) - before)).toBeLessThan(1.5);
+    await app.click("button", "Go to the end");
+    await app.gone(".toend");
+    await app.frames(60);
+    const end = await app.box('[role="log"] p', "All done now.");
+    const field = await app.box(".field");
+    expect(end.bottom).toBeLessThan(field.top);
+  }));
+
+test("finished work opens where it is, and its text can be selected", () =>
+  inApp({ replies: [{ text: LONG }, { run: ["echo marmalade", "echo two"] }, { text: "Counted them all." }] }, async (app) => {
+    await app.send("Begin");
+    await app.says("Line 39");
+    await app.send("Count");
+    await app.says("Counted them all.");
+    await app.frames(20);
+    const closed = await app.click("button.fold", "Ran 2 commands");
+    await app.box('button[aria-expanded="true"].fold', "Ran 2 commands");
+    await app.frames(30);
+    expect(Math.abs((await app.box("button.fold", "Ran 2 commands")).top - closed.top)).toBeLessThan(1.5);
+    await app.click("button.fold", "Ran 2 commands");
+    await app.frames(30);
+
+    const reply = await app.box('[role="log"] p', "Counted them all.");
+    const scroll = () => app.page.run(() => document.querySelector(".read")!.scrollTop);
+    const before = await scroll();
+    await app.page.drag({ x: reply.left + 1, y: reply.y }, { x: reply.left + 60, y: reply.y }, { x: reply.left + 400, y: reply.y });
+    expect(await app.page.run(() => getSelection()!.toString().trim())).toBe("Counted them all.");
+    expect(await scroll()).toBe(before);
+  }));
+
+test("a turn is stopped with the button and with Escape", () =>
+  inApp({ replies: [{ run: ["sleep 20"] }, { run: ["sleep 20"] }] }, async (app) => {
+    await app.send("Wait");
+    await app.click("button", "Stop the turn");
+    await app.box("button", "Send");
+    await app.until("the turn ended", () => document.querySelector<HTMLElement>('[role="log"]')!.innerText.match(/Stopped|Cancelled|Interrupted/i) !== null);
+    await app.send("Wait again");
+    await app.box("button", "Stop the turn");
+    await app.page.press("Escape");
+    await app.gone("button", "Stop the turn");
+  }));
+
+test("text is found in a conversation", () =>
+  inApp({ replies: [{ text: LONG }] }, async (app) => {
+    await app.send("Begin");
+    await app.says("Line 39");
+    app.shell.menu("find");
+    await app.box(".findb");
+    await app.page.type("Line 3 of");
+    await app.until("one is found", () => /1/.test(document.querySelector<HTMLElement>(".findb .fcount")!.innerText));
+    await app.until("it is in view", () => {
+      const it = [...document.querySelectorAll('[role="log"] p')].find((one) => one.textContent === "Line 3 of a long reply.")!.getBoundingClientRect();
+      return it.top > 50 && it.bottom < innerHeight - 100;
+    });
+    await app.page.press("Escape");
+    await app.gone(".findb");
+    await app.page.type("on");
+    expect((await app.field()).text).toBe("on");
+  }));

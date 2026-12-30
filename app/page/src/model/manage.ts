@@ -1,0 +1,413 @@
+import type * as Servo from "servo-protocol";
+import { type Ask, type Choice, askOf } from "./ask";
+import type { Desk } from "./desk";
+import { Problem } from "./server";
+import type { Item } from "./sidebar";
+import { Store } from "./store";
+import { Transcript } from "./transcript";
+
+/** A line at the bottom of the sidebar that says what was done, for a moment. */
+export interface Toast {
+  text: string;
+  act?: { name: string; does: () => void };
+}
+export interface ExportSheet {
+  is: "export";
+  ids: string[];
+  format: Servo.ExportFormat;
+  thinking: boolean;
+}
+export interface DeleteSheet {
+  is: "delete";
+  ids: string[];
+  /** What goes and what stays, once Servo has said it for each. */
+  all: Servo.Deletion[] | null;
+  /** What they cost together, when that is known. */
+  cost: number | null;
+  problem: Problem | null;
+  isBusy: boolean;
+}
+/** What the row of a session doesn't say. */
+export interface Details {
+  card: Servo.SessionCard | null;
+  /** The first question that waits, where the card says what it is about. */
+  ask: Ask | null;
+}
+
+const TOAST = 6000;
+/** How many details are read at the same time. Each reads the log of its session. */
+const AT_ONCE = 4;
+/** How long a host that was told to end may take. */
+const PATIENCE = 5000;
+/** How long Servo may still say that a session runs which was closed before. */
+const GRACE = 1500;
+/** How many of the newest blocks are looked through for a question. */
+const LOOKED_AT = 60;
+
+/** What the owner does with sessions beside working in them. */
+export class Manage extends Store {
+  toast: Toast | null = null;
+  sheet: ExportSheet | DeleteSheet | null = null;
+  /** The session whose name is being changed, and where its field is. */
+  renames: { id: string; at: "sidebar" | "all" | "title" } | null = null;
+  /** The session is not to be in view any more. The window sets this. */
+  leaves: (ids: string[]) => void = () => {};
+  /** Show a session, because its question needs more than a button. The window sets this. */
+  opens: (id: string) => void = () => {};
+
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private details = new Map<string, Details & { of: string }>();
+  private reading = new Map<string, string>();
+  private wanted: string[] = [];
+
+  constructor(private readonly desk: Desk) {
+    super();
+  }
+  private get server() {
+    return this.desk.server;
+  }
+  private nameOf = (id: string) => this.desk.item(id)?.name ?? "New session";
+
+  tell(text: string, act?: Toast["act"]) {
+    const toast: Toast = { text, ...(act ? { act } : {}) };
+    this.toast = toast;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      if (this.toast === toast) this.hush();
+    }, TOAST);
+    this.changed();
+  }
+  hush() {
+    this.toast = null;
+    this.changed();
+  }
+  fails(error: unknown) {
+    const problem = Problem.of(error);
+    this.tell([problem.message, problem.hint].filter(Boolean).join(". "));
+  }
+
+  // What changes at once
+
+  /** Show `change` now, and take it back when Servo refuses it. */
+  private async change(id: string, change: Partial<Servo.SessionRow>, call: () => Promise<unknown>): Promise<boolean> {
+    // A session that just began is not listed yet, and can be changed all the same.
+    const row = this.desk.row(id);
+    const before = row ? Object.fromEntries(Object.keys(change).map((key) => [key, row[key as keyof Servo.SessionRow]])) : {};
+    this.desk.marks(id, change);
+    try {
+      await call();
+      return true;
+    } catch (error) {
+      this.desk.marks(id, before);
+      this.fails(error);
+      return false;
+    }
+  }
+
+  pin(id: string) {
+    const pinned = !this.desk.row(id)?.pinned;
+    return this.change(id, { pinned }, () => this.server.ask("sessions.pin", { id, pinned }));
+  }
+
+  rename(id: string, at: "sidebar" | "all" | "title" = "sidebar") {
+    this.renames = { id, at };
+    this.changed();
+  }
+  /** Take the new name, or leave the old one without any. */
+  async renamed(id: string, name: string | null) {
+    if (this.renames?.id !== id) return;
+    this.renames = null;
+    this.changed();
+    const title = name?.trim();
+    if (!title || title === this.desk.row(id)?.title) return;
+    await this.change(id, { title }, async () => {
+      const kept = await this.server.ask("sessions.rename", { id, name: title });
+      this.desk.marks(id, { title: kept.title });
+    });
+  }
+
+  read(id: string) {
+    this.desk.read(id);
+  }
+  readAll() {
+    for (const it of this.desk.items()) if (it.state === "finished") this.desk.read(it.id);
+  }
+
+  stop(ids: string[]) {
+    void Promise.all(ids.map((id) => this.server.ask("sessions.stop", { id }))).catch((error) => this.fails(error));
+  }
+
+  copyId(id: string) {
+    void navigator.clipboard.writeText(id);
+    this.tell("Copied the session ID");
+  }
+
+  /** Whether it can be put away or deleted, which one that is at work can't. */
+  canGo = (it: Item) => it.state !== "working" && it.state !== "needsYou";
+
+  // Archiving
+
+  async archive(ids: string[]) {
+    const all = ids.map((id) => this.desk.item(id)).filter((it) => it && this.canGo(it) && !it.isArchived) as Item[];
+    if (!all.length) return;
+    const them = all.map((it) => it.id);
+    const text = all.length === 1 ? `Archived “${all[0]!.name}”` : `Archived ${all.length} sessions`;
+    const isShown = this.desk.view.archived;
+    let isUndone = false;
+    this.tell(text, {
+      name: "Undo", does: () => {
+        isUndone = true;
+        this.hush();
+        void this.unarchive(them);
+      },
+    });
+    if (!isShown) this.leaves(them);
+    await Promise.all(them.map((id) => this.change(id, { archived: true }, async () => {
+      await this.atRest(id, async () => isUndone || this.server.ask("sessions.archive", { id, archived: true }));
+      // Undone while it was on its way.
+      if (isUndone) await this.server.ask("sessions.archive", { id, archived: false });
+    })));
+  }
+  async unarchive(ids: string[]) {
+    await Promise.all(ids.map((id) =>
+      this.change(id, { archived: false }, () => this.server.ask("sessions.archive", { id, archived: false }))));
+  }
+
+  /** End the host of a session that has nothing to do, since one that runs can't be put away. */
+  private async release(id: string): Promise<boolean> {
+    const open = this.desk.openHere(id);
+    if (open) await open.end();
+    // Another app or terminal that shows it keeps it.
+    else if (this.desk.row(id)?.running?.surfaces === 0) await this.server.ask("sessions.stop", { id }).catch(() => {});
+    else return false;
+    return true;
+  }
+  /** Do what Servo only does with a session at rest. A host needs a moment to end, and one that was just closed to say so. */
+  private async atRest<T>(id: string, call: () => Promise<T>): Promise<T> {
+    const began = Date.now();
+    let patience = GRACE;
+    for (;;) {
+      if (await this.release(id)) patience = PATIENCE;
+      try {
+        return await call();
+      } catch (error) {
+        const { code } = Problem.of(error);
+        if (Date.now() - began > patience || code === "gone" || code === "changed") throw error;
+        await new Promise((done) => setTimeout(done, 200));
+      }
+    }
+  }
+
+  // Exporting
+
+  export(ids: string[]) {
+    this.sheet = { is: "export", ids, format: "markdown", thinking: false };
+    this.changed();
+  }
+  shape(change: Partial<Pick<ExportSheet, "format" | "thinking">>) {
+    if (this.sheet?.is !== "export") return;
+    this.sheet = { ...this.sheet, ...change };
+    this.changed();
+  }
+  shut() {
+    this.sheet = null;
+    this.changed();
+  }
+
+  async save() {
+    const { sheet } = this;
+    if (sheet?.is !== "export") return;
+    this.shut();
+    const { ids, format, thinking } = sheet;
+    const end = format === "markdown" ? "md" : "json";
+    const write = (id: string, out: string) =>
+      this.server.ask("sessions.export", { id, format, out, ...(format === "markdown" ? { thinking } : {}) });
+    try {
+      if (ids.length === 1) {
+        const out = await this.desk.host.chooseSave(`${fileOf(this.nameOf(ids[0]!))}.${end}`);
+        if (!out) return;
+        const { path } = await write(ids[0]!, out);
+        return this.tell(`Saved ${path.split("/").at(-1)}`, { name: "Show", does: () => this.desk.host.reveal(path) });
+      }
+      const folder = await this.desk.host.chooseFolder();
+      if (!folder) return;
+      const taken = new Set<string>();
+      let last = "";
+      for (const id of ids) {
+        const name = fileOf(this.nameOf(id));
+        for (let n = 1; ; n += 1) {
+          const out = `${folder}/${name}${n > 1 ? ` ${n}` : ""}.${end}`;
+          if (taken.has(out.toLowerCase())) continue;
+          try {
+            last = (await write(id, out)).path;
+            taken.add(out.toLowerCase());
+            break;
+          } catch (error) {
+            // What is there already stays.
+            if (Problem.of(error).code !== "exists" || n > 99) throw error;
+          }
+        }
+      }
+      this.tell(`Saved ${ids.length} files`, { name: "Show", does: () => this.desk.host.reveal(last) });
+    } catch (error) {
+      this.fails(error);
+    }
+  }
+
+  // Deleting
+
+  /** Ask before deleting, with what goes and what stays. */
+  delete(ids: string[]) {
+    this.sheet = { is: "delete", ids, all: null, cost: null, problem: null, isBusy: false };
+    this.changed();
+    void this.weigh(null);
+  }
+  private stands(change: Partial<DeleteSheet>) {
+    if (this.sheet?.is !== "delete") return;
+    this.sheet = { ...this.sheet, ...change };
+    this.changed();
+  }
+  private async weigh(problem: Problem | null) {
+    const { sheet } = this;
+    if (sheet?.is !== "delete") return;
+    const { ids } = sheet;
+    const isIt = () => this.sheet?.is === "delete" && this.sheet.ids === ids;
+    try {
+      const [all, cards] = await Promise.all([
+        // Servo says it only of a session that is at rest.
+        Promise.all(ids.map((id) => this.atRest(id, () => this.server.ask("sessions.deletion", { id })))),
+        Promise.all(ids.map((id) => this.server.ask("sessions.card", { id }).catch(() => null))),
+      ]);
+      if (!isIt()) return;
+      const costs = cards.map((it) => it?.cost ?? null);
+      const cost = costs.some((it) => it === null) ? null : costs.reduce<number>((sum, it) => sum + it!, 0);
+      this.stands({ all, cost, problem, isBusy: false });
+    } catch (error) {
+      if (isIt()) this.stands({ problem: Problem.of(error), isBusy: false });
+    }
+  }
+
+  async reallyDelete() {
+    const { sheet } = this;
+    if (sheet?.is !== "delete" || !sheet.all || sheet.isBusy) return;
+    this.stands({ isBusy: true });
+    const names = sheet.ids.map(this.nameOf);
+    const gone: string[] = [];
+    const notes: string[] = [];
+    try {
+      for (const agreed of sheet.all) {
+        const { left, kept } = await this.atRest(agreed.id, () => this.server.ask("sessions.delete", { agreed }));
+        gone.push(agreed.id);
+        if (left.length) notes.push("The rest of it goes when Servo starts next");
+        for (const it of kept) notes.push(`${it.place} stays: ${it.reason}`);
+      }
+      this.shut();
+      const what = names.length === 1 ? `Deleted “${names[0]}”` : `Deleted ${names.length} sessions`;
+      this.tell([what, ...new Set(notes)].join(". "));
+    } catch (error) {
+      const problem = Problem.of(error);
+      const left = sheet.ids.filter((id) => !gone.includes(id));
+      this.stands({ ids: left, all: null });
+      await this.weigh(problem.code === "changed" ? new Problem("Something changed since you were asked. Look at it again.") : problem);
+    }
+    if (gone.length) this.leaves(gone);
+    for (const id of gone) this.desk.drops(id);
+  }
+
+  // What a card says beyond the row
+
+  private keyOf(id: string): string {
+    const row = this.desk.row(id);
+    const now = row?.running;
+    return JSON.stringify([row?.updated_at, now?.state, now?.since, now?.line, now?.event?.at]);
+  }
+  known = (id: string): Details | null => this.details.get(id) ?? null;
+  /** What is known by now. It is read when it isn't, or when the session has gone on since. */
+  about(id: string): Details | null {
+    const known = this.details.get(id) ?? null;
+    if (known?.of !== this.keyOf(id) && !this.reading.has(id) && !this.wanted.includes(id)) {
+      this.wanted.push(id);
+      queueMicrotask(() => this.readNext());
+    }
+    return known;
+  }
+  private readNext() {
+    while (this.reading.size < AT_ONCE && this.wanted.length) {
+      // What was asked for last is what the owner looks at.
+      const id = this.wanted.pop()!;
+      const of = this.keyOf(id);
+      this.reading.set(id, of);
+      void this.look(id).then((it) => {
+        this.reading.delete(id);
+        this.details.set(id, { ...it, of });
+        this.changed();
+        this.readNext();
+      });
+    }
+  }
+  private async look(id: string): Promise<Details> {
+    const card = this.server.ask("sessions.card", { id }).catch(() => null);
+    const waits = this.desk.row(id)?.running?.state === "needs_you";
+    const ask = waits ? this.asks(id).catch(() => null) : null;
+    return { card: await card, ask: await ask };
+  }
+  /** The question that waits in a session, read from its log. */
+  private async asks(id: string): Promise<Ask | null> {
+    const page = await this.server.ask("sessions.read", { id, limit: LOOKED_AT });
+    const read = new Transcript(false);
+    read.show(page.blocks, !!page.older);
+    const [first] = read.waiting;
+    if (!first) return null;
+    return askOf(first, (call) => read.lastBlock((it) => (it.kind === "command" && it.call_id === call ? it : undefined)));
+  }
+
+  private models: Map<string, string> | null = null;
+  /** What people call a model. Its ID stands there until that is known. */
+  modelName(selector: string): string {
+    if (!this.models) {
+      this.models = new Map();
+      this.server.call("models.list", {}, (it) => {
+        if (it instanceof Problem) return void (this.models = null);
+        for (const one of it.providers) for (const model of one.models) if (model.display_name) this.models!.set(`${one.name}/${model.id}`, model.display_name);
+        this.changed();
+      });
+    }
+    return this.models.get(selector) ?? selector.split("/").slice(1).join("/");
+  }
+
+  /** Answer the question of a session that is not in view. */
+  async answer(id: string, choice: Choice) {
+    try {
+      const open = this.desk.openHere(id);
+      if (open) return void (await this.server.askIn(open.handle!, "answer", choice.answer));
+      // A preview is nobody being there, so what the session does when it is alone stays as it is.
+      const opening = await this.server.ask("sessions.open", { id, as: "preview" });
+      if (!("opened" in opening)) return this.opens(id);
+      const { handle } = opening.opened;
+      try {
+        await this.server.askIn(handle, "answer", choice.answer);
+      } finally {
+        this.server.call("sessions.close", { handle }, () => {});
+      }
+    } catch (error) {
+      this.fails(error);
+    }
+  }
+}
+
+/** The buttons of a question that can be answered without the rest of its card: it is one short command that hides nothing. */
+export function quickly(ask: Ask | null): { no: Choice; once: Choice } | null {
+  if (!ask?.command || ask.question || ask.warning || ask.command.length > 160 || ask.command.includes("\n")) return null;
+  // Its card marks the parts that Servo asks about, so here it has to be all of it.
+  const { length } = ask.command;
+  if (ask.marks.some((it) => it.from > 0 || it.to < length)) return null;
+  const no = ask.choices.find((it) => it.kind === "no");
+  const once = ask.choices.find((it) => it.kind === "once");
+  return no && once ? { no, once } : null;
+}
+
+/** A name for a file, from a title that can have anything in it. */
+export function fileOf(title: string): string {
+  const plain = title.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, " ").replace(/[/:\\]+/g, "-").replace(/\s+/g, " ").replace(/^[.\s]+/, "").trim();
+  return [...plain].slice(0, 80).join("").trim() || "Session";
+}

@@ -6,11 +6,17 @@ const LEAST = 56;
 const HEAD = 64;
 /** How long most of the way to the end takes, in milliseconds. */
 const GLIDE = 90;
+/** How long a row may take to open, in milliseconds. */
+const OPENS = 400;
+/** How long a conversation may take to find its height after its first rows, in milliseconds. */
+const SETTLES = 1000;
 
 export interface Reader {
   /** Fit the room again. What the owner reads stays where it is when something above it changed. */
   fit(): void;
   toEnd(): void;
+  /** Bring `it` into view, away from the edges, when it is not. The way there is one step. */
+  see(it: { getBoundingClientRect(): DOMRect }): void;
   /** Hold `row` where it is while it opens or closes, also at the end. */
   keep(row: Element): void;
   readonly isAway: boolean;
@@ -24,19 +30,31 @@ export function reader(
 ): Reader {
   const column = box.firstElementChild as HTMLElement;
   const past = column.nextElementSibling as HTMLElement;
+  /** Where the last row stands right above what covers the end. */
+  let last = 0;
+  /**
+   * Where it follows to, which only grows. When a command goes into its fold or a card closes there is less at the
+   * end, and what is read would come down again. So it stays, and what comes next fills the place.
+   */
   let end = 0;
   let most = 0;
   let follows = true;
   /** Where this put the scrolling last. Anywhere else, the owner did. */
   let mine = 0;
   let frame = 0;
+  let covered = 0;
   let width = 0;
   let view = 0;
-  let first: Element | null = null;
+  /** Until when a row that opens or closes is held, also where the view would follow the end. */
+  let kept = 0;
+  /** Until when the conversation is still being opened. It is simply at its end then, and does not go there. */
+  let settled = Infinity;
   let isOver = false;
   let isAway = false;
   let rest: ReturnType<typeof setTimeout> | undefined;
   let anchor: { row: Element; top: number } | null = null;
+  /** While it follows, the first row in view and the last row, and where they stand in the column. */
+  let seen: { row: HTMLElement; at: number }[] = [];
 
   const place = () => {
     const height = box.clientHeight;
@@ -62,14 +80,14 @@ export function reader(
     if (frame) return;
     if (matchMedia("(prefers-reduced-motion:reduce)").matches) return to(end);
     let y = box.scrollTop;
-    let last = performance.now();
+    let before = performance.now();
     const step = (now: number) => {
       frame = 0;
       if (!follows) return;
       // The browser moves it when what is above gets shorter.
       if (Math.abs(box.scrollTop - y) > 1.5) y = box.scrollTop;
-      y += (end - y) * (1 - Math.exp(-Math.max(0, now - last) / GLIDE));
-      last = now;
+      y += (end - y) * (1 - Math.exp(-Math.max(0, now - before) / GLIDE));
+      before = now;
       if (Math.abs(end - y) < 0.5) return to(end);
       box.scrollTop = y;
       mine = box.scrollTop;
@@ -80,7 +98,6 @@ export function reader(
   /** WebKit does not keep what is in view in place, so the first row that is in view is held here. */
   const hold = () => {
     anchor = null;
-    if (follows) return;
     const top = box.getBoundingClientRect().top + HEAD;
     const rows = column.children;
     let low = 0;
@@ -90,29 +107,46 @@ export function reader(
       if (rows[middle]!.getBoundingClientRect().bottom <= top) low = middle + 1;
       else high = middle;
     }
-    const row = rows[low];
-    if (row) anchor = { row, top: row.getBoundingClientRect().top };
+    const row = rows[low] as HTMLElement | undefined;
+    const end = column.lastElementChild as HTMLElement | null;
+    seen = follows && row && end ? [row, end].map((it) => ({ row: it, at: it.offsetTop })) : [];
+    if (row && !follows) anchor = { row, top: row.getBoundingClientRect().top };
+  };
+  /** How far what is read was pushed: all of it by what is above the window, or its end by a row in the middle. */
+  const pushed = () => {
+    const [top = 0, end = 0] = seen.map((it) => (it.row.isConnected ? it.row.offsetTop - it.at : 0));
+    return Math.max(top, end);
   };
   const fit = () => {
     const height = box.clientHeight;
     const under = foot();
-    const rows = column.offsetHeight - under;
+    const rows = column.offsetHeight;
     const was = box.scrollTop;
-    const old = end;
-    // Only what comes at the end glides. Another width or an older page moves everything at once.
-    const isSame = width === column.offsetWidth && view === height && first === column.firstElementChild;
-    first = column.firstElementChild;
+    const old = last;
+    // Only what comes at the end glides. Another width moves everything at once, and so does what is there at first.
+    if (settled === Infinity && column.lastElementChild) settled = performance.now() + SETTLES;
+    const isResized = width !== column.offsetWidth || view !== height || performance.now() < settled;
     width = column.offsetWidth;
     view = height;
-    end = Math.max(0, rows + under - height);
-    most = Math.max(rows - LEAST - HEAD, end);
-    past.style.height = `${Math.max(0, most + height - column.offsetHeight)}px`;
+    last = Math.max(0, rows + under - height);
+    most = Math.max(rows - LEAST - HEAD, last);
+    past.style.height = `${most + height - rows}px`;
+    // What covers the end moves already, such as a card that opens, so the text goes with it and is never under it.
+    const lifted = Math.max(0, under - covered);
+    covered = under;
     // In the room past the end it stays, until what is said reaches the end of the window.
-    if (follows || (was > end - 0.5 && was < end + 4) || (was > old && was <= end)) {
+    const isKept = performance.now() < kept;
+    if (follows || (!isKept && ((was > last - 0.5 && was < last + 4) || (was > old && was <= last)))) {
+      const by = isResized ? 0 : pushed();
+      end = follows && !isResized ? Math.min(Math.max(last, end + by), most) : last;
       follows = true;
-      if (isSame) glide();
-      else to(end);
+      if (isResized) to(end);
+      else {
+        if (by || lifted) to(Math.max(was, Math.min(was + by + lifted, end)));
+        glide();
+      }
     } else {
+      end = last;
       if (anchor?.row.isConnected) to(was + anchor.row.getBoundingClientRect().top - anchor.top);
       if (box.scrollTop > most) to(most);
     }
@@ -129,6 +163,7 @@ export function reader(
   const scrolled = () => {
     if (Math.abs(box.scrollTop - mine) > 1) {
       mine = box.scrollTop;
+      end = last;
       follows = Math.abs(box.scrollTop - end) < 4;
       wake();
     }
@@ -180,10 +215,22 @@ export function reader(
     },
     toEnd() {
       follows = true;
+      end = last;
       fit();
+    },
+    see(it) {
+      follows = false;
+      halt();
+      const at = it.getBoundingClientRect();
+      const view = box.getBoundingClientRect();
+      const height = view.height - foot();
+      if (at.top < view.top + HEAD + 50 || at.bottom > view.top + height) to(box.scrollTop + at.top - view.top - height * 0.4);
+      hold();
+      place();
     },
     keep(row) {
       follows = false;
+      kept = performance.now() + OPENS;
       halt();
       anchor = { row, top: row.getBoundingClientRect().top };
     },

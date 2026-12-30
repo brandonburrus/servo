@@ -143,13 +143,14 @@ impl ChangeSource for Turns {
         session: &dyn SessionOps,
         set: &ChangeSet,
         file: usize,
+        around: u32,
     ) -> Result<FileDiff> {
         let file = set
             .files
             .get(file)
             .cloned()
             .ok_or_else(|| Error::Invalid("there is no such file in the set".to_owned()))?;
-        on_shadow(session, move |shadow| shadow.hunks(&file))
+        on_shadow(session, move |shadow| shadow.hunks(&file, around))
             .await?
             .ok_or_else(|| Error::Other("the checkpoints were removed".to_owned()))
     }

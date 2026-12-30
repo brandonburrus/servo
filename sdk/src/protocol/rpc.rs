@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "schema")]
 use super::connection::Piece;
-use super::connection::{Call, DetailText, FoundRows, GivenServer, OnLost, Running, Tell};
+use super::connection::{
+    BlobPart, Call, DetailText, FoundRows, GivenServer, OnLost, ReadBlob, Running, Tell,
+};
+use crate::Completions;
 use crate::admin::ConfigChange;
 use crate::changes::FileDiff;
 use crate::library::{Deleted, Deletion, UsageReport};
@@ -19,13 +22,15 @@ use crate::offers::ModelOffers;
 use crate::protocol::{EmptyResult, PermissionMode, ReasoningEffort, SessionId, SessionMeta};
 use crate::providers::{
     ConfiguredProvider, ProviderAdded, ProviderChecked, ProviderChoices, ProviderRemoved,
-    ProviderSetup,
+    ProviderSetup, ReviewerChoices, SetupKey,
 };
 use crate::storage::{StorageReport, TrimReport, TrimRequest};
 use crate::view::{BlockPage, ReadBlocks};
 use crate::warning::Warning;
 
 mod agents;
+mod branches;
+mod browser;
 mod github;
 mod inspecting;
 mod library;
@@ -40,6 +45,10 @@ pub use agents::{
     AgentText, AgentWritten, DefinedAgent, DefinedAgents, DeleteAgent, ListAgents, ReadAgent,
     WriteAgent,
 };
+pub use branches::{
+    BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch,
+};
+pub use browser::{AdmitBrowser, BrowserAdmitted, BrowserRefusal, BrowserRefused, JobPort};
 pub use github::{
     CancelGitHubSignIn, GitHubCode, GitHubSignInProblem, GitHubSignedIn, GitHubStanding, GitHubVia,
     ReadGitHub, SignInToGitHub, SignOutOfGitHub,
@@ -75,10 +84,11 @@ pub use voice::{
     VoiceFile, VoiceFiles, VoiceLevel, VoiceProgress, VoiceState, VoiceText, VoiceWarned,
 };
 pub use workspaces::{
-    BranchPull, BranchPulls, ContentKind, CreateWorkspace, EntryKind, FileContent, FileEntry,
-    FileList, FilesChanged, FindFiles, FolderList, FolderRoot, FoundFiles, ListFiles, ListFolders,
-    ListPulls, ListWorkspaces, ListedFolder, NoPulls, OpenFolder, PullState, ReadFile,
-    SetWorkspace, WatchFiles, Workspace, Workspaces, WorkspacesChanged,
+    AttachFile, BranchPull, BranchPulls, ContentKind, CreateWorkspace, EntryKind, FileContent,
+    FileEntry, FileList, FileToAttach, FilesChanged, FindFiles, FindReferences, FolderList,
+    FolderRoot, FoundFiles, ListFiles, ListFolders, ListPulls, ListWorkspaces, ListedFolder,
+    NoPulls, OpenFolder, PullState, ReadFile, SetWorkspace, WatchFiles, Workspace, Workspaces,
+    WorkspacesChanged, WriteFile, WrittenFile,
 };
 
 /// The version of this protocol, which is apart from that of the session connection. It moves
@@ -153,8 +163,10 @@ methods! {
         ListSessions => "sessions.list" -> SessionList,
         WatchSessions => "sessions.watch" -> RunningSessions,
         ReadSession => "sessions.read" -> BlockPage,
+        ReadSessionBlob => "sessions.blob" -> BlobPart,
         OpenSession => "sessions.open" -> Opening,
         PresentSession => "sessions.present" -> EmptyResult,
+        TellOwner => "sessions.tell" -> EmptyResult,
         CloseSession => "sessions.close" -> EmptyResult,
         StopSession => "sessions.stop" -> EmptyResult,
         SearchSessions => "sessions.search" -> FoundSessions,
@@ -167,6 +179,7 @@ methods! {
         ReadDeletion => "sessions.deletion" -> Deletion,
         DeleteSession => "sessions.delete" -> Deleted,
         MakeProject => "sessions.make_project" -> EmptyResult,
+        MoveToWorktree => "sessions.move_to_worktree" -> MovedToWorktree,
         ExportSession => "sessions.export" -> SessionExported,
         ForkSession => "sessions.fork" -> ForkAnswer,
         ReadForkChanges => "sessions.fork_changes" -> ForkChanges,
@@ -177,6 +190,8 @@ methods! {
         ListChoices => "providers.presets" -> ProviderChoices,
         CheckProvider => "providers.check" -> ProviderChecked,
         AddProvider => "providers.add" -> ProviderAdded,
+        SetProviderKey => "providers.set_key" -> ProviderChecked,
+        ListReviewers => "providers.reviewers" -> ReviewerChoices,
         RemoveProvider => "providers.remove" -> ProviderRemoved,
         TestProvider => "providers.test" -> ProviderTested,
         ListModels => "models.list" -> ModelOffers,
@@ -185,17 +200,23 @@ methods! {
         SetWorkspace => "workspaces.set" -> EmptyResult,
         CreateWorkspace => "workspaces.create" -> FolderRoot,
         ListPulls => "workspaces.pulls" -> BranchPulls,
+        ListBranches => "workspaces.branches" -> Branches,
+        SwitchBranch => "workspaces.switch" -> Branches,
         ListOpenPulls => "pulls.list" -> OpenPulls,
         ReadPull => "pulls.read" -> PullAnswer,
+        FindReferences => "workspaces.references" -> Completions,
         ReadGitHub => "github.status" -> GitHubStanding,
         SignInToGitHub => "github.sign_in" -> GitHubCode,
         CancelGitHubSignIn => "github.cancel" -> EmptyResult,
         SignOutOfGitHub => "github.sign_out" -> EmptyResult,
         ListFolders => "folders.list" -> FolderList,
         OpenFolder => "folders.open" -> FolderRoot,
+        TrustFolder => "folders.trust" -> FolderTrust,
         ListFiles => "files.list" -> FileList,
         FindFiles => "files.find" -> FoundFiles,
         ReadFile => "files.read" -> FileContent,
+        WriteFile => "files.write" -> WrittenFile,
+        AttachFile => "files.attach" -> FileToAttach,
         WatchFiles => "files.watch" -> EmptyResult,
         ListSettings => "config.list" -> Settings,
         ReadAppSettings => "config.app" -> AppSettings,
@@ -218,6 +239,7 @@ methods! {
         StartVoice => "voice.start" -> EmptyResult,
         StopVoice => "voice.stop" -> EmptyResult,
         CancelVoice => "voice.cancel" -> EmptyResult,
+        AdmitBrowser => "browser.proxy" -> BrowserAdmitted,
         ListAgents => "agents.list" -> DefinedAgents,
         ReadAgent => "agents.read" -> AgentText,
         WriteAgent => "agents.write" -> AgentWritten,
@@ -247,6 +269,7 @@ methods! {
         FilesChanged => "files.changed",
         GitHubSignedIn => "github.signed_in",
         McpSignedIn => "mcp.signed_in",
+        BrowserRefused => "browser.refused",
         VoiceProgress => "voice.progress",
         VoiceText => "voice.text",
         VoiceLevel => "voice.level",
@@ -336,6 +359,9 @@ pub struct Welcome {
     pub version: String,
     /// The folder of Servo's files on the machine it runs on.
     pub home: PathBuf,
+    /// The home folder of whoever it runs for, which `~` stands for, when it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_home: Option<PathBuf>,
 }
 
 impl Welcome {
@@ -345,8 +371,11 @@ impl Welcome {
             protocol: PROTOCOL,
             version: version.into(),
             home,
+            user_home: None,
         }
     }
+
+    with_fields!(with_user_home => user_home: Option<PathBuf>);
 }
 
 /// The app goes on purpose: the end of its input after this leaves every session as
@@ -652,6 +681,10 @@ pub struct OpenSession {
     /// [`GiveServers`](super::connection::GiveServers).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_servers: Option<Vec<GivenServer>>,
+    /// Whether this app has a browser for the model, for a host that starts for this. The app
+    /// offers it to each host too, with [`OfferBrowser`](super::connection::OfferBrowser).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub browser: bool,
 }
 
 impl OpenSession {
@@ -663,6 +696,7 @@ impl OpenSession {
             on_lost: None,
             answers: Answers::default(),
             mcp_servers: None,
+            browser: false,
         }
     }
 
@@ -671,6 +705,7 @@ impl OpenSession {
         with_on_lost => on_lost: Option<OnLost>,
         with_answers => answers: Answers,
         with_mcp_servers => mcp_servers: Option<Vec<GivenServer>>,
+        with_browser => browser: bool,
     );
 }
 
@@ -704,6 +739,10 @@ pub struct StartSession {
     pub mode: Option<PermissionMode>,
     #[serde(default)]
     pub worktree: WorktreeChoice,
+    /// The branch or commit that a new worktree starts from, which is where the folder's
+    /// checkout is when nothing is said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 impl StartSession {
@@ -729,6 +768,7 @@ impl StartSession {
         with_effort => effort: Option<ReasoningEffort>,
         with_mode => mode: Option<PermissionMode>,
         with_worktree => worktree: WorktreeChoice,
+        with_base => base: Option<String>,
     );
 }
 
@@ -766,6 +806,22 @@ impl PresentSession {
             shown,
             in_view,
         }
+    }
+}
+
+/// Say whether this app tells the owner what the sessions want of them while they look elsewhere.
+/// While any app does, no session shows a notification of the system.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TellOwner {
+    pub on: bool,
+}
+
+impl TellOwner {
+    #[must_use]
+    pub fn new(on: bool) -> Self {
+        Self { on }
     }
 }
 
@@ -877,7 +933,8 @@ pub struct TrustNeed {
     /// Why one that seems trusted is not, such as a worktree with other files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
-    /// The files that trust covers, from the root.
+    /// The files that trust covers, from the root, and the `.mcp.json` of the folder, whose
+    /// servers wait for trust and then for an approval each.
     pub files: Vec<String>,
     /// The keys of its config that need trust.
     pub keys: Vec<String>,
@@ -907,6 +964,43 @@ impl TrustNeed {
         with_keys => keys: Vec<String>,
         with_opens_without => opens_without: bool,
     );
+}
+
+/// Settle whether the project of a folder is trusted, before any session is opened there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TrustFolder {
+    pub path: PathBuf,
+    /// What the owner said to the [`FolderTrust::needs`] of the call before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<TrustAnswer>,
+}
+
+impl TrustFolder {
+    #[must_use]
+    pub fn new(path: PathBuf) -> Self {
+        Self { path, answer: None }
+    }
+
+    with_fields!(with_answer => answer: Option<TrustAnswer>);
+}
+
+/// What came of [`TrustFolder`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FolderTrust {
+    /// What the owner has to be asked. Without it a session can be opened there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<TrustNeed>,
+}
+
+impl FolderTrust {
+    #[must_use]
+    pub fn new(needs: Option<TrustNeed>) -> Self {
+        Self { needs }
+    }
 }
 
 /// A host of another version.
@@ -992,6 +1086,24 @@ impl ReadSession {
     }
 }
 
+/// Read a file that was sent with a message of a session, without opening it, a part of at most
+/// 2 MiB at a time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadSessionBlob {
+    pub id: SessionId,
+    #[serde(flatten)]
+    pub part: ReadBlob,
+}
+
+impl ReadSessionBlob {
+    #[must_use]
+    pub fn new(id: SessionId, part: ReadBlob) -> Self {
+        Self { id, part }
+    }
+}
+
 /// End a session that runs, whether or not this app has it open.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1041,8 +1153,8 @@ impl MakeProject {
 }
 
 /// An open session goes on in another folder: a new one that got a worktree for its first
-/// message, as another session, or a chat that was made a project, under the same `id`. The
-/// handle is now that one's, and the app joins it anew.
+/// message, as another session, or a chat that was made a project or one that was moved to a
+/// worktree, under the same `id`. The handle is now that one's, and the app joins it anew.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
@@ -1176,6 +1288,47 @@ pub struct AddProvider {
 impl AddProvider {
     #[must_use]
     pub fn new(setup: ProviderSetup) -> Self {
+        Self { setup }
+    }
+}
+
+/// Give a configured provider another key, once the provider has taken it. Nothing is written
+/// when it refuses the key or does not answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SetProviderKey {
+    /// What the config calls the provider.
+    pub name: String,
+    pub key: SetupKey,
+}
+
+impl SetProviderKey {
+    #[must_use]
+    pub fn new(name: impl Into<String>, key: SetupKey) -> Self {
+        Self {
+            name: name.into(),
+            key,
+        }
+    }
+}
+
+/// List the models that could review commands in the permission mode `auto`. It writes
+/// nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ListReviewers {
+    /// The first provider, which is not added yet, with the model that new sessions will
+    /// start on. The answer then has no choices when there is nothing to choose: the config
+    /// says already how commands are allowed, or nothing can review them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<ProviderSetup>,
+}
+
+impl ListReviewers {
+    #[must_use]
+    pub fn new(setup: Option<ProviderSetup>) -> Self {
         Self { setup }
     }
 }

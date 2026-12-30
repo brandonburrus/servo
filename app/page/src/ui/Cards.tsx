@@ -18,8 +18,8 @@ const Shell = ({ name, title, why, count, skip, children }: {
     className="glass ask" aria-label={name}
     style={{ margin: "0 0 8px", boxSizing: "border-box", borderRadius: 24, padding: "16px 16px 14px", display: "flex", flexDirection: "column", gap: 12 }}
   >
-    <div style={{ padding: "0 4px", display: "flex", flexDirection: "column", gap: 2, position: "relative" }}>
-      <span style={{ position: "absolute", right: -4, top: -3, display: "flex", alignItems: "center", color: "var(--dim)", fontSize: 12 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 2, position: "relative" }}>
+      <span style={{ position: "absolute", right: 0, top: -3, display: "flex", alignItems: "center", color: "var(--dim)", fontSize: 12 }}>
         {(count ?? 1) > 1 && <span style={{ padding: "0 8px", lineHeight: "28px" }}>1 of {count}</span>}
         {skip && <button type="button" className="tx" title="Tell the model that you don't answer" onClick={once(skip)}>Skip</button>}
       </span>
@@ -95,7 +95,7 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
         name="Servo is asking" title={ask.title} why={ask.reasons} count={count}
         skip={question && (() => at.decline(question))}
       >
-        {ask.warning && <span style={{ padding: "0 4px", color: "var(--need)", lineHeight: "19px" }}>{ask.warning}</span>}
+        {ask.warning && <span style={{ color: "var(--need)", lineHeight: "19px" }}>{ask.warning}</span>}
         {ask.page && <Paper text={ask.page} marks={ask.marks} isPage />}
         {ask.command && <Paper text={ask.command} marks={ask.page ? [] : ask.marks} />}
         {ask.ports && <div className="ports"><span>{ask.ports.map((it) => <b key={it}>localhost:{it}</b>)}</span></div>}
@@ -210,7 +210,10 @@ export function NeedCard({ at, need }: { at: Conversation; need: Servo.Need }) {
       );
     }
     case "provider":
-      return card("No model is set up yet", "Run `servo` in a terminal once to choose a provider and a model.", again);
+      return card(
+        "No model is set up yet", "Choose who runs your models, and which one you start with.",
+        <>{cancel}<span style={{ flex: 1 }} />{go("Set up a model…", () => at.setUp())}</>,
+      );
     case "stop_old":
       return card(
         `This session runs with Servo ${spelled(need.version)}`,

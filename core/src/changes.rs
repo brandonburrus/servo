@@ -92,6 +92,7 @@ impl ChangeSources {
         session: &dyn SessionOps,
         set: &ChangeSet,
         file: usize,
+        around: u32,
     ) -> Result<FileDiff> {
         if file >= set.files.len() {
             return Err(Error::Invalid(
@@ -99,7 +100,7 @@ impl ChangeSources {
             ));
         }
         let source = self.of(session, &set.view).await?;
-        guarded(source.hunks(session, set, file)).await?
+        guarded(source.hunks(session, set, file, around)).await?
     }
 
     async fn of(

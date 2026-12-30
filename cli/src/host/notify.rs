@@ -1,13 +1,14 @@
 //! Telling the owner about a session that no terminal shows: in its host's file, where other
 //! terminals find it, and by a notification of the system.
 
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use servo_agent_core::host::{HostNews, NewsKind};
+use servo_agent_core::host::{HostNews, NewsKind, Teller};
 use servo_agent_sdk::{
     AttentionKind, EventPayload, Notifications, OwnerNotice, OwnerNotices, RunTells, SessionHandle,
     TransientPayload,
@@ -36,10 +37,12 @@ pub(super) struct Telling {
     news: Option<HostNews>,
     /// The notifications that are on their way.
     sending: JoinSet<()>,
+    /// Where an app says that it tells the owner in place of the host.
+    home: PathBuf,
 }
 
 impl Telling {
-    pub(super) fn new(by: Option<Arc<dyn Notify>>, of: Notifications) -> Self {
+    pub(super) fn new(by: Option<Arc<dyn Notify>>, of: Notifications, home: &Path) -> Self {
         Self {
             by,
             of,
@@ -48,6 +51,7 @@ impl Telling {
             notices: OwnerNotices::default(),
             news: None,
             sending: JoinSet::new(),
+            home: home.to_path_buf(),
         }
     }
 
@@ -75,8 +79,14 @@ impl Telling {
         }
     }
 
-    /// Take in something that happened in `session` while no surface showed it.
-    pub(super) fn happened(&mut self, session: &dyn SessionHandle, what: &TransientPayload) {
+    /// Take in something that happened in `session` while its owner did not have it in view. A
+    /// surface that is `shown` tells them itself.
+    pub(super) fn happened(
+        &mut self,
+        session: &dyn SessionHandle,
+        what: &TransientPayload,
+        shown: bool,
+    ) {
         let of = match self.run {
             Some((tells, _)) => told_of(self.of, tells),
             None => self.of,
@@ -96,8 +106,10 @@ impl Telling {
             kind,
             line: notice.line.clone(),
         });
-        let due = self.notices.take_in(notice, Instant::now());
-        self.send(session, due);
+        if !shown {
+            let due = self.notices.take_in(notice, Instant::now());
+            self.send(session, due);
+        }
     }
 
     /// `what` as an error, when it says that the work is over, and the workflow that it was for
@@ -120,11 +132,19 @@ impl Telling {
         })
     }
 
-    /// What the host's file has to say of it. A surface that shows `session` says it itself.
-    pub(super) fn news(&mut self, session: &dyn SessionHandle, shown: bool) -> Option<HostNews> {
+    /// What the host's file has to say of it, until the owner has `session` `in_view`. A
+    /// surface that is `shown` tells them itself.
+    pub(super) fn news(
+        &mut self,
+        session: &dyn SessionHandle,
+        shown: bool,
+        in_view: bool,
+    ) -> Option<HostNews> {
+        if in_view {
+            self.news = None;
+        }
         if shown {
             self.notices.seen();
-            self.news = None;
         } else {
             let due = self.notices.due(Instant::now());
             self.send(session, due);
@@ -145,8 +165,13 @@ impl Telling {
         };
         let title = session.title().map(|title| session.redact_text(&title));
         let (by, title) = (Arc::clone(by), OwnerNotice::heading(title.as_deref()));
-        self.sending
-            .spawn(async move { by.notify(&title, &notice.line).await });
+        let home = self.home.clone();
+        self.sending.spawn(async move {
+            let by_app = tokio::task::spawn_blocking(move || Teller::is_there(&home)).await;
+            if !by_app.unwrap_or(false) {
+                by.notify(&title, &notice.line).await;
+            }
+        });
     }
 }
 

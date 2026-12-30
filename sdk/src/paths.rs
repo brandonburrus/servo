@@ -98,6 +98,9 @@ pub const PLUGIN_STATE_DIR: &str = "plugins";
 /// Per-session temporary directory.
 pub const SESSION_TMP_DIR: &str = "tmp";
 
+/// What the browser of the Mac app keeps, such as sign-ins.
+pub const BROWSER_DIR: &str = "browser";
+
 /// Session index file.
 pub const META_FILE: &str = "meta.json";
 /// Session event log.
@@ -135,6 +138,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     "automations/log",
     AUTOMATIONS_CHECKS,
     PACKAGES_DATA_DIR,
+    BROWSER_DIR,
 ];
 
 /// Entries under the servo home that a sandboxed command can read and never write, whatever it

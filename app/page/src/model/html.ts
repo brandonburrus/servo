@@ -4,8 +4,8 @@ type Position = NonNullable<Root["position"]>;
 
 /** The HTML that GitHub lets a text have, as far as it means something here. Any other tag stays text. */
 const INLINE = [
-  "a", "abbr", "b", "br", "cite", "code", "del", "dfn", "em", "i", "img", "ins", "kbd", "mark", "q", "s", "samp",
-  "small", "span", "strike", "strong", "sub", "sup", "tt", "u", "var", "wbr",
+  "a", "abbr", "b", "br", "cite", "code", "del", "dfn", "em", "i", "img", "ins", "kbd", "mark", "picture", "q", "s", "samp",
+  "small", "source", "span", "strike", "strong", "sub", "sup", "tt", "u", "var", "wbr",
 ] as const;
 const BLOCK = [
   "blockquote", "caption", "center", "dd", "details", "div", "dl", "dt", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li",
@@ -14,13 +14,13 @@ const BLOCK = [
 export type TagName = (typeof INLINE)[number] | (typeof BLOCK)[number];
 const inline = new Set<string>(INLINE);
 const known = new Set<string>([...INLINE, ...BLOCK]);
-const EMPTY = new Set(["br", "hr", "img", "wbr"]);
+const EMPTY = new Set(["br", "hr", "img", "source", "wbr"]);
 /** What an open one of these ends, as HTML has it. */
 const ENDS: Record<string, string[]> = {
   li: ["li"], p: ["p"], tr: ["tr"], td: ["td", "th"], th: ["td", "th"], dt: ["dt", "dd"], dd: ["dt", "dd"],
 };
 /** Spaces between the parts of these are nothing. */
-const PARTS = new Set(["dl", "ol", "table", "tbody", "tfoot", "thead", "tr", "ul"]);
+const PARTS = new Set(["dl", "ol", "picture", "table", "tbody", "tfoot", "thead", "tr", "ul"]);
 /** Nobody nests deeper on purpose, and drawing it takes stack. */
 const DEEPEST = 40;
 
@@ -33,6 +33,11 @@ export interface Tag {
   align?: "center" | "right";
   isOpen?: boolean;
   start?: number;
+  /** Of a picture, in points or as a part of what it is in. */
+  width?: string;
+  height?: string;
+  /** The look of the app that a picture is for. */
+  look?: "dark" | "light";
   children: (RootContent | PhrasingContent)[];
   position?: Position | undefined;
 }
@@ -98,6 +103,9 @@ function nested(children: Any[], decode: (text: string) => string): Any[] {
     const say = (text: string) => {
       // A new line between two tags is only how they were written.
       const isBetween = text.includes("\n") && !text.trim() && open.at(-1)?.name !== "pre";
+      const before = (open.at(-1)?.children ?? out).at(-1);
+      // It keeps two pictures or links apart, though.
+      if (isBetween && before && isPhrase(before) && !(before.type === "tag" && before.name === "br")) put({ type: "text", value: " ", position });
       if (text && !isBetween) put({ type: "text", value: decode(text), position });
     };
     let read = 0;
@@ -136,6 +144,19 @@ function attributes(text: string, decode: (text: string) => string): Partial<Tag
       case "align": if (value === "center" || value === "right") out.align = value; break;
       case "open": out.isOpen = true; break;
       case "start": if (/^\d{1,9}$/.test(value)) out.start = Number(value); break;
+      // The first is what the picture is by itself, and the others are for other screens.
+      case "srcset": out.href ??= value.trim().split(/[\s,]/)[0]!; break;
+      case "media": {
+        const look = /^\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)$/i.exec(value.trim())?.[1]?.toLowerCase();
+        if (look) out.look = look as "dark" | "light";
+        break;
+      }
+      case "width":
+      case "height": {
+        const size = /^(\d{1,4})(px|%)?$/.exec(value.trim());
+        if (size) out[name!.toLowerCase() as "width" | "height"] = `${size[1]}${size[2] ?? "px"}`;
+        break;
+      }
       default:
     }
   }

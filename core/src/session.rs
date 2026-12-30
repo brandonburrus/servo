@@ -21,11 +21,11 @@ use servo_agent_sdk::{
     Allowance, AllowedBy, AssistantBlock, AutomationRun, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
     CommittedPayload, ContentPart, DefaultTimeout, EventPayload, FinishReason, HookPoint, Message,
     ModelDelta, ModelReply, ModelRequest, MsgId, NameSource, OpeningText, OutputAnnotation,
-    PERMISSIONS_ID, PluginRef, PromptPart, PromptReport, PromptSize, ProviderOpaque, QueueId,
-    ReapOutcome, ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo,
-    SessionSource, Sha256Hex, ShellRecord, StopKind, StoppedBy, ToolCall, ToolCallDelta,
-    ToolDefinition, Transcript, TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage,
-    WakeTrigger, Warning, Withdrawal,
+    OutsideText, PERMISSIONS_ID, PluginRef, PromptPart, PromptReport, PromptSize, ProviderOpaque,
+    QueueId, ReapOutcome, ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId,
+    SessionInfo, SessionSource, Sha256Hex, ShellRecord, StopKind, StoppedBy, ToolCall,
+    ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry, TransientPayload, TurnId,
+    TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
 };
 use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
@@ -4563,6 +4563,9 @@ impl Session {
                 queue_id,
                 input.from,
             );
+            for OutsideText { from, text, .. } in input.beside {
+                self.record_user_message(text, Vec::new(), None, true, None, None, Some(from));
+            }
             self.note_names(notes, manuals, true);
             self.tell_of_hosted_work(true);
             self.tell_after(said, true);
