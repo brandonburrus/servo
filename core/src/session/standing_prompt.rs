@@ -15,7 +15,7 @@ use super::{JOB_COMMAND, Session, SessionSettings, blob_ref};
 use crate::config::CacheMode;
 use crate::hash::sha256_hex;
 use crate::prompt::changes::difference;
-use crate::prompt::{CORE_INDEX, Prompt};
+use crate::prompt::{CORE_INDEX, IndexEntry, Prompt};
 
 /// What the model was told of the prompt, and what it would be told by a new one.
 pub(super) struct StandingPrompt {
@@ -210,6 +210,24 @@ fn offers_jobs<'a>(parts: impl IntoIterator<Item = &'a PromptPart>) -> bool {
 }
 
 impl Session {
+    /// Have the commands that came to be there since the last request, and have the prompt
+    /// say so when it is written anew.
+    pub(super) fn take_in_commands(&mut self) {
+        // A copy asks with what the session it was cut from knows.
+        if self.beside.is_some() {
+            return;
+        }
+        let Some(dispatcher) = &self.settings.dispatcher else {
+            return;
+        };
+        for (spec, is_there) in dispatcher.take_in() {
+            if !spec.unlisted {
+                let entry = IndexEntry::new(spec.name.clone(), spec.one_line_summary());
+                self.standing.fresh.lists(&entry, is_there);
+            }
+        }
+    }
+
     /// Have the model know what the prompt would say if it was written now. `steered`
     /// says that a turn is running.
     pub(super) fn settle_prompt(&mut self, steered: bool) {

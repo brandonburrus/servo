@@ -13,8 +13,10 @@ import { MenuItem, useMenuKeys } from "./RowMenu";
 
 /** So long after something happened the place of the page can still move, as when the panel slides. */
 const MOVES_FOR = 500;
-/** What covers the page waits at most so long for a picture of it. */
-const PICTURE_WITHIN = 150;
+/** What covers the page waits at most so long for a picture of it. A large page needs a while. */
+const PICTURE_WITHIN = 1000;
+/** So long after its place was given back the page is surely there. */
+const BACK_WITHIN = 250;
 /** Far from any window. A view that is hidden instead can't be drawn. */
 const OUT_OF_SIGHT = -30_000;
 
@@ -37,7 +39,7 @@ export function Web({ at, browser, host, isInView, isWide, flipWide }: {
           {browser.leaves.map((it) => (
             <span key={it.id} className={`tmt ${it === shown ? "on" : ""}`}>
               <button type="button" className="tbn" aria-pressed={it === shown} onClick={() => browser.pick(it)}>
-                <Ui of="globe" size={13} color="var(--dim)" /><span className="cut">{spelled(it.name)}</span>
+                <SiteIcon of={it.tab?.icon ?? null} /><span className="cut">{spelled(it.name)}</span>
               </button>
               <button type="button" className="tbx" aria-label={`Close ${spelled(it.name)}`} onClick={() => browser.close(it)}><Icon of="X" /></button>
             </span>
@@ -162,46 +164,79 @@ function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | nu
   if (leaf && tab?.did) {
     return { ...(at.isWorking ? { icon: "spin" as const } : {}), says: `Servo ${spelled(tab.did).replace(/^\w/, (it) => it.toLowerCase()).replace(/"([^"]*)"/g, "“$1”")}`, acts: [["Take over", () => browser.take(leaf)]] };
   }
-  if (browser.waitsForReload) return { says: "Servo can use the browser here once the session has read its settings again", acts: [["Reload", () => at.run("reload")]] };
   return null;
 }
 
-/** The place of the page. Its view lies over the app, so it goes away while something else is to be seen there. */
+/** Once what was drawn last is on the screen. */
+const afterPaint = (then: () => void) => requestAnimationFrame(() => requestAnimationFrame(then));
+
+/**
+ * The place of the page. Its view lies over the app, so while something else is to be seen there a picture of
+ * the page is here and the page itself is drawn where nobody sees it. One of the two is always on the screen:
+ * the page goes only once its picture was painted, and the picture only once the page is back. The view is not
+ * hidden for that, because one that is shown again has nothing in it until it is drawn.
+ */
 function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser: Browser; leaf: Leaf | null; isInView: boolean; tool: Tool | null }) {
   const own = useRef<HTMLDivElement>(null);
   const [picture, setPicture] = useState<ImageBitmap | null>(null);
   const hasPage = !!leaf?.view && !!leaf.address && !leaf.hasCrashed && !leaf.problem;
   const view = leaf?.view ?? null;
-  // While the owner marks something, a picture of the page is here and the page is drawn where nobody sees it.
-  const [isAway, setAway] = useState(false);
-  const goes = !!tool && isAway;
-  useEffect(() => setAway(false), [tool === null, leaf, view]);
+  // What is marked on, for a moment longer than the owner marks something.
+  const [marked, setMarked] = useState<{ leaf: Leaf; tool: Tool } | null>(null);
+  const [isDrawn, setDrawn] = useState(false);
+  const marks = !hasPage || !isInView ? null : tool ?? (marked?.leaf === leaf ? marked!.tool : null);
+  useEffect(() => {
+    if (tool && leaf) return setMarked({ leaf, tool });
+    const timer = window.setTimeout(() => setMarked(null), BACK_WITHIN);
+    return () => window.clearTimeout(timer);
+  }, [leaf, tool]);
+  useEffect(() => setDrawn(false), [tool === null, leaf, view]);
+  const goes = !!tool && isDrawn;
+  const wants = useRef({ goes, isInView, hasPage });
+  wants.current = { goes, isInView, hasPage };
+  const looks = useRef<() => void>(() => {});
 
   useLayoutEffect(() => {
     if (!leaf || !view) return;
     const div = own.current!;
     let last = "";
-    let isCovered = false;
-    // A view that is hidden can't be drawn, so it goes away only once its picture is there.
-    let isHeld = false;
-    let hold = 0;
-    const lets = () => {
-      window.clearTimeout(hold);
-      isHeld = false;
-      look();
+    let is: "here" | "leaving" | "away" = "here";
+    let turn = 0;
+    let timer = 0;
+    const leaves = (tab: NonNullable<Leaf["tab"]>) => {
+      const mine = (turn += 1);
+      const away = () => {
+        if (mine !== turn || is !== "leaving") return;
+        window.clearTimeout(timer);
+        is = "away";
+        look();
+      };
+      is = "leaving";
+      window.clearTimeout(timer);
+      timer = window.setTimeout(away, PICTURE_WITHIN);
+      void tab.picture().then(createImageBitmap).then((it) => {
+        if (mine !== turn) return it.close();
+        setPicture(it);
+        afterPaint(away);
+      }, () => {});
+    };
+    const comes = () => {
+      is = "here";
+      const mine = (turn += 1);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => mine === turn && setPicture(null), BACK_WITHIN);
     };
     const look = () => {
+      const { goes, isInView, hasPage } = wants.current;
       const { left: x, top: y, width, height } = div.getBoundingClientRect();
-      const covers = !goes && isInView && hasPage && isUnder(div, x, y, width, height);
-      if (covers && !isCovered && leaf.tab) {
-        isHeld = true;
-        hold = window.setTimeout(lets, PICTURE_WITHIN);
-        void leaf.tab.picture().then(createImageBitmap).then((it) => (isCovered ? setPicture(it) : it.close()), () => {}).then(() => isHeld && lets());
-      }
-      if (!covers && isCovered) setPicture(null);
-      isCovered = covers;
+      const isCovered = !goes && isInView && hasPage && isUnder(div, x, y, width, height);
+      if (isCovered && is === "here" && leaf.tab) leaves(leaf.tab);
+      if (!isCovered && is !== "here") comes();
       const zoom = zoomAt(div);
-      const place = { x: goes ? OUT_OF_SIGHT : x * zoom, y: y * zoom, width: width * zoom, height: height * zoom, is_shown: isInView && hasPage && (!covers || isHeld) && width > 0 && height > 0 };
+      const place = {
+        x: goes || is === "away" ? OUT_OF_SIGHT : x * zoom, y: y * zoom, width: width * zoom, height: height * zoom,
+        is_shown: isInView && hasPage && width > 0 && height > 0,
+      };
       const now = JSON.stringify(place);
       if (now !== last) browser.place(leaf, place);
       last = now;
@@ -216,7 +251,12 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
       until = performance.now() + MOVES_FOR;
       if (!frame) frame = requestAnimationFrame(follows);
     };
+    look();
     stirs();
+    looks.current = () => {
+      look();
+      stirs();
+    };
     const sizes = new ResizeObserver(stirs);
     sizes.observe(div);
     // What opens over it, such as a menu or a dialog, is added to the page or changes a class.
@@ -224,8 +264,9 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
     changes.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "open", "style"] });
     window.addEventListener("resize", stirs);
     return () => {
-      isCovered = isHeld = false;
-      window.clearTimeout(hold);
+      turn += 1;
+      looks.current = () => {};
+      window.clearTimeout(timer);
       cancelAnimationFrame(frame);
       sizes.disconnect();
       changes.disconnect();
@@ -233,11 +274,12 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
       browser.place(leaf, { x: 0, y: 0, width: 800, height: 600, is_shown: false });
       setPicture(null);
     };
-  }, [browser, leaf, view, hasPage, isInView, goes]);
+  }, [browser, leaf, view]);
+  useLayoutEffect(() => looks.current(), [hasPage, isInView, goes]);
 
   return (
     <div ref={own} className="scroll wscr">
-      {hasPage && tool && isInView ? <Marking key={leaf!.id} at={at} browser={browser} leaf={leaf!} tool={tool} isReady={() => setAway(true)} />
+      {marks ? <Marking key={leaf!.id} at={at} browser={browser} leaf={leaf!} tool={marks} isReady={() => afterPaint(() => setDrawn(true))} />
       : hasPage ? picture && <Picture of={picture} />
       : leaf?.hasCrashed ? <Says text="This page crashed" act="Load it again" press={() => void browser.steps("reload")} />
       : leaf?.problem ? <Says text={spelled(leaf.problem)} {...(leaf.address ? { act: "Try again", press: () => void browser.goes(leaf.address) } : {})} />
@@ -262,6 +304,19 @@ const Says = ({ text, act, press }: { text: string; act?: string; press?: () => 
     {act && <button type="button" className="ch sml" onClick={press}>{act}</button>}
   </div>
 );
+
+/** The icon that a site gives itself, or a globe. */
+function SiteIcon({ of }: { of: Blob | null }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const made = of && URL.createObjectURL(of);
+    setUrl(made);
+    return () => {
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [of]);
+  return url ? <img className="wfav" src={url} alt="" onError={() => setUrl(null)} /> : <Ui of="globe" size={13} color="var(--dim)" />;
+}
 
 /** What there is to open. */
 function Start({ browser }: { browser: Browser }) {

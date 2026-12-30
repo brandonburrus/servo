@@ -11,23 +11,6 @@ use crate::protocol::{GrantDecision, GrantRequest};
 #[non_exhaustive]
 pub struct OfferBrowser {}
 
-/// The answer to an [`OfferBrowser`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct BrowserOffered {
-    /// The session was started without one, so the model has the command only once the session
-    /// loads its settings again.
-    pub waits_for_reload: bool,
-}
-
-impl BrowserOffered {
-    #[must_use]
-    pub fn new(waits_for_reload: bool) -> Self {
-        Self { waits_for_reload }
-    }
-}
-
 /// Run one `browser` command in the browser of this client.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

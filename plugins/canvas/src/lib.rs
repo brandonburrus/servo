@@ -2,7 +2,7 @@
 //!
 //! It has the `browser` command, which passes each line to the browser of the Servo app that
 //! has the session open. The app reads the line and does what it says, and the session asks
-//! its owner about each site. Without an app that offers a browser there is no command.
+//! its owner about each site. The command comes and goes with the app.
 
 mod browser;
 mod pages;
@@ -38,9 +38,7 @@ impl Plugin for Canvas {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
-        if let Some(link) = config.host().extension::<BrowserLink>()
-            && link.is_offered()
-        {
+        if let Some(link) = config.host().extension::<BrowserLink>() {
             registry.command(Arc::new(BrowserCommand(link.clone())));
         }
         Ok(())

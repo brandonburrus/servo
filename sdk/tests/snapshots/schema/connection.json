@@ -1833,19 +1833,6 @@
       ],
       "type": "object"
     },
-    "BrowserOffered": {
-      "description": "The answer to an [`OfferBrowser`].",
-      "properties": {
-        "waits_for_reload": {
-          "description": "The session was started without one, so the model has the command only once the session\nloads its settings again.",
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "waits_for_reload"
-      ],
-      "type": "object"
-    },
     "BrowserRow": {
       "description": "One row.",
       "properties": {
@@ -16930,7 +16917,7 @@
         "$ref": "#/$defs/OfferBrowser"
       },
       "reply": {
-        "$ref": "#/$defs/BrowserOffered"
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "browser.run": {

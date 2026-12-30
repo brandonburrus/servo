@@ -71,7 +71,7 @@ fn session() -> Option<Arc<dyn SessionOps>> {
     })))
 }
 
-async fn commands(host: HostContext) -> Vec<String> {
+async fn commands(host: HostContext) -> Vec<(String, bool)> {
     let mut registry = Registry::new(ID);
     let config = PluginConfig::default().with_host(host);
     let plugin = plugin();
@@ -83,7 +83,7 @@ async fn commands(host: HostContext) -> Vec<String> {
     there
         .commands()
         .iter()
-        .map(|it| it.spec().name.clone())
+        .map(|it| (it.spec().name.clone(), it.available()))
         .collect()
 }
 
@@ -91,15 +91,15 @@ async fn commands(host: HostContext) -> Vec<String> {
 async fn the_command_is_there_only_when_an_app_offers_a_browser() {
     assert!(commands(HostContext::new()).await.is_empty());
     let none = HostContext::new().with_extension(BrowserLink::default());
-    assert!(commands(none).await.is_empty());
+    assert_eq!(commands(none).await, [("browser".to_owned(), false)]);
     let offered = HostContext::new().with_extension(BrowserLink::offered());
-    assert_eq!(commands(offered).await, ["browser"]);
+    assert_eq!(commands(offered).await, [("browser".to_owned(), true)]);
 }
 
 #[tokio::test]
 async fn a_line_goes_to_the_app_as_it_is_and_so_does_what_it_says() {
     let link = BrowserLink::offered();
-    let (_app, _) = link.attach(Arc::new(App));
+    let _app = link.attach(Arc::new(App));
     let (code, out, err) = ran(&link, session()).await;
     assert_eq!((code, err.as_str()), (2, "wrong\n"));
     assert_eq!(out, "type|e1|two words in /work\n");

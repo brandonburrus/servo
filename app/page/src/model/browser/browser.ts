@@ -74,8 +74,6 @@ export class Browser extends Store {
   shown: Leaf | null = null;
   /** The tab that the model's steps go to. */
   private driven: Leaf | null = null;
-  /** The model has the command only after the session read its settings again. */
-  waitsForReload = false;
   readonly marks = new Marks(() => {
     this.changed();
     this.at.marked();
@@ -139,15 +137,10 @@ export class Browser extends Store {
 
   /** Let the commands of the session use it. */
   offer(handle: string) {
-    this.server().callIn(handle, "browser.offer", {}, (it) => {
-      if (it instanceof Problem) return;
-      this.waitsForReload = it.waits_for_reload;
-      this.changed();
-    });
+    this.server().callIn(handle, "browser.offer", {}, () => {});
   }
 
   knows(state: Servo.State) {
-    if (state.commands && this.waitsForReload && state.commands.length) this.waitsForReload = false;
     if (!this.sites.knows(state)) return;
     // What is open may reach more now, or less.
     void this.admitAll();

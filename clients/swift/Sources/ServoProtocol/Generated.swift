@@ -2515,23 +2515,6 @@ extension Servo {
         }
     }
 
-    /// The answer to an `OfferBrowser`.
-    public struct BrowserOffered: Codable, Hashable, Sendable {
-        /// The session was started without one, so the model has the command only once the session
-        /// loads its settings again.
-        public var waitsForReload: Swift.Bool
-
-        public init(
-            waitsForReload: Swift.Bool
-        ) {
-            self.waitsForReload = waitsForReload
-        }
-
-        private enum CodingKeys: Swift.String, CodingKey {
-            case waitsForReload = "waits_for_reload"
-        }
-    }
-
     public enum BrowserRefusal: RawRepresentable, Codable, Hashable, Sendable {
         /// It is not on the list of the profile.
         case notAllowed
@@ -29229,7 +29212,7 @@ extension Servo.AskForBrowser: SessionCall {
 
 extension Servo.OfferBrowser: SessionCall {
     public static let method = "browser.offer"
-    public typealias Reply = Servo.BrowserOffered
+    public typealias Reply = Servo.EmptyResult
 }
 
 extension Servo.SetBudget: SessionCall {

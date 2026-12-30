@@ -90,7 +90,7 @@ export class SceneHost implements Host {
       case "providers.set_key": return { models: [] } satisfies Servo.ProviderChecked;
       case "providers.reviewers": return REVIEWERS;
       case "browser.proxy": return { address: "127.0.0.1:9", password: "p", profile: "scene" } satisfies Servo.BrowserAdmitted;
-      case "session.browser.offer": return { waits_for_reload: !!this.scene.waitsForReload } satisfies Servo.BrowserOffered;
+      case "session.browser.offer": return {};
       case "session.permission.covers": return { covers: true };
       default: {
         const name = method.replace(/^session\./, "");
