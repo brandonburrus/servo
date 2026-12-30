@@ -28,7 +28,6 @@ export const pageIcons: Record<string, IconName> = {
   'use/context-management': 'arrows-to-axis-dashed-horizontal',
   'use/budgets': 'gauge',
   'use/permissions': 'check-check',
-  'use/auto-review': 'laptop-minimal-check',
   'use/sandbox': 'scan-box',
   'customize/choose-your-approach': 'pencil-ruler',
   'customize/instructions': 'files',

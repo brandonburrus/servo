@@ -222,7 +222,9 @@ impl<'a> Filling<'a> {
         }
         for agent in contents.agents {
             let file = below(&agent.path);
-            package.agents.push(PackageAgent::new(agent.name, file));
+            let mut loaded = PackageAgent::new(agent.name, file);
+            loaded.for_copilot = agent.for_copilot;
+            package.agents.push(loaded);
         }
         for command in contents.commands {
             let text = match command.text {
@@ -270,7 +272,7 @@ impl<'a> Filling<'a> {
                     .iter()
                     .map(|arg| match format {
                         Format::Standard => self.fill_folders(arg, format),
-                        Format::Claude => self.fill_project(&self.fill_folders(arg, format)),
+                        _ => self.fill_project(&self.fill_folders(arg, format)),
                     })
                     .collect(),
             },
@@ -290,9 +292,10 @@ impl<'a> Filling<'a> {
         let mut filled = String::new();
         let mut at = 0;
         for found in placeholders(text) {
-            let folder = match (found.name, format) {
-                ("PLUGIN_ROOT", _) | ("CLAUDE_PLUGIN_ROOT", Format::Claude) => &self.root,
-                ("PLUGIN_DATA", _) | ("CLAUDE_PLUGIN_DATA", Format::Claude) => &self.data,
+            let known = format.own_variables().contains(&found.name);
+            let folder = match found.name {
+                name if known && name.ends_with("PLUGIN_ROOT") => &self.root,
+                name if known && name.ends_with("PLUGIN_DATA") => &self.data,
                 _ => continue,
             };
             filled.push_str(&text[at..found.from]);
@@ -321,7 +324,7 @@ impl<'a> Filling<'a> {
         let program = match format {
             // The standard has the command as it is written.
             Format::Standard => PackageValue::text(&*stdio.command),
-            Format::Claude => self.fill(&stdio.command, format)?,
+            _ => self.fill(&stdio.command, format)?,
         };
         let program = match program.as_text() {
             Some(text) if text.starts_with("./") => {
@@ -367,7 +370,7 @@ impl<'a> Filling<'a> {
         // The standard fills in nothing here.
         let fill = |text: &str| match format {
             Format::Standard => Ok(PackageValue::text(text)),
-            Format::Claude => self.fill(text, format),
+            _ => self.fill(text, format),
         };
         let url = fill(&http.url)?;
         if let Some(address) = url.as_text()
@@ -389,19 +392,20 @@ impl<'a> Filling<'a> {
 
     /// The variables that name the folders of the package.
     fn folders(&self, format: Format) -> Vec<(String, PackageValue)> {
-        let root = PackageValue::text(self.root.display().to_string());
-        let data = PackageValue::text(self.data.display().to_string());
-        let mut folders = vec![
-            ("PLUGIN_ROOT".to_owned(), root.clone()),
-            ("PLUGIN_DATA".to_owned(), data.clone()),
-        ];
-        if format == Format::Claude {
-            folders.push(("CLAUDE_PLUGIN_ROOT".to_owned(), root));
-            folders.push(("CLAUDE_PLUGIN_DATA".to_owned(), data));
-            let project = PackageValue::text(self.project.display().to_string());
-            folders.push(("CLAUDE_PROJECT_DIR".to_owned(), project));
-        }
-        folders
+        let names = format.own_variables().iter();
+        names
+            .map(|name| {
+                let folder = match *name {
+                    "CLAUDE_PROJECT_DIR" => self.project,
+                    name if name.ends_with("ROOT") => &self.root,
+                    _ => &self.data,
+                };
+                (
+                    (*name).to_owned(),
+                    PackageValue::text(folder.display().to_string()),
+                )
+            })
+            .collect()
     }
 
     /// `text` with its placeholders filled in: the folders of the package, and in Claude

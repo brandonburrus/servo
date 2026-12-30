@@ -22,6 +22,7 @@ fn ran() -> Shown {
 
 fn pass(at: i64, outcomes: Vec<Outcome>) -> Pass {
     Pass {
+        marked: None,
         at,
         model: "anthropic/small".to_owned(),
         cost_micros: Some(30_000),

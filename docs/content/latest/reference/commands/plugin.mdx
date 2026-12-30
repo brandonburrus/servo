@@ -75,7 +75,7 @@ In `--json` every line has a `kind`. It is `builtin` for the plugins above, and
 
 | Field | Notes |
 |---|---|
-| `id`, `version`, `format` | The version is null when the plugin has none. The format is `claude` or `agent-plugins`. |
+| `id`, `version`, `format` | The version is null when the plugin has none. The format is `claude`, `agent-plugins`, or `copilot`. |
 | `enabled`, `state` | Whether the config leaves it on, and what the table shows. |
 | `source`, `commit` | Where it came from. The commit is null for a folder. |
 | `installed_at`, `updated_at`, `checked_at` | In RFC 3339. The last is when Servo last looked for an update. The last two are null when that never happened. |
@@ -153,7 +153,8 @@ before it installs anything. Nothing in it runs before that.
 | `./folder`, `/folder`, `~/folder` | A copy of the folder |
 
 `<name>` picks one plugin when the source is a list of them
-(`.claude-plugin/marketplace.json` or `.agents/plugins/marketplace.json`).
+(a `marketplace.json` in `.claude-plugin/`, `.agents/plugins/`, `.github/plugin/`,
+`.plugin/`, or the root).
 Without it, the command prints the names and exits with status `2`.
 
 | Option | Effect |

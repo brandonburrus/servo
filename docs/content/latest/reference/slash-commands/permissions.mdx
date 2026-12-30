@@ -18,7 +18,7 @@ would happen to a command without running it.
 |---|---|
 | `/permissions`, `ls`, `list` | Open the page. |
 | `all` | Run every command no rule stops. |
-| `auto` | Have a [model review](/docs/use/auto-review/) a command no rule decides. The default. |
+| `auto` | Have a [model review](/docs/use/permissions/#have-a-model-review-commands) a command no rule decides. The default. |
 | `manual` | Ask before a command no rule allows. |
 | `forget <glob>` | Take back one answer, spelled as the page shows it; a port takes back that local listen grant for the session and project. |
 | `forget --all` | Take back every session answer and session port grant; project grants stay. |
@@ -266,7 +266,6 @@ such as `servo config unset 'permissions.commands."git push"'`.
 ## See also
 
 - [Permissions](/docs/use/permissions/)
-- [Auto Review](/docs/use/auto-review/)
 - [config.json](/reference/configuration/sandbox-and-permissions/#permissions)
 - [`servo permissions check`](/reference/commands/permissions/)
 - [`servo run`](/reference/commands/run/#commands-that-need-permission)

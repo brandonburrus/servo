@@ -396,7 +396,7 @@ impl FileRules {
 
 /// The root of the checkout that holds `dir`, by the rule core reads a command's
 /// own paths with.
-fn checkout_of(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn checkout_of(dir: &Path) -> Option<PathBuf> {
     let root = dir.ancestors().find(|folder| folder.join(".git").exists());
     root.map(Path::to_path_buf)
 }

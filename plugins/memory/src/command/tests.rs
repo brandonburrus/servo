@@ -5,8 +5,8 @@ use std::sync::Mutex;
 use std::task::{Context, Poll};
 
 use servo_agent_sdk::{
-    CallId, ChildSpec, MemoryTouch, OpeningText as _, SessionId, SessionRef, Spawned,
-    memory_touches,
+    CallId, ChildSpec, MemoryNeed, MemoryStore as _, MemoryTouch, OpeningText as _, SessionId,
+    SessionMemory, SessionRef, Spawned, memory_touches,
 };
 use tempfile::TempDir;
 use tokio::io::AsyncWrite;
@@ -463,4 +463,47 @@ async fn only_help_runs_outside_the_models_own_line() {
     let io = CommandIo::new(out.clone(), err.clone());
     assert_eq!(command.invoke(alone, io).await.unwrap(), 1);
     assert_eq!(err.text(), "error: memory works only in a session\n");
+}
+
+/// What reflection asks about a session later.
+#[tokio::test]
+async fn a_session_keeps_what_it_started_with_and_what_it_opened() {
+    let setup = Setup::new(false);
+    // One that starts without any note has none that could have helped it.
+    let opening = |setup: &Setup| {
+        let (memory, host) = (Arc::clone(&setup.memory), Arc::clone(&setup.host));
+        async move { Opening(memory).text(host).await }
+    };
+    assert!(opening(&setup).await.is_none());
+    setup
+        .run(&["save", "port", "Staging is on port 8443"])
+        .await;
+    setup.run(&["show", "port"]).await;
+    assert!(opening(&setup).await.is_some());
+    let serves = |setup: &Setup| crate::serves::Serves {
+        memory: Arc::clone(&setup.memory),
+        approve: false,
+    };
+    let first = SessionId::new("sess_1");
+    assert_eq!(serves(&setup).at_start(&first).await, Ok(Vec::new()));
+
+    let next = setup.next("sess_2");
+    assert!(opening(&next).await.is_some());
+    let second = SessionId::new("sess_2");
+    let had = || serves(&next);
+    let port = SessionMemory::new("port").with_listed(true);
+    assert_eq!(had().at_start(&second).await, Ok(vec![port.clone()]));
+    next.run(&["show", "port"]).await;
+    let opened = port.with_opened(true);
+    assert_eq!(had().at_start(&second).await, Ok(vec![opened]));
+
+    let used = MemoryNeed::Used;
+    let needs = vec![
+        ("port".to_owned(), false, used),
+        ("none".to_owned(), true, used),
+    ];
+    assert_eq!(had().needed(&second, needs).await, Ok(()));
+    assert_eq!(next.memory.store.uses().unwrap()["port"].needed.len(), 1);
+    assert_eq!(had().mark("port").await, Ok(true));
+    assert_eq!(had().mark("port").await, Ok(false));
 }

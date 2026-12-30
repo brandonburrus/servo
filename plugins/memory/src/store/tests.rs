@@ -337,3 +337,158 @@ fn two_that_write_at_once_lose_nothing() {
     assert_eq!(store.all().unwrap().len(), 8);
     assert_eq!(store.past().unwrap().0.len(), 8);
 }
+
+/// A session that started with `there`, was told of `listed`, and read `opened`.
+fn session(home: &TempDir, there: &Store, listed: &[&str], opened: &[&str]) -> SessionId {
+    let start = there.all().unwrap().into_iter().map(|entry| {
+        let digest: String = entry.note.digest().chars().take(16).collect();
+        (entry.key.id(), digest)
+    });
+    let start: BTreeMap<String, String> = start.collect();
+    let folder = home.path().join("sessions/ses_1/plugins/memory");
+    fs::create_dir_all(&folder).unwrap();
+    let kept = serde_json::json!({
+        "changed": 0, "seen": {}, "there": start, "listed": listed, "opened": opened,
+    });
+    fs::write(folder.join("session.json"), kept.to_string()).unwrap();
+    SessionId::new("ses_1")
+}
+
+fn points(store: &Store) -> Vec<(String, u8)> {
+    let uses = store.uses().unwrap().into_iter();
+    let points = uses.flat_map(|(id, used)| {
+        let needs = used.needed.into_values();
+        needs.map(move |need| (id.clone(), need.points))
+    });
+    points.collect()
+}
+
+#[test]
+fn a_session_gives_points_for_what_it_had() {
+    let home = home();
+    let store = at(&home, "/work/one");
+    for name in ["listed", "found", "missed", "unread", "changed"] {
+        save(&store, &here(name), "It says this");
+    }
+    save(&store, &everywhere("wide"), "For all");
+    let ses = session(&home, &store, &["listed", "everywhere/wide"], &["found"]);
+    save(&store, &here("changed"), "It says that");
+    save(&store, &here("later"), "It came later");
+    let needs = [
+        (here("listed"), MemoryNeed::Missed),
+        (here("listed"), MemoryNeed::Used),
+        (here("found"), MemoryNeed::Used),
+        (here("missed"), MemoryNeed::Missed),
+        (here("unread"), MemoryNeed::Used),
+        (here("changed"), MemoryNeed::Missed),
+        (here("later"), MemoryNeed::Missed),
+        (here("gone"), MemoryNeed::Missed),
+        (everywhere("wide"), MemoryNeed::Used),
+    ];
+    store.needed(&ses, &needs).unwrap();
+    let want = [
+        ("everywhere/wide", 1),
+        ("found", 2),
+        ("listed", 1),
+        ("missed", 4),
+    ];
+    let want = want.map(|(id, points)| (id.to_owned(), points));
+    assert_eq!(points(&store), want);
+
+    // Read again it counts once, with the most.
+    let again = [
+        (here("found"), MemoryNeed::Missed),
+        (here("missed"), MemoryNeed::Missed),
+    ];
+    store.needed(&ses, &again).unwrap();
+    let want = [
+        ("everywhere/wide", 1),
+        ("found", 4),
+        ("listed", 1),
+        ("missed", 4),
+    ];
+    let want = want.map(|(id, points)| (id.to_owned(), points));
+    assert_eq!(points(&store), want);
+
+    // One that kept no record gives none, and what one project needs is its own.
+    let other = SessionId::new("ses_2");
+    store.needed(&other, &again).unwrap();
+    assert_eq!(points(&store).len(), 4);
+    assert!(points(&at(&home, "/work/two")).is_empty());
+}
+
+#[test]
+fn points_stay_with_a_note_that_changes_or_moves() {
+    let home = home();
+    let store = at(&home, "/work/one");
+    save(&store, &here("a"), "Before");
+    let ses = session(&home, &store, &[], &[]);
+    store
+        .needed(&ses, &[(here("a"), MemoryNeed::Missed)])
+        .unwrap();
+    save(&store, &here("a"), "After");
+    assert_eq!(points(&store), [("a".to_owned(), 4)]);
+    let moved = store.shift(&here("a")).unwrap();
+    assert_eq!(points(&store), [("everywhere/a".to_owned(), 4)]);
+    store.shift(&moved).unwrap();
+    let two = at(&home, "/work/two");
+    let orphan = Orphan {
+        folder: store.folder(Scope::Project).unwrap(),
+        was: "/work/one".into(),
+        notes: 1,
+    };
+    assert_eq!(two.adopt(&orphan).unwrap(), 0);
+    assert_eq!(points(&two), [("a".to_owned(), 4)]);
+
+    // A need from more than a year ago is let go of at the next one.
+    let folder = two.folder(Scope::Project).unwrap();
+    let mut uses = uses_in(&folder).unwrap();
+    let old = Need {
+        at: now() - NEEDED_S - 1,
+        points: 4,
+    };
+    let used = uses.get_mut("a").unwrap();
+    used.needed.insert("ses_0".to_owned(), old);
+    put_uses(&folder, &uses).unwrap();
+    assert_eq!(points(&two).len(), 2);
+    session(&home, &two, &["a"], &[]);
+    two.needed(&ses, &[(here("a"), MemoryNeed::Used)]).unwrap();
+    assert_eq!(points(&two).len(), 1);
+}
+
+#[test]
+fn a_mark_is_no_change_and_the_owner_has_the_last_word() {
+    let home = home();
+    let store = at(&home, "/work/one");
+    let key = here("freeze");
+    save(&store, &key, "No releases");
+    save(&store, &key, "No releases until January");
+    let file = store.folder(Scope::Project).unwrap().join("freeze.md");
+    let long_ago = SystemTime::now() - std::time::Duration::from_secs(1_000_000);
+    let opened = File::options().write(true).open(&file).unwrap();
+    opened.set_modified(long_ago).unwrap();
+    let is = || store.find("freeze", None).unwrap().unwrap();
+    let before = is().changed;
+
+    assert!(store.mark_reflected(&key).unwrap());
+    assert_eq!(
+        (is().note.important, is().changed),
+        (Important::Reflection, before)
+    );
+    assert!(!store.mark_reflected(&key).unwrap());
+    store.mark(&key, false).unwrap();
+    assert!(!store.mark_reflected(&key).unwrap());
+    // Also after an undo, which brings back a text from before the mark.
+    store.undo(&key).unwrap();
+    assert_eq!(is().note.about, "No releases");
+    assert_eq!(is().note.important, Important::No);
+
+    let mine = here("mine");
+    let change = Change::Save(Note::new("Ask first", "", By::Owner));
+    store.change(&mine, &change, None).unwrap();
+    assert!(!store.mark_reflected(&mine).unwrap());
+    assert!(matches!(
+        store.mark_reflected(&here("none")),
+        Err(Problem::Unknown)
+    ));
+}

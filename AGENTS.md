@@ -6,7 +6,7 @@ Code-level features shipped as removable plugins.
 
 **Two kinds of plugin.** *Harness plugins* extend Servo itself: the built-in crates in
 `plugins/`, and later external ones. *Agent Plugins* are folders of skills, commands,
-agents, MCP servers, and hooks in Claude Code's plugin format or the
+agents, MCP servers, and hooks in the plugin format of Claude Code or GitHub Copilot, or the
 [Agent Plugins specification](https://github.com/agentplugins/agent-plugins-spec)
 ([spec](spec/tech/agent-plugins.md), `core/src/packages`, "package" in code). "Plugin" alone means a harness plugin
 here; write "Agent Plugin" in full.
