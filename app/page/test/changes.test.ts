@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { Changes, shownOf } from "../src/model/changes";
+import { Changes, changedBy, shownOf } from "../src/model/changes";
 import type { Conversation } from "../src/model/conversation";
 import { Diff, type Line, blockAt, excerptOf, languageOf, reach } from "../src/model/diff";
 import { firstOf, treeOf } from "../src/model/tree";
@@ -216,6 +216,38 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
         leave();
       },
     ));
+
+  test("names the last command that changed a file, and who did after it", () => {
+    const at_ms = Date.now();
+    const [mine, command] = [{ at_ms, label: "" }, { at_ms, label: "Write a.txt", call: "1" }];
+    expect(changedBy(undefined)).toBeNull();
+    expect(changedBy([])?.text).toBe("Changed before this session");
+    expect(changedBy([mine])?.text).toBe("Changed by you or another program, just now");
+    expect(changedBy([mine, command])?.text).toBe("Changed by “Write a.txt”, just now");
+    expect(changedBy([command, mine])?.text).toBe("Changed by “Write a.txt”, just now, and after that by you or another program");
+  });
+
+  test("says which files the session did not change", () =>
+    inRepository([{ run: ["echo new > made.txt"] }, { text: "Done." }], async (world) => {
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      desk.shows(it);
+      await work(it, "Make a file");
+      // Servo records what a command changed just after it ends, and a file saved before that counts as the command's.
+      const leave = it.changes.watch();
+      await until("the command's file is recorded", () => !!it.changes.set?.files[0]?.causes?.at(-1)?.call);
+      writeFileSync(join(world.project, "mine.txt"), "mine\n");
+      it.changes.touch();
+      await until("both are there", () => it.changes.set?.files.length === 2);
+      it.changes.choose("mine.txt");
+      expect(it.changes.file!.causes?.at(-1)?.label).toBe("");
+      leave();
+      it.openUndo("Make a file");
+      await until("it knows whose they are", () => it.undo?.outcome != null && it.undo.others.size > 0);
+      expect([...it.undo!.others]).toEqual(["mine.txt"]);
+      expect("files" in it.undo!.outcome! && it.undo!.outcome.files.map((one) => one.path)).toContain("mine.txt");
+      it.undo!.keep();
+    }));
 
   test("sends picked lines while they are named", () =>
     inRepository([{ text: "Seen." }], async (world) => {
