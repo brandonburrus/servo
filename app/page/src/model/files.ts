@@ -225,6 +225,11 @@ export class Files extends Store {
           this.open.delete(path);
         })));
       if (mine !== this.reading) return;
+      // One that was opened since is in what was there.
+      for (const path of this.open) {
+        const own = this.folders.get(path);
+        if (own && !next.has(path)) next.set(path, own);
+      }
       this.folders = next;
       this.problem = null;
       const first = this.hasBegun || this.path !== null ? null : this.first();
@@ -394,7 +399,9 @@ export class Files extends Store {
     }
     try {
       // It opens with what is in it, so that no row comes later than the others.
-      this.folders.set(folder, await this.list(folder));
+      const own = await this.list(folder);
+      // Only now, because all of them can have been read again since.
+      this.folders.set(folder, own);
       this.open.add(folder);
     } catch (error) {
       this.content = { is: "failed", problem: Problem.of(error) };

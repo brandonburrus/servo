@@ -33,7 +33,7 @@ const world = (paths: string[]) => {
   };
   const server = { ask, call: (_: string, params: { paths: string[] }) => (at.watched = params.paths) } as unknown as Server;
   const branches = { problem: null, read: async () => ({ root: at.root }) } as unknown as Branches;
-  return { at, it: new Files(() => server, branches) };
+  return { at, server, it: new Files(() => server, branches) };
 };
 const rows = (it: Files, withIgnored = true) => it.nodes(withIgnored).map((one) => `${" ".repeat(one.depth)}${one.name}${one.kind === "folder" ? "/" : ""}${one.isDim ? " dim" : ""}`);
 
@@ -116,6 +116,35 @@ describe("the files of a project", () => {
     await until("they are read", () => it.content !== null);
     await it.fold("vendor");
     expect(rows(it)).toEqual([".github/", "vendor/", " b.ts", ".gitignore", "a.ts"]);
+  });
+
+  test("show what is in a folder that is opened while they are read again", async () => {
+    const { it, server } = world(["src/a.ts", "README.md"]);
+    it.watch();
+    await until("a file is there", () => it.content !== null);
+    const { ask } = server;
+    // What comes first: what is in the folder, or the project that is read again.
+    for (const isFolderFirst of [true, false]) {
+      const [first, last] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      const slow = async (method: string, params: { path: string; paths: string[] }) => {
+        const isFolder = params.path === "src";
+        const answer = await ask(method, params);
+        await (isFolder === isFolderFirst ? first : last).promise;
+        return answer;
+      };
+      server.ask = slow as unknown as typeof ask;
+      it.hears({ root: "/w", paths: [""] });
+      await new Promise((done) => setTimeout(done, 5));
+      const opened = it.fold("src");
+      first.resolve();
+      await new Promise((done) => setTimeout(done, 5));
+      last.resolve();
+      await opened;
+      await new Promise((done) => setTimeout(done, 5));
+      expect(rows(it), isFolderFirst ? "the folder first" : "the project first").toEqual(["src/", " a.ts", "README.md"]);
+      server.ask = ask;
+      await it.fold("src");
+    }
   });
 
   test("are read again when Servo says so, and only what is different", async () => {
