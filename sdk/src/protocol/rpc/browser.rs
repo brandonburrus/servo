@@ -211,3 +211,185 @@ pub enum BrowserRefusal {
     /// It is a service that Chromium asks by itself.
     Chromium,
 }
+
+/// Move a file that the browser downloaded for a session to where its commands can read it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TakeDownload {
+    pub id: SessionId,
+    /// Its name in the folder that the browser downloads into.
+    pub file: String,
+    /// What the site calls it.
+    pub name: String,
+}
+
+impl TakeDownload {
+    #[must_use]
+    pub fn new(id: SessionId, file: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id,
+            file: file.into(),
+            name: name.into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TakenDownload {
+    /// Where it is now.
+    pub path: String,
+}
+
+impl TakenDownload {
+    #[must_use]
+    pub fn new(path: impl Into<String>) -> Self {
+        Self { path: path.into() }
+    }
+}
+
+/// Ask what the browser holds of some projects.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadBrowserProjects {
+    pub projects: Vec<PathBuf>,
+}
+
+impl ReadBrowserProjects {
+    #[must_use]
+    pub fn new(projects: Vec<PathBuf>) -> Self {
+        Self { projects }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct BrowserProjects {
+    /// One for each that was asked for and is there, in that order.
+    pub projects: Vec<BrowserProject>,
+}
+
+impl BrowserProjects {
+    #[must_use]
+    pub fn new(projects: Vec<BrowserProject>) -> Self {
+        Self { projects }
+    }
+}
+
+/// What the browser holds of a project.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct BrowserProject {
+    /// As it was asked for.
+    pub project: PathBuf,
+    /// The profile of its pages, as `browser.proxy` names it.
+    pub profile: String,
+    /// What the profile takes on the disk.
+    pub bytes: u64,
+    /// How much of it is only what pages load again.
+    pub cache_bytes: u64,
+    /// The sites that the owner allowed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sites: Vec<BrowserSite>,
+    /// What the config says of sites.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub config: Vec<BrowserConfigSite>,
+    /// The hosts that have cookies in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cookies: Vec<String>,
+}
+
+impl BrowserProject {
+    #[must_use]
+    pub fn new(project: impl Into<PathBuf>, profile: impl Into<String>) -> Self {
+        Self {
+            project: project.into(),
+            profile: profile.into(),
+            ..Self::default()
+        }
+    }
+}
+
+/// A site that the owner allowed for a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct BrowserSite {
+    pub site: String,
+    /// When they did, as RFC 3339. None where Servo did not write it down yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+}
+
+impl BrowserSite {
+    #[must_use]
+    pub fn new(site: impl Into<String>, since: Option<String>) -> Self {
+        Self {
+            site: site.into(),
+            since,
+        }
+    }
+}
+
+/// What a config file says of a site.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct BrowserConfigSite {
+    pub site: String,
+    pub is_allowed: bool,
+    pub file: PathBuf,
+}
+
+impl BrowserConfigSite {
+    #[must_use]
+    pub fn new(site: impl Into<String>, is_allowed: bool, file: impl Into<PathBuf>) -> Self {
+        Self {
+            site: site.into(),
+            is_allowed,
+            file: file.into(),
+        }
+    }
+}
+
+/// Take back that the browser may open a site for a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ForgetBrowserSite {
+    pub project: PathBuf,
+    pub site: String,
+}
+
+impl ForgetBrowserSite {
+    #[must_use]
+    pub fn new(project: impl Into<PathBuf>, site: impl Into<String>) -> Self {
+        Self {
+            project: project.into(),
+            site: site.into(),
+        }
+    }
+}
+
+/// Delete the profile of a project, with its cookies and its cache. Its next page begins a new one
+/// with another name. No tab may be open in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ClearBrowser {
+    pub project: PathBuf,
+}
+
+impl ClearBrowser {
+    #[must_use]
+    pub fn new(project: impl Into<PathBuf>) -> Self {
+        Self {
+            project: project.into(),
+        }
+    }
+}

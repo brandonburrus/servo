@@ -10,7 +10,7 @@ export function crooked(): string[] {
    * a line of 20 than macOS does, where these icons were measured at most 0.25 points low.
    */
   const MOST_IN_WORK = 0.75;
-  const WORK = ".fold,.fin";
+  const WORK = ".fold,.kids,.fin";
   /** The same for the boxes of two words, or of two icons. Words of two sizes are a little apart by themselves. */
   const MOST_ALIKE = 1.25;
   /** What an icon is measured against is at most so far from it, in points. */

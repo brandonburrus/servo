@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { look, wait } from "./app";
+import { ROOTS } from "../src/host/scene-data";
 import { covered, crooked, unlike } from "./level";
 import { scenes } from "./shell";
 import { small } from "./small";
@@ -602,6 +603,36 @@ test("a side question beside each part of the panel", async () => {
   await page.size(1440, 900);
 });
 
+/** Have the model use the browser. */
+const uses = (...args: string[]) =>
+  page.run((args) => (window as never as { ask: (method: string, it: object) => void }).ask("browser.run", { run: 1, args, cwd: "/Users/sam/web" }), args);
+
+test.skipIf(!HAS_BROWSER)("the model's first page, its pictures, and a file that a page gives", async () => {
+  await open("scene=page");
+  await uses("open", "localhost:5173/billing");
+  await click(".brp");
+  await isLevel("the first page of the model");
+  await uses("open", "localhost:5173/invoices.zip");
+  await click(".wdl button", "Cancel");
+  await uses("open", "localhost:5173/invoices.zip");
+  await expect.poll(() => page.run(() => document.querySelector(".wdl")?.textContent)).toContain("12 of 48 MB");
+  await isLevel("a file that loads");
+  await page.run(() => (window as never as { comes: () => void }).comes());
+  await click(".wdl button", "Show in Finder");
+  await isLevel("a file that is there");
+  await click(".wold");
+  await isLevel("how old the browser is", true);
+
+  await open("scene=pictures");
+  await click("button.fold");
+  await isLevel("pictures in the conversation");
+  await click(".shots button");
+  await isLevel("a picture as large as the window", true);
+
+  await open("scene=gives");
+  await isLevel("a file to allow");
+});
+
 test.skipIf(!HAS_BROWSER)("the page of the browser never lies over a side question", async () => {
   for (const width of [1600, 1300, 1100]) {
     await page.size(width, 900);
@@ -695,6 +726,13 @@ test("each page of the settings", async () => {
   }
   await click(".wsp");
   await isLevel("a workspace");
+  for (const name of ["browser", ...["billing", "web", "docs"].map((it) => `browser/${ROOTS.find((root) => root.endsWith(it))}`)]) {
+    await open(`settings=${encodeURIComponent(name)}`);
+    await isLevel(name);
+  }
+  await open(`settings=${encodeURIComponent(`browser/${ROOTS.find((root) => root.endsWith("billing"))}`)}`);
+  await click("button", "Clear…");
+  await isLevel("clearing the browser of a project", true);
 });
 
 /** Open the menu of one of the sessions in the sidebar. */

@@ -1,9 +1,11 @@
 import type * as Servo from "servo-protocol";
+import { CHROMIUM, daysOld, isOld } from "./browser/age";
 import { type Look, type LookChange, OWN_FONT, POINTS, SYSTEM_FONTS, faceOf, solidOf } from "./look";
 import { type Listing, choicesOf, usable } from "./listing";
 import { type Rule, type RuleKind, Settings } from "./settings";
 import type { Browsers } from "./browsers";
-import { MODES, ago, cost, effortName, told as inWords } from "./words";
+import { short, spelled } from "./seen";
+import { MODES, ago, cost, effortName, sized, told as inWords } from "./words";
 
 export interface Choice extends Listing {
   provider?: string;
@@ -43,7 +45,11 @@ export interface Row {
   bad?: string | undefined;
   provider?: string;
   isCode?: boolean;
-  icon?: "app-window" | "lock-keyhole";
+  icon?: "app-window" | "lock-keyhole" | "globe" | "noentry" | "cookie" | "newer";
+  /** The icon stands for something to look at. */
+  isWarning?: boolean;
+  /** The workspace that it is about, by its icon. */
+  space?: Servo.Workspace;
   text?: string | undefined;
   isTextBad?: boolean;
   control?: Control;
@@ -77,9 +83,9 @@ export interface Page {
   icon: "settings" | "palette" | "bell" | "brain-cog" | "graph-star" | "shield" | "wallet" | "globe";
   groups: Group[];
 }
-export type PageId = "general" | "look" | "notices" | "browsers" | "models" | "providers" | "permissions" | "budgets" | "github";
+export type PageId = "general" | "look" | "notices" | "browser" | "browsers" | "models" | "providers" | "permissions" | "budgets" | "github";
 /** What a page is asked for with, and the page it is. One provider's own page is `provider/<name>`. */
-export const PAGES: readonly PageId[] = ["general", "look", "notices", "browsers", "models", "providers", "permissions", "budgets", "github"];
+export const PAGES: readonly PageId[] = ["general", "look", "notices", "browser", "browsers", "models", "providers", "permissions", "budgets", "github"];
 
 const RULES: Choice[] = [
   { id: "allow", name: "Allow" }, { id: "ask", name: "Ask" }, { id: "deny", name: "Deny" },
@@ -534,6 +540,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     { id: "general", name: "General", icon: "settings", groups: general },
     { id: "look", name: "Appearance", icon: "palette", groups: appearance },
     { id: "notices", name: "Notifications", icon: "bell", groups: notices },
+    ...(it.profiles ? [{ id: "browser", name: "Browser", icon: "globe", groups: browserPage(it, look, prefer) } satisfies Page] : []),
     ...(browsers ? [{ id: "browsers", name: "Browsers", icon: "globe", groups: browsers } satisfies Page] : []),
     { id: "models", name: "Models", icon: "brain-cog", groups: modelRows },
     { id: "providers", name: "Providers", icon: "graph-star", groups: providers },
@@ -543,6 +550,88 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     {
       id: "github", name: "GitHub", icon: "settings", logo: "GitHub",
       groups: [{ name: "", rows: [{ id: "github", label: "Account", help: "Sign in, and which repositories Servo can see", act: { name: "Show", go: "github" } }] }],
+    },
+  ];
+}
+
+/** One project's own page of the browser is this and its root. */
+export const BROWSER_OF = "browser/";
+
+const counted = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
+const day = (at: string) => {
+  const date = new Date(at);
+  const isThisYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(isThisYear ? {} : { year: "numeric" }) });
+};
+
+/** The browser of the app: whether there is one, what each project has in it, and how old it is. */
+function browserPage(it: Settings, look: Look, prefer: (change: LookChange) => void): Group[] {
+  const profiles = it.profiles!;
+  const isOn = look.browser !== false;
+  const first: Group = {
+    name: "", rows: [{
+      id: "browser", label: "Browser", help: "For looking at pages, and for Servo to use them",
+      control: { is: "switch", on: isOn, set: (on) => prefer({ browser: on ? null : false }) },
+    }],
+  };
+  if (!isOn) return [first];
+  const projects = it.spaces.map((space): Row => {
+    const own = profiles.of(space.root);
+    const sites = own ? (own.sites ?? []).length + (own.config ?? []).filter((one) => one.is_allowed).length : 0;
+    const cookies = own ? profiles.cookies(own).length : 0;
+    const has = [
+      sites && counted(sites, "site allowed", "sites allowed"), cookies && counted(cookies, "site with cookies", "sites with cookies"),
+    ].filter(Boolean).join(", ");
+    return {
+      id: `browser of ${space.root}`, label: space.name, space, help: !own ? undefined : has || (own.bytes ? "Only its cache" : "Empty"),
+      text: own?.bytes ? sized(own.bytes) : undefined, act: { name: "Show", go: BROWSER_OF + space.root },
+    };
+  });
+  const days = daysOld();
+  return [
+    first,
+    { name: "Projects", rows: projects },
+    {
+      name: "Version", rows: [{
+        id: "chromium", label: `Chromium ${CHROMIUM.major}`,
+        help: `${counted(days, "day", "days")} old. ${isOld() ? "A new version of Servo brings a newer one" : "It is updated together with Servo"}`,
+        ...(isOld() ? { icon: "newer", isWarning: true } : {}),
+      }],
+    },
+  ];
+}
+
+/** What the browser has of the project at `root`. */
+export function browserOf(it: Settings, root: string, clears: () => void): Group[] {
+  const profiles = it.profiles!;
+  const own = profiles.of(root);
+  if (!own) return [];
+  const { sites = [], config = [], bytes } = own;
+  const problem = profiles.problems.get(root);
+  const may: Row[] = [
+    ...sites.map((one): Row => ({
+      id: `may ${one.site}`, label: spelled(one.site), icon: "globe", help: one.since ? `Since ${day(one.since)}` : undefined,
+      act: { name: "Remove", run: () => void profiles.forget(own, one.site) },
+    })),
+    ...config.map((one): Row => ({
+      id: `set ${one.site} ${one.file}`, label: spelled(one.site), icon: one.is_allowed ? "globe" : "noentry",
+      help: `Set in ${spelled(short(one.file))}`, text: one.is_allowed ? "Always" : "Never",
+    })),
+  ];
+  const cookies = profiles.cookies(own).map((host): Row => ({
+    id: `has ${host}`, label: spelled(host), icon: "cookie", act: { name: "Clear", run: () => void profiles.clearSite(own, host) },
+  }));
+  return [
+    {
+      name: "Servo may open",
+      rows: may.length ? may : [{ id: "may none", label: "No sites yet", help: "Servo asks before it opens one. A session’s own servers are always open to it" }],
+    },
+    { name: "Cookies and sign-ins", rows: cookies.length ? cookies : [{ id: "has none", label: "None" }] },
+    {
+      name: "", rows: bytes || problem ? [{
+        id: "clear", label: "Clear everything", help: `Cookies, sign-ins and the cache, ${sized(bytes)} together`, bad: problem && inWords(problem),
+        act: { name: "Clear…", run: clears },
+      }] : [],
     },
   ];
 }

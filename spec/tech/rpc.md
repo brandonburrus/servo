@@ -325,6 +325,10 @@ For an app that has a [browser](browser.md#how-it-is-held-to-this), whose reques
 | `browser.proxy` | A profile: `project`, or a `server` of a `session`, such as `localhost:5173`. What it may reach: `allow`, `deny`, and the `ports` of the session's jobs, each with its `pid`. `address?`, where an earlier process had the proxy | The name of the `profile`, the `address` of the proxy, which is the same for all, and the `password` by which it knows the profile |
 | `browser.keep` | `id`, a session, and what to have `kept`: its `tabs`, each with its `id`, `address`, `title?`, `is_shared?`, `is_driven?`, and `is_shown?`, how many `names` its pages gave, and how many tabs it `opened` | Nothing. The tabs of sessions that are gone are dropped |
 | `browser.tabs` | `id` | What was kept, or nothing |
+| `browser.take` | `id`, a session, the `file` that Chromium wrote below `~/.servo/browser/downloads`, and the `name` that it should have | The `path` that it has now, in the session's `tmp/downloads` |
+| `browser.projects` | `projects`, the folders of some | For each: the name of its `profile`, `bytes` and how much of them are `cache_bytes`, the `sites` that the owner allowed with `since`, what `config` says of sites with its `file`, and the hosts with `cookies` |
+| `browser.forget` | `project`, `site` | Nothing. The browser asks again before it opens the site, in the project's worktrees too |
+| `browser.clear` | `project` | Nothing. The project has [a new profile](browser.md#profiles) from then on, and the old one is deleted |
 
 A second call for a profile takes the place of the first, and its password stays. `browser.refused` says that a page of a `profile` was kept
 from a `site`, and `why`: `not_allowed`, `denied`, `nearby`, `not_the_job`, or `chromium`. It comes once for each site, until what the profile may reach changes.

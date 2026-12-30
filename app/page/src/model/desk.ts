@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import type { Browser } from "./browser/browser";
 import { Views } from "./browser/views";
 import { Conversation } from "./conversation";
 import { Edits } from "./edits";
@@ -115,11 +116,27 @@ export class Desk extends Store implements Listener {
     this.edits.load(await read("edits", {}));
     this.tabs = await read("tabs", {});
     this.own = await read("workspaces", this.own);
-    this.showsTerminal = (await this.host.look((it) => this.withTerminal(!!it.terminal))).terminal ?? false;
+    const look = await this.host.look((it) => {
+      this.withTerminal(!!it.terminal);
+      this.withBrowser(it.browser !== false);
+    });
+    this.showsTerminal = look.terminal ?? false;
+    this.withBrowser(look.browser !== false);
     await this.readHanded();
     this.asksFirst();
     void this.notices.start();
     await this.server.start();
+  }
+
+  /** Whether sessions have a browser. */
+  hasBrowser = true;
+  private withBrowser(is: boolean) {
+    if (is === this.hasBrowser) return;
+    this.hasBrowser = is;
+    for (const it of this.conversations.values()) it.hasBrowser(is);
+  }
+  get browsers(): Browser[] {
+    return [...this.conversations.values()].flatMap((it) => it.browser ?? []);
   }
 
   async readHanded() {

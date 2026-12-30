@@ -1179,6 +1179,94 @@
       ],
       "type": "object"
     },
+    "BrowserConfigSite": {
+      "description": "What a config file says of a site.",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "is_allowed": {
+          "type": "boolean"
+        },
+        "site": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "site",
+        "is_allowed",
+        "file"
+      ],
+      "type": "object"
+    },
+    "BrowserProject": {
+      "description": "What the browser holds of a project.",
+      "properties": {
+        "bytes": {
+          "description": "What the profile takes on the disk.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cache_bytes": {
+          "description": "How much of it is only what pages load again.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "config": {
+          "description": "What the config says of sites.",
+          "items": {
+            "$ref": "#/$defs/BrowserConfigSite"
+          },
+          "type": "array"
+        },
+        "cookies": {
+          "description": "The hosts that have cookies in it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "profile": {
+          "description": "The profile of its pages, as `browser.proxy` names it.",
+          "type": "string"
+        },
+        "project": {
+          "description": "As it was asked for.",
+          "type": "string"
+        },
+        "sites": {
+          "description": "The sites that the owner allowed.",
+          "items": {
+            "$ref": "#/$defs/BrowserSite"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "project",
+        "profile",
+        "bytes",
+        "cache_bytes"
+      ],
+      "type": "object"
+    },
+    "BrowserProjects": {
+      "properties": {
+        "projects": {
+          "description": "One for each that was asked for and is there, in that order.",
+          "items": {
+            "$ref": "#/$defs/BrowserProject"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "type": "object"
+    },
     "BrowserRefusal": {
       "oneOf": [
         {
@@ -1389,6 +1477,25 @@
           "type": "string"
         }
       ]
+    },
+    "BrowserSite": {
+      "description": "A site that the owner allowed for a project.",
+      "properties": {
+        "since": {
+          "description": "When they did, as RFC 3339. None where Servo did not write it down yet.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "site": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "site"
+      ],
+      "type": "object"
     },
     "BrowserTab": {
       "description": "One tab of a session's browser.",
@@ -1984,6 +2091,18 @@
         }
       ]
     },
+    "ClearBrowser": {
+      "description": "Delete the profile of a project, with its cookies and its cache. Its next page begins a new one\nwith another name. No tab may be open in it.",
+      "properties": {
+        "project": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
     "CloseRecords": {
       "description": "Let go of the records.",
       "properties": {
@@ -2101,6 +2220,13 @@
               "type": "null"
             }
           ]
+        },
+        "pictures": {
+          "description": "The pictures that it handed to the model.",
+          "items": {
+            "$ref": "#/$defs/AttachedFile"
+          },
+          "type": "array"
         },
         "problem": {
           "anyOf": [
@@ -2650,8 +2776,19 @@
           "minimum": 0,
           "type": "integer"
         },
+        "browser": {
+          "description": "Steps in the browser of the app that none of the next two count.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "commands": {
           "description": "Commands that none of the others count.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "downloads": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -2669,6 +2806,12 @@
         "memories": {
           "$ref": "#/$defs/MemoryCounts",
           "description": "What became of memories."
+        },
+        "pictures": {
+          "description": "Pictures of a page in the browser, which the model took to look at.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "questions": {
           "description": "Questions that a command asked the owner.",
@@ -3743,6 +3886,22 @@
       },
       "type": "object"
     },
+    "ForgetBrowserSite": {
+      "description": "Take back that the browser may open a site for a project.",
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "site": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "site"
+      ],
+      "type": "object"
+    },
     "ForkAnswer": {
       "description": "What came of asking for a fork.",
       "oneOf": [
@@ -4641,6 +4800,41 @@
             "type",
             "site",
             "files"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A page of this site may put this file into the folder of the session.",
+          "properties": {
+            "address": {
+              "description": "Where the file comes from.",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "site": {
+              "type": "string"
+            },
+            "size": {
+              "description": "How many bytes it has, when the site says so.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "download",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "address",
+            "name"
           ],
           "type": "object"
         }
@@ -9781,6 +9975,21 @@
       },
       "type": "object"
     },
+    "ReadBrowserProjects": {
+      "description": "Ask what the browser holds of some projects.",
+      "properties": {
+        "projects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "type": "object"
+    },
     "ReadBrowserTabs": {
       "description": "Read the tabs that a session had, for when the app was started again.",
       "properties": {
@@ -11868,6 +12077,28 @@
       ],
       "type": "object"
     },
+    "TakeDownload": {
+      "description": "Move a file that the browser downloaded for a session to where its commands can read it.",
+      "properties": {
+        "file": {
+          "description": "Its name in the folder that the browser downloads into.",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "name": {
+          "description": "What the site calls it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "file",
+        "name"
+      ],
+      "type": "object"
+    },
     "TakeFork": {
       "description": "Bring what is new in a fork into the files of the checkout it was forked from.",
       "properties": {
@@ -11882,6 +12113,18 @@
       "required": [
         "id",
         "seen"
+      ],
+      "type": "object"
+    },
+    "TakenDownload": {
+      "properties": {
+        "path": {
+          "description": "Where it is now.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
       ],
       "type": "object"
     },
@@ -13167,6 +13410,24 @@
         "$ref": "#/$defs/AgentWritten"
       }
     },
+    "browser.clear": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ClearBrowser"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "browser.forget": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ForgetBrowserSite"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
     "browser.keep": {
       "from": "app",
       "params": {
@@ -13174,6 +13435,15 @@
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "browser.projects": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadBrowserProjects"
+      },
+      "reply": {
+        "$ref": "#/$defs/BrowserProjects"
       }
     },
     "browser.proxy": {
@@ -13198,6 +13468,15 @@
       },
       "reply": {
         "$ref": "#/$defs/BrowserTabs"
+      }
+    },
+    "browser.take": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/TakeDownload"
+      },
+      "reply": {
+        "$ref": "#/$defs/TakenDownload"
       }
     },
     "bye": {
