@@ -19,11 +19,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 KEPT = {".git", ".github"}
+WRITTEN = {"LICENSE.md", "README.md", "VERSION", "action.yml", "lib", "publish"}
 
 
 def write(folder: Path, root: Path = ROOT) -> str:
     """Replace what `folder` holds. Returns the version."""
     version = str(json.loads((root / "docs/versions.json").read_text(encoding="utf-8"))["current"])
+    strange = sorted({entry.name for entry in folder.iterdir()} - KEPT - WRITTEN)
+    if strange:
+        raise SystemExit(f"{folder} is not the action's repository: it holds {strange[0]}")
     for entry in folder.iterdir():
         if entry.name in KEPT:
             continue
