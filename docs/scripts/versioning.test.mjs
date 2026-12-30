@@ -200,7 +200,8 @@ test('a tab shows only its own pages, in the listed order', () => {
   assert.equal(docTabNav(tabEntries, 'guides').at(-1).label, 'How Servo Works');
   assert.equal(sectionLandingHref(groups), '/docs/start/what-is-servo/');
   assert.equal(docTabOf('understand/how-a-turn-works'), 'guides');
-  assert.equal(docTabOf('use/sessions'), 'guides');
+  assert.equal(docTabOf('use/sessions'), 'start');
+  assert.equal(docTabOf('use/memory'), 'guides');
   assert.equal(docTabOf('reference/help'), undefined);
 });
 
@@ -214,7 +215,7 @@ test('Get Started ends with links to the first pages of Guides and Customize', (
   assert.deepEqual(
     onwardNav(tabEntries, 'start').flatMap(({ items }) => items.map(({ title, href }) => [title, href])),
     [
-      ['Guides', '/docs/use/sessions/'],
+      ['Guides', '/docs/use/context-management/'],
       ['Customize', '/docs/customize/choose-your-approach/'],
     ],
   );

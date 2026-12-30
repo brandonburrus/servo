@@ -39,9 +39,10 @@ first three split the documentation pages, and each shows only its own sidebar:
   page to a tab and a sidebar group, and sets their order. A page that it does
   not list fails the build. An address follows the folder, never the tab.
   - **Get Started** has the `start/` pages, starting with `start/what-is-servo`,
-    then prompting, steering, and models from `use/`. Its sidebar ends with
-    links to the first pages of Guides and Customize.
-  - **Guides** has the other `use/` pages, starting with `use/sessions`, then
+    then prompting, steering, models, and the two session pages from `use/`. Its
+    sidebar ends with links to the first pages of Guides and Customize.
+  - **Guides** has the other `use/` pages, starting with
+    `use/context-management`, then
     `understand/` as How Servo Works.
   - **Customize** has the `customize/` pages.
 

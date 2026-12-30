@@ -104,6 +104,8 @@ export const DOC_TABS: Record<DocTabKey, DocTab> = {
           'use/prompting-and-context',
           'use/steering-and-questions',
           'use/models',
+          'use/sessions',
+          'use/detach',
         ],
       },
     ],
@@ -112,23 +114,20 @@ export const DOC_TABS: Record<DocTabKey, DocTab> = {
   guides: {
     label: 'Guides',
     icon: 'book',
-    description: 'Get more done with Servo, from managing sessions to automation.',
+    description: 'Get more done with Servo, from managing context to automation.',
     tone: 'accent',
     groups: [
       {
-        label: 'Sessions and Memory',
-        pages: ['use/sessions', 'use/detach', 'use/editors', 'use/memory', 'use/reflection'],
-      },
-      {
         label: 'Working in a Session',
-        pages: ['use/context-management', 'use/checkpoints', 'use/web-search', 'use/voice'],
+        pages: ['use/context-management', 'use/checkpoints', 'use/editors', 'use/voice', 'use/web-search'],
       },
       {
         label: 'Bigger Tasks',
-        pages: ['use/agents', 'use/background-jobs', 'use/goals', 'use/worktrees', 'use/auto-merge'],
+        pages: ['use/agents', 'use/goals', 'use/worktrees', 'use/auto-merge', 'use/background-jobs'],
       },
       { label: 'Safety and Cost', pages: ['use/permissions', 'use/sandbox', 'use/budgets'] },
       { label: 'Automation', pages: ['use/automations', 'use/scripting', 'use/github-action'] },
+      { label: 'Memory', pages: ['use/memory', 'use/reflection'] },
       {
         label: 'How Servo Works',
         pages: [
