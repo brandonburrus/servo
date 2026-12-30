@@ -155,7 +155,7 @@ function File({ at, host, isWide, hasTree }: { at: Conversation; host: Host; isW
           <button type="button" className="ib sm" aria-label="Open in your editor" title="Open in your editor" onClick={() => host.edit(path)}><Icon of="OUT" /></button>
         )}
       </div>
-      {cause && <span className="tx why" title={new Date(cause.at_ms).toLocaleString()}><span className="cut">Changed by “{spelled(cause.label)}”, {since(cause.at_ms)}</span></span>}
+      {cause && <span className="tx why" title={new Date(cause.at_ms).toLocaleString()}><span className="cut">Changed by {cause.label ? `“${spelled(cause.label)}”` : "you or another program"}, {since(cause.at_ms)}</span></span>}
       {shown?.is === "lines" ? (
         <Lines
           key={file.path} diff={shown.diff} columns={isWide && hasRoom && shown.diff.hasBoth ? 2 : 1} label={`The lines of ${file.path}`}

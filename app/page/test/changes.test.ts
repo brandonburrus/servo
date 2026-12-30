@@ -217,6 +217,25 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
       },
     ));
 
+  test("says which files the session did not change", () =>
+    inRepository([{ run: ["echo new > made.txt"] }, { text: "Done." }], async (world) => {
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      desk.shows(it);
+      await work(it, "Make a file");
+      writeFileSync(join(world.project, "mine.txt"), "mine\n");
+      const leave = it.changes.watch();
+      await until("both are there", () => it.changes.set?.files.length === 2);
+      it.changes.choose("mine.txt");
+      expect(it.changes.file!.causes?.at(-1)?.label).toBe("");
+      leave();
+      it.openUndo("Make a file");
+      await until("it knows whose they are", () => it.undo?.outcome != null && it.undo.others.size > 0);
+      expect([...it.undo!.others]).toEqual(["mine.txt"]);
+      expect("files" in it.undo!.outcome! && it.undo!.outcome.files.map((one) => one.path)).toContain("mine.txt");
+      it.undo!.keep();
+    }));
+
   test("sends picked lines while they are named", () =>
     inRepository([{ text: "Seen." }], async (world) => {
       const desk = await world.desk();

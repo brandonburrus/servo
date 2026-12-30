@@ -11,6 +11,9 @@ const REST = 400;
 const sameView = (a: Servo.ChangeView, b: Servo.ChangeView) => JSON.stringify(a) === JSON.stringify(b);
 const SESSION: Servo.ChangeView = { kind: "session" };
 
+/** Whether no command of the session changed a file: the owner or another program did. False also when nobody can tell. */
+export const isOthers = (it: Servo.ChangedFile) => !!it.causes && it.causes.every((one) => !one.label);
+
 /** What stands in the place of lines that can't be shown. */
 export type Shown = { is: "lines"; diff: Diff } | { is: "words"; text: string } | { is: "failed"; problem: Problem };
 
