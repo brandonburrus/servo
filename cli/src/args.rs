@@ -86,6 +86,8 @@ pub(crate) enum Command {
     Acp {
         setup: bool,
     },
+    /// The Mac app, on this folder.
+    App,
     /// The web interface, at `port` when one was named.
     Web(WebArgs),
     Update(UpdateArgs),
@@ -1083,6 +1085,7 @@ pub(crate) enum HelpTopic {
     Completions,
     Rpc,
     Acp,
+    App,
     Web,
     WebPassword,
     WebStatus,
@@ -4702,6 +4705,15 @@ Options:
                          this when there is none
 
 Exits 2 when the editor sends something that is not JSON-RPC.
+";
+
+pub(crate) const APP_HELP: &str = "\
+Usage: servo app
+
+Open the Servo app for macOS on the current folder, with a new session there. When
+the app runs already, its window comes to the front.
+
+Exits 2 when the app is not on this computer.
 ";
 
 pub(crate) const WEB_HELP: &str = "\

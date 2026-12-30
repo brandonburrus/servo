@@ -24,6 +24,8 @@ export interface Host {
   read(file: StoreFile): Promise<string | null>;
   write(file: StoreFile, text: string): Promise<void>;
   chooseFolder(): Promise<string | null>;
+  /** The folders that the app was asked to open since the last call, as `servo app` does. `picks` hears `opened` for a new one. */
+  opened?(): Promise<string[]>;
   /** Where the owner wants to save a file that is called `name` at first. Nothing is at that place then. */
   chooseSave(name: string): Promise<string | null>;
   chooseFiles(): Promise<Given[]>;

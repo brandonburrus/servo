@@ -7,6 +7,7 @@ mod keys;
 mod look;
 mod menu;
 mod notices;
+mod opened;
 mod quick;
 mod servo;
 mod shell_env;
@@ -30,6 +31,7 @@ fn main() {
                 .build(),
         )
         .manage(servo::Servo::default())
+        .manage(opened::Opened::default())
         .manage(terminals::Terminals::default())
         // A page that starts again knows nothing of the terminals it had.
         .on_page_load(|page, load| {
@@ -45,6 +47,7 @@ fn main() {
             commands::read,
             commands::write,
             commands::choose_folder,
+            opened::opened,
             commands::choose_save,
             commands::choose_files,
             commands::copied_files,
@@ -126,6 +129,7 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("the app starts")
         .run(|app, event| match event {
+            RunEvent::Opened { urls } => opened::hear(app, &urls),
             RunEvent::Reopen { .. } => {
                 look::front(app);
             }

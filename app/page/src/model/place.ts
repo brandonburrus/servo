@@ -297,6 +297,27 @@ export class Place extends Store {
     }
   }
 
+  /** Start in the folders that the app was asked to open, the last one in view. It says whether that led somewhere. */
+  async startsOpened(): Promise<boolean> {
+    const { desk } = this;
+    const { first } = desk;
+    if (first) {
+      const folder = desk.handed.at(-1);
+      // Past its first step the owner has chosen one, and these come after it.
+      if (!folder || first.step !== "Folder" || first.isBusy) return false;
+      desk.handed = [];
+      await first.choose(folder);
+      return true;
+    }
+    try {
+      for (const folder of desk.handed.splice(0)) await this.starts(folder);
+      return true;
+    } catch (error) {
+      desk.manage.fails(error);
+      return false;
+    }
+  }
+
   /** Take the folder into the sidebar, with a new session there. */
   async starts(folder: string) {
     const root = await this.desk.add(folder);

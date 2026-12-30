@@ -297,6 +297,7 @@ fn help_completes_the_commands_that_have_a_page() {
 #[test]
 fn the_command_for_apps_is_not_offered() {
     assert!(!offered("").contains(&"rpc".to_owned()));
+    assert!(!offered("").contains(&"app".to_owned()));
     assert!(!offered("").contains(&"web".to_owned()));
     assert_eq!(offered("rp"), [""; 0]);
     assert_eq!(offered("help rp"), [""; 0]);
