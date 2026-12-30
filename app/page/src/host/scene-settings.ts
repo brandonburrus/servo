@@ -41,6 +41,7 @@ export const SETTINGS: Record<string, unknown> = {
     providers: [
       { name: "anthropic", title: "Anthropic", preset: "anthropic", api: "messages", key: "", base_url: "https://api.anthropic.com" },
       { name: "ollama", title: "Ollama", preset: "ollama", api: "chat", key: "", base_url: "http://localhost:11434/v1" },
+      { name: "localwork", title: "llama.cpp", preset: "llamacpp", api: "chat", key: "", base_url: "http://localhost:8080/v1" },
       { name: "openrouter", title: "OpenRouter", preset: "openrouter", api: "chat", key: "", base_url: "https://openrouter.ai/api/v1" },
     ],
   } satisfies Servo.ProviderList,
