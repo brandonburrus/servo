@@ -5,7 +5,7 @@ import { Jobs } from "../src/model/jobs";
 import { Place } from "../src/model/place";
 import { Problem } from "../src/model/server";
 import type { Asks } from "../src/model/undo";
-import { doingOf } from "../src/ui/Agents";
+import { doingOf, isAgentAsking } from "../src/ui/Agents";
 import { type Reply, SERVO, World, linesOf, until } from "./world";
 
 const info = (id: string, more: Partial<Servo.AgentInfo> = {}) =>
@@ -24,6 +24,11 @@ test("the agents above one are those whose names it begins with", () => {
   const all = ["1", "2", "2.1", "2.1.1", "2.10", "21"].map((id) => info(id));
   expect(aboveOf("2.1.1", all).map((it) => it.id)).toEqual(["2", "2.1"]);
   expect(aboveOf("21", all)).toEqual([]);
+});
+
+test("only a question that an agent asked counts as one of theirs", () => {
+  const asked = (agent?: object | null) => ({ kind: "permission", agent }) as unknown as Servo.Block;
+  expect([[], [asked()], [asked(null)], [asked(), asked({ id: "1", label: "Tests" })]].map(isAgentAsking)).toEqual([false, false, false, true]);
 });
 
 describe("the background jobs", () => {
