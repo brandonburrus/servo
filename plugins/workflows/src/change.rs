@@ -10,10 +10,12 @@ use servo_agent_sdk::{
 };
 
 use crate::file::Workflow;
+use crate::flows::beside;
 use crate::folder::{self, Closed, FILE, Place, Scope, copy};
 use crate::live::{self, Live};
+use crate::prepare::Preparing;
 use crate::run::Changes;
-use crate::start::{Workflows, interrupted, limits, none_runs, read, told};
+use crate::start::{Workflows, interrupted, limits, none_runs, read, told, trusts};
 use crate::store::{self, Stored};
 use crate::{ID, command};
 
@@ -57,6 +59,14 @@ impl Current {
             Self::Stored(_, dir) => dir,
         }
     }
+}
+
+/// The copy that a run is to go on by.
+struct To<'a> {
+    folder: &'a Path,
+    number: u32,
+    /// The workflows that it uses and that are new in the project.
+    unknown: Vec<String>,
 }
 
 /// Where the session edits the workflow of its run `number`, which is called `name`.
@@ -127,11 +137,21 @@ impl Workflows {
         let number = next_copy(current.dir(), moment.stored.copy);
         let folder = store::folder(current.dir(), number);
         copy(&place, &Place::of_new(&folder), &closed).map_err(invalid)?;
-        let made = self.change_to(session, call, &current, (&folder, number));
-        let done = made.await;
+        let done = match self.bring(&folder, &closed, self.host()?) {
+            Ok(unknown) => {
+                let to = To {
+                    folder: &folder,
+                    number,
+                    unknown,
+                };
+                self.change_to(session, call, &current, to).await
+            }
+            Err(error) => Err(error),
+        };
         if done.is_err() || done.as_ref().is_ok_and(|(_, is_used)| !is_used) {
             // Only this change has put anything there.
             let _ = std::fs::remove_dir_all(&folder);
+            let _ = std::fs::remove_dir_all(beside(&folder));
         }
         done.map(|(said, _)| said)
     }
@@ -141,8 +161,13 @@ impl Workflows {
         session: &Arc<dyn SessionOps>,
         call: &Call<'_>,
         current: &Current,
-        (folder, number): (&Path, u32),
+        to: To<'_>,
     ) -> Result<(String, bool)> {
+        let To {
+            folder,
+            number,
+            unknown,
+        } = to;
         let moment = current.moment();
         let old = moment.run.workflow();
         let name = &old.name;
@@ -155,27 +180,48 @@ impl Workflows {
         moment.run.changed(&new).map_err(refused)?;
         let changes = Changes::between(old, &new);
         let before = store::folder(current.dir(), moment.stored.copy);
-        let files = files_changed(&before, folder);
+        let mut files = files_changed(&before, folder);
+        files.extend(files_changed(&beside(&before), &beside(folder)));
         if changes.is_empty() && files.is_empty() {
             return Ok((
                 "Nothing differs from what the run goes by.".to_owned(),
                 false,
             ));
         }
-        if changes.raises {
+        if changes.raises || !unknown.is_empty() {
             let words = ["workflow", "change"].map(str::to_owned).to_vec();
-            let title = format!("Raise the limits of the workflow {name}?");
-            let about = vec![
-                format!("Limits: {}", limits(&new.limits)),
-                format!("Before: {}", limits(&old.limits)),
-            ];
+            let title = match changes.raises {
+                true => format!("Raise the limits of the workflow {name}?"),
+                false => format!("Have the workflow {name} use a new one?"),
+            };
+            let mut about: Vec<String> = trusts(name, &unknown).into_iter().collect();
+            if changes.raises {
+                about.push(format!("Limits: {}", limits(&new.limits)));
+                about.push(format!("Before: {}", limits(&old.limits)));
+            }
             let request = StartRequest::new(words, title).with_about(about);
             session.allow_start(request, call.id, call.cancel).await?;
+            for name in &unknown {
+                self.host()?.trust(name)?;
+            }
+        }
+        let mut prepared = BTreeMap::new();
+        if let Current::Live(_) = current {
+            let on = Preparing {
+                session: session.as_ref(),
+                home: self.shelves().home.as_deref(),
+                cancel: call.cancel,
+            };
+            // Before anything changes: the run goes on as it was when this fails.
+            prepared = on.all(&new, folder).await.map_err(|failed| {
+                let said = failed.said.map(|said| format!("\n\n{said}"));
+                Error::Invalid(format!("{}{}", failed.why, said.unwrap_or_default()))
+            })?;
         }
         let news = WorkflowNews::changed(name, moment.stored.number, named(&changes, &files));
         match current {
             Current::Live(live) => {
-                live.goes_by(&new, number).map_err(refused)?;
+                live.goes_by(&new, number, prepared).map_err(refused)?;
                 live.log(&news);
             }
             Current::Stored(moment, dir) => {

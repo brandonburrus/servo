@@ -33,7 +33,7 @@ impl Live {
         let Some(session) = self.session() else {
             return;
         };
-        let (line, named) = {
+        let (line, named, folder) = {
             let held = self.held();
             let pieces = held.run.pieces(work);
             let named = task::files(&pieces);
@@ -44,10 +44,10 @@ impl Live {
                 Some(path) => Err(files::gone(&path)),
                 None => fill(&pieces),
             };
-            (line, named)
+            (line, named, self.folders(&held, work).own)
         };
         let line = match line {
-            Ok(line) => script_line(&line, &self.folder()),
+            Ok(line) => script_line(&line, &folder),
             Err(why) => return self.ended(work, Ended::Failed(why), None),
         };
         let tree = match self.tree(work, &named, &session).await {

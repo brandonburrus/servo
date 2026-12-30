@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0098: A workflow is a folder that Servo runs, and its steps are agents of the session"
 description: A Markdown file says which agents, commands, and questions run and in what order, Servo carries it out, scripts can only add steps the file defines, and a trusted project's workflows are trusted by name.
 tags: [spec, adr, plugins, agents, security]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
 ---
 
 # ADR-0098: A workflow is a folder that Servo runs, and its steps are agents of the session
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-25
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0056](0056-subagents-are-background-jobs.md) · [ADR-0131](0131-skills-are-trusted-by-name.md)

@@ -21,7 +21,9 @@ use servo_agent_sdk::{
 use tokio::sync::Semaphore;
 
 use crate::file::{Kind, Workflow};
-use crate::run::{Action, Ended, Run, State};
+use crate::flows::Folders;
+use crate::plan::Plan;
+use crate::run::{Action, Ended, Progress, Run, State};
 use crate::store::{self, Stored, Told};
 
 mod agent;
@@ -29,7 +31,9 @@ mod ask;
 pub(crate) use agent::wanted;
 pub(crate) use ask::CLOSED;
 mod command;
+mod decide;
 mod news;
+mod ready;
 mod tree;
 pub(crate) use tree::end_all;
 
@@ -48,6 +52,8 @@ pub(crate) struct Begin {
     pub(crate) dir: PathBuf,
     pub(crate) host: WorkflowSupport,
     pub(crate) session: Arc<dyn SessionOps>,
+    /// The servo home, where prepared folders are.
+    pub(crate) home: Option<PathBuf>,
 }
 
 /// A run and the work of its steps.
@@ -58,6 +64,7 @@ pub(crate) struct Live {
     /// Which copy of the workflow it goes by.
     copy: AtomicU32,
     host: WorkflowSupport,
+    home: Option<PathBuf>,
     /// Whether its read-only agents are only told not to write, as the owner said for this run.
     only_told: bool,
     /// Gone once the run is over, so that it does not keep the session open.
@@ -85,6 +92,8 @@ struct Held {
     told_over: bool,
     /// The worktrees that are being ended.
     closing: BTreeSet<usize>,
+    /// What prepares the folders of the workflow.
+    preparing: Option<Worker>,
 }
 
 /// One agent or command at work.
@@ -134,6 +143,7 @@ impl Live {
             dir,
             host,
             session,
+            home,
         } = begin;
         let slots = Semaphore::new(host.at_once().max(1));
         // It heard of these before.
@@ -146,6 +156,7 @@ impl Live {
             dir,
             copy: AtomicU32::new(stored.copy),
             host,
+            home,
             only_told: stored.only_told,
             session: Mutex::new(Some(session)),
             post: OnceLock::new(),
@@ -158,6 +169,7 @@ impl Live {
                 told_paused,
                 told_over: false,
                 closing: BTreeSet::new(),
+                preparing: None,
             }),
             slots,
             making: tokio::sync::Mutex::default(),
@@ -215,7 +227,11 @@ impl Live {
 
     /// Wait until nothing of it works that was told to stop.
     async fn all_gone(&self) {
-        let left: Vec<Worker> = self.held().workers.values().cloned().collect();
+        let left: Vec<Worker> = {
+            let held = self.held();
+            let steps = held.workers.values();
+            steps.chain(&held.preparing).cloned().collect()
+        };
         join_all(left.iter().map(|worker| worker.gone.cancelled())).await;
     }
 
@@ -243,24 +259,31 @@ impl Live {
         &self.dir
     }
 
-    /// Go on by the workflow `new`, which is the copy with this number.
+    /// Go on by the workflow `new`, which is the copy with this number and has these `prepared`
+    /// folders.
     ///
     /// # Errors
     ///
     /// Every reason why it cannot, and then nothing has changed.
-    pub(crate) fn goes_by(self: &Arc<Self>, new: &Workflow, copy: u32) -> Result<(), Vec<String>> {
+    pub(crate) fn goes_by(
+        self: &Arc<Self>,
+        new: &Workflow,
+        copy: u32,
+        prepared: BTreeMap<PathBuf, PathBuf>,
+    ) -> Result<(), Vec<String>> {
         {
             let mut held = self.held();
             // The run may have gone on since this was looked at.
             let run = held.run.changed(new)?;
             held.stored.goes_by(&run, copy);
+            held.stored.prepared.extend(prepared);
             held.run = run;
             self.copy.store(copy, Relaxed);
         }
         if let Some(post) = self.post.get() {
             post.limit(new.limits.spend);
         }
-        self.change(|run| Ok(run.advance()))
+        self.change(|run| Ok(run.prepared()))
     }
 
     pub(crate) fn moment(&self) -> Moment {
@@ -321,11 +344,20 @@ impl Live {
         let mut closing = Vec::new();
         for action in actions {
             match action {
+                Action::Prepare => {
+                    let worker = self.worker();
+                    held.preparing = Some(worker.clone());
+                    tokio::spawn(Arc::clone(self).prepare(worker));
+                }
+                Action::Decide(work) => {
+                    let worker = self.worker();
+                    held.workers.insert(work, worker.clone());
+                    let told = held.stored.steps.entry(work).or_insert_with(Told::now);
+                    told.ended_ms = None;
+                    tokio::spawn(Arc::clone(self).decide(work, worker));
+                }
                 Action::Start(work) => {
-                    let worker = Worker {
-                        cancel: self.cancel.child_token(),
-                        ..Worker::default()
-                    };
+                    let worker = self.worker();
                     held.workers.insert(work, worker.clone());
                     let told = Told {
                         is_again: held.stored.steps.contains_key(&work),
@@ -343,6 +375,11 @@ impl Live {
                 Action::Close(tree) => closing.push(tree),
             }
         }
+        if !held.run.is_preparing()
+            && let Some(worker) = &held.preparing
+        {
+            worker.cancel.cancel();
+        }
         held.close();
         self.tell(&mut held);
         self.write_down(&held);
@@ -359,6 +396,26 @@ impl Live {
         }
         self.sweep(session);
         Ok(stopped)
+    }
+
+    fn worker(&self) -> Worker {
+        Worker {
+            cancel: self.cancel.child_token(),
+            ..Worker::default()
+        }
+    }
+
+    /// Where the paths of files begin that the run was given.
+    fn base(&self) -> PathBuf {
+        let session = self.session();
+        session.and_then(|it| it.cwd()).unwrap_or_default()
+    }
+
+    /// The folders that the step of `work` goes by.
+    fn folders(&self, held: &Held, work: usize) -> Folders {
+        let step = held.run.record.stages[held.run.record.works[work].stage].step;
+        let folders = Plan::new(held.run.workflow()).folders(step, &self.folder());
+        folders.at_prepared(&held.stored.prepared)
     }
 
     fn save(&self) {
@@ -429,9 +486,9 @@ impl Live {
 impl Held {
     /// Write down when what works no more has ended.
     fn close(&mut self) {
-        let working: BTreeSet<usize> = self.run.working().into_iter().collect();
+        let works = &self.run.record.works;
         for (work, told) in &mut self.stored.steps {
-            if !working.contains(work) && told.ended_ms.is_none() {
+            if works[*work].state != Progress::Running && told.ended_ms.is_none() {
                 told.ended_ms = Some(store::now_ms());
             }
         }
@@ -592,7 +649,8 @@ fn kept(text: &str) -> String {
     format!("{NOTE}{}", end_of(text, most - NOTE.len()))
 }
 
-fn script_line(line: &str, folder: &Path) -> String {
+/// `line`, with the script in `folder` that it begins with, if it begins with one.
+pub(crate) fn script_line(line: &str, folder: &Path) -> String {
     match crate::folder::script(line) {
         Some(script) => {
             let path = folder.join("scripts").join(script).display().to_string();

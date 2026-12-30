@@ -3,7 +3,6 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -564,12 +563,15 @@ impl SessionOps for Stage {
     }
 
     async fn run_line(&self, line: PluginLine, cancel: &CancellationToken) -> Result<LineOutcome> {
+        let input = line.own.join(".stdin");
+        std::fs::write(&input, line.input.as_deref().unwrap_or_default()).expect("a file");
         let child = tokio::process::Command::new("bash")
             .arg("-c")
             .arg(&line.line)
             .current_dir(line.dir.clone().unwrap_or_else(|| self.path("project")))
             .env("TMPDIR", &line.own)
-            .stdin(Stdio::null())
+            .envs(line.env.iter().cloned())
+            .stdin(std::fs::File::open(&input).expect("a file"))
             .kill_on_drop(true)
             .output();
         let output = tokio::select! {

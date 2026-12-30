@@ -228,6 +228,40 @@ async fn a_line_only_gets_a_folder_of_its_own_plugin() {
 }
 
 #[tokio::test]
+async fn a_line_gets_a_folder_in_the_cache_of_its_plugin() {
+    let bench = Bench::new(PermissionMode::All, &[]);
+    let home = tempfile::tempdir().expect("a home");
+    let home = home.path().canonicalize().expect("a real path");
+    let cached = home.join("cache/workflows/a");
+    std::fs::create_dir_all(cached.join("files")).expect("folders");
+    std::fs::create_dir_all(home.join("cache/mcp/a")).expect("folders");
+    bench
+        .session
+        .permissions()
+        .configure_grants(Some(&home), None);
+    for (own, is_its) in [
+        (cached.clone(), true),
+        (cached.join("files"), false),
+        (home.join("cache/workflows"), false),
+        (home.join("cache/mcp/a"), false),
+    ] {
+        let mut line = bench.line("true");
+        line.own = own;
+        assert_eq!(bench.run(line).await.is_ok(), is_its);
+    }
+}
+
+#[tokio::test]
+async fn a_line_reads_the_input_it_was_given() {
+    let bench = Bench::new(PermissionMode::All, &[]);
+    let input = "a \"b\"\n$HOME\n";
+    let line = bench.line("cat; echo c >&2");
+    let ran = bench.ran(line.with_input(Some(input.to_owned()))).await;
+    assert_eq!((ran.stdout.as_str(), ran.stderr.as_str()), (input, "c\n"));
+    assert!(!bench.own.join(INPUT_FILE).exists());
+}
+
+#[tokio::test]
 async fn the_owners_rules_hold_for_a_line() {
     let entries = [
         ("rm *", PermissionVerdict::Deny),

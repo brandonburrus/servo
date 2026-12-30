@@ -68,6 +68,11 @@ fn entries(text: &str) -> Vec<String> {
 pub(crate) fn printed(text: &str) -> Result<Given, String> {
     let object: serde_json::Map<String, Json> = serde_json::from_str(text.trim())
         .map_err(|_| "did not print one JSON object with its `outputs`".to_owned())?;
+    Ok(of(object))
+}
+
+/// What a program wrote as JSON for each name.
+pub(crate) fn of(object: serde_json::Map<String, Json>) -> Given {
     let one = |value: Json| match value {
         Json::String(text) => text,
         Json::Bool(yes) => if yes { "yes" } else { "no" }.to_owned(),
@@ -82,7 +87,7 @@ pub(crate) fn printed(text: &str) -> Result<Given, String> {
         };
         (name, values)
     });
-    Ok(object.collect())
+    object.collect()
 }
 
 #[cfg(test)]

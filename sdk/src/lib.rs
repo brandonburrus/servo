@@ -229,8 +229,9 @@ pub use auto_merge::{
 };
 #[cfg(feature = "plugin")]
 pub use automation::{
-    CheckScript, Checked, ModelAnswer, RunCommit, RunGlance, RunHost, RunItem, RunOutlook,
-    RunRequest, RunState, RunStatus, Runner, SeenSession, StartRun, check_variable,
+    CheckScript, Checked, ModelAnswer, RunCommit, RunGlance, RunHost, RunInput, RunItem,
+    RunOutlook, RunRequest, RunState, RunStatus, RunWorkflow, Runner, SeenSession, StartRun,
+    WorkflowOutlook, check_variable,
 };
 #[cfg(feature = "plugin")]
 pub use background::{

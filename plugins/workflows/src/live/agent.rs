@@ -13,8 +13,8 @@ use servo_agent_sdk::{
 };
 
 use super::{Live, Worker, kept};
-use crate::file::{Kind, Step, parse};
-use crate::folder::FILE;
+use crate::file::{Kind, Step};
+use crate::flows::{Folders, read_copy};
 use crate::given;
 use crate::plan::Plan;
 use crate::run::{Ended, settings};
@@ -74,17 +74,19 @@ impl Live {
         let job = self.post.get().ok_or_else(gone)?.id();
         let token = task::token()
             .map_err(|error| servo_agent_sdk::Error::Other(format!("no random token: {error}")))?;
-        let (step, name, label, mut text, named) = {
+        let (step, name, label, mut text, named, folders) = {
             let held = self.held();
             let run = &held.run;
             let pieces = run.pieces(work);
-            let text = task::write(&pieces, &self.folder(), &token);
+            let folders = self.folders(&held, work);
+            let text = task::write(&pieces, &folders.own, &token);
             (
                 run.step(work).clone(),
                 run.name(work),
                 show::titled(run, work),
                 text,
                 task::files(&pieces),
+                folders,
             )
         };
         let tree = self.tree(work, &named, &session).await;
@@ -121,7 +123,7 @@ impl Live {
                 return Ok(agent);
             }
         }
-        let mut spec: ChildSpec = self.host.agent(&wanted(&step, self.folder())).await?;
+        let mut spec: ChildSpec = self.host.agent(&wanted(&step, &folders)).await?;
         spec.task = text;
         spec.allow_unenforced_read_only |= self.only_told;
         let spec = spec
@@ -212,26 +214,27 @@ struct Looks<'a> {
 /// Whether an agent that was started for `step` as the copy `old` has it is one for the copy
 /// `new` as well.
 fn same_agent(old: &Path, new: &Path, step: &Step) -> bool {
-    let Ok(text) = std::fs::read_to_string(old.join(FILE)) else {
+    let (Ok(Ok(before)), Ok(Ok(now))) = (read_copy(old), read_copy(new)) else {
         return false;
     };
-    let Ok(workflow) = parse(&text) else {
+    let (before, now) = (Plan::new(&before), Plan::new(&now));
+    let (Some(was), Some(is)) = (before.called(&step.name), now.called(&step.name)) else {
         return false;
     };
-    let plan = Plan::new(&workflow);
-    let Ok(at) = plan.named(&step.name) else {
-        return false;
-    };
-    let mut differs = settings(plan.nodes[at].step, step);
+    let mut differs = settings(before.nodes[was].step, step);
     differs.retain(|what| *what != "text");
     let Kind::Agent { skills, .. } = &step.kind else {
         return false;
     };
     // What it has read of a skill stays in its conversation.
-    let skill = |folder: &Path, name: &String| {
-        std::fs::read(folder.join("skills").join(name).join("SKILL.md")).ok()
+    let skill = |folders: &Folders, name: &String| {
+        let mut all = [Some(&folders.own), folders.holder.as_ref()]
+            .into_iter()
+            .flatten();
+        all.find_map(|it| std::fs::read(it.join("skills").join(name).join("SKILL.md")).ok())
     };
-    differs.is_empty() && skills.iter().all(|it| skill(old, it) == skill(new, it))
+    let (old, new) = (before.folders(was, old), now.folders(is, new));
+    differs.is_empty() && skills.iter().all(|it| skill(&old, it) == skill(&new, it))
 }
 
 /// What an agent that goes on is told.
@@ -268,7 +271,7 @@ impl Next<'_> {
 }
 
 /// The agent that `step` asks for.
-pub(crate) fn wanted(step: &Step, folder: std::path::PathBuf) -> StepAgent {
+pub(crate) fn wanted(step: &Step, folders: &Folders) -> StepAgent {
     let Kind::Agent {
         agent,
         model,
@@ -286,7 +289,8 @@ pub(crate) fn wanted(step: &Step, folder: std::path::PathBuf) -> StepAgent {
         .with_effort(effort.clone())
         .with_skills(skills.clone())
         .with_read_only(*read_only)
-        .with_folder(Some(folder))
+        .with_folder(Some(folders.own.clone()))
+        .with_holder(folders.holder.clone())
 }
 
 /// Stop `agent` once it has worked for `limit`. The time that it waits for a slot does not

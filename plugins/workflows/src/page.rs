@@ -87,7 +87,7 @@ impl Does {
         match kind {
             Kind::Command { .. } => Self::Command,
             Kind::Ask { .. } => Self::Owner,
-            Kind::Agent { .. } | Kind::Group { .. } => Self::Agent,
+            Kind::Agent { .. } | Kind::Group { .. } | Kind::Uses { .. } => Self::Agent,
         }
     }
 
@@ -336,7 +336,7 @@ impl Screen {
         // A group runs because of what is in it, so that is where to look.
         let works = |work: usize| {
             let work = &moment.run.record.works[work];
-            work.state == Progress::Running && work.stages.is_empty()
+            work.state == Progress::Running && work.is_leaf()
         };
         let mut waits = steps().filter(|(_, work)| waiting.contains(work));
         let mut going = steps().filter(|(_, work)| works(*work));
@@ -496,7 +496,13 @@ impl Screen {
             }));
         }
         match kind {
-            Kind::Group { .. } => {
+            Kind::Group { .. } | Kind::Uses { .. } => {
+                if let Some(line) = told.and_then(|told| told.line.as_deref()) {
+                    parts.push(PagePart::text(""));
+                    parts.push(PagePart::Command {
+                        text: self.clean(line),
+                    });
+                }
                 let inside = show::rows_in(run, work);
                 parts.push(PagePart::heading("Steps"));
                 parts.extend(inside.into_iter().map(|row| {
@@ -540,8 +546,15 @@ impl Screen {
         let is_live = moment.goes_on();
         let heard = self.heard.get(&work).filter(|_| is_live);
         let (title, text) = match (&moment.run.step(work).kind, heard) {
-            (Kind::Group { .. } | Kind::Ask { .. }, _) => return Vec::new(),
-            (Kind::Command { .. }, _) => ("Output", printed(moment, work, told)),
+            (Kind::Group { next: None, .. } | Kind::Uses { .. } | Kind::Ask { .. }, _) => {
+                return Vec::new();
+            }
+            (Kind::Group { .. }, _) if told.is_none_or(|told| told.said.is_none()) => {
+                return Vec::new();
+            }
+            (Kind::Command { .. } | Kind::Group { .. }, _) => {
+                ("Output", printed(moment, work, told))
+            }
             (Kind::Agent { .. }, Some(heard)) => ("Transcript", heard.as_str()),
             (Kind::Agent { .. }, None) => {
                 let said = told.and_then(|told| told.said.as_deref());

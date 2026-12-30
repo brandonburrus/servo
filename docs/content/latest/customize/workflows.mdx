@@ -242,6 +242,67 @@ interrupted and not lost. Open the session again and resume it:
 Finished steps stay finished. A step that was cut off starts again, and its agent is told that
 some of the work may be there already. After a limit, have the session raise it first.
 
+## Use one workflow in another
+
+A workflow that is good at one thing can be a step of a larger one. Name it at the top and give it its inputs:
+
+```markdown
+---
+name: ship
+description: Convert the old dates, then improve the module
+uses: { workflows: [improve] }
+---
+
+# Convert
+
+Move src/cart.ts to the new date library.
+
+# Polish
+- workflow: improve
+- with: file = src/cart.ts, score = 9
+```
+
+A workflow that is only for this one can live in its folder, as `workflows/<name>/`, and needs no `uses`.
+
+## Let a script decide what comes next
+
+Loops and conditions cover most plans. When the next step depends on a calculation, such as which of ten
+experiments to build on, a script can decide. `next` names it, and `at most` limits how many steps it
+may start:
+
+```markdown title="search/WORKFLOW.md"
+# Search
+- next: next.py
+- at most: 20 steps
+- outputs: best (text)
+
+## Try
+- worktree
+- inputs: start_from (text)
+- outputs: commit (text), seconds (number)
+
+Check out {{start_from}}, make the report faster in one way, and commit it. Measure how long it takes.
+```
+
+```python title="search/scripts/next.py"
+from servo_workflow import run
+
+fastest = run.lowest("Try", by="seconds") if run.done("Try") else []
+
+if run.steps_left == 0 and not run.running("Try"):
+    run.finish(best=fastest[0].commit)
+else:
+    base = fastest[0].commit if fastest else "main"
+    run.keep_running("Try", 3, each=[{"start_from": base}])
+```
+
+Servo asks the script when the group starts and whenever a `Try` ends. This one keeps three agents
+working, each from the fastest version so far, and gives the best one when all 20 are used up.
+`servo_workflow` comes with Servo, so there is nothing to install.
+
+If your scripts need packages or a build, put the command for it in `setup` at the top of the file, such as
+`setup: npm ci`. It runs once, before the first run.
+
 ## Run one from a script
 
 `servo run --workflow` starts a workflow without a terminal, waits for its end, and prints the
@@ -253,6 +314,9 @@ servo run --workflow improve --input file=src/cart.ts
 
 It exits with `0` only when the workflow has finished. A workflow with an `ask` step is refused,
 because nobody could answer.
+
+To have Servo start one by itself, at set times or when something turns up, name it in an
+[automation](/docs/use/automations/#start-a-workflow).
 
 ## Ask Servo to write one
 
@@ -295,6 +359,7 @@ code.
 - `outputs` names what a step hands on, and `{{Step.result}}` uses it.
 - `repeat`, `for each`, and `steps: in parallel` make loops and parallel work.
 - `worktree` keeps steps out of each other's way, and `ask` leaves a decision to you.
+- `workflow` runs another workflow as a step, and `next` lets a script decide.
 - `/workflows resume` goes on with a run that was interrupted.
 - `servo workflow check` finds mistakes before anything runs.
 - `/workflows` shows a run and repairs it.

@@ -131,7 +131,8 @@ fn only_the_sessions_own_folder_is_named_by_a_path() {
     let tmp = root.path().join("tmp");
     workflow(&tmp.join("plans"), "one", "New");
     workflow(root.path(), "two", "Not here");
-    let found = Found::written(&tmp.join("plans/one"), &tmp).expect("a workflow");
+    let found =
+        Found::written(&tmp.join("plans/one"), &tmp, &Shelves::default()).expect("a workflow");
     assert_eq!((found.scope, &*found.name), (Scope::Session, "one"));
     assert!(found.read.is_ok());
     symlink(root.path().join("two"), tmp.join("two")).expect("a link");
@@ -145,7 +146,7 @@ fn only_the_sessions_own_folder_is_named_by_a_path() {
         (tmp.join("plans"), "has no WORKFLOW.md"),
         (tmp.join("none"), "cannot be read"),
     ] {
-        let refused = Found::written(&at, &tmp).expect_err("no workflow");
+        let refused = Found::written(&at, &tmp, &Shelves::default()).expect_err("no workflow");
         assert!(refused.contains(why), "{refused}");
     }
 }
@@ -169,6 +170,21 @@ fn what_a_step_names_in_the_folder_has_to_be_there() {
     put(root.path(), "references/a.md", "a");
     put(root.path(), "scripts/measure.py", "a");
     assert_eq!(missing(&workflow, root.path()).len(), 1);
+}
+
+#[test]
+fn that_there_is_no_python_is_said_once() {
+    let root = tempfile::tempdir().expect("a folder");
+    let text = "---\nname: a\ndescription: b\nsetup: get.py\n---\n# Measure\n- run: measure.py\n\
+                # Test\n- run: ./b.sh\n";
+    let workflow = parse(text).expect("a workflow");
+    put(root.path(), "scripts/get.py", "a");
+    put(root.path(), "scripts/measure.py", "a");
+    let problems = missing_with(&workflow, root.path(), false);
+    let texts: Vec<_> = problems.iter().map(|it| it.text.as_str()).collect();
+    let wanted = "`get.py` needs `python3`, and there is none on the PATH";
+    assert_eq!(texts, [wanted]);
+    assert!(missing_with(&workflow, root.path(), true).is_empty());
 }
 
 #[test]

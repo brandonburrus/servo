@@ -80,6 +80,13 @@ impl Catalog {
     }
 }
 
+/// The definitions in the folder of a workflow, when `name` is one of them, whether it can be
+/// used or not.
+pub(crate) fn in_folder(folder: &Path, name: &str) -> Option<Catalog> {
+    let own = discover(&Dirs::only(folder.join("agents")));
+    (own.find(name).is_some() || own.ignored(name).is_some()).then_some(own)
+}
+
 /// Search the directories, project first and then global, each in the order given.
 ///
 /// A name belongs to the first file found with it, also when that file is no use. The same file reached twice,

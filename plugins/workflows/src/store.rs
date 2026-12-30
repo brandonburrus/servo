@@ -11,8 +11,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::file::{Workflow, parse};
-use crate::folder::FILE;
+use crate::file::Workflow;
+use crate::flows::read_copy;
 use crate::live::Moment;
 use crate::run::{Record, Run, State};
 use crate::value::Value;
@@ -66,6 +66,12 @@ pub(crate) struct Stored {
     /// The worktrees that are there, by the first step in each.
     #[serde(default)]
     pub(crate) trees: BTreeMap<usize, Tree>,
+    /// The prepared folder of each copy that has one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) prepared: BTreeMap<PathBuf, PathBuf>,
+    /// The end of what a `setup` printed that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) setup_said: Option<String>,
     /// What is told of those that stay after they were over.
     #[serde(default)]
     pub(crate) left: Vec<String>,
@@ -140,6 +146,8 @@ impl Stored {
             told_at: 0,
             from: None,
             trees: BTreeMap::new(),
+            prepared: BTreeMap::new(),
+            setup_said: None,
             left: Vec::new(),
         }
     }
@@ -243,8 +251,8 @@ pub(crate) fn load(runs: &Path, number: u32) -> io::Result<Moment> {
     if stored.version != VERSION {
         return Err(io::Error::other("another version of Servo wrote it"));
     }
-    let text = fs::read_to_string(folder(&dir, stored.copy).join(FILE))?;
-    let workflow = parse(&text).map_err(|_| io::Error::other("its workflow cannot be read"))?;
+    let workflow = read_copy(&folder(&dir, stored.copy))?;
+    let workflow = workflow.map_err(|_| io::Error::other("its workflow cannot be read"))?;
     let mut run = Run::restored(workflow, stored.inputs.clone(), stored.record.clone());
     if run.state().goes_on() {
         run.pause(State::Interrupted, EXITED);

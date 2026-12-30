@@ -10,6 +10,10 @@ use crate::check::Check;
 use crate::limits::Limits;
 use crate::schedule::{Schedule, duration};
 
+mod flow;
+
+pub(crate) use flow::Flow;
+
 /// The longest name.
 const NAME_MAX: usize = 64;
 
@@ -18,7 +22,7 @@ pub(crate) const FILE_MAX: usize = 64 * 1024;
 
 /// The settings that are left when a file is read, which none of them may be.
 const KNOWN: &str = "description, cwd, on, goes_to, session, worktree, on_ask, model, effort, agent, \
-                     permissions, limits, missed, and tell";
+                     permissions, limits, missed, tell, workflow, and inputs";
 
 /// What an automation is, as its file has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +46,8 @@ pub(crate) struct Automation {
     pub(crate) limits: Limits,
     pub(crate) missed: Missed,
     pub(crate) tell: Tell,
+    /// What a run starts in place of the task, which is empty then.
+    pub(crate) workflow: Option<Flow>,
     pub(crate) task: String,
     /// The settings that the file has, by name.
     pub(crate) written: Vec<String>,
@@ -149,12 +155,30 @@ impl Automation {
             }
         };
         let (model, agent) = (text_of(&mut front, "model")?, text_of(&mut front, "agent")?);
+        let workflow = Flow::read(&mut front, !checks.is_empty())?;
         if let Some(key) = front.keys().next() {
             return Err(format!("{key} is not a setting; the settings are {KNOWN}"));
         }
         let task = task.trim();
-        if task.is_empty() {
-            return Err("the task is missing; write it below the settings".to_owned());
+        match &workflow {
+            None if task.is_empty() => {
+                return Err("the task is missing; write it below the settings".to_owned());
+            }
+            Some(_) if !task.is_empty() => {
+                return Err(
+                    "there is a text below the settings, and the workflow is all that a \
+                            run gets; give it what it needs under inputs"
+                        .to_owned(),
+                );
+            }
+            Some(_) if goes_to != GoesTo::New => {
+                return Err(
+                    "a workflow starts in a session of its own, so goes_to can only be \
+                            new"
+                    .to_owned(),
+                );
+            }
+            _ => {}
         }
         Ok(Self {
             name: name.to_owned(),
@@ -172,6 +196,7 @@ impl Automation {
             limits,
             missed,
             tell,
+            workflow,
             task: task.to_owned(),
             written,
         })

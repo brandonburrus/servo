@@ -224,11 +224,7 @@ fn stage_rows(run: &Run, at: usize, depth: usize, rows: &mut Vec<Row>) {
 
 /// How many agents and commands have each state, in words: `3 finished, 1 running`.
 pub(crate) fn progress(run: &Run) -> String {
-    let leaves = run
-        .record
-        .works
-        .iter()
-        .filter(|work| work.stages.is_empty());
+    let leaves = run.record.works.iter().filter(|work| work.is_leaf());
     let count = |state: Progress| leaves.clone().filter(|work| work.state == state).count();
     let parts = [
         Progress::Finished,
@@ -241,7 +237,9 @@ pub(crate) fn progress(run: &Run) -> String {
         (many > 0).then(|| format!("{many} {}", state(progress)))
     });
     let parts: Vec<String> = parts.into_iter().flatten().collect();
-    if parts.is_empty() {
+    if parts.is_empty() && run.is_preparing() {
+        "its setup runs".to_owned()
+    } else if parts.is_empty() {
         "no steps yet".to_owned()
     } else {
         parts.join(", ")
@@ -252,7 +250,7 @@ pub(crate) fn progress(run: &Run) -> String {
 pub(crate) fn failed(run: &Run) -> Vec<String> {
     let works = run.record.works.iter().enumerate();
     works
-        .filter(|(_, work)| work.state == Progress::Failed && work.stages.is_empty())
+        .filter(|(_, work)| work.state == Progress::Failed && work.is_leaf())
         .map(|(at, _)| run.name(at))
         .collect()
 }
@@ -282,10 +280,12 @@ fn given(run: &Run, stage: usize, found: &mut Vec<(usize, String)>) {
             continue;
         };
         let record = &run.record.works[*work];
-        if record.state == Progress::Finished && record.stages.is_empty() {
+        let gives = record.is_leaf() || record.grows.is_some();
+        if record.state == Progress::Finished && gives {
             let text = results(&record.results);
             if !text.is_empty() {
                 found.push((*work, text));
+                continue;
             }
         }
         for inner in &record.stages {
@@ -377,6 +377,7 @@ pub(crate) fn table(moment: &Moment) -> String {
     );
     let mut lines = vec![match run.reason() {
         Some(reason) => format!("{head}\n{reason}"),
+        None if run.is_preparing() => format!("{head}\nits setup runs"),
         None => head,
     }];
     let mut cells = vec![["STEP", "STATE", "AGENT", "TIME", "RESULTS"].map(str::to_owned)];
@@ -448,6 +449,10 @@ pub(crate) fn step(moment: &Moment, work: usize) -> String {
     if let Some(entry) = run.entry(work) {
         part("ENTRY", &entry.text());
     }
+    let given = run.record.stages[record.stage].given.iter();
+    let given = given.chain(&record.given);
+    let given = given.map(|(name, given)| format!("{name}: {}", given.value.text()));
+    part("INPUTS", &given.collect::<Vec<_>>().join("\n"));
     let told = moment.stored.steps.get(&work);
     if let Some(told) = told {
         part("AGENT", told.agent.as_deref().unwrap_or_default());
@@ -487,6 +492,9 @@ pub(crate) fn step(moment: &Moment, work: usize) -> String {
 
 /// Where the run is: the step at work, or the group and how far it is where many run at once.
 pub(crate) fn at(run: &Run) -> Option<WorkflowAt> {
+    if run.is_preparing() {
+        return Some(WorkflowAt::new("setup".to_owned(), false));
+    }
     let mut tops = run.record.tops.iter();
     let going = tops.find(|at| run.record.stages[**at].state == Progress::Running)?;
     Some(WorkflowAt::new(

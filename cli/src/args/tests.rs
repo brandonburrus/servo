@@ -1105,6 +1105,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             commands: None,
             agent: None,
             workflow: None,
+            sets_up: false,
             inputs: Vec::new(),
             model: Some("local/llama".to_owned()),
             effort: None,

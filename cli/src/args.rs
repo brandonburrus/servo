@@ -1065,6 +1065,7 @@ pub(crate) enum HelpTopic {
     WorkflowLs,
     WorkflowShow,
     WorkflowCheck,
+    WorkflowSetup,
     Memory,
     MemoryLs,
     MemoryShow,
@@ -1113,6 +1114,8 @@ pub(crate) struct RunArgs {
     pub agent: Option<String>,
     /// `--workflow`: the workflow it starts in place of a task.
     pub workflow: Option<String>,
+    /// Whether only its `setup` is to run, for `servo workflow setup`.
+    pub sets_up: bool,
     /// `--input`, repeatable: what that workflow is given, as `name=value`.
     pub inputs: Vec<String>,
     /// `-m/--model`, which outranks the config layers.
@@ -1164,6 +1167,45 @@ pub(crate) struct RunArgs {
     pub allow: Vec<String>,
     /// `--deny`, repeatable: commands that do not run in this run.
     pub deny: Vec<String>,
+}
+
+impl RunArgs {
+    /// A run that nothing was said about.
+    fn nothing() -> Self {
+        Self {
+            task: Task::Missing,
+            json: false,
+            no_stream: false,
+            quiet: false,
+            commands: None,
+            agent: None,
+            workflow: None,
+            sets_up: false,
+            inputs: Vec::new(),
+            model: None,
+            effort: None,
+            resume: None,
+            approve: None,
+            permissions: None,
+            on_ask: None,
+            worktree: WorktreeChoice::Auto,
+            attach: Vec::new(),
+            from: None,
+            output_schema: None,
+            limits: SpendLimits::default(),
+            max_time: None,
+            no_session: false,
+            name: None,
+            detach: false,
+            base: None,
+            fork: false,
+            read_only: false,
+            simple: false,
+            trust: false,
+            allow: Vec::new(),
+            deny: Vec::new(),
+        }
+    }
 }
 
 impl RunArgs {
@@ -2164,38 +2206,7 @@ fn set_from(from: &mut Option<String>, parser: &mut lexopt::Parser) -> Result<()
 
 pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
-    let mut args = RunArgs {
-        task: Task::Missing,
-        json: false,
-        no_stream: false,
-        quiet: false,
-        commands: None,
-        agent: None,
-        workflow: None,
-        inputs: Vec::new(),
-        model: None,
-        effort: None,
-        resume: None,
-        approve: None,
-        permissions: None,
-        on_ask: None,
-        worktree: WorktreeChoice::Auto,
-        attach: Vec::new(),
-        from: None,
-        output_schema: None,
-        limits: SpendLimits::default(),
-        max_time: None,
-        no_session: false,
-        name: None,
-        detach: false,
-        base: None,
-        fork: false,
-        read_only: false,
-        simple: false,
-        trust: false,
-        allow: Vec::new(),
-        deny: Vec::new(),
-    };
+    let mut args = RunArgs::nothing();
     // The word right after a `-r` with no `=`: the session when a task is given
     // too, and otherwise the task.
     let mut after_resume = None;
@@ -3829,6 +3840,34 @@ pub(crate) fn workflow_check(line: &mut Line<'_>) -> Result<Command, Fail> {
     workflow_named(line, HelpTopic::WorkflowCheck, "check", Ask::Check)
 }
 
+/// `servo workflow setup <name>`: a run that is not saved and only prepares the workflow.
+pub(crate) fn workflow_setup(line: &mut Line<'_>) -> Result<Command, Fail> {
+    const HINT: &str = "pass one name from servo workflow ls";
+    let mut name = None;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::WorkflowSetup)),
+            Value(value) => {
+                let text = value
+                    .into_string()
+                    .map_err(|_| Fail::new("a workflow name has to be text", HINT))?;
+                if name.replace(text).is_some() {
+                    return Err(Fail::new("only one workflow name is accepted", HINT));
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let name = name.ok_or_else(|| Fail::new("workflow setup needs a workflow name", HINT))?;
+    Ok(Command::Run(Box::new(RunArgs {
+        workflow: Some(name),
+        sets_up: true,
+        no_session: true,
+        worktree: WorktreeChoice::Off,
+        ..RunArgs::nothing()
+    })))
+}
+
 fn workflow_named(
     line: &mut Line<'_>,
     topic: HelpTopic,
@@ -5311,6 +5350,7 @@ Sub-commands:
   ls [options]            List the workflows, and what was left out (alias: list)
   show [options] <name>   Print a workflow's steps, inputs, and limits
   check [options] <name>  Say everything that is wrong with a workflow
+  setup <name>            Run a workflow's `setup` before its first start
 ";
 
 pub(crate) const WORKFLOW_LS_HELP: &str = "\
@@ -5352,6 +5392,21 @@ Options:
   -j, --json    Print one versioned JSON object (schema_version 1)
 
 Exit status is 1 when anything is wrong, and 0 otherwise.
+";
+
+pub(crate) const WORKFLOW_SETUP_HELP: &str = "\
+Usage: servo workflow setup <name>
+
+Run the `setup` of a workflow, and of the workflows it uses, so that its first start
+does not wait for that. Servo keeps the result for every later run, until a file of
+the workflow changes. The command runs in the sandbox and by the permission rules of
+a session here. What they would ask about is refused, because nobody is asked: start
+the workflow in a session for that.
+
+Arguments:
+  <name>  A workflow name from `servo workflow ls`
+
+Exit status is 1 when `setup` fails, and 0 otherwise.
 ";
 
 pub(crate) const GITHUB_HELP: &str = "\

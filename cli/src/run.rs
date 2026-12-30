@@ -21,6 +21,7 @@ use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel, grouped, joined};
 use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle, SessionId};
 use servo_agent_sdk::{EndReason, Error, PermissionMode, TurnOutcome, TurnReason, WorktreeChoice};
+use servo_agent_sdk::{HostContext, RunWorkflow, WorkflowOutlook};
 use servo_agent_sdk::{Reaped, SessionSource, SessionSurfaces as _, Warning};
 use servo_agent_sdk::{ReasoningEffort, SpendLimits, StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -80,6 +81,7 @@ pub(crate) async fn run(
         commands,
         agent,
         workflow,
+        sets_up,
         inputs,
         model,
         effort,
@@ -159,7 +161,10 @@ pub(crate) async fn run(
     let from_stdin = output_schema == Some(SchemaSource::Stdin);
     let policy = verb.needs.policy()?;
     let workflow = match &workflow {
-        Some(name) => Some(ready(name, &inputs, policy, &given).await?),
+        Some(name) => {
+            let inputs = (!sets_up).then_some(inputs.as_slice());
+            Some(ready(name, inputs, policy, &given).await?)
+        }
         None => None,
     };
     let task = match &workflow {
@@ -307,10 +312,19 @@ pub(crate) async fn run(
             .with_from(from)
     });
     let begun = match &workflow {
+        Some(workflow) if sets_up => {
+            let done = workflow.set_up(session.as_ref(), &cancel).await;
+            done.map(style::say)
+        }
         Some(workflow) => workflow.start(Arc::clone(&session) as _).await,
         None => Ok(()),
     };
     let mut finished = match begun {
+        Ok(()) if sets_up => Finished {
+            code: 0,
+            reason: EndReason::Completed,
+            named: false,
+        },
         Ok(()) => conversation.hold(task, &mut hears, waiting).await,
         Err(error) => conversation.failed(Some(error)),
     };
@@ -410,25 +424,53 @@ pub(crate) async fn run(
     ))
 }
 
-/// The workflow `name`, checked before there is a session for it.
+/// The workflow `name`, checked before there is a session for it. Without `inputs` only its
+/// `setup` is to run.
 async fn ready(
     name: &str,
-    inputs: &[String],
+    inputs: Option<&[String]>,
     policy: ProjectConfigPolicy,
     given: &Given,
 ) -> Result<Ready, Fail> {
-    let (sources, setup, plugins) = app::load_at(None, policy, Load::Listing, given)?;
+    let (host, cwd) = workflow_host(None, policy, given)?;
+    let ready = match inputs {
+        Some(inputs) => Ready::new(&host, &cwd, name, inputs).await,
+        None => Ready::to_set_up(&host, name).await,
+    };
+    ready.map_err(|error| unready(name, &error))
+}
+
+fn unready(name: &str, error: &servo_agent_sdk::Error) -> Fail {
+    Fail::new(
+        error.message(),
+        format!("servo workflow show {name} has its inputs, and servo workflow ls lists all"),
+    )
+}
+
+/// What finds the workflows for a session in `cwd`, and that folder.
+fn workflow_host(
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+    given: &Given,
+) -> Result<(HostContext, PathBuf), Fail> {
+    let (sources, setup, plugins) = app::load_at(cwd, policy, Load::Listing, given)?;
     app::require_plugin(&plugins, Some(WORKFLOWS))?;
     let host = app::host_context(&sources);
     let support = crate::workflows::support(&setup.plugins, &host, &sources);
-    let host = host.with_extension(support);
-    let ready = Ready::new(&host, &sources.cwd, name, inputs).await;
-    ready.map_err(|error| {
-        Fail::new(
-            error.message(),
-            format!("servo workflow show {name} has its inputs, and servo workflow ls lists all"),
-        )
-    })
+    Ok((host.with_extension(support), sources.cwd))
+}
+
+/// The workflow that the run of an automation in `cwd` begins with, checked before there is a
+/// session for it, and what is known of it.
+pub(crate) async fn begins_with(
+    run: &RunWorkflow,
+    cwd: &Path,
+    policy: ProjectConfigPolicy,
+    given: &Given,
+) -> Result<(Ready, WorkflowOutlook), Fail> {
+    let (host, cwd) = workflow_host(Some(cwd), policy, given)?;
+    let ready = Ready::of_run(&host, &cwd, run).await;
+    ready.map_err(|error| unready(&run.name, &error))
 }
 
 /// The exit code of a workflow that has not finished, and what to say about it.

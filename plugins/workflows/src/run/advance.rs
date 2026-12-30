@@ -7,12 +7,20 @@ use crate::file::{Kind, Repeat, Step, Then};
 use crate::plan::{From, Plan, at_once_many};
 use crate::value::Value;
 
+use super::grow::Grows;
 use super::see::{Place, View, by_entry};
 use super::{Action, Given, Lane, Progress, Record, Run, STEPS_MAX, State, Tree, Work, together};
 
 impl Run {
     /// Start everything that can start, and get what has to be done for it.
     pub fn advance(&mut self) -> Vec<Action> {
+        if self.record.state.goes_on() && self.record.unprepared {
+            if std::mem::replace(&mut self.is_preparing, true) {
+                return Vec::new();
+            }
+            // What is to start waits with the rest.
+            return vec![Action::Prepare];
+        }
         if self.record.state.goes_on() {
             let plan = Plan::new(&self.workflow);
             let mut next = Next {
@@ -31,10 +39,30 @@ impl Run {
         let both = |work: usize| stopped.contains(&work) && started.contains(&work);
         let mut actions = actions;
         actions.retain(|action| {
-            let (Action::Start(work) | Action::Stop(work) | Action::Close(work)) = action;
-            !both(*work)
+            let of = starts(action).or_else(|| stops(action));
+            !of.is_some_and(both)
         });
         actions
+    }
+
+    /// Whether it waits for its folders to be prepared.
+    pub(crate) fn is_preparing(&self) -> bool {
+        self.record.state.goes_on() && self.is_preparing
+    }
+
+    /// Go on, now that the folders of the workflow are prepared.
+    pub(crate) fn prepared(&mut self) -> Vec<Action> {
+        self.is_preparing = false;
+        self.record.unprepared = false;
+        self.advance()
+    }
+
+    /// End it, because its folders cannot be prepared.
+    pub(crate) fn not_prepared(&mut self, reason: &str) -> Vec<Action> {
+        match self.is_preparing() {
+            true => self.end(State::Failed, reason),
+            false => Vec::new(),
+        }
     }
 
     /// End it, with everything that works.
@@ -49,9 +77,23 @@ impl Run {
         }
         self.record.state = state;
         self.record.reason = Some(reason.to_owned());
-        let working = self.working();
+        // What waited for the folders is started anew.
+        self.is_preparing = false;
+        self.actions.clear();
+        let mut working = self.working();
         for work in &working {
             self.record.cut(*work, Progress::Interrupted);
+        }
+        // A script is asked again when the run goes on.
+        for work in self.record.asked() {
+            self.record.works[work].grows = self.record.works[work].grows.take().map(|grows| {
+                working.push(work);
+                Grows {
+                    asked: false,
+                    heard: None,
+                    ..grows
+                }
+            });
         }
         working.into_iter().map(Action::Stop).collect()
     }
@@ -68,6 +110,8 @@ impl Run {
         }
         self.record.state = State::Running;
         self.record.reason = None;
+        // Its folders may be gone since.
+        self.record.unprepared = self.workflow.is_prepared_first();
         let works = 0..self.record.works.len();
         let cut = works.filter(|at| self.record.works[*at].state == Progress::Interrupted);
         let cut: Vec<usize> = cut.collect();
@@ -84,6 +128,8 @@ impl Run {
 
     fn end(&mut self, state: State, reason: &str) -> Vec<Action> {
         if self.record.state.goes_on() || self.record.state.is_paused() {
+            self.is_preparing = false;
+            self.actions.clear();
             let stopped = self.record.end(state, reason);
             return stopped.into_iter().map(Action::Stop).collect();
         }
@@ -93,15 +139,15 @@ impl Run {
 
 fn starts(action: &Action) -> Option<usize> {
     match action {
-        Action::Start(work) => Some(*work),
-        Action::Stop(_) | Action::Close(_) => None,
+        Action::Start(work) | Action::Decide(work) => Some(*work),
+        Action::Prepare | Action::Stop(_) | Action::Close(_) => None,
     }
 }
 
 fn stops(action: &Action) -> Option<usize> {
     match action {
         Action::Stop(work) => Some(*work),
-        Action::Start(_) | Action::Close(_) => None,
+        Action::Prepare | Action::Start(_) | Action::Decide(_) | Action::Close(_) => None,
     }
 }
 
@@ -149,19 +195,29 @@ impl Record {
     }
 
     pub(super) fn leave_work(&mut self, at: usize, reason: &str) -> Vec<usize> {
-        let state = self.works[at].state;
-        if !matches!(state, Progress::Running | Progress::Interrupted) {
-            return Vec::new();
+        let is_leaf = self.works[at].is_leaf();
+        let work = &mut self.works[at];
+        let state = work.state;
+        match state {
+            Progress::Running | Progress::Interrupted => {
+                work.state = Progress::LeftOut;
+                work.reason = Some(reason.to_owned());
+            }
+            // What such a group had started works on while it waits for a repair.
+            Progress::Failed if work.grows.is_some() => {}
+            _ => return Vec::new(),
         }
-        self.works[at].state = Progress::LeftOut;
-        self.works[at].reason = Some(reason.to_owned());
-        let stages = self.works[at].stages.clone();
-        if stages.is_empty() {
+        if is_leaf {
             // Nothing of one that was cut off works any more.
             return Vec::from_iter((state == Progress::Running).then_some(at));
         }
-        let inner = stages.into_iter();
-        inner.flat_map(|stage| self.leave(stage, reason)).collect()
+        let grows = work.grows.as_mut();
+        let was_asked = grows.is_some_and(|grows| std::mem::take(&mut grows.asked));
+        let mut stopped = Vec::from_iter(was_asked.then_some(at));
+        for stage in work.stages.clone() {
+            stopped.extend(self.leave(stage, reason));
+        }
+        stopped
     }
 }
 
@@ -204,12 +260,12 @@ impl Next<'_> {
         }
         let works = self.record.works.iter();
         let working = works
-            .filter(|work| work.stages.is_empty())
+            .filter(|work| work.is_leaf())
             .filter(|work| work.state == Progress::Running)
             .any(|work| !matches!(self.step(work.stage).kind, Kind::Ask { .. }));
         let mut lanes = self.record.stages.iter().flat_map(|stage| &stage.lanes);
         let is_closing = lanes.any(Lane::is_closing);
-        self.record.state = if working || is_closing {
+        self.record.state = if working || is_closing || !self.record.asked().is_empty() {
             State::Running
         } else {
             State::Blocked
@@ -239,7 +295,7 @@ impl Next<'_> {
         let step = self.step(at);
         let many = at_once_many(step);
         let most = match &step.at_once {
-            Some(count) => self.view().count(count),
+            Some(count) => self.view().count(count, self.record.stages[at].inside),
             None => usize::MAX,
         };
         let stop_when = step.stop_when.clone();
@@ -302,6 +358,7 @@ impl Next<'_> {
             from: From::Inside(record.stages[stage].step, true),
             work: record.stages[stage].inside,
             lane: None,
+            stage: Some(stage),
         };
         self.view().holds(condition, place)
     }
@@ -315,6 +372,7 @@ impl Next<'_> {
             from,
             work: self.record.stages[at].inside,
             lane: None,
+            stage: Some(at),
         };
         let view = self.view();
         let one_by_one = by_entry(step);
@@ -328,7 +386,7 @@ impl Next<'_> {
         let entries: Vec<Option<Given>> = match (&step.each, &step.repeat) {
             (Some(each), _) => view.entries(each, place).into_iter().map(Some).collect(),
             (None, Some(Repeat::Times { count, .. })) if at_once_many(step) => {
-                vec![None; view.count(count).min(STEPS_MAX + 1)]
+                vec![None; view.count(count, place.work).min(STEPS_MAX + 1)]
             }
             _ => vec![None],
         };
@@ -399,9 +457,9 @@ impl Next<'_> {
     fn start(&mut self, stage: usize, lane: usize) -> bool {
         let step = self.record.stages[stage].step;
         let works = self.record.works.iter();
-        let leaves = works.filter(|work| work.stages.is_empty()).count();
-        let group = self.step(stage).steps().len();
-        if group == 0 && leaves >= STEPS_MAX {
+        let leaves = works.filter(|work| work.is_leaf()).count();
+        let is_leaf = self.step(stage).steps().is_empty();
+        if is_leaf && leaves >= STEPS_MAX {
             let reason = format!("it has started {STEPS_MAX} steps, which is the most of one run");
             self.end(&reason);
             return false;
@@ -410,11 +468,26 @@ impl Next<'_> {
         let before = works.filter(|work| self.record.stages[work.stage].step == step);
         let number = u32::try_from(before.count() + 1).unwrap_or(u32::MAX);
         let at = self.record.works.len();
-        self.record.works.push(Work::new(stage, lane, number));
-        let below = self.plan.nodes[step].below.clone();
-        for step in below {
-            let inner = self.record.stage(step, Some(at));
-            self.record.works[at].stages.push(inner);
+        let mut work = Work::new(stage, lane, number);
+        let refused = match self.given(stage, lane) {
+            Ok(given) => {
+                work.given = given;
+                false
+            }
+            Err(why) => {
+                work.state = Progress::Failed;
+                work.reason = Some(why);
+                true
+            }
+        };
+        let grows = self.step(stage).next().is_some();
+        work.grows = grows.then(Grows::default);
+        self.record.works.push(work);
+        if !grows && !refused {
+            for step in self.plan.nodes[step].below.clone() {
+                let inner = self.record.stage(step, Some(at));
+                self.record.works[at].stages.push(inner);
+            }
         }
         let lane = &mut self.record.stages[stage].lanes[lane];
         lane.state = Progress::Running;
@@ -422,7 +495,7 @@ impl Next<'_> {
             Some(rounds) => rounds.push(at),
             None => lane.tries.push(vec![at]),
         }
-        if group == 0 {
+        if is_leaf {
             self.actions.push(Action::Start(at));
         }
         self.changed = true;
@@ -434,8 +507,64 @@ impl Next<'_> {
         self.actions.extend(left.into_iter().map(Action::Stop));
     }
 
+    /// What the workflow is given that a lane runs, if it does run one.
+    fn given(&self, stage: usize, lane: usize) -> Result<BTreeMap<String, Given>, String> {
+        let at = &self.record.stages[stage];
+        let place = Place {
+            from: From::Step(at.step),
+            work: at.inside,
+            lane: Some((stage, lane)),
+            stage: Some(stage),
+        };
+        self.view().handed(at.step, place)
+    }
+
+    /// Go on in a group whose steps a script starts, and ask it when there is news for it.
+    fn grow(&mut self, work: usize) {
+        let stages = self.record.works[work].stages.clone();
+        self.stages(&stages, true);
+        if self.ended() {
+            return;
+        }
+        let over = stages
+            .iter()
+            .filter(|at| self.record.stages[**at].is_over());
+        let over = over.count();
+        let Some(grows) = &mut self.record.works[work].grows else {
+            return;
+        };
+        if grows.asked {
+            return;
+        }
+        if grows.heard != Some(over) {
+            (grows.asked, grows.heard) = (true, Some(over));
+            self.actions.push(Action::Decide(work));
+            self.changed = true;
+            return;
+        }
+        let Some(results) = grows.finish.clone().filter(|_| over == stages.len()) else {
+            return;
+        };
+        self.record.works[work].results = results;
+        self.finish(work);
+        let at = self.record.stages[self.record.works[work].stage].step;
+        if let Some(Repeat::Until { until, .. }) = &self.plan.nodes[at].step.repeat {
+            let place = Place {
+                from: From::Inside(at, false),
+                work: Some(work),
+                lane: None,
+                stage: None,
+            };
+            let held = self.view().holds(until, place);
+            self.record.works[work].held = Some(held);
+        }
+    }
+
     /// Go on inside a group.
     fn group(&mut self, work: usize) {
+        if self.record.works[work].grows.is_some() {
+            return self.grow(work);
+        }
         let stages = self.record.works[work].stages.clone();
         if stages.is_empty() {
             return;
@@ -468,6 +597,7 @@ impl Next<'_> {
                 from: From::Inside(at, false),
                 work: Some(work),
                 lane: None,
+                stage: None,
             };
             let held = self.view().holds(until, place);
             self.record.works[work].held = Some(held);
@@ -505,7 +635,8 @@ impl Next<'_> {
         let terms = condition.terms.iter();
         let named = terms.filter_map(|term| match &term.left {
             Operand::Result(reference) => {
-                let step = self.plan.named(&reference.step).ok()?;
+                let from = self.record.stages[self.record.works[work].stage].step;
+                let step = self.plan.named(&reference.step, from).ok()?;
                 let to = self
                     .plan
                     .gives(step, &reference.result)
@@ -523,7 +654,9 @@ impl Next<'_> {
         let tries = &self.record.stages[stage].lanes[lane].tries;
         let rounds = tries.last().map_or(0, Vec::len);
         match &self.step(stage).repeat {
-            Some(Repeat::Until { most, .. }) => rounds >= self.view().count(most),
+            Some(Repeat::Until { most, .. }) => {
+                rounds >= self.view().count(most, self.record.stages[stage].inside)
+            }
             _ => false,
         }
     }
@@ -531,11 +664,12 @@ impl Next<'_> {
     /// Decide what follows a round that has finished.
     fn round(&mut self, stage: usize, lane: usize) {
         let step = self.step(stage);
+        let inside = self.record.stages[stage].inside;
         let rounds = self.record.stages[stage].lanes[lane].tries.last();
         let rounds = rounds.cloned().unwrap_or_default();
         match &step.repeat {
             Some(Repeat::Times { count, .. }) if !at_once_many(step) => {
-                if rounds.len() < self.view().count(count) {
+                if rounds.len() < self.view().count(count, inside) {
                     self.start(stage, lane);
                     return;
                 }
@@ -545,7 +679,7 @@ impl Next<'_> {
                 let held = latest.position(|round| self.record.works[*round].held != Some(true));
                 let held = held.unwrap_or(rounds.len());
                 if held < *in_a_row as usize {
-                    if rounds.len() < self.view().count(most) {
+                    if rounds.len() < self.view().count(most, inside) {
                         self.start(stage, lane);
                     } else {
                         self.record.stages[stage].lanes[lane].ran_out = true;
@@ -578,15 +712,31 @@ impl Next<'_> {
             from: From::Inside(self.record.stages[stage].step, false),
             work: self.record.stages[stage].inside,
             lane: Some((stage, lane)),
+            stage: Some(stage),
         };
         let kept = self.view().holds(&condition, place);
         self.record.stages[stage].lanes[lane].kept = Some(kept);
+    }
+
+    /// Stop what the script of a group had started that has failed.
+    fn halt(&mut self, stage: usize, lane: usize, reason: &str) {
+        let tries = &self.record.stages[stage].lanes[lane].tries;
+        if let Some(work) = tries.last().and_then(|rounds| rounds.last()).copied() {
+            let left = self.record.leave_work(work, reason);
+            self.actions.extend(left.into_iter().map(Action::Stop));
+        }
     }
 
     /// A try has failed. Another follows, or what `retry` says, here or on a group around it.
     fn fail(&mut self, stage: usize, lane: usize, reason: &str) {
         self.changed = true;
         let retry = self.step(stage).retry;
+        let is_waited_for = !matches!(retry.map(|retry| retry.then), Some(Then::Skip | Then::Stop));
+        let tries = self.record.stages[stage].lanes[lane].tries.len();
+        let has_more = tries <= retry.map_or(0, |retry| retry.times as usize);
+        if has_more || !is_waited_for {
+            self.halt(stage, lane, reason);
+        }
         let at = &mut self.record.stages[stage].lanes[lane];
         if at.tries.len() <= retry.map_or(0, |retry| retry.times as usize) {
             at.tries.push(Vec::new());
@@ -607,12 +757,20 @@ impl Next<'_> {
                 let reason = format!("{name} has failed: {reason}");
                 self.end(&reason);
             }
+            // The script hears of it and says what follows.
+            Some(Then::Wait) | None if self.record.is_grown(stage) => {
+                self.halt(stage, lane, reason);
+                self.record.stages[stage].lanes[lane].passed_over = true;
+                let left = self.record.leave(stage, reason);
+                self.actions.extend(left.into_iter().map(Action::Stop));
+                self.record.stages[stage].state = Progress::Failed;
+            }
             Some(Then::Wait) | None => {
                 let reason = format!("{name} has failed: {reason}");
                 let mut groups = self.record.groups(stage);
                 let group = groups.find(|work| {
                     let stage = self.record.works[*work].stage;
-                    self.step(stage).retry.is_some()
+                    self.step(stage).retry.is_some() || self.record.is_grown(stage)
                 });
                 drop(groups);
                 let Some(group) = group else {
@@ -655,6 +813,8 @@ impl Work {
             reason: None,
             stages: Vec::new(),
             held: None,
+            given: BTreeMap::new(),
+            grows: None,
         }
     }
 }

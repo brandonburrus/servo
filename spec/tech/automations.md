@@ -23,8 +23,7 @@ The owner approved the file and its keys, the triggers, where a run goes, the li
 
 ## What is built
 
-All of this but [workflows](#starting-a-workflow) (`S811`). A file with `workflow` or `inputs` is refused with the name of that key. The queries to
-GitHub are checked against its published schema and tried against a stand-in.
+All of this. The queries to GitHub are checked against its published schema and tried against a stand-in.
 
 ## The file
 
@@ -193,7 +192,7 @@ inputs: { url: "{{item.url}}" }
 - **It is found as in a session in `cwd`**, and refused there when the project is not trusted or was not trusted with a workflow of that name.
 - **What was approved is what runs.** The digest covers the workflow and every one that it uses, wherever they are, so a change turns the automation off as any other does. The
   page shows the steps as an outline, the limits, and `wake`.
-- **`{{item.url}}` is a field of the item**, as text. It counts as coming from outside, as a step's result does. It can fill a text, a number, a `yes/no`, or a fixed choice, and never a
+- **`{{item.url}}` is a field of the item**, as text, and so are `{{item.id}}`, `{{item.title}}`, and `{{item.text}}`. An input can have other text around it. It counts as coming from outside, as a step's result does. It can fill a text, a number, a `yes/no`, or a fixed choice, and never a
   `file` or an `image`, because an item could then name any file of the owner's. The run fails when the item has no such field, and an automation that only a time starts has none.
 - **Only `goes_to: new`** goes with it, because another session can have a run of its own.
 - **Turning the automation on checks the workflow and its inputs.** A text below the settings is refused. `agent` and `model` are for the session that

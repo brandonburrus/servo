@@ -2,8 +2,10 @@ use super::*;
 use crate::{check, parse};
 
 mod change;
+mod grow;
 mod keep;
 mod tree;
+mod uses;
 
 /// A run, with what it asked to be done and has not been told about.
 struct Held {
@@ -44,7 +46,7 @@ impl Held {
             match action {
                 Action::Stop(work) => self.stopped.push(self.run.name(*work)),
                 Action::Close(tree) => self.closing.push(*tree),
-                Action::Start(_) => {}
+                Action::Prepare | Action::Start(_) | Action::Decide(_) => {}
             }
         }
     }
