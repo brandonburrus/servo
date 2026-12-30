@@ -11,6 +11,8 @@ import { Store } from "./store";
 const TOO_SOON = 1000;
 /** How far apart two notices of one session are at least. */
 const APART = 5000;
+/** How long the list can go on counting the app after it left a session. Changes come within 2 seconds. */
+const SETTLES = 3000;
 /** How long a session works before the app offers to tell the owner. */
 const LONG = 30_000;
 /** How many of the newest blocks are read to find what waits. */
@@ -202,7 +204,13 @@ export class Notices extends Store {
       }
       if (!running || !event || this.told.get(row.id) === event.at) continue;
       // A terminal that has it open says it itself.
-      const isElsewhere = running.surfaces > (this.desk.hasOpen(row.id) ? 1 : 0);
+      const own = this.desk.hasOpen(row.id) ? 1 : 0;
+      const isElsewhere = running.surfaces > own;
+      const settles = this.desk.leftAt(row.id) + SETTLES - now;
+      if (running.surfaces === 1 && !own && settles > 0 && this.standing === "on" && !this.sees(row.id)) {
+        next = Math.min(next, settles);
+        continue;
+      }
       if (this.standing !== "on" || this.sees(row.id) || isElsewhere) {
         this.told.set(row.id, event.at);
         continue;

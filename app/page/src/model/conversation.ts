@@ -482,7 +482,10 @@ export class Conversation extends Store {
     this.changed();
   }
 
+  /** When the app last had it open, before now. */
+  leftAt = -Infinity;
   private close() {
+    if (this.handle) this.leftAt = Date.now();
     this.handle = null;
     this.hasView = false;
     this.inView = true;
@@ -567,7 +570,10 @@ export class Conversation extends Store {
 
   private standsAs(state: Servo.State) {
     if (state.session) {
-      this.title = state.session.title ?? this.title;
+      const title = state.session.title ?? this.title;
+      const isNamed = title !== this.title;
+      this.title = title;
+      if (isNamed) this.desk.named(this);
       this.branch = state.session.branch ?? null;
       this.cwd = state.session.cwd ?? this.cwd;
     }

@@ -49,7 +49,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 
 Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
 The first start has no `New project…`, `Just chat`, or GitHub step yet. They come with what they lead to.
-Until the rest of the settings, the inspector, forks, and storage have their own places, each of their commands opens its page in a dialog, and so do `/branch` and `/worktree`.
+Until the rest of the settings, the inspector, forks, and storage have their own places, each of their commands opens its page in a dialog, and so do `/branch` and `/worktree`. `/config` alone opens the settings window.
 Of the changes, pictures side by side are not there, nor what a pull request's reviewers wrote, nor the way from a file to the step that changed it. A file opens in the editor at its start.
 Of the sidebar, `Create from…` is not there, nor anything about pull requests: no icon, order, filter, or entry in the context menu. A file that `⌘K` finds opens in the editor, and a match in a conversation opens the session at its end. A workspace's page in the settings has its look and its folder.
 A turn that failed offers `Try again`, `Compact and try again` when the conversation no longer fits the model, or `Fix key…` when the provider refused the key. That one opens the provider's form over the session. The other buttons that lead to the settings come with them.

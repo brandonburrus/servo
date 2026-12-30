@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import type { Ask } from "../src/model/ask";
 import type { Conversation } from "../src/model/conversation";
 import type { Desk } from "../src/model/desk";
-import { saidOf } from "../src/model/notices";
+import { Notices, saidOf } from "../src/model/notices";
 import { type NodeHost, type Reply, SERVO, World, linesOf, until } from "./world";
 
 const now = { state: "needs_you", surfaces: 0, attended: false, since: "" };
@@ -57,6 +57,40 @@ describe("what a notice says", () => {
     const said = saidOf(row(null, "a\u202eb"), waits, { ...build, command: "rm\u202e x" }, true);
     expect(said.title + said.body).not.toContain("\u202e");
   });
+});
+
+test("who else has a session open is known only once the list has caught up with the app leaving it", async () => {
+  const said: string[] = [];
+  const host = {
+    acted() {}, fronts() {}, look: async () => ({}), notifying: async () => "on", withdraw() {},
+    notify: (it: { body: string }) => said.push(it.body),
+  };
+  const rows: unknown[] = [];
+  let at = 100_000;
+  const desk = {
+    server: { state: { is: "starting" } }, isListed: true, get all() { return rows; }, row: () => rows[0],
+    isShown: () => false, hasOpen: () => false, leftAt: () => 100_000, isOwn: () => true, views() {},
+  };
+  const notices = new Notices(desk as never, host as never, () => at);
+  await notices.start();
+  const done = (surfaces: number, at: string) =>
+    [{ id: "a", title: "A", running: { state: "idle", surfaces, since: "", line: null, event: { at, kind: "finished", line: `Finished ${at}` } } }];
+  const lists = async (surfaces: number, name: string) => {
+    rows.splice(0, 1, ...done(surfaces, name));
+    notices.look();
+    await Promise.resolve();
+  };
+  // The app itself is still counted.
+  await lists(1, "1");
+  expect(said).toEqual([]);
+  await lists(0, "1");
+  expect(said).toEqual(["Finished 1"]);
+  // This is a terminal, which tells it itself.
+  at += 10_000;
+  await lists(1, "2");
+  await lists(0, "2");
+  expect(said).toEqual(["Finished 1"]);
+  notices.leave();
 });
 
 /** The app against a real `servo rpc`, with a stand-in for the system. */

@@ -182,6 +182,16 @@ export class Settings extends Store implements Listener {
   own = (key: string): Json | undefined => this.settings.get(key)?.set ?? undefined;
   /** What decides the setting in place of the owner's config. */
   decidedBy = (key: string): string | undefined => this.settings.get(key)?.overridden?.source;
+  /**
+   * What to call a provider. One of a known kind that the owner gave a name of its own goes by that, since
+   * there may be another of its kind.
+   */
+  called(name: string): string {
+    const one = this.providers?.find((it) => it.name === name);
+    const shown = this.offers?.providers.find((it) => it.name === name)?.display_name;
+    if (shown && shown !== one?.title) return shown;
+    return (one?.preset === name && one.title) || (one ? name : (shown ?? name));
+  }
   /** Whether a session that is open keeps what it had. */
   isForNew = (key: string) => this.settings.get(key)?.apply === "next_session";
   refusal = (key: string): Problem | undefined => this.refusals.get(key);

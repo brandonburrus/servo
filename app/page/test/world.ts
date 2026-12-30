@@ -37,8 +37,13 @@ export class NodeHost implements Host {
   send(line: string) {
     this.child?.stdin?.write(`${line}\n`);
   }
+  /** As in the app, it is over only once the process is. */
   async close() {
-    this.child?.stdin?.end();
+    const { child } = this;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const ended = new Promise((done) => child.once("exit", done));
+    child.stdin?.end();
+    await ended;
   }
   kill() {
     this.child?.kill();
@@ -182,8 +187,15 @@ export class World {
     if (this.env.HOME)
       execFileSync(SERVO!, ["session", "stop", "--all"], { env: this.env, stdio: "ignore" });
     this.model?.kill();
-    // A process that is leaving can still write something.
-    rmSync(this.home, { recursive: true, force: true, maxRetries: 10 });
+    // A host that was stopped can write once more, and `maxRetries` would not see what is new.
+    for (let tries = 1; ; tries += 1) {
+      try {
+        return rmSync(this.home, { recursive: true, force: true });
+      } catch (error) {
+        if (tries === 50) throw error;
+        await new Promise((done) => setTimeout(done, 50));
+      }
+    }
   }
 }
 
