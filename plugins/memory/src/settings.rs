@@ -13,6 +13,19 @@ pub(crate) enum Approve {
     None,
     /// The model's.
     Model,
+    /// Those that reflection makes from a finished session.
+    Reflection,
+    Both,
+}
+
+impl Approve {
+    pub(crate) fn models(self) -> bool {
+        matches!(self, Self::Model | Self::Both)
+    }
+
+    pub(crate) fn reflections(self) -> bool {
+        matches!(self, Self::Reflection | Self::Both)
+    }
 }
 
 /// The settings as written.
@@ -20,8 +33,9 @@ pub(crate) enum Approve {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Raw {
-    /// Whose changes to memories wait until you approve them in `/memory`: `none`, or
-    /// `model` for those that the model makes. Only your own config can set it.
+    /// Whose changes to memories wait until you approve them in `/memory`: `none`,
+    /// `model` for those that the model makes, `reflection` for those learned from a finished
+    /// session, or `both`. Some of reflection's always wait. Only your own config can set it.
     pub(crate) approve: Approve,
 }
 

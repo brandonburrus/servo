@@ -20,7 +20,8 @@ const DETAILS: &str = "Shows the memories of this project and those for every pr
      - `i` marks one as important, so that new sessions start with it first\n\
      - `m` moves one between this project and every project\n\
      - `o` opens the session it came from\n\n\
-     With `memory.approve` set to `model`, what Servo wants to remember waits here for you.";
+     With `memory.approve` set, what Servo wants to remember waits here for you. What \
+     reflection learned in a way that may weaken security always does.";
 
 /// The most sessions that are looked through for the title of one.
 const SESSIONS: usize = 1_000;
