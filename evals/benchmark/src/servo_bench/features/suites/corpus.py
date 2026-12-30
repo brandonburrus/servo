@@ -550,6 +550,8 @@ def holds(workspace: Path, expressions: list[tuple[str, str]]) -> list[bool]:
                 timeout=60,
                 check=False,
                 cwd=folder,
+                # Code of a model, so nothing of this process, where a key could be.
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
             )
             found = json.loads(answer.read_text(encoding="utf-8"))
         except (OSError, ValueError, subprocess.TimeoutExpired):
