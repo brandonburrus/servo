@@ -1253,6 +1253,8 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("session.on_ask_detached", json!("x"), UserOnly("session.on_ask_detached"), Reload),
         ("session.output_instructions", json!("x"), UserOnly("session.output_instructions"), Reload),
         ("app", json!({}), UserOnly("app"), Reload),
+        ("browser", json!({}), Project, Reload),
+        ("browser.sites", json!({"a.test": "allow"}), Narrow("{}"), Reload),
         ("app.bash_verbosity", json!("x"), UserOnly("app"), Reload),
         ("app.transcript_verbosity", json!("x"), UserOnly("app"), Reload),
         ("theme", json!("x"), UserOnly("theme"), Restart),

@@ -6,14 +6,15 @@ use std::io::ErrorKind;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use servo_agent_sdk::{
-    ApprovalBy, CallId, CommittedPayload, DEFAULT_WEB_PORT, GrantDecision, GrantRequest,
-    MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkMode, SandboxPosture, Warning,
+    CallId, DEFAULT_WEB_PORT, GrantRequest, MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkMode,
+    SandboxPosture,
 };
 use tokio::net::TcpSocket;
 use tokio_util::sync::CancellationToken;
 
 use super::Permissions;
-use crate::session::{Nobody, Waiting};
+use super::asking::Answered;
+use crate::session::Nobody;
 
 impl Permissions {
     /// Let one job listen on `ports`, asking the owner for those that no
@@ -70,7 +71,7 @@ impl Permissions {
             return Ok(unique);
         }
 
-        let (config_listen, session_listen, project_listen, project_root, grants) = {
+        let (config_listen, session_listen, project_listen) = {
             let state = self.state();
             let project_listen = state
                 .grants
@@ -81,10 +82,8 @@ impl Permissions {
                 posture
                     .map(|posture| posture.network.listen.clone())
                     .unwrap_or_default(),
-                state.listen.clone(),
+                state.granted.listen.clone(),
                 project_listen,
-                state.project.clone(),
-                state.grants.clone(),
             )
         };
         let missing: Vec<u16> = unique
@@ -100,146 +99,23 @@ impl Permissions {
             return Ok(unique);
         }
 
-        let desk = self.state().desk.clone().ok_or_else(|| {
-            servo_agent_sdk::Error::Invalid(
-                "this session cannot ask the user to allow a local port".to_owned(),
-            )
-        })?;
-        let grant_id = desk.next_grant_id();
-        let redacted = desk.redaction.redact_text(command);
-        let request = GrantRequest::listen(missing.clone(), redacted);
-        let attended = desk.attended();
-        let mut waiting = attended.then(|| desk.owner.wait_for_grant(grant_id.clone()));
-        desk.emitter.commit(CommittedPayload::GrantRequested {
-            grant_id: grant_id.clone(),
-            call_id: call_id.cloned(),
-            request: request.clone(),
-            agent: agent.cloned(),
-        });
-        if desk.emitter.failure().is_some() {
-            desk.owner.forget_grant(&grant_id);
-            return Err(servo_agent_sdk::Error::Invalid(
-                "the session log could not record the question".to_owned(),
-            ));
-        }
-
-        let decision = if let Some(mut receiver) = waiting.take() {
-            let answer = {
-                let request = Waiting::Grant(&grant_id);
-                let waiting = desk.owner.wait(request, &mut receiver);
-                tokio::pin!(waiting);
-                tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => None,
-                    answer = &mut waiting => Some(answer),
-                }
-            };
-            desk.owner.forget_grant(&grant_id);
-            match answer {
-                None => {
-                    desk.emitter.commit(CommittedPayload::GrantResolved {
-                        grant_id: grant_id.clone(),
-                        decision: GrantDecision::Deny,
-                        by: ApprovalBy::User,
-                    });
-                    return Err(servo_agent_sdk::Error::Invalid(
-                        "the question was interrupted".to_owned(),
-                    ));
-                }
-                Some(Ok(Ok(decision))) => Some((decision, ApprovalBy::User)),
-                Some(Ok(Err(Nobody))) => Some((GrantDecision::Deny, ApprovalBy::Policy)),
-                Some(Err(_)) => Some((GrantDecision::Deny, ApprovalBy::Policy)),
+        let request = GrantRequest::listen(missing.clone(), command);
+        let answered = self.ask_owner(request, call_id, agent, cancel).await?;
+        match answered {
+            Answered::Allowed(_) => {}
+            Answered::Refused => {
+                return Err(servo_agent_sdk::Error::Invalid(format!(
+                    "the user refused this job listening on {}",
+                    ports_text(&missing)
+                )));
             }
-        } else {
-            None
-        };
-
-        let (decision, by, unattended) = match decision {
-            Some((GrantDecision::Deny, ApprovalBy::Policy)) => {
-                (GrantDecision::Deny, ApprovalBy::Policy, true)
+            Answered::Nobody => {
+                return Err(servo_agent_sdk::Error::Invalid(format!(
+                    "the job could not listen on {}: {}",
+                    ports_text(&missing),
+                    Nobody::WHY
+                )));
             }
-            Some((decision, by)) => (decision, by, false),
-            None => (GrantDecision::Deny, ApprovalBy::Policy, true),
-        };
-        if decision == GrantDecision::Deny && unattended {
-            let reason = Nobody::WHY.to_owned();
-            desk.emitter.commit(CommittedPayload::GrantResolved {
-                grant_id: grant_id.clone(),
-                decision: GrantDecision::Deny,
-                by: ApprovalBy::Policy,
-            });
-            self.note_unanswered(crate::session::Refusal {
-                reason: format!("nobody is there to answer: {reason}"),
-                unanswered: true,
-                by_owner: false,
-            });
-            return Err(servo_agent_sdk::Error::Invalid(format!(
-                "the job could not listen on {}: {reason}",
-                ports_text(&missing)
-            )));
-        }
-
-        let mut resolved = decision;
-        let mut warning: Option<Warning> = None;
-        match decision {
-            GrantDecision::Project => {
-                let saved = grants
-                    .as_ref()
-                    .zip(project_root.as_deref())
-                    .map(|(grants, root)| {
-                        missing
-                            .iter()
-                            .try_for_each(|port| grants.add_listen(root, *port))
-                    })
-                    .unwrap_or_else(|| Err("project grants are unavailable".to_owned()));
-                if let Err(problem) = saved {
-                    let mut state = self.state();
-                    for port in &missing {
-                        if !state.listen.contains(port) {
-                            state.listen.push(*port);
-                        }
-                    }
-                    resolved = GrantDecision::Session;
-                    warning = Some(Warning::new(
-                        format!("the port grant could not be saved for this project: {problem}"),
-                        "the grant holds for this session only; fix the grants file and try again",
-                    ));
-                }
-            }
-            GrantDecision::Session => {
-                let mut state = self.state();
-                for port in &missing {
-                    if !state.listen.contains(port) {
-                        state.listen.push(*port);
-                    }
-                }
-            }
-            _ => {}
-        }
-        desk.emitter.commit(CommittedPayload::GrantResolved {
-            grant_id: grant_id.clone(),
-            decision: resolved,
-            by,
-        });
-        if let Some(warning) = warning {
-            let message = desk.redaction.redact_text(&warning.message);
-            let hint = desk.redaction.redact_text(&warning.hint);
-            desk.emitter.commit(CommittedPayload::Warning {
-                code: "grants".to_owned(),
-                message,
-                hint: Some(hint),
-            });
-        }
-        if desk.emitter.failure().is_some() {
-            return Err(servo_agent_sdk::Error::Invalid(
-                "the session log could not record the answer".to_owned(),
-            ));
-        }
-        if resolved == GrantDecision::Deny {
-            return Err(servo_agent_sdk::Error::Invalid(format!(
-                "the user refused this job listening on {}",
-                ports_text(&missing)
-            )));
         }
         // The question can stand for hours, and something else may have the port by now.
         check_free(&unique)?;

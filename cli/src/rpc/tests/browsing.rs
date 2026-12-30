@@ -157,3 +157,21 @@ async fn what_names_no_profile_is_refused() {
         assert!(answer["error"]["message"].is_string(), "{wrong}: {answer}");
     }
 }
+
+#[tokio::test]
+async fn the_proxy_starts_where_an_earlier_one_was() {
+    let root = tempfile::tempdir().expect("a folder");
+    let free = TcpListener::bind(("127.0.0.1", 0)).await.expect("a port");
+    let before = free.local_addr().expect("an address").to_string();
+    let asked = json!({"project": root.path(), "address": before});
+    let mut other = Other::greeting(&app(root.path())).await;
+    // Somebody else has it, and Chromium would talk to them.
+    let taken = other.call("browser.proxy", asked.clone()).await;
+    assert!(taken["error"]["message"].is_string(), "{taken}");
+    drop(free);
+    let admitted = other.call("browser.proxy", asked).await["result"].clone();
+    assert_eq!(admitted["address"], before);
+    let wrong = json!({"project": root.path(), "address": "nowhere"});
+    let wrong = other.call("browser.proxy", wrong).await;
+    assert!(wrong["error"]["message"].is_string(), "{wrong}");
+}

@@ -1017,6 +1017,7 @@ fn frontend_host(
         .with_worktrees(worktrees)
         .with_storage(Arc::new(storage))
         .with_given_servers(manager.given().servers.clone())
+        .with_browser(manager.given().browser.clone())
         .with_providers(Arc::new(providers::admin::Admin::of(manager)))
 }
 

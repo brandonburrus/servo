@@ -204,7 +204,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 13,
+          "default": 14,
           "minimum": 0
         },
         "servo_version": {
@@ -2554,7 +2554,7 @@
       "type": "object",
       "properties": {
         "port": {
-          "description": "Absent when every session grant was taken back.",
+          "description": "Absent, as `site` is then, when every session grant was taken back.",
           "type": [
             "integer",
             "null"
@@ -2562,6 +2562,12 @@
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0
+        },
+        "site": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "type": {
           "type": "string",
@@ -4238,6 +4244,74 @@
             "type",
             "ports",
             "command"
+          ]
+        },
+        {
+          "description": "The model may read, click, and type on this site in the browser of an app.",
+          "type": "object",
+          "properties": {
+            "address": {
+              "description": "Where the model wants to go there.",
+              "type": "string"
+            },
+            "site": {
+              "description": "The host, with its port when that is not the usual one.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "site"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "address"
+          ]
+        },
+        {
+          "description": "The model may run this script in a page of this site.",
+          "type": "object",
+          "properties": {
+            "script": {
+              "type": "string"
+            },
+            "site": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "script"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "script"
+          ]
+        },
+        {
+          "description": "The model may give these files to a page of this site.",
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "site": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "upload"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "files"
           ]
         }
       ]

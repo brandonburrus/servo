@@ -666,6 +666,10 @@ pub struct OpenSession {
     /// [`GiveServers`](super::connection::GiveServers).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_servers: Option<Vec<GivenServer>>,
+    /// Whether this app has a browser for the model, for a host that starts for this. The app
+    /// offers it to each host too, with [`OfferBrowser`](super::connection::OfferBrowser).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub browser: bool,
 }
 
 impl OpenSession {
@@ -677,6 +681,7 @@ impl OpenSession {
             on_lost: None,
             answers: Answers::default(),
             mcp_servers: None,
+            browser: false,
         }
     }
 
@@ -685,6 +690,7 @@ impl OpenSession {
         with_on_lost => on_lost: Option<OnLost>,
         with_answers => answers: Answers,
         with_mcp_servers => mcp_servers: Option<Vec<GivenServer>>,
+        with_browser => browser: bool,
     );
 }
 

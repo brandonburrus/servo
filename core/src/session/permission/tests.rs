@@ -2097,3 +2097,271 @@ async fn a_port_taken_while_the_owner_was_asked_is_refused() {
         "{error}"
     );
 }
+
+mod sites {
+    use servo_agent_sdk::{BrowserAllowed, GrantDecision, GrantRequest, SiteRule};
+
+    use super::*;
+
+    fn to(site: &str) -> GrantRequest {
+        GrantRequest::site(site, format!("https://{site}/page?key=hunter2"))
+    }
+
+    fn questions(log: &Log) -> Vec<(servo_agent_sdk::GrantId, GrantRequest)> {
+        let asked = log
+            .payloads()
+            .into_iter()
+            .filter_map(|payload| match payload {
+                EventPayload::GrantRequested {
+                    grant_id, request, ..
+                } => Some((grant_id, request)),
+                _ => None,
+            });
+        asked.collect()
+    }
+
+    /// What comes of `wants` when the owner says `decision` to the question.
+    async fn answered(
+        session: &Session,
+        log: &Log,
+        wants: GrantRequest,
+        decision: GrantDecision,
+    ) -> BrowserAllowed {
+        let before = questions(log).len();
+        let permissions = session.permissions();
+        let cancel = CancellationToken::new();
+        let asking = permissions.ask_browser(wants, None, None, &cancel);
+        let answering = async {
+            let asked = async {
+                loop {
+                    if let Some((id, _)) = questions(log).get(before) {
+                        return id.clone();
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            let id = tokio::time::timeout(Duration::from_secs(10), asked).await;
+            let id = id.expect("the owner is asked");
+            session
+                .approvals()
+                .resolve_grant(&id, decision)
+                .expect("it waits");
+        };
+        let (allowed, ()) = tokio::join!(asking, answering);
+        allowed.expect("it is answered")
+    }
+
+    /// What comes of it when nothing is asked.
+    async fn settled(session: &Session, wants: GrantRequest) -> GrantDecision {
+        let cancel = CancellationToken::new();
+        let permissions = session.permissions();
+        let asked = permissions.ask_browser(wants, None, None, &cancel);
+        let allowed = tokio::time::timeout(Duration::from_secs(5), asked).await;
+        allowed
+            .expect("nobody is asked")
+            .expect("it is settled")
+            .decision
+    }
+
+    #[tokio::test]
+    async fn a_site_is_asked_about_in_every_mode_until_the_owner_allows_it_for_longer() {
+        let log = Log::default();
+        let session = session(&[], &config(PermissionMode::All, &[]), true, &log);
+        let once = answered(&session, &log, to("a.example"), GrantDecision::Once).await;
+        assert_eq!(once, BrowserAllowed::for_long(GrantDecision::Once));
+        let no = answered(&session, &log, to("a.example"), GrantDecision::Deny).await;
+        assert_eq!(no.decision, GrantDecision::Deny);
+        assert_eq!(
+            no.reason.as_deref(),
+            Some("the user did not allow a.example")
+        );
+        let yes = answered(&session, &log, to("a.example"), GrantDecision::Session).await;
+        assert_eq!(yes.decision, GrantDecision::Session);
+        assert_eq!(
+            settled(&session, to("a.example")).await,
+            GrantDecision::Session
+        );
+        assert_eq!(questions(&log).len(), 3);
+
+        // Another port of it is another site, and so is a name below it.
+        for other in ["a.example:8080", "b.a.example"] {
+            let no = answered(&session, &log, to(other), GrantDecision::Deny).await;
+            assert_eq!(no.decision, GrantDecision::Deny, "{other}");
+        }
+        let permissions = session.permissions();
+        assert_eq!(permissions.report(false).sites.session, ["a.example"]);
+        assert_eq!(
+            permissions
+                .forget(Some("a.example"))
+                .expect("it is taken back"),
+            1
+        );
+        assert!(permissions.report(false).sites.is_empty());
+        assert!(log.payloads().iter().any(|payload| matches!(
+            payload,
+            EventPayload::GrantForgotten { port: None, site: Some(site) } if site == "a.example"
+        )));
+    }
+
+    #[tokio::test]
+    async fn a_yes_for_the_project_is_kept_in_its_file() {
+        let (home, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let log = Log::default();
+        let session = session(&[], &config(PermissionMode::All, &[]), true, &log);
+        let permissions = session.permissions();
+        permissions.configure_grants(Some(home.path()), Some(project.path()));
+        let yes = answered(&session, &log, to("a.example"), GrantDecision::Project).await;
+        assert_eq!(yes.decision, GrantDecision::Project);
+        let store = crate::grants::GrantsStore::at(home.path());
+        assert_eq!(store.sites(project.path()), ["a.example"]);
+        assert_eq!(
+            settled(&session, to("a.example")).await,
+            GrantDecision::Session
+        );
+        assert_eq!(permissions.report(false).sites.project, ["a.example"]);
+        assert_eq!(
+            permissions
+                .forget(Some("a.example"))
+                .expect("it is taken back"),
+            1
+        );
+        assert!(store.sites(project.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_yes_that_cannot_be_saved_holds_for_the_session() {
+        let log = Log::default();
+        let session = session(&[], &config(PermissionMode::All, &[]), true, &log);
+        let yes = answered(&session, &log, to("a.example"), GrantDecision::Project).await;
+        assert_eq!(yes.decision, GrantDecision::Session);
+        assert!(log.payloads().iter().any(|payload| matches!(
+            payload,
+            EventPayload::Warning { message, .. } if message.contains("site grant could not be saved")
+        )));
+    }
+
+    #[tokio::test]
+    async fn the_owners_config_settles_a_site_and_a_denial_wins() {
+        let mut config = config(PermissionMode::Manual, &[]);
+        config.sites = vec![
+            SiteRule::new("*.a.example", true),
+            SiteRule::new("ads.a.example", false),
+            SiteRule::new("not a site", true),
+        ];
+        let log = Log::default();
+        let session = session(&[], &config, true, &log);
+        assert_eq!(
+            settled(&session, to("b.a.example")).await,
+            GrantDecision::Session
+        );
+        for denied in ["ads.a.example", "ads.a.example:8080"] {
+            assert_eq!(settled(&session, to(denied)).await, GrantDecision::Deny);
+        }
+        let script = GrantRequest::script("ads.a.example", "1");
+        assert_eq!(settled(&session, script).await, GrantDecision::Deny);
+        assert!(questions(&log).is_empty());
+        assert_eq!(session.permissions().report(false).sites.config.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_script_and_files_are_asked_about_each_time() {
+        let mut config = config(PermissionMode::All, &[]);
+        config.sites = vec![SiteRule::new("a.example", true)];
+        let log = Log::default();
+        let session = session(&[], &config, true, &log);
+        for wants in [
+            GrantRequest::script("a.example", "document.title"),
+            GrantRequest::upload("a.example", vec!["/tmp/a".to_owned()]),
+        ] {
+            // An answer that it does not have counts for one time.
+            let yes = answered(&session, &log, wants.clone(), GrantDecision::Session).await;
+            assert_eq!(yes.decision, GrantDecision::Once);
+            let no = answered(&session, &log, wants, GrantDecision::Deny).await;
+            assert!(no.reason.is_some_and(|why| why.contains("did not allow")));
+        }
+        assert_eq!(questions(&log).len(), 4);
+    }
+
+    #[tokio::test]
+    async fn nobody_there_and_what_is_no_site_are_refused() {
+        let log = Log::default();
+        let session = session(&[], &config(PermissionMode::All, &[]), false, &log);
+        let cancel = CancellationToken::new();
+        let permissions = session.permissions();
+        let alone = permissions
+            .ask_browser(to("a.example"), None, None, &cancel)
+            .await;
+        assert_eq!(alone.expect("it is refused").decision, GrantDecision::Deny);
+        for wrong in ["*.a.example", "a b", ""] {
+            let asked = permissions
+                .ask_browser(to(wrong), None, None, &cancel)
+                .await;
+            assert!(asked.is_err(), "{wrong}");
+        }
+        let other = GrantRequest::listen(vec![5173], "npm run dev");
+        assert!(
+            permissions
+                .ask_browser(other, None, None, &cancel)
+                .await
+                .is_err()
+        );
+        assert_eq!(questions(&log).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_question_that_is_interrupted_is_refused_in_the_log() {
+        let log = Log::default();
+        let session = session(&[], &config(PermissionMode::All, &[]), true, &log);
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let permissions = session.permissions();
+        let asked = permissions
+            .ask_browser(to("a.example"), None, None, &cancel)
+            .await;
+        assert!(asked.is_err());
+        assert!(log.payloads().iter().any(|payload| matches!(
+            payload,
+            EventPayload::GrantResolved {
+                decision: GrantDecision::Deny,
+                ..
+            }
+        )));
+    }
+}
+
+#[test]
+fn only_files_that_commands_may_read_are_given_and_as_where_they_really_are() {
+    use crate::permissions::files_to_give;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (work, secret) = (root.join("work"), root.join("secret"));
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&secret).unwrap();
+    std::fs::write(work.join("a.png"), "a").unwrap();
+    std::fs::write(secret.join("key"), "k").unwrap();
+    std::os::unix::fs::symlink(secret.join("key"), work.join("innocent.png")).unwrap();
+    std::os::unix::fs::symlink(work.join("a.png"), work.join("link.png")).unwrap();
+    let text = |path: &std::path::Path| vec![path.to_str().unwrap().to_owned()];
+    let denied = [secret.clone()];
+    let give = |files: &[String]| files_to_give(files, Some(&work), Some(&denied));
+
+    let real = give(&text(&work.join("link.png"))).expect("it may go");
+    assert_eq!(real, text(&work.join("a.png")));
+    for (file, why) in [
+        (work.join("innocent.png"), "may not read"),
+        (secret.join("key"), "may not read"),
+        (work.join("none.png"), "could not be read"),
+        (work.clone(), "not a file"),
+        ("a.png".into(), "not a whole path"),
+    ] {
+        let refused = give(&text(&file)).expect_err("it stays here").to_string();
+        assert!(refused.contains(why), "{refused}");
+    }
+    assert!(give(&[]).is_err());
+    // Without the list only what is in the session's folder may go.
+    let inside = files_to_give(&text(&work.join("a.png")), Some(&work), None);
+    assert!(inside.is_ok());
+    let outside = files_to_give(&text(&secret.join("key")), Some(&work), None);
+    assert!(outside.is_err());
+    assert!(files_to_give(&text(&work.join("a.png")), None, None).is_err());
+}

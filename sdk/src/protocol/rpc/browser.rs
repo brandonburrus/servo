@@ -32,6 +32,10 @@ pub struct AdmitBrowser {
     /// The ports of the session's jobs, which it reaches while that job listens there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<JobPort>,
+    /// Where an earlier `servo rpc` had the proxy. Chromium keeps the one that it was started
+    /// with, so the proxy starts there again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
 }
 
 impl AdmitBrowser {

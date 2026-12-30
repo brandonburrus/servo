@@ -41,6 +41,7 @@ servo-agent-plugin-auto-merge.workspace = true
 servo-agent-plugin-automations.workspace = true
 servo-agent-plugin-btw.workspace = true
 servo-agent-plugin-budgeting.workspace = true
+servo-agent-plugin-canvas.workspace = true
 servo-agent-plugin-checkpoints.workspace = true
 servo-agent-plugin-commands.workspace = true
 servo-agent-plugin-compaction.workspace = true

@@ -80,6 +80,64 @@
       ],
       "type": "object"
     },
+    "AdmitBrowser": {
+      "description": "Let a profile of the browser through the proxy, or change what it may reach.\n\nWithout a server it is the profile of a project, whose pages load what they like from the\ninternet. With one it is that of a server of `session`, whose pages reach only what is in\n`allow`.",
+      "properties": {
+        "address": {
+          "description": "Where an earlier `servo rpc` had the proxy. Chromium keeps the one that it was started\nwith, so the proxy starts there again.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allow": {
+          "description": "The sites that it may reach, such as `fonts.example.com`, `*.example.com`, or\n`localhost:3000`. For a project only those on this computer or in the local network count.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deny": {
+          "description": "The sites that it may not reach, whatever else says so.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ports": {
+          "description": "The ports of the session's jobs, which it reaches while that job listens there.",
+          "items": {
+            "$ref": "#/$defs/JobPort"
+          },
+          "type": "array"
+        },
+        "project": {
+          "description": "The root of the project.",
+          "type": "string"
+        },
+        "server": {
+          "description": "A server of the session, such as `localhost:5173`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
     "AgentBlock": {
       "description": "The answer of a [`BlockKind::Agent`].",
       "properties": {
@@ -967,6 +1025,29 @@
       ],
       "type": "object"
     },
+    "BrowserAdmitted": {
+      "description": "How Chromium gets through the proxy with a profile.",
+      "properties": {
+        "address": {
+          "description": "Where the proxy is, which is the same for every profile.",
+          "type": "string"
+        },
+        "password": {
+          "description": "By which the proxy knows the profile.",
+          "type": "string"
+        },
+        "profile": {
+          "description": "The name of the profile, which stays the same.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile",
+        "address",
+        "password"
+      ],
+      "type": "object"
+    },
     "BrowserCell": {
       "description": "A few words in one colour.",
       "properties": {
@@ -1011,6 +1092,56 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "BrowserRefusal": {
+      "oneOf": [
+        {
+          "const": "not_allowed",
+          "description": "It is not on the list of the profile.",
+          "type": "string"
+        },
+        {
+          "const": "denied",
+          "description": "The owner's config denies it.",
+          "type": "string"
+        },
+        {
+          "const": "nearby",
+          "description": "It is on this computer or in the local network.",
+          "type": "string"
+        },
+        {
+          "const": "not_the_job",
+          "description": "What listens there is not the job of the session.",
+          "type": "string"
+        },
+        {
+          "const": "chromium",
+          "description": "It is a service that Chromium asks by itself.",
+          "type": "string"
+        }
+      ]
+    },
+    "BrowserRefused": {
+      "description": "The proxy let a page of a profile not reach a site. It is said once for each site, until what\nthe profile may reach changes.",
+      "properties": {
+        "profile": {
+          "type": "string"
+        },
+        "site": {
+          "description": "The host with its port.",
+          "type": "string"
+        },
+        "why": {
+          "$ref": "#/$defs/BrowserRefusal"
+        }
+      },
+      "required": [
+        "profile",
+        "site",
+        "why"
       ],
       "type": "object"
     },
@@ -4179,6 +4310,74 @@
             "command"
           ],
           "type": "object"
+        },
+        {
+          "description": "The model may read, click, and type on this site in the browser of an app.",
+          "properties": {
+            "address": {
+              "description": "Where the model wants to go there.",
+              "type": "string"
+            },
+            "site": {
+              "description": "The host, with its port when that is not the usual one.",
+              "type": "string"
+            },
+            "type": {
+              "const": "site",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "address"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The model may run this script in a page of this site.",
+          "properties": {
+            "script": {
+              "type": "string"
+            },
+            "site": {
+              "type": "string"
+            },
+            "type": {
+              "const": "script",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "script"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The model may give these files to a page of this site.",
+          "properties": {
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "site": {
+              "type": "string"
+            },
+            "type": {
+              "const": "upload",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "files"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -4421,6 +4620,28 @@
       },
       "required": [
         "packages"
+      ],
+      "type": "object"
+    },
+    "JobPort": {
+      "description": "A port of this computer that a job of the session was allowed to listen on.",
+      "properties": {
+        "pid": {
+          "description": "The process of the job. What listens there has to belong to it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "port",
+        "pid"
       ],
       "type": "object"
     },
@@ -6067,6 +6288,10 @@
           "$ref": "#/$defs/Shown",
           "default": "surface",
           "description": "How much it counts that this app has it open."
+        },
+        "browser": {
+          "description": "Whether this app has a browser for the model, for a host that starts for this. The app\noffers it to each host too, with [`OfferBrowser`](super::connection::OfferBrowser).",
+          "type": "boolean"
         },
         "mcp_servers": {
           "description": "MCP servers of the app, for a host that starts for this. To replace those of one that\nruns, and to hear what came of them, the app gives them again with\n[`GiveServers`](super::connection::GiveServers).",
@@ -12100,6 +12325,21 @@
       },
       "reply": {
         "$ref": "#/$defs/AgentWritten"
+      }
+    },
+    "browser.proxy": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/AdmitBrowser"
+      },
+      "reply": {
+        "$ref": "#/$defs/BrowserAdmitted"
+      }
+    },
+    "browser.refused": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/BrowserRefused"
       }
     },
     "bye": {

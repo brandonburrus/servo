@@ -1079,7 +1079,7 @@ impl PromptLayout {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 13;
+pub const EVENT_SCHEMA_VERSION: u32 = 14;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -2398,9 +2398,11 @@ event_payload! {
     },
     /// The owner took back a session grant, or all of them.
     GrantForgotten("grant.forgotten") {
-        /// Absent when every session grant was taken back.
+        /// Absent, as `site` is then, when every session grant was taken back.
         @serde(default, skip_serializing_if = "Option::is_none")
         port: Option<u16>,
+        @serde(default, skip_serializing_if = "Option::is_none")
+        site: Option<String>,
     },
     /// The model asked the owner a question during a bash call.
     QuestionRequested("question.requested") {

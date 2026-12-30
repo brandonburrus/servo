@@ -72,12 +72,7 @@ impl Reach {
         {
             return Ok(on(addresses, port));
         }
-        // One without a port is where a browser goes for a name alone.
-        let as_site = |rule: &HostPort| match rule.port {
-            Some(_) => rule.matches(host, port),
-            None => rule.matches(host, port) && matches!(port, 80 | 443),
-        };
-        let is_allowed = self.allow.iter().any(as_site);
+        let is_allowed = self.allow.iter().any(|rule| rule.is_site(host, port));
         if !is_allowed && (self.is_server || own.is_some()) {
             return Err(Refused::By(match (&own, job) {
                 (Some(_), Some(_)) => BrowserRefusal::NotTheJob,

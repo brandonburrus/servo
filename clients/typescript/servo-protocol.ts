@@ -86,6 +86,35 @@ export interface AddProvider {
   reviewer?: string | null;
 }
 
+/**
+ * Let a profile of the browser through the proxy, or change what it may reach.
+ *
+ * Without a server it is the profile of a project, whose pages load what they like from the
+ * internet. With one it is that of a server of `session`, whose pages reach only what is in
+ * `allow`.
+ */
+export interface AdmitBrowser {
+  /**
+   * Where an earlier `servo rpc` had the proxy. Chromium keeps the one that it was started
+   * with, so the proxy starts there again.
+   */
+  address?: string | null;
+  /**
+   * The sites that it may reach, such as `fonts.example.com`, `*.example.com`, or
+   * `localhost:3000`. For a project only those on this computer or in the local network count.
+   */
+  allow?: string[];
+  /** The sites that it may not reach, whatever else says so. */
+  deny?: string[];
+  /** The ports of the session's jobs, which it reaches while that job listens there. */
+  ports?: JobPort[];
+  /** The root of the project. */
+  project: string;
+  /** A server of the session, such as `localhost:5173`. */
+  server?: string | null;
+  session?: SessionId | null;
+}
+
 /** One drawn `PromptAdornment`. */
 export interface Adornment {
   id: string;
@@ -458,6 +487,12 @@ export interface Aside {
   error?: string | null;
   text?: string | null;
   title: string;
+}
+
+/** Whether a run may do what it wants. The person is asked when nothing settles it. */
+export interface AskForBrowser {
+  run: number;
+  wants: GrantRequest;
 }
 
 /** Ask something on a page that is `ShowPage::open`. */
@@ -876,6 +911,29 @@ export interface Browser {
   workflow?: string | null;
 }
 
+/** How Chromium gets through the proxy with a profile. */
+export interface BrowserAdmitted {
+  /** Where the proxy is, which is the same for every profile. */
+  address: string;
+  /** By which the proxy knows the profile. */
+  password: string;
+  /** The name of the profile, which stays the same. */
+  profile: string;
+}
+
+/** The answer to an `AskForBrowser`. */
+export interface BrowserAllowed {
+  /** `once` is for this run alone. */
+  decision: GrantDecision;
+  /**
+   * The files to give, each where it really is. They are the ones that were checked, so a
+   * page is given these and not the paths that were asked about.
+   */
+  files?: string[];
+  /** Why not, for the model. */
+  reason?: string | null;
+}
+
 /** A few words in one colour. */
 export interface BrowserCell {
   text?: string;
@@ -895,6 +953,47 @@ export interface BrowserColumn {
    * there is none.
    */
   sorted?: string | null;
+}
+
+/** What a `browser` command came to. */
+export interface BrowserDone {
+  /** 0 when it did what it was asked, 1 when it could not, and 2 for a usage error. */
+  exit: number;
+  stderr?: string;
+  stdout?: string;
+}
+
+/** The answer to an `OfferBrowser`. */
+export interface BrowserOffered {
+  /**
+   * The session was started without one, so the model has the command only once the session
+   * loads its settings again.
+   */
+  waits_for_reload: boolean;
+}
+
+export type BrowserRefusal =
+  /** It is not on the list of the profile. */
+  | "not_allowed"
+  /** The owner's config denies it. */
+  | "denied"
+  /** It is on this computer or in the local network. */
+  | "nearby"
+  /** What listens there is not the job of the session. */
+  | "not_the_job"
+  /** It is a service that Chromium asks by itself. */
+  | "chromium"
+  | NewerWord;
+
+/**
+ * The proxy let a page of a profile not reach a site. It is said once for each site, until what
+ * the profile may reach changes.
+ */
+export interface BrowserRefused {
+  profile: string;
+  /** The host with its port. */
+  site: string;
+  why: BrowserRefusal;
 }
 
 /** One row. */
@@ -1012,6 +1111,11 @@ export type CacheTtl =
 
 /** Identifies a tool call, and names its saved output file. */
 export type CallId = string;
+
+/** Nobody waits for this run any more: stop it. */
+export interface CancelBrowser {
+  run: number;
+}
 
 /** Wait for the code no longer, if one was given. */
 export interface CancelGitHubSignIn {
@@ -3157,8 +3261,9 @@ export interface EventGrantResolved {
 
 export interface EventGrantForgotten {
   type: "grant.forgotten";
-  /** Absent when every session grant was taken back. */
+  /** Absent, as `site` is then, when every session grant was taken back. */
   port?: number | null;
+  site?: string | null;
 }
 
 /** What a surface shows of a question beside its words. */
@@ -4197,9 +4302,35 @@ export interface GrantRequestListen {
   ports: number[];
 }
 
+/** The model may read, click, and type on this site in the browser of an app. */
+export interface GrantRequestSite {
+  type: "site";
+  /** Where the model wants to go there. */
+  address: string;
+  /** The host, with its port when that is not the usual one. */
+  site: string;
+}
+
+/** The model may run this script in a page of this site. */
+export interface GrantRequestScript {
+  type: "script";
+  script: string;
+  site: string;
+}
+
+/** The model may give these files to a page of this site. */
+export interface GrantRequestUpload {
+  type: "upload";
+  files: string[];
+  site: string;
+}
+
 /** What the owner is asked to grant. */
 export type GrantRequest =
-  | GrantRequestListen;
+  | GrantRequestListen
+  | GrantRequestSite
+  | GrantRequestScript
+  | GrantRequestUpload;
 
 /** What confines the session's commands, and who approves an exception. */
 export interface GuardState {
@@ -4407,6 +4538,13 @@ export interface Interrupt {
  * two calls of the same command stay apart in the log.
  */
 export type InvocationId = string;
+
+/** A port of this computer that a job of the session was allowed to listen on. */
+export interface JobPort {
+  /** The process of the job. What listens there has to belong to it. */
+  pid: number;
+  port: number;
+}
 
 /** Keep the files of a session and its agents from every cleanup, or stop that. */
 export interface KeepSession {
@@ -5120,6 +5258,13 @@ export interface Now {
   surfaces: number;
 }
 
+/**
+ * This client has a browser that the session's commands can use, for as long as it is
+ * connected.
+ */
+export interface OfferBrowser {
+}
+
 /** One model a session could ask. */
 export interface OfferedModel {
   /** The most tokens a conversation may hold. */
@@ -5312,6 +5457,11 @@ export interface OpenSessionCommon {
   answers?: Answers;
   /** How much it counts that this app has it open. */
   as?: Shown;
+  /**
+   * Whether this app has a browser for the model, for a host that starts for this. The app
+   * offers it to each host too, with `OfferBrowser`.
+   */
+  browser?: boolean;
   /**
    * MCP servers of the app, for a host that starts for this. To replace those of one that
    * runs, and to hear what came of them, the app gives them again with
@@ -6268,6 +6418,8 @@ export interface PermissionReport {
   read_only_commands?: string[];
   /** The model that reviews commands in `auto`, whichever mode the session is in. */
   reviewer?: ReviewerReport | null;
+  /** The sites that a browser may open for the model, and those that it may not. */
+  sites?: SiteGrants;
 }
 
 /**
@@ -7801,6 +7953,16 @@ export interface RpcError {
   message: string;
 }
 
+/** Run one `browser` command in the browser of this client. */
+export interface RunBrowser {
+  /** The arguments after `browser`. */
+  args: string[];
+  /** The folder the command was run in. */
+  cwd: string;
+  /** What the client names it by when it [asks](AskForBrowser) something for it. */
+  run: number;
+}
+
 /** Check the install, the config, the credentials, and what else Servo needs. */
 export interface RunDoctor {
   /** The folder to check it for. Left out, the home folder. */
@@ -8109,6 +8271,14 @@ export interface ServedBy {
   routed?: Routed | null;
   service_tier?: string | null;
   system_fingerprint?: string | null;
+}
+
+/** A local port that a running job of the session may listen on. */
+export interface ServedPort {
+  job: string;
+  /** The process that the job began with. What listens on the port belongs to it. */
+  pid: number;
+  port: number;
 }
 
 /** What came of one `GivenServer`. */
@@ -8547,6 +8717,23 @@ export interface SignOutOfMcp {
   name: string;
 }
 
+/** The sites that the owner settled for the browser of an app. */
+export interface SiteGrants {
+  /** What the config allows and denies. */
+  config?: SiteRule[];
+  /** Allowed for this project, from `grants.json`. */
+  project?: string[];
+  /** Allowed for this session, in the order they were given. */
+  session?: string[];
+}
+
+/** What the config says of a site. */
+export interface SiteRule {
+  is_allowed: boolean;
+  /** Such as `example.com`, `*.example.com`, or `localhost:3000`. */
+  site: string;
+}
+
 export interface SkillBlock {
   name: string;
 }
@@ -8855,6 +9042,8 @@ export interface State {
   model?: ModelState | null;
   /** What decides the session's commands. Absent for a host that cannot say. */
   permissions?: PermissionReport | null;
+  /** The local ports that those jobs may listen on. */
+  ports?: ServedPort[] | null;
   prompt?: PromptState | null;
   session?: SessionState | null;
   /** How many clients are a person's screen, this one included if it is. */
@@ -9802,6 +9991,7 @@ export interface AppCalls {
   "agents.list": { params: ListAgents; reply: DefinedAgents };
   "agents.read": { params: ReadAgent; reply: AgentText };
   "agents.write": { params: WriteAgent; reply: AgentWritten };
+  "browser.proxy": { params: AdmitBrowser; reply: BrowserAdmitted };
   "changelog": { params: ReadChangelog; reply: Changelog };
   "config.app": { params: ReadAppSettings; reply: AppSettings };
   "config.list": { params: ListSettings; reply: Settings };
@@ -9900,6 +10090,7 @@ export interface AppNotifications {
 
 /** What `servo rpc` tells an app. */
 export interface ServoNotifications {
+  "browser.refused": BrowserRefused;
   "files.changed": FilesChanged;
   "github.signed_in": GitHubSignedIn;
   "mcp.signed_in": McpSignedIn;
@@ -9929,6 +10120,8 @@ export interface SessionCalls {
   "auto_merge.status": { params: ReadAutoMerge; reply: AutoMergeStatus };
   "auto_merge.stop": { params: StopAutoMerge; reply: EmptyResult };
   "blob.read": { params: ReadBlob; reply: BlobPart };
+  "browser.ask": { params: AskForBrowser; reply: BrowserAllowed };
+  "browser.offer": { params: OfferBrowser; reply: BrowserOffered };
   "budget.set": { params: SetBudget; reply: EmptyResult };
   "changes": { params: ReadChanges; reply: ChangeSet };
   "changes.file": { params: ReadFileChanges; reply: FileDiff };
@@ -9985,6 +10178,7 @@ export interface AgentCalls {
 export interface SessionNotifications {
   "agent.closed": AgentClosed;
   "auto_merge.changed": AutoMergeStatus;
+  "browser.cancel": CancelBrowser;
   "event": StreamItem;
   "state": State;
   "ui.aside": Aside;
@@ -10009,6 +10203,7 @@ export interface AgentNotifications {
 
 /** What a session asks an app. Sent as `session.<method>` with {@link InSession}. */
 export interface SessionQuestions {
+  "browser.run": { params: RunBrowser; reply: BrowserDone };
   "ui.agent": { params: ShowAgent; reply: EmptyResult };
   "ui.ask": { params: AskParams; reply: AskResult };
   "ui.form": { params: FillIn; reply: FilledInputs };

@@ -11,9 +11,9 @@ use serde_json::{Map, Value, json};
 use servo_agent_sdk::protocol::rpc::TrustNeed;
 use servo_agent_sdk::view::{GrantBlock, PermissionBlock, QuestionBlock, SandboxBlock};
 use servo_agent_sdk::{
-    ApprovalDecision, AskingAgent, Escalation, GrantDecision, NetworkGrant, PermissionAccess,
-    PermissionAnswer, PermissionCause, PermissionItem, PermissionKind, PermissionPattern,
-    QuestionReply, is_hidden,
+    ApprovalDecision, AskingAgent, Escalation, GrantDecision, GrantRequest, NetworkGrant,
+    PermissionAccess, PermissionAnswer, PermissionCause, PermissionItem, PermissionKind,
+    PermissionPattern, QuestionReply, is_hidden,
 };
 
 use crate::acp::{ChoiceKind, FormAnswer, PermissionChoice, PermissionOutcome};
@@ -333,28 +333,44 @@ fn grant(detail: &Escalation) -> Option<String> {
 
 pub(crate) fn granting(asked: &GrantBlock) -> Choosing {
     let mut text = Vec::new();
+    let language = match asked.request {
+        GrantRequest::Listen { .. } => "sh",
+        GrantRequest::Script { .. } => "js",
+        _ => "",
+    };
     text.extend(
         asked
             .request
             .detail()
-            .map(|line| block(&spelled(line), "sh")),
+            .map(|line| block(&spelled(&line), language)),
     );
     if let Some(agent) = &asked.agent {
         text.push(asks(agent));
     }
-    Choosing {
-        title: asked.request.question(),
-        text: text.join("\n\n"),
-        choices: vec![
-            choice(ONCE, "Allow once", ChoiceKind::AllowOnce),
-            choice(SESSION, "Allow in this session", ChoiceKind::AllowAlways),
-            choice(
+    let mut choices: Vec<_> = asked
+        .request
+        .choices()
+        .iter()
+        .filter_map(|decision| match decision {
+            GrantDecision::Once => Some(choice(ONCE, "Allow once", ChoiceKind::AllowOnce)),
+            GrantDecision::Session => Some(choice(
+                SESSION,
+                "Allow in this session",
+                ChoiceKind::AllowAlways,
+            )),
+            GrantDecision::Project => Some(choice(
                 PROJECT,
                 "Always allow in this project",
                 ChoiceKind::AllowAlways,
-            ),
-            no(),
-        ],
+            )),
+            _ => None,
+        })
+        .collect();
+    choices.push(no());
+    Choosing {
+        title: plain(&asked.request.question()),
+        text: text.join("\n\n"),
+        choices,
     }
 }
 

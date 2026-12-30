@@ -34,7 +34,7 @@ use crate::actor::OwnWork;
 use crate::agents::{AgentTable, AgentWork};
 use crate::events::{Emitter, Fanout};
 use crate::metering::Meter;
-use crate::permissions::{Permissions, Surroundings};
+use crate::permissions::{Permissions, Surroundings, files_to_give};
 use crate::plugins::RedactionBoundary;
 use crate::session::{Identity, LineHost, Session};
 use crate::side_request::{Summarizer, ask_summarizer};
@@ -1500,6 +1500,33 @@ impl SessionOps for CurrentSession {
             .await
     }
 
+    async fn ask_browser(
+        &self,
+        wants: servo_agent_sdk::GrantRequest,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<servo_agent_sdk::BrowserAllowed> {
+        let hosting = &self.lineage.hosting;
+        let agent = hosting.place().agent.clone();
+        let files = match &wants {
+            servo_agent_sdk::GrantRequest::Upload { files, .. } => {
+                let cwd = servo_agent_sdk::SessionRef::cwd(self);
+                files_to_give(files, cwd.as_deref(), hosting.read_denied().as_deref())?
+            }
+            _ => Vec::new(),
+        };
+        let wants = match wants {
+            servo_agent_sdk::GrantRequest::Upload { site, .. } => {
+                servo_agent_sdk::GrantRequest::upload(site, files.clone())
+            }
+            other => other,
+        };
+        let asked = hosting
+            .permissions
+            .ask_browser(wants, call_id, agent.as_ref(), cancel);
+        Ok(asked.await?.with_files(files))
+    }
+
     // Reading and editing the context are not driving the session: a command
     // reads what the session published and commits an edit to the log, and the
     // next request is the one that carries it. Neither waits for the turn.
@@ -1864,6 +1891,33 @@ impl SessionOps for ChildSession {
                 cancel,
             )
             .await
+    }
+
+    async fn ask_browser(
+        &self,
+        wants: servo_agent_sdk::GrantRequest,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<servo_agent_sdk::BrowserAllowed> {
+        let hosting = &self.lineage.hosting;
+        let agent = hosting.place().agent.clone();
+        let files = match &wants {
+            servo_agent_sdk::GrantRequest::Upload { files, .. } => {
+                let cwd = servo_agent_sdk::SessionRef::cwd(self);
+                files_to_give(files, cwd.as_deref(), hosting.read_denied().as_deref())?
+            }
+            _ => Vec::new(),
+        };
+        let wants = match wants {
+            servo_agent_sdk::GrantRequest::Upload { site, .. } => {
+                servo_agent_sdk::GrantRequest::upload(site, files.clone())
+            }
+            other => other,
+        };
+        let asked = hosting
+            .permissions
+            .ask_browser(wants, call_id, agent.as_ref(), cancel);
+        Ok(asked.await?.with_files(files))
     }
 }
 

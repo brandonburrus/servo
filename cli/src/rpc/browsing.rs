@@ -5,6 +5,7 @@ mod proxy;
 mod reach;
 
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
@@ -150,12 +151,20 @@ pub(super) async fn admit(app: Arc<App>, asked: AdmitBrowser) -> Result<BrowserA
         deny: sites(&asked.deny)?,
         ports: asked.ports.clone(),
     };
+    // Only the port counts: it is on this computer in any case.
+    let port = match &asked.address {
+        Some(address) => address
+            .parse::<SocketAddr>()
+            .map_err(|_| invalid(format!("{address} is not where a proxy was")))?
+            .port(),
+        None => 0,
+    };
     let name = beside(move || name(&asked)).await?;
     let mut address = app.browsing.address.lock().await;
     let address = match &*address {
         Some(address) => address.clone(),
         None => {
-            let listener = TcpListener::bind(("127.0.0.1", 0));
+            let listener = TcpListener::bind(("127.0.0.1", port));
             let listener = listener.await.map_err(|error| failed(&error))?;
             let own = listener.local_addr().map_err(|error| failed(&error))?;
             tokio::spawn(proxy::serve(Arc::downgrade(&app), listener));

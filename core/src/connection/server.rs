@@ -14,15 +14,16 @@ use futures::stream::{BoxStream, Fuse, FuturesUnordered};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
-    ActOnPage, AgentClosed, AgentViewed, Answer, Apply, Attach, AttachmentId, Call, CancelSlash,
-    ChangeViews, CheckGlob, CheckPermissions, ClientKind, CloseAside, Complete, Data, DeliveryKind,
-    DropQueued, FindInPage, ForAgent, GiveServers, Hello, History, INVALID_PARAMS, INVALID_REQUEST,
-    Interrupt, Leave, NOT_GREETED, OnLost, Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present,
-    PreviewAnswer, ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail,
-    ReadFileChanges, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment,
-    Reload, RetryTurn, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget,
-    ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput,
-    Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome,
+    ActOnPage, AgentClosed, AgentViewed, Answer, Apply, AskForBrowser, Attach, AttachmentId, Call,
+    CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind, CloseAside, Complete, Data,
+    DeliveryKind, DropQueued, FindInPage, ForAgent, GiveServers, Hello, History, INVALID_PARAMS,
+    INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, OfferBrowser, OnLost, Open, PARSE_ERROR,
+    PROTOCOL, Phase, Place, Present, PreviewAnswer, ReadBlob, ReadChangeViews, ReadChanges,
+    ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
+    ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn, RunShell, RunSlash, Running,
+    SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted, SlashEnded, SlashOutcome, Spent,
+    SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken,
+    UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome,
 };
 use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart};
 use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange, ViewMoment};
@@ -41,6 +42,7 @@ use tokio::time::Instant;
 
 use super::agents::{self, About, AgentView, Followed, Listed};
 use super::attendance::{Attendance, Counted, Door, Left, Register, Screen, Shut};
+use super::browsing::Offer;
 use super::completing::complete;
 use super::giving::Giver;
 use super::link::Link;
@@ -537,6 +539,7 @@ struct Served {
     /// The session that what this client sends next was typed in, if not this one.
     typed_in: Option<SessionId>,
     giver: Arc<Giver>,
+    browser: Arc<Offer>,
     /// Whether it was told that another session took the place of this one.
     sent_along: bool,
     /// What it knows of the session's pull requests, once it has read them.
@@ -594,6 +597,7 @@ impl Served {
             slash: None,
             typed_in: None,
             giver: Arc::default(),
+            browser: Arc::default(),
             sent_along: false,
             pulls_told: None,
         }
@@ -1235,6 +1239,18 @@ impl Served {
                     given.await.map_err(|error| {
                         Error::Other(format!("the reload was cut short: {error}"))
                     })?
+                })
+            }
+            OfferBrowser::METHOD => {
+                let (browser, link) = (Arc::clone(&self.browser), Arc::clone(&self.link));
+                self.run(id, params, |_: OfferBrowser| async move {
+                    browser.make(&shared.frontend, link)
+                })
+            }
+            AskForBrowser::METHOD => {
+                let browser = Arc::clone(&self.browser);
+                self.run(id, params, |asked: AskForBrowser| async move {
+                    browser.ask(asked).await
                 })
             }
             Answer::METHOD => {
