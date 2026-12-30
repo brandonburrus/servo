@@ -1,0 +1,273 @@
+---
+title: GitHub Action
+description: "Run a Servo task in a GitHub workflow, get the answer and a patch back, open a pull request from them, and limit what the run can reach and spend."
+order: 51
+---
+
+With the GitHub Action, Servo works on a task in your repository's workflows: on a button, on a
+schedule, or when a member opens an issue. You get its answer and its changes back, and can turn
+them into a draft pull request. This page assumes you have written a
+[workflow](https://docs.github.com/en/actions/get-started/quickstart) before.
+
+## Run a task
+
+1. Create a key at your model provider for this alone, and give it a spending limit there. A run
+   uses it with nobody watching.
+2. Save it in the repository on GitHub, under **Settings**, **Secrets and variables**, **Actions**.
+   This example calls it `ANTHROPIC_API_KEY`.
+3. Add this workflow:
+
+```yaml title=".github/workflows/servo.yml"
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  servo:
+    runs-on: ubuntu-latest
+    cache-mode: none
+    outputs:
+      changed: ${{ steps.servo.outputs.changed }}
+      artifact: ${{ steps.servo.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: servo
+        uses: getservo/servo-action@v0
+        with:
+          task: Find the flaky test in this repository and fix it.
+          model: anthropic/claude-sonnet-5-6
+          api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          max-cost: "2"
+```
+
+Start it under **Actions** on GitHub. The job's log shows each command as it runs, and its summary
+has the answer, the cost, and the number of files that changed. The changes are in an artifact, and
+your repository is as it was.
+
+`v0` is the newest version. Until Servo 1.0 a new version can break your workflow, so name an exact
+one, such as `v0.28.0`, where that matters. It installs the Servo with the same number.
+
+## Open a pull request
+
+Add a second job. It has no model, so it is the one that may write:
+
+```yaml title=".github/workflows/servo.yml"
+  publish:
+    needs: servo
+    if: ${{ needs.servo.outputs.changed == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: getservo/servo-action/publish@v0
+        with:
+          artifact: ${{ needs.servo.outputs.artifact }}
+          as: pull-request
+          title: Fix the flaky test
+```
+
+It opens a draft on a new branch, `servo/` and the number of the run, with the answer as its
+description. The first time, turn on **Allow GitHub Actions to create and approve pull requests** in
+the repository's settings, under **Actions**, **General**.
+
+The changes are checked before they are pushed. A patch that touches `.github/`, a submodule, or
+adds a symbolic link is refused. When a file can now be run as a program, or `.gitattributes` or
+`CODEOWNERS` changed, the description says so first.
+
+The checks of that pull request wait until someone who can write to the repository approves them,
+because the changes could alter what the checks run. Read the changes before you do.
+
+## Answer in a comment
+
+This workflow looks at each issue that a member opens, and writes below it:
+
+```yaml title=".github/workflows/triage.yml"
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+
+jobs:
+  servo:
+    runs-on: ubuntu-latest
+    cache-mode: none
+    outputs:
+      artifact: ${{ steps.servo.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: servo
+        uses: getservo/servo-action@v0
+        with:
+          task: Find the code that this issue is about, and say in five lines what is likely wrong.
+          input: ${{ github.event.issue.body }}
+          model: anthropic/claude-sonnet-5-6
+          api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          max-cost: "1"
+
+  comment:
+    needs: servo
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: getservo/servo-action/publish@v0
+        with:
+          artifact: ${{ needs.servo.outputs.artifact }}
+          as: comment
+```
+
+Give the issue's text as `input` and keep `task` for your own words, so that the model can tell them
+apart. Another run on the same issue changes the comment that is there.
+
+## Who can start a run
+
+The action stops before Servo starts when someone who cannot write to the repository could steer the
+run. Otherwise a stranger could spend your money, or have the model do something else entirely.
+
+| Event | Runs when |
+|---|---|
+| `push`, `schedule`, `workflow_dispatch`, `repository_dispatch`, `release` | Always, because starting one takes write access |
+| `pull_request` | Its branch is in this repository, and its author and whoever started the run can write to it |
+| `issues`, `issue_comment`, `discussion`, `discussion_comment`, and the events of a review | The same people can write, and also the author of the comment or review. A pull request's branch has to be in this repository |
+| `pull_request_target`, `workflow_run`, and all others | Never |
+
+Bots count as people who cannot write, Dependabot included. The code that is checked out has to be the
+event's own, so a fork's branch that you check out yourself is refused too.
+
+`allow-untrusted: true` lets such a run go on, on runners that GitHub hosts. The project's own Servo
+config stays untrusted, and the result comes back only as outputs. Do this with a key that you can
+afford to lose control of, and with `permissions: contents: read`.
+
+<Callout type="warning" label="A member's run can still read a stranger's words">
+A scheduled task that goes through new issues shows the model what strangers wrote. Keep such a task
+in a job that cannot write, as in the examples, and read what it made.
+</Callout>
+
+## What Servo can reach
+
+On a Linux runner, Servo works apart from the rest of the job. Its commands can use every tool that is
+installed and the network, and can change the checkout. They cannot:
+
+- become root or use Docker
+- see the provider's key, the job's token, the files that pass values to later steps, or the runner's own processes
+- keep a change outside the checkout, such as an installed package or a file in the home folder
+
+What a task needs from `sudo` or Docker has to happen in a step before the action. The steps after it
+have both, as always. The job itself has to run on the runner, without `container:`.
+
+On a macOS runner the [sandbox](/docs/use/sandbox/) holds Servo's commands instead. They cannot see the
+key or change files outside the checkout there, but they can read most other files of the runner.
+
+This is what you still have to look after:
+
+- The network is open, so a misled model can send your code elsewhere. In a private repository, give
+  it only what you would give the model's provider.
+- Other variables of the job reach Servo's commands, because your tools may need them. Set no secret as a
+  variable of the whole job.
+- Later steps of the same job work in a checkout that the model changed. Do anything important in
+  another job.
+- `persist-credentials: false` keeps the job's token out of the checkout, and `cache-mode: none`
+  keeps changed files out of the caches of later runs.
+- On a runner of your own, use one that is thrown away after each job, has `sudo` without a password,
+  and has no role at a cloud provider. A command could ask the cloud for that role's credentials.
+
+## Decide which commands run
+
+By default a second model checks each command that could do harm, as in [auto review](/docs/use/auto-review/),
+and one that it holds back is refused. To run only commands that you name:
+
+```yaml
+permissions: manual
+allow: |
+  cargo test
+  cargo clippy
+```
+
+Put these lines below `with`. Commands that only read still run. `permissions: all` checks nothing.
+
+## Inputs
+
+| Input | Meaning | Default |
+|---|---|---|
+| `task` or `task-file` | What to do, as text or as a file in the checkout. Give one of them | |
+| `input` | Text that the task is about, up to 1 MiB | |
+| `model` | The model, as `provider/model` | The variable `SERVO_MODEL` |
+| `api-key` | The provider's key. Required without `config` | |
+| `base-url` | The address of a provider that is not [built in](/reference/configuration/models/#built-in-providers) and speaks the chat completions API | |
+| `config` | A [config file](/docs/customize/configuration-and-trust/) as text, for any other setup. `api-key` still gives the key | |
+| `permissions` | `auto`, `manual`, or `all` | `auto` |
+| `allow` | Commands that may run without a check, one on each line | |
+| `max-cost` | Stop after this many US dollars. The model needs a known price | |
+| `max-requests` | Stop after this many requests to the model | `200` |
+| `max-tokens` | Stop after this many tokens | |
+| `max-time` | Stop after this long | `30m` |
+| `effort` | The [reasoning effort](/docs/use/models/#set-reasoning-effort) | The model's own |
+| `agent` | A [custom agent](/docs/customize/agents/) to run as | |
+| `output-schema` | A JSON Schema file in the checkout that the answer has to fit | |
+| `result` | `outputs`, or `comment` or `pull-request` to post from the same job | `outputs` |
+| `allow-untrusted` | Run although [an outsider can steer it](#who-can-start-a-run) | `false` |
+| `save-session` | Keep the session as an artifact, to read what happened | `false` |
+| `github-token` | Used by the action itself. Servo never gets it | The job's token |
+
+`result: pull-request` needs only one job, but that job then has the right to write while the model
+runs. Prefer two jobs.
+
+A saved session holds what Servo read. In a public repository, anyone with a GitHub account can download it.
+
+`publish` takes `artifact` and `as`, for a pull request also `title`, `branch`, and `commit`, and
+`github-token` to post as someone other than the workflow. Give
+it the same `commit` when Servo worked on another than the workflow's own.
+
+## Outputs
+
+| Output | Holds |
+|---|---|
+| `answer` | The last reply, or the JSON that fits `output-schema`. It is cut after 256 KiB |
+| `status` | `completed`, `error`, `usage`, `interrupted`, `limit`, `permission`, or `schema` |
+| `exit-code` | The [exit code](/docs/use/scripting/#check-the-exit-code) that `status` stands for |
+| `cost` | US dollars, or empty when a price is not known |
+| `changed` | `true` when files in the checkout changed |
+| `artifact` | The name of the artifact with `answer.md`, `changes.patch`, and `result.json` |
+| `url` | The comment or pull request, when `result` asked for one. `publish` has it too |
+
+The step fails unless `status` is `completed`, and the outputs are set either way. If the action stops before
+Servo starts, as for a wrong input, there are none.
+
+The patch leaves out ignored files, submodules, and files that Git LFS keeps.
+
+A model wrote `answer`, so treat it as a stranger's text. Written into a `run` script as
+`${{ steps.servo.outputs.answer }}` it could start commands. Pass it through `env`:
+
+```yaml
+- env:
+    ANSWER: ${{ steps.servo.outputs.answer }}
+  run: printf '%s\n' "$ANSWER" > notes.md
+```
+
+## If it does not work
+
+| What you see | What to do |
+|---|---|
+| `Someone without write access can steer this run` | The message says who or what. See [who can start a run](#who-can-start-a-run). |
+| `api-key is empty` | The secret's name is wrong, or it is a secret of the organization that this repository may not use. |
+| `the job runs as root` | Remove `container:` from the job. |
+| `there is no checkout` | Add a step with `actions/checkout` before the action. |
+| `not permitted to create or approve pull requests` | Turn on the setting that the message names. The changes are on the branch already. |
+| `Servo did not finish the task: limit` | Raise the limit that the log names. The artifact has the work so far. |
+
+## Next
+
+- [Scripted Runs](/docs/use/scripting/)
+- [Budgets](/docs/use/budgets/)
+- [Permissions](/docs/use/permissions/)

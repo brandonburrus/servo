@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-30
+
+### Added
+
+- **A sandbox on Linux.** Set `sandbox.mode` to `linux`, and each command runs under bubblewrap: it
+  writes only in the project, the session's temporary folder, and the package caches, and your keys
+  stay closed to it. It is off by default and needs the package `bubblewrap`. It leaves the network
+  open or turns it off, and can't limit it to certain hosts.
+- **Plugins made for GitHub Copilot.** `servo plugin add` installs them with their skills, agents,
+  commands, hooks, and MCP servers. The list before you install names what Servo can't run. A
+  plugin's hook that fails before a command stops that command, as in Copilot.
+- **Agents can ask how to search the web.** When an agent's search needs a service, or the free
+  trial has ended, Servo asks you once, for the session and all of its agents. Only the agents that
+  search wait. Until now, their searches failed.
+
+### Changed
+
+- **Breaking: plugins must be rebuilt for 0.29.** Plugins and applications built against
+  `servo-agent-sdk` 0.28 need to depend on 0.29 and be rebuilt to work with this release. An
+  implementation of `MemoryStore` needs the new methods `at_start`, `needed`, and `mark`, and code
+  that matches on `PackageDialect` has to handle its two new variants for GitHub Copilot.
+- **The memories you need most come first.** With reflection on, a project with more memories than
+  fit at the start of a session lists those first that earlier sessions needed. If you type that
+  forgetting something was costly, its memory is marked as important. `/memory` shows both.
+- **Sessions keep running after you log out of Linux.** Some systems end your programs when you log
+  out, and the sessions you left running ended with them. Now they go on, if lingering is on for
+  you. `servo doctor` warns you when it is off, and `loginctl enable-linger` turns it on.
+- **Installed plugins with a Copilot manifest.** Servo now goes by that manifest. If it gives an
+  installed plugin another name or other parts, the plugin is off, with a warning, until you add it
+  again.
+
+### Fixed
+
+- **"Reviewing the command" goes away.** In the mode `auto`, that line stayed over the prompt after
+  a command you ran with `!`, which nothing reviews.
+- **Plugins in a folder of another repository.** When a marketplace named a `path` beside a
+  repository, Servo ignored it and would have installed the top folder.
+
 ## [0.28.0] - 2026-12-30
 
 ### Added
@@ -2570,7 +2608,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/brandonburrus/servo/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/brandonburrus/servo/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/brandonburrus/servo/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/brandonburrus/servo/compare/v0.26.0...v0.26.1

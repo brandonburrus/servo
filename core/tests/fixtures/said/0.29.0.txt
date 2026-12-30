@@ -1,0 +1,8 @@
+user: hello
+ok: pwd && job list
+warning: checkpoints are off: /work is not a git checkout
+reply: done
+turn: completed
+user: again
+reply: still here
+turn: completed
