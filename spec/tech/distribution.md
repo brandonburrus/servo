@@ -43,12 +43,13 @@ starts the rest, which runs on GitHub:
 1. `.github/workflows/tag-release.yml` creates the GitHub release as a **draft** on the release commit, then the tag, and starts
    `.github/workflows/release.yml` on that tag (`scripts/release-steps.py start`).
 2. Four jobs build one target each and run its `--version`. Next to them, one compiles every crate from its package
-   (`scripts/publish-crates.sh --preflight`), after checking that crates.io knows each of them.
+   (`scripts/publish-crates.sh --preflight`), after checking that crates.io knows each of them, and one builds the
+   [Python package](#the-python-package) and runs a script with it.
 3. The next job writes `SHA256SUMS`, attests the five files, and uploads them to the draft. It then checks that the draft holds exactly
    the five files, that each archive matches its checksum, and that each has an attestation for this repository and commit
    (`scripts/release-assets.py check`).
 4. The run waits for the owner to approve the environment `release`. Then it publishes the crates (`scripts/publish-crates.sh --ci`), through
-   [trusted publishing](../adr/0114-crates-are-published-by-the-release-workflow.md).
+   [trusted publishing](../adr/0114-crates-are-published-by-the-release-workflow.md). A job beside it, behind the same approval, publishes the Python package.
 5. The next job checks the draft again and publishes it, then starts `.github/workflows/docs-pages.yml` for the tag
    (`scripts/release-steps.py publish`).
 6. The last job comments the outcome on the release pull request, also when a job failed.
@@ -116,6 +117,20 @@ starts the rest, which runs on GitHub:
   On GitHub's runners 0.18.1 did not finish for a Mac in 10 minutes with `opt-level = 3`. With today's
   settings the jobs took 10m 42s for Apple silicon, 11m 35s for Intel Macs, 5m 17s for Linux on arm64, and
   5m 58s for Linux on x86_64, with archives of 19.6 to 21.9 MiB.
+
+### The Python package
+
+[`servo_workflow`](workflows.md#the-python-helper), the module that workflow scripts import, is also the package
+[`servo-workflow`](https://pypi.org/project/servo-workflow/) on PyPI, for completion in an editor and to try a script by hand.
+
+- **One file.** `plugins/workflows/pyproject.toml` packages `src/servo_workflow.py`, the file that is compiled into Servo.
+  A run always uses Servo's own copy, never an installed one.
+- **It has the version of the workspace**, which `scripts/set-release-version.py` sets. PyPI writes a candidate as `1.2.3rc1`,
+  and `pip` does not pick one unless it is asked to.
+- **PyPI trusts `release.yml` and the environment `release`**, as crates.io does, so there is no token to keep. The job that
+  publishes checks out and builds nothing.
+- **It never holds up a release.** The crates and the GitHub release do not wait for it. When it fails, the comment on the release
+  pull request says so, and running the failed jobs again skips a file that PyPI has.
 
 ## The install script
 
@@ -344,6 +359,7 @@ never through a setting.
 | The binaries are built before the crates are published | A crates.io version cannot be taken back. A failed build then costs a version number and nothing else |
 | The release is a draft until its files are checked | `servo update` would otherwise find a version with nothing to download |
 | The workflow publishes the crates | The owner's choice. No crates.io token is stored anywhere, and a release does not depend on one machine |
+| The Python helper is on PyPI too, published by the release | The owner's choice. An editor cannot find the copy inside Servo, and one version for both says which belong together |
 | Checksums, and no signing key | The owner's choice. There is no key to keep or lose. [What this trusts](#what-this-trusts) says what it leaves open |
 | Each install is updated by what installed it | The owner's choice. Replacing Cargo's file would leave Cargo wrong about its version |
 | The daily check is on by default | The owner's choice. One request a day, and one key turns it off |

@@ -5,8 +5,8 @@ Usage: set-release-version.py <tag> [prerelease]
 
 The release tag is the source of truth: `v1.2.3` sets every workspace crate to
 `1.2.3`, and `v1.2.3-rc.1` sets them to `1.2.3-rc.1` when `prerelease` is
-`true`. `prerelease` defaults to `false`. The workspace dependency constraints
-and the lockfile are rewritten in the same pass so `cargo publish --locked`
+`true`. `prerelease` defaults to `false`. The workspace dependency constraints,
+the Python package, and the lockfile are rewritten in the same pass so `cargo publish --locked`
 sees a consistent tree. It fails when `CHANGELOG.md`, which the CLI embeds, has
 no `## [<version>]` section or an empty one. scripts/prepare-release.py runs this for
 the release pull request; crates.io publishing happens after it merges.
@@ -24,6 +24,9 @@ TAG = re.compile(
     r"^v(?P<version>(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
     r"(?:-rc\.(?:0|[1-9]\d*))?)$"
 )
+
+# `servo-workflow`, the module that workflow scripts import.
+PYTHON_PACKAGE = Path("plugins/workflows/pyproject.toml")
 
 
 def fail(message: str) -> NoReturn:
@@ -74,6 +77,12 @@ def rewrite_manifest(text: str, version: str) -> str:
     if changes == 0:
         fail("Cargo.toml [workspace.dependencies] has no servo-agent dependencies")
     return text[: dependencies.start("body")] + body + text[dependencies.end("body") :]
+
+
+def rewrite_python(text: str, version: str) -> str:
+    # PyPI reads `1.2.3-rc.1` as `1.2.3rc1`.
+    field = re.compile(r'(?m)^version = "[^"]*"$')
+    return replace_exactly(text, field, f'version = "{version}"', 1, "version in pyproject.toml")
 
 
 def check_changelog(text: str, version: str) -> None:
@@ -148,10 +157,13 @@ def main(argv: list[str]) -> int:
     manifest_path = root / "Cargo.toml"
     lock_path = root / "Cargo.lock"
     changelog_path = root / "CHANGELOG.md"
+    python_path = root / PYTHON_PACKAGE
     manifest = rewrite_manifest(manifest_path.read_text(), version)
     members = workspace_members(root)
     lock = rewrite_lock(lock_path.read_text(), members, version)
+    python = rewrite_python(python_path.read_text(), version)
     check_changelog(changelog_path.read_text(), version)
+    python_path.write_text(python)
     manifest_path.write_text(manifest)
     lock_path.write_text(lock)
     print(version)

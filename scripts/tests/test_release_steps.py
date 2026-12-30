@@ -250,7 +250,7 @@ class PublishTests(StepsTestCase):
 
 class ReportTests(StepsTestCase):
     def report(self, **results: str) -> str:
-        jobs = ("build", "packages", "upload", "crates", "publish")
+        jobs = ("build", "packages", "wheel", "upload", "crates", "pypi", "publish")
         needs = {job: {"result": results.get(job, "success")} for job in jobs}
         result = steps.report(VERSION, COMMIT, "https://run", json.dumps(needs))
         assert isinstance(result, str)
@@ -267,13 +267,21 @@ class ReportTests(StepsTestCase):
         self.assertIn("is published", text)
 
     def test_a_failure_says_what_is_public(self) -> None:
-        skipped = {"crates": "skipped", "publish": "skipped"}
+        skipped = {"crates": "skipped", "pypi": "skipped", "publish": "skipped"}
         early = self.report(packages="failure", **skipped)
         self.assertIn("stopped at: packages. Nothing is public.", early)
         crates = self.report(crates="failure", publish="skipped")
         self.assertIn("Some crates may be published", crates)
         self.assertIn("The crates are published", self.report(publish="failure"))
         self.assertEqual(self.github.comments, [])
+
+    def test_the_python_package_does_not_hold_up_the_release(self) -> None:
+        self.assertNotIn("Python", self.report())
+        failed = self.report(pypi="failure")
+        self.assertIn("is published. The Python package `servo-workflow` is not", failed)
+        self.assertIn("(https://run)", failed)
+        alone = self.report(crates="cancelled", publish="skipped")
+        self.assertIn("The Python package is on PyPI", alone)
 
 
 class SkillTests(unittest.TestCase):

@@ -11,7 +11,7 @@ You prepare one pull request. GitHub Actions does everything after its merge:
 2. The owner reads the notes and merges.
 3. `.github/workflows/tag-release.yml` creates the draft GitHub Release and the tag, and starts `release.yml` on the tag.
 4. `.github/workflows/release.yml` builds the binaries into the draft and checks them. Then it waits for the owner to approve the environment `release`.
-5. After the approval it publishes the crates, then the GitHub Release, then starts the docs deployment, and comments the outcome on the PR.
+5. After the approval it publishes the crates and the Python package `servo-workflow`, then the GitHub Release, then starts the docs deployment, and comments the outcome on the PR.
 
 This works from any clean checkout, in the cloud or on the owner's machine. Commands use `gh api`, because `gh pr` and `gh release` do not work in a cloud session.
 
@@ -181,6 +181,7 @@ gh api -X POST "repos/brandonburrus/servo/actions/runs/$RUN_ID/rerun-failed-jobs
 - **A build failed because of the code or the workflow:** the version is lost, because a tag is never moved. Nothing is public yet. Tell the owner, and once they agree delete the draft with `gh api -X DELETE "repos/brandonburrus/servo/releases/$RELEASE_ID"`, leaving the tag. Revert the release commit in a normal PR together with the fix, so the changelog, docs manifest, and workspace version name the last published release again, then start over. It takes the next number that has no tag.
 - **Nobody approved within 30 days:** GitHub ended the run. Start it again on the tag with `gh workflow run release.yml --ref "v$VERSION"`.
 - **Publishing the crates failed partway:** run the failed jobs again. The job goes on at the first missing crate. When crates.io refuses the sign-in or an upload, the crate's trusted publishing on crates.io does not name this repository, `release.yml`, and the environment `release`: ask the owner to correct it, then run it again.
+- **Publishing the Python package failed:** the release goes on without it. Run the failed jobs again, which needs the owner's approval again. When PyPI refuses the sign-in, the trusted publisher of `servo-workflow` on PyPI does not name this repository, `release.yml`, and the environment `release`: ask the owner to correct it first.
 - **Publishing the release or the docs failed:** run the failed jobs again. To deploy only the docs, start `docs-pages.yml` with `ref` set to the tag.
 - **The release is public but not immutable:** the setting was turned off after the preflight. Tell the owner; the files of this release can be changed until they act.
 - **New crate:** trusted publishing cannot create a crate, and a new one needs the owner's explicit approval. Ask for it, then ask the owner to publish a placeholder by hand, before the release PR merges: an empty library with the crate's name, a license, a description, and version `0.0.1`, from a folder outside the workspace. Then they add trusted publishing in its settings on crates.io (owner `brandonburrus`, repository `servo`, workflow `release.yml`, environment `release`). The workflow publishes the real version.
