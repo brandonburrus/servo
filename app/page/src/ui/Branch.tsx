@@ -5,6 +5,7 @@ import type { Place } from "../model/place";
 import { lookOf } from "../model/pulls";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { Awaited } from "./Coming";
 import { Icon, Ui } from "./icons";
 import { PullIcon } from "./PullParts";
 
@@ -77,8 +78,8 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
         ref={button} type="button" className={`glass br ${isOpen ? "on" : ""}`} aria-label={`Branch ${label}`} aria-expanded={isOpen} disabled={!!doing}
         title={doing ? `${doing}…` : spelled(label)} onClick={() => (isOpen ? close() : open())}
       >
-        {doing ? <Icon of="SPIN" /> : <Ui of={isTree ? "folder-git-2" : "git-branch"} size={15} />}
-        <span className="cut">{doing ? `${doing}…` : spelled(label)}</span><Icon of="DOWN" />
+        <Ui of={isTree ? "folder-git-2" : "git-branch"} size={15} />
+        <span className="cut">{doing ? <Awaited>{doing}…</Awaited> : spelled(label)}</span><Icon of="DOWN" />
       </button>
       {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={close} />}
       <div

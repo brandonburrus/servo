@@ -29,3 +29,4 @@
 .fxr:enabled:hover .fxl b{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 .fxp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:14px;line-height:21px;color:var(--ink);text-wrap:pretty}
 .fxq{flex:1;min-width:0;display:flex;align-items:center;gap:8px}.fxq>svg{margin-top:-1px}
+.skp{display:flex;flex-direction:column;gap:14px}.skt{display:flex;gap:22px;align-items:center;height:36px;border-bottom:1px solid var(--hair);overflow:hidden}.pcard.skc{display:flex;flex-direction:column;flex:none;gap:12px;padding:14px}.skr{display:flex;align-items:center;gap:10px;min-height:22px}

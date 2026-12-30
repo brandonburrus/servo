@@ -104,8 +104,13 @@ header>.narrow{display:none!important}
 .fmenu .opts{border-radius:16px}
 .setw .srow .fld{font-variant-ligatures:none;flex:0 1 240px;width:auto!important}
 .srow.adds{flex-wrap:wrap;gap:8px}.srow.adds .fld{flex:1 1 160px}
-.skel{display:flex;flex-direction:column;gap:22px;animation:skel .2s ease-out .12s backwards}.skel i{display:block;height:10px;border-radius:5px;background:var(--hair)}.skel h3 i{margin:3.5px 0}.skel .srow{min-height:46px}
-@keyframes skel{from{opacity:0}}
+.soon{display:contents}.soon>.sk{animation:skel .2s ease-out .25s backwards,sk 1.1s ease-in-out .45s infinite alternate}@keyframes skel{from{opacity:0}}@keyframes sk{to{opacity:.45}}
+.sk i{display:block;flex:none;max-width:100%;background:var(--skb)}.sv{--skb:rgba(255,255,255,.11)}.sv.light{--skb:rgba(74,55,20,.14)}.sk *{box-sizing:border-box}.sk .row,.sk .opt,.sk .srow,.sk .pick1,.sk .hit{pointer-events:none}
+.wait1{animation:sk 1.1s ease-in-out .3s infinite alternate}
+.skel{display:flex;flex-direction:column;gap:22px}.skel h3 i{margin:3.5px 0}.skel .srow{min-height:46px}
+.skl{display:flex;flex-direction:column;gap:12px;padding:16px;flex:1;min-width:0}.skl>span{display:block;height:10px}.skf{display:flex;align-items:center;gap:10px;height:36px;padding:0 8px}
+.skl.skn{padding:4px 0}.skc1{display:inline-flex;vertical-align:middle}.skv{display:flex;flex-direction:column;gap:26px}.skv>i{align-self:flex-end}.skv>div{display:flex;flex-direction:column;gap:14px}
+@media(prefers-reduced-motion:reduce){.soon>.sk,.wait1{animation:none}.wait1{opacity:.6}}
 .sets .none{margin:40px auto;color:var(--dim)}
 /* The first start, as the design's `desk.css` has it. */
 .sv{--card:rgba(255,255,255,.06)}.sv.light{--card:rgba(255,255,255,.6)}

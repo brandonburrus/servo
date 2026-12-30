@@ -4,6 +4,7 @@ import { spelled } from "../model/seen";
 import { Problem } from "../model/server";
 import { useStore } from "../model/store";
 import { type Outcome, type Restored, type Undo, filesOf } from "../model/undo";
+import { ComingRows } from "./Coming";
 import { Icon } from "./icons";
 import { Lines } from "./Lines";
 import { Grow } from "./Parts";
@@ -59,9 +60,9 @@ function Dialog({ undo }: { undo: Undo }) {
         }}
       >
         <h2 style={{ margin: 0, fontSize: 18, lineHeight: "24px", fontWeight: 650 }}>Undo changes to files</h2>
-        {!points?.length ? (
+        {!points ? <ComingRows label="Looking for what can be undone" as="row stp" icon={14} end={34} rows={[210, 160, 240]} /> : !points.length ? (
           <p style={{ margin: 0, lineHeight: "20px", color: "var(--dim)" }}>
-            {points ? spelled(undo.empty.join(" ")) || "There is nothing to undo." : "Looking for what can be undone…"}
+            {spelled(undo.empty.join(" ")) || "There is nothing to undo."}
           </p>
         ) : (
           <>

@@ -15,6 +15,7 @@ import { type Node, treeOf } from "../model/tree";
 import { filesOf } from "../model/undo";
 import { ago, clock } from "../model/words";
 import { Counts, OTHER, TWO } from "./Changes";
+import { Again as Arrows, Bar, Coming, ComingRows } from "./Coming";
 import { More } from "./Files";
 import { FindInText } from "./FindInFile";
 import { Icon, Ui } from "./icons";
@@ -61,7 +62,17 @@ function Stale({ problem, readAt, again }: { problem: string | null; readAt: num
 }
 
 const Again = ({ isReading, press }: { isReading: boolean; press: () => void }) => (
-  <button type="button" className="ib sm" aria-label="Read them again" title="Read them again" disabled={isReading} onClick={press}>{isReading ? <Icon of="SPIN" /> : <Ui of="refresh-cw" size={14} />}</button>
+  <button type="button" className="ib sm" aria-label="Read them again" title="Read them again" disabled={isReading} onClick={press}><Arrows isReading={isReading} /></button>
+);
+
+/** The shape of a pull request, and of its title when that isn't known yet. */
+const ComingPull = ({ hasHead }: { hasHead: boolean }) => (
+  <Coming label="Reading the pull request" className="skp">
+    {!hasHead && <><Bar w="62%" h={16} /><Bar w="44%" /></>}
+    <div className="skt">{[70, 84, 50, 60].map((w) => <Bar key={w} w={w} />)}</div>
+    <div className="pcard skc"><div className="skr"><Bar w={22} h={22} /><Bar w={150} /></div><Bar w="92%" /><Bar w="74%" /></div>
+    <div className="pcard skc">{[130, 104, 120].map((w) => <div key={w} className="skr"><Bar w={14} h={14} r={5} /><Bar w={w} /></div>)}</div>
+  </Coming>
 );
 
 // All of them
@@ -84,6 +95,7 @@ function List({ at, all, own }: { at: Conversation; all: Repository; own: PullMa
         {own && <Group name="This session">{mine ? <Row it={mine} press={() => show(mine)} isMerging={!!at.mergeOf(mine.number)?.on} /> : <Past it={own} press={() => show(own)} />}</Group>}
         {asks.length > 0 && <Group name="Waiting for your review">{asks.map((it) => <Row key={it.number} it={it} press={() => show(it)} />)}</Group>}
         {rest.length > 0 && <Group name={own || asks.length ? "Other open ones" : "Open"}>{rest.map((it) => <Row key={it.number} it={it} press={() => show(it)} />)}</Group>}
+        {!all.openAt && !all.problem && <ComingRows label="Reading the pull requests" as="prw" icon={16} rows={[["72%", "46%"], ["58%", "52%"], ["80%", "40%"], ["64%", "48%"]]} />}
         {all.openAt > 0 && !open.length && !own && <p className="none">No pull request is open.</p>}
         {all.hasMore && <p className="none" style={{ padding: "10px" }}>GitHub has more. These are the ones that changed last.</p>}
       </div>
@@ -174,7 +186,7 @@ function One({ at, place, host, all, own, number, isWide }: { at: Conversation; 
         {shown && part === "talk" && <Talk {...shown} />}
         {shown && part === "commits" && <Commits {...shown} />}
         {shown && part === "checks" && <Checks {...shown} />}
-        {!pull && page.isReading && !page.problem && <span role="status" aria-label="Reading the pull request" style={{ display: "flex", justifyContent: "center", padding: 24, boxSizing: "border-box" }}><Icon of="SPIN" /></span>}
+        {!pull && page.isReading && !page.problem && <ComingPull hasHead={!!known} />}
       </div>
       {shown && isFiles && <PullFiles {...shown} isWide={isWide} />}
     </>

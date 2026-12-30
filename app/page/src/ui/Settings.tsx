@@ -5,6 +5,7 @@ import { linesOf, wantsSearch } from "../model/listing";
 import { KEY_HINT, type PanelHost } from "../model/quick";
 import type { Settings } from "../model/settings";
 import { useStore } from "../model/store";
+import { Bar, Coming } from "./Coming";
 import { KeyRecorder, useRecorder } from "./KeyRecorder";
 import { useDrawn } from "./drawn";
 import { useLight } from "./App";
@@ -162,16 +163,16 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
 /** The shape of a page until Servo has said what is set. It only comes when that takes a moment. */
 function Skeleton() {
   return (
-    <div className="skel" role="status" aria-label="Loading">
+    <Coming label="Loading" className="skel">
       {[[150], [190, 130], [120, 170, 140]].map((rows, n) => (
-        <section key={n} aria-hidden>
-          <h3><i style={{ width: 84 }} /></h3>
+        <section key={n}>
+          <h3><Bar w={84} /></h3>
           <div className="card2">
-            {rows.map((width) => <div key={width} className="srow"><i style={{ width }} /><i style={{ width: 96, marginLeft: "auto" }} /></div>)}
+            {rows.map((width) => <div key={width} className="srow"><Bar w={width} /><span style={{ marginLeft: "auto" }}><Bar w={96} /></span></div>)}
           </div>
         </section>
       ))}
-    </div>
+    </Coming>
   );
 }
 

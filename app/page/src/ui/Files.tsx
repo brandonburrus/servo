@@ -8,6 +8,7 @@ import type { Host } from "../model/host";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import type { Node } from "../model/tree";
+import { ComingFiles, ComingText } from "./Coming";
 import { Icon, Ui } from "./icons";
 import { FileIcon } from "./FileIcon";
 import type { FindInFile } from "../model/find-in-file";
@@ -134,7 +135,7 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
           />}
           <File at={at} opensFormatted={opensFormatted} change={it.path ? changed.get(it.path) : undefined} />
         </div>
-      ) : it.isRead ? <p className="none">No files yet.</p> : null}
+      ) : it.isRead ? <p className="none">No files yet.</p> : <ComingFiles label="Reading the files" isAbove={isAbove} hasTree={hasTree} />}
     </>
   );
 }
@@ -256,7 +257,7 @@ function File({ at, opensFormatted, change }: {
         <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex", overflow: "hidden" }}>
           {shown?.is === "picture" ? (
             <img src={shown.url} alt={spelled(shownPath.split("/").at(-1)!)} style={{ margin: "auto", maxWidth: "calc(100% - 32px)", maxHeight: "calc(100% - 32px)", objectFit: "contain" }} />
-          ) : shown && <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.is === "failed" ? spelled(shown.problem.message) : ""}</p>}
+          ) : !shown ? <ComingText isCode label="Reading the file" /> : <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.is === "failed" ? spelled(shown.problem.message) : ""}</p>}
         </div>
       )}
     </div>

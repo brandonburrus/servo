@@ -31,7 +31,7 @@
 .ijs{margin:0 -20px}.ijs .ln.wrap>:last-child{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
 .inone{margin:60px auto;color:var(--dim);text-align:center}
 /* What is there at once never says that it is read. */
-.isoon{animation:isoon .15s .3s both}@keyframes isoon{from{opacity:0}}
+
 @container (max-width:900px){.isum.hide-n{display:none}}
 @container (max-width:780px){.itb .vn{display:none}}
 @container (max-width:680px){.itb .icx{display:none}.itb{gap:8px}.itb .sg{padding:0 10px!important}}

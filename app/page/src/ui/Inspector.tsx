@@ -7,6 +7,7 @@ import { output, spelled } from "../model/seen";
 import { Problem } from "../model/server";
 import { type Section, type Sent, detailsOf, reviewOf, sectionsOf, sentOf, verdictOf } from "../model/sheet";
 import { useStore } from "../model/store";
+import { Again as Arrows, ComingRows, ComingText } from "./Coming";
 import { Icon, Ui } from "./icons";
 import { PageParts, toneOf } from "./PageParts";
 import { useCopy } from "./Parts";
@@ -79,7 +80,7 @@ export function Inspector({ it, place }: { it: Steps; place: Place }) {
             {problem.hint && <p>{problem.hint}</p>}
             <button type="button" className="ch go" onClick={() => void it.read()}>Try again</button>
           </div>
-        ) : <p className="inone isoon">Reading the session</p>}
+        ) : <ComingRows label="Reading the session" as="stp" icon={14} end={56} style={{ flex: 1, padding: "52px 10px 0" }} rows={[180, 240, 150, 210, 130, 260, 170, 200]} />}
       </div>
     </Leads.Provider>
   );
@@ -116,7 +117,7 @@ function Again({ it }: { it: Steps }) {
   const failed = it.problem?.message;
   return (
     <button type="button" className="ch lt inew" title={failed ?? "Read the session again"} disabled={it.isAgain} onClick={() => void it.read()}>
-      {it.isAgain ? <Icon of="SPIN" /> : <Ui of="refresh-cw" size={14} />}
+      <Arrows isReading={it.isAgain} />
       {failed ? "Read again" : `${fresh} new${it.isNarrow ? "" : fresh === 1 ? " step" : " steps"}`}
     </button>
   );
@@ -299,13 +300,13 @@ function Paper({ it, enter }: { it: Steps; enter: (at: number) => void }) {
             ))}
           </Segments>
           <span style={{ flex: 1 }} />
-          {isBehind && <span className="isoon" role="status" aria-label="Reading"><Icon of="SPIN" /></span>}
           {step.isAgent && <button type="button" className="ch lt" onClick={() => enter(at)}>Go into this agent</button>}
           {body !== null && <button type="button" className="ch lt" onClick={copy}>{isCopied ? "Copied" : "Copy"}</button>}
         </div>
       </div>
       {/* Each step and each form begins at its top. */}
       <div key={`${at} ${shown?.form}`} className="scroll ipb" tabIndex={-1}>
+        {isBehind && !shown && <ComingText label="Reading the step" className="skn" />}
         {details?.gone && (
           <div className="ign">
             <span style={{ flex: 1, minWidth: 0 }}>The model isn’t sent this step any more. {details.gone.text}</span>

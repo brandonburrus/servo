@@ -10,6 +10,7 @@ import { useStore } from "../model/store";
 import { type Node, treeOf } from "../model/tree";
 import { filesOf } from "../model/undo";
 import { sentence, told } from "../model/words";
+import { ComingFiles, ComingText } from "./Coming";
 import { Icon, Ui } from "./icons";
 import { FindInText } from "./FindInFile";
 import { Lines } from "./Lines";
@@ -131,7 +132,8 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
           />}
           <File at={at} isWide={isWide} hasTree={hasTree} pull={pull} />
         </div>
-      ) : words ? <p className="none">{words}</p> : at.isNew ? <p className="none">What this session changes stands here.</p> : null}
+      ) : words ? <p className="none">{words}</p> : at.isNew ? <p className="none">What this session changes stands here.</p>
+      : <ComingFiles label="Reading what changed" isAbove={isAbove} hasTree={hasTree} />}
     </>
   );
 }
@@ -190,7 +192,7 @@ function File({ at, isWide, hasTree, pull }: { pull: Servo.Pull | null; at: Conv
         </Lines>
       ) : (
         <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex" }}>
-          {shown && <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.problem.message}</p>}
+          {shown ? <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.problem.message}</p> : <ComingText isCode label="Reading the lines" />}
         </div>
       )}
     </div>

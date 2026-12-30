@@ -1,3 +1,4 @@
+import { Bar, Coming } from "./Coming";
 import { isNaming } from "./NameField";
 import type * as Servo from "servo-protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -224,6 +225,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
             if (button) read.current?.keep(button);
           }}
         >
+          {at.isComing && !all.length && !begins.length && <ComingTalk />}
           {all.flatMap((it, n) => {
             const { row } = it;
             const block = row.kind === "block" ? row.block : null;
@@ -252,6 +254,16 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
     </>
   );
 }
+
+/** The shape of a conversation: what was asked, and an answer. */
+const ComingTalk = () => (
+  <Coming label="Reading the conversation" className="skv">
+    <Bar w="46%" h={44} r={18} />
+    <div><Bar w="94%" /><Bar w="88%" /><Bar w="61%" /></div>
+    <div><Bar w={190} /></div>
+    <div><Bar w="90%" /><Bar w="72%" /></div>
+  </Coming>
+);
 
 /** The replies right before the end of a turn, as they were written. */
 function replyBefore(all: ReturnType<typeof wholes>, at: number): string {

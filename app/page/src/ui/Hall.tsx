@@ -9,6 +9,7 @@ import { useStore } from "../model/store";
 import { ago } from "../model/words";
 import type icons from "../design/ui.json";
 import { type About, Tone, aboutOf } from "./About";
+import { ComingRows } from "./Coming";
 import { Icon, SpaceIcon, Ui } from "./icons";
 import { NameField } from "./NameField";
 import { RowMenu, useMenuKeys } from "./RowMenu";
@@ -105,11 +106,11 @@ export function Hall({ hall, desk, place }: { hall: Model; desk: Desk; place: Pl
               </section>
             );
           })}
-          {!groups.length && (
+          {!groups.length && (hall.search.isBusy ? <ComingRows label="Searching what was said" as="skf" icon={16} end={48} rows={[220, 170, 260, 190]} /> : (
             <p style={{ margin: "60px auto", color: "var(--dim)" }}>
-              {hall.search.isBusy ? "Searching what was said…" : hall.text || hall.state ? "No session matches." : "No sessions yet."}
+              {hall.text || hall.state ? "No session matches." : "No sessions yet."}
             </p>
-          )}
+          ))}
         </div>
       </div>
       {isPicking && (

@@ -8,6 +8,7 @@ import { Problem } from "../model/server";
 import { type From, fromBranch } from "../model/starts";
 import { useStore } from "../model/store";
 import type icons from "../design/ui.json";
+import { ComingRows } from "./Coming";
 import { Icon, Ui } from "./icons";
 import { useMenuKeys } from "./RowMenu";
 
@@ -103,7 +104,7 @@ export function CreateFrom({ root, y, desk, place, close }: { root: string; y: n
                 <span className="cut" style={{ flex: "0 1 auto", maxWidth: 96, fontSize: 12, color: "var(--dim)" }}>{spelled(it.note)}</span>
               </button>
             ))}
-            {!found.length && <p className="mnote" style={{ padding: "6px 10px" }}>{isReading ? "Reading…" : (problem ?? none)}</p>}
+            {!found.length && (isReading ? <ComingRows label="Reading" as="opt" rows={[130, 96, 150]} end={36} {...(what === "pull" ? { icon: 15 } : {})} /> : <p className="mnote" style={{ padding: "6px 10px" }}>{problem ?? none}</p>)}
           </div>
         </>
       )}

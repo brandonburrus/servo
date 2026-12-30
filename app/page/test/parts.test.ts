@@ -1,3 +1,4 @@
+import { readFileSync, readdirSync } from "node:fs";
 import type * as Servo from "servo-protocol";
 import { describe, expect, test } from "vitest";
 import { askOf } from "../src/model/ask";
@@ -424,4 +425,11 @@ test("what stands by itself begins with a capital, unless a name does", () => {
   for (const [text, is] of Object.entries(said)) expect(Words.sentence(text)).toBe(is);
   expect(Words.told(new Problem("the key is wrong", "add another one"))).toBe("The key is wrong. Add another one");
   expect(Words.told(new Problem("nothing came back"))).toBe("Nothing came back");
+});
+
+test("a spinner says that a session or a program of it works, and never that something loads", () => {
+  const folder = new URL("../src/ui/", import.meta.url);
+  const files = readdirSync(folder).filter((it) => readFileSync(new URL(it, folder), "utf8").includes('of="SPIN"'));
+  // What loads has a shape of `Coming.tsx`. The checks of a pull request run on GitHub.
+  expect(files.sort()).toEqual(["JobList.tsx", "PageParts.tsx", "PullParts.tsx", "Pulls.tsx", "Rows.tsx", "Session.tsx", "Side.tsx", "Sidebar.tsx", "Terminal.tsx", "Web.tsx"]);
 });

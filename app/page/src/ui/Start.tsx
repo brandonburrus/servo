@@ -6,6 +6,7 @@ import { type Start, broughtBy } from "../model/start";
 import { useStore } from "../model/store";
 import { capital } from "../model/words";
 import { Checkers } from "./Checkers";
+import { Awaited } from "./Coming";
 import { GitHubStep } from "./GitHub";
 import { Icon, Ui } from "./icons";
 import { Told } from "./Rows";
@@ -85,8 +86,8 @@ const Folder = ({ start }: { start: Start }) => (
     <div style={{ marginTop: 26 }}>
       <button type="button" className="pick1" disabled={start.isBusy} onClick={() => void start.choose()}>
         <Ui of="folder-open" size={18} stroke={1.4} />
-        <span className="p1" style={{ flex: 1 }}>Choose a folder…</span>
-        {start.isBusy ? <Icon of="SPIN" /> : <Icon of="CHEV" />}
+        <span className="p1" style={{ flex: 1 }}>{start.isBusy ? <Awaited>Looking into the folder</Awaited> : "Choose a folder…"}</span>
+        <Icon of="CHEV" />
       </button>
     </div>
   </>
@@ -133,7 +134,7 @@ function Foot({ start }: { start: Start }) {
   }[start.stands];
   return (
     <div className="next1" role="status">
-      {start.isWaking ? <><Icon of="SPIN" /><span>Reading your shell’s settings, so Servo finds your tools</span></> : <span>{next}</span>}
+      {start.isWaking ? <Awaited>Reading your shell’s settings, so Servo finds your tools</Awaited> : <span>{next}</span>}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { spelled } from "../model/seen";
 import type { Settings } from "../model/settings";
 import { useStore } from "../model/store";
 import type { Start } from "../model/start";
+import { Awaited, ComingRows } from "./Coming";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";
 import { Wrong } from "./ProviderForm";
 
@@ -20,7 +21,7 @@ export function GitHubPage({ settings }: { settings: Settings }) {
   useEffect(() => {
     if (settings.server.state.is === "ready") void it.read(settings.spaces.map((one) => one.root));
   }, [it, roots, settings.server.state.is]);
-  if (!standing) return problem ? <Wrong problem={problem} /> : null;
+  if (!standing) return problem ? <Wrong problem={problem} /> : <ComingRows label="Reading the sign-in" as="srow" icon={24} end={84} className="card2" rows={[[110, 220]]} />;
   const { via, login } = standing;
   const who = login ? spelled(login) : "Signed in";
   return (
@@ -41,7 +42,7 @@ export function GitHubPage({ settings }: { settings: Settings }) {
             {code ? (
               <>
                 <button type="button" className="tx" onClick={it.cancel}>Cancel</button>
-                {it.isWaiting && <span role="img" aria-label="Waiting for GitHub" style={{ display: "flex" }}><Icon of="SPIN" /></span>}
+                {it.isWaiting && <span role="status" style={{ color: "var(--dim)" }}><Awaited>Waiting for GitHub</Awaited></span>}
                 <button type="button" className="ch lt" onClick={it.open}>Copy and open GitHub</button>
               </>
             ) : via === "servo" ? <button type="button" className="ch lt" disabled={it.isBusy} onClick={() => void it.signOut()}>Sign out</button>
@@ -102,7 +103,7 @@ export function GitHubStep({ start }: { start: Start }) {
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 20 }}>
           <button type="button" className="ch" onClick={it.cancel}>Cancel</button>
           <span role="status" style={{ flex: 1, display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, color: "var(--dim)", paddingRight: 8 }}>
-            {it.isWaiting && <><Icon of="SPIN" />Waiting for GitHub</>}
+            {it.isWaiting && <Awaited>Waiting for GitHub</Awaited>}
           </span>
           <button type="button" className="ch go lg" onClick={it.open}>Copy and open GitHub</button>
         </div>
@@ -141,7 +142,7 @@ export function GitHubStep({ start }: { start: Start }) {
         <button type="button" className="pick1" disabled={it.isBusy} onClick={() => void it.signIn()}>
           <Ui of="external-link" size={18} stroke={1.4} />
           <span className="p1" style={{ flex: 1 }}>Sign in to GitHub…</span>
-          {it.isBusy ? <Icon of="SPIN" /> : <Icon of="CHEV" />}
+          <Icon of="CHEV" />
         </button>
         <button type="button" className="pick1" onClick={finish}>
           <Ui of="arrow-right" size={18} stroke={1.4} />

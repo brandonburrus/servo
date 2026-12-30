@@ -90,6 +90,8 @@ export class Conversation extends Store {
 
   readonly transcript = new Transcript();
   isLoaded = false;
+  /** It is being read for the first time, so there is nothing of it to show yet. */
+  isComing = false;
   isLoadingOlder = false;
   /** What waits for the owner, the oldest first. */
   asks: Ask[] = [];
@@ -369,22 +371,36 @@ export class Conversation extends Store {
     this.lookUp();
     if (this.inside) {
       // One that waits for its turn has said nothing.
-      if (session && !(this.isOver && !this.wasLive)) void this.open().catch((error: unknown) => this.fail(Problem.of(error)));
+      if (session && !(this.isOver && !this.wasLive)) {
+        this.comes(true);
+        void this.open().catch((error: unknown) => this.fail(Problem.of(error))).finally(() => this.comes(false));
+      }
       return;
     }
     if (this.stage.is !== "stored" || !session) return;
-    if (this.desk.isRunning(session)) return void this.open().catch(() => {});
+    this.comes(true);
+    if (this.desk.isRunning(session)) return void this.open().catch(() => {}).finally(() => this.comes(false));
     this.server.call("sessions.read", { id: session }, (it) => {
       if (this.stage.is !== "stored") return;
-      if (it instanceof Problem) this.fail(it);
-      else this.show(it.blocks, !!it.older);
+      if (it instanceof Problem) {
+        this.comes(false);
+        this.fail(it);
+      } else this.show(it.blocks, !!it.older);
     });
+  }
+
+  private comes(is: boolean) {
+    const now = is && !this.isLoaded;
+    if (now === this.isComing) return;
+    this.isComing = now;
+    this.changed();
   }
 
   private show(blocks: Servo.Block[], older: boolean) {
     blocks.forEach(this.arrives);
     this.transcript.show(blocks, older);
     this.isLoaded = true;
+    this.isComing = false;
     this.read();
   }
 

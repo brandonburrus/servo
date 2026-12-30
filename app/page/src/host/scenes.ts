@@ -57,6 +57,8 @@ export class SceneHost implements Host {
   send(line: string) {
     const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: Asked };
     if (id === undefined || !method || this.scene.isSilent) return;
+    // `?wait=` names calls that never get an answer, to see what stands there until then.
+    if (this.at.get("wait")?.split(",").includes(method)) return;
     queueMicrotask(() => {
       try {
         const result = this.answer(method, params);
