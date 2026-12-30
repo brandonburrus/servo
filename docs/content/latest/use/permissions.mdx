@@ -8,8 +8,10 @@ Decide which of the model's commands run, which wait for your answer, and which
 never run. You write rules for the commands and files you care about, and a mode
 covers everything else.
 
-By default [another model checks](/docs/use/auto-review/) each command that could change
-something, and holds back the risky ones. Permission decides only whether a command starts. What it can reach once it runs is up to the
+You can start without any rules. By default [another model checks](#have-a-model-review-commands) each command that
+could change something, and holds back the risky ones.
+
+Permission decides only whether a command starts. What it can reach once it runs is up to the
 [sandbox](/docs/use/sandbox/), and allowing a command never widens that: a
 `git push` over SSH that you allow still stops at the sandbox, which keeps your keys closed. Servo has
 a sandbox on macOS only, so elsewhere permission is the control you have.
@@ -78,7 +80,7 @@ exception to a `deny`, narrow it: deny `npm publish` instead of `npm`.
 ## What Servo always refuses
 
 Servo refuses a short list of commands in every mode, before your rules or a
-[reviewer](/docs/use/auto-review/) come into it. They are mistakes that you cannot
+[reviewer](#have-a-model-review-commands) come into it. They are mistakes that you cannot
 take back, or that need a password nobody can type there:
 
 | Refused | Examples |
@@ -119,7 +121,7 @@ The permission mode decides a command that no rule names:
 | Mode | A command no rule names |
 |---|---|
 | `all` | Runs. |
-| `auto` (default) | Goes to [a model that reviews it](/docs/use/auto-review/), unless it [only reads](#what-runs-without-a-question). |
+| `auto` (default) | Goes to [a model that reviews it](#have-a-model-review-commands), unless it [only reads](#what-runs-without-a-question). |
 | `manual` | Asks you, unless it [only reads](#what-runs-without-a-question). |
 
 | Set it with | Applies to |
@@ -162,6 +164,112 @@ An `ask` or `deny` rule still applies to a listed command. Set
 `permissions.read_only_commands` to `false` to turn the list off.
 [Commands that only read](/reference/slash-commands/permissions/#commands-that-only-read)
 has the exact limits, including the stricter ones for `git`.
+
+## Have a model review commands
+
+In `auto`, a second model, the reviewer, looks at each command that your rules do not
+decide. Harmless commands run without a question. A risky one is refused, and you hear
+about it only when the model keeps trying.
+
+Your `ask` and `deny` rules come first, and no review can override them. Commands that
+[only read](#what-runs-without-a-question) skip the review. So do plain edits to your
+project, such as `mkdir` or `sed -i`, when the sandbox is on and
+[`/undo`](/docs/use/checkpoints/) can take them back.
+[Edits that skip the review](/reference/built-in-plugins/reviewer/#edits-that-skip-the-review)
+has the exact conditions.
+
+<Callout type="warning" label="A reviewer makes mistakes">
+A model can miss a risky command, or be talked around by text in one. Put what must
+never run in `permissions.commands` as `deny`, and keep the
+[sandbox](/docs/use/sandbox/) on.
+</Callout>
+
+### Choose the reviewer
+
+Until you choose one, a small model of the provider you already use does the reviews. With
+Claude Opus as your model, that is Claude Haiku. Your own model takes over when the small one
+fails, or when Servo knows no small one.
+
+To choose another, open `/permissions`, go to `Auto` under `Mode`, and press `r`. The list
+shows what each model costs and
+[who receives your commands](/reference/slash-commands/permissions/#change-the-reviewer) with it.
+You can also name it in your config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "openai/gpt-6.2-sol",
+    "permissions": "anthropic/claude-haiku-5-5"
+  }
+}
+```
+
+<Callout type="note" label="What the reviewer's provider receives">
+Reviews send your messages and the session's commands to the provider of the
+reviewing model, with known secrets removed. If that is another company than the one
+behind your main model, as in this example, both now receive them.
+</Callout>
+
+Reviews cost tokens. They count toward your [limits](/docs/use/budgets/) on tokens and
+cost, and `servo usage` lists them under the reviewer's model.
+
+The reviewer can also be a
+[decision model](/reference/built-in-plugins/reviewer/#decision-models), such as TypeSafe's
+Jev, which answers only yes or no questions.
+
+### Say what is fine and what is not
+
+Without instructions, the reviewer holds back a command that could do harm you did not
+ask for. Examples are deleting work that no commit or restore point has, force-pushing,
+deploying, sending project data out, using credentials, and changing files outside the
+project. Asking for the exact action in your message is enough to let it through.
+
+Tell it more about your work in plain words:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "auto": {
+      "allow": ["Pushing to feature branches"],
+      "flag": ["Anything that touches the staging database"]
+    }
+  }
+}
+```
+
+An `allow` entry excuses a command that would otherwise be held back. A `flag` entry
+holds one back that would otherwise run, and wins when both fit. Both are advice that
+a model interprets, so use a `deny` rule for something without exceptions.
+
+### What happens to a risky command
+
+Say you asked for a cleanup, and the model runs `git push --force`:
+
+1. The reviewer flags it. Nothing runs, and the model is told why and to find a safer
+   way. The transcript does not show this, but `/permissions` lists it.
+2. If the model runs the same line again, Servo [asks you](#answer-a-permission-question).
+   The question names the reviewer and its reason.
+3. If you say no, that line stays refused until your next message. Other `git push`
+   commands are still reviewed, so a push without force can go through.
+
+Servo also asks you when another command of the same kind is flagged, when flags pile
+up, or when the reviewer does not answer. Handing a refused command to an agent does not
+get around any of this. [When a command is flagged](/reference/built-in-plugins/reviewer/#when-a-command-is-flagged)
+has the exact counts.
+
+### If the reviewer does not do what you expect
+
+| What you see | What to do |
+|---|---|
+| A session starts in `manual`, and you never chose that | No model can review, and the warning says why. Often a key is missing. Fix it, or choose another reviewer in `/permissions`. |
+| Servo does not start in `auto`, or refuses to switch to it | The error names the cause, such as a missing key, or a cost limit with no known price for the reviewer. Fix it, or start with `--permissions manual`. |
+| Harmless commands are held back | Describe them in `auto.allow`, or add an `allow` rule for the command. |
+| You want to know why a command was flagged | `/permissions` has the last 20 reviews, with what the reviewer noticed. `Enter` on one makes a rule for its command. |
+| Every edit is reviewed | Look for the sandbox in `/sandbox` and for restore points in `/undo`. Both have to be on. |
+| The line under the prompt says that the reviewer is not answering | Three reviews in a row failed, and Servo asks you instead. Choose another reviewer, or switch modes with `Ctrl+P`. |
+
+What the reviewer gets to see, and how to give it more or less, is in
+[What the reviewer is sent](/reference/built-in-plugins/reviewer/#what-the-reviewer-is-sent).
 
 ## Answer a permission question
 
@@ -284,7 +392,7 @@ it:
 ```
 
 It can add `ask` and `deny` rules, choose `manual`, add `auto.flag` entries for the
-[reviewer](/docs/use/auto-review/#say-what-is-fine-and-what-is-not), and turn the
+[reviewer](#say-what-is-fine-and-what-is-not), and turn the
 read-only list off. These apply before you trust the project, because they can only
 cost you a question. If you decline trust and start without the project's settings,
 they are skipped with the rest.
@@ -368,8 +476,8 @@ sandbox. It does not cover:
 - A model that sets out to get around it with no sandbox on. A script can edit
   your config or the session's record of your answers. In the sandbox a
   command can change neither.
-- MCP servers, hooks, and commands that plugins host. They run outside the
-  sandbox and can touch a file you guard.
+- MCP servers and hooks from your own config, and commands that plugins host. They run
+  outside the sandbox and can touch a file you guard.
 - A guarded file that is in git history, which can be read from there.
 - Lines you type with `!`. They are yours, so neither command nor file rules
   apply, though they still run in the sandbox. The same goes for a job such a line
@@ -383,6 +491,8 @@ sandbox. It does not cover:
   and the strictest match wins.
 - `auto`, the default, has a model review every command no rule names, and `manual` asks
   you about it. `Ctrl+P` or `/permissions` switches modes.
+- A risky command is refused first, and you are asked if the model keeps trying.
+  `auto.allow` and `auto.flag` tell the reviewer about your work in plain words.
 - `/permissions` shows what decides a command. You can add and change rules there,
   and check what would happen to a command.
 - Agents ask in the session you have open, and `Ctrl+Y` opens what they ask.
@@ -392,6 +502,5 @@ sandbox. It does not cover:
 
 ## Next
 
-- [Auto Review](/docs/use/auto-review/)
 - [Sandbox](/docs/use/sandbox/)
 - [`/permissions`](/reference/slash-commands/permissions/)
