@@ -24,7 +24,7 @@ const LOOKS: Record<PullState, Look> = {
   merged: { icon: "git-merge", color: "var(--c3)", name: "Merged" },
   closed: { icon: "git-pull-request-closed", color: "var(--bad)", name: "Closed" },
 };
-const isPending = (state: string) => state === "open" || state === "draft";
+export const isPending = (state: string) => state === "open" || state === "draft";
 /** How a pull request looks wherever it is named. One that auto-merge is on for has a bolt in its icon. */
 export function lookOf(state: Servo.PullState, isMerging = false): Look {
   const own = LOOKS[state as PullState] ?? { ...LOOKS.open, color: "var(--dim)", name: "Pull request" };
@@ -43,6 +43,9 @@ export interface PullMark {
 const AGAIN = 60_000;
 /** What the sidebar shows is read again after this long. */
 const BRANCHES_LAST = 5 * 60_000;
+
+/** How long after a check was asked to run again it is looked at. */
+const AFTER = 3000;
 
 export interface Page {
   /** Nothing until it was read once. */
@@ -138,16 +141,43 @@ export class Pulls extends Store {
     this.says();
   }
   read(number: number, refresh = false) {
-    if (this.page(number).isReading) return;
+    if (!this.page(number).isReading) void this.reads(number, refresh);
+  }
+  /** Counts what was read, so that an older answer never takes the place of a newer one. */
+  private reading = 0;
+  private lastOf = new Map<number, number>();
+  private async reads(number: number, refresh: boolean) {
     this.turns(number, { isReading: true });
     const mine = this.since;
-    this.server().call("pulls.read", { root: this.root, number, ...(refresh ? { refresh } : {}) }, (it) => {
-      if (mine !== this.since) return;
+    const turn = (this.reading += 1);
+    this.lastOf.set(number, turn);
+    await new Promise<void>((done) => this.server().call("pulls.read", { root: this.root, number, ...(refresh ? { refresh } : {}) }, (it) => {
+      done();
+      if (mine !== this.since || this.lastOf.get(number) !== turn) return;
       if (it instanceof Problem) return this.turns(number, { isReading: false, problem: it.message });
       const { pull } = it;
       if (!pull) return this.turns(number, { isReading: false, problem: it.why === "not_visible" ? `Servo can’t see #${number}.` : sentence(it.reason ?? NO_ANSWER) });
       this.turns(number, { isReading: false, problem: null, pull, readAt: Date.now() });
-    });
+    }));
+  }
+
+  /** What the owner can choose from for a pull request, as GitHub has it now. */
+  async choices(): Promise<Servo.PullChoices> {
+    const it = await this.server().ask("pulls.choices", { root: this.root });
+    if (it.why) throw new Problem(it.reason ?? (it.why === "signed_out" ? "This needs a sign-in to GitHub" : NO_ANSWER));
+    return it;
+  }
+  /** Change one on GitHub, and read what it is after that. */
+  async change(number: number, what: Omit<Servo.ChangePull, "root" | "number">) {
+    await this.server().ask("pulls.change", { root: this.root, number, ...what });
+    await this.reads(number, true);
+  }
+  log = (job: number) => this.server().ask("pulls.log", { root: this.root, job });
+  /** Have a check run again. */
+  async rerun(number: number, job: number) {
+    await this.server().ask("pulls.rerun", { root: this.root, job });
+    // GitHub needs a moment until it says so.
+    setTimeout(() => void this.reads(number, true), AFTER);
   }
 
   /** Keep the list, or one of them, up to date for as long as it is in view. */
@@ -208,13 +238,13 @@ export class Pulls extends Store {
 }
 
 /** The parts of a pull request. */
-export type Part = "talk" | "commits" | "checks" | "files";
+export type Part = "overview" | "files" | "artifacts" | "comments" | "checks" | "commits";
 
 /** What the panel of one session shows of them. */
 export class PullsView extends Store {
   /** The one that is shown. Until the owner chose, that is the session's own. `null` is the list. */
   private chosen: number | null | undefined = undefined;
-  part: Part = "talk";
+  part: Part = "overview";
   path: string | null = null;
   picked: Picked | null = null;
   readonly shut = new Set<string>();
@@ -226,7 +256,7 @@ export class PullsView extends Store {
   at(own: PullMark | null): number | null {
     return this.chosen === undefined ? (own?.number ?? null) : this.chosen;
   }
-  show(number: number | null, part: Part = "talk") {
+  show(number: number | null, part: Part = "overview") {
     this.chosen = number;
     this.part = part;
     this.path = null;

@@ -6,7 +6,7 @@ import type { Host } from "../model/host";
 import type { Place } from "../model/place";
 import type { Request } from "../model/fixes";
 import {
-  type Gate, type Happened, type Part, type PullMark, type Pulls as Repository, type Thread, activityOf, checkTone, checksSay, countOf, gatesOf, isOpen, lineOf, lookOf, named,
+  type Gate, type Happened, type Part, type PullMark, type Pulls as Repository, type Thread, activityOf, checkTone, checksSay, countOf, gatesOf, isOpen, isPending, lineOf, lookOf, named,
   peopleOf, plural, threadsOf, timeOf, toneOf,
 } from "../model/pulls";
 import { spelled } from "../model/seen";
@@ -20,12 +20,13 @@ import { More } from "./Files";
 import { FindInText } from "./FindInFile";
 import { Icon, Ui } from "./icons";
 import { Lines } from "./Lines";
+import { Grow } from "./Parts";
 import { PickedBar } from "./PickedBar";
+import { Description, Labels, MergeRow, PullButton, Reviewers, WhyFailed } from "./PullEdit";
 import { Face, Notes, PullIcon, Said, Stands, ThreadCard, When, AskToFix, askAbout, checkCount, nameOf } from "./PullParts";
 import { OpenLink } from "./Rich";
 import { IN_IT, type Mark, Tree, useAbove, useTree } from "./Tree";
 
-const isPending = (state: string) => state === "open" || state === "draft";
 const age = (at: number) => (ago(at) === "now" ? "just now" : `${ago(at)} ago`);
 
 /** How long a check took, or has run until now. */
@@ -89,6 +90,7 @@ function List({ at, all, own }: { at: Conversation; all: Repository; own: PullMa
         <span className="lhs">{all.openAt > 0 && <span>{open.length ? `${open.length}${all.hasMore ? "+" : ""} open` : "None open"}</span>}</span>
         <span style={{ flex: 1 }} />
         <Again isReading={all.isReading} press={() => all.readOpen(true)} />
+        {!(own && isPending(own.state)) && at.merge && <PullButton at={at} pull={null} />}
       </div>
       <Stale problem={all.problem} readAt={all.openAt} again={() => all.readOpen(true)} />
       <div className="scroll prs">
@@ -147,6 +149,7 @@ function Row({ it, press, isMerging = false }: { it: Servo.OpenPull; press: () =
 
 interface Shown {
   at: Conversation;
+  all: Repository;
   pull: Servo.Pull;
   me: string | null;
   /** Whether it is the one of the session's branch, which Servo can work on here. */
@@ -157,7 +160,7 @@ interface Shown {
 
 function One({ at, place, host, all, own, number, isWide }: { at: Conversation; place: Place; host: Host; all: Repository; own: PullMark | null; number: number; isWide: boolean }) {
   const page = all.page(number);
-  const { pull } = page;
+  const pull = page.pull;
   const { me } = at;
   const view = at.pulls;
   const listed = all.open.find((it) => it.number === number) ?? null;
@@ -165,10 +168,10 @@ function One({ at, place, host, all, own, number, isWide }: { at: Conversation; 
   const summary = pull?.summary ?? listed;
   const isOwn = own?.number === number;
   const shown: Shown | null = pull && {
-    at, pull, me, isOwn,
+    at, all, pull, me, isOwn,
     fix: isOwn && isPending(pull.summary.state) ? (threads, name) => <AskToFix at={at} ask={askAbout(number, threads)} {...(name ? { name } : { isPlain: true })} /> : null,
   };
-  const part = shown ? view.part : "talk";
+  const part = shown ? view.part : "overview";
   const isFiles = part === "files";
   return (
     <>
@@ -178,12 +181,15 @@ function One({ at, place, host, all, own, number, isWide }: { at: Conversation; 
         {!isOwn && summary && isPending(summary.state) && <button type="button" className="ch sml lt" onClick={() => void place.newFromPull(at.root, summary)}>Start a session</button>}
         <Again isReading={page.isReading} press={() => all.read(number, true)} />
         {known && <button type="button" className="ib sm" aria-label="Open on GitHub" title="Open on GitHub" onClick={() => host.openLink(known.url)}><Icon of="OUT" /></button>}
+        {isOwn && known && isPending(known.state) && <PullButton key={number} at={at} pull={known} />}
       </div>
       <Stale problem={page.problem} readAt={page.readAt} again={() => all.read(number, true)} />
       <div key={part} className={`scroll prd ${isFiles ? "slim" : ""}`}>
         {known && <Head known={known} summary={summary} pull={pull} me={me} isMerging={!!at.mergeOf(number)?.on} />}
         {shown && <Parts {...shown} part={part} />}
-        {shown && part === "talk" && <Talk {...shown} />}
+        {shown && part === "overview" && <Overview {...shown} />}
+        {shown && part === "artifacts" && <Artifacts {...shown} />}
+        {shown && part === "comments" && <Comments {...shown} />}
         {shown && part === "commits" && <Commits {...shown} />}
         {shown && part === "checks" && <Checks {...shown} />}
         {!pull && page.isReading && !page.problem && <ComingPull hasHead={!!known} />}
@@ -219,16 +225,18 @@ function Parts({ at, pull, part }: Shown & { part: Part }) {
   const tone = toneOf(summary.checks);
   const talked = pull.comments.length + more.comments + pull.reviews.filter((it) => it.text.text.trim()).length;
   const parts: [Part, string, Parameters<typeof Ui>[0]["of"], string | number][] = [
-    ["talk", "Conversation", "message-circle", talked],
-    ["commits", "Commits", "git-commit-horizontal", pull.commits.length + more.commits],
-    ["checks", "Checks", "list-checks", tone ? checkCount(summary.checks) : 0],
+    ["overview", "Overview", "git-pull-request", ""],
     ["files", "Files changed", "file-diff", pull.files.length + more.files],
+    ["artifacts", "Artifacts", "package", pull.artifacts?.length ?? 0],
+    ["comments", "Comments", "message-circle", talked],
+    ["checks", "Checks", "list-checks", tone ? checkCount(summary.checks) : 0],
+    ["commits", "Commits", "git-commit-horizontal", pull.commits.length + more.commits],
   ];
   return (
     <div className="ptabs" role="group" aria-label="Parts of the pull request">
       {parts.map(([id, name, icon, count]) => (
-        <button key={id} type="button" className={`ptab ${part === id ? "on" : ""}`} aria-pressed={part === id} onClick={() => at.pulls.toPart(id)}>
-          <Ui of={icon} size={14} />{name}<span className="cnt">{typeof count === "number" ? count.toLocaleString() : count}</span>
+        <button key={id} type="button" className={`ptab ${part === id ? "on" : ""}`} aria-pressed={part === id} onClick={(event) => { event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" }); at.pulls.toPart(id); }}>
+          <Ui of={icon} size={14} />{name}{count !== "" && <span className="cnt">{typeof count === "number" ? count.toLocaleString() : count}</span>}
           {id === "checks" && tone === "bad" && <span className="mk1" role="img" aria-label="One failed"><Icon of="CROSS" /></span>}
         </button>
       ))}
@@ -242,30 +250,16 @@ function LeftOut({ n, of, url }: { n: number; of: string; url: string }) {
   return n > 0 ? <button type="button" className="tx" style={{ justifySelf: "start" }} onClick={() => open(url)}>{plural(n, of)} more on GitHub<Icon of="OUT" /></button> : null;
 }
 
-function Talk(it: Shown) {
-  const { pull, me } = it;
-  const { summary, left_out: more } = pull;
+function Overview(it: Shown) {
+  const { all, pull, me } = it;
+  const { summary } = pull;
   const open = useContext(OpenLink);
   const people = peopleOf(pull);
   return (
     <div className="prg">
       <aside className="pside" aria-label="Details">
-        <section>
-          <h3>Reviewers</h3>
-          <div>
-            {people.length ? people.map((one) => (
-              <span key={one.who} className="pper" title={`${nameOf(one.who, me)} ${one.says}`}>
-                <Face who={one.who} /><span className="cut">{nameOf(one.who, me)}</span>{one.tone && <Stands is={one.tone} name={one.says} />}
-              </span>
-            )) : <span style={{ color: "var(--dim)" }}>Nobody yet</span>}
-          </div>
-        </section>
-        {pull.labels.length > 0 && (
-          <section>
-            <h3>Labels</h3>
-            <div>{pull.labels.map((one) => <span key={one.name} className="plab"><i style={{ background: /^[0-9a-f]{6}$/i.test(one.color ?? "") ? `#${one.color}` : "var(--dim)" }} />{spelled(one.name)}</span>)}</div>
-          </section>
-        )}
+        <Reviewers all={all} pull={pull} me={me} people={people} />
+        <Labels all={all} pull={pull} />
         {pull.closes.length > 0 && (
           <section>
             <h3>Closes</h3>
@@ -274,13 +268,9 @@ function Talk(it: Shown) {
         )}
       </aside>
       <div className="ptalk">
-        <article className="pcard rev">
-          <header className="rvh"><Face who={summary.author} /><span className="cut" style={{ flex: 1 }}><b>{nameOf(summary.author, me)}</b> opened this <When at={pull.created_at} /></span></header>
-          {pull.text.text.trim() ? <Said text={pull.text.text} isCut={!!pull.text.cut} url={summary.url} /> : <p style={{ color: "var(--dim)" }}>No description.</p>}
-        </article>
+        <Description all={all} pull={pull} head={<><Face who={summary.author} /><span className="cut" style={{ flex: 1 }}><b>{nameOf(summary.author, me)}</b> opened this <When at={pull.created_at} /></span></>} />
         {isPending(summary.state) && <Merging {...it} />}
         <Activity {...it} />
-        <LeftOut n={more.comments + more.reviews} of="comment" url={summary.url} />
       </div>
     </div>
   );
@@ -289,12 +279,6 @@ function Talk(it: Shown) {
 /** What a merge still needs, and whether Servo looks after it. */
 function Merging({ at, pull, me, isOwn, fix }: Shown) {
   const { number } = pull.summary;
-  const merge = at.mergeOf(number);
-  const [isBusy, setBusy] = useState(false);
-  const sets = (to: "stop" | "continue") => {
-    setBusy(true);
-    void at.setsMerge(number, to).finally(() => setBusy(false));
-  };
   const act = (gate: Gate) => {
     if (gate.tone === "ok") return null;
     if (gate.id === "checks") {
@@ -302,6 +286,7 @@ function Merging({ at, pull, me, isOwn, fix }: Shown) {
       return failed.length > 0 && fix ? <AskToFix at={at} ask={askToMend(number, failed)} />
       : <button type="button" className="tx" onClick={() => at.pulls.toPart("checks")}>Show</button>;
     }
+    if (gate.id === "review" && gate.tone === "bad") return <button type="button" className="tx" onClick={() => at.pulls.toPart("comments")}>Show</button>;
     return gate.id === "state" && pull.conflicts && gate.tone === "bad" && fix
       ? <AskToFix at={at} ask={{ pull: number, all: [{ is: "conflicts", base: pull.summary.base }] }} /> : null;
   };
@@ -310,20 +295,7 @@ function Merging({ at, pull, me, isOwn, fix }: Shown) {
       {gatesOf(pull, me).map((gate) => (
         <div key={gate.title} className="gate"><Stands is={gate.tone} /><span style={{ flex: 1, minWidth: 0 }}><b>{gate.title}</b><span className="gs">{gate.text}</span></span>{act(gate)}</div>
       ))}
-      {isOwn && at.merge && (merge?.on ? (
-        <div className="gate am">
-          <span className="mk1">{merge.on.paused ? <Ui of="hand" size={14} /> : merge.on.working ? <Icon of="SPIN" /> : <Ui of="zap" size={14} color="var(--ok)" />}</span>
-          <span style={{ flex: 1, minWidth: 0 }}><b>{merge.on.paused ? "Auto-Merge waits for you" : "Auto-Merge is on"}</b><span className="gs">{spelled(merge.on.paused ?? merge.says)}</span></span>
-          <button type="button" className={merge.on.paused ? "tx" : "ch sml"} disabled={isBusy} onClick={() => sets("stop")}>Stop</button>
-          {merge.on.paused && <button type="button" className="ch sml" disabled={isBusy} onClick={() => sets("continue")}>Continue</button>}
-        </div>
-      ) : (
-        <div className="gate am">
-          <span className="mk1" style={{ color: "var(--dim)" }}><Ui of="merge" size={14} /></span>
-          <span style={{ flex: 1, minWidth: 0 }}><b>Auto-Merge is off</b><span className="gs">It can fix checks and comments, and merge when all is well.</span></span>
-          <button type="button" className="ch sml" onClick={() => at.run("auto-merge")}>Turn on…</button>
-        </div>
-      ))}
+      {isOwn && at.merge && <MergeRow at={at} number={number} isDraft={pull.summary.state === "draft"} />}
     </section>
   );
 }
@@ -358,32 +330,17 @@ const SAID: Record<string, [says: string, icon: Parameters<typeof Ui>[0]["of"], 
 const checkOf = ({ checks }: Servo.PullCommit) => (checks ? <Stands is={checkTone(checks)} /> : null);
 const titleOf = (it: Servo.PullCommit) => spelled(it.message.text.split("\n")[0]!);
 
-function Event({ it, at, pull, me, fix }: Shown & { it: Happened }) {
-  const { url } = pull.summary;
+function Event({ it, at, me }: Shown & { it: Happened }) {
   const who = <b>{nameOf(it.who, me)}</b>;
   if (it.is === "review" || it.is === "comment") {
     const threads = it.is === "review" ? it.threads : [];
     const [says, icon, tone] = (it.is === "review" && SAID[it.state]) || ["commented", "message-circle", ""];
-    const open = threads.filter(isOpen);
-    const isBare = it.is === "review" && !it.text.trim() && !threads.length;
-    if (isBare) return <div className="tev"><span className={`tic ${tone}`}><Ui of={icon} size={13} /></span><span className="tl3">{who} {says} <When at={it.at} /></span></div>;
+    const n = threads.length + (it.text.trim() ? 1 : 0);
     return (
-      <div className="tev tcd">
+      <div className="tev">
         <span className={`tic ${tone}`}><Ui of={icon} size={13} /></span>
-        <article className="pcard rev">
-          <header className="rvh">
-            <Face who={it.who} /><span className="cut" style={{ flex: 1 }}>{who} {says} <When at={it.at} /></span>
-            {threads.length > 0 && <span className="sm2">{open.length ? `${open.length} open` : "All resolved"}</span>}
-          </header>
-          <Said text={it.text} isCut={it.isCut} url={url} />
-          {threads.map((one) => (
-            <ThreadCard
-              key={one.id} thread={one} me={me} url={url} fix={fix?.([one])}
-              go={pull.files.some((file) => file.path === one.place.path) ? () => at.pulls.toPart("files", one.place.path) : undefined}
-            />
-          ))}
-          {fix && open.length > 1 && <footer className="rvb">{fix(open, open.length === 2 ? "Ask to fix both" : `Ask to fix all ${open.length}`)}</footer>}
-        </article>
+        <span className="tl3 cut" style={{ flex: 1 }}>{who} {says} <When at={it.at} /></span>
+        {n > 0 && <button type="button" className="tx" onClick={() => at.pulls.toPart("comments")}>{plural(n, "comment")}</button>}
       </div>
     );
   }
@@ -421,6 +378,105 @@ function Event({ it, at, pull, me, fix }: Shown & { it: Happened }) {
   );
 }
 
+/** What people wrote: the reviews with their comments on the code, and the rest. Those to be dealt with come first. */
+function Comments({ at, pull, me, fix }: Shown) {
+  const { url } = pull.summary;
+  const { left_out: more } = pull;
+  const said = useMemo(() => activityOf(pull).filter((it) => it.is === "comment" || (it.is === "review" && (it.text.trim() || it.threads.length))).reverse(), [pull]);
+  const [showsDone, setDone] = useState(false);
+  const all = threadsOf(pull);
+  const open = all.filter(isOpen);
+  const done = all.filter((it) => !isOpen(it));
+  const card = (one: Thread) => (
+    <ThreadCard
+      key={one.id} thread={one} me={me} url={url} fix={fix?.([one])}
+      go={pull.files.some((file) => file.path === one.place.path) ? () => at.pulls.toPart("files", one.place.path) : undefined}
+    />
+  );
+  if (!said.length) return <p className="none">Nobody has written anything yet.</p>;
+  return (
+    <>
+      <div className="pah cmh">
+        <h3 className="ph">{open.length ? `${plural(open.length, "open comment")}` : all.length ? "All comments are resolved" : plural(said.length, "comment")}</h3>
+        {fix && open.length > 1 && fix(open, open.length === 2 ? "Ask to fix both" : `Ask to fix all ${open.length}`)}
+      </div>
+      {said.map((it) => {
+        if (it.is !== "review" && it.is !== "comment") return null;
+        const threads = it.is === "review" ? it.threads.filter(isOpen) : [];
+        const [says, icon, tone] = (it.is === "review" && SAID[it.state]) || ["commented", null, ""];
+        if (!it.text.trim() && !threads.length) return null;
+        return (
+          <article key={it.id} className="pcard rev">
+            <header className="rvh">
+              <Face who={it.who} /><span className="cut" style={{ flex: 1 }}><b>{nameOf(it.who, me)}</b> {says} <When at={it.at} /></span>
+              {icon && <span className={`tic2 ${tone}`}><Ui of={icon} size={14} /></span>}
+            </header>
+            <Said text={it.text} isCut={it.isCut} url={url} />
+            {threads.map(card)}
+          </article>
+        );
+      })}
+      {done.length > 0 && (
+        <section aria-label="Resolved">
+          <button type="button" className="rol" aria-expanded={showsDone} onClick={() => setDone(!showsDone)}>
+            <span>{plural(done.length, "resolved comment")}</span><span className={`chev ${showsDone ? "on" : ""}`} style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
+          </button>
+          {showsDone && <article className="pcard rev" style={{ marginTop: 8 }}>{done.map(card)}</article>}
+        </section>
+      )}
+      <LeftOut n={more.comments + more.reviews} of="comment" url={url} />
+    </>
+  );
+}
+
+/** The documents that people, workflows, and agents attached to it. */
+function Artifacts({ pull, me }: Shown) {
+  const open = useContext(OpenLink);
+  const all = pull.artifacts ?? [];
+  const [chosen, choose] = useState(all[0]?.number ?? null);
+  const it = all.find((one) => one.number === chosen) ?? all[0];
+  const link = `${pull.summary.url}/artifacts`;
+  if (!it) return (
+    <div className="arn">
+      <Ui of="package" size={26} color="var(--dim)" />
+      <b>No artifacts yet</b>
+      <p>People, workflows, and agents can attach a document that shows what was checked, such as a test report or a diagram.</p>
+    </div>
+  );
+  const isOld = (one: Servo.PullArtifact) => !!one.commit && !!pull.head && !one.commit.startsWith(pull.head) && !pull.head.startsWith(one.commit);
+  const name = spelled(it.name);
+  return (
+    <div className="arg">
+      <div className="arl" role="group" aria-label="Artifacts">
+        {all.map((one) => (
+          <button key={one.number} type="button" className={`row arr ${one === it ? "on" : ""}`} aria-pressed={one === it} onClick={() => choose(one.number)}>
+            <span className="ari"><Ui of={one.page ? "globe" : "file"} size={15} /></span>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span className="cut" style={{ display: "block", lineHeight: "20px", fontWeight: 500 }}>{spelled(one.name)}</span>
+              <span className="cut sm2" style={{ display: "block", lineHeight: "17px" }}>{isOld(one) ? "From an earlier commit" : `${nameOf(one.author, me)}${one.at ? `, ${age(Date.parse(one.at))}` : ""}`}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      <article className="pcard rev ard">
+        <header className="rvh">
+          <Face who={it.author} /><span className="cut" style={{ flex: 1 }}><b>{nameOf(it.author, me)}</b> attached this{it.commit && <> for <code className="sha">{it.commit.slice(0, 7)}</code></>} <When at={it.at} /></span>
+          <button type="button" className="ib sm" aria-label="Open on GitHub" title="Open on GitHub" onClick={() => open(link)}><Icon of="OUT" /></button>
+        </header>
+        {isOld(it) && <div className="stale aro" role="status"><Ui of="triangle-alert" size={15} color="var(--need)" /><span style={{ flex: 1 }}>This is about an earlier commit. The code has changed since.</span></div>}
+        {it.page ? (
+          <div className="arn">
+            <Ui of="globe" size={26} color="var(--dim)" />
+            <b>{name} is a web page</b>
+            <p>Servo runs no pages from a pull request, since anybody can attach one. GitHub shows it safely.</p>
+            <button type="button" className="ch" onClick={() => open(link)}>Open on GitHub</button>
+          </div>
+        ) : <Said text={it.text.text} isCut={!!it.text.cut} url={link} />}
+      </article>
+    </div>
+  );
+}
+
 function Commits({ pull, me }: Shown) {
   const { commits, left_out: more, summary } = pull;
   return (
@@ -442,9 +498,10 @@ function Commits({ pull, me }: Shown) {
   );
 }
 
-function Checks({ at, pull, fix }: Shown) {
+function Checks({ at, all, pull, fix }: Shown) {
   const open = useContext(OpenLink);
   const { checks, left_out: more, summary } = pull;
+  const [opened, setOpened] = useState<string | null>(null);
   const groups = ([["Failed", "bad"], ["Running", "live"], ["Passed", "ok"], ["Other", "wait"]] as const).map(([name, tone]) => ({ name, rows: checks.filter((it) => checkTone(it.state) === tone) })).filter((it) => it.rows.length);
   if (!groups.length) return <p className="none">{countOf(summary.checks).all ? "GitHub did not name them." : "Nothing checks this pull request."}</p>;
   return (
@@ -455,12 +512,20 @@ function Checks({ at, pull, fix }: Shown) {
           <div className="pcard plist">
             {rows.map((it, n) => {
               const url = it.url && /^https:\/\//.test(it.url) ? it.url : null;
+              const isFailed = it.state === "failed";
+              const job = isFailed ? it.job : null;
+              const id = `${it.name} ${it.job ?? n}`;
+              const isOpen = opened === id;
+              const ask = isFailed && fix ? <AskToFix at={at} ask={askToMend(summary.number, [it])} /> : null;
+              const words = <><Stands is={checkTone(it.state)} /><span className="cut" title={spelled(it.name)}>{spelled(it.name)}</span><span className="cut sm2" style={{ flex: 1 }}>{it.state === "running" && lasted(it) ? `for ${lasted(it)}` : lasted(it)}</span></>;
               return (
-                <div key={n} className="prc">
-                  <Stands is={checkTone(it.state)} /><span className="cut" title={spelled(it.name)}>{spelled(it.name)}</span>
-                  <span className="cut sm2" style={{ flex: 1 }}>{it.state === "running" && lasted(it) ? `for ${lasted(it)}` : lasted(it)}</span>
-                  {it.state === "failed" && fix && <AskToFix at={at} ask={askToMend(summary.number, [it])} />}
-                  {url && <button type="button" className="ib sm" aria-label={`Open ${spelled(it.name)} in the browser`} title={url} onClick={() => open(url)}><Icon of="OUT" /></button>}
+                <div key={id} className="prcw">
+                  <div className="prc">
+                    {job != null ? <button type="button" className="pcb" aria-expanded={isOpen} title={isOpen ? "Hide what went wrong" : "Show what went wrong"} onClick={() => setOpened(isOpen ? null : id)}>{words}<span className={`chev ${isOpen ? "on" : ""}`} style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span></button> : words}
+                    {!isOpen && ask}
+                    {url && <button type="button" className="ib sm" aria-label={`Open ${spelled(it.name)} in the browser`} title={url} onClick={() => open(url)}><Icon of="OUT" /></button>}
+                  </div>
+                  {job != null && <Grow show={isOpen}><WhyFailed all={all} number={summary.number} check={it} job={job} ask={ask} /></Grow>}
                 </div>
               );
             })}

@@ -20,6 +20,7 @@ import { ManageSheet } from "./ManageSheet";
 import { isNaming, NameField } from "./NameField";
 import { NewMenu } from "./NewMenu";
 import { ProjectSheet } from "./ProjectSheet";
+import { PullIconButton } from "./PullEdit";
 import { Palette } from "./Palette";
 import { Panel } from "./Panel";
 import { flash } from "./Parts";
@@ -400,6 +401,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
       <span style={{ flex: 1 }} data-tauri-drag-region />
       {at && <JobsButton at={at} place={place} />}
       {place.inspector && <button type="button" className="glass br" title="Back to the conversation  esc" onClick={() => place.leaveInspector()}>Done</button>}
+      {at && !place.agent && !place.inspector && <PullIconButton key={at.session} at={at} />}
       {showPanel && (
         <span className="glass cap topanel">
           <button type="button" className="ib" aria-label="Show the side panel" title="Show the side panel" onClick={showPanel}><Icon of="PANEL" /></button>

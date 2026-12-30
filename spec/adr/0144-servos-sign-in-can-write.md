@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 **Date**: 2026-12-28
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0110](0110-servo-signs-in-to-github.md) · [ADR-0122](0122-servo-pushes-and-merges-for-the-owner.md)
-**Amended by**: [ADR-0147](0147-the-model-looks-after-its-pull-request.md)
+**Amended by**: [ADR-0147](0147-the-model-looks-after-its-pull-request.md) · [ADR-0166](0166-the-app-changes-pull-requests-for-the-owner.md)
 
 ## Context
 

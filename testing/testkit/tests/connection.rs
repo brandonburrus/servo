@@ -71,11 +71,11 @@ use servo_agent_sdk::{
     ContinueAutoMerge, CreateOpts, EndReason, Error, Event, EventPayload, ForkOpts, Forked,
     FrontendHost, FrontendServices, JobInfo, JobList, JobLog, JobState, ListFilter, Listing,
     MergePull, ModelDelta, ModelOffers, ModelPick, ModelRequest, Moment, NewSession, NoticeKind,
-    Opened, Page, PagePart, PageRow, PickItem, PickResult, Presentation, PromptAdornment,
-    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, PromptEnv, Provider, QuestionId,
-    QuestionReply, QueueId, QueuedInput, ReadJobLog, ReasoningInfo, RegisteredHook, Result,
-    ResumeOpts, Role, SandboxPosture, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionHandle, SessionId, SessionJobs, SessionOps, SessionRef,
+    OpenOwnPull, Opened, Page, PagePart, PageRow, PickItem, PickResult, Presentation,
+    PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, PromptEnv,
+    Provider, QuestionId, QuestionReply, QueueId, QueuedInput, ReadJobLog, ReasoningInfo,
+    RegisteredHook, Result, ResumeOpts, Role, SandboxPosture, SessionCtx, SessionEndAnswer,
+    SessionEndHook, SessionEndInput, SessionHandle, SessionId, SessionJobs, SessionOps, SessionRef,
     SessionSurfaces, Sessions, SetAutoMerge, Sheet, SlashCommand, SlashCommandEntry, Spawned,
     StartAutoMerge, StatusContribution, StopAutoMerge, StopJob, StreamItem, SwitchTo, Switched,
     TextDelta, TransientPayload, TurnReason, Warning, WatchFrom, WireRequest,
@@ -2815,6 +2815,11 @@ impl AutoMerge for Merges {
         Err(servo_agent_sdk::RpcError::failed(&error))
     }
 
+    async fn open(&self, _: Arc<dyn SessionHandle>, asked: OpenOwnPull) -> Steered<()> {
+        assert!(asked.draft && asked.settings.is_none());
+        Ok(())
+    }
+
     async fn merge(&self, _: Arc<dyn SessionHandle>, _: MergePull) -> Steered<()> {
         self.0.fetch_sub(1, Ordering::SeqCst);
         Ok(())
@@ -2845,6 +2850,10 @@ async fn a_client_that_read_the_pull_requests_hears_how_they_go_on() {
         .call(5, "auto_merge.continue", json(r#"{"number":1}"#))
         .await;
     assert_eq!(refused["error"]["data"]["code"], "invalid", "{refused}");
+    let opened = raw
+        .call(7, "auto_merge.open", json(r#"{"draft":true}"#))
+        .await;
+    assert_eq!(opened["result"], json("{}"), "{opened}");
     raw.write(
         r#"{"jsonrpc":"2.0","id":6,"method":"auto_merge.merge","params":{"number":1,"head":"a"}}"#,
     )

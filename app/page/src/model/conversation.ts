@@ -19,6 +19,7 @@ import { type Named, namedOf } from "./mentions";
 import { fitting } from "./offers";
 import { FullOutput } from "./output";
 import { Pictures } from "./pictures";
+import { Merging } from "./merging";
 import { type PullMark, type Pulls, PullsView } from "./pulls";
 import { orderOf } from "./rows";
 import { Problem } from "./server";
@@ -209,6 +210,14 @@ export class Conversation extends Store {
       read: () => (this.session ? desk.tabsOf(this.session) : null),
       // One that has not begun is gone with the app.
       write: (it) => this.session && desk.keepTabs(this.session, it),
+    });
+    this.merging = new Merging(this, {
+      asks: this.inSession, server: () => this.server, settingsChanged: () => desk.takeSettings(),
+      fails: (error) => this.stage.is !== "needs" && this.fail(Problem.of(error)),
+      shows: (number) => {
+        this.pulls.show(number);
+        this.showPanel(true, "Pull requests");
+      },
     });
     this.terminals = desk.host.shells ? new Terminals(desk.host.shells, () => this.cwd) : null;
     this.browser = desk.views && new Browser(around(this, (isUrgent) => this.showsBrowser(isUrgent)), desk.views, () => this.server);
@@ -855,6 +864,7 @@ export class Conversation extends Store {
         this.closeIfIdle();
         this.browser?.marks.ended(state.activity.last_turn?.reason === "completed");
       }
+      this.merging.looks();
     }
     this.changed();
   }
@@ -1215,6 +1225,8 @@ export class Conversation extends Store {
 
   /** What the panel shows of the project's pull requests. */
   readonly pulls = new PullsView();
+  /** How its own comes about, and what auto-merge does with it. */
+  readonly merging: Merging;
   /** How auto-merge stands, once Servo has said so. */
   merge: Servo.AutoMergeStatus | null = null;
   get repository(): Pulls {
@@ -1227,7 +1239,10 @@ export class Conversation extends Store {
   /** Its own pull request: of a branch that it worked on, or the one it was started from. */
   get pull(): PullMark | null {
     const worked = this.session ? this.desk.row(this.session)?.worked : undefined;
-    return this.repository.ofWork([...(this.fromPull ? [this.fromPull] : []), ...(worked ?? [])]);
+    const it = this.repository.ofWork([...(this.fromPull ? [this.fromPull] : []), ...(worked ?? [])]);
+    // One that was made just now is not in the lists yet.
+    const { made } = this.merging;
+    return made && (!it || it.number < made.number) ? made : it;
   }
   /** The pull request of the branch that its folder is on, whoever worked there. */
   get pullHere(): PullMark | null {
@@ -1245,6 +1260,7 @@ export class Conversation extends Store {
   }
   private takesMerge(merge: Servo.AutoMergeStatus) {
     this.merge = merge;
+    this.merging.looks();
     this.changed();
     this.desk.mergeChanged();
   }
@@ -1353,7 +1369,7 @@ export class Conversation extends Store {
   opensToFix(pull: number, it: ToFix | null) {
     if (!this.repository.isShown) return;
     this.showPanel(true, "Pull requests");
-    this.pulls.show(pull, it?.is === "comment" ? "files" : it?.is === "check" ? "checks" : "talk");
+    this.pulls.show(pull, it?.is === "comment" ? "files" : it?.is === "check" ? "checks" : "overview");
     if (it?.is === "comment") this.pulls.choose(it.remark.path);
   }
 
