@@ -341,6 +341,10 @@ impl Command for Echo {
         }
     }
 
+    fn purpose(&self) -> Option<&str> {
+        (self.name == "reword").then_some("review")
+    }
+
     async fn invoke(&self, _: Invocation, _: CommandIo) -> Result<i32> {
         Ok(0)
     }
@@ -1073,6 +1077,23 @@ fn an_unlisted_command_is_in_no_index() {
     let names: Vec<String> = set.index().into_iter().map(|entry| entry.name).collect();
     assert_eq!(names, ["job"]);
     assert_eq!(set.contributions().commands().len(), 2);
+}
+
+/// Only a session that hosts it, for what it was opened for, lists it.
+#[test]
+fn a_command_with_a_purpose_is_only_in_the_index_of_a_session_that_hosts_it() {
+    let plugins = arced(vec![
+        TestPlugin::new("jobs").with_command("job", "run it"),
+        TestPlugin::new("reviews").with_command("reword", "say it anew"),
+    ]);
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
+    let names = |index: Vec<IndexEntry>| -> Vec<String> {
+        index.into_iter().map(|entry| entry.name).collect()
+    };
+    assert_eq!(names(set.index()), ["job"]);
+    let hosted = ["job".to_owned(), "reword".to_owned()];
+    assert_eq!(names(set.index_of(true, &hosted)).len(), 2);
+    assert_eq!(names(set.index_of(true, &hosted[1..])), ["reword"]);
 }
 
 #[test]

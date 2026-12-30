@@ -290,6 +290,11 @@ pub struct CreateOpts {
     /// The host deletes them, not [`SessionHandle::close`]: `servo run` as it exits,
     /// and otherwise the next Servo a person starts.
     pub unsaved: bool,
+    /// What a plugin opens it for, in a word that the plugin chose. It has the
+    /// [commands for that](crate::Command::purpose), which no other session has.
+    pub purpose: Option<String>,
+    /// Whether it may not write to its project, where the sandbox can hold it to that.
+    pub read_only: bool,
     /// How the session is opened.
     pub open: OpenOptions,
 }
@@ -333,6 +338,20 @@ impl CreateOpts {
     #[must_use]
     pub fn unsaved(mut self) -> Self {
         self.unsaved = true;
+        self
+    }
+
+    /// The same options, for a session that is opened for `purpose`.
+    #[must_use]
+    pub fn with_purpose(mut self, purpose: Option<String>) -> Self {
+        self.purpose = purpose;
+        self
+    }
+
+    /// The same options, for a session that only reads where that can be enforced.
+    #[must_use]
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
         self
     }
 

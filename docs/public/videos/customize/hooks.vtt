@@ -1,0 +1,43 @@
+WEBVTT
+
+00:00.400 --> 00:03.470
+Some things shouldn't depend on the model remembering them.
+
+00:03.470 --> 00:04.698
+That's what hooks are for.
+
+00:05.350 --> 00:08.540
+A hook runs your own program when something happens.
+
+00:08.540 --> 00:11.220
+When a session starts, before a command runs,
+
+00:11.220 --> 00:12.903
+or when the model thinks it's done.
+
+00:13.500 --> 00:16.110
+Say the tests have to run after the last change.
+
+00:16.110 --> 00:17.377
+This script checks that.
+
+00:18.080 --> 00:20.420
+Add it to your settings, with the event it's for.
+
+00:21.120 --> 00:23.570
+Now, when the model wants to stop too early,
+
+00:23.570 --> 00:25.657
+the hook says no, and tells it why.
+
+00:26.260 --> 00:28.966
+The model runs the tests, and then it's really done.
+
+00:30.260 --> 00:33.390
+A hook can block things, or tell the model something.
+
+00:33.390 --> 00:35.415
+It can never get around your deny rules.
+
+00:36.110 --> 00:40.004
+Your own hooks run outside the sandbox, so keep them small and simple.

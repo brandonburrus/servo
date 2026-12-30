@@ -1,0 +1,43 @@
+WEBVTT
+
+00:00.400 --> 00:04.385
+Every conversation with Servo is a session, and Servo saves it for you.
+
+00:05.030 --> 00:07.705
+To get back to where you were, run servo -r.
+
+00:09.010 --> 00:12.520
+Inside Servo, press Ctrl+G to see your sessions.
+
+00:12.520 --> 00:14.363
+The ones that need you are at the top.
+
+00:14.960 --> 00:16.330
+Looking for an old one?
+
+00:16.330 --> 00:19.770
+Press the slash key, and type a few words you remember.
+
+00:19.770 --> 00:22.048
+Servo searches your conversations, too.
+
+00:22.650 --> 00:24.820
+You can even start a new task from here.
+
+00:24.820 --> 00:28.790
+Press Ctrl+N, write what you need, and it runs in the background.
+
+00:30.050 --> 00:31.900
+Want to try a different idea?
+
+00:31.900 --> 00:35.913
+/fork makes a copy of your session, and leaves the original alone.
+
+00:36.510 --> 00:39.810
+And /rename gives a session a name you'll recognize.
+
+00:40.510 --> 00:41.980
+Start as many as you like.
+
+00:41.980 --> 00:43.184
+You'll find your way back.

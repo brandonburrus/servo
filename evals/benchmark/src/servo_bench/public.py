@@ -20,8 +20,12 @@ from servo_bench.usage import NUMBERS, read_usage
 NAME = "public"
 # Servo is what the numbers are about, so it is compared with the other one.
 ARMS = ("opencode", "servo")
+# With the binary of another build, that one takes the place of OpenCode.
+BUILDS = ("base", "servo")
 REPEATS = 3
 LIMIT_USD = 1.0
+# Many small runs of two builds should not each hold back a dollar of the run's total.
+BUILDS_LIMIT_USD = 0.4
 SECONDS = 3600
 # How `servo run` ends when the model had its chance: done, or stopped by a limit of the trial.
 GRADED_EXITS = frozenset({"0", "4"})
@@ -52,10 +56,12 @@ class PublicTrial:
         return f"{self.task}-{self.arm}-{self.repeat}"
 
 
-def trials(repeats: int | None = None, arms: tuple[str, ...] = ARMS) -> list[PublicTrial]:
-    """Every trial, with the agents in turns so that a change over time meets both."""
+def trials(
+    repeats: int | None = None, arms: tuple[str, ...] = ARMS, limit_usd: float = LIMIT_USD
+) -> list[PublicTrial]:
+    """Every trial, with the arms in turns so that a change over time meets both."""
     return [
-        PublicTrial(task, arm, repeat)
+        PublicTrial(task, arm, repeat, limit_usd)
         for repeat in range(REPEATS if repeats is None else repeats)
         for task in tasks()
         for arm in arms
@@ -70,12 +76,22 @@ class PublicSetup:
     benchmark: Path
     servo: Path
     opencode: Path | None
+    # Servo from another build, which the arm `base` runs.
+    base: Path | None = None
     effort: str | None = None
     seconds: int = SECONDS
     model: str = MODEL
     key: str = KEY
     providers: Mapping[str, Any] = field(default_factory=lambda: PROVIDERS)
     opencode_providers: Mapping[str, Any] = field(default_factory=lambda: OPENCODE_PROVIDERS)
+
+    def servo_of(self, arm: str) -> Path:
+        """The binary that an arm runs."""
+        if arm != "base":
+            return self.servo
+        if self.base is None:
+            raise ValueError("the arm base needs a binary of its own")
+        return self.base
 
     def agent(self, trial: PublicTrial) -> dict[str, Any]:
         """The agent of a trial, as Harbor's `AgentConfig` takes it."""
@@ -84,7 +100,7 @@ class PublicSetup:
             "override_timeout_sec": self.seconds,
             "env": {self.key: f"${{{self.key}}}"},
         }
-        if trial.arm == "servo":
+        if trial.arm != "opencode":
             config: dict[str, Any] = {
                 "model": {"default": self.model},
                 "providers": dict(self.providers),
@@ -95,7 +111,7 @@ class PublicSetup:
             return common | {
                 "import_path": "servo_bench.adapter:ServoAgent",
                 "kwargs": {
-                    "servo_bin": str(self.servo),
+                    "servo_bin": str(self.servo_of(trial.arm)),
                     "servo_config": config,
                     "limit_usd": trial.limit_usd,
                     # It ends by itself just before Harbor would end it.
@@ -191,7 +207,7 @@ def error_of(arm: str, exception: str | None, rewards: Any, logs: Path) -> str |
     """
     if exception is not None and not exception.startswith("AgentTimeoutError"):
         return exception
-    if arm == "servo":
+    if arm != "opencode":
         try:
             code = (logs / SERVO_EXIT_CODE).read_text(encoding="utf-8").strip()
         except FileNotFoundError:
@@ -239,8 +255,8 @@ def run_public(trial: PublicTrial, setup: PublicSetup, folder: Path) -> dict[str
         record["seconds"] = round((worked.finished_at - worked.started_at).total_seconds(), 1)
     try:
         used = (
-            servo_usage(setup.servo, logs / SERVO_HOME)
-            if trial.arm == "servo"
+            servo_usage(setup.servo_of(trial.arm), logs / SERVO_HOME)
+            if trial.arm != "opencode"
             else opencode_usage(logs)
         )
     except (OSError, subprocess.SubprocessError):

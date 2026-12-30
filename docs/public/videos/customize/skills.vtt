@@ -1,0 +1,40 @@
+WEBVTT
+
+00:00.400 --> 00:03.523
+If you explain the same task twice, turn it into a skill.
+
+00:04.170 --> 00:07.720
+A skill is a folder with a file in it, called SKILL.md.
+
+00:08.320 --> 00:12.190
+At the top, give it a name, and say what it does and when to use it.
+
+00:12.190 --> 00:13.690
+Below that, write the steps.
+
+00:14.520 --> 00:17.030
+Put it in your home folder to have it everywhere,
+
+00:17.030 --> 00:19.163
+or in your project to share it with your team.
+
+00:19.770 --> 00:21.682
+Type /reload, and it's there.
+
+00:22.380 --> 00:26.710
+Now ask for release notes, and the model loads the skill by itself.
+
+00:26.710 --> 00:28.885
+Or type its name, to run it yourself.
+
+00:31.580 --> 00:35.110
+The model only sees the description until it needs the rest.
+
+00:35.110 --> 00:36.627
+So make that line a good one.
+
+00:37.330 --> 00:39.340
+Already have skills from another tool?
+
+00:39.340 --> 00:41.365
+Servo most likely finds them, too.

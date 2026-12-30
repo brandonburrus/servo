@@ -85,6 +85,19 @@ or after `/reload`. A suggestion that you declined isn't made again, and `u` tak
 If your project has instructions for several tools, such as `AGENTS.md` and Cursor rules, a line goes into each one that
 holds a good part of them.
 
+### Talk one over first
+
+A suggestion can be half right. You may want the rule in one folder only, or in other words. Press `r` on it to review it
+together with Servo:
+
+1. Servo opens a session of its own for this and shows the change, with what led to it. No model is asked yet.
+2. Say what should be different, such as "only in `web/`". The model rewords the suggestion.
+3. Run `/reflect`. The new text says `Written by the model in a review`, and the old one stands beside it. Accept it,
+   edit it, or decline it as usual.
+
+The model can't accept or decline a suggestion. When you say why you don't want one, it can note the reason, and
+reflection takes that into account later. `/reflect review` does the same for the first suggestion in the list.
+
 ## See what it learned
 
 1. Run `/reflect`. `Memory it changed` lists the memories, beside the words you typed or the commands that led to each.
@@ -133,6 +146,7 @@ Choose `Off` in `/reflect setup`. The memories it saved stay, and you can remove
 - Reflection is experimental, and off until you turn it on in `/reflect setup`.
 - It reads a session three hours after you are done with it, for at most $1 a day.
 - `/reflect` shows its suggestions for the project, which change nothing until you accept one.
+- `r` on a suggestion lets you talk it over with Servo first.
 - It also shows the memories it saved, and undoes them.
 - A memory that only the model speaks for, or that may weaken security, waits for you in `/memory`.
 

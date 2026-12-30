@@ -1,0 +1,37 @@
+WEBVTT
+
+00:00.400 --> 00:03.450
+Two sessions in one folder can get in each other's way.
+
+00:03.450 --> 00:04.829
+A worktree fixes that.
+
+00:05.480 --> 00:09.114
+It's a second copy of your project's files, on a branch of its own.
+
+00:09.610 --> 00:12.504
+To start in one, run servo --worktree.
+
+00:13.410 --> 00:16.061
+Already in a session? Type /worktree new.
+
+00:16.760 --> 00:19.970
+Want one every time? Type /worktree auto.
+
+00:19.970 --> 00:21.615
+Each new session gets its own.
+
+00:22.320 --> 00:26.089
+Now Servo can work there, while your own files stay just as they are.
+
+00:28.790 --> 00:32.065
+Type /worktree to see them all, and who is working where.
+
+00:32.760 --> 00:35.990
+When you're finished, /worktree rm cleans up.
+
+00:35.990 --> 00:38.078
+It shows what you'd lose, and asks first.
+
+00:38.780 --> 00:42.375
+That way, you can work on several things at once, and keep them apart.

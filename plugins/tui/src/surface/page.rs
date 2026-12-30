@@ -11,7 +11,7 @@ use servo_agent_sdk::{OpenPage, Page, PageAct, PageAnswer, PageContent, PageQues
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinError, spawn_blocking};
 
-use super::Board;
+use super::{Board, Down};
 use crate::app::modal::{PageId, Reading, Shown};
 use crate::browser::{Ask, Browser, Got, Read};
 use crate::clipboard;
@@ -242,6 +242,8 @@ impl OpenPage for Up {
                 }
             };
         }
+        // Dropped after `answered`, which is how it knows that nobody waits.
+        let _down = Down(&self.board);
         let (answer, answered) = oneshot::channel();
         self.board
             .app()

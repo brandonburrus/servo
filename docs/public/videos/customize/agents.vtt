@@ -1,0 +1,43 @@
+WEBVTT
+
+00:00.400 --> 00:03.270
+Do you keep giving your agents the same instructions?
+
+00:03.270 --> 00:05.229
+Save them once, and give them a name.
+
+00:05.880 --> 00:08.963
+Here's a reviewer. It's one file, in the agents folder.
+
+00:09.560 --> 00:12.510
+The top says what it's called, and when to use it.
+
+00:12.510 --> 00:16.048
+This one can only read, and it stops after forty requests.
+
+00:16.650 --> 00:18.360
+You can choose its model, too.
+
+00:18.360 --> 00:20.366
+For example, one that's quick and cheap.
+
+00:20.870 --> 00:22.711
+Below that, you tell it how to work.
+
+00:23.410 --> 00:24.820
+Type /reload.
+
+00:24.820 --> 00:27.498
+Then ask for it: have the reviewer look at this branch.
+
+00:29.810 --> 00:32.731
+You can also type the at sign, and pick it from the list.
+
+00:34.010 --> 00:37.221
+It works in its own conversation, and sends you what it found.
+
+00:38.320 --> 00:39.650
+Want your team to have it?
+
+00:39.650 --> 00:41.551
+Save it in your project, and commit it.

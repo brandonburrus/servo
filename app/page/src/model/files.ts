@@ -186,6 +186,8 @@ export class Files extends Store {
   private contentOf = 0;
   private hash: string | null = null;
   private watched = "";
+  /** The folders that were read again since Servo watches them. */
+  private heardOf = "";
 
   constructor(
     private readonly server: () => Server, private readonly branches: Branches, readonly edits = new Edits(server),
@@ -590,12 +592,19 @@ export class Files extends Store {
     const said = JSON.stringify([this.root, paths]);
     if (said === this.watched || (!paths.length && !this.watched)) return;
     this.watched = paths.length ? said : "";
-    this.server().call("files.watch", { root: this.root!, paths }, () => {});
+    const folders = JSON.stringify([this.root, ["", ...this.open]]);
+    const isOther = paths.length > 0 && folders !== this.heardOf;
+    if (isOther || !paths.length) this.heardOf = paths.length ? folders : "";
+    this.server().call("files.watch", { root: this.root!, paths }, () => {
+      // Nobody is told of what came into a folder after it was read and before Servo watched it.
+      if (isOther && folders === this.heardOf) void this.read();
+    });
   }
 
   /** Another Servo runs now, which watches nothing. */
   wasLost() {
     this.watched = "";
+    this.heardOf = "";
     this.isStale = true;
   }
 

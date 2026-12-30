@@ -1,0 +1,22 @@
+WEBVTT
+
+00:00.400 --> 00:03.990
+Servo is a small core, and everything else is a plugin.
+
+00:03.990 --> 00:05.748
+That means you can turn things off.
+
+00:06.400 --> 00:09.394
+Type /plugin, to see them all, and what each one does.
+
+00:10.190 --> 00:12.943
+Don't use voice input? Select it, and turn it off.
+
+00:13.650 --> 00:17.266
+Your session has the change right away, or when the current turn ends.
+
+00:17.960 --> 00:20.777
+Changed your mind? Turn it back on in the same place.
+
+00:21.580 --> 00:25.492
+In a shell, it's servo plugin disable, and servo plugin enable.

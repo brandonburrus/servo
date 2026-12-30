@@ -5,16 +5,17 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandActivity, ConfigAdmin, FrontendServices, Memories, MemoryProblem, NoticeKind, OpenPage,
-    PageAnswer, PageField, PageQuestion, PastSession, Result, SessionHandle, SessionId,
-    SlashCommand, StoredSession, SwitchTo,
+    CommandActivity, ConfigAdmin, Error, FrontendServices, Memories, MemoryProblem, NewSession,
+    NoticeKind, OpenPage, PageAnswer, PageField, PageQuestion, PastSession, Result, SessionHandle,
+    SessionId, SlashCommand, StoredSession, SwitchTo, Warning,
 };
 use tokio::time::MissedTickBehavior;
 
 use crate::page::{self, Look, Offer, Offers, Redact};
 use crate::pass::Reflection;
+use crate::review::{About, PURPOSE};
 use crate::setup;
-use crate::suggest::{Does, Maker, State};
+use crate::suggest::{Does, Maker, State, Suggestion};
 
 const SUMMARY: &str = "Look through what Servo learned from finished sessions.";
 const DETAILS: &str = "When nothing has happened in a session for a few hours, Servo reads it again \
@@ -26,6 +27,8 @@ const DETAILS: &str = "When nothing has happened in a session for a few hours, S
      good\n\
      - `u` undoes a change to a memory, for good, or takes a declined suggestion back\n\
      - `o` opens the session that it came from\n\
+     - `r`, or `/reflect review`, talks a suggestion over in a session of its own, where Servo \
+     can reword it for you to decide on\n\
      - `s`, or `/reflect setup`, turns it on or off and sets the model, how often it looks, and \
      what it may cost\n\n\
      Of the memories, what you typed yourself or what commands showed is saved at once. What may weaken security, \
@@ -51,7 +54,7 @@ impl SlashCommand for ReflectSlash {
     }
 
     fn usage(&self) -> &str {
-        "[setup]"
+        "[review|setup]"
     }
 
     fn activity(&self) -> CommandActivity {
@@ -73,11 +76,15 @@ impl SlashCommand for ReflectSlash {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         let tell = |text: &str| services.notice(NoticeKind::Feedback, text);
-        let is_setup = match args.trim() {
-            "" => false,
-            "setup" => true,
+        let (is_setup, is_review) = match args.trim() {
+            "" => (false, false),
+            "setup" => (true, false),
+            "review" => (false, true),
             _ => {
-                tell("/reflect opens a page, and /reflect setup sets it up");
+                tell(
+                    "/reflect opens a page, /reflect review talks its suggestions over, and \
+                     /reflect setup sets it up",
+                );
                 return Ok(());
             }
         };
@@ -121,6 +128,9 @@ impl SlashCommand for ReflectSlash {
                 return Ok(());
             }
         };
+        if is_review {
+            return up.review(services, look.first_offer()).await;
+        }
         let Ok(page) = services.open_page(look.page()).await else {
             services.print(&look.text());
             return Ok(());
@@ -128,8 +138,9 @@ impl SlashCommand for ReflectSlash {
         let left = up.attend(page.as_ref(), services, look).await;
         drop(page);
         match left {
-            Some(session) if session == own => tell("It came from this session"),
-            Some(session) => {
+            Some(Left::Review(one)) => up.review(services, Some(&one)).await?,
+            Some(Left::To(session)) if session == own => tell("It came from this session"),
+            Some(Left::To(session)) => {
                 let stored = StoredSession::new(session.to_string());
                 services.switch_to(SwitchTo::Stored(stored)).await?;
             }
@@ -137,6 +148,12 @@ impl SlashCommand for ReflectSlash {
         }
         Ok(())
     }
+}
+
+/// What the owner leaves the page for.
+enum Left {
+    To(SessionId),
+    Review(Box<Suggestion>),
 }
 
 struct Up {
@@ -177,14 +194,14 @@ impl Up {
         ))
     }
 
-    /// Do what the owner asks for until they close the page or want to see a session, whose
-    /// id this returns.
+    /// Do what the owner asks for until they close the page or leave it for something
+    /// else, which this returns.
     async fn attend(
         &mut self,
         page: &dyn OpenPage,
         services: &dyn FrontendServices,
         mut look: Look,
-    ) -> Option<SessionId> {
+    ) -> Option<Left> {
         let mut changes = self.reflection.hub.changes();
         let mut tick = tokio::time::interval(REFRESH);
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -201,7 +218,13 @@ impl Up {
                     let row = act.row().unwrap_or_default();
                     match act.action.as_str() {
                         page::OPEN => match look.session(row) {
-                            Some(session) => return Some(session.id.clone()),
+                            Some(session) => return Some(Left::To(session.id.clone())),
+                            None => None,
+                        },
+                        page::REVIEW => match look.offer(row) {
+                            Some(offer) => {
+                                return Some(Left::Review(Box::new(offer.suggestion.clone())));
+                            }
                             None => None,
                         },
                         page::SETUP => {
@@ -234,9 +257,61 @@ impl Up {
         }
     }
 
+    /// Show `suggestion` in the review of this project, in a new one when none is open.
+    async fn review(
+        &self,
+        services: &dyn FrontendServices,
+        suggestion: Option<&Suggestion>,
+    ) -> Result<()> {
+        let Some(suggestion) = suggestion else {
+            services.notice(NoticeKind::Feedback, "There is nothing to decide on");
+            return Ok(());
+        };
+        let kept = &self.reflection.kept;
+        let is_open =
+            |past: &&PastSession| past.is_open && past.purpose.as_deref() == Some(PURPOSE);
+        let session = match self.sessions.iter().find(is_open) {
+            // It is in front of the owner.
+            _ if kept.review(&self.session.id()).is_some() => self.session.id(),
+            Some(open) => {
+                let stored = StoredSession::new(open.id.to_string());
+                services.switch_to(SwitchTo::Stored(stored)).await?.id
+            }
+            None => {
+                let mut new = NewSession::default()
+                    .without_worktree()
+                    .with_purpose(PURPOSE)
+                    .with_read_only(true);
+                new.cwd = self.session.cwd();
+                services.switch_to(SwitchTo::New(new)).await?.id
+            }
+        };
+        let about = About {
+            suggestion: suggestion.id.clone(),
+            told: false,
+        };
+        if let Err(error) = kept.set_review(&session, &about) {
+            let why = format!("Servo does not know which suggestion you mean: {error}");
+            services.warn(&Warning::new(why, "say it in your message"));
+        }
+        let (reflection, one) = (Arc::clone(&self.reflection), suggestion.clone());
+        let opening = tokio::task::spawn_blocking(move || reflection.opening(&one));
+        let opening = opening
+            .await
+            .map_err(|error| Error::Other(error.to_string()))?;
+        services.print(&(self.redact)(&opening));
+        Ok(())
+    }
+
     /// Do `what` with a suggestion, as it stands on the page. Gives what there is to say.
     async fn decide(&self, page: &dyn OpenPage, what: &str, offer: &Offer) -> Option<String> {
         let suggestion = &offer.suggestion;
+        // A review can have changed it since it was shown.
+        let there = self.reflection.suggestions();
+        let is_as_shown = |one: &Suggestion| one.id == suggestion.id && one.does == suggestion.does;
+        if !there.iter().any(is_as_shown) {
+            return Some("It changed meanwhile. Read it once more".to_owned());
+        }
         let (state, does, said) = match what {
             page::ACCEPT => {
                 let draft = offer.draft.as_ref()?;
@@ -266,7 +341,10 @@ impl Up {
         let kept = self.reflection.kept.change_suggestions(project, |there| {
             if let Some(one) = there.iter_mut().find(|one| one.id == suggestion.id) {
                 one.state = state;
-                one.does = does.unwrap_or_else(|| one.does.clone());
+                if let Some(does) = does {
+                    // The words are the owner's now.
+                    (one.does, one.before) = (does, None);
+                }
             }
         });
         Some(match kept {
@@ -307,4 +385,4 @@ async fn edited(page: &dyn OpenPage, does: &Does) -> Option<Does> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -1,0 +1,46 @@
+WEBVTT
+
+00:00.400 --> 00:03.010
+When a job has the same steps every time,
+
+00:03.010 --> 00:07.206
+write them down as a multi-agent workflow, and Servo follows them.
+
+00:07.860 --> 00:09.730
+This one improves a file.
+
+00:09.730 --> 00:13.370
+One agent gives it a score, another fixes what it found,
+
+00:13.370 --> 00:15.172
+and they repeat until it's good enough.
+
+00:15.770 --> 00:16.780
+Just like a skill,
+
+00:16.780 --> 00:21.600
+a workflow is a folder with one file in it, called WORKFLOW.md.
+
+00:21.600 --> 00:25.026
+Every heading is a step, and the text below it is the task.
+
+00:25.620 --> 00:28.289
+Before you run it, let Servo check it for mistakes.
+
+00:28.890 --> 00:31.247
+Then type its name, and what it should work on.
+
+00:33.490 --> 00:35.960
+/workflows shows you every step.
+
+00:35.960 --> 00:39.049
+If one fails, you can run it again, or go on without it.
+
+00:39.850 --> 00:41.560
+Don't want to write it yourself?
+
+00:41.560 --> 00:44.498
+Describe it to Servo, and it writes the workflow for you.
+
+00:47.850 --> 00:50.719
+If you like it, save it, and use it again next time.

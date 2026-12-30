@@ -129,6 +129,11 @@ pub(crate) fn exits_at(terminal: &mut Terminal, key: &str) -> u32 {
         if let Some(code) = terminal.wait_until(|| pressed.elapsed() > Duration::from_secs(1)) {
             return code;
         }
+        // It has given the terminal back, where another `Ctrl+C` is a signal that cuts its
+        // leaving short.
+        if !terminal.last_words().is_empty() {
+            return terminal.wait_for_exit();
+        }
         assert!(Instant::now() < give_up, "it stays:\n{}", terminal.text());
     }
 }

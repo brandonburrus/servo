@@ -1,0 +1,43 @@
+WEBVTT
+
+00:00.400 --> 00:02.910
+Sometimes a change isn't what you wanted.
+
+00:02.910 --> 00:04.839
+With Servo, you can take it back.
+
+00:05.490 --> 00:09.760
+In a Git project, Servo saves a checkpoint for each change it makes.
+
+00:09.760 --> 00:11.068
+You don't have to do anything.
+
+00:11.670 --> 00:14.560
+To see what the last turn changed, type /diff.
+
+00:16.270 --> 00:18.400
+To go back, type /undo.
+
+00:18.400 --> 00:21.107
+You see each change, under the message that led to it.
+
+00:21.700 --> 00:24.450
+Pick one, press R, and choose Restore.
+
+00:24.450 --> 00:26.879
+Your files go back to just before that change.
+
+00:27.580 --> 00:30.110
+Anything that came after it goes back, too.
+
+00:30.110 --> 00:32.791
+And if you didn't mean to, you can undo the undo.
+
+00:33.490 --> 00:35.760
+Your commits and branches aren't touched.
+
+00:35.760 --> 00:39.380
+Files that Git ignores aren't saved, so take care with those.
+
+00:40.080 --> 00:41.640
+So go ahead and try things.

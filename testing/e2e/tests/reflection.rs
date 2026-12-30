@@ -6,7 +6,7 @@
 use std::process::Command;
 
 use serde_json::{Value, json};
-use servo_agent_e2e::common::agents::{Terminal, Workspace, says, told, wait_until};
+use servo_agent_e2e::common::agents::{Terminal, Workspace, runs, says, told, wait_until};
 use servo_agent_e2e::common::mock::Mock;
 
 const CORRECTION: &str = "Always use pnpm here, never npm";
@@ -196,8 +196,7 @@ fn the_plugin_says_what_it_reads_and_can_be_off() {
 }
 
 /// Two suggestions wait: a line for the project's `AGENTS.md`, and a command to be asked about.
-#[test]
-fn what_is_accepted_is_written_and_works_in_the_next_session() {
+fn two_wait() -> Workspace {
     let work = Workspace::repo();
     work.write("AGENTS.md", "# Rules\n\n- Be kind\n");
     work.git(&["add", "AGENTS.md"]);
@@ -210,7 +209,12 @@ fn what_is_accepted_is_written_and_works_in_the_next_session() {
     let folder = work.home.join("plugins/reflection");
     std::fs::create_dir_all(&folder).expect("a folder");
     std::fs::write(folder.join("suggestions.json"), waits.to_string()).expect("the suggestions");
+    work
+}
 
+#[test]
+fn what_is_accepted_is_written_and_works_in_the_next_session() {
+    let work = two_wait();
     let mock = Mock::start(vec![says("hello there"), says("I know")]);
     configure(&work, &mock, &json!({"auto": true}));
     work.succeeds(&mock, &["trust", "grant"]);
@@ -248,4 +252,67 @@ fn what_is_accepted_is_written_and_works_in_the_next_session() {
     assert!(next.status.success(), "{next:?}");
     let request = mock.requests()[1].to_string();
     assert!(request.contains(LESSON), "{request}");
+}
+
+/// The model rewords a suggestion in a session of its own, and the user decides on it there.
+#[test]
+fn a_suggestion_is_talked_over_and_reworded_in_a_review() {
+    const REWORDED: &str = "Use pnpm in web, never npm";
+    let work = two_wait();
+    let revise = format!("reflect revise a <<'EOF'\n{REWORDED}\nEOF");
+    let mock = Mock::start(vec![
+        says("hello there"),
+        runs(&revise),
+        says("It is reworded"),
+        says("no review here"),
+    ]);
+    configure(&work, &mock, &json!({}));
+    work.succeeds(&mock, &["trust", "grant"]);
+    let mut open = terminal(&work, &mock);
+    open.wait_for("reader");
+    open.enter("hi");
+    open.wait_for("hello there");
+    open.enter("/reflect");
+    open.wait_for("To decide");
+    open.press("r");
+    open.wait_for("Say what you think of it");
+    assert_eq!(
+        mock.received(),
+        1,
+        "no model is asked until the user writes"
+    );
+    open.enter("only in web");
+    open.wait_for("It is reworded");
+    let asked = mock.requests();
+    let line = "Use to show, reword, or note down";
+    assert!(!asked[0].to_string().contains(line), "only a review has it");
+    let first = asked[1].to_string();
+    assert!(first.contains(line), "{first}");
+    assert!(
+        first.contains("The user is looking at suggestion a"),
+        "{first}"
+    );
+    assert!(first.contains(LESSON), "{first}");
+    let result = asked[2].to_string();
+    assert!(result.contains("changed a; it said"), "{result}");
+
+    open.enter("/reflect");
+    open.wait_for("Written by the model in a review");
+    open.wait_for(&format!("+ - {REWORDED}"));
+    open.press("\r");
+    open.wait_for("Done, and not committed");
+    let agents = std::fs::read_to_string(work.project.join("AGENTS.md")).expect("the file");
+    assert!(
+        agents.contains(REWORDED) && !agents.contains(LESSON),
+        "{agents}"
+    );
+    open.press("\x1b");
+    open.wait_until_gone("Done, and not committed");
+    open.enter("/quit");
+    open.wait_to_end();
+
+    let next = servo(&work, &mock).args(["run", "which one"]).output();
+    assert!(next.expect("servo runs").status.success());
+    assert!(!mock.requests()[3].to_string().contains(line));
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }

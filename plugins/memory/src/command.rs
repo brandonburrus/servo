@@ -18,12 +18,19 @@ use crate::{Memory, branch, choose, day, pages};
 
 pub(crate) const NAME: &str = "memory";
 
-const SUMMARY: &str = "Use when you learn something that a later session would need, or when a \
-note in the memory list bears on the task: save, read, search, and remove notes that outlast \
-this session.";
+const SUMMARY: &str = "Use when the user tells you something that will still hold next time, even \
+in passing, such as a fact, a preference, or a decision, when you find out something that a \
+later session would need, or when a note in the memory list bears on the task: save, read, \
+search, and remove notes that outlast this session.";
 
 /// The most notes that a search prints.
 const MOST_FOUND: usize = 20;
+
+/// Whether nothing is left of `session` when it ends.
+pub(crate) fn is_unsaved(session: &dyn SessionOps) -> bool {
+    let file = session.dir().map(|dir| dir.join(UNSAVED_FILE));
+    file.is_some_and(|file| file.exists())
+}
 
 /// What a call that did not work is told, and its exit code.
 struct Refusal {
@@ -89,8 +96,7 @@ impl Call<'_> {
     fn may_write(&self) -> std::result::Result<(), Refusal> {
         let why = match self.session.work_origin() {
             Some(WorkOrigin::Owner) => {
-                let unsaved = self.session.dir().map(|dir| dir.join(UNSAVED_FILE));
-                if !unsaved.is_some_and(|file| file.exists()) {
+                if !is_unsaved(self.session) {
                     return self.has_changes_left();
                 }
                 "a session that is not saved leaves nothing behind, so it cannot change memories"

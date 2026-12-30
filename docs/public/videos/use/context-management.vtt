@@ -1,0 +1,43 @@
+WEBVTT
+
+00:00.400 --> 00:03.050
+A model can only hold so much at once.
+
+00:03.050 --> 00:05.465
+That space is called the context window.
+
+00:06.000 --> 00:09.952
+In a long session, it fills up, and every message costs a little more.
+
+00:10.600 --> 00:13.957
+When you've finished one part of a task, type /compact.
+
+00:14.560 --> 00:18.330
+Servo sums up the older work, like commands and their output.
+
+00:18.330 --> 00:21.693
+Your messages, and the model's answers, stay word for word.
+
+00:22.390 --> 00:23.840
+Nothing is deleted.
+
+00:23.840 --> 00:26.269
+Your full history is still saved with the session.
+
+00:26.970 --> 00:30.640
+Want Servo to do it for you? Type /compact auto.
+
+00:30.640 --> 00:32.844
+It steps in when the window is nearly full.
+
+00:33.440 --> 00:36.960
+That's for this project. Add -g, and it's on everywhere.
+
+00:37.660 --> 00:39.090
+You can also just ask.
+
+00:39.090 --> 00:42.735
+For example: drop that long test log from your context.
+
+00:44.160 --> 00:46.228
+More room to think, and a smaller bill.

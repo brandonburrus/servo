@@ -52,6 +52,8 @@ pub(crate) enum Role {
         read_only: Option<&'static str>,
         /// Whether an automation started it.
         automation: bool,
+        /// What a plugin opened it for.
+        purpose: Option<String>,
     },
     /// A session a plugin spawned, or a resume of one.
     Child {
@@ -119,6 +121,7 @@ impl Role {
                 run_as: None,
                 read_only: None,
                 automation: false,
+                purpose: None,
                 ..
             } => prepared.prompt_for(workspace, *owner),
             Self::Top {
@@ -177,6 +180,14 @@ impl Role {
         )
     }
 
+    /// What a plugin opened it for.
+    fn purpose(&self) -> Option<&str> {
+        match self {
+            Self::Top { purpose, .. } => purpose.as_deref(),
+            Self::Child { .. } => None,
+        }
+    }
+
     /// Whether the prompt lists the commands that only an owner answers. A copy of a
     /// session with an owner lists them and has none.
     fn lists_owner_commands(&self) -> bool {
@@ -206,6 +217,7 @@ impl Role {
 
     /// The commands of `offered` this role hosts. A session with no owner gets none that
     /// only an owner answers, one that no automation started none that are only for a run,
+    /// one that was opened for something else none that are only for that,
     /// and a read-only one only those that keep to that. One whose prompt was copied gets
     /// the others as refusals, because its prompt lists them. Those that are not there yet
     /// are its [`later_commands`](Self::later_commands).
@@ -252,6 +264,10 @@ impl Role {
                     "refused, because nobody can answer a question here"
                 } else if registered.automation_only() && !self.automation() {
                     "refused, because only the run of an automation itself can use it"
+                } else if registered.command().purpose().is_some()
+                    && registered.command().purpose() != self.purpose()
+                {
+                    "refused, because only a session that was opened for it has it"
                 } else if read_only && !registered.command().honors_read_only() {
                     "refused, because this session has no write access to the project"
                 } else {
@@ -275,6 +291,7 @@ impl Role {
         offered
             .iter()
             .filter(|registered| registered.automation_only())
+            .filter(|registered| registered.command().purpose().is_none())
             .filter(|registered| self.keeps(&registered.spec().name))
             .filter(|registered| !read_only || registered.command().honors_read_only())
             .cloned()
@@ -302,6 +319,8 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) depth: u8,
     /// The automation that starts the session, when one does.
     pub(crate) automation: Option<AutomationRun>,
+    /// What a plugin opens it for, when one does.
+    pub(crate) purpose: Option<String>,
     pub(crate) source: Option<SessionSource>,
     pub(crate) approval: Option<ApprovalReport>,
     pub(crate) parent_redaction: Option<RedactionBoundary>,
@@ -464,6 +483,7 @@ impl SessionPlan {
             parent_id,
             depth,
             automation,
+            purpose,
             source,
             approval,
             parent_redaction,
@@ -635,6 +655,7 @@ impl SessionPlan {
             parent_id,
             depth,
             automation,
+            purpose,
             source,
             cwd: workspace.clone(),
             model: prepared.config.model.id.clone(),

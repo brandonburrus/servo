@@ -1,10 +1,11 @@
 use std::path::Path;
+use std::process::Command;
 
 use super::*;
 use crate::tests::in_throwaway_home;
 
 /// Run a script whose text after the first line is `body`, with the program of this machine
-/// that its first line leads to. No sandbox holds it, which only a Mac has.
+/// that its first line leads to. No sandbox holds it, which not every machine has.
 fn run(name: &str, body: &str, trial: bool, secrets: &[&str]) -> Checked {
     let cwd = std::env::current_dir().expect("a folder");
     let runner = super::runner("/usr/bin/env python3", &cwd).expect("a Python");
@@ -114,7 +115,7 @@ fn a_program_that_became_another_one_does_not_run() {
 }
 
 /// Every Python and Node that is on the machine, in the sandbox that a script gets there.
-#[cfg(target_os = "macos")]
+/// Passes without trying where there is none, unless `SERVO_TEST_BUBBLEWRAP` says otherwise.
 #[test]
 fn a_sandbox_holds_a_script_to_what_it_was_given() {
     use servo_agent_sdk::RunHost as _;
@@ -145,6 +146,17 @@ fn a_sandbox_holds_a_script_to_what_it_was_given() {
         &[],
         |root| {
             let root = std::fs::canonicalize(root).expect("a path");
+            if cfg!(target_os = "linux") {
+                let config = r#"{"sandbox": {"mode": "linux"}}"#;
+                std::fs::create_dir_all(root.join("home/.servo")).expect("a folder");
+                std::fs::write(root.join("home/.servo/config.json"), config).expect("written");
+                let closes = super::Setup::read().expect("a setup").closes().is_some();
+                let has_to = std::env::var_os("SERVO_TEST_BUBBLEWRAP").is_some();
+                assert!(closes || !has_to, "bubblewrap has to work here");
+                if !closes {
+                    return;
+                }
+            }
             for name in ["given", "kept"] {
                 std::fs::write(root.join(name), "text").expect("written");
             }
@@ -165,8 +177,11 @@ fn a_sandbox_holds_a_script_to_what_it_was_given() {
                     .replace("$READ", &root.join("given").display().to_string())
                     .replace("$KEPT", &root.join("kept").display().to_string());
                 let script = CheckScript::new("news", file, format!("#!{line}\n{body}"), runner)
-                    .with_reads(vec![root.join("given")])
-                    .with_hosts(vec!["github.com".to_owned()]);
+                    .with_reads(vec![root.join("given")]);
+                // On Linux a host takes a helper, which a test program cannot be.
+                let online = cfg!(not(target_os = "linux"));
+                let hosts = online.then(|| "github.com".to_owned());
+                let script = script.with_hosts(hosts.into_iter().collect());
                 let checked = runtime.block_on(crate::automation::host::Runs.check(script));
                 let said = printed(checked.expect("it began"));
                 let is = |id: &str| {
@@ -180,7 +195,7 @@ fn a_sandbox_holds_a_script_to_what_it_was_given() {
                     !is("kept") && !is("write") && !is("other"),
                     "{line}: {said}"
                 );
-                assert!(is("host") || old, "{line}: {said}");
+                assert!(is("host") == online || old, "{line}: {said}");
                 ran += 1;
             }
             assert!(ran > 0, "no Python and no Node on this machine");
@@ -188,7 +203,6 @@ fn a_sandbox_holds_a_script_to_what_it_was_given() {
     );
 }
 
-#[cfg(target_os = "macos")]
 fn takes_a_proxy(runner: &Runner) -> bool {
     let asked = Command::new(&runner.program).arg("--version").output();
     let said = String::from_utf8(asked.expect("a version").stdout).expect("text");

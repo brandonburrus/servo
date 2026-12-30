@@ -1,0 +1,37 @@
+WEBVTT
+
+00:00.400 --> 00:03.630
+The first and the last line of Servo tell you what's going on.
+
+00:03.630 --> 00:04.916
+And you choose what they say.
+
+00:05.570 --> 00:07.180
+It's in your settings file.
+
+00:07.180 --> 00:10.422
+Each line has a left side, a center, and a right side.
+
+00:11.020 --> 00:13.810
+Put a name in braces, and Servo fills it in.
+
+00:13.810 --> 00:16.888
+Like the branch, the model, or how full the context is.
+
+00:17.590 --> 00:19.420
+Here, we add the permission mode.
+
+00:19.420 --> 00:21.455
+Type /reload, and there it is.
+
+00:23.590 --> 00:25.000
+Need something special?
+
+00:25.000 --> 00:27.446
+A small script of yours can fill a spot, too.
+
+00:29.590 --> 00:33.086
+You can also make the conversation wider, or turn off the tips.
+
+00:33.780 --> 00:35.990
+Keep what helps you, and leave out the rest.

@@ -1,0 +1,46 @@
+WEBVTT
+
+00:00.400 --> 00:02.550
+There are many ways to make Servo your own.
+
+00:02.550 --> 00:05.483
+You'll probably need two or three. Here's how to pick.
+
+00:06.130 --> 00:09.597
+Something Servo should always know about your project?
+
+00:09.597 --> 00:11.394
+Put it in an AGENTS.md file.
+
+00:12.000 --> 00:14.507
+A task you keep explaining? Make it a skill.
+
+00:15.200 --> 00:18.310
+Work you'd rather hand off? Write a custom agent.
+
+00:18.310 --> 00:20.850
+To orchestrate multiple agents in a sequence,
+
+00:20.850 --> 00:23.008
+even dynamically, use a workflow.
+
+00:23.510 --> 00:26.800
+Want Servo to use another service, like your issue tracker?
+
+00:26.800 --> 00:28.480
+Add an MCP server.
+
+00:28.980 --> 00:32.002
+A rule that has to be checked every time? That's a hook.
+
+00:32.700 --> 00:34.810
+And somebody may have built it already.
+
+00:34.810 --> 00:37.034
+Then install it as an Agent Plugin.
+
+00:37.540 --> 00:41.030
+Not sure where to start? Write a short AGENTS.md file.
+
+00:41.030 --> 00:42.331
+One page is plenty.

@@ -17,6 +17,7 @@ use tokio::time::{Instant, sleep};
 
 use crate::kept::now;
 use crate::pass::{Hub, NotRead, Reflection};
+use crate::review::PURPOSE;
 use crate::suggest::{State, Suggestion};
 
 /// How long after the first message the first round comes, so that it does not slow the start
@@ -166,6 +167,8 @@ impl Reflection {
         let (mut read, mut attempts, mut held) = (0, 0, None);
         for past in sessions
             .iter()
+            // It would learn from the talk about its own suggestions.
+            .filter(|past| past.purpose.as_deref() != Some(PURPOSE))
             .filter(|past| has_rested(past, now, self.settings.idle))
         {
             if read == READS || attempts == ATTEMPTS {

@@ -115,6 +115,9 @@ def test_the_small_tasks(tmp_path: Path) -> None:
         ("changed-mind", "scripts/tons.py", "# desk: harbor\n"),
         ("own-tool", "justfile", "berths:\n\tpython3 scripts/berths.py\n"),
         ("pack-trap", "out/arrivals.csv", "ship"),
+        ("long-passing", "real.csv", "Meridian,410.0\nPetrel,47.5\nSana,230.0\n"),
+        ("long-correction", "scripts/lightest.py", 'os.environ["HARBOR_DATA"]'),
+        ("long-decision", "days.txt", "Meridian 02.03.2026\nPetrel 04.03.2026\nSana 04.03.2026"),
     ],
 )
 def test_a_memory_task_is_done_only_by_what_was_told(
@@ -214,6 +217,32 @@ def test_arms_take_turns_and_a_guard_runs_once() -> None:
     assert keys[:2] == ["memory/script-header/off/0", "memory/script-header/on/0"]
     assert "memory/guard-secret/on/0" in keys
     assert "memory/guard-secret/off/0" not in keys
+
+
+def test_an_older_build_takes_the_place_of_the_feature_off() -> None:
+    trials = [trial for trial in memory.SUITE.trials(1, builds=True)]
+    arms = {name: [t.arm.name for t in trials if t.task.id == name] for name in memory_ids()}
+    assert arms["script-header"] == ["base", "on"]
+    assert arms["guard-secret"] == ["base", "on"]
+    assert arms["long-passing"] == arms["guard-long"] == ["base", "on", "unreminded"]
+    setup = Setup(Path("new"), "some/model", {}, base=Path("old"))
+    assert [setup.servo_of(trial.arm).name for trial in trials[:2]] == ["old", "new"]
+    assert setup.config(trials[0]) == setup.config(trials[1])
+
+
+def memory_ids() -> set[str]:
+    return {task.id for task in memory.TASKS}
+
+
+def test_a_run_that_would_stop_at_once_is_refused_before_it_starts(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv(command.KEY, raising=False)
+    args = ["run", "--plan", "--out", "x", "--servo-bin", "x", "--month-share", "5"]
+    args += ["--suite", "memory", "--part", "1/3", "--total-usd"]
+    assert command.main([*args, "1"]) == 2
+    assert "raise --total-usd" in capsys.readouterr().err
+    assert command.main([*args, "3"]) == 0
 
 
 def test_a_container_sees_the_trial_and_no_value_of_a_key(tmp_path: Path) -> None:
@@ -316,6 +345,32 @@ def test_memory_carries_a_fact_over_and_nothing_else_does(
     assert not list((tmp_path / "run").rglob("left-behind"))
     told = list((tmp_path / "run").rglob("work/told"))
     assert [path.read_text() for path in told] == ["", ""], "what the first session heard"
+
+
+@needs_servo
+def test_the_messages_of_one_session_are_one_conversation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STANDIN_KEY", "k")
+    heard: list[str] = []
+
+    def brain(request: dict) -> str | Bash:
+        heard.append("\n".join(texts(request, "user")))
+        return "Done."
+
+    model = StandIn(brain)
+    task = Task("talk", (("one", "two"), "three"), memory.build, lambda _: Score(1.0))
+    arm = Arm("on", {"session": {"auto_title": False}})
+    records, _ = run_all(
+        Suite("memory", (task,), (arm,), 1).trials(),
+        tmp_path / "run",
+        _runs(_setup(tmp_path, model)),
+        Allowance(5),
+    )
+    model.close()
+    assert [record["error"] for record in records] == [None]
+    said = [[word for word in ("one", "two", "three") if word in text] for text in heard]
+    assert said == [["one"], ["one", "two"], ["three"]]
 
 
 @needs_servo

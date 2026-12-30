@@ -127,3 +127,41 @@ fn a_change_waits_for_the_owner() {
     work.succeeds(&after, &["run", "which port"]);
     assert!(after.requests()[0].to_string().contains(FACT));
 }
+
+/// Eight requests without a save, and then two more times eight: it is said twice and never
+/// again, also when each message is a process of its own.
+#[test]
+fn a_long_session_is_reminded_twice() {
+    let work = Workspace::new();
+    work.configure(&json!({
+        "sandbox": {"mode": "none"},
+        "session": {"auto_title": false},
+    }));
+    let reminder = "Look back at this session";
+    let eight = || {
+        let mut turn: Vec<_> = (0..7).map(|at| runs(&format!("echo {at}"))).collect();
+        turn.push(says("done"));
+        Mock::start(turn)
+    };
+    let mut told_of = Vec::new();
+    for at in 0..4 {
+        let model = eight();
+        let args: &[&str] = match at {
+            0 => &["run", "work"],
+            _ => &["run", "--resume", "--json", "go on"],
+        };
+        work.succeeds(&model, args);
+        told_of.push(model.requests()[0].to_string().matches(reminder).count());
+    }
+    assert_eq!(told_of, [0, 1, 2, 2]);
+
+    // What is not saved leaves nothing behind, so there is nothing to remind of.
+    let model = eight();
+    work.succeeds(&model, &["run", "--no-session", "work"]);
+    assert!(
+        model
+            .requests()
+            .iter()
+            .all(|request| !request.to_string().contains(reminder))
+    );
+}

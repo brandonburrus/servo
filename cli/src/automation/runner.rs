@@ -11,7 +11,8 @@ use serde::Deserialize;
 use servo_agent_core::{ProjectRoot, TrustStore, sha256_hex};
 use servo_agent_sdk::Runner;
 
-use super::links;
+#[cfg(not(target_os = "linux"))]
+use super::links::libraries;
 
 /// What Homebrew keeps every version of a package in, and what leads to the one in use.
 const CELLAR: &str = "Cellar";
@@ -181,8 +182,30 @@ pub(super) fn needs(program: &Path) -> Result<Needs, String> {
         needs.closed.push(said.library.join("site-packages"));
         needs.reads.push(said.library);
     }
-    needs.reads.extend(links::libraries(program, &modules));
+    needs.reads.extend(libraries(program, &modules));
     Ok(needs)
+}
+
+/// Every library that `program` and `modules` are linked to, by the path where the system's
+/// own `ldd` finds it. Without `ldd`, the libraries of the system have to do.
+#[cfg(target_os = "linux")]
+fn libraries(program: &Path, modules: &[PathBuf]) -> Vec<PathBuf> {
+    let said = Command::new("/usr/bin/ldd")
+        .arg(program)
+        .args(modules)
+        .env_clear()
+        .stdin(std::process::Stdio::null())
+        .output();
+    let said = said.map(|said| said.stdout).unwrap_or_default();
+    let mut found: Vec<PathBuf> = String::from_utf8_lossy(&said)
+        .lines()
+        .filter_map(|line| line.split_once(" => ")?.1.rsplit_once(" (0x"))
+        .map(|(path, _)| PathBuf::from(path))
+        .filter(|path| path.is_absolute())
+        .collect();
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// Have the interpreter at `program` say where it is. It gets no more of the environment than

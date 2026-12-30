@@ -970,6 +970,64 @@ fn a_command_in_the_linux_sandbox_works_in_the_project_and_harms_nothing_else() 
     );
 }
 
+/// A command there reaches the listed host and port, and a job is reached on its port.
+/// Passes without trying as the one above does.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_command_in_the_linux_sandbox_reaches_what_the_config_lists() {
+    use std::io::{Read as _, Write as _};
+
+    // Both are held until the ports are known, so they differ.
+    let host = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = |of: &std::net::TcpListener| of.local_addr().expect("an address").port();
+    let (listed, job) = (port(&host), port(&free));
+    drop(free);
+    std::thread::spawn(move || {
+        for client in host.incoming().flatten() {
+            let mut client = client;
+            let _ = client.read(&mut [0; 4096]);
+            let _ = client.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nlisted",
+            );
+        }
+    });
+    let reach = format!("curl -sS http://127.0.0.1:{listed}/");
+    let past = format!("curl -sS --noproxy 127.0.0.1 http://127.0.0.1:{listed}/ || echo closed");
+    let other = "curl -sSf http://127.0.0.1:1/ || echo closed";
+    let start = format!(
+        "job start --name web --port {job} -- python3 -m http.server --bind 127.0.0.1 {job}"
+    );
+    let from_job = format!(
+        "for n in $(seq 50); do curl -sSf --noproxy 127.0.0.1 http://127.0.0.1:{job}/by-job \
+         && break; sleep 0.2; done; job kill web"
+    );
+    let world = World::new(
+        &json!({"permissions": {"mode": "all"}, "sandbox": {"mode": "linux", "network": {
+            "mode": "allowlist",
+            "allow": [format!("127.0.0.1:{listed}")],
+            "listen": [job],
+            "connect": [job],
+        }}}),
+        &[&reach, &past, other, &start, &from_job],
+    );
+    let status = world.servo(&["sandbox", "status"]);
+    if std::env::var_os("SERVO_TEST_BUBBLEWRAP").is_none()
+        && !status.stdout.contains("containment: sandboxed")
+    {
+        return;
+    }
+    world.write("by-job", "from the job\n");
+
+    let ran = world.servo(&["run", "go"]);
+
+    let results = world.results();
+    assert!(results[0].contains("listed"), "{results:?} {}", ran.stderr);
+    assert!(results[1].contains("closed"), "{results:?}");
+    assert!(results[2].contains("closed"), "{results:?}");
+    assert!(results[4].contains("from the job"), "{results:?}");
+}
+
 /// The sandbox holds a file entry for what no line shows.
 #[cfg(target_os = "macos")]
 #[test]

@@ -1,0 +1,40 @@
+WEBVTT
+
+00:00.400 --> 00:03.351
+Servo runs commands for you. You decide which ones.
+
+00:04.000 --> 00:06.910
+There are three modes. Auto is the default.
+
+00:06.910 --> 00:10.090
+A second model checks commands that could change something.
+
+00:10.090 --> 00:12.646
+Manual asks you. And All just runs.
+
+00:13.350 --> 00:16.713
+Press Ctrl+P to switch, even while Servo is working.
+
+00:17.310 --> 00:21.220
+When Servo asks, you see the whole command, and nothing has run yet.
+
+00:21.220 --> 00:23.735
+Say no, once, this session, or always.
+
+00:24.240 --> 00:28.569
+You can also make rules. Ask me before git push. Never run rm.
+
+00:29.170 --> 00:31.260
+Rules work for files, too.
+
+00:31.260 --> 00:33.792
+So you can protect your migrations, or your keys.
+
+00:34.390 --> 00:38.705
+Type /permissions to see it all in one place, and to take back an answer.
+
+00:39.600 --> 00:43.090
+And some commands, like sudo, or erasing a disk,
+
+00:43.090 --> 00:47.256
+Servo refuses by default unless you allow that exact one yourself.

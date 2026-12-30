@@ -293,6 +293,7 @@ fn session_named_reasoning(
             parent_id: None,
             depth: 0,
             automation: None,
+            purpose: None,
             source: None,
             cwd: cwd.display().to_string(),
             model: "echo".to_owned(),

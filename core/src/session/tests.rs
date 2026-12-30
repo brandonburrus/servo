@@ -103,6 +103,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         parent_id: None,
         depth: 0,
         automation: None,
+        purpose: None,
         source: None,
         cwd: cwd.display().to_string(),
         model: "test".to_owned(),

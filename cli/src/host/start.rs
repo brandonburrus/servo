@@ -32,6 +32,12 @@ pub(crate) struct Start {
     pub(crate) effort: Option<ReasoningEffort>,
     /// `--read-only`.
     pub(crate) read_only: bool,
+    /// What a plugin opens it for.
+    #[serde(default)]
+    pub(crate) purpose: Option<String>,
+    /// Whether it only reads where that can be enforced.
+    #[serde(default)]
+    pub(crate) read_only_if_held: bool,
     /// `--name`.
     pub(crate) name: Option<String>,
     /// `--base`: where the branch of the worktree asked for starts.
@@ -59,6 +65,8 @@ impl Start {
             permissions: None,
             effort: None,
             read_only: false,
+            purpose: None,
+            read_only_if_held: false,
             name: None,
             base: None,
             agent: None,

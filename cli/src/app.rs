@@ -741,13 +741,7 @@ impl Prepared {
         // What the index lists is what the child's socket hosts, not what it asked
         // for: a command the index advertises but the dispatcher did not install is
         // an invitation to a failure the child cannot see coming.
-        let index: Vec<IndexEntry> = self
-            .plugins
-            .index_for(reader.owner, true)
-            .into_iter()
-            .filter(|entry| hosted.contains(&entry.name))
-            .collect();
-        let index = with_program(index);
+        let index = with_program(self.plugins.index_of(reader.owner, hosted));
         block_on(render_with_blocks(
             &env_for(cwd, &index).with_step(reader.step),
             self.plugins.contributions(),

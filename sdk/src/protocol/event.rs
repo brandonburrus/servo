@@ -1563,6 +1563,10 @@ event_payload! {
         /// The automation that started this session. A fork of it was started by a person.
         @serde(default, skip_serializing_if = "Option::is_none")
         automation: Option<AutomationRun>,
+        /// What a plugin opened it for, whose [commands for that](crate::Command::purpose) it
+        /// has. A fork of it has none.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        purpose: Option<String>,
         /// What the person or program used that started it. Absent for one from before this
         /// was recorded, and for an agent's.
         @serde(default, skip_serializing_if = "Option::is_none")

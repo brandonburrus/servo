@@ -357,6 +357,8 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Begin
             agent: start.agent,
             run_as: run.and_then(|run| run.run_as.clone()).map(Arc::new),
             run: run.map(|run| run.terms.clone()),
+            purpose: start.purpose,
+            read_only_if_held: start.read_only_if_held,
             automation: by.map(|by| by.automation.clone()),
             source,
             last_answer: by.and_then(|by| by.last_answer.clone()),

@@ -23,6 +23,7 @@ pub(crate) const OPEN: &str = "open";
 pub(crate) const ACCEPT: &str = "accept";
 pub(crate) const EDIT: &str = "edit";
 pub(crate) const DECLINE: &str = "decline";
+pub(crate) const REVIEW: &str = "review";
 pub(crate) const TAKE_BACK: &str = "take-back";
 
 /// The most accepted and declined suggestions that are listed, the latest.
@@ -237,6 +238,16 @@ impl Look {
         })
     }
 
+    /// The first suggestion there is to decide on.
+    pub(crate) fn first_offer(&self) -> Option<&Suggestion> {
+        self.all.iter().find_map(|of| match of {
+            Of::Offer(_, offer, _) if offer.suggestion.state == State::Waits => {
+                Some(&offer.suggestion)
+            }
+            _ => None,
+        })
+    }
+
     /// The memory that the row `id` is of.
     pub(crate) fn memory(&self, id: &str) -> Option<&str> {
         self.all.iter().find_map(|of| match of {
@@ -284,6 +295,7 @@ impl Look {
                             let accept = PageAction::new(ACCEPT, Some(PageKey::Enter), "Accept");
                             actions.push(accept.with_read_first(true));
                         }
+                        actions.push(letter(REVIEW, 'r', "Review together with Servo"));
                         actions.push(letter(EDIT, 'e', "Edit"));
                         actions.push(letter(DECLINE, 'd', "Decline"));
                     }
@@ -504,12 +516,21 @@ impl Look {
             )),
             _ => {}
         }
+        if let Some(before) = &suggestion.before {
+            parts.push(PagePart::note("Written by the model in a review."));
+            parts.push(PagePart::heading("It said before"));
+            parts.push(PagePart::text(self.says(&suggest::says(before))));
+        }
         match from {
             Some(from) => self.evidence(parts, from),
             None => parts.push(PagePart::note("The session that it came from was deleted.")),
         }
         if matches!(from, Some(Shown::Reply(_))) && waits {
             parts.push(PagePart::note("Only the model said this. You did not."));
+        }
+        if let Some(note) = &suggestion.note {
+            parts.push(PagePart::heading("Noted in a review"));
+            parts.push(PagePart::text(self.says(note)));
         }
         parts.push(PagePart::text(""));
         if waits {

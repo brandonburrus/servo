@@ -16,6 +16,7 @@ pub trait Command: Send + Sync {
     fn requires_owner(&self) -> bool { false }
     fn asks_for_agents(&self) -> bool { false }
     fn automation_only(&self) -> bool { false }
+    fn purpose(&self) -> Option<&str> { None }
     fn available(&self) -> bool { true }
     fn starts(&self, argv: &[String]) -> Option<usize> { None }
     async fn effect(&self, argv: &[String]) -> CommandEffect { CommandEffect::Acts }
@@ -36,6 +37,11 @@ approval policy. The core `ask-user` command is owner-only.
 `automation_only` marks a command that is offered only to the run of an automation: in
 the session that it started, or until the run ends in one that it goes on in. Every other session, and each agent of a run, omits it in the
 same places. `notify` is one.
+
+`purpose` ties a command to the sessions that a plugin opens for something, such as a
+review. Only a session that was opened with the same word
+([`NewSession::with_purpose`](/reference/plugin-sdk/frontends/)) has it, also when it is resumed. A fork of
+that session and its agents don't.
 
 `available` says whether the command can be used now. Override it for a command that
 depends on something outside the session, such as an app that may be closed. Servo asks
