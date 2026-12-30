@@ -1,0 +1,196 @@
+//! Reflection through the real binary: the owner corrects Servo once, turns it on, and a later
+//! session starts with what they said.
+
+#![cfg(unix)]
+
+use std::process::Command;
+
+use serde_json::{Value, json};
+use servo_agent_e2e::common::agents::{Terminal, Workspace, says, told, wait_until};
+use servo_agent_e2e::common::mock::Mock;
+
+const CORRECTION: &str = "Always use pnpm here, never npm";
+const LESSON: &str = "Use pnpm in this project, never npm";
+
+/// A model that costs next to nothing, since one without a price reads no session.
+fn configure(work: &Workspace, mock: &Mock, reflection: &Value) {
+    work.configure(&json!({
+        "sandbox": {"mode": "none"},
+        "session": {"auto_title": false},
+        "model": {"default": "mock/reader"},
+        "providers": {"mock": {
+            "api": "chat_completions",
+            "base_url": mock.base_url(),
+            "api_key_env": "MOCK_API_KEY",
+            "models": {"reader": {
+                "context_window": 100_000,
+                "pricing": {"input_per_mtok": 0.1, "output_per_mtok": 0.1}
+            }}
+        }},
+        "experimental": {"reflection": reflection},
+    }));
+}
+
+fn servo(work: &Workspace, mock: &Mock) -> Command {
+    let mut command = work.command(mock);
+    for name in ["SERVO_MODEL", "SERVO_BASE_URL", "SERVO_API_KEY_ENV"] {
+        command.env_remove(name);
+    }
+    command
+}
+
+fn terminal(work: &Workspace, mock: &Mock) -> Terminal {
+    Terminal::start(&servo(work, mock))
+}
+
+/// Hours ago, as `date` of macOS or of Linux says it.
+fn hours_ago(hours: u8) -> String {
+    let said = |args: &[&str]| {
+        let mut date = Command::new("date");
+        let output = date.args(args).arg("+%Y-%m-%dT%H:%M:%S.000Z").output();
+        let output = output.expect("date runs");
+        output.status.success().then_some(output.stdout)
+    };
+    let text = said(&["-u", &format!("-v-{hours}H")])
+        .or_else(|| said(&["-u", "-d", &format!("{hours} hours ago")]))
+        .expect("the time");
+    String::from_utf8(text).expect("text").trim().to_owned()
+}
+
+/// Rewrite the log of the only session as one that ended hours ago. Gives the number of the
+/// owner's message.
+fn age(work: &Workspace) -> u64 {
+    let id = work.session_of(CORRECTION);
+    let folder = work.home.join("sessions").join(id);
+    let log = folder.join("events.jsonl");
+    let text = std::fs::read_to_string(&log).expect("the log");
+    let (mut aged, mut message) = (String::new(), None);
+    let ago = hours_ago(5);
+    for line in text.lines() {
+        let mut event: Value = serde_json::from_str(line).expect("an event");
+        event["ts"] = ago.clone().into();
+        if event["type"] == "user.message" {
+            assert!(event["keyed"].is_array(), "it was typed by hand: {event}");
+            message = event["seq"].as_u64();
+        }
+        aged.push_str(&format!("{event}\n"));
+    }
+    std::fs::write(&log, aged).expect("the log");
+    let index = folder.join("meta.json");
+    let text = std::fs::read_to_string(&index).expect("the index");
+    let mut meta: Value = serde_json::from_str(&text).expect("JSON");
+    meta["updated_at"] = ago.into();
+    std::fs::write(&index, meta.to_string()).expect("the index");
+    message.expect("a message")
+}
+
+/// This one takes over a minute, since the first look comes that long after a session starts.
+#[test]
+fn what_was_corrected_once_is_there_in_a_later_session() {
+    let work = Workspace::new();
+    let first = Mock::start(vec![says("pnpm it is")]);
+    configure(&work, &first, &json!({}));
+    let mut open = terminal(&work, &first);
+    open.wait_for("reader");
+    // All at once would look like a paste, and a paste proves nothing.
+    for key in CORRECTION.chars() {
+        open.press(&key.to_string());
+    }
+    open.press("\r");
+    open.wait_for("pnpm it is");
+    open.enter("/quit");
+    open.wait_to_end();
+    let message = age(&work);
+
+    let seen = json!({"lessons": [{
+        "kind": "said", "quotes": [{"n": message, "text": CORRECTION}],
+        "failed": null, "passed": null, "memory": null,
+    }]});
+    let written = json!({"notes": [{
+        "id": 0, "keep": true, "name": "use-pnpm", "about": LESSON, "details": "",
+        "all_said": true, "changes": "new",
+    }]});
+    let second = Mock::start(vec![
+        says("hello there"),
+        says(&seen.to_string()),
+        says(&written.to_string()),
+        says("I know"),
+    ]);
+    configure(&work, &second, &json!({}));
+    let mut open = terminal(&work, &second);
+    open.wait_for("reader");
+    open.enter("/reflect");
+    open.wait_for("Reflection is off, so no session is read");
+    open.press("s");
+    open.wait_for("How often it looks");
+    open.press("\r");
+    open.wait_for("Off keeps the memories");
+    open.press("\x1b[A");
+    open.press("\r");
+    open.wait_for("Saved for all your projects");
+    let config = std::fs::read_to_string(work.home.join("config.json")).expect("the config");
+    let config: Value = serde_json::from_str(&config).expect("JSON");
+    assert_eq!(config["experimental"]["reflection"]["auto"], true);
+    open.press("\x1b");
+    open.wait_for("Nothing to look at yet");
+    open.press("\x1b");
+    open.wait_until_gone("Nothing to look at yet");
+    // What is sent before the command is over waits for it.
+    open.press("");
+    open.enter("hi");
+    open.wait_for("hello there");
+    assert_eq!(second.received(), 1, "nothing is read at once");
+    std::thread::sleep(std::time::Duration::from_secs(55));
+    wait_until("the session is read", || second.received() == 3);
+
+    let asked = second.requests();
+    let read = told(&asked[1], "user").concat();
+    assert!(read.contains(CORRECTION), "{read}");
+    let evidence = told(&asked[2], "user").concat();
+    assert!(evidence.contains(CORRECTION), "{evidence}");
+    assert!(
+        !evidence.contains("pnpm it is"),
+        "nothing of the model's: {evidence}"
+    );
+
+    open.enter("/reflect");
+    open.wait_for("use-pnpm");
+    open.wait_for("You said");
+    open.press("\x1b");
+    let next = servo(&work, &second)
+        .args(["run", "which one"])
+        .output()
+        .expect("servo runs");
+    assert!(next.status.success(), "{next:?}");
+    let listed = told(&second.requests()[3], "user").concat();
+    assert!(listed.contains(LESSON), "{listed}");
+    assert!(second.failures().is_empty(), "{:?}", second.failures());
+}
+
+/// What reads other sessions says so, and turned off it is gone.
+#[test]
+fn the_plugin_says_what_it_reads_and_can_be_off() {
+    let work = Workspace::new();
+    let mock = Mock::start(Vec::new());
+    configure(&work, &mock, &json!({}));
+    let listed = servo(&work, &mock)
+        .args(["plugin", "ls", "--json"])
+        .output()
+        .expect("servo runs");
+    let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+    let rows = listed.lines().map(|line| {
+        let row: Value = serde_json::from_str(line).expect("JSON");
+        (row["id"].clone(), row["reads_sessions"].clone())
+    });
+    let readers: Vec<Value> = rows
+        .filter(|(_, reads)| *reads == true)
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(readers, ["reflection"]);
+
+    configure(&work, &mock, &json!({"disabled": true}));
+    let mut open = terminal(&work, &mock);
+    open.wait_for("reader");
+    open.enter("/reflect");
+    open.wait_for("there is no /reflect");
+}

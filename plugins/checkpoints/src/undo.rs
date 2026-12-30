@@ -18,7 +18,7 @@ use servo_agent_sdk::{
 use crate::git::Refusal;
 use crate::hooks::{OUTSIDE_LABEL, checkout_root, ended};
 use crate::settings::ID;
-use crate::shadow::{Kind, Row, Shadow, history_was_removed, unix_now};
+use crate::shadow::{Kind, Row, Shadow, Undone, history_was_removed, unix_now};
 use crate::summary::{self, Notes};
 
 mod page;
@@ -96,6 +96,11 @@ enum Asked {
     /// What the page says is not so any more, and these are the points now.
     Moved(Points),
 }
+
+/// The kind of the `plugin.event` that says which files an undo changed.
+const UNDONE: &str = "undone";
+/// So many file names go into it.
+const FILES: usize = 200;
 
 /// `/undo` with its page up.
 struct Open<'a> {
@@ -358,9 +363,24 @@ impl SlashCommand for Undo {
         services.print(&summary::report(&row.label, &undone));
         if summary::changed_anything(&undone) {
             Notes::shared().leave(&dir, summary::note(&row.label, &undone));
+            // For whoever learns from the session: which files the owner did not want so. The
+            // undo is done, and its note does not wait for this.
+            let data = serde_json::json!({
+                "files": files_of(&undone),
+                // Then the changes an earlier undo took back are here again.
+                "of_undo": row.kind == Kind::Undo,
+            });
+            let _ = session.log_event(ID, UNDONE, data);
         }
         Ok(())
     }
+}
+
+/// The files that `undone` put back, removed ones included, and at most [`FILES`] of them.
+fn files_of(undone: &Undone) -> Vec<&str> {
+    let files = undone.changed_back.iter().chain(&undone.recreated);
+    let files = files.chain(&undone.removed).map(String::as_str);
+    files.take(FILES).collect()
 }
 
 #[cfg(test)]

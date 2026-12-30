@@ -70,6 +70,7 @@ fn asked(text: &str) -> StreamItem {
         1,
         "1970-01-01T00:00:00.000Z",
         CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             msg_id: MsgId::from(text.to_owned()),
             content: vec![ContentPart::Text {
@@ -597,6 +598,7 @@ fn steering_does_not_scroll_the_transcript() {
                 app.delivered(ticket, &Delivery::Steered(TurnId::from("t1".to_owned())));
                 seen.push(first_message(&mut app));
                 let read = CommittedPayload::UserMessage {
+                    keyed: Vec::new(),
                     typed: None,
                     msg_id: MsgId::from("steered".to_owned()),
                     content: vec![ContentPart::Text {

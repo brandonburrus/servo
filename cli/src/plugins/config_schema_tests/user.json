@@ -169,6 +169,7 @@
   "copilot": { "disabled": false },
   "workflows": { "disabled": false },
   "memory": { "disabled": false },
+  "reflection": {},
   "search": { "disabled": false },
   "automations": { "disabled": false },
   "budgeting": {

@@ -17,14 +17,14 @@ expect:
   processes:
     - exit: 0
       stdout_contains:
-        - '"enabled":true,"executors":[],"external_commands":[],"frontends":[],"hooks":[],"id":"commands","kind":"builtin","prompt_adornments":[],"prompts":[],"providers":[],"redactors":[],"required":false,"secret_stores":[],"slash_commands":["fork","rename","model","inspect","effort","provider","plugin","permissions","sandbox","storage","config","reload","update"]'
+        - '"enabled":true,"executors":[],"external_commands":[],"frontends":[],"hooks":[],"id":"commands","kind":"builtin","prompt_adornments":[],"prompts":[],"providers":[],"reads_sessions":false,"redactors":[],"required":false,"secret_stores":[],"slash_commands":["fork","rename","model","inspect","effort","provider","plugin","permissions","sandbox","storage","config","reload","update"]'
     - exit: 0
       stdout_contains:
         - '"changed":true'
         - '"enabled":false,"executors":[],"external_commands":[],"frontends":[],"hooks":[],"id":"commands"'
     - exit: 0
       stdout_contains:
-        - '"enabled":false,"executors":[],"external_commands":[],"frontends":[],"hooks":[],"id":"commands","kind":"builtin","prompt_adornments":[],"prompts":[],"providers":[],"redactors":[],"required":false,"secret_stores":[],"slash_commands":[]'
+        - '"enabled":false,"executors":[],"external_commands":[],"frontends":[],"hooks":[],"id":"commands","kind":"builtin","prompt_adornments":[],"prompts":[],"providers":[],"reads_sessions":false,"redactors":[],"required":false,"secret_stores":[],"slash_commands":[]'
     - exit: 0
       stdout_contains:
         - '"changed":true'

@@ -229,10 +229,12 @@ impl PluginSet {
         let mut contributions = Contributions::default();
         let secrets = servo_agent_sdk::SecretsSlot::new();
         let github = servo_agent_sdk::GitHubHandle::default();
+        let memories = servo_agent_sdk::MemoryHandle::default();
         let host = host
             .clone()
             .with_secrets(secrets.handle())
-            .with_github(github.clone());
+            .with_github(github.clone())
+            .with_memories(memories.clone());
         for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
             if !on {
                 if !runnable && owns_frontend(plugin.as_ref(), manifest).await {
@@ -288,6 +290,7 @@ impl PluginSet {
                 .map(|registered| registered.item_arc()),
         );
         github.provide(contributions.github_reader());
+        memories.provide(contributions.memory_store());
         let mut warnings = summary_warnings(&contributions);
         warnings.extend(builtin_warnings(&contributions));
         warnings.extend(contributions.warnings().iter().map(|warning| {

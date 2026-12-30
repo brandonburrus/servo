@@ -92,6 +92,7 @@ impl Log {
 
     pub(crate) fn said(&mut self, words: &str, steered: bool) -> &mut Self {
         self.add(CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             msg_id: MsgId::from(format!("m{}", self.events.len())),
             content: vec![ContentPart::Text {

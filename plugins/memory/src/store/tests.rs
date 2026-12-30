@@ -157,6 +157,7 @@ fn a_change_from_long_ago_is_forgotten() {
         at: now() - KEPT_S - 1,
         name: "old".into(),
         was: Some("gone".into()),
+        reflected: false,
     };
     let mut text = format!("{}\nnot a change\n", serde_json::to_string(&old).unwrap());
     text += &files::read(&folder.join(CHANGES_FILE)).unwrap().unwrap();

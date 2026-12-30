@@ -48,7 +48,7 @@ pub(crate) fn trouble(problem: &Problem) -> String {
 /// One row, and what it stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Of {
-    Waits(Waiting, Option<Entry>),
+    Waits(Box<Waiting>, Option<Entry>),
     Is(Entry, Why),
     Was(Entry),
     Orphan(Orphan),
@@ -79,7 +79,7 @@ impl Look {
         let mut all = Vec::new();
         for waiting in store.waiting()? {
             let there = entries.iter().find(|entry| entry.key == waiting.key);
-            all.push(Of::Waits(waiting, there.cloned()));
+            all.push(Of::Waits(Box::new(waiting), there.cloned()));
         }
         let count = entries.len();
         let is = entries.into_iter().zip(whys);
@@ -246,11 +246,17 @@ impl Look {
                     }));
                     self.note(&mut parts, &there.note);
                 }
+                if let Some(why) = &waiting.why {
+                    let why = self.says(&crate::note::visible(why));
+                    let why = PromptAdornmentSpan::new(why, Role::Warn);
+                    parts.push(PagePart::text(""));
+                    parts.push(PagePart::Spans { spans: vec![why] });
+                }
                 parts.push(PagePart::text(""));
                 if waiting.key.scope == Scope::Everywhere {
                     parts.push(PagePart::field("For", "every project"));
                 }
-                parts.push(PagePart::field("Asked by", By::Model.said()));
+                parts.push(PagePart::field("Asked by", waiting.by.said()));
                 if let Some(branch) = change.and_then(|note| note.branch.as_deref()) {
                     parts.push(PagePart::field("Branch", self.says(branch)));
                 }
@@ -561,9 +567,9 @@ impl Up<'_> {
             (REMOVE, Of::Is(entry, _)) => {
                 let said = format!("Removed {}, and u brings it back", entry.key.name);
                 let seen = entry.note.digest();
-                self.with(move |store| store.change(&entry.key, &Change::Remove, Some(&seen)))
+                self.with(move |store| store.drop(&entry.key, &seen))
                     .await
-                    .map(|_| said)
+                    .map(|()| said)
             }
             (UNDO, Of::Is(entry, _) | Of::Was(entry)) => {
                 let said = format!("Undid the last change to {}", entry.key.name);

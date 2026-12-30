@@ -312,6 +312,7 @@ fn the_table_says_which_column_is_empty() {
             "EXECUTORS",
             "POLICIES",
             "EXTERNAL",
+            "READS",
             "DESCRIPTION"
         ]
     );
@@ -550,6 +551,7 @@ fn a_plugin_is_listed_with_the_commands_it_registered() {
 fn a_listing_row_json_carries_every_contribution_kind() {
     let listing = PluginListing::new("alpha", "1.2.3", "test plugin")
         .with_enabled(true)
+        .with_reads_sessions(true)
         .with_contributions(
             servo_agent_sdk::PluginContributionsListing::default()
                 .with_commands(vec!["run".to_owned()])
@@ -605,6 +607,7 @@ fn a_listing_row_json_carries_every_contribution_kind() {
     assert_eq!(value["providers"], serde_json::json!(["api"]));
     assert_eq!(value["context_policies"], serde_json::json!(["policy"]));
     assert_eq!(value["external_commands"], serde_json::json!(["ext"]));
+    assert_eq!(value["reads_sessions"], true);
 }
 
 #[test]
@@ -857,6 +860,15 @@ fn the_build_links_the_auto_merge_plugin() {
     let at = |id: &str| ids.iter().position(|known| *known == id);
     let (reader, own) = (at("github"), at(servo_agent_plugin_auto_merge::ID));
     assert!(own.is_some() && reader < own, "{ids:?}");
+}
+
+/// The `reflection` plugin is linked in every build, and loads after the one that keeps memories.
+#[test]
+fn the_build_links_the_reflection_plugin() {
+    let ids = ids();
+    let at = |id: &str| ids.iter().position(|known| *known == id);
+    let (keeper, own) = (at("memory"), at(servo_agent_plugin_reflection::ID));
+    assert!(own.is_some() && keeper < own, "{ids:?}");
 }
 
 /// The `goals` plugin is linked in every build.

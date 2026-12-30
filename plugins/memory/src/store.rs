@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::PLUGIN_STATE_DIR;
+use servo_agent_sdk::{MemoryMade, MemoryProblem, PLUGIN_STATE_DIR};
 use sha2::{Digest as _, Sha256};
 
 use crate::files;
@@ -19,12 +19,17 @@ const PROJECT_FILE: &str = "project.json";
 const USED_FILE: &str = "used.json";
 const CHANGES_FILE: &str = "changes.jsonl";
 const WAITING_DIR: &str = "waiting";
+const DECLINED_FILE: &str = "declined.jsonl";
 
 /// The most notes of one project, and of all of them.
 const PROJECT_NOTES: usize = 500;
 const EVERYWHERE_NOTES: usize = 100;
 /// How long a change can be undone.
 const KEPT_S: i64 = 90 * 24 * 60 * 60;
+/// The most of reflection's changes that wait for a project.
+const REFLECTIONS_WAIT: usize = 10;
+/// The most declined changes that are kept for a project, the latest.
+const DECLINED: usize = 1_000;
 
 /// Where a note holds. The project's come first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -83,6 +88,9 @@ struct WaitingFile {
     by: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session: Option<String>,
+    /// Why the owner is asked, when no setting of theirs is the reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    why: Option<String>,
     at: i64,
 }
 
@@ -91,7 +99,33 @@ struct WaitingFile {
 pub(crate) struct Waiting {
     pub(crate) key: Key,
     pub(crate) change: Change,
+    pub(crate) by: By,
     pub(crate) session: Option<String>,
+    pub(crate) why: Option<String>,
+}
+
+/// Something that the owner undid, declined, or removed. Reflection does not say it again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Declined {
+    pub(crate) at: i64,
+    pub(crate) name: String,
+    pub(crate) about: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) details: String,
+    /// Whether it was a removal of the note that says this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) removal: bool,
+}
+
+/// What reflection wants done to a note of the project.
+#[derive(Clone, Debug)]
+pub(crate) struct Reflected<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) change: Change,
+    pub(crate) seen: Option<&'a str>,
+    pub(crate) session: String,
+    /// Whether the owner decides, and why when their setting is not the reason.
+    pub(crate) waits: Option<Option<String>>,
 }
 
 /// One line of `changes.jsonl`: what a note said before it was changed.
@@ -101,6 +135,9 @@ struct Before {
     name: String,
     /// The file that was there. `None` when there was none.
     was: Option<String>,
+    /// Whether reflection made the change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    reflected: bool,
 }
 
 /// When a note was last read and listed, in seconds since the epoch.
@@ -133,6 +170,17 @@ pub(crate) enum Problem {
 impl From<io::Error> for Problem {
     fn from(error: io::Error) -> Self {
         Self::Io(error)
+    }
+}
+
+impl From<Problem> for MemoryProblem {
+    fn from(problem: Problem) -> Self {
+        match problem {
+            Problem::Unknown | Problem::Changed(_) | Problem::NothingBefore => Self::Changed,
+            Problem::Full(..) => Self::Full,
+            Problem::NoProject => Self::Unreadable("no project is open".to_owned()),
+            Problem::Io(error) => Self::Unreadable(error.to_string()),
+        }
     }
 }
 
@@ -284,7 +332,7 @@ impl Store {
         let (folder, _lock) = self.locked(key.scope)?;
         let there = expect(&folder, key, seen)?;
         room(&folder, key, there.is_some(), change)?;
-        apply(&folder, key, change, there.as_ref())?;
+        apply(&folder, key, change, there.as_ref(), false)?;
         // This one is newer than what waited, so nobody has to decide about that.
         files::remove(&waiting_file(&folder, &key.name))?;
         Ok(there)
@@ -300,30 +348,90 @@ impl Store {
         let (folder, _lock) = self.locked(key.scope)?;
         let there = expect(&folder, key, seen)?;
         room(&folder, key, there.is_some(), change)?;
-        let (file, session) = match change {
-            Change::Save(note) => (Some(note.file()), note.session.clone()),
-            Change::Remove => (None, None),
+        let session = match change {
+            Change::Save(note) => note.session.clone(),
+            Change::Remove => None,
         };
-        let waiting = WaitingFile {
-            file,
-            by: By::Model.said().to_owned(),
-            session,
-            at: now(),
-        };
-        files::private_dir(&folder.join(WAITING_DIR))?;
-        let text = serde_json::to_string(&waiting).map_err(io::Error::other)?;
-        files::write(&waiting_file(&folder, &key.name), &format!("{text}\n"))?;
+        put_waiting(&folder, &key.name, change, By::Model, session, None)?;
         Ok(there)
+    }
+
+    /// Remove the note `key` for the owner, who then does not get it back from reflection.
+    pub(crate) fn drop(&self, key: &Key, seen: &str) -> Result<(), Problem> {
+        let (folder, _lock) = self.locked(key.scope)?;
+        let there = expect(&folder, key, Some(seen))?.ok_or(Problem::Unknown)?;
+        apply(&folder, key, &Change::Remove, Some(&there), false)?;
+        files::remove(&waiting_file(&folder, &key.name))?;
+        decline(&folder, &key.name, &there.note, false)?;
+        Ok(())
+    }
+
+    /// Make the change of a plugin that learns from sessions, or have it wait.
+    pub(crate) fn reflect(&self, wanted: &Reflected<'_>) -> Result<MemoryMade, MemoryProblem> {
+        let key = Key::new(Scope::Project, wanted.name);
+        let (folder, _lock) = self.locked(key.scope)?;
+        let there = match expect(&folder, &key, wanted.seen) {
+            Err(Problem::Changed(_)) => return Err(MemoryProblem::Changed),
+            there => there?,
+        };
+        if there.as_ref().is_some_and(|it| it.note.by == By::Owner) {
+            return Err(MemoryProblem::Owners);
+        }
+        if waiting_at(&folder, &key)?.is_some() {
+            return Err(MemoryProblem::Changed);
+        }
+        let (says, removal) = match (&wanted.change, &there) {
+            (Change::Save(note), _) => (note, false),
+            (Change::Remove, Some(there)) => (&there.note, true),
+            (Change::Remove, None) => return Err(MemoryProblem::Changed),
+        };
+        let mut declined = self.declined()?.into_iter();
+        if declined.any(|no| no.removal == removal && same_words(&no.about, &says.about)) {
+            return Err(MemoryProblem::Declined);
+        }
+        room(&folder, &key, there.is_some(), &wanted.change)?;
+        let change = match (&wanted.change, &there) {
+            (Change::Save(note), Some(there)) => Change::Save(Note {
+                important: there.note.important,
+                ..note.clone()
+            }),
+            (change, _) => change.clone(),
+        };
+        let Some(why) = &wanted.waits else {
+            apply(&folder, &key, &change, there.as_ref(), true)?;
+            return Ok(MemoryMade::Made);
+        };
+        let waiting = waiting_in(&folder, Scope::Project)?.into_iter();
+        if waiting.filter(|it| it.by == By::Reflection).count() >= REFLECTIONS_WAIT {
+            return Err(MemoryProblem::NoRoomToWait);
+        }
+        let session = Some(wanted.session.clone());
+        put_waiting(
+            &folder,
+            &key.name,
+            &change,
+            By::Reflection,
+            session,
+            why.clone(),
+        )?;
+        Ok(MemoryMade::Waits)
+    }
+
+    /// Everything that the owner undid, declined, or removed here, the latest last.
+    pub(crate) fn declined(&self) -> Result<Vec<Declined>, Problem> {
+        let mut declined = Vec::new();
+        for scope in self.scopes() {
+            declined.extend(declined_in(&self.held(scope)?)?);
+        }
+        declined.sort_by_key(|no| no.at);
+        Ok(declined)
     }
 
     /// Every change that waits for the owner.
     pub(crate) fn waiting(&self) -> Result<Vec<Waiting>, Problem> {
         let mut waiting = Vec::new();
         for scope in self.scopes() {
-            let folder = self.held(scope)?;
-            for name in names_in(&folder.join(WAITING_DIR), ".json")? {
-                waiting.extend(waiting_at(&folder, &Key::new(scope, name))?);
-            }
+            waiting.extend(waiting_in(&self.held(scope)?, scope)?);
         }
         Ok(waiting)
     }
@@ -349,7 +457,20 @@ impl Store {
                 }),
                 (change, _) => change.clone(),
             };
-            apply(&folder, key, &change, there.as_ref())?;
+            let reflected = shown.by == By::Reflection;
+            apply(&folder, key, &change, there.as_ref(), reflected)?;
+            if let Change::Save(note) = &change {
+                forgive(&folder, &note.about)?;
+            }
+        } else {
+            match &shown.change {
+                Change::Save(note) => decline(&folder, &key.name, note, false)?,
+                Change::Remove => {
+                    if let Some(there) = note_at(&folder, key)? {
+                        decline(&folder, &key.name, &there.note, true)?;
+                    }
+                }
+            }
         }
         files::remove(&waiting_file(&folder, &key.name))?;
         Ok(())
@@ -358,10 +479,22 @@ impl Store {
     /// Bring back what the last change to `key` replaced. That is a change of its own, so
     /// doing it twice changes nothing.
     pub(crate) fn undo(&self, key: &Key) -> Result<(), Problem> {
+        self.take_back(key, false)
+    }
+
+    /// Undo the last change to `key` when reflection made it.
+    pub(crate) fn undo_reflected(&self, key: &Key) -> Result<(), Problem> {
+        self.take_back(key, true)
+    }
+
+    fn take_back(&self, key: &Key, only_reflected: bool) -> Result<(), Problem> {
         let (folder, _lock) = self.locked(key.scope)?;
         let changes = changes_in(&folder)?;
         let last = changes.iter().rev().find(|change| change.name == key.name);
         let last = last.ok_or(Problem::NothingBefore)?;
+        if only_reflected && !last.reflected {
+            return Err(Problem::Changed(None));
+        }
         let there = note_at(&folder, key)?;
         let change = match &last.was {
             Some(file) => Change::Save(Note::read(file)),
@@ -369,7 +502,17 @@ impl Store {
             None => Change::Remove,
         };
         room(&folder, key, there.is_some(), &change)?;
-        apply(&folder, key, &change, there.as_ref())
+        apply(&folder, key, &change, there.as_ref(), false)?;
+        // What comes back was not wrong after all.
+        if let Change::Save(note) = &change {
+            forgive(&folder, &note.about)?;
+        }
+        match (last.reflected, &there, &change) {
+            (true, Some(there), _) => decline(&folder, &key.name, &there.note, false)?,
+            (true, None, Change::Save(note)) => decline(&folder, &key.name, note, true)?,
+            _ => {}
+        }
+        Ok(())
     }
 
     /// The names whose last change can be undone, and the notes that were removed, the last
@@ -426,8 +569,8 @@ impl Store {
         };
         let change = Change::Save(note);
         room(to, &moved, false, &change)?;
-        apply(to, &moved, &change, None)?;
-        apply(from, key, &Change::Remove, Some(&entry))?;
+        apply(to, &moved, &change, None, false)?;
+        apply(from, key, &Change::Remove, Some(&entry), false)?;
         Ok(moved)
     }
 
@@ -508,7 +651,7 @@ impl Store {
                 left += 1;
                 continue;
             }
-            apply(&folder, &entry.key, &change, None)?;
+            apply(&folder, &entry.key, &change, None, false)?;
             files::remove(&note_file(&orphan.folder, &entry.key.name))?;
         }
         Ok(left)
@@ -607,8 +750,15 @@ fn room(folder: &Path, key: &Key, replaces: bool, change: &Change) -> Result<(),
     }
 }
 
-/// Make `change` to a note that is `there` now, keeping what it said.
-fn apply(folder: &Path, key: &Key, change: &Change, there: Option<&Entry>) -> Result<(), Problem> {
+/// Make `change` to a note that is `there` now, keeping what it said and whether it was
+/// reflection.
+fn apply(
+    folder: &Path,
+    key: &Key,
+    change: &Change,
+    there: Option<&Entry>,
+    reflected: bool,
+) -> Result<(), Problem> {
     let path = note_file(folder, &key.name);
     let was = files::read(&path)?.filter(|_| there.is_some());
     if was.is_none() && matches!(change, Change::Remove) {
@@ -622,6 +772,7 @@ fn apply(folder: &Path, key: &Key, change: &Change, there: Option<&Entry>) -> Re
         at,
         name: key.name.clone(),
         was,
+        reflected,
     });
     let mut text = String::new();
     for change in &changes {
@@ -664,8 +815,100 @@ fn waiting_at(folder: &Path, key: &Key) -> Result<Option<Waiting>, Problem> {
             Some(file) => Change::Save(Note::read(file)),
             None => Change::Remove,
         },
+        by: match waiting.by == By::Reflection.word() {
+            true => By::Reflection,
+            false => By::Model,
+        },
         session: waiting.session,
+        why: waiting.why,
     }))
+}
+
+fn waiting_in(folder: &Path, scope: Scope) -> Result<Vec<Waiting>, Problem> {
+    let mut waiting = Vec::new();
+    for name in names_in(&folder.join(WAITING_DIR), ".json")? {
+        waiting.extend(waiting_at(folder, &Key::new(scope, name))?);
+    }
+    Ok(waiting)
+}
+
+/// Keep `change` to the note `name` for the owner to decide.
+fn put_waiting(
+    folder: &Path,
+    name: &str,
+    change: &Change,
+    by: By,
+    session: Option<String>,
+    why: Option<String>,
+) -> Result<(), Problem> {
+    let waiting = WaitingFile {
+        file: match change {
+            Change::Save(note) => Some(note.file()),
+            Change::Remove => None,
+        },
+        by: by.word().to_owned(),
+        session,
+        why,
+        at: now(),
+    };
+    files::private_dir(&folder.join(WAITING_DIR))?;
+    let text = serde_json::to_string(&waiting).map_err(io::Error::other)?;
+    files::write(&waiting_file(folder, name), &format!("{text}\n"))?;
+    Ok(())
+}
+
+/// What the owner said no to, the latest last. A line that nobody can read is left out.
+fn declined_in(folder: &Path) -> io::Result<Vec<Declined>> {
+    let text = files::read(&folder.join(DECLINED_FILE))?.unwrap_or_default();
+    let declined = text
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok());
+    Ok(declined.collect())
+}
+
+fn put_declined(folder: &Path, declined: &[Declined]) -> Result<(), Problem> {
+    let mut text = String::new();
+    for no in &declined[declined.len().saturating_sub(DECLINED)..] {
+        text.push_str(&serde_json::to_string(no).map_err(io::Error::other)?);
+        text.push('\n');
+    }
+    files::write(&folder.join(DECLINED_FILE), &text)?;
+    Ok(())
+}
+
+/// Note that the owner does not want what `note` says, or that it is removed.
+fn decline(folder: &Path, name: &str, note: &Note, removal: bool) -> Result<(), Problem> {
+    let mut declined = declined_in(folder)?;
+    declined.retain(|no| no.removal != removal || !same_words(&no.about, &note.about));
+    declined.push(Declined {
+        at: now(),
+        name: name.to_owned(),
+        about: note.about.clone(),
+        details: note.details.clone(),
+        removal,
+    });
+    put_declined(folder, &declined)
+}
+
+/// The owner wants a note that says `about` again.
+fn forgive(folder: &Path, about: &str) -> Result<(), Problem> {
+    let mut declined = declined_in(folder)?;
+    let before = declined.len();
+    declined.retain(|no| no.removal || !same_words(&no.about, about));
+    match declined.len() == before {
+        true => Ok(()),
+        false => put_declined(folder, &declined),
+    }
+}
+
+/// Whether two facts are said in the same words.
+fn same_words(one: &str, other: &str) -> bool {
+    let words = |text: &str| {
+        let words = text.split(|c: char| !c.is_alphanumeric());
+        let words = words.filter(|word| !word.is_empty());
+        words.map(str::to_lowercase).collect::<Vec<_>>()
+    };
+    words(one) == words(other)
 }
 
 #[cfg(test)]

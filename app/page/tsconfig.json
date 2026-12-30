@@ -13,7 +13,7 @@
     "skipLibCheck": true,
     "noEmit": true,
     "types": ["vite/client"],
-    "paths": { "servo-protocol": ["../../clients/typescript/servo-protocol.ts"] }
+    "paths": { "servo-protocol": ["./src/servo-protocol.ts"] }
   },
   "include": ["src"]
 }

@@ -17,10 +17,10 @@ export default defineConfig({
   resolve: {
     alias: {
       highlighter: here("src/design/highlight.js"),
-      "servo-protocol": here("../../clients/typescript/servo-protocol.ts"),
+      "servo-protocol": here("src/servo-protocol.ts"),
     },
   },
-  server: { fs: { allow: [here("../..")] }, port: 5199, strictPort: true },
+  server: { port: 5199, strictPort: true },
   build: { target: "safari26", assetsInlineLimit: 0, chunkSizeWarningLimit: 2000 },
   test: { include: ["test/*.test.ts"] },
 } as never);

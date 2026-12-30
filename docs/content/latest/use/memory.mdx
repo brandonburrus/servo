@@ -81,6 +81,26 @@ The model's changes then wait, and the line under the prompt says how many do, s
 `2 memories to approve, review them with /memory`. In `/memory`, `Enter` approves the selected one and
 `d` declines it. Until you decide, no session gets the new note.
 
+## Learn from finished sessions
+
+Servo can read a session again after you are done with it and save what would have made it go better: a
+correction you typed, a fact you told the model, or a command that only worked another way. This is called
+reflection, and it is off until you turn it on:
+
+1. Run `/reflect setup`.
+2. Select `Reflection`, press `Enter`, and choose `On`.
+3. Look at `Model` and `Most it costs a day`. Your sessions are sent to a model, by default one of
+   the provider they ran on, for at most $1 a day.
+
+From then on Servo reads a session once nothing has happened in it for three hours. It does this in the
+background while you work on something else, and says nothing about it.
+
+Run `/reflect` to see what it saved and the words of yours that led to it. Press `u` to undo one, and it
+isn't saved again. What only the model said, or what may weaken security, waits for you in `/memory`. To have
+every change wait, set `approve` to `reflection`, or to `both` for the model's changes too.
+
+See [the reflection plugin](/reference/built-in-plugins/reflection/) for what is read and what is never sent.
+
 ## What a memory can't do
 
 A memory is a note that may be out of date. The model is told to check it before relying on it, and it
@@ -104,6 +124,7 @@ any. The notes stay on disk and are back when you enable the plugin.
 - A new session starts with one line for each note of its project, and those for every project.
 - `/memory` edits, removes, moves, and undoes them.
 - `approve` has the model's changes wait for you.
+- `/reflect setup` lets Servo learn from finished sessions. It is off at first.
 - What a whole team needs belongs in `AGENTS.md`.
 
 ## Next

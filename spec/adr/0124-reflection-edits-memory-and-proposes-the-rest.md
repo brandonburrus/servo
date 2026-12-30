@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 **Date**: 2026-12-27
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md), [ADR-0109](0109-an-edit-in-an-app-keeps-trust.md)
+**Amended by**: [ADR-0159](0159-reflection-runs-by-itself-and-is-set-up-on-a-page.md)
 
 ## Context
 
