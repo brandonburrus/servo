@@ -1,0 +1,46 @@
+---
+type: Technical Spec
+title: Critic
+description: "The planned critic: a read-only agent on a model from another company that looks for problems in a plan or a change when the owner asks."
+tags: [spec, tech, agents, plugins]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
+---
+
+# Critic
+
+**Status**: Proposed at the lowest priority (P5), nothing built · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F218`) · **Builds on**: [Subagents](subagents.md)
+
+A model rarely finds its own mistakes. One from another company makes different ones, so it is worth asking before a plan is followed or a change is pushed. Today the owner can do
+that with an agent definition of their own. This ships one.
+
+```
+/critique [what to look at]
+```
+
+Without words it looks at the last plan or answer, and the changes of the session.
+
+- **It is an agent**, with a definition named `critic` that is built in: `read_only`, no agents of its own, at most 20 requests. A definition of the owner with that name wins.
+- **Its model** is `agents.critic_model`. Only the owner's own config sets it, never a project's. Without one, the first use asks: it proposes the default model of another provider that is set up, names the company
+  that would get the code, and keeps the answer. With only one maker it says so and offers the session's own model.
+- **Only the owner starts it.** The definition is not in the list that the model reads, so it costs nothing until it is used.
+- **It gets** the task in the owner's words, what to look at, and the project. It doesn't get the conversation, which would bring the same assumptions along.
+- **Its answer** comes back as [every agent's result](subagents.md#results). The session's model says which points it accepts, and changes nothing until the owner says so.
+
+The proposed text of the definition, all of it new:
+
+```text
+Look for what is wrong with this work before it is relied on. Read the code it touches.
+Report only problems that would change what someone does next: what breaks, where, and how
+to check it. Put what blocks the work first. If you find nothing that matters, say so in
+one line. Don't praise, don't restate the work, and don't suggest style.
+```
+
+**It needs a sandbox** that enforces `read_only`, as every read-only agent does, so today it works on macOS only and is refused elsewhere with the reason.
+
+**It changes a rule.** [Subagents](subagents.md) leaves built-in agents out, because they would steer how the owner works. This one does nothing until the owner calls it, and that line changes when this is approved.
+
+**Left out**: starting by itself after a plan or an edit, several critics at once, and a model that steps into a running turn.
+
+**Tests**: two makers, one maker, a configured model without a key, the owner's own `critic`, no changes to look at, an attempt to write.

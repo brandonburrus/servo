@@ -163,27 +163,10 @@ Servo warns you and names the file it left out.
 
 ## Use agents from other tools
 
-Servo finds the agents you wrote for Claude Code, Gemini, OpenCode, or Copilot. It
-reads the `agents/` folders under `.agents`, `.claude`, `.gemini`, `.opencode`,
-`.github`, and `.copilot`, both in the project and in your home directory.
-
-Their `skills` setting works here as it does there. Two others need a look:
-
-- `tools` does nothing in Servo, because it lists another program's tools. An agent
-  that could only read there can write here until you add `read_only: true`.
-- `model` may hold a short name such as `sonnet`. Servo refuses to start the agent
-  until your config says which model that is:
-
-```jsonc title="~/.servo/config.json"
-{
-  "agents": {
-    "models": { "sonnet": "anthropic/claude-sonnet-5-6" }
-  }
-}
-```
-
-Servo ignores the settings it has no use for. It also ignores files in these folders
-that are not agents, such as notes.
+Servo also finds the agents you wrote for Claude Code, Gemini, OpenCode, or Copilot. Before
+you use one, add `read_only: true` if it should not write, because Servo ignores its `tools`
+list. [Working with Other Harnesses](/docs/use/other-harnesses/#use-agents-from-other-tools)
+lists the folders and how to map a model name such as `sonnet`.
 
 ## Run an agent from a script
 

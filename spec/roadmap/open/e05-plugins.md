@@ -56,3 +56,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S932** — Measure false and missed lessons with evals on long sessions that hold hidden instructions, before `reflection.auto` is released.
 - [ ] **F176 — Loops (deferred)** (M20) (P4)
   - [ ] **S800** — Parked by the owner on 2026-12-28, until a use turns up that nothing else covers. Looking at something again after a while is `wake --in` (`F206`), work that comes back every day is an automation (`F100`), and work that goes on until it is done is a goal (`F175`). What would be left is repeating a prompt in one conversation, which grows with each round.
+- [ ] **F220 — Project files of other harnesses (proposed)** (M20) (P3) (after `F48`) ([spec](../../tech/other-harnesses.md#project-files))
+  - [ ] **S1037** — Read `.claude/CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.override.md`, and `.claude/rules/**/*.md` with `paths`, by the rules that context files have.
+  - [ ] **S1038** — Put the files that `@path` names in a context file into the prompt, inside the workspace only, and name to the model each one that was not read.
+  - [ ] **S1039** — Load agents from `.cursor/agents`, commands from `.claude/commands`, and servers from `.cursor/mcp.json`, each behind the project's trust.
+  - [ ] **S1040** — Copy the ignored files that a trusted project's `.worktreeinclude` lists into each new worktree, and leave them out of what keeps an unused one.
+- [ ] **F218 — Critic (proposed)** (M21) (P5) (after `F54`) ([spec](../../tech/critic.md))
+  - [ ] **S1041** — Look for problems in a plan or a change with `/critique`, in a read-only agent on a model from another company, which only the owner starts.

@@ -25,3 +25,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F130 — Bedrock and Vertex sign-in** (M21) (P5) (after `F9`)
   - [ ] **S535** — Sign in to Amazon Bedrock with AWS credentials.
   - [ ] **S536** — Sign in to Google Vertex AI with Google Cloud credentials.
+- [ ] **F219 — ChatGPT plans (proposed)** (M20) (P3) (after `F103`) ([spec](../../tech/chatgpt-plans.md))
+  - [ ] **S1048** — Settle whether OpenAI's terms cover Servo's license. The owner decides whether and how to ask.
+  - [ ] **S1049** — Sign in with a ChatGPT plan from `/provider add`, keep the tokens in the keychain, and renew them without two sessions colliding (after `S1048`).
+  - [ ] **S1050** — Say what the plan can't do: refuse the fields and the cost limit that don't work, report a used-up plan with its reset time, and ask once before work in the background (after `S1049`).
