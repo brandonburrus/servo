@@ -86,7 +86,7 @@ pub use workspaces::{
     FileEntry, FileList, FileToAttach, FilesChanged, FindFiles, FindReferences, FolderList,
     FolderRoot, FoundFiles, ListFiles, ListFolders, ListPulls, ListWorkspaces, ListedFolder,
     NoPulls, OpenFolder, PullState, ReadFile, SetWorkspace, WatchFiles, Workspace, Workspaces,
-    WorkspacesChanged,
+    WorkspacesChanged, WriteFile, WrittenFile,
 };
 
 /// The version of this protocol, which is apart from that of the session connection. It moves
@@ -213,6 +213,7 @@ methods! {
         ListFiles => "files.list" -> FileList,
         FindFiles => "files.find" -> FoundFiles,
         ReadFile => "files.read" -> FileContent,
+        WriteFile => "files.write" -> WrittenFile,
         AttachFile => "files.attach" -> FileToAttach,
         WatchFiles => "files.watch" -> EmptyResult,
         ListSettings => "config.list" -> Settings,

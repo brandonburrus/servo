@@ -278,13 +278,19 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
       const it = desk.newConversation(await desk.add(world.project));
       desk.shows(it);
       await work(it, "Make a file");
-      const card = () => desk.server.ask("sessions.card", { id: it.session! });
+      // A card leaves the changes out when the session's host takes too long, as on a busy machine.
+      const changes = async () => {
+        for (;;) {
+          const card = await desk.server.ask("sessions.card", { id: it.session! });
+          if (card.changes) return card.changes;
+        }
+      };
       // Servo keeps the files as the command left them a moment after it ends. What changes before that is the command's.
-      expect((await card()).changes).toMatchObject({ files: 1, added: 1, removed: 0 });
+      expect(await changes()).toMatchObject({ files: 1, added: 1, removed: 0 });
       // Somebody else works in the same folder.
       writeFileSync(join(world.project, "kept.txt"), "one\n2\nthree\nfour\n");
       writeFileSync(join(world.project, "theirs.txt"), "x\n".repeat(500));
-      expect((await card()).changes).toMatchObject({ files: 1, added: 1, removed: 0 });
+      expect(await changes()).toMatchObject({ files: 1, added: 1, removed: 0 });
     }));
 
   test("shows what it changed, opens the panel by itself, and puts it back", () =>

@@ -1,4 +1,4 @@
-//! The files of a project, for an app that shows them. It writes nothing.
+//! The files of a project, for an app that shows them and saves what its owner edits.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -7,7 +7,7 @@ use std::time::Duration;
 use servo_agent_core::browse::Stamp;
 use servo_agent_sdk::protocol::rpc::{
     AttachFile, FileContent, FileList, FileToAttach, FilesChanged, FindFiles, FoundFiles,
-    ListFiles, ReadFile, WatchFiles,
+    ListFiles, ReadFile, WatchFiles, WriteFile, WrittenFile,
 };
 use servo_agent_sdk::{EmptyResult, Error};
 use tokio::task::JoinHandle;
@@ -78,6 +78,16 @@ pub(super) async fn find(app: Arc<App>, asked: FindFiles) -> Result<FoundFiles> 
 pub(super) async fn read(app: Arc<App>, asked: ReadFile) -> Result<FileContent> {
     let places = Arc::clone(&app.places);
     beside(move || Ok(places.browse(&asked.root)?.read(&asked.path)?)).await
+}
+
+pub(super) async fn write(app: Arc<App>, asked: WriteFile) -> Result<WrittenFile> {
+    let places = Arc::clone(&app.places);
+    beside(move || {
+        let browse = places.browse(&asked.root)?;
+        let hash = browse.write(&asked.path, &asked.text, asked.sha256.as_deref())?;
+        Ok(WrittenFile::new(hash))
+    })
+    .await
 }
 
 pub(super) async fn attach(app: Arc<App>, asked: AttachFile) -> Result<FileToAttach> {

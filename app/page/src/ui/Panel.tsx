@@ -7,6 +7,7 @@ import { Agents, liveCount } from "./Agents";
 import { Changes } from "./Changes";
 import { Files } from "./Files";
 import { Icon, Line, Ui } from "./icons";
+import { SidePane } from "./Side";
 
 /** `least` is what the owner can make it. In a small window it is `small`, whatever they chose. */
 const WIDTH = { usual: 620, least: 400, small: 360 };
@@ -20,8 +21,9 @@ const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33
 const ICONS = { Files: "files", Changes: "file-diff", Agents: "diamond" } as const satisfies Record<Tab, string>;
 
 /** The side panel, which can also take the whole window. The conversation keeps its place under it. */
-export function Panel({ at, place, host, isOpen, isWide, hasSide, opensFormatted, flipWide, hide }: {
-  at: Conversation; place: Place; host: Host; isOpen: boolean; isWide: boolean; hasSide: boolean; opensFormatted: boolean; flipWide: () => void; hide: () => void;
+export function Panel({ at, place, host, isOpen, isCovered, isWide, hasSide, opensFormatted, flipWide, hide }: {
+  /** `isCovered` says that a side question stands over it, or in its place. */
+  at: Conversation; place: Place; host: Host; isOpen: boolean; isCovered: boolean; isWide: boolean; hasSide: boolean; opensFormatted: boolean; flipWide: () => void; hide: () => void;
 }) {
   const own = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("panel")) || null);
@@ -49,16 +51,19 @@ export function Panel({ at, place, host, isOpen, isWide, hasSide, opensFormatted
   };
   const left = width === null ? SIDEBAR + TALK.usual : (hasSide ? SIDEBAR : 0) + TALK.least;
   const wideName = isWide ? "Back to the conversation" : "Review in the whole window";
+  const usual = `min(${width ?? WIDTH.usual}px, max(${WIDTH.small}px, 100vw - ${left}px))`;
+  const whole = `calc(100vw - ${hasSide ? 288 : 16}px)`;
   return (
+    <>
     <div
       ref={own} className={`slot panel ${isOpen ? "" : "shut"} ${isWide ? "wide" : ""}`}
-      style={{ flex: "none", position: "relative", "--pw": `min(${width ?? WIDTH.usual}px, max(${WIDTH.small}px, 100vw - ${left}px))` } as React.CSSProperties}
+      style={{ flex: "none", position: "relative", "--pw": usual } as React.CSSProperties}
     >
       <aside
-        className="pane" aria-label="Side panel" inert={!isOpen}
+        className={`pane ${isCovered ? "hid" : ""}`} aria-label="Side panel" inert={!isOpen || isCovered}
         style={{
           position: "absolute", top: 8, bottom: 8, right: 8, boxSizing: "border-box", borderRadius: "var(--corner)",
-          width: isWide ? `calc(100vw - ${hasSide ? 288 : 16}px)` : "calc(var(--pw) - 8px)", display: "flex", flexDirection: "column", overflow: "hidden",
+          width: isWide ? whole : "calc(var(--pw) - 8px)", display: "flex", flexDirection: "column", overflow: "hidden",
         }}
       >
         {wasOpen.current && (
@@ -87,11 +92,14 @@ export function Panel({ at, place, host, isOpen, isWide, hasSide, opensFormatted
           </>
         )}
       </aside>
-      {isOpen && !isWide && <div className="grip" onPointerDown={drag} onDoubleClick={() => {
+      {isOpen && !isWide && !isCovered && <div className="grip" onPointerDown={drag} onDoubleClick={() => {
         localStorage.removeItem("panel");
         setWidth(null);
       }} />}
     </div>
+    <div className={`slot asp ${isCovered && !isOpen ? "on" : ""}`} aria-hidden />
+    <SidePane at={at} isFirst={isOpen && isWide && !hasSide} width={!isOpen ? "min(420px, calc(100% - 16px))" : isWide ? whole : `calc(${usual} - 8px)`} />
+    </>
   );
 }
 

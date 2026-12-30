@@ -40,11 +40,13 @@ export interface Mark {
 }
 
 /** Files in their folders. The changes, the files of a project, and a pull request show one. */
-export function Tree({ nodes, chosen, isAbove, choose, fold, markOf }: {
+export function Tree({ nodes, chosen, isAbove, choose, fold, markOf, isUnsaved }: {
   /** Over the lines, where there is no room beside them. */
   isAbove: boolean;
   nodes: Node[]; chosen: string | null; choose: (path: string) => void; fold: (folder: string) => void;
   markOf: (node: Node) => Mark | null;
+  /** Whether the owner typed something in it that is not saved. */
+  isUnsaved?: (node: Node) => boolean;
 }) {
   return (
     <div className={`scroll fl ${isAbove ? "above" : "beside"}`} role="group" aria-label="List of files">
@@ -65,6 +67,7 @@ export function Tree({ nodes, chosen, isAbove, choose, fold, markOf }: {
             <span className="cut nn">{spelled(it.name)}</span>
             {!!mark?.counts?.added && <span className="na" style={{ color: "var(--ok)" }}>+{mark.counts.added.toLocaleString()}</span>}
             {!!mark?.counts?.removed && <span className="na" style={{ color: "var(--bad)" }}>−{mark.counts.removed.toLocaleString()}</span>}
+            {isUnsaved?.(it) && <span className="unsv" role="img" aria-label="Not saved" title="Not saved" />}
             {mark && <span className="nm2" style={{ color: mark.color }} title={mark.title}>{mark.letter}</span>}
           </button>
         );

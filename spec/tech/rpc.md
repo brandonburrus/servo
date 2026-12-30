@@ -227,7 +227,7 @@ A workspace is such a `root` with what the owner calls it.
 
 ### About files
 
-These read a workspace for the owner, also before a session exists. They ask no trust,
+These read a workspace for the owner, and save what they edit in it, also before a session exists. They ask no trust,
 because nothing of the project runs or reaches a model.
 
 | Method | Params | Answer |
@@ -238,15 +238,16 @@ because nothing of the project runs or reaches a model.
 | `files.find` | `root`, `text` | At most 100 `paths` that match, best first, without hidden and ignored ones |
 | `files.attach` | `folder`, `path` | A file for a message, as `name`, `path`, and the `content` that `files.read` has. The path is absolute, begins with `~/`, or starts at `folder`, where the session works or would. It answers for any file that its owner names, since the app is theirs, but not for one that [may not be read](terminal-attachments.md#which-paths-may-be-read), and it opens nothing else to the app. A text from outside the folder goes with a message as [lines](terminal-attachments.md#lines-of-a-file), because a session reads none from there. `path` is from the folder on when the file is in it |
 | `files.read` | `root`, `path` | `kind` and `bytes`. For a `text`, UTF-8 of at most 4 MiB, also `text`, `lines`, and `sha256`. For a `picture` of at most 32 MiB, `data_b64`, `media_type`, and `sha256`. Else it is `large` or `other` |
+| `files.write` | `root`, `path`, `text` of at most 4 MiB, `sha256?` | Saves what the owner edited and answers its new `sha256`. The one given is that of the text that was edited: when the file has another by now, it stays as it is and the answer is `changed`. Without one there may be no file yet. The whole text takes the place of the file at once, with the same permissions |
 | `files.watch` | `root`, `paths`, the open folders and file, at most 200. Each call replaces the last | Then `files.changed` with those that changed, within a second. No `paths` ends it |
 
 - **`root` has to be the root of a listed workspace, a folder from `folders.open`, or a worktree of
   either.** A worktree counts only when its own `.git` points back at the repository, since a
   repository can name any folder as its worktree. Any other is refused with `denied`.
-- **Nothing outside `root` is read.** All four open each folder on the way, from the top of the disk, one at a time and
+- **Nothing outside `root` is read or written.** All of them open each folder on the way, from the top of the disk, one at a time and
   through no link. A link is listed and not followed.
 - **What an attachment [may not name](terminal-attachments.md#which-paths-may-be-read) is `denied`** and
-  cannot be read here either. The opened file is what is checked. Without a session the list is that of
+  cannot be read or written here either. The opened file is what is checked. Without a session the list is that of
   the owner's config, with the project's own `sandbox.read_deny` added, which can only deny more. When that config cannot be
   read, nothing of the project can.
 - **No `git` runs**, since a repository's config can name a program for it to start. Servo reads the

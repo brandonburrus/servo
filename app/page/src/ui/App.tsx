@@ -58,10 +58,12 @@ export function App({ desk, place, looks, shellAnswered }: {
   const at = useSyncExternalStore(place.subscribe, () => place.conversation);
   const project = useSyncExternalStore(place.subscribe, () => place.project);
   const hasPanel = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at?.isPanelOpen);
+  const hasQuestion = useSyncExternalStore(at ? at.slash.subscribe : nobody, () => !!at?.slash.isSideOpen);
+  const isBeside = hasPanel || hasQuestion;
   const [isWide, setWide] = useState(false);
-  const drawn = useRef({ at, hasPanel });
-  if (drawn.current.at === at && drawn.current.hasPanel !== hasPanel) before.current ??= places();
-  drawn.current = { at, hasPanel };
+  const drawn = useRef({ at, isBeside });
+  if (drawn.current.at === at && drawn.current.isBeside !== isBeside) before.current ??= places();
+  drawn.current = { at, isBeside };
   const panelIs = (is: boolean, tab: Tab | null = null) => {
     place.conversation?.showPanel(is, tab);
     if (!is) setWide(false);
@@ -70,7 +72,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   useLayoutEffect(() => {
     if (before.current) slip(before.current);
     before.current = null;
-  }, [isShut, hasPanel]);
+  }, [isShut, isBeside]);
   const hasBegun = useRef(false);
 
   useEffect(() => {
@@ -116,7 +118,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       if (name === "undo" || name === "redo") {
         // The menu takes the key, and the message field keeps its own steps.
         const at = document.activeElement;
-        if (at?.matches(".mdin")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
+        if (at?.matches(".mdin,.cm-content")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
         else document.execCommand(name);
       } else if (!looks.zoom(name)) acts[name]?.();
     });
@@ -171,7 +173,7 @@ export function App({ desk, place, looks, shellAnswered }: {
               />
               {at && (
                 <Panel
-                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} isWide={isOver} hasSide={hasSide} opensFormatted={look.markdown !== "source"}
+                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} isCovered={hasQuestion} isWide={isOver} hasSide={hasSide} opensFormatted={look.markdown !== "source"}
                   flipWide={() => setWide(!isWide)} hide={() => panelIs(false)}
                 />
               )}
@@ -206,10 +208,13 @@ function findText(at: Conversation | null) {
   at.find.open(lastInView(), picked.length < 200 && !picked.includes("\n") ? picked : "");
 }
 
-/** What Escape closes in the side panel, before it gets to the message field: the picked lines, then the whole window. */
+/** What Escape closes beside the conversation, before it gets to the message field: a side question, the picked lines, then the whole window. */
 function inPanel(): HTMLElement | null {
   const panel = document.querySelector<HTMLElement>(".slot.panel:not(.shut)");
   const focus = document.activeElement;
+  const question = document.querySelector<HTMLElement>(".aside.on");
+  // A dialog over it and the list of the message field close first.
+  if (question && !document.querySelector("dialog[open],.lst.open")) return question.querySelector<HTMLElement>("[data-hide]");
   const isWide = !!panel?.matches(".wide");
   // The field of a comment closes itself first.
   if (!panel || focus?.matches(".selbar input") || !(isWide || panel.contains(focus))) return null;

@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import type { Branches } from "./branches";
-import { Diff, type Picked, languageOf } from "./diff";
+import type { Picked } from "./diff";
+import { type Edit, Edits } from "./edits";
 import { bytesOf } from "./pictures";
 import { destination } from "./rich";
 import { Problem, type Server } from "./server";
@@ -9,7 +10,7 @@ import { type Node, inOrder } from "./tree";
 
 /** What stands beside the tree. */
 export type Content =
-  | { is: "text"; diff: Diff; text: string }
+  | { is: "text"; edit: Edit; text: string }
   | { is: "picture"; url: string }
   | { is: "words"; text: string }
   | { is: "failed"; problem: Problem };
@@ -74,7 +75,7 @@ function pictureOf(it: Servo.FileContent, path: string): string | null {
   return data === null ? null : URL.createObjectURL(new Blob([data], { type }));
 }
 
-/** The files of the folder that a session works in, as the side panel shows them. It only reads. */
+/** The files of the folder that a session works in, as the side panel shows them and the owner edits them. */
 export class Files extends Store {
   /** The top of the tree, once that is known. */
   root: string | null = null;
@@ -100,7 +101,11 @@ export class Files extends Store {
   private hash: string | null = null;
   private watched = "";
 
-  constructor(private readonly server: () => Server, private readonly branches: Branches) {
+  constructor(
+    private readonly server: () => Server, private readonly branches: Branches, readonly edits = new Edits(server),
+    /** Whether Servo can be who changes a file now. */
+    private readonly isAtWork = () => false,
+  ) {
     super();
   }
 
@@ -174,11 +179,28 @@ export class Files extends Store {
   }
 
   private forget() {
+    this.leave();
     this.path = null;
     this.content = null;
     this.contentPath = null;
     this.picked = null;
     this.hash = null;
+  }
+
+  private leave() {
+    const { content } = this;
+    // The editor is gone a moment later.
+    if (content?.is === "text") setTimeout(() => this.content !== content && this.edits.leave(content.edit.root, content.edit.path), 1000);
+  }
+
+  /** Take what the disk has in the place of unsaved text. */
+  useTheirs() {
+    if (this.content?.is !== "text") return;
+    const { edit } = this.content;
+    if (edit.theirs?.text != null) return edit.useTheirs();
+    this.edits.drop(edit);
+    this.hash = null;
+    void this.show();
   }
 
   /** A file to begin with: what the project says of itself, or else its first one. */
@@ -272,22 +294,29 @@ export class Files extends Store {
   }
 
   /** Read the chosen file. What is the same as before stays, with the lines that are picked. */
-  private async show() {
+  private async show(): Promise<void> {
     const mine = (this.contentOf += 1);
     const { path, root } = this;
     if (path === null || root === null) return;
     let next: Content;
     let hash: string | null = null;
+    const steps = this.edits.of(root, path)?.steps;
     try {
       const it = await this.server().ask("files.read", { root, path });
       hash = it.sha256 ?? null;
-      if (mine !== this.contentOf || (hash !== null && hash === this.hash)) return;
-      next = contentOf(it, path);
+      if (mine !== this.contentOf) return;
+      // What was read can be older than what was saved meanwhile.
+      if (steps !== undefined && this.edits.of(root, path)?.steps !== steps) return this.show();
+      if (hash !== null && hash === this.hash && (this.content?.is !== "text" || this.content.edit.hash === hash)) return;
+      next = it.kind === "text" ? { is: "text", text: it.text ?? "", edit: this.edits.read(root, path, it.text ?? "", hash, this.isAtWork()) } : contentOf(it);
     } catch (error) {
       const problem = Problem.of(error);
       if (mine !== this.contentOf || problem.code === "gone") return;
-      next = { is: "failed", problem };
+      const edit = problem.code === "not_found" ? this.edits.gone(root, path, this.isAtWork()) : null;
+      next = edit ? { is: "text", text: "", edit } : { is: "failed", problem };
     }
+    if (this.contentPath !== path) this.leave();
+    if (next.is === "text") next.edit.isAtWork = this.isAtWork;
     const old = this.content;
     this.content = next;
     this.contentPath = path;
@@ -325,10 +354,8 @@ export class Files extends Store {
   }
 }
 
-function contentOf(it: Servo.FileContent, path: string): Content {
+function contentOf(it: Servo.FileContent): Content {
   switch (it.kind) {
-    case "text":
-      return it.text ? { is: "text", text: it.text, diff: Diff.whole(it.text, languageOf(path)) } : { is: "words", text: "This file is empty." };
     case "picture":
       return { is: "picture", url: URL.createObjectURL(new Blob([bytesOf(it.data_b64 ?? "")], { type: it.media_type ?? "" })) };
     case "large": return { is: "words", text: "This file is too large to show here." };

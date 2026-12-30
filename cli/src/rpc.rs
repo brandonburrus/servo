@@ -63,7 +63,7 @@ use servo_agent_sdk::protocol::rpc::{
     SearchSessions, SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWorkspace,
     SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StopSession, SwitchBranch,
     TakeFork, TellOwner, TestProvider, TrustFolder, UnsetSetting, UntakeFork, WatchFiles,
-    WatchSessions, Welcome, WriteAgent,
+    WatchSessions, Welcome, WriteAgent, WriteFile,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -405,6 +405,7 @@ impl App {
             ListFiles::METHOD => self.run(id, params, files::list),
             FindFiles::METHOD => self.run(id, params, files::find),
             ReadFile::METHOD => self.run(id, params, files::read),
+            WriteFile::METHOD => self.run(id, params, files::write),
             AttachFile::METHOD => self.run(id, params, files::attach),
             WatchFiles::METHOD => self.run(id, params, files::watch),
             ReadAppSettings::METHOD => self.run(id, params, settings::app),

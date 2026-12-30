@@ -10027,6 +10027,27 @@ export interface WriteAgent {
   worktree?: boolean;
 }
 
+/** Save a text that the owner edited in an app. */
+export interface WriteFile {
+  /** As `ListFiles::path`. */
+  path: string;
+  /** As `ListFiles::root`. */
+  root: string;
+  /**
+   * The `FileContent::sha256` of what the owner edited. A file that is another one by now is
+   * left as it is. Without it there may be no file yet.
+   */
+  sha256?: string | null;
+  /** All of the text, at most 4 MiB. */
+  text: string;
+}
+
+/** A file that was saved. */
+export interface WrittenFile {
+  /** As `FileContent::sha256`, for the next time that it is saved. */
+  sha256: string;
+}
+
 /** What an app asks `servo rpc`. */
 export interface AppCalls {
   "agents.delete": { params: DeleteAgent; reply: EmptyResult };
@@ -10044,6 +10065,7 @@ export interface AppCalls {
   "files.list": { params: ListFiles; reply: FileList };
   "files.read": { params: ReadFile; reply: FileContent };
   "files.watch": { params: WatchFiles; reply: EmptyResult };
+  "files.write": { params: WriteFile; reply: WrittenFile };
   "folders.list": { params: ListFolders; reply: FolderList };
   "folders.open": { params: OpenFolder; reply: FolderRoot };
   "folders.trust": { params: TrustFolder; reply: FolderTrust };

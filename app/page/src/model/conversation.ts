@@ -107,7 +107,7 @@ export class Conversation extends Store {
   };
   readonly changes = new Changes(this.inSession);
   readonly branches = new Branches((method, params) => this.server.ask(method, params as Servo.ListBranches & Servo.SwitchBranch), () => this.cwd);
-  readonly files = new Files(() => this.server, this.branches);
+  readonly files: Files;
   agents: Servo.AgentInfo[] = [];
   readonly jobs = new Jobs(this.inSession);
   /** For the conversation of an agent, the session that has it, and what that calls it. */
@@ -185,6 +185,7 @@ export class Conversation extends Store {
   private constructor(private readonly desk: Desk, public cwd: string, public root: string) {
     super();
     this.draft = "";
+    this.files = new Files(() => this.server, this.branches, desk.edits, () => this.isWorking);
   }
 
   static fresh(root: string, desk: Desk): Conversation {

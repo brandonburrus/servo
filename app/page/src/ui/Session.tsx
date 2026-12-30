@@ -437,7 +437,7 @@ function Plus({ at, field }: { at: Conversation; field: React.RefObject<FieldHan
     { name: "Mention a file or agent", icon: "at-sign", act: type(`${draft}${space}@`) },
     { name: "Use a skill", icon: "book-open", act: type("/"), isOff: !isFree },
     { name: "Run a shell command", icon: "square-terminal", act: type("!"), isOff: !isFree },
-    { name: "Ask a side question", icon: "message-circle-question-mark", act: type("/btw "), isOff: !isFree },
+    { name: "Ask a side question", icon: "message-circle-question-mark", act: () => at.slash.showSide(), isOff: at.isBlank },
   ];
   const items = at.inside ? all.filter((it) => it.icon === "at-sign") : all;
   return (
