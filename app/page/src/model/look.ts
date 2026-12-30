@@ -104,6 +104,11 @@ export class Looks extends Store {
     super();
   }
 
+  /** A browser has a zoom of its own. */
+  get hasZoom() {
+    return !this.host.isAway;
+  }
+
   /** It is known before anything is drawn, so nothing changes its look at the start. */
   async start() {
     this.now = await this.host.look((look) => {

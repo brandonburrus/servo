@@ -6,6 +6,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import shutil
 import tarfile
 import tempfile
@@ -42,6 +43,22 @@ class FilesTestCase(unittest.TestCase):
 
     def first_archive(self) -> Path:
         return self.dist / assets.archive_names(VERSION)[0]
+
+
+class VersionTests(FilesTestCase):
+    def version(self, ref_type: str, ref: str) -> str:
+        (self.scratch / "Cargo.toml").write_text('[workspace.package]\nversion = "1.2.3"\n')
+        run = {"GITHUB_REF_TYPE": ref_type, "GITHUB_REF_NAME": ref}
+        with mock.patch.dict(os.environ, run):
+            return assets.workspace_version(self.scratch)
+
+    def test_a_branch_builds_the_version_of_the_workspace(self) -> None:
+        self.assertEqual(self.version("branch", "release/v9.9.9"), VERSION)
+
+    def test_a_tag_is_named_after_the_version(self) -> None:
+        self.assertEqual(self.version("tag", "v1.2.3"), VERSION)
+        with self.assertRaisesRegex(assets.AssetError, "the tag is v1.2.4"):
+            self.version("tag", "v1.2.4")
 
 
 class PackTests(FilesTestCase):

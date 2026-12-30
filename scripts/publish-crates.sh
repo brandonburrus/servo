@@ -7,8 +7,9 @@
 # of its jobs ran it with `--preflight` on the same commit. Reruns are safe: a
 # version already in the sparse index is skipped, and each new version is waited
 # on before the next dependent crate is published. Every published crate is
-# packaged before the first upload, and also compiled from its package unless
-# `--ci` is given, because the preflight did it.
+# packaged before the first upload, and also checked from its package
+# (scripts/check-packages.py) unless `--ci` is given, because the preflight did it.
+# `--preflight 1/3` checks a third of the crates, so that three machines can share them.
 #
 # A crate that crates.io has never seen stops `--ci` and `--preflight`, because
 # trusted publishing can only add a version to a crate that exists.
@@ -19,13 +20,15 @@ ALLOW_DIRTY=0
 LIST_ONLY=0
 PREFLIGHT_ONLY=0
 CI_RUN=0
+PART=1/1
 for argument in "$@"; do
   case "$argument" in
+    [1-9]/[1-9]) PART="$argument" ;;
     --allow-dirty) ALLOW_DIRTY=1 ;;
     --list) LIST_ONLY=1 ;;
     --preflight) PREFLIGHT_ONLY=1 ;;
     --ci) CI_RUN=1 ;;
-    *) echo "usage: publish-crates.sh [--allow-dirty] [--list | --preflight | --ci]" >&2; exit 2 ;;
+    *) echo "usage: publish-crates.sh [--allow-dirty] [--list | --preflight [PART/PARTS] | --ci]" >&2; exit 2 ;;
   esac
 done
 
@@ -62,10 +65,9 @@ if [ "$LIST_ONLY" -eq 1 ]; then
   exit 0
 fi
 
-preflight=(cargo package --workspace --locked)
+preflight=(cargo package --workspace --locked --no-verify)
 publish_flags=(--locked)
 if [ "$CI_RUN" -eq 1 ]; then
-  preflight+=(--no-verify)
   publish_flags+=(--no-verify)
 fi
 if [ "$ALLOW_DIRTY" -eq 1 ]; then
@@ -220,6 +222,14 @@ fi
 
 echo "packaging the published crates before upload"
 "${preflight[@]}"
+if [ "$CI_RUN" -eq 0 ]; then
+  packaged=()
+  for crate in "${CRATES[@]}"; do
+    packaged+=("$crate@$(package_version "$crate")")
+  done
+  target="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])' <<<"$METADATA")"
+  python3 scripts/check-packages.py "$target/package" "$PART" "${packaged[@]}"
+fi
 if [ "$PREFLIGHT_ONLY" -eq 1 ]; then
   exit 0
 fi

@@ -100,6 +100,10 @@ pub const SESSION_TMP_DIR: &str = "tmp";
 
 /// What the browser of the Mac app keeps, such as sign-ins.
 pub const BROWSER_DIR: &str = "browser";
+/// Who is signed in to the web interface.
+pub const WEB_DIR: &str = "web";
+/// The ports that the web interface was at, in [`WEB_DIR`].
+pub const WEB_PORTS_FILE: &str = "ports.json";
 
 /// Session index file.
 pub const META_FILE: &str = "meta.json";
@@ -139,6 +143,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     AUTOMATIONS_CHECKS,
     PACKAGES_DATA_DIR,
     BROWSER_DIR,
+    WEB_DIR,
 ];
 
 /// Entries under the servo home that a sandboxed command can read and never write, whatever it

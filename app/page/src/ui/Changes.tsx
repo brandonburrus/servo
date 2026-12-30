@@ -122,7 +122,7 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
             }}
             edit={(path) => {
               const whole = placeOf(path);
-              return whole ? () => host.edit(whole) : null;
+              return whole && !host.isAway ? () => host.edit(whole) : null;
             }}
             choose={(path) => it.choose(path)} fold={(folder) => it.fold(folder)} markOf={markOf}
           />}

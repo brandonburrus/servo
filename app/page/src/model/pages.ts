@@ -2,7 +2,8 @@ import type * as Servo from "servo-protocol";
 import { type Look, type LookChange, OWN_FONT, POINTS, SYSTEM_FONTS, faceOf, solidOf } from "./look";
 import { type Listing, choicesOf, usable } from "./listing";
 import { type Rule, type RuleKind, Settings } from "./settings";
-import { MODES, cost, effortName } from "./words";
+import type { Browsers } from "./browsers";
+import { MODES, ago, cost, effortName } from "./words";
 
 export interface Choice extends Listing {
   provider?: string;
@@ -42,6 +43,7 @@ export interface Row {
   bad?: string | undefined;
   provider?: string;
   isCode?: boolean;
+  icon?: "app-window" | "lock-keyhole";
   text?: string | undefined;
   isTextBad?: boolean;
   control?: Control;
@@ -61,6 +63,8 @@ export interface Adding {
 export interface Group {
   name: string;
   rows: Row[];
+  /** What there is to know about all of it, below. */
+  note?: string;
   /** It shows how the fonts look. */
   isSample?: boolean;
   adding?: Adding;
@@ -70,12 +74,12 @@ export interface Page {
   name: string;
   /** Its logo stands in the place of an icon. */
   logo?: string;
-  icon: "settings" | "palette" | "bell" | "brain-cog" | "graph-star" | "shield" | "wallet";
+  icon: "settings" | "palette" | "bell" | "brain-cog" | "graph-star" | "shield" | "wallet" | "globe";
   groups: Group[];
 }
-export type PageId = "general" | "look" | "notices" | "models" | "providers" | "permissions" | "budgets" | "github";
+export type PageId = "general" | "look" | "notices" | "browsers" | "models" | "providers" | "permissions" | "budgets" | "github";
 /** What a page is asked for with, and the page it is. One provider's own page is `provider/<name>`. */
-export const PAGES: readonly PageId[] = ["general", "look", "notices", "models", "providers", "permissions", "budgets", "github"];
+export const PAGES: readonly PageId[] = ["general", "look", "notices", "browsers", "models", "providers", "permissions", "budgets", "github"];
 
 const RULES: Choice[] = [
   { id: "allow", name: "Allow" }, { id: "ask", name: "Ask" }, { id: "deny", name: "Deny" },
@@ -285,12 +289,12 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         font("code", "mono", "Code", "Lists fixed-width fonts only"), size("codeSize", "Code size", "In files, changes and commands"),
       ],
     },
-    {
+    ...(it.host.isAway ? [] : [{
       name: "Window", rows: [{
         id: "solid", label: "Background", help: "How solid the windows are. At 0 the desktop shows through",
         control: { is: "range", at: solidOf(look), from: 0, to: 100, set: (solid) => prefer({ solid }) },
       }],
-    },
+    } satisfies Group]),
     {
       name: "Message field", rows: [{
         id: "lights", label: "Lights on its edge", help: "They move while there is text, and faster while Servo works",
@@ -348,6 +352,10 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
       } satisfies Row],
     }] : []),
   ];
+
+  // Browsers
+
+  const browsers = it.browsers ? browserGroups(it.browsers) : null;
 
   // Models
 
@@ -526,6 +534,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     { id: "general", name: "General", icon: "settings", groups: general },
     { id: "look", name: "Appearance", icon: "palette", groups: appearance },
     { id: "notices", name: "Notifications", icon: "bell", groups: notices },
+    ...(browsers ? [{ id: "browsers", name: "Browsers", icon: "globe", groups: browsers } satisfies Page] : []),
     { id: "models", name: "Models", icon: "brain-cog", groups: modelRows },
     { id: "providers", name: "Providers", icon: "graph-star", groups: providers },
     { id: "permissions", name: "Permissions", icon: "shield", groups: permissions },
@@ -534,6 +543,43 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     {
       id: "github", name: "GitHub", icon: "settings", logo: "GitHub",
       groups: [{ name: "", rows: [{ id: "github", label: "Account", help: "Sign in, and which repositories Servo can see", act: { name: "Show", go: "github" } }] }],
+    },
+  ];
+}
+
+/** Who is signed in to the web interface, and how another one gets in. */
+export function browserGroups(it: Browsers): Group[] {
+  const { now, link, problem } = it;
+  if (!now) return problem ? [{ name: "", rows: [{ id: "browsers", label: "Signed in", bad: problem.message }] }] : [];
+  const [address, code] = link?.split("/#") ?? [];
+  return [
+    {
+      name: "Signed in", note: "Forgetting a browser also signs out those that it let in.",
+      rows: now.browsers.map((one) => ({
+        id: `browser/${one.id}`, label: one.name, icon: "app-window",
+        help: [hostOf(one.address), one.is_here ? "now" : ago(one.seen * 1000).replace(/\d+.$/, "$& ago"), one.by && `let in by ${one.by}`].filter(Boolean).join(", "),
+        ...(one.is_own ? { text: "This browser" } : { act: { name: "Forget", run: () => void it.forget(one.id) } }),
+      })),
+    },
+    {
+      name: "Another browser",
+      rows: [
+        {
+          id: "link", label: "Link for another browser", help: "Works once, for 5 minutes", bad: problem?.message,
+          act: { name: link ? "Hide link" : "Show link", run: () => void it.asksLink() },
+        },
+        ...(link ? [{
+          id: "code", label: link, isCode: true,
+          help: `Or open ${hostOf(address)} there and type ${code}. Only one browser can use it. Show it to nobody else.`,
+        }] : []),
+      ],
+    },
+    {
+      name: "Access password",
+      rows: [{
+        id: "password", label: now.password ? "Set" : "Not set", icon: "lock-keyhole",
+        help: "Asked after a new link, and after 12 hours away. Change it with servo web password",
+      }],
     },
   ];
 }

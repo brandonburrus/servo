@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import unittest
@@ -27,6 +29,9 @@ if arguments[0] == "metadata":
     raise SystemExit
 with (state / "calls").open("a") as calls:
     calls.write(" ".join(arguments) + "\\n")
+broken = state / "broken"
+if arguments[0] == "check" and broken.exists() and broken.read_text() == arguments[-1]:
+    raise SystemExit(101)
 if arguments[0] == "publish":
     failures = state / "failures"
     left = failures.read_text().splitlines() if failures.exists() else []
@@ -71,6 +76,7 @@ class PublishCrates(unittest.TestCase):
             "packages": packages,
             "workspace_members": [entry["id"] for entry in packages],
             "workspace_root": "/work",
+            "target_directory": str(self.state),
         }
         (self.state / "metadata.json").write_text(json.dumps(metadata))
         tools = self.state / "tools"
@@ -121,6 +127,14 @@ class PublishCrates(unittest.TestCase):
             check=False,
         )
 
+    def pack(self, *crates: str) -> None:
+        """What `cargo package` writes, which the stand-in does not."""
+        (self.state / "package").mkdir()
+        for crate in crates:
+            with tarfile.open(self.state / "package" / f"{crate}-0.2.0.crate", "w:gz") as archive:
+                member = tarfile.TarInfo(f"{crate}-0.2.0/Cargo.toml")
+                archive.addfile(member, io.BytesIO())
+
     def calls(self, verb: str) -> list[str]:
         calls = self.state / "calls"
         lines = calls.read_text().splitlines() if calls.exists() else []
@@ -162,11 +176,44 @@ class PublishCrates(unittest.TestCase):
                 self.assertIn("no crate named: alpha-cli", result.stderr)
                 self.assertEqual(self.calls("p"), [])
 
-    def test_the_preflight_compiles_and_uploads_nothing(self) -> None:
+    def test_the_preflight_checks_each_package_and_uploads_nothing(self) -> None:
         self.known("alpha-sdk", "alpha-cli")
+        self.pack("alpha-sdk", "alpha-cli")
         result = self.run_script("--preflight")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls("p"), ["package --workspace --locked --exclude alpha-tests"])
+        self.assertEqual(
+            self.calls("p"), ["package --workspace --locked --no-verify --exclude alpha-tests"]
+        )
+        self.assertEqual(
+            self.calls("check"),
+            ["check --quiet --package alpha-sdk", "check --quiet --package alpha-cli"],
+        )
+        workspace = (self.state / "check-packages" / "Cargo.toml").read_text()
+        self.assertIn('members = ["alpha-sdk-0.2.0", "alpha-cli-0.2.0"]', workspace)
+        self.assertIn('alpha-sdk = { path = "alpha-sdk-0.2.0" }', workspace)
+
+    def test_machines_share_the_packages(self) -> None:
+        self.known("alpha-sdk", "alpha-cli")
+        self.pack("alpha-sdk", "alpha-cli")
+        self.assertEqual(self.run_script("--preflight", "1/2").returncode, 0)
+        self.assertEqual(self.calls("check"), ["check --quiet --package alpha-sdk"])
+        self.assertEqual(self.run_script("--preflight", "2/2").returncode, 0)
+        self.assertEqual(self.calls("check")[1:], ["check --quiet --package alpha-cli"])
+        self.assertEqual(self.run_script("--preflight", "3/2").returncode, 1)
+
+    def test_a_package_that_is_missing_or_does_not_compile_fails(self) -> None:
+        self.known("alpha-sdk", "alpha-cli")
+        self.pack("alpha-sdk")
+        result = self.run_script("--preflight")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("alpha-cli-0.2.0.crate is missing", result.stderr)
+        (self.state / "package" / "alpha-sdk-0.2.0.crate").unlink()
+        (self.state / "package").rmdir()
+        self.pack("alpha-sdk", "alpha-cli")
+        (self.state / "broken").write_text("alpha-sdk")
+        result = self.run_script("--preflight")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("from their package: alpha-sdk\n", result.stderr)
 
     def test_it_waits_when_versions_come_too_fast(self) -> None:
         self.known("alpha-sdk", "alpha-cli")

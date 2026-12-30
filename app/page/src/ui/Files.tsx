@@ -127,7 +127,7 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
               const inside = at.pathIn(`${it.root}/${path}`);
               return inside ? () => at.attach([{ path: inside }]) : null;
             }}
-            edit={(path) => () => host.edit(`${it.root}/${path}`)}
+            edit={(path) => (host.isAway ? null : () => host.edit(`${it.root}/${path}`))}
             choose={(path) => it.choose(path)} keep={(path) => it.keep(path)} fold={(folder) => void it.fold(folder)} markOf={markOf} isUnsaved={(node) => (node.kind === "folder" ? node.isShut && edits.hasStuck(it.root, node.path) : edits.isStuck(it.root, node.path))}
             search={{ of: it.search, withIgnored, ...(repository && !showsIgnored ? { showIgnored: () => flipIgnored(true) } : {}) }}
           />}

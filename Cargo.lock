@@ -3948,6 +3948,7 @@ dependencies = [
  "servo-agent-plugin-secrets",
  "servo-agent-plugin-skills",
  "servo-agent-plugin-voice",
+ "servo-agent-plugin-web",
  "servo-agent-plugin-workflows",
  "servo-agent-plugin-worktree",
  "servo-agent-sdk",
@@ -4427,6 +4428,21 @@ dependencies = [
 [[package]]
 name = "servo-agent-plugin-web"
 version = "0.27.0"
+dependencies = [
+ "axum",
+ "flate2",
+ "futures",
+ "getrandom 0.4.4",
+ "ring",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tokio-util",
+]
 
 [[package]]
 name = "servo-agent-plugin-workflows"

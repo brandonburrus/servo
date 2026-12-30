@@ -1,5 +1,6 @@
 import { Problem } from "../model/server";
 import type * as Servo from "servo-protocol";
+import type { Given } from "../model/attach";
 import type { Chromium } from "../model/browser/views";
 import type { Host, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
@@ -190,7 +191,7 @@ export class SceneHost implements Host {
   async copiedFiles() {
     return [];
   }
-  drops(_: (paths: string[]) => void, over: (isOver: boolean) => void) {
+  drops(_: (files: Given[]) => void, over: (isOver: boolean) => void) {
     (window as { drag?: unknown }).drag = over;
     return () => {};
   }

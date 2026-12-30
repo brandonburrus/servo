@@ -81,7 +81,7 @@ sessions, the newest first, and tries at most six. A session is read when all of
 }
 ```
 
-Until the feature is released, this stands under [`experimental`](config.md#experimental-settings), and `/reflect setup` writes it there. These and `reflection.disabled` are user-only, and as with the
+`/reflect setup` writes these. They stand at the root of the file, and the docs call reflection experimental while it is off by default. These and `reflection.disabled` are user-only, and as with the
 [reviewer](auto-permissions.md#the-reviewing-model) a project's `model.*` does not count here. What a pass costs is recorded with the purpose `reflection` and shown by `/usage` for all sessions.
 
 `day_cost` counts everything of the day in UTC, over all running Servos and projects. It does not count toward the limit of any session. **The most that a whole pass can cost has to fit in what is left before anything is

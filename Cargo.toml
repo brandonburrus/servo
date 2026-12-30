@@ -84,6 +84,7 @@ servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.27.0" }
 servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.27.0" }
 servo-agent-plugin-skills = { path = "plugins/skills", version = "0.27.0" }
 servo-agent-plugin-voice = { path = "plugins/voice", version = "0.27.0" }
+servo-agent-plugin-web = { path = "plugins/web", version = "0.27.0" }
 servo-agent-plugin-workflows = { path = "plugins/workflows", version = "0.27.0" }
 servo-agent-plugin-worktree = { path = "plugins/worktree", version = "0.27.0" }
 
@@ -233,6 +234,8 @@ schemars = { version = "1.2", default-features = false, features = ["derive", "s
 # Compares the dispatcher token without an early return, so the comparison cannot
 # be timed to recover a prefix.
 subtle = { version = "2", default-features = false }
+# Checks the signature of a browser that opens the web interface. TLS brings it already.
+ring = "0.17"
 # Fenced code in a reply is highlighted. `regex-fancy` is the pure-Rust engine:
 # `onig` would mean a C library in the build, which the musl target and
 # `unsafe_code` both refuse. `default-syntaxes` and `default-themes` bring the
