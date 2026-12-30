@@ -45,6 +45,9 @@ each surface does is in `spec/tech/surfaces.md`.
   a file removed any later is that one's.
 - **A host has no standard error once it is ready.** What must be seen after that goes
   over the connection, or to the diagnostic log.
+- **A host has no child before it has left its login** (`src/login.rs`, joined in `serve`). On a
+  Linux that ends the programs of who logs out it moves to the owner's service manager, and a
+  child that it had by then would stay behind and end.
 - **A host that starts for a run answers once the task is in the log** (`src/host/run.rs`).
   Until then its standard error is that of `servo run -d`, which has no limit on the wait:
   the owner may have to unlock the keychain. The key is read before anything is recorded

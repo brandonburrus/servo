@@ -52,7 +52,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S753** — Release a `.deb` for both processors with each version, with Chromium's sandbox working on current Ubuntu.
   - [ ] **S754** — Update the app after the administrator's password, through a small program that takes nothing from the owner's side, and refuse a release whose Electron is no longer maintained.
   - [ ] **S755** — Give each page and panel a view with its own proxy, and prove it with the frame's test.
-  - [ ] **S814** — Keep a session working after its owner logs out of a system that ends their programs (`KillUserProcesses`), by starting its host with `systemd-run --user --scope`, and have `servo doctor` say when `loginctl enable-linger` is missing. It waits for nothing in the app and can be done first ([spec](../../tech/detached-sessions.md#platform-notes)).
+  - [x] **S814** — Keep a session working after its owner logs out of a system that ends their programs (`KillUserProcesses`), by moving its host to their service manager, and have `servo doctor` say when `loginctl enable-linger` is missing ([spec](../../tech/detached-sessions.md#platform-notes)).
 - [ ] **F161 — Windows app** (M21) (P5) (after `F160`, `F41`)
   - [ ] **S731** — Offer the same app on Windows, once Servo runs there.
 - [ ] **F68 — Canvases and pages** (M17) (P3) (after `F66`, `F71`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md))
