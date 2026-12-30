@@ -46,7 +46,14 @@ async function isLevel(name: string, isOpen = false) {
   expect(await page.run(crooked), name).toEqual([]);
   expect(await page.run(unlike), name).toEqual([]);
   // What is open lies over the others, as it should.
-  if (!isOpen) expect(await page.run(covered), name).toEqual([]);
+  if (isOpen) return;
+  let found = await page.run(covered);
+  // The side panel opens by itself once changes are found, which can be between the last look and this one.
+  while (found.length && (await page.run(slides)) && Date.now() < giveUp) {
+    await wait(50);
+    found = await page.run(covered);
+  }
+  expect(found, name).toEqual([]);
 }
 
 test("the conversation, in every state", async () => {
