@@ -17,11 +17,11 @@ site's theme: `<name>-light.mp4` and `<name>-dark.mp4`. The posters and captions
 
 ## Add or change a video
 
-1. Make both files small. Git keeps every edition for good, and the docs refuse a file
+1. Make both files 4:3, the shape of the player, and small. The first ones are 1600 by 1200. Git keeps every edition for good, and the docs refuse a file
    over 2 MB:
 
    ```sh
-   ffmpeg -i in.mp4 -c:v libx264 -preset veryslow -tune animation -crf 28 -g 300 \
+   ffmpeg -i in.mp4 -c:v libx264 -preset veryslow -tune animation -crf 28 -g 300 -refs 4 -level 4.1 \
      -pix_fmt yuv420p -c:a aac -b:a 48k -ac 1 -movflags +faststart <name>-light.mp4
    ```
 
