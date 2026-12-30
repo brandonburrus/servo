@@ -97,8 +97,8 @@ header>.narrow{display:none!important}
 .sets .none{margin:40px auto;color:var(--dim)}
 /* The first start, as the design's `desk.css` has it. */
 .sv{--card:rgba(255,255,255,.06)}.sv.light{--card:rgba(255,255,255,.6)}
-.setup{flex:1;min-width:0;overflow-y:auto;scrollbar-width:none;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:calc(var(--strip) - 4px) minmax(max-content,1fr) max-content}
-.steps{display:flex;align-items:center;gap:7px;font-size:14px;line-height:20px;height:calc(var(--strip) - 4px);padding:0 20px 0 26px}.steps button:disabled{opacity:1}
+.setup{flex:1;min-width:0;overflow-y:auto;scrollbar-width:none;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:max(var(--strip) - 4px,30px) minmax(max-content,1fr) max-content}
+.steps{display:flex;align-items:center;gap:7px;font-size:14px;line-height:20px;height:max(var(--strip) - 4px,30px);padding:0 20px 0 26px}.steps button:disabled{opacity:1}
 .steps [aria-current]{color:var(--ink)!important;font-weight:600!important}
 .big1{margin:0;font-size:28px;line-height:36px;font-weight:700;letter-spacing:-.01em;text-wrap:balance}.lead{margin:10px 0 0;font-size:15px;line-height:23px;color:var(--dim);text-wrap:balance}
 .pick1{display:flex!important;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 14px!important;box-sizing:border-box;border-radius:14px;background:var(--card)!important;text-align:left;transition:background-color calc(var(--t)*90ms) linear}.pick1:hover{background:var(--hov)!important}.pick1.on{box-shadow:inset 0 0 0 2px var(--accent)}
@@ -125,7 +125,7 @@ header>.narrow{display:none!important}
 .half{flex:1;min-width:0;overflow-x:auto;overflow-y:hidden}.half.after{border-left:1px solid var(--hair)}
 .ln.gap{color:var(--dim);cursor:default;background:var(--well)}.ln.gap .n{cursor:default}.ln.gap .n:hover{color:var(--dim)}
 .ln.gap.more{width:100%;box-sizing:border-box;height:21px;border-radius:0;text-align:left;cursor:pointer;background:color-mix(in srgb,var(--c2) 13%,transparent)}.ln.gap.more:hover,.ln.gap.more:focus-visible{color:var(--ink);background:color-mix(in srgb,var(--c2) 22%,transparent)}
-.unfl{position:sticky;left:0;display:flex;min-width:0;max-width:100%}.unfl .n{display:flex!important;align-items:center;justify-content:flex-end;cursor:pointer!important;color:inherit!important}.unfl .fn{margin-left:1.5em;opacity:.75}
+.unfl{position:sticky;left:0;display:flex;min-width:0;max-width:100%}.unfl .n{display:flex!important;align-items:center;justify-content:flex-end;cursor:pointer!important;color:inherit!important}.unfl>*{white-space:nowrap}.unfl>:not(.fn){flex:none}.unfl .fn{min-width:0;margin-left:1.5em;opacity:.75}
 .ln.lack{height:21px;background:var(--well);opacity:.6;cursor:default}
 .ln .n{height:21px;padding:0;user-select:none;-webkit-user-select:none}
 .ln{-webkit-user-select:none}.ln.s{box-shadow:none}
@@ -173,7 +173,13 @@ span.tx.why:hover{background:none}
 /* Quiet text nears the ink as the window's ground goes away. From its usual ground on it is as drawn. */
 .sv{--fades:calc((1 - min(1,var(--ba)/.45))*70%);--dim:color-mix(in srgb,var(--ink) var(--fades),#aaa6b2)}.sv.light{--dim:color-mix(in srgb,var(--ink) var(--fades),#655f66)}
 /* The window's own buttons don't zoom: they start 26 points from the left, their middle is 30 from the top,
-   and what is beside them starts at 90. So the strip that they are in is 60 points high at any zoom, as far as what else is in it has room. */
-.sv{--strip:max(60px/var(--zoom),46px)}
+   and what is beside them starts at 90. So the strip that they are in is 60 points high at any zoom,
+   and what else is in it grows with the zoom only as far as it has room there. */
+.sv{--strip:calc(60px/var(--zoom));--clear:max(90px/var(--zoom) - 8px,12px)}
+.strip>:is(.ib,.cap,.segs,.tx,nav,.br,h2){zoom:min(1,1.125/var(--zoom),(60/var(--zoom) - 16)/32)}
+/* macOS takes the buttons away in full screen, and the shell says so. */
+.full .tls{display:none}.full .sv{--clear:12px}
 .tls{display:flex;flex:none;width:max(90px/var(--zoom) - 38px,0px);height:0;align-items:center;gap:calc(8px/var(--zoom))}
 .tls .tl{flex:none;width:calc(12px/var(--zoom));height:calc(12px/var(--zoom));position:relative;left:calc(26px/var(--zoom) - 26px)}
+/* `.crumb` says how it is laid out, which would keep the project's name in a narrow conversation, where the title needs the room. */
+@container (max-width:520px){.crumb.hide-s{display:none!important}}

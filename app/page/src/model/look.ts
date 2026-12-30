@@ -44,8 +44,8 @@ export const SYSTEM_FONTS = { text: ["New York", "San Francisco"], code: ["SF Mo
 export const faceOf = (family: string, kind: "text" | "code") =>
   `${SYSTEM[family] ?? JSON.stringify(family)},${kind === "text" ? "system-ui,sans-serif" : "ui-monospace,monospace"}`;
 
-/** With glass behind it the window shows more of the desktop. */
-export const solidOf = (look: Look) => look.solid ?? (look.glass ? 45 : 80);
+/** By itself the window shows only a little of the desktop, as the owner chose. */
+export const solidOf = (look: Look) => look.solid ?? 95;
 
 /** A window without any ground at all would let clicks through to what is behind it. */
 const LEAST = 0.03;
