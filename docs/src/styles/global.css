@@ -3183,13 +3183,13 @@ html:not([data-theme='dark']) .doc-video-poster--dark {
   font-variant-numeric: tabular-nums;
 }
 
-.doc-video-note {
+.doc-video .doc-video-note {
   margin: 10px 0 0;
   color: var(--dim);
   font-size: 0.92rem;
 }
 
-.doc-video-note:empty {
+.doc-video .doc-video-note:empty {
   display: none;
 }
 

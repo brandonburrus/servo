@@ -46,6 +46,7 @@ async function download(commit, file, { fetch = globalThis.fetch, wait = 1000 } 
   const url = `https://raw.githubusercontent.com/${REPOSITORY}/${commit}/${file}`;
   for (let attempt = 1; ; attempt += 1) {
     let problem;
+    let last = attempt === ATTEMPTS;
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
       if (response.ok) return Buffer.from(await response.arrayBuffer());
@@ -54,8 +55,10 @@ async function download(commit, file, { fetch = globalThis.fetch, wait = 1000 } 
     } catch (error) {
       if (error.message.startsWith('commit ')) throw error;
       problem = error.cause?.code ?? error.message;
+      // One wait is enough to know that a network answers nothing.
+      last ||= error.name === 'TimeoutError';
     }
-    if (attempt === ATTEMPTS) throw new Unreachable(`cannot download ${file} (${problem})`);
+    if (last) throw new Unreachable(`cannot download ${file} (${problem})`);
     await new Promise((done) => setTimeout(done, wait * attempt));
   }
 }
