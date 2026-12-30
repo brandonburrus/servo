@@ -205,7 +205,7 @@ span.tx.why:hover{background:none}
 /* Replies are as bright as the owner's messages. */
 .p,.md{color:var(--ink)}
 /* The buttons over the conversation have a soft ground without a rim, so that the message field stands out. */
-header .glass:is(.cap,.br){background:var(--msg);box-shadow:none}header button.br:is(:hover,.on){background:var(--fill)}
+header .glass:is(.cap,.br){background:var(--msg);box-shadow:none}header button.br:is(:hover,.on,[aria-expanded=true]){background:var(--fill)}
 /* The time takes its room from a session's name only while it shows. */
 .rw .tm{display:none}.rw .tm.on,.rw:hover .tm,.rw .row:focus-visible .tm{display:block}
 /* In the sidebar icons start at 10 and names at 35, also while a name is typed. */
