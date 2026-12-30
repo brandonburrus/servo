@@ -58,7 +58,7 @@ const opened = (replies: Reply[], run: (it: Opened) => Promise<void>, mode = "al
 
 describe.skipIf(!SERVO)("the quick window", { timeout: 30_000 }, () => {
   test("starts a session behind the window, and leaves what is typed there alone", () =>
-    opened([{ text: "Made.", pause: 0.3 }, { text: "More." }], async ({ desk, host, place, panel, fresh }) => {
+    opened([{ text: "Made.", pause: 0.5 }, { text: "More." }], async ({ desk, host, place, panel, fresh }) => {
       const before = place.conversation;
       before?.write("Half a thought");
       expect(await panel.send("Make a thing", fresh)).toBeNull();
