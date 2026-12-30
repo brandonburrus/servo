@@ -1,6 +1,7 @@
 import { isNaming } from "./NameField";
 import type * as Servo from "servo-protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { commandOffers, commandsSource, drawingOf, valuesSource } from "../model/commands";
 import { type Conversation, otherWay } from "../model/conversation";
 import type { Desk } from "../model/desk";
@@ -408,6 +409,7 @@ function pastes(at: Conversation, desk: Desk, data: DataTransfer): boolean {
 /** What can be added to a message, or started from here. */
 function Plus({ at, field }: { at: Conversation; field: React.RefObject<FieldHandle | null> }) {
   const [isOpen, setOpen] = useState(false);
+  const own = useRef<HTMLSpanElement>(null);
   const { draft } = at;
   // A command and a shell line begin a message, so they are only offered for an empty one.
   const isFree = !draft.trim();
@@ -423,8 +425,12 @@ function Plus({ at, field }: { at: Conversation; field: React.RefObject<FieldHan
   const items = at.inside ? all.filter((it) => it.icon === "at-sign") : all;
   return (
     <>
-      {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setOpen(false)} />}
-      <span className="plus">
+      {/* Glass keeps what is fixed inside of itself, so the veil is beside the field and not in it. */}
+      {isOpen && createPortal(
+        <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setOpen(false)} />,
+        own.current!.closest(".col")!,
+      )}
+      <span ref={own} className="plus">
         <button type="button" className={`ib rd ${isOpen ? "on" : ""}`} aria-label="Add to the message" title="Add to the message" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}><Icon of="PLUS" /></button>
         <div className={`glass pop bl ${isOpen ? "on" : ""}`} role="group" aria-label="Add to the message" inert={!isOpen}>
           {items.map((it) => (

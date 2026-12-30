@@ -167,6 +167,8 @@ export class Desk extends Store implements Listener {
 
   isReady() {
     if (this.server.state.is === "ready") setHome(this.server.state.welcome.user_home ?? "");
+    // The owner chose these before. Servo only knows those that a session worked in.
+    for (const path of this.own.roots) this.server.call("folders.open", { path }, () => {});
     void this.list();
     this.readSettings();
     for (const it of this.recent) {
@@ -375,10 +377,10 @@ export class Desk extends Store implements Listener {
 
   /** Say what is different about a session before Servo lists it again. */
   marks(id: string, change: Partial<Servo.SessionRow>) {
+    if (typeof change.title === "string") this.conversations.get(id)?.named(change.title);
     const row = this.rows.get(id);
     if (!row) return;
     this.rows.set(id, { ...row, ...change });
-    if (typeof change.title === "string") this.conversations.get(id)?.named(change.title);
     this.regroup();
   }
   /** It is deleted. */
