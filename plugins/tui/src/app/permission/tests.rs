@@ -546,6 +546,7 @@ fn an_approval_comes_first_then_a_permission_then_an_owner_question() {
         own_words: false,
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
+        agent: None,
     }));
     drawn(&mut app, 80, 24);
     type_in(&mut app, "servo");
@@ -1740,4 +1741,102 @@ fn an_agents_question_outlives_the_turn() {
     app.apply(Asking::by_agent("perm_1", "1", "make a").event());
     app.drop_call_permissions();
     assert_eq!(app.agents_asking(), 1);
+}
+
+/// What agent `agent` asks in its call `call`, which is no permission.
+fn agents_question(id: &str, agent: &str, call: &str, question: &str) -> StreamItem {
+    event(CommittedPayload::QuestionRequested {
+        question_id: QuestionId::from(id),
+        call_id: format!("{agent}/{call}").as_str().into(),
+        question: question.to_owned(),
+        title: Some("Web search is paused".to_owned()),
+        choices: vec!["Set up a search service".to_owned(), "Continue".to_owned()],
+        multiple: false,
+        allow_blank: false,
+        own_words: false,
+        look: servo_agent_sdk::QuestionLook::default(),
+        page: None,
+        agent: Some(AskingAgent::new(agent, "researcher")),
+    })
+}
+
+fn settle_question(app: &mut App) {
+    let question = app.question.as_mut().expect("a question");
+    question.standing.stand();
+}
+
+fn question_on_screen(app: &App) -> Option<&str> {
+    app.question.as_ref().map(|question| question.id.as_str())
+}
+
+/// It waits as a permission question of an agent does, and among those in their order.
+#[test]
+fn what_an_agent_asks_waits_for_the_prompt_field_too() {
+    let mut app = app();
+    type_in(&mut app, "hi");
+    app.apply(agents_question("q_1", "2", "call_1", "Go on?"));
+    let screen = drawn(&mut app, 110, 24);
+    assert_eq!(question_on_screen(&app), None);
+    assert!(screen.contains("1 agent needs you"), "{screen}");
+    assert!(screen.contains("Ctrl+Y Answer"), "{screen}");
+    app.apply(Asking::by_agent("perm_1", "3", "make b").event());
+    let screen = drawn(&mut app, 110, 24);
+    assert!(screen.contains("2 agents need you"), "{screen}");
+
+    assert_eq!(ctrl(&mut app, 'y'), Action::None);
+    let screen = drawn(&mut app, 110, 24);
+    assert_eq!(question_on_screen(&app), Some("q_1"));
+    assert!(screen.contains("Agent:   2 researcher"), "{screen}");
+    settle_question(&mut app);
+    assert!(matches!(
+        press(&mut app, KeyCode::Enter),
+        Action::ResolveQuestion(..)
+    ));
+
+    // The next step of the same call comes at once, before what waits.
+    app.apply(agents_question("q_2", "2", "call_1", "Which one?"));
+    drawn(&mut app, 110, 24);
+    assert_eq!(question_on_screen(&app), Some("q_2"));
+    app.apply(agents_question("q_3", "4", "call_1", "Go on?"));
+    settle_question(&mut app);
+    press(&mut app, KeyCode::Enter);
+    drawn(&mut app, 110, 24);
+    assert_eq!(on_screen(&app), Some("make b"));
+    assert_eq!(question_on_screen(&app), None);
+    assert_eq!(app.input.text(), "hi");
+}
+
+/// Its turn is not the one on screen, so neither that turn's end nor stopping the agent's
+/// command takes the other down.
+#[test]
+fn an_agents_question_and_the_turn_leave_each_other_alone() {
+    let mut app = app();
+    app.apply(turn_started("turn_1"));
+    app.apply(agents_question("q_1", "2", "call_1", "Go on?"));
+    drawn(&mut app, 80, 24);
+    assert_eq!(question_on_screen(&app), Some("q_1"));
+    app.apply(turn_finished("turn_1"));
+    assert_eq!(question_on_screen(&app), Some("q_1"));
+
+    app.status = crate::app::Status::Working;
+    assert_eq!(
+        ctrl(&mut app, 'c'),
+        Action::ResolveQuestion("q_1".into(), servo_agent_sdk::QuestionReply::Cancelled)
+    );
+    assert!(app.status.busy());
+    assert_eq!(app.agents_asking(), 0);
+}
+
+#[test]
+fn a_settled_question_of_an_agent_is_taken_down_while_it_waits() {
+    let mut app = app();
+    type_in(&mut app, "x");
+    app.apply(agents_question("q_1", "2", "call_1", "Go on?"));
+    app.apply(event(CommittedPayload::QuestionResolved {
+        question_id: "q_1".into(),
+        outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
+    }));
+    assert!(app.agent_asks.is_empty());
+    let screen = drawn(&mut app, 80, 24);
+    assert!(!screen.contains("needs you"), "{screen}");
 }

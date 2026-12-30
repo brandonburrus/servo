@@ -406,11 +406,10 @@ pub(crate) fn elsewhere(asked: &QuestionBlock, session: &str) -> String {
 
 pub(crate) fn question(asked: &QuestionBlock) -> Form {
     let said = [&asked.title, &asked.look.warning];
-    let mut message: Vec<String> = said
-        .into_iter()
-        .flatten()
-        .map(|text| spelled(text))
-        .collect();
+    let agent = asked.agent.iter();
+    let agent = agent.map(|agent| spelled(&format!("Agent {} ({})", agent.id, agent.label)));
+    let said = said.into_iter().flatten().map(|text| spelled(text));
+    let mut message: Vec<String> = agent.chain(said).collect();
     message.push(spelled(&asked.question));
     let message = message.join("\n\n");
     let mut fields = Map::new();

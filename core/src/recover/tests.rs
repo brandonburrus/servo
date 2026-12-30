@@ -146,6 +146,7 @@ fn question_requested(question_id: &str, call_id: &str) -> CommittedPayload {
         own_words: false,
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
+        agent: None,
     }
 }
 
@@ -168,6 +169,36 @@ fn a_question_left_open_in_a_finished_turn_is_closed_as_cancelled() {
 
     assert_eq!(
         repair,
+        [CommittedPayload::QuestionResolved {
+            question_id: QuestionId::from("q_5"),
+            outcome: QuestionOutcome::Cancelled,
+        }]
+    );
+}
+
+/// An agent asks in the log of the session above it, whose next turn can start meanwhile.
+#[test]
+fn an_agents_question_is_closed_even_when_a_later_turn_started() {
+    let mut asked = question_requested("q_5", "2/call_1");
+    let CommittedPayload::QuestionRequested { agent, .. } = &mut asked else {
+        unreachable!("it is a question");
+    };
+    *agent = Some(servo_agent_sdk::AskingAgent::new("2", "researcher"));
+    let events: Vec<Event> = [
+        created(),
+        started("turn_1"),
+        asked,
+        finished("turn_1", TurnReason::Completed),
+        started("turn_2"),
+        finished("turn_2", TurnReason::Completed),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(seq, payload)| committed(seq as u64 + 1, payload))
+    .collect();
+
+    assert_eq!(
+        recovery(&events).repair,
         [CommittedPayload::QuestionResolved {
             question_id: QuestionId::from("q_5"),
             outcome: QuestionOutcome::Cancelled,

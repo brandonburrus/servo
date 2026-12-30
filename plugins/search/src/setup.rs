@@ -56,12 +56,13 @@ pub(crate) enum First {
     SetUp,
 }
 
-/// How the owner wants to begin, for a search for `words`.
-pub(crate) async fn first(io: &mut CommandIo, words: &str) -> Result<Said<First>> {
+/// How the owner wants to begin, for a search for `words` of the session or an `agent`.
+pub(crate) async fn first(io: &mut CommandIo, words: &str, agent: bool) -> Result<Said<First>> {
+    let who = if agent { "agent" } else { "model" };
     let question = format!(
         "Servo can search the web through a service of your choice: Exa, Tavily, Firecrawl, or \
          your own SearXNG server. To begin without an account, it uses Exa's free trial. The \
-         trial allows only a few searches, and Exa may use them to train models.\n\nThe model \
+         trial allows only a few searches, and Exa may use them to train models.\n\nThe {who} \
          wants to search for: {}",
         cut(words, QUERY_SHOWN)
     );
@@ -80,16 +81,24 @@ pub(crate) async fn first(io: &mut CommandIo, words: &str) -> Result<Said<First>
 }
 
 /// Tell the owner that the trial has ended because of `why`, and whether they set up a service.
-pub(crate) async fn paused(io: &mut CommandIo, why: Ended) -> Result<Said<()>> {
+/// `agent` says that the search is an agent's.
+pub(crate) async fn paused(io: &mut CommandIo, why: Ended, agent: bool) -> Result<Said<()>> {
     let trial = match why {
         Ended::Limit => "and the limit of that trial has been reached",
         Ended::Network => "which does not work from this network",
     };
+    let (who, holds) = match agent {
+        true => (
+            "agent",
+            " Your answer holds for this session and all of its agents.",
+        ),
+        false => ("session", ""),
+    };
     let question = format!(
         "Servo can search the web through a service of your choice: Exa, Tavily, Firecrawl, or \
          your own SearXNG server. Until you set one up, it uses Exa's free trial, {trial}.\n\n\
-         This session has stopped. To go on, set up a search service, or continue without web \
-         search."
+         This {who} has stopped. To go on, set up a search service, or continue without web \
+         search.{holds}"
     );
     let question = QuestionRequest::new(question)
         .with_title("Web search is paused")

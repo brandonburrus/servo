@@ -11,6 +11,7 @@ use crate::auto_merge::AutoMerge;
 use crate::changes::ChangeSource;
 use crate::command::{Command, CommandSpec};
 use crate::context::ContextPolicy;
+use crate::context_sources::{ContextSources, ContextSourcesHandle};
 use crate::dictation::Dictation;
 use crate::extensions::Extensions;
 use crate::frontend::{
@@ -155,6 +156,7 @@ pub struct HostContext {
     secrets: Option<SecretsHandle>,
     github: Option<GitHubHandle>,
     memories: Option<MemoryHandle>,
+    context_sources: Option<ContextSourcesHandle>,
     extensions: Extensions,
 }
 
@@ -334,6 +336,14 @@ impl HostContext {
         self
     }
 
+    /// Hand plugins the way to what knows the project's context files.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_context_sources(mut self, sources: ContextSourcesHandle) -> Self {
+        self.context_sources = Some(sources);
+        self
+    }
+
     /// The host build description.
     #[cfg(any(feature = "host", test))]
     #[must_use]
@@ -424,6 +434,14 @@ impl HostContext {
     #[must_use]
     pub fn memories(&self) -> MemoryHandle {
         self.memories.clone().unwrap_or_default()
+    }
+
+    /// What knows the project's context files, reachable once registration is over.
+    ///
+    /// Empty when no enabled plugin loads them or the set is still registering.
+    #[must_use]
+    pub fn context_sources(&self) -> ContextSourcesHandle {
+        self.context_sources.clone().unwrap_or_default()
     }
 
     /// Approvals recorded for the current project content.
@@ -1064,6 +1082,18 @@ impl Registry {
         ));
     }
 
+    /// Let other plugins find the project's context files and word a change to them.
+    ///
+    /// They reach it through [`HostContext::context_sources`]. The first one that a plugin
+    /// registered is used.
+    pub fn context_sources(&mut self, sources: Arc<dyn ContextSources>) {
+        self.contributions.context_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            sources,
+        ));
+    }
+
     /// Install a source of what changed in the session's files.
     ///
     /// Each [`ChangeView`](crate::ChangeView) is given by the first source that has it.
@@ -1146,6 +1176,7 @@ pub struct Contributions {
     jobs: Vec<Registered<dyn SessionJobs>>,
     github_readers: Vec<Registered<dyn GitHubReader>>,
     memory_stores: Vec<Registered<dyn MemoryStore>>,
+    context_sources: Vec<Registered<dyn ContextSources>>,
     change_sources: Vec<RegisteredChangeSource>,
     spending_sources: Vec<RegisteredSpendingSource>,
     external_commands: Vec<RegisteredExternalCommand>,
@@ -1183,6 +1214,7 @@ impl Contributions {
             jobs,
             github_readers,
             memory_stores,
+            context_sources,
             change_sources,
             spending_sources,
             external_commands,
@@ -1215,6 +1247,7 @@ impl Contributions {
         self.jobs.extend(jobs);
         self.github_readers.extend(github_readers);
         self.memory_stores.extend(memory_stores);
+        self.context_sources.extend(context_sources);
         self.change_sources.extend(change_sources);
         self.spending_sources.extend(spending_sources);
         self.external_commands.extend(external_commands);
@@ -1347,6 +1380,12 @@ impl Contributions {
     #[must_use]
     pub fn memory_store(&self) -> Option<Arc<dyn MemoryStore>> {
         self.memory_stores.first().map(Registered::item_arc)
+    }
+
+    /// What knows the project's context files: the first that a plugin registered.
+    #[must_use]
+    pub fn context_sources(&self) -> Option<Arc<dyn ContextSources>> {
+        self.context_sources.first().map(Registered::item_arc)
     }
 
     /// Every source of what changed in the files, in the order the plugins registered

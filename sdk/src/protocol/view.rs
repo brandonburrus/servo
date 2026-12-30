@@ -608,6 +608,9 @@ pub struct QuestionBlock {
     /// nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<QuestionPage>,
+    /// The agent that asks, when it is not the session itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AskingAgent>,
     /// Absent while it waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<QuestionOutcome>,
@@ -628,6 +631,7 @@ impl QuestionBlock {
             own_words: false,
             look: QuestionLook::default(),
             page: None,
+            agent: None,
             outcome: None,
         }
     }

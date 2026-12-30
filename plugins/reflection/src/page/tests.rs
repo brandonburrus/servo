@@ -27,6 +27,7 @@ fn pass(at: i64, outcomes: Vec<Outcome>) -> Pass {
         model: "anthropic/small".to_owned(),
         cost_micros: Some(30_000),
         outcomes,
+        offered: Vec::new(),
         dropped: vec!["One more was found and dropped: x.".to_owned()],
     }
 }
@@ -72,7 +73,13 @@ fn look(world: &World) -> Look {
     let sessions = world.session.past.list.lock().unwrap().clone();
     let memories = world.notes.there.lock().unwrap().clone();
     let redact: Arc<Redact> = Arc::new(|text: &str| text.replace("hunter2", "[redacted]"));
-    Look::new(&world.reflection, &sessions, &memories, redact)
+    Look::new(
+        &world.reflection,
+        &sessions,
+        &memories,
+        Offers::default(),
+        redact,
+    )
 }
 
 fn beside(look: &Look, id: &str) -> Vec<String> {

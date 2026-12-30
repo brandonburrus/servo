@@ -525,6 +525,22 @@ pub(super) fn edit_setting_if(
     Ok((edit, replaced))
 }
 
+/// What the file at `path` holds, and what it would hold after `change`. `None` when that is
+/// the same.
+pub(super) fn edited(
+    path: &Path,
+    keys: &[String],
+    change: &Change,
+) -> Result<Option<(Option<String>, String)>, ConfigError> {
+    let mut old = None;
+    let existed = path.exists();
+    let new = file_edit(path, matches!(change, Change::Set(_)), |text| {
+        old = existed.then(|| text.to_owned());
+        edit_keys(text, keys, change)
+    })?;
+    Ok(new.map(|new| (old, new)))
+}
+
 /// What the file should hold, or `None` when the edit changes nothing.
 fn plugin_edit(path: &Path, id: &str, disabled: bool) -> Result<Option<String>, ConfigError> {
     file_edit(path, disabled, |text| {

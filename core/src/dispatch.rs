@@ -26,12 +26,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use servo_agent_sdk::protocol::is_invisible;
 use servo_agent_sdk::{
-    Asked, CallId, CommittedPayload, EmptyResult, Error, FileRule, InvocationId, InvokeParams,
-    InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, METHOD_SECRET_RESOLVED, METHOD_SESSION_RENAME,
-    Notification, OUTPUT_CHUNK, OutputParams, QuestionHost, QuestionId, QuestionOutcome,
-    QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, RenameParams, RenameResult, Request,
-    Response, Result as SdkResult, RpcError, STDIN_LIMIT, SecretResolvedParams, SessionId, Stream,
-    VERSION, Warning, joined,
+    Asked, AskingAgent, CallId, CommittedPayload, EmptyResult, Error, FileRule, InvocationId,
+    InvokeParams, InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, METHOD_SECRET_RESOLVED,
+    METHOD_SESSION_RENAME, Notification, OUTPUT_CHUNK, OutputParams, QuestionHost, QuestionId,
+    QuestionOutcome, QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, RenameParams,
+    RenameResult, Request, Response, Result as SdkResult, RpcError, STDIN_LIMIT,
+    SecretResolvedParams, SessionId, Stream, VERSION, Warning, joined,
 };
 use servo_agent_sdk::{
     CallTimeout, Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionOps,
@@ -49,10 +49,11 @@ use crate::external_command::granted;
 use crate::id;
 use crate::permissions::{Inherited, METHOD_INHERIT};
 use crate::sealed::Sealed;
-use crate::session::{Checkpoint, Ids, Nobody, OwnerRequests, Waiting};
+use crate::session::{Checkpoint, Ids, Nobody, OwnerRequests, Waiting, call_of};
 use crate::shell::{BASH_ENV, CallClock, CallClocks};
 use crate::socket::{BindError, bind_private, socket_path};
 use crate::title::chosen_title;
+use crate::tree::Seat;
 
 mod callers;
 mod lineage;
@@ -1773,12 +1774,50 @@ struct ModelQuestionHost {
     from_model: bool,
     wiring: QuestionWiring,
     call_id: CallId,
+    /// The agent whose call it is. The rest is then of the session above, whose owner is
+    /// asked, but for the clocks.
+    asker: Option<Asker>,
     cancel: Interrupt,
     live: Arc<AtomicBool>,
     emitter: Emitter,
     redaction: Option<crate::plugins::RedactionBoundary>,
     /// Told what the owner answers, which shows a reviewer what they want.
     permissions: Option<Arc<crate::permissions::Permissions>>,
+}
+
+/// What a command may ask the owner.
+struct Asks {
+    /// Its questions are the model's own words.
+    as_model: bool,
+    /// It may ask when an agent runs it.
+    for_agents: bool,
+}
+
+/// An agent that asks the owner of the session above it.
+struct Asker {
+    agent: AskingAgent,
+    /// The slot it works in, which it gives back while it waits. It takes one again before it
+    /// next asks the model.
+    seat: Option<Seat>,
+    /// What the session above knows as secrets.
+    above: crate::plugins::RedactionBoundary,
+}
+
+impl ModelQuestionHost {
+    /// What the log that has the question calls the call.
+    fn recorded_call(&self) -> CallId {
+        match &self.asker {
+            Some(asker) => call_of(&asker.agent, &self.call_id),
+            None => self.call_id.clone(),
+        }
+    }
+
+    /// What takes the secrets out of the question: those the session knows, and for an agent
+    /// those of the session above as well.
+    fn boundaries(&self) -> impl Iterator<Item = &crate::plugins::RedactionBoundary> {
+        let above = self.asker.as_ref().map(|asker| &asker.above);
+        self.redaction.iter().chain(above)
+    }
 }
 
 /// What the owner answered, in words.
@@ -1834,7 +1873,11 @@ impl QuestionHost for ModelQuestionHost {
                 "the session log cannot record a question".to_owned(),
             ));
         }
-        if let Some(pass) = self.redaction.as_ref().and_then(|boundary| boundary.pass()) {
+        let mut agent = self.asker.as_ref().map(|asker| asker.agent.clone());
+        for pass in self.boundaries().filter_map(|boundary| boundary.pass()) {
+            if let Some(agent) = &mut agent {
+                pass.text(&mut agent.label);
+            }
             pass.text(&mut request.question);
             if let Some(title) = request.title.as_mut() {
                 pass.text(title);
@@ -1850,6 +1893,7 @@ impl QuestionHost for ModelQuestionHost {
         }
         let request = request.validate()?;
         let question_id = QuestionId::new(self.wiring.ids.next("q"));
+        let call_id = self.recorded_call();
         let pause = self
             .wiring
             .clocks
@@ -1859,7 +1903,7 @@ impl QuestionHost for ModelQuestionHost {
             pause.map(|pause| Box::new(move || drop(pause)) as Box<dyn FnOnce() + Send>);
         let (mut receiver, attempt) = self.wiring.owner.begin_question_with_choices(
             question_id.clone(),
-            self.call_id.clone(),
+            call_id.clone(),
             &request,
             self.emitter.clone(),
             release,
@@ -1867,7 +1911,7 @@ impl QuestionHost for ModelQuestionHost {
         let asked = request.question.clone();
         let requested = attempt.request(CommittedPayload::QuestionRequested {
             question_id: question_id.clone(),
-            call_id: self.call_id.clone(),
+            call_id,
             question: request.question,
             title: request.title,
             choices: request.choices,
@@ -1876,6 +1920,7 @@ impl QuestionHost for ModelQuestionHost {
             own_words: request.own_words,
             look: request.look,
             page: request.page,
+            agent,
         });
         if !requested {
             return Err(Error::Invalid(
@@ -1883,6 +1928,7 @@ impl QuestionHost for ModelQuestionHost {
             ));
         }
 
+        self.waits_for_answer();
         let request = Waiting::Question(&question_id);
         let reply = tokio::select! {
             biased;
@@ -1904,7 +1950,7 @@ impl QuestionHost for ModelQuestionHost {
             }
             Ok(Ok(QuestionReply::Secret(secret))) => {
                 // Known to the redactor before the command has it, which can print it.
-                if let Some(redaction) = &self.redaction {
+                for redaction in self.boundaries() {
                     redaction.add_seeds([secret.expose_secret(), secret.expose_secret().trim()]);
                 }
                 attempt.finish(QuestionOutcome::Answered);
@@ -1925,7 +1971,7 @@ impl QuestionHost for ModelQuestionHost {
                         .to_owned(),
                 ))
             }
-            Err(_) => {
+            Ok(Ok(QuestionReply::Cancelled)) | Err(_) => {
                 attempt.finish(QuestionOutcome::Cancelled);
                 Ok(Asked::Cancelled)
             }
@@ -1935,6 +1981,12 @@ impl QuestionHost for ModelQuestionHost {
                     "the user returned an unknown reply".to_owned(),
                 ))
             }
+        }
+    }
+
+    fn waits_for_answer(&self) {
+        if let Some(seat) = self.asker.as_ref().and_then(|asker| asker.seat.as_ref()) {
+            seat.release();
         }
     }
 }
@@ -2113,13 +2165,11 @@ impl Server {
                 }
                 return Ok(());
             }
-            let io = self.command_io(
-                &params.name,
-                active.as_ref(),
-                boundary.as_ref(),
-                frames,
-                output,
-            );
+            let asks = Asks {
+                as_model: params.name == crate::ask_user::SPEC_NAME,
+                for_agents: command.asks_for_agents(),
+            };
+            let io = self.command_io(asks, active.as_ref(), boundary.as_ref(), frames, output);
             let mut ran = self.spawn_command(command, invocation, io, wants_help);
             // Named before it is waited on, so a shutdown that arrives while it
             // runs stops it and lets it record its own completion.
@@ -2354,7 +2404,7 @@ impl Server {
     /// inside may ask.
     fn command_io(
         &self,
-        command: &str,
+        asks: Asks,
         active: Option<&Caller>,
         boundary: Option<&crate::plugins::RedactionBoundary>,
         frames: &mpsc::UnboundedSender<Frame>,
@@ -2374,27 +2424,47 @@ impl Server {
         );
         let host = active.filter(|call| call.questions).and_then(|active| {
             let call_id = active.call_id.clone()?;
-            self.questions
+            let checkpoint = self
+                .checkpoint
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .clone()
-                .map(|wiring| {
-                    Arc::new(ModelQuestionHost {
-                        from_model: command == crate::ask_user::SPEC_NAME,
-                        wiring,
-                        call_id,
-                        cancel: active.cancel.clone(),
-                        live: Arc::clone(&active.live),
-                        emitter: self.emitter.clone(),
-                        redaction: boundary.cloned(),
-                        permissions: self
-                            .checkpoint
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .as_ref()
-                            .map(|checkpoint| Arc::clone(&checkpoint.gate.permissions)),
-                    }) as Arc<dyn QuestionHost>
-                })
+                .clone();
+            let own = self
+                .questions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            let (wiring, emitter, asker) = match (own, &checkpoint) {
+                (Some(wiring), _) => (wiring, self.emitter.clone(), None),
+                (None, Some(checkpoint)) if asks.for_agents => {
+                    let gate = &checkpoint.gate;
+                    let agent = gate.agent.clone()?;
+                    let desk = gate.permissions.question_desk()?;
+                    let wiring = QuestionWiring {
+                        owner: desk.owner,
+                        clocks: Arc::clone(&checkpoint.clocks),
+                        ids: desk.ids,
+                    };
+                    let asker = Asker {
+                        agent,
+                        seat: gate.seat.clone(),
+                        above: desk.redaction,
+                    };
+                    (wiring, desk.emitter, Some(asker))
+                }
+                _ => return None,
+            };
+            Some(Arc::new(ModelQuestionHost {
+                from_model: asks.as_model,
+                wiring,
+                call_id,
+                asker,
+                cancel: active.cancel.clone(),
+                live: Arc::clone(&active.live),
+                emitter,
+                redaction: boundary.cloned(),
+                permissions: checkpoint.map(|checkpoint| checkpoint.gate.permissions),
+            }) as Arc<dyn QuestionHost>)
         });
         match host {
             Some(host) => io.with_question_host(host),
