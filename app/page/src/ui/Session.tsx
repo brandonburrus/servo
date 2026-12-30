@@ -155,6 +155,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
 
   useLayoutEffect(() => {
     if (!dock) return;
+    under.current = dock.offsetHeight + UNDER_DOCK + OVER_DOCK;
     const it = reader(box.current!, knob.current!, () => under.current, {
       away: setAway, top: () => at.loadOlder(),
     });

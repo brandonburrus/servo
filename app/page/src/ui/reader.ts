@@ -8,6 +8,8 @@ const HEAD = 64;
 const GLIDE = 90;
 /** How long a row may take to open, in milliseconds. */
 const OPENS = 400;
+/** How long a conversation may take to find its height after its first rows, in milliseconds. */
+const SETTLES = 1000;
 
 export interface Reader {
   /** Fit the room again. What the owner reads stays where it is when something above it changed. */
@@ -45,6 +47,8 @@ export function reader(
   let view = 0;
   /** Until when a row that opens or closes is held, also where the view would follow the end. */
   let kept = 0;
+  /** Until when the conversation is still being opened. It is simply at its end then, and does not go there. */
+  let settled = Infinity;
   let isOver = false;
   let isAway = false;
   let rest: ReturnType<typeof setTimeout> | undefined;
@@ -119,8 +123,9 @@ export function reader(
     const rows = column.offsetHeight;
     const was = box.scrollTop;
     const old = last;
-    // Only what comes at the end glides. Another width moves everything at once.
-    const isResized = width !== column.offsetWidth || view !== height;
+    // Only what comes at the end glides. Another width moves everything at once, and so does what is there at first.
+    if (settled === Infinity && column.lastElementChild) settled = performance.now() + SETTLES;
+    const isResized = width !== column.offsetWidth || view !== height || performance.now() < settled;
     width = column.offsetWidth;
     view = height;
     last = Math.max(0, rows + under - height);

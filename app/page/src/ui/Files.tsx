@@ -13,12 +13,11 @@ import { Lines } from "./Lines";
 import { PickedBar } from "./PickedBar";
 import { useLight } from "./App";
 import { Doc, Pictures } from "./Rich";
-import { type Mark, Tree, useAbove, useTree } from "./Tree";
+import { IN_IT, type Mark, Tree, useAbove, useTree } from "./Tree";
 
 const CHANGED: Mark = { letter: "M", title: "Changed", color: "var(--need)" };
 const ADDED: Mark = { letter: "A", title: "Added", color: "var(--ok)" };
 const NO_LINES: ReadonlySet<number> = new Set();
-const IN_IT: Mark = { letter: "•", title: "Changes in it", color: "var(--need)" };
 
 /** The files of the folder that a session works in, which can be read and edited here. */
 export function Files({ at, host, isOpen, opensFormatted }: { at: Conversation; host: Host; isOpen: boolean; opensFormatted: boolean }) {

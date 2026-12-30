@@ -118,6 +118,7 @@ beforeEach(() => {
   const knob = { style: {}, toggleAttribute() {}, setAttribute() {}, removeAttribute() {}, addEventListener() {}, removeEventListener() {} };
   Object.assign(sheet.box, { removeEventListener() {} });
   read = reader(sheet.box, knob as unknown as HTMLElement, () => sheet.foot, { away: () => {}, top: () => {} });
+  sheet.now += 1000;
   look();
 });
 afterEach(() => {
@@ -182,6 +183,45 @@ test("older pages and pictures above the window move nothing, also with room lef
   change(() => { for (let n = 0; n < 9; n++) sheet.add(80, 0); }, 100);
   change(() => (sheet.rows[1]!.height += 300), 100);
   expect(Math.round(row.getBoundingClientRect().top - at)).toBe(0);
+});
+
+/** A conversation whose rows come `after` the reader is there. */
+const opened = (after: number) => {
+  read.stop();
+  sheet.rows.length = 0;
+  sheet.y = 0;
+  const knob = { style: {}, toggleAttribute() {}, setAttribute() {}, removeAttribute() {}, addEventListener() {}, removeEventListener() {} };
+  read = reader(sheet.box, knob as unknown as HTMLElement, () => sheet.foot, { away: () => {}, top: () => {} });
+  sheet.now += after;
+  for (let n = 0; n < 20; n++) sheet.add(80);
+  sheet.fit();
+};
+
+test("a conversation is at its end when it opens, also when its rows and pictures come late", () => {
+  opened(5000);
+  expect([Math.round(under()), sheet.frames.length]).toEqual([0, 0]);
+  sheet.now += 500;
+  sheet.rows[18]!.height += 300;
+  sheet.fit();
+  expect([Math.round(under()), sheet.frames.length]).toEqual([0, 0]);
+});
+
+test("a reply glides once the conversation has opened", () => {
+  opened(0);
+  sheet.now += 1000;
+  sheet.add(200);
+  sheet.fit();
+  expect(under()).toBeLessThan(-200);
+  change(() => {}, 100);
+  expect(under()).toBeCloseTo(0, 0);
+});
+
+test("the owner can scroll up while a conversation still opens", () => {
+  opened(0);
+  sheet.scroll(300);
+  sheet.add(200);
+  sheet.fit();
+  expect(sheet.top).toBe(300);
 });
 
 test("stays where the owner scrolled to", () => {
