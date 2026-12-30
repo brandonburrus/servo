@@ -24,9 +24,31 @@ afterAll(async () => {
   served?.close();
 });
 
+/** Where the buttons and rows are, or null while nothing is drawn. */
+const places = () => {
+  const all = [...document.querySelectorAll(".sv button, .sv .glide")].map((it) => it.getBoundingClientRect());
+  return all.length ? all.map((it) => [it.x, it.y, it.width, it.height].map(Math.round).join()).join(" ") : null;
+};
+/** Open a scene, and wait until it is drawn and stands still: a slow machine takes longer than any fixed time. */
 async function open(query: string) {
   await page.go(`${served.url}?${query}`);
   await wait(400);
+  const giveUp = Date.now() + 10_000;
+  for (let was: string | null = null; ; ) {
+    const is = await page.run(places);
+    if (is !== null && is === was) return;
+    if (Date.now() > giveUp) throw new Error(`never: ${query} is drawn and stands still`);
+    was = is;
+    await wait(150);
+  }
+}
+/** Wait until `it` holds in the page. */
+async function until(what: string, it: () => boolean) {
+  const giveUp = Date.now() + 10_000;
+  while (!(await page.run(it))) {
+    if (Date.now() > giveUp) throw new Error(`never: ${what}`);
+    await wait(50);
+  }
 }
 /** Click on the first `css` in view. It is there soon, or the test fails. */
 async function click(css: string, text: string | null = null, count = 1) {
@@ -95,6 +117,7 @@ test("the list after an @ has files and agents, one heading for each, and one li
   for (const typed of ["@", "s", "", "r", "e", ""]) {
     await (typed ? page.type(typed) : page.press("Backspace"));
     await wait(250);
+    await until(`the files after ${typed}`, () => [...document.querySelectorAll<HTMLElement>(".lst.open .mh")].some((it) => it.innerText.trim() === "Files"));
     const { heads, lit, words } = await page.run(() => {
       const all = (css: string) => [...document.querySelectorAll<HTMLElement>(`.lst.open ${css}`)].map((it) => it.innerText.trim());
       return { heads: all(".mh"), lit: all(".lrow.on").length, words: all(".lrow").join(" ") };

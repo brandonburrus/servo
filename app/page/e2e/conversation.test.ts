@@ -190,20 +190,34 @@ test("text is found in a conversation", () =>
     expect((await app.field()).text).toBe("on");
   }));
 
-test("a command of another session is answered in the sidebar, and the session stays closed", () =>
-  inApp({ mode: "manual", replies: [{ run: ["touch made.txt"] }, { text: "Made." }] }, async (app) => {
+test("a question of another session is answered in the sidebar, and the session stays closed", () =>
+  inApp({ replies: [{ run: ["ask-user -c Left -c Right -- Which side?"] }, { text: "Good." }] }, async (app) => {
     const card = '.needs[role="group"]';
     await app.send("Make it");
-    await app.box(`${card} button`, "Once");
+    await app.box(`${card} button`, "Left");
     await app.click("button", "New");
     await app.click('[role="menu"] .opt', "New Session");
-    await app.box(`${card} code`, "touch made.txt");
+    await app.box(`${card} p`, "Which side?");
     // The list is where its cards end.
     const [waiting, next] = [await app.box(card), await app.box('nav[aria-label="Sessions"] button', "Sessions")];
     expect(next.top).toBeGreaterThanOrEqual(waiting.bottom);
-    await app.click(`${card} button`, "Once");
+    await app.click(`${card} button`, "Left");
     await app.page.move({ x: 900, y: 300 });
     await app.gone(card);
-    await app.until("it ran", () => !document.querySelector('nav[aria-label="Sessions"] [aria-current="true"]'));
+    await app.until("it goes on", () => !document.querySelector('nav[aria-label="Sessions"] [aria-current="true"]'));
     await app.box('nav[aria-label="Sessions"] [data-id]', "The title");
+  }));
+
+test("a command of another session is approved in the session, where all of it is shown", () =>
+  inApp({ mode: "manual", replies: [{ run: ["touch made.txt"] }, { text: "Made." }] }, async (app) => {
+    const card = '.needs[role="group"]';
+    await app.send("Make it");
+    await app.box(card);
+    await app.click("button", "New");
+    await app.click('[role="menu"] .opt', "New Session");
+    await app.click(`${card} button`, "Answer");
+    await app.until("the command is shown", () => [...document.querySelectorAll<HTMLElement>(".ask .cmdp")].some((it) => it.innerText.includes("touch made.txt")));
+    expect(await app.isThere(`${card} button`, "Once")).toBe(false);
+    await app.click(".ask button", "Once");
+    await app.says("Made.");
   }));

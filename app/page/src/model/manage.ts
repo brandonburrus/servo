@@ -423,19 +423,11 @@ export function quickly(ask: Ask | null): { no: Choice; once: Choice } | null {
 /** The most of a question, and of each of its choices, that has room in the sidebar. */
 const BRIEF = { text: 160, choice: 24, choices: 3 };
 
-/** What can be answered in the sidebar: a command as above, or a short question with a few short choices. All that it asks is shown there. */
+/** What can be answered in the sidebar: a short question with a few short choices. A command isn't shown there, so it can't be approved there either. */
 export interface Brief {
-  command?: string;
-  choices: { name: string; answer: Servo.Answer; isNext?: boolean }[];
+  choices: { name: string; answer: Servo.Answer }[];
 }
 export function briefly(ask: Ask | null): Brief | null {
-  const quick = quickly(ask);
-  // Another way to run it than `Once` needs more words than there is room for.
-  if (quick)
-    return quick.once.name !== "Once" ? null : {
-      command: ask!.command!,
-      choices: [{ name: quick.no.name, answer: quick.no.answer }, { name: quick.once.name, answer: quick.once.answer, isNext: true }],
-    };
   const it = ask?.question;
   if (!ask || !it || it.takesSeveral || ask.page || ask.warning || ask.title.length > BRIEF.text || ask.title.includes("\n")) return null;
   if (it.choices.length < 2 || it.choices.length > BRIEF.choices) return null;

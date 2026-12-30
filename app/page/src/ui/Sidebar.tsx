@@ -438,11 +438,10 @@ function Waiting({ item, group, y, where, desk, isChosen, grew, open, openMenu, 
       {!waits ? <p className="cut" style={{ color: "var(--dim)" }}>{item.mark ? MARKS[item.mark][1] : "Answered"}</p> : (
         <>
           <p className={brief ? "" : "clamp"} style={isKnown ? {} : { visibility: "hidden" }}>{ask?.title ?? spelled(item.line ?? "Needs you")}</p>
-          {brief?.command && <code>{brief.command}</code>}
           <div className="as">
             {brief ? brief.choices.map((it, n) => (
-              <button key={n} type="button" className={`ch ${it.isNext ? "go" : ""}`} disabled={ask!.order === answered} onClick={answer(it)}>{it.name}</button>
-            )) : isKnown && <button type="button" className="ch" onClick={open}>Answer</button>}
+              <button key={n} type="button" className="ch" disabled={ask!.order === answered} onClick={answer(it)}>{it.name}</button>
+            )) : isKnown && <button type="button" className="ch go" onClick={open}>Answer</button>}
           </div>
         </>
       )}

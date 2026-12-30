@@ -271,7 +271,6 @@ svg[aria-hidden]{rotate:0deg}
 .needs .nmf{position:relative;display:flex;height:18px;margin:0 -6px 0 -7px}.needs .nmf .renm{margin-top:-4px}
 .needs .wr{display:block;font-size:12px;line-height:16px;color:var(--dim)}
 .needs p{margin:1px 0 0;color:var(--need);font-weight:600;text-wrap:pretty;overflow-wrap:anywhere}.needs p.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.needs code{display:block;margin-top:4px;font:11.5px/17px var(--code);font-variant-ligatures:none;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
 .needs .as{position:relative;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;min-height:28px;margin-top:9px;pointer-events:none}.needs .as>*{pointer-events:auto}
 .needs .ch.go,.needs .ch.go:active{background:var(--btn)!important;box-shadow:none}.needs .ch.go:hover{background:var(--btnh)!important}
 .needs .ch{height:28px;padding:0 13px!important;font-size:12.5px!important;white-space:nowrap}.needs .ch:not(.go){background:color-mix(in srgb,var(--ink) 11%,transparent)!important}.needs .ch:not(.go):hover{background:color-mix(in srgb,var(--ink) 18%,transparent)!important}
