@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { type App, FIELD, inApp } from "./app";
@@ -20,6 +20,33 @@ test("the file tree has a row and an indent for each folder", () =>
     expect(Math.abs(main - deep)).toBeLessThan(6);
     await app.click(".nd", "src");
     await app.gone(".nd", "deep");
+  }));
+
+test("the open files of a session are there again after a restart, without one that is gone", () =>
+  inApp({ files: { ...FILES, "src/other.ts": CODE }, replies: [{ text: "Hello." }] }, async (app) => {
+    const tabs = (...all: string[]) => expect.poll(() => tabsOf(app), { timeout: 5000 }).toEqual(all);
+    // They are opened before the session begins, too.
+    app.shell.menu("files");
+    await app.click(".nd", "src");
+    await app.click(".nd", "main.ts", 2);
+    await tabs("main.ts <");
+    await app.send("Hi");
+    await app.says("Hello.");
+    await app.click(".nd", "other.ts", 2);
+    await app.click(".nd", "README.md");
+    await app.click(".tbn", "other.ts");
+    await tabs("main.ts", "other.ts <", "README.md?");
+    await expect.poll(() => app.kept("tabs"), { timeout: 5000 }).toMatch(/README.*"at":"src.other.ts"/);
+    await app.again();
+    await app.says("Hello.");
+    app.shell.menu("files");
+    await tabs("main.ts", "other.ts <", "README.md?");
+    await app.box(".cm-line", "const value2 =");
+    rmSync(join(app.world.project, "src/other.ts"));
+    await app.again();
+    await app.says("Hello.");
+    app.shell.menu("files");
+    await tabs("main.ts", "README.md? <");
   }));
 
 test("lines are picked by dragging, and attached with the bar beside them", () =>
