@@ -17,14 +17,14 @@ export function StartPage({ start, server, isShellSilent }: { start: Start; serv
   useStore(start.setup);
   useStore(server);
   const page = useRef<HTMLElement>(null);
-  const { step, steps, setup } = start;
+  const { step, steps, setup, stands } = start;
   // The next page is read from its top, also by a screen reader.
   useEffect(() => {
     page.current?.scrollTo(0, 0);
     const title = page.current?.querySelector("h1");
     if (title && !page.current!.contains(document.activeElement)) title.focus();
   }, [step]);
-  const at = steps.indexOf(step);
+  const at = steps.indexOf(stands);
   return (
     <main ref={page} className="setup">
       <nav className="steps" aria-label="Setting up" data-tauri-drag-region>
@@ -126,7 +126,7 @@ function Foot({ start }: { start: Start }) {
   const next = {
     Folder: isShort ? "" : "Next: a provider for your models", Trust: isShort ? "Next: your first session" : "Next: a provider for your models",
     Provider: "Next: choose a model", Model: "Next: who checks commands", Permissions: "Last step",
-  }[start.step];
+  }[start.stands];
   return (
     <div className="next1" role="status">
       {start.isWaking ? <><Icon of="SPIN" /><span>Reading your shell’s settings, so Servo finds your tools</span></> : <span>{next}</span>}

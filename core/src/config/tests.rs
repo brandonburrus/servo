@@ -395,6 +395,72 @@ fn a_providers_and_a_models_prices_reach_the_config_and_its_price_table() {
 }
 
 #[test]
+fn a_local_server_is_free_unless_a_price_is_stated() {
+    let free = Some(price(0.0, 0.0));
+    let table = |entry: serde_json::Value| {
+        let config = cataloged(
+            config_from(json!({
+                "model": {"default": "openai/gpt-5"},
+                "providers": {"openai": entry}
+            }))
+            .expect("loads"),
+        );
+        let settled = config.configured_pricing(&config.model);
+        (config.price_table(), settled)
+    };
+    for entry in [
+        json!({"preset": "ollama"}),
+        json!({"preset": "lmstudio"}),
+        json!({"preset": "llamacpp"}),
+        json!({"base_url": "http://localhost:11434/v1"}),
+        json!({"preset": "ollama", "base_url": "http://192.168.1.20:11434/v1"}),
+        json!({"preset": "lmstudio", "api_key_env": "K"}),
+    ] {
+        let (table, settled) = table(entry.clone());
+        assert_eq!(
+            table.get("openai", "gpt-5"),
+            free,
+            "over a catalog: {entry}"
+        );
+        assert_eq!(table.get("openai", "unlisted"), free, "{entry}");
+        assert!(settled, "it needs no catalog for a price: {entry}");
+    }
+
+    let (stated, _) = table(json!({
+        "preset": "ollama",
+        "pricing": {"input_per_mtok": 1, "output_per_mtok": 2},
+        "models": {"gpt-5": {"pricing": {"input_per_mtok": 3, "output_per_mtok": 4}}}
+    }));
+    assert_eq!(stated.get("openai", "gpt-5"), Some(price(3.0, 4.0)));
+    assert_eq!(stated.get("openai", "other"), Some(price(1.0, 2.0)));
+
+    let (one, _) = table(json!({
+        "preset": "ollama",
+        "models": {"gpt-5": {"pricing": {"input_per_mtok": 3, "output_per_mtok": 4}}}
+    }));
+    assert_eq!(one.get("openai", "gpt-5"), Some(price(3.0, 4.0)));
+    assert_eq!(one.get("openai", "other"), free, "the rest stay free");
+}
+
+#[test]
+fn a_server_that_can_send_a_bill_is_not_taken_for_free() {
+    for entry in [
+        // Someone else's, for a key.
+        json!({"preset": "ollama", "base_url": "https://models.example.com/v1", "api_key_env": "K"}),
+        // On this machine, and nothing says that it is not a gateway.
+        json!({"base_url": "http://127.0.0.1:4000/v1", "api_key_env": "K"}),
+    ] {
+        let config = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": entry}
+        }))
+        .expect("loads");
+        assert_eq!(config.price_table().get("openai", "gpt-5"), None, "{entry}");
+        assert!(!config.configured_pricing(&config.model), "{entry}");
+    }
+}
+
+#[test]
 fn a_model_priced_with_no_provider_price_is_priced_alone() {
     let config = priced_config(json!({
         "models": {"gpt-5": {"pricing": {"input_per_mtok": 3, "output_per_mtok": 12}}}

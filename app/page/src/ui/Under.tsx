@@ -1,7 +1,8 @@
 import type * as Servo from "servo-protocol";
-import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import type { Desk } from "../model/desk";
+import { choicesOf, linesOf, wantsSearch } from "../model/listing";
 import type { Place } from "../model/place";
 import { isShell } from "../model/typed";
 import { MODES, cost, effortName } from "../model/words";
@@ -13,7 +14,8 @@ interface Option {
   name: string;
   icon?: ReactNode;
   about?: string;
-  head?: string | undefined;
+  group?: string | undefined;
+  isRare?: boolean;
   isApart?: boolean;
   isOn: boolean;
   model?: Servo.OfferedModel;
@@ -22,7 +24,7 @@ interface Option {
   pick: () => void;
 }
 type Kind = "Model" | "Effort" | "Permission mode" | "Project";
-const WIDTHS: Record<Kind, number> = { Model: 236, Effort: 212, "Permission mode": 330, Project: 212 };
+const WIDTHS: Record<Kind, number> = { Model: 260, Effort: 212, "Permission mode": 330, Project: 212 };
 
 const BARS = ["signal-zero", "signal-low", "signal-medium", "signal-high", "signal"] as const;
 const LEVELS = ["low", "medium", "high", "xhigh", "max"];
@@ -46,6 +48,26 @@ export function heat(part: number): string {
 /** What stays free between a menu, its button, and the edge of the window. */
 const AWAY = 4;
 const EDGE = 10;
+/** How high the field over a long list is. */
+const FIND = 44;
+
+/** The field over a menu with many choices. */
+export const Search = ({ field, label, words, set }: {
+  field: RefObject<HTMLInputElement | null>; label: string; words: string; set: (words: string) => void;
+}) => (
+  <label className="well mfind">
+    <Icon of="FIND" />
+    <input
+      ref={field} type="text" aria-label={`Search: ${label}`} placeholder="Search" spellCheck={false} autoComplete="off" autoCorrect="off"
+      value={words} onChange={(event) => set(event.target.value)}
+    />
+  </label>
+);
+
+/** The line that opens the rest of a group. */
+export const More = ({ count, open }: { count: number; open: () => void }) => (
+  <button type="button" className="opt more1" onClick={open}><Icon of="DOWN" />{count} more</button>
+);
 
 export function Under({ at, desk, place, offers, load }: {
   at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; load: () => void;
@@ -57,10 +79,16 @@ export function Under({ at, desk, place, offers, load }: {
   const menu = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const [pointed, setPointed] = useState<string | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const [words, setWords] = useState("");
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const toggle = (kind: Kind) => () => {
+    if (kind === "Model" && hasNone) return desk.setUp(at);
     const next = open === kind ? null : kind;
     setOpen(next);
     setPointed(null);
+    setWords("");
+    setOpened(new Set());
     if (next) setLast(next);
     if (kind === "Model") load();
   };
@@ -74,31 +102,29 @@ export function Under({ at, desk, place, offers, load }: {
     setOpen(asked.kind);
     setLast(asked.kind);
     setPointed(null);
+    setWords("");
+    setOpened(new Set());
     if (asked.kind === "Model") load();
   }, [asked?.calls]);
 
-  const current = (at.isNew ? at.chosen.model : null) ?? at.modelName ?? offers?.current ?? null;
+  const current = (at.isNew ? at.chosen.model : null) ?? at.modelName ?? (offers?.current || null);
+  /** No provider is set up, so there is nothing to choose from. */
+  const hasNone = at.isNew && offers?.providers.length === 0;
   const known = offers?.providers
     .flatMap((it) => it.models.map((model) => ({ provider: it, model, name: `${it.name}/${model.id}` })))
     .find((it) => it.name === current);
   const provider = known?.provider.name ?? current?.split("/")[0] ?? "";
-  const modelName = known?.model.display_name ?? current?.split("/").slice(1).join("/") ?? "Model";
+  const modelName = known?.model.display_name ?? current?.split("/").slice(1).join("/") ?? (hasNone ? "Choose a model" : "Model");
   const { levels: efforts, current: effort } = at.efforts(offers);
-  const mode = MODES.find(([id]) => id === (at.isNew ? at.chosen.mode : at.mode));
+  const mode = MODES.find(([id]) => id === (at.isNew ? (at.chosen.mode ?? at.usualMode) : at.mode));
 
   const options = (kind: Kind): Option[] => {
     switch (kind) {
       case "Model":
-        return (offers?.providers ?? []).flatMap((it) =>
-          it.models.filter((model) => model.featured && !model.unusable).map((model, n) => {
-            const id = `${it.name}/${model.id}`;
-            return {
-              id, name: model.display_name ?? model.id, icon: <Logo provider={it.name} size={15} />,
-              head: n ? undefined : (it.display_name ?? it.name), isOn: id === current, model,
-              pick: () => void at.set({ model: id }).then(load),
-            };
-          }),
-        );
+        return choicesOf(offers?.providers ?? [], current, (it) => it.display_name ?? it.name).map((it) => ({
+          ...it, icon: <Logo provider={it.provider} size={15} />, isOn: it.id === current,
+          pick: () => void at.set({ model: it.id }).then(load),
+        }));
       case "Effort":
         return efforts.map((it, n) => ({
           id: it, name: effortName(it), isOn: it === effort, pick: () => void at.set({ effort: it }),
@@ -117,7 +143,11 @@ export function Under({ at, desk, place, offers, load }: {
             isOn: it.root === at.root, pick: () => at.chooseRoot(it.root),
           })),
           {
-            id: "", name: "Choose a folder…", icon: <Ui of="folder-plus" color="var(--dim)" />, isApart: true,
+            id: "new", name: "New project…", icon: <Ui of="folder-plus" color="var(--dim)" />, isApart: true,
+            isOn: false, pick: () => place.projects(true),
+          },
+          {
+            id: "", name: "Choose a folder…", icon: <Ui of="folder-open" color="var(--dim)" />,
             isOn: false, pick: () => void place.chooseFolder(),
           },
         ];
@@ -135,6 +165,21 @@ export function Under({ at, desk, place, offers, load }: {
   );
   const width = WIDTHS[last];
   const all = options(last);
+  const hasSearch = last === "Model" && wantsSearch(all);
+  const lines = linesOf(all, hasSearch ? words : "", opened);
+  useEffect(() => {
+    if (open) search.current?.focus({ preventScroll: true });
+  }, [open, hasSearch]);
+  const keys = (event: KeyboardEvent) => {
+    const by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (event.key === "Enter" && event.target === search.current) menu.current!.querySelector<HTMLElement>(".opt")?.click();
+    else if (by) {
+      const stops = [...menu.current!.querySelectorAll<HTMLElement>("input,.opt")];
+      stops[Math.min(Math.max(stops.indexOf(document.activeElement as HTMLElement) + by, 0), stops.length - 1)]?.focus();
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
   // Below its button when it has room there, and otherwise where there is more.
   useLayoutEffect(() => {
     if (!open) return;
@@ -146,7 +191,7 @@ export function Under({ at, desk, place, offers, load }: {
       const below = innerHeight - it.bottom - AWAY - EDGE;
       const above = it.top - AWAY - EDGE;
       const list = menu.current!.querySelector(".opts")!;
-      const isBelow = Math.min(list.scrollHeight, 0.6 * innerHeight, 520) <= below || below > above;
+      const isBelow = Math.min(list.scrollHeight + (hasSearch ? FIND : 0), 0.6 * innerHeight, 520) <= below || below > above;
       const isRight = open === "Project";
       setSpot({
         isBelow,
@@ -160,7 +205,7 @@ export function Under({ at, desk, place, offers, load }: {
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [open, all.length, width]);
+  }, [open, lines.length, width]);
   const seen = open === "Model" ? all.find((it) => it.id === pointed) : undefined;
   return (
     <>
@@ -169,16 +214,19 @@ export function Under({ at, desk, place, offers, load }: {
         ref={menu}
         className={`glass pop ${last === "Project" ? (spot.isBelow ? "tr" : "brt") : spot.isBelow ? "tl2" : "bl"} ${open ? "on" : ""}`}
         role="group" aria-label={last} inert={!open}
-        onMouseLeave={() => setPointed(null)}
+        onMouseLeave={() => setPointed(null)} onKeyDown={keys}
         style={{
           position: "absolute", width, ...spot.style,
           boxSizing: "border-box", borderRadius: 16, zIndex: 3,
         }}
       >
-        <div className="opts">{all.map((it) => (
+        {hasSearch && <Search field={search} label="Model" words={words} set={setWords} />}
+        <div className="opts">{lines.map((line) => "more" in line ? (
+          <More key={`more ${line.of}`} count={line.more} open={() => setOpened(new Set([...opened, line.of]))} />
+        ) : (({ it, group }) => (
           <div key={it.id} style={{ position: "relative" }}>
             {it.isApart && <div className="sepl" />}
-            {it.head && <h3 className="mh">{it.head}</h3>}
+            {group && <h3 className="mh">{group}</h3>}
             <button
               type="button" className={`opt ${it.about ? "md2" : ""} ${seen === it ? "hov" : ""}`} aria-pressed={it.isOn}
               onMouseEnter={() => setPointed(it.id)} onFocus={() => setPointed(it.id)}
@@ -204,7 +252,9 @@ export function Under({ at, desk, place, offers, load }: {
               </button>
             )}
           </div>
-        ))}</div>
+        ))(line))}
+          {!lines.length && <p className="mnote" style={{ paddingTop: 8 }}>No model is called that</p>}
+        </div>
         {seen?.model && <ModelCard model={seen.model} isSwitch={!at.isNew && !seen.isOn} isBelow={spot.isBelow} />}
       </div>
       {isShell(at.draft) && <div className="under bangn" style={{ height: 28, padding: "5px 4px 0 14px" }}>Runs in this session's folder. Servo gets the output too</div>}

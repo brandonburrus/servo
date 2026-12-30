@@ -69,6 +69,36 @@ const ROUTER: Servo.Hunk[] = [
     ],
   },
 ];
+const both = (text: string): Servo.DiffLine[] => text.split("\n").map((it) => ({ side: "both", text: it }));
+/** The same change with every line of the file. */
+const WHOLE: Servo.Hunk = {
+  before: 1, after: 1, under: "",
+  lines: [
+    ...ROUTER[0]!.lines,
+    ...both(`use std::future::Future;
+use std::sync::Arc;
+
+/// Lets a request pass when its key may.
+#[derive(Clone)]
+pub struct Guard {
+    inner: Arc<Inner>,
+    limits: Arc<Limits>,
+}
+
+impl Service for Guard {
+    type Reply = Reply;
+
+    /// Read the key, and hand the request on.`),
+    ...ROUTER[1]!.lines,
+    ...both(`
+/// What a path leads to.
+pub fn routes() -> Router {
+    Router::new()
+${["keys", "usage", "invoices", "webhooks", "teams", "members", "events", "exports", "imports", "tokens", "audits", "health"].map((it) => `        .route("/v1/${it}", get(${it}::list).post(${it}::create))
+        .route("/v1/${it}/:id", get(${it}::read).delete(${it}::remove))`).join("\n")}
+}`),
+  ],
+};
 const minutes = (n: number) => Date.now() - n * 60_000;
 const FILES: (Servo.ChangedFile & { hunks: Servo.Hunk[] })[] = [
   {
@@ -83,6 +113,10 @@ const FILES: (Servo.ChangedFile & { hunks: Servo.Hunk[] })[] = [
     path: "tests/limits.rs", status: "added", content: [null, "4"], sizes: [null, 400], counts: { added: 12, removed: 0 },
     causes: [{ at_ms: minutes(4), label: "Write tests/limits.rs", call: "3" }], hunks: [all(TESTS, "after")],
   },
+  ...(new URLSearchParams(location.search).has("mine") ? [{
+    path: "notes.md", status: "added" as const, content: [null, "5"] as [null, string], sizes: [null, 40] as [null, number], counts: { added: 1, removed: 0 },
+    causes: [{ at_ms: minutes(0), label: "" }], hunks: [all("Ask Mara about bursts", "after")],
+  }] : []),
 ];
 const VIEWS: Servo.ChangeView[] = [{ kind: "turn" }, { kind: "uncommitted" }, { kind: "session" }, { kind: "branch" }];
 const POINTS = [["3", "Write tests/limits.rs", "4m", 2], ["2", "Edit src/router.rs again", "6m", 1], ["1", "Write src/limit.rs", "8m", 0]] as const;
@@ -95,7 +129,7 @@ const row = (it: object) => ({ kind: "row", mark: { tone: "plain" }, sheets: [],
 /** Answers for the calls of the side panel and of the Undo dialog. `ask` asks the app, as `servo rpc` does. */
 export function changes(ask: (method: string, params: object) => void) {
   let point = 0;
-  return (method: string, params: { view?: Servo.ChangeView; set?: Servo.ChangeSet; page_id?: number; row?: number; action?: string }): unknown => {
+  return (method: string, params: { view?: Servo.ChangeView; set?: Servo.ChangeSet; page_id?: number; row?: number; action?: string; around?: number }): unknown => {
     switch (method) {
       case "changes.views": return { views: VIEWS };
       case "changes":
@@ -103,7 +137,9 @@ export function changes(ask: (method: string, params: object) => void) {
           about: "What this session changed.", root: "/Users/sam/api", view: params.view!,
           files: FILES.map(({ hunks: _, ...it }) => it),
         } satisfies Servo.ChangeSet;
-      case "changes.file": return { kind: "hunks", hunks: FILES.find((it) => it.path === params.set!.files[0]!.path)!.hunks };
+      case "changes.file":
+        if (params.around && params.set!.files[0]!.path === "src/router.rs") return { kind: "hunks", hunks: params.set!.files[0]!.status === "modified" && params.set!.about === "" ? back([WHOLE]) : [WHOLE] };
+        return { kind: "hunks", hunks: FILES.find((it) => it.path === params.set!.files[0]!.path)!.hunks };
       case "slash.run":
         ask("ui.page", {
           page_id: 1, title: "Undo",
@@ -131,7 +167,7 @@ export function changes(ask: (method: string, params: object) => void) {
             ],
           };
         }
-        return { parts: [{ type: "diff", diff: { kind: "hunks", hunks: back(undone(point)[params.row!]!.hunks) } }] };
+        return { parts: [{ type: "diff", path: undone(point)[params.row!]!.path, ...(({ hunks: _, ...file }) => ({ file }))(undone(point)[params.row!]!), diff: { kind: "hunks", hunks: back(undone(point)[params.row!]!.hunks) } }] };
       case "page.act":
         if (params.action === "see")
           ask("ui.page", { page_id: 2, title: "Undo", content: { type: "browser", browser: { views: [], rows: undone(point).map((it) => row({ text: it.path })) } } });

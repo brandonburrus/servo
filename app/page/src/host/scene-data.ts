@@ -11,6 +11,8 @@ export interface Scene {
   isSilent?: boolean;
   /** Nothing is set up yet. */
   isFirst?: boolean;
+  /** There are workspaces, and no provider. */
+  hasNoModel?: boolean;
   needs?: Servo.Need;
   queue?: Servo.QueuedInput[];
   cost?: number;
@@ -227,6 +229,7 @@ fn main() {
 
 export const SCENES: Record<string, Scene> = {
   first: { session: "none", blocks: [], isFirst: true },
+  nomodel: { session: "none", blocks: [], hasNoModel: true },
   refused: {
     session: "hooks",
     blocks: [
@@ -397,6 +400,7 @@ export const CHOICES: Servo.ProviderChoices = {
     provider("openai", "OpenAI"), provider("google", "Google"), provider("openrouter", "OpenRouter"),
     provider("ollama", "Ollama", { local: true, running: true, key_env: [], base_url: "http://localhost:11434/v1" }),
     provider("xai", "xAI"), provider("mistral", "Mistral"), provider("deepseek", "DeepSeek"),
+    provider("moonshot", "Moonshot AI"), provider("zai", "Z.ai"), provider("zai-coding", "Z.ai Coding Plan"),
     provider("groq", "Groq"), provider("typesafe", "TypeSafe"),
     provider("acme", "Acme AI", { preset: null, untested: true, api: "chat_completions", base_url: "https://${ACME_REGION}.acme.example/v1", key_env: ["ACME_REGION", "ACME_KEY"] }),
   ],

@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { type Colored, colored } from "./colors";
 import { spelled } from "./seen";
+import { Store } from "./store";
 
 /** One line of a file or of a change. `at` counts them from 0, over all hunks. */
 export interface Line {
@@ -15,26 +16,51 @@ export interface Line {
   part: number;
 }
 
-/** What stands on one row: the older side and the newer one, or the name of a hunk. */
+/** What stands on one row: the older side and the newer one, or the lines that are left out there. */
 export type Row =
   | { kind: "line"; line: Line }
   | { kind: "pair"; before: Line | null; after: Line | null }
-  | { kind: "gap"; part: number; name: string };
+  | { kind: "gap"; name: string; fold: Fold | null };
+
+/** Unchanged lines that are not shown, from one to another. */
+export interface Fold {
+  from: number;
+  to: number;
+  /** What the change after them is in, such as a function. */
+  name: string;
+}
+
+/** As many unchanged lines stay beside a change, as Servo and GitHub have it. */
+const BESIDE = 3;
+/** A row that hides fewer lines than this is not worth it. */
+const LEAST = 4;
+/** So many lines come at once beside a change. */
+const SOME = 20;
+/** Colors are read for so many characters at once: a long file would hold up the page. */
+const PIECE = 50_000;
 
 /** How one file differs, as rows of the same height. */
-export class Diff {
+export class Diff extends Store {
   readonly lines: Line[] = [];
-  readonly longest: number;
   readonly hasBoth: boolean;
+  /** What is folded now. Only a diff that has all lines of the file folds any. */
+  folds: Fold[] = [];
+  /** All that can be folded, to go back to. */
+  private readonly allFolds: Fold[];
   /** Lines of a file from Windows all end in a character that nobody has to see. One that lost it does show it. */
   private readonly endsInReturns: boolean;
   private names: string[] = [];
   private starts: number[] = [];
-  private colors = new Map<string, Map<number, Colored[]>>();
+  /** For each line of a side, the lines that are colored with it. */
+  private pieces = new Map<string, Map<number, Line[]>>();
+  private colors = new Map<Line[], Map<number, Colored[]>>();
   private one: Row[] | null = null;
   private two: Row[] | null = null;
+  private most: number | null = null;
 
-  constructor(hunks: Servo.Hunk[], private readonly language: string | null) {
+  /** `changed` has only the lines near each change, when `hunks` has the whole file. They say what each change is in. */
+  constructor(hunks: Servo.Hunk[], private readonly language: string | null, changed: Servo.Hunk[] | null = null) {
+    super();
     hunks.forEach((hunk, part) => {
       let old = hunk.before;
       let n = hunk.after;
@@ -47,9 +73,10 @@ export class Diff {
         if (side !== "before") n += 1;
       }
     });
-    this.longest = this.lines.reduce((most, it) => Math.max(most, columnsOf(it.text)), 0);
     this.endsInReturns = this.lines.length > 0 && this.lines.every((it) => it.text.endsWith("\r"));
     this.hasBoth = this.lines.some((it) => it.side === "before") && this.lines.some((it) => it.side !== "before");
+    this.allFolds = changed ? foldsOf(this.lines, changed) : [];
+    this.folds = this.allFolds;
   }
 
   /** A file as it is, for a view that shows no change. */
@@ -59,33 +86,114 @@ export class Diff {
     return new Diff([{ before: 1, after: 1, lines: lines.map((it) => ({ side: "both", text: it })) }], language);
   }
 
-  /** The name of each hunk stands before it, but not at the very top of a file. */
-  private gap(part: number): Row[] {
-    const first = this.lines[this.starts[part]!];
-    return !first || (part === 0 && first.n <= 1) ? [] : [{ kind: "gap", part, name: this.names[part]! }];
+  get canFold(): boolean {
+    return this.allFolds.length > 0;
+  }
+
+  /** Where the lines are that a fold shows next: before the change under it, after the one above it, or both. */
+  wayOf(fold: Fold): "up" | "down" | "both" {
+    return fold.from === 0 ? "up" : fold.to === this.lines.length - 1 ? "down" : "both";
+  }
+  /** Show some of what a fold hides, beside the changes next to it, or all when that is little. */
+  unfold(fold: Fold) {
+    const way = this.wayOf(fold);
+    const from = way === "up" ? fold.from : fold.from + SOME;
+    const to = way === "down" ? fold.to : fold.to - SOME;
+    const rest = to - from + 1 >= LEAST ? [{ ...fold, from, to }] : [];
+    this.fold(this.folds.flatMap((it) => (it === fold ? rest : [it])));
+  }
+  showAll() {
+    this.fold([]);
+  }
+  foldAll() {
+    this.fold(this.allFolds);
+  }
+  private fold(folds: Fold[]) {
+    this.folds = folds;
+    this.one = this.two = this.most = null;
+    this.changed();
+  }
+
+  /** The columns of the longest line that is shown. */
+  get longest(): number {
+    return (this.most ??= this.runs().reduce((most, { lines }) => lines.reduce((so, it) => Math.max(so, columnsOf(it.text)), most), 0));
+  }
+
+  /** The lines that are shown, in pieces with something left out between them. */
+  private runs(): { gap: Row | null; lines: Line[] }[] {
+    const runs = this.names.flatMap((name, part) => {
+      const [start, end] = [this.starts[part]!, this.starts[part + 1] ?? this.lines.length];
+      const first = this.lines[start];
+      // The name of each hunk stands before it, but not at the very top of a file.
+      let gap: Row | null = !first || (part === 0 && first.n <= 1) ? null : { kind: "gap", name, fold: null };
+      const own: { gap: Row | null; lines: Line[] }[] = [];
+      let at = start;
+      for (const fold of this.folds) {
+        if (fold.from < start || fold.from >= end) continue;
+        own.push({ gap, lines: this.lines.slice(at, fold.from) });
+        gap = { kind: "gap", name: fold.name, fold };
+        at = fold.to + 1;
+      }
+      return [...own, { gap, lines: this.lines.slice(at, end) }];
+    });
+    return runs.filter((it) => it.gap || it.lines.length);
   }
 
   rows(columns: 1 | 2): Row[] {
-    if (columns === 1)
-      return (this.one ??= this.names.flatMap((_, part) => [...this.gap(part), ...this.of(part).map((line): Row => ({ kind: "line", line }))]));
-    return (this.two ??= this.names.flatMap((_, part) => [...this.gap(part), ...paired(this.of(part))]));
+    const made = (of: (lines: Line[]) => Row[]) => this.runs().flatMap((it) => [...(it.gap ? [it.gap] : []), ...of(it.lines)]);
+    if (columns === 1) return (this.one ??= made((lines) => lines.map((line): Row => ({ kind: "line", line }))));
+    return (this.two ??= made(paired));
   }
 
-  private of = (part: number) => this.lines.slice(this.starts[part], this.starts[part + 1]);
-
-  /** The text of a line in its colors. A whole side of a hunk is read at once, because a string or a comment can be long. */
+  /** The text of a line in its colors. Many lines are read at once, because a string or a comment can be long. */
   colorsOf(line: Line): Colored[] {
     const isOld = line.side === "before";
     const key = `${line.part}${isOld ? "-" : "+"}`;
-    let known = this.colors.get(key);
+    let pieces = this.pieces.get(key);
+    if (!pieces) {
+      pieces = new Map();
+      let piece: Line[] = [];
+      let size = 0;
+      for (const it of this.lines.slice(this.starts[line.part], this.starts[line.part + 1])) {
+        if (it.side !== "both" && (it.side === "before") !== isOld) continue;
+        if (size + it.text.length > PIECE) [piece, size] = [[], 0];
+        size += it.text.length + 1;
+        piece.push(it);
+        pieces.set(it.at, piece);
+      }
+      this.pieces.set(key, pieces);
+    }
+    const piece = pieces.get(line.at)!;
+    let known = this.colors.get(piece);
     if (!known) {
-      const own = this.of(line.part).filter((it) => it.side === "both" || (it.side === "before") === isOld);
-      const parts = colored(own.map((it) => shown(this.endsInReturns ? it.text.slice(0, -1) : it.text)).join("\n"), this.language);
-      known = new Map(own.map((it, at) => [it.at, parts[at] ?? []]));
-      this.colors.set(key, known);
+      const parts = colored(piece.map((it) => shown(this.endsInReturns ? it.text.slice(0, -1) : it.text)).join("\n"), this.language);
+      known = new Map(piece.map((it, at) => [it.at, parts[at] ?? []]));
+      this.colors.set(piece, known);
     }
     return known.get(line.at) ?? [];
   }
+}
+
+/** What can be folded: unchanged lines that are far from every change. */
+function foldsOf(lines: Line[], changed: Servo.Hunk[]): Fold[] {
+  const folds: Fold[] = [];
+  let start = 0;
+  const end = (to: number, isLast: boolean) => {
+    const from = start === 0 ? 0 : start + BESIDE;
+    const last = isLast ? to : to - BESIDE;
+    if (last - from + 1 < LEAST) return;
+    const next = lines[last + 1];
+    const name = (next && changed.find((it) => it.after >= next.n)?.under) ?? "";
+    folds.push({ from, to: last, name });
+  };
+  lines.forEach((it, at) => {
+    if (it.side === "both") return;
+    end(at - 1, false);
+    start = at + 1;
+  });
+  // A file without a changed line is shown as it is.
+  if (start > 0) end(lines.length - 1, true);
+  return folds;
 }
 
 const TAB = 4;
@@ -129,10 +237,14 @@ export interface Picked {
   side: "before" | "after" | null;
 }
 
-/** From `a` as far towards `b` as its own hunk goes. What is between two hunks was not shown, so it can't be sent. */
+/** From `a` as far towards `b` as nothing is left out. What was not shown can't be sent. */
 export function reach(diff: Diff, a: number, b: number, side: Picked["side"]): Picked {
-  const { lines } = diff;
+  const { lines, folds } = diff;
   let end = b;
+  for (const it of folds) {
+    if (it.from > a && it.from <= end) end = it.from - 1;
+    if (it.to < a && it.to >= end) end = it.to + 1;
+  }
   while (lines[end] && lines[end]!.part !== lines[a]!.part) end += end > a ? -1 : 1;
   return { a, b: end, side };
 }
@@ -161,7 +273,7 @@ export function blockAt(diff: Diff, at: number, side: Picked["side"]): Picked {
   let b = at;
   while (goes(lines[a - 1])) a -= 1;
   while (goes(lines[b + 1])) b += 1;
-  return { a, b, side };
+  return { a: reach(diff, at, a, side).b, b: reach(diff, at, b, side).b, side };
 }
 
 /** The language that a file's name says, for the colors. */

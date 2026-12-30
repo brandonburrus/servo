@@ -393,6 +393,8 @@ export interface App {
 export interface AppSettings {
   /** How much of a command shows by itself. */
   bash_verbosity: CommandLevel;
+  /** The mode that a new session in the folder starts in, when its config can be read. */
+  permission_mode?: PermissionMode | null;
   /** Whether finished work folds. */
   transcript_verbosity: TranscriptVerbosity;
 }
@@ -3583,7 +3585,10 @@ export interface Excerpt {
   last: number;
   /** Whether a change removed them, so that the file does not have them. */
   old?: boolean;
-  /** The file, inside the folder the session works in. */
+  /**
+   * The file, inside the folder the session works in. Absolute for a text from outside of it
+   * that the person gave whole.
+   */
   path: string;
   /**
    * The lines as the person saw them. The session opens the file only to tell the model
@@ -6087,6 +6092,11 @@ export interface PagePartFile {
 export interface PagePartDiff {
   type: "diff";
   diff: FileDiff;
+  /**
+   * What `changes.file` takes, in a set of its own, for a surface that shows more of
+   * the unchanged lines. Absent where the session cannot compare the file again.
+   */
+  file?: ChangedFile | null;
   /** The file, whose name says which language to colour it as. */
   path: string;
 }
@@ -7316,6 +7326,8 @@ export interface ReadAgent {
 
 /** Read how much of a conversation the owner wants apps to show. */
 export interface ReadAppSettings {
+  /** The folder of a session that has not begun, to be told the mode it would start in. */
+  cwd?: string | null;
 }
 
 /**
@@ -7423,6 +7435,11 @@ export interface ReadFile {
 
 /** Read how one file differs, as it was when the set it is from was made. */
 export interface ReadFileChanges {
+  /**
+   * How many unchanged lines to have before and after each change, 3 when absent. A
+   * number larger than any file gives all of its lines.
+   */
+  around?: number | null;
   /** What `ReadChanges` answered, with no other file in it. */
   set: ChangeSet;
 }
@@ -9885,6 +9902,8 @@ export interface Welcome {
   /** The folder of Servo's files on the machine it runs on. */
   home: string;
   protocol: number;
+  /** The home folder of whoever it runs for, which `~` stands for, when it is known. */
+  user_home?: string | null;
   /** The Servo version. */
   version: string;
 }

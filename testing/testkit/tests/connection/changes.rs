@@ -26,7 +26,13 @@ impl ChangeSource for Two {
         Ok(ChangeSet::new(view.clone(), "since then", files.to_vec()))
     }
 
-    async fn hunks(&self, _: &dyn SessionOps, set: &ChangeSet, file: usize) -> Result<FileDiff> {
+    async fn hunks(
+        &self,
+        _: &dyn SessionOps,
+        set: &ChangeSet,
+        file: usize,
+        _around: u32,
+    ) -> Result<FileDiff> {
         Ok(match set.files[file].path.as_str() {
             "b" => FileDiff::Binary,
             _ => FileDiff::TooLarge,

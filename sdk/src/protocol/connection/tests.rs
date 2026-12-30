@@ -762,6 +762,7 @@ fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
         PagePart::Diff {
             path: "a.rs".into(),
             diff: FileDiff::Binary,
+            file: None,
         },
     ];
     shaped(

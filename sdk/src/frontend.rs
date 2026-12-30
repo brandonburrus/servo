@@ -19,7 +19,7 @@ use crate::Result;
 use crate::attachment::Attachment;
 use crate::browser::{Browser, BrowserCell, BrowserSheets, BrowserSource, Sheet};
 use crate::browsing::BrowserLink;
-use crate::changes::{ChangeStatus, FileDiff, LineCounts};
+use crate::changes::{ChangeStatus, ChangedFile, FileDiff, LineCounts};
 use crate::diagram::Diagram;
 use crate::dictation::Dictation;
 use crate::given::GivenServers;
@@ -1245,6 +1245,10 @@ pub enum PagePart {
         /// The file, whose name says which language to colour it as.
         path: String,
         diff: FileDiff,
+        /// What `changes.file` takes, in a set of its own, for a surface that shows more of
+        /// the unchanged lines. Absent where the session cannot compare the file again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<Box<ChangedFile>>,
     },
 }
 

@@ -20,9 +20,16 @@ const BUTTONS: LogicalPosition<f64> = LogicalPosition { x: 25.0, y: 32.0 };
 /// How strong the blur under the glass is: halfway between none and all of it, as the owner chose.
 const UNDER_GLASS: f64 = 0.5;
 
+/// How solid a window is by itself, in percent, with glass and without. The page has the same.
+const SOLID: (f64, f64) = (45.0, 80.0);
+
+/// What stays of the blur at 0, since macOS gives clicks on nothing to what is behind.
+const LEAST_BLUR: f64 = 0.06;
+
 /// The names of the windows.
 pub const MAIN: &str = "main";
 pub const SETTINGS: &str = "settings";
+const SETTINGS_TITLE: &str = "Settings";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -81,11 +88,49 @@ impl Look {
         });
     }
 
-    pub fn show(&self, window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
-        let (effect, strength) = if self.glass {
-            (Effect::HudWindow, UNDER_GLASS)
+    /// How strong the blur is by itself, and how solid the window then is.
+    fn usual(&self) -> (f64, f64) {
+        if self.glass {
+            (UNDER_GLASS, SOLID.0)
         } else {
-            (Effect::UnderWindowBackground, 1.0)
+            (1.0, SOLID.1)
+        }
+    }
+
+    /// How strong the blur is. It goes away with the ground that the owner takes from the window.
+    fn blur(&self) -> f64 {
+        let (all, usual) = self.usual();
+        let solid = self.page.get("solid").and_then(Value::as_f64);
+        (all * (solid.unwrap_or(usual) / usual).min(1.0)).max(LEAST_BLUR)
+    }
+
+    /// Give the blur of every window its strength, which Tauri has no way to say. The settings keep all
+    /// of theirs, since they stand over the main window, whose text would show through.
+    fn fade(&self, app: &AppHandle) -> tauri::Result<()> {
+        let (strength, usual) = (self.blur(), self.usual().0);
+        app.run_on_main_thread(move || {
+            let Some(main) = MainThreadMarker::new() else {
+                return;
+            };
+            for window in NSApplication::sharedApplication(main).windows() {
+                let strength = match window.title().to_string() == SETTINGS_TITLE {
+                    true => usual,
+                    false => strength,
+                };
+                for view in window.contentView().iter().flat_map(|it| it.subviews()) {
+                    if let Ok(blur) = view.downcast::<NSVisualEffectView>() {
+                        blur.setAlphaValue(strength);
+                    }
+                }
+            }
+        })
+    }
+
+    pub fn show(&self, window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
+        let effect = if self.glass {
+            Effect::HudWindow
+        } else {
+            Effect::UnderWindowBackground
         };
         let blur = EffectsBuilder::new()
             .effect(effect)
@@ -101,19 +146,8 @@ impl Look {
         // Each layer goes under all that are there, so this one is under the glass, which blurs too
         // little by itself.
         window.set_effects(blur)?;
-        // Tauri has no strength for a blur, and adds its view on the main thread, before this runs.
-        window.run_on_main_thread(move || {
-            let Some(main) = MainThreadMarker::new() else {
-                return;
-            };
-            for window in NSApplication::sharedApplication(main).windows() {
-                for view in window.contentView().iter().flat_map(|it| it.subviews()) {
-                    if let Ok(blur) = view.downcast::<NSVisualEffectView>() {
-                        blur.setAlphaValue(strength);
-                    }
-                }
-            }
-        })?;
+        // Tauri adds the blur's view on the main thread, before this runs.
+        self.fade(window.app_handle())?;
         Ok(())
     }
 }
@@ -126,10 +160,15 @@ pub fn change(app: &AppHandle, change: Map<String, Value>) -> Result<(), String>
         let new = look.with(change).map_err(|error| error.to_string())?;
         (std::mem::replace(&mut *look, new.clone()), new)
     };
-    if old.glass != new.glass
-        && let Some(window) = app.get_webview_window(MAIN)
-    {
-        new.show(&window).map_err(|error| error.to_string())?;
+    if old.glass != new.glass {
+        for window in [MAIN, SETTINGS]
+            .iter()
+            .filter_map(|it| app.get_webview_window(it))
+        {
+            new.show(&window).map_err(|error| error.to_string())?;
+        }
+    } else if old.blur() != new.blur() {
+        new.fade(app).map_err(|error| error.to_string())?;
     }
     if old.theme != new.theme {
         new.color(app);
@@ -166,12 +205,12 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
         window.unminimize()?;
         return window.set_focus();
     }
-    WebviewWindowBuilder::new(
+    let window = WebviewWindowBuilder::new(
         app,
         SETTINGS,
         WebviewUrl::App(address(page.unwrap_or_default()).into()),
     )
-    .title("Settings")
+    .title(SETTINGS_TITLE)
     .inner_size(940.0, 780.0)
     .min_inner_size(780.0, 480.0)
     .maximizable(false)
@@ -180,8 +219,18 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
     .title_bar_style(TitleBarStyle::Overlay)
     .hidden_title(true)
     .traffic_light_position(BUTTONS)
+    .transparent(true)
     .on_navigation(|url| url.scheme() == "tauri")
     .build()?;
+    let look = app
+        .state::<Mutex<Look>>()
+        .lock()
+        .map(|it| it.clone())
+        .unwrap_or_default();
+    // It can be read without its glass too.
+    if let Err(error) = look.show(&window) {
+        eprintln!("The settings have no glass: {error}");
+    }
     Ok(())
 }
 
@@ -233,6 +282,15 @@ mod tests {
     #[test]
     fn a_value_of_the_wrong_kind_changes_nothing() {
         assert!(Look::default().with(of(json!({"glass": "maybe"}))).is_err());
+    }
+
+    #[test]
+    fn the_blur_goes_away_with_the_ground() {
+        let at = |look| Look::default().with(of(look)).unwrap().blur();
+        assert_eq!(Look::default().blur(), UNDER_GLASS);
+        assert_eq!(at(json!({"solid": 100})), UNDER_GLASS);
+        assert_eq!(at(json!({"solid": 0})), LEAST_BLUR);
+        assert_eq!(at(json!({"solid": 40, "glass": false})), 0.5);
     }
 
     #[test]

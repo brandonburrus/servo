@@ -52,6 +52,8 @@ export function manage(method: string, params: Record<string, unknown>): object 
     case "sessions.seen":
     case "sessions.stop":
     case "workspaces.set": return {};
+    case "folders.list": return { folders: [] } satisfies Servo.FolderList;
+    case "workspaces.create": return { root: String(params.path) } satisfies Servo.FolderRoot;
     case "sessions.search": {
       const text = String(params.text).toLowerCase();
       const found = ROWS.flatMap((session): Servo.FoundRow[] => {

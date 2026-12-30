@@ -997,19 +997,24 @@ extension Servo {
     public struct AppSettings: Codable, Hashable, Sendable {
         /// How much of a command shows by itself.
         public var bashVerbosity: Servo.CommandLevel
+        /// The mode that a new session in the folder starts in, when its config can be read.
+        public var permissionMode: Servo.PermissionMode?
         /// Whether finished work folds.
         public var transcriptVerbosity: Servo.TranscriptVerbosity
 
         public init(
             bashVerbosity: Servo.CommandLevel,
+            permissionMode: Servo.PermissionMode? = nil,
             transcriptVerbosity: Servo.TranscriptVerbosity
         ) {
             self.bashVerbosity = bashVerbosity
+            self.permissionMode = permissionMode
             self.transcriptVerbosity = transcriptVerbosity
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case bashVerbosity = "bash_verbosity"
+            case permissionMode = "permission_mode"
             case transcriptVerbosity = "transcript_verbosity"
         }
     }
@@ -10006,7 +10011,8 @@ extension Servo {
         public var last: Swift.UInt64
         /// Whether a change removed them, so that the file does not have them.
         public var old: Swift.Bool
-        /// The file, inside the folder the session works in.
+        /// The file, inside the folder the session works in. Absolute for a text from outside of it
+        /// that the person gave whole.
         public var path: Swift.String
         /// The lines as the person saw them. The session opens the file only to tell the model
         /// if it has other ones there by now.
@@ -17644,19 +17650,25 @@ extension Servo {
         /// How one file differs, drawn as `/diff` draws it.
         public struct Diff: Codable, Hashable, Sendable {
             public var diff: Servo.FileDiff
+            /// What `changes.file` takes, in a set of its own, for a surface that shows more of
+            /// the unchanged lines. Absent where the session cannot compare the file again.
+            public var file: Servo.ChangedFile?
             /// The file, whose name says which language to colour it as.
             public var path: Swift.String
 
             public init(
                 diff: Servo.FileDiff,
+                file: Servo.ChangedFile? = nil,
                 path: Swift.String
             ) {
                 self.diff = diff
+                self.file = file
                 self.path = path
             }
 
             private enum CodingKeys: Swift.String, CodingKey {
                 case diff
+                case file
                 case path
             }
         }
@@ -21109,8 +21121,18 @@ extension Servo {
 
     /// Read how much of a conversation the owner wants apps to show.
     public struct ReadAppSettings: Codable, Hashable, Sendable {
+        /// The folder of a session that has not begun, to be told the mode it would start in.
+        public var cwd: Swift.String?
 
-        public init() {}
+        public init(
+            cwd: Swift.String? = nil
+        ) {
+            self.cwd = cwd
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case cwd
+        }
     }
 
     /// Read how the session's pull requests stand. `AutoMergeStatus` is told from then on,
@@ -21371,16 +21393,22 @@ extension Servo {
 
     /// Read how one file differs, as it was when the set it is from was made.
     public struct ReadFileChanges: Codable, Hashable, Sendable {
+        /// How many unchanged lines to have before and after each change, 3 when absent. A
+        /// number larger than any file gives all of its lines.
+        public var around: Swift.Int?
         /// What `ReadChanges` answered, with no other file in it.
         public var set: Servo.ChangeSet
 
         public init(
+            around: Swift.Int? = nil,
             set: Servo.ChangeSet
         ) {
+            self.around = around
             self.set = set
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case around
             case set
         }
     }
@@ -28053,22 +28081,27 @@ extension Servo {
         /// The folder of Servo's files on the machine it runs on.
         public var home: Swift.String
         public var `protocol`: Swift.Int
+        /// The home folder of whoever it runs for, which `~` stands for, when it is known.
+        public var userHome: Swift.String?
         /// The Servo version.
         public var version: Swift.String
 
         public init(
             home: Swift.String,
             `protocol`: Swift.Int,
+            userHome: Swift.String? = nil,
             version: Swift.String
         ) {
             self.home = home
             self.protocol = `protocol`
+            self.userHome = userHome
             self.version = version
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case home
             case `protocol`
+            case userHome = "user_home"
             case version
         }
     }

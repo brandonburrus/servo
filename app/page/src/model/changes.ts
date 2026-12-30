@@ -1,15 +1,36 @@
 import type * as Servo from "servo-protocol";
 import { Diff, type Picked, languageOf } from "./diff";
+import { spelled } from "./seen";
 import { Problem } from "./server";
 import { Store } from "./store";
 import { firstOf } from "./tree";
 import type { Asks } from "./undo";
+import { ago } from "./words";
 
 /** Reading them runs git, so what comes close together is read once. */
 const REST = 400;
 
 const sameView = (a: Servo.ChangeView, b: Servo.ChangeView) => JSON.stringify(a) === JSON.stringify(b);
 const SESSION: Servo.ChangeView = { kind: "session" };
+
+/** Whether no command of the session changed a file: the owner or another program did. False also when nobody can tell. */
+export const isOthers = (it: Servo.ChangedFile) => !!it.causes?.length && it.causes.every((one) => !one.label);
+
+const since = (at: number) => {
+  const it = ago(at);
+  return it === "now" ? "just now" : `${it} ago`;
+};
+
+/** Who changed a file and when, by the last command that did. Null when nobody can tell. */
+export function changedBy(causes: Servo.ChangeCause[] | null | undefined): { text: string; at_ms: number | null } | null {
+  if (!causes) return null;
+  const last = causes.at(-1);
+  if (!last) return { text: "Changed before this session", at_ms: null };
+  const command = causes.findLast((it) => it.label);
+  if (!command) return { text: `Changed by you or another program, ${since(last.at_ms)}`, at_ms: last.at_ms };
+  const text = `Changed by “${spelled(command.label)}”, ${since(command.at_ms)}`;
+  return { text: command === last ? text : `${text}, and after that by you or another program`, at_ms: command.at_ms };
+}
 
 /** What stands in the place of lines that can't be shown. */
 export type Shown = { is: "lines"; diff: Diff } | { is: "words"; text: string } | { is: "failed"; problem: Problem };
@@ -29,6 +50,8 @@ export class Changes extends Store {
 
   private shown = new Map<string, Shown>();
   private asking = new Set<string>();
+  /** The files that are shown whole. */
+  private whole = new Set<string>();
   /** Whether somebody looks. What nobody looks at is not read. */
   private isWatched = false;
   private isStale = true;
@@ -118,16 +141,27 @@ export class Changes extends Store {
     const key = this.keyOf(file);
     if (this.shown.has(key) || this.asking.has(key)) return;
     this.asking.add(key);
-    this.asks.ask("changes.file", { set: { ...set, files: [file] } }).then(
-      (it) => shownOf(it, file),
-      (error: unknown): Shown => ({ is: "failed", problem: Problem.of(error) }),
-    ).then((it) => {
+    const { path } = file;
+    void readLines(this.asks, set, file).then((it) => {
       this.asking.delete(key);
+      // Who looks at the whole file goes on with that while it changes.
+      if (it.is === "lines" && this.whole.has(path)) it.diff.showAll();
       // The selection counts lines, which are others now.
       if (this.file && this.keyOf(this.file) === key) this.picked = null;
       this.shown.set(key, it);
       this.changed();
     });
+  }
+
+  /** Show every line of the chosen file, or only those near its changes. */
+  showWhole(isWhole: boolean) {
+    if (!this.path || this.lines?.is !== "lines") return;
+    if (isWhole) this.whole.add(this.path);
+    else this.whole.delete(this.path);
+    this.picked = null;
+    if (isWhole) this.lines.diff.showAll();
+    else this.lines.diff.foldAll();
+    this.changed();
   }
 
   choose(path: string) {
@@ -171,9 +205,32 @@ export class Changes extends Store {
   }
 }
 
-export function shownOf(it: Servo.FileDiff, file: { path: string; status: Servo.ChangeStatus }): Shown {
-  if (it.kind === "hunks" && it.hunks.length)
-    return { is: "lines", diff: new Diff(it.hunks, languageOf(file.path)) };
+/** More unchanged lines than any file that is compared has. */
+const ALL = 0x7fffffff;
+
+/** How a file differs, with all of its lines, so that they can be unfolded. */
+export async function readLines(asks: Asks, set: Servo.ChangeSet, file: Servo.ChangedFile): Promise<Shown> {
+  const own = { ...set, files: [file] };
+  // Every line of a file that is new or gone is changed.
+  const hasMore = file.status !== "added" && file.status !== "deleted";
+  try {
+    const [near, all] = await Promise.all([
+      asks.ask("changes.file", { set: own }),
+      hasMore ? asks.ask("changes.file", { set: own, around: ALL }).catch(() => null) : null,
+    ]);
+    return shownOf(near, file, all);
+  } catch (error) {
+    return { is: "failed", problem: Problem.of(error) };
+  }
+}
+
+/** `all` is the same with every line of the file. */
+export function shownOf(it: Servo.FileDiff, file: { path: string; status: Servo.ChangeStatus }, all: Servo.FileDiff | null = null): Shown {
+  if (it.kind === "hunks" && it.hunks.length) {
+    const language = languageOf(file.path);
+    const hasAll = all?.kind === "hunks" && all.hunks.length === 1;
+    return { is: "lines", diff: hasAll ? new Diff(all.hunks, language, it.hunks) : new Diff(it.hunks, language) };
+  }
   return {
     is: "words",
     text:

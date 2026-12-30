@@ -22,7 +22,7 @@ export interface Host {
   /** The paths of the files that the owner copied, such as in the Finder. */
   copiedFiles(): Promise<string[]>;
   /** Hear of files that are dropped on the window, until the answer is called. */
-  drops(heard: (paths: string[]) => void): () => void;
+  drops(heard: (paths: string[]) => void, over: (isOver: boolean) => void): () => void;
   openLink(url: string): void;
   reveal(path: string): void;
   /** Open a file in the app that the owner uses for text. It never runs it. */
@@ -32,7 +32,7 @@ export interface Host {
   /** How the app looks now, and from then on whenever that changes. */
   look(heard: (look: Look) => void): Promise<Look>;
   /** Keep a change of it, where `null` takes a value back to what it is by itself. */
-  prefer(change: LookChange): void;
+  prefer(change: LookChange): Promise<void>;
   /** The font families there are, for text and for code. */
   fonts(): Promise<{ text: string[]; code: string[] }>;
   /** Open the settings, on `page` if there is one. */

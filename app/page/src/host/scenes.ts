@@ -66,7 +66,7 @@ export class SceneHost implements Host {
     const managed = manage(method, params as Record<string, unknown>);
     if (managed) return managed;
     switch (method) {
-      case "hello": return { home: "/Users/sam", protocol: 1, version: "0.0.0" } satisfies Servo.Welcome;
+      case "hello": return { home: "/Users/sam/.servo", user_home: "/Users/sam", protocol: 1, version: "0.0.0" } satisfies Servo.Welcome;
       case "config.app": return SETTINGS[method];
       case "workspaces.list": return { workspaces: SPACES };
       case "sessions.watch": return { sessions: [] };
@@ -78,12 +78,13 @@ export class SceneHost implements Host {
         return { blocks: scene.blocks, position: 0, queue: scene.queue ?? [] } satisfies Servo.ViewMoment;
       case "session.spending.totals": return { totals: { cost: scene.cost ?? 0, messages: {} } };
       case "session.context.use": return { used: scene.full ?? 0, window: 100 } satisfies Servo.ContextUse;
-      case "models.list":
+      case "models.list": if (scene.hasNoModel) return { conversation_tokens: 0, current: "", providers: [] } satisfies Servo.ModelOffers;
+      // falls through
       case "session.session.models": return MODELS;
       case "folders.open": return { root: TRUST.root } satisfies Servo.FolderRoot;
       case "folders.trust": return (params.answer ? {} : { needs: TRUST }) satisfies Servo.FolderTrust;
       case "providers.presets": return CHOICES;
-      case "providers.list": return scene.isFirst ? { needs_setup: true, providers: [] } : CONFIGURED;
+      case "providers.list": return scene.isFirst || scene.hasNoModel ? { needs_setup: true, providers: [] } : CONFIGURED;
       case "providers.check":
         return { models: MODELS.providers.find((it) => it.name === params.name)?.models ?? [] } satisfies Servo.ProviderChecked;
       case "providers.set_key": return { models: [] } satisfies Servo.ProviderChecked;
@@ -149,7 +150,8 @@ export class SceneHost implements Host {
   async copiedFiles() {
     return [];
   }
-  drops() {
+  drops(_: (paths: string[]) => void, over: (isOver: boolean) => void) {
+    (window as { drag?: unknown }).drag = over;
     return () => {};
   }
   openLink() {}
@@ -161,13 +163,13 @@ export class SceneHost implements Host {
   async look(heard: (look: Look) => void) {
     let look: Look = { glass: false, lights: "monotone", theme: "system", ...(JSON.parse(localStorage.getItem("look") ?? "{}") as Partial<Look>) };
     addEventListener("storage", (it) => it.key === "look" && heard(JSON.parse(it.newValue!) as Look));
-    this.prefer = (change) => {
+    this.prefer = async (change) => {
       look = Object.fromEntries(Object.entries({ ...look, ...change }).filter(([, it]) => it != null)) as unknown as Look;
       localStorage.setItem("look", JSON.stringify(look));
     };
     return look;
   }
-  prefer(_: LookChange) {}
+  async prefer(_: LookChange) {}
   async fonts() {
     return { text: ["Avenir Next", "Charter", "Helvetica Neue", "Verdana"], code: ["Fira Code", "Menlo", "Monaco"] };
   }

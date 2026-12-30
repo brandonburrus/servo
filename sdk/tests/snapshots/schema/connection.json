@@ -7040,7 +7040,7 @@
           "type": "boolean"
         },
         "path": {
-          "description": "The file, inside the folder the session works in.",
+          "description": "The file, inside the folder the session works in. Absolute for a text from outside of it\nthat the person gave whole.",
           "type": "string"
         },
         "text": {
@@ -10779,6 +10779,17 @@
             "diff": {
               "$ref": "#/$defs/FileDiff"
             },
+            "file": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ChangedFile"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What `changes.file` takes, in a set of its own, for a surface that shows more of\nthe unchanged lines. Absent where the session cannot compare the file again."
+            },
             "path": {
               "description": "The file, whose name says which language to colour it as.",
               "type": "string"
@@ -12997,6 +13008,15 @@
     "ReadFileChanges": {
       "description": "Read how one file differs, as it was when the set it is from was made.",
       "properties": {
+        "around": {
+          "description": "How many unchanged lines to have before and after each change, 3 when absent. A\nnumber larger than any file gives all of its lines.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "set": {
           "$ref": "#/$defs/ChangeSet",
           "description": "What [`ReadChanges`] answered, with no other file in it."

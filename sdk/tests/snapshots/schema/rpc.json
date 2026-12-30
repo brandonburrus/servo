@@ -313,6 +313,17 @@
           "$ref": "#/$defs/CommandLevel",
           "description": "How much of a command shows by itself."
         },
+        "permission_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode that a new session in the folder starts in, when its config can be read."
+        },
         "transcript_verbosity": {
           "$ref": "#/$defs/TranscriptVerbosity",
           "description": "Whether finished work folds."
@@ -7596,6 +7607,17 @@
             "diff": {
               "$ref": "#/$defs/FileDiff"
             },
+            "file": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ChangedFile"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What `changes.file` takes, in a set of its own, for a surface that shows more of\nthe unchanged lines. Absent where the session cannot compare the file again."
+            },
             "path": {
               "description": "The file, whose name says which language to colour it as.",
               "type": "string"
@@ -9221,6 +9243,15 @@
     },
     "ReadAppSettings": {
       "description": "Read how much of a conversation the owner wants apps to show.",
+      "properties": {
+        "cwd": {
+          "description": "The folder of a session that has not begun, to be told the mode it would start in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "ReadCard": {
@@ -12107,6 +12138,13 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "user_home": {
+          "description": "The home folder of whoever it runs for, which `~` stands for, when it is known.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "version": {
           "description": "The Servo version.",

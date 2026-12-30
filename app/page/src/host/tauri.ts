@@ -13,7 +13,6 @@ export class TauriHost implements Host {
   shellAnswered = true;
   /** One line after the other, because two calls may overtake each other. */
   private sending: Promise<unknown> = Promise.resolve();
-  private changing: Promise<unknown> = Promise.resolve();
 
   async start(heard: (lines: string[]) => void, over: (said: string) => void) {
     const channel = new Channel<Said>();
@@ -54,9 +53,18 @@ export class TauriHost implements Host {
   copiedFiles() {
     return invoke<string[]>("copied_files");
   }
-  drops(heard: (paths: string[]) => void) {
-    const stop = getCurrentWebviewWindow().listen<{ paths: string[] }>("tauri://drag-drop", (it) => heard(it.payload.paths));
-    return () => void stop.then((it) => it());
+  drops(heard: (paths: string[]) => void, over: (isOver: boolean) => void) {
+    const view = getCurrentWebviewWindow();
+    const stops = [
+      // Text that is dragged comes without paths.
+      view.listen<{ paths: string[] }>("tauri://drag-enter", (it) => over(it.payload.paths.length > 0)),
+      view.listen("tauri://drag-leave", () => over(false)),
+      view.listen<{ paths: string[] }>("tauri://drag-drop", (it) => {
+        over(false);
+        heard(it.payload.paths);
+      }),
+    ];
+    return () => stops.forEach((stop) => void stop.then((it) => it()));
   }
   openLink(url: string) {
     void invoke("open_link", { url });
@@ -77,7 +85,7 @@ export class TauriHost implements Host {
     return await invoke<Look>("look");
   }
   prefer(change: LookChange) {
-    this.changing = this.changing.then(() => invoke("prefer", { change })).catch(() => {});
+    return invoke<void>("prefer", { change }).catch(() => {});
   }
   fonts() {
     return invoke<{ text: string[]; code: string[] }>("fonts");

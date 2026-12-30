@@ -211,7 +211,7 @@ The owner approved this on 2026-12-24, and a mock of it with days and periods on
 - **Logs are read in the background**, with a count while it goes on. `Esc` stops it and goes back to this session.
   Each scope is read once and kept until the screen closes. Nothing is asked of a provider.
 - **An unknown price** gives this session no total, as in `/cost`. The other scopes give the part that is known as
-  `At least $70.56`, since one local model would otherwise hide the total for good. The model is named, with where to set a price.
+  `At least $70.56`, since one such model would otherwise hide the total for good. The model is named, with where to set a price.
 - **What is not counted is said**: sessions that cannot be read, by ID, and for a project how many have no folder any
   more to tell their project by.
 
@@ -446,7 +446,7 @@ pub trait ChangeSource: Send + Sync {
     async fn views(&self, session: &dyn SessionOps) -> Vec<ChangeView>;      // to offer now
     async fn has(&self, session: &dyn SessionOps, view: &ChangeView) -> bool; // also an agent's
     async fn files(&self, session: &dyn SessionOps, view: &ChangeView) -> Result<ChangeSet>;
-    async fn hunks(&self, session: &dyn SessionOps, set: &ChangeSet, file: usize) -> Result<FileDiff>;
+    async fn hunks(&self, session: &dyn SessionOps, set: &ChangeSet, file: usize, around: u32) -> Result<FileDiff>;
     async fn causes(&self, session: &dyn SessionOps, paths: &[String])       // oldest first
         -> Option<Vec<Option<Vec<ChangeCause>>>>;                            // None: not known
 }
@@ -490,7 +490,8 @@ pub struct SpendingMessage { pub id: MsgId, pub text: String }
 - A surface reads them with `change_views`, `changes`, and `file_changes` of `SessionDriver`, and over a
   [connection](detached-sessions.md) with `changes.views`, `changes`, and `changes.file`. All of them
   answer while a turn runs. A set that comes back from a surface is checked: a name in it that
-  git did not give never reaches git.
+  git did not give never reaches git. Three unchanged lines come before and after each change, or as many as
+  `around` says, up to the whole file for a surface that folds them itself.
 - `Registry::spending_source` registers one that keeps count, and the first by plugin priority is asked.
   A surface reads it with `spending_report` of `SessionDriver`, and over a connection with `spending`.
   `spending_totals` and `spending.totals` give `SpendingTotals`, its sums alone (`cost`, `cost_limit`, and `messages`), which
