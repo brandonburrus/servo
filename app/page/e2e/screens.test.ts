@@ -124,12 +124,50 @@ test.skipIf(!HAS_BROWSER)("the browser in the side panel", async () => {
   await click('.wad button[aria-label="More"]');
   await isLevel("the menu of a page", true);
   await page.press("Escape");
-  await click(".wad .wcm");
+  await click(".wbar .wcm");
   await isLevel("a page that is annotated");
   await click('aside button[aria-label="New tab"]');
   await isLevel("two tabs");
   await click('button[aria-label="Browse in the whole window"]');
   await isLevel("the browser in the whole window");
+});
+
+test.skipIf(!HAS_BROWSER)("the row under a page has its buttons first, and what it says gives way", async () => {
+  /** What is seen in the row, from the left, and how much of the text is cut off. */
+  const row = () => page.run(() => {
+    const row = document.querySelector<HTMLElement>(".wbar")!;
+    const { left, right } = row.getBoundingClientRect();
+    const seen = [...row.querySelectorAll<HTMLElement>("button,.wst")].filter((it) => it.checkVisibility() && it.offsetWidth);
+    return {
+      has: seen.map((it) => it.innerText.trim() || it.title),
+      isInside: seen.every((it) => it.getBoundingClientRect().left >= left && it.getBoundingClientRect().right <= right),
+      cut: seen.filter((it) => it.scrollWidth > it.clientWidth + 1).map((it) => it.className),
+      annotate: Math.round(row.querySelector(".wcm")!.getBoundingClientRect().left - left),
+    };
+  });
+  for (const width of [700, 540, 400]) {
+    await open("scene=page");
+    await page.run((width) => localStorage.setItem("panel", String(width)), width);
+    await open("scene=page");
+    await click('button[aria-label="Show the side panel"]');
+    await click("aside .segs .sg", "Browser");
+    await click(".wnew .lrow", "localhost");
+    await wait(400);
+    const before = await row();
+    expect(before.has, `at ${width}`).toEqual(["Share with Servo", "Annotate", "Only you see this tab"]);
+    expect(before.isInside, `at ${width}`).toBe(true);
+    expect(before.cut.every((it) => it.includes("wst"))).toBe(true);
+    await isLevel(`the row under a page at ${width}`);
+    await click(".wbar .wcm");
+    await wait(300);
+    const during = await row();
+    expect(during.isInside, `annotating at ${width}`).toBe(true);
+    expect(during.has.slice(0, 3), `annotating at ${width}`).toEqual([...(width > 500 ? ["Share with Servo"] : []), "Annotate", "Element", "Area"].slice(0, 3));
+    if (width > 500) expect(during.annotate, "it stays under the pointer").toBe(before.annotate);
+    expect(during.cut.every((it) => it.includes("wst"))).toBe(true);
+    await isLevel(`the row while annotating at ${width}`);
+  }
+  await page.run(() => localStorage.removeItem("panel"));
 });
 
 const QUESTION = 'aside[aria-label="Side question"]';

@@ -52,17 +52,12 @@ export function Web({ at, browser, host, isInView, isWide, flipWide }: {
           {isLoading ? <Icon of="SPIN" /> : <Ui of="refresh-cw" size={15} />}
         </button>
         <Address key={shown?.id ?? ""} address={address} icon={!address ? "globe" : browser.sites.own(address) ? "server" : address.startsWith("https:") ? "lock-keyhole" : "globe"} go={(it) => void browser.goes(it)} />
-        {canMark && (tool || !isDriven(at, shown)) && (
-          <button type="button" className={`tx tink wcm ${tool ? "on" : ""}`} aria-pressed={!!tool} title="Annotate the page  ⇧⌘M" onClick={() => browser.marksWith(tool ? null : "element")}>
-            <Ui of="mouse-pointer-2" size={15} />Annotate
-          </button>
-        )}
         <button type="button" className={`ib sm ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} disabled={!shown?.tab} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
       </div>
       <div className="wmid">
         <div className="wview">
           <Page at={at} browser={browser} leaf={shown} isInView={isInView} tool={tool} />
-          {tool ? <Tools browser={browser} tool={tool} /> : <Bar at={at} browser={browser} leaf={shown} />}
+          <Foot at={at} browser={browser} leaf={shown} tool={tool} />
         </div>
         {isWide && at.marks.length > 0 && <MarkList at={at} sent={() => { flipWide(); at.send(); }} />}
       </div>
@@ -122,18 +117,32 @@ function More({ items, close }: { items: [keyof typeof icons, string, () => void
   );
 }
 
-/** What is said under the page, and what can be done about it. The first that holds counts. */
-function Bar({ at, browser, leaf }: { at: Conversation; browser: Browser; leaf: Leaf | null }) {
+/** The row under the page: sharing it, annotating it, and then what is said about it or what it is annotated with. */
+function Foot({ at, browser, leaf, tool }: { at: Conversation; browser: Browser; leaf: Leaf | null; tool: Tool | null }) {
   const it = barOf(at, browser, leaf);
-  if (!it) return null;
+  const canMark = browser.canMark && (tool || !isDriven(at, leaf));
+  if (!it && !canMark) return null;
   return (
-    <div className={`wbar ${it.isNeed ? "need" : ""}`} role="status">
-      {it.icon === "spin" ? <Icon of="SPIN" /> : it.icon === "check" ? <span style={{ display: "flex", color: "var(--ok)" }}><Icon of="CHECK" /></span> : it.icon && <Ui of={it.icon} size={15} color="var(--need)" />}
-      <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{it.says}</span>
-      {it.acts.map(([name, does]) => <button key={name} type="button" className="ch sml" onClick={does}>{name}</button>)}
+    <div className={`wbar ${it?.isNeed && !tool ? "need" : ""}`}>
+      {leaf && isUnseen(leaf) && <button type="button" className="ch sml wshr" onClick={() => browser.share(leaf)}>Share with Servo</button>}
+      {canMark && (
+        <button type="button" className={`tx tink wcm ${tool ? "on" : ""}`} aria-pressed={!!tool} title="Annotate the page  ⇧⌘M" onClick={() => browser.marksWith(tool ? null : "element")}>
+          <Ui of="mouse-pointer-2" size={15} />Annotate
+        </button>
+      )}
+      {tool ? <Tools browser={browser} tool={tool} /> : it && (
+        <>
+          {it.icon === "spin" ? <Icon of="SPIN" /> : it.icon === "check" ? <span style={{ display: "flex", color: "var(--ok)" }}><Icon of="CHECK" /></span> : it.icon && <Ui of={it.icon} size={15} color="var(--need)" />}
+          <span role="status" className={it.isShort ? "wst cut" : "wst"} title={it.isShort ? it.says : undefined}>{it.says}</span>
+          {it.acts.map(([name, does]) => <button key={name} type="button" className="ch sml" onClick={does}>{name}</button>)}
+        </>
+      )}
     </div>
   );
 }
+
+/** Only the owner sees the tab. */
+const isUnseen = (leaf: Leaf) => !!leaf.tab && !leaf.isShared && !leaf.wish;
 
 /** Servo is at work on the page, so it changes under the pointer. */
 const isDriven = (at: Conversation, leaf: Leaf | null) => at.isWorking && !!leaf?.isShared && !!leaf.tab?.did && leaf.tab.holder === "servo";
@@ -142,15 +151,18 @@ interface Said {
   icon?: keyof typeof icons | "spin" | "check";
   says: string;
   isNeed?: boolean;
+  /** The buttons need the room more, so it is cut where there is too little. */
+  isShort?: boolean;
   acts: [string, () => void][];
 }
 
+/** What is said about the page, and what can be done about it. The first that holds counts. */
 function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | null {
   const { tab } = leaf ?? {};
   if (leaf?.wish) {
     return { icon: "hand", says: spelled(leaf.wish), isNeed: true, acts: [["No", () => browser.refuse(leaf)], ["Take over", () => browser.take(leaf)]] };
   }
-  if (leaf && tab && !leaf.isShared) return { says: "Only you see this tab", acts: [["Share with Servo", () => browser.share(leaf)]] };
+  if (leaf && isUnseen(leaf)) return { says: "Only you see this tab", isShort: true, acts: [] };
   if (leaf && tab?.holder === "owner") {
     return { icon: "hand", says: "You have it. Servo waits, and doesn’t see the page", isNeed: true, acts: [["Give back", () => browser.giveBack(leaf)]] };
   }

@@ -3,13 +3,16 @@
 .wurl{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:30px;border-radius:15px;padding:0 12px;margin:0 4px}.sv .wurl input[type=text]{font-size:13px}
 .wcm{gap:6px!important;font-size:13px!important;height:30px!important;border-radius:15px!important;padding:0 10px!important}.sv .wcm.on{background:#0c8478!important;color:#fff!important}.sv .wcm.on:hover{background:#0a766b!important}
 .wmid{flex:1;min-height:0;display:flex;gap:8px}
-.wview{flex:1;min-width:0;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px var(--hair);background:var(--sheet)}
+.wview{flex:1;min-width:0;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px var(--hair);background:var(--sheet);container:web/inline-size}
 .wscr{flex:1;min-height:0;overflow:auto;position:relative}
 /* The page itself is a view of Chromium's over this place, and its last picture is here while something of the app covers it. */
 .wscr>.wpic{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;object-position:left top}
 .wfav{width:14px;height:14px;flex:none;object-fit:contain;border-radius:2px}
-.wbar{display:flex;align-items:center;gap:10px;min-height:46px;box-sizing:border-box;flex:none;padding:6px 8px 6px 14px;font-size:13px;border-top:1px solid var(--hair)}
-.wbar:has(.segs){padding-left:8px}.wbar .ch{height:30px;font-size:13px!important;padding:0 14px!important;flex:none}.wbar.need{background:color-mix(in srgb,var(--need) 12%,transparent)}
+.wbar{display:flex;align-items:center;gap:10px;min-height:46px;box-sizing:border-box;flex:none;padding:6px 8px;font-size:13px;border-top:1px solid var(--hair)}.wbar>:is(.wst,svg):first-child{margin-left:6px}
+.wbar .ch{height:30px;font-size:13px!important;padding:0 14px!important;flex:none}.wbar .wcm{flex:none}.wbar .segs{flex:none}.wbar .sg{gap:6px}.wst{flex:1;min-width:0;overflow-wrap:anywhere}.wbar.need{background:color-mix(in srgb,var(--need) 12%,transparent)}
+/* What is said gives way first, then the names of the tools, then what the green button does as well. */
+@container web (max-width:660px){.wbar .sg:not(.on){gap:0}.wbar .sg:not(.on) .nm{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+@container web (max-width:520px){.wdn{display:none!important}}@container web (max-width:470px){.wbar:has(.segs) .wshr{display:none!important}}
 .wnew{max-width:420px;margin:0 auto;padding:64px 16px 24px;box-sizing:border-box}.wnew .mh{margin-top:14px}.wnew .lrow .lnm{flex:0 0 190px}
 .wsays{padding:64px 24px 0;text-align:center;color:var(--dim);line-height:20px;text-wrap:pretty}
 /* Annotating: a picture of the page with what is marked over it. */
