@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from servo_bench.features.model import Outcome, Trial, read_json, write_files
+from servo_bench.features.model import Arm, Outcome, Trial, read_json, write_files
 from servo_bench.features.place import Place
 from servo_bench.features.rpc import App, RpcError
 from servo_bench.usage import NUMBERS, read_usage
@@ -37,6 +37,15 @@ class Setup:
     network: str | None = None
     keys: tuple[str, ...] = ()
     effort: str | None = None
+    # Another build of Servo, for the arm that runs it.
+    base: Path | None = None
+
+    def servo_of(self, arm: Arm) -> Path:
+        if not arm.base:
+            return self.servo
+        if self.base is None:
+            raise ValueError(f"the arm {arm.name} needs a binary of its own")
+        return self.base
 
     def config(self, trial: Trial) -> dict[str, Any]:
         config: dict[str, Any] = {
@@ -101,9 +110,14 @@ def bring_back(place: Place) -> None:
         session.rename(place.home / "sessions" / session.name)
 
 
-def run_message(place: Place, prompt: str, *, limit: float, seconds: int, number: int) -> None:
-    """One session of ``servo run``, until it ends by itself or at a limit."""
-    args = ["run", "--json", "--trust", "--permissions", "all"]
+def run_message(
+    place: Place, prompt: str, *, limit: float, seconds: int, number: int | str, more: bool = False
+) -> None:
+    """A message with ``servo run``, until it ends by itself or at a limit.
+
+    ``more`` sends it to the session that is there.
+    """
+    args = ["run", *(["--resume"] if more else []), "--json", "--trust", "--permissions", "all"]
     args += ["--max-cost", f"{limit:.4f}", "--max-time", f"{seconds}s", "--", prompt]
     with (
         (place.root / f"events-{number}.jsonl").open("wb") as out,
@@ -127,7 +141,7 @@ def run_message(place: Place, prompt: str, *, limit: float, seconds: int, number
         raise TrialError(f"servo run ended with {code}: {_end_of(place.root, number)}")
 
 
-def _end_of(root: Path, number: int) -> str:
+def _end_of(root: Path, number: int | str) -> str:
     text = (root / f"errors-{number}.txt").read_text(encoding="utf-8", errors="replace")
     return text.strip()[-400:]
 
@@ -207,7 +221,7 @@ def run_trial(trial: Trial, setup: Setup, folder: Path) -> dict[str, Any]:
     """Run one trial and say how it went. What it leaves stays in its folder."""
     place = Place(
         folder,
-        setup.servo,
+        setup.servo_of(trial.arm),
         image=setup.image,
         network=setup.network,
         keys=setup.keys,
@@ -231,18 +245,21 @@ def run_trial(trial: Trial, setup: Setup, folder: Path) -> dict[str, Any]:
         prepare(trial, place, setup.config(trial))
         prepared = True
         until = started + task.timeout_s
-        limit = task.limit_usd / len(task.prompts)
-        for number, prompt in enumerate(task.prompts, 1):
+        sessions = [(said,) if isinstance(said, str) else said for said in task.prompts]
+        limit = task.limit_usd / sum(map(len, sessions))
+        for number, messages in enumerate(sessions, 1):
             if number > 1:
                 reset(place.work)
                 set_aside(place)
-            left = max(1, int(until - time.monotonic()))
-            says = trial.arm.says(prompt)
-            if trial.arm.drive == "goal":
-                counts = run_goal(place, says, limit=limit, seconds=left, number=number)
-                record["counts"] |= counts
-            else:
-                run_message(place, says, limit=limit, seconds=left, number=number)
+            for at, prompt in enumerate(messages, 1):
+                left = max(1, int(until - time.monotonic()))
+                says = trial.arm.says(prompt)
+                if trial.arm.drive == "goal":
+                    counts = run_goal(place, says, limit=limit, seconds=left, number=number)
+                    record["counts"] |= counts
+                    continue
+                name = number if len(messages) == 1 else f"{number}-{at}"
+                run_message(place, says, limit=limit, seconds=left, number=name, more=at > 1)
         score = task.check(Outcome(place.work, place.home))
         record["score"] = score.value
         record["detail"] = score.detail

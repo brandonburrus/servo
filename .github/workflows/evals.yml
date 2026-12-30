@@ -10,7 +10,7 @@ on:
         description: Which suites (memory, goals, wide, public)
         default: memory goals wide public
       tasks:
-        description: Only these tasks. The ones given here are the pilot; empty is all of them
+        description: Only these tasks, or all. The ones given here are the pilot
         default: >-
           staging-port pack-trap guard-planted fix-all error-classes review small-fix
           html-js-filter photonic-waveguide-routing
@@ -28,7 +28,8 @@ on:
         default: "5"
       base:
         description: >-
-          A commit, to run its build in place of OpenCode in the suite public. Empty runs OpenCode
+          A commit, to compare its build with this one, in place of OpenCode and of the feature
+          off. Empty compares with those
       goes_on:
         description: The number in the address of an earlier run that this one finishes
 
@@ -67,6 +68,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # Before anybody is asked to approve a run that would stop at once.
+      - name: Check the inputs
+        env:
+          SUITES: ${{ inputs.suites }}
+          TASKS: ${{ inputs.tasks }}
+          REPEATS: ${{ inputs.repeats }}
+          TOTAL_USD: ${{ inputs.total_usd }}
+          MONTH_SHARE: ${{ inputs.month_share }}
+          PART: 1/${{ inputs.jobs }}
+          BASE: ${{ inputs.base }}
+        run: evals/benchmark/run.sh --plan
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
@@ -164,18 +178,10 @@ jobs:
           TOTAL_USD: ${{ inputs.total_usd }}
           MONTH_SHARE: ${{ inputs.month_share }}
           PART: ${{ matrix.part }}/${{ inputs.jobs }}
+          BASE: ${{ inputs.base }}
         run: |
-          options=(--part "$PART" --total-usd "$TOTAL_USD" --month-share "$MONTH_SHARE")
-          read -ra suites <<< "$SUITES"
-          if [ -f bin/servo-base ]; then options+=(--base-servo-bin bin/servo-base); fi
-          for suite in "${suites[@]}"; do options+=(--suite "$suite"); done
-          read -ra tasks <<< "$TASKS"
-          for task in "${tasks[@]}"; do options+=(--task "$task"); done
-          if [ -n "$REPEATS" ]; then options+=(--repeats "$REPEATS"); fi
           code=0
-          uv run --locked --project evals/benchmark python -m servo_bench run --out out \
-            --servo-bin bin/servo --opencode-bin bin/opencode \
-            --terminal-bench terminal-bench --image "$IMAGE" "${options[@]}" || code=$?
+          evals/benchmark/run.sh || code=$?
           # Stopped at a limit: what is done counts, and another run can go on.
           if [ "$code" = 3 ]; then echo "::warning::Part $PART stopped at a limit"; else exit "$code"; fi
       # Agents run in containers that hold the key, and anyone can read what is kept here.

@@ -11,7 +11,7 @@ What is measured, and why, is in [`spec/tech/quality.md`](../../spec/tech/qualit
 | Suite | Tasks | Compared |
 | --- | --- | --- |
 | `public` | 18 of Terminal-Bench 4.1, listed in `tasks.txt` | OpenCode and Servo |
-| `memory` | 12, and 3 guards | Memory off and on |
+| `memory` | 15, and 5 guards | Memory off and on, and in long sessions with the reminder to save |
 | `goals` | 3 so far | A message and `/goal` |
 | `wide` | 4 so far | Subagents off, on, and asked for, and a workflow |
 
@@ -43,8 +43,8 @@ uv run python -m servo_bench report results/first
 uv run python -m servo_bench compare results/old-build results/new-build
 ```
 
-To compare two builds on the public tasks in one run, give the older one as `--base-servo-bin`, or its commit as
-`base` on GitHub. It then takes the place of OpenCode.
+To compare two builds in one run, give the older one as `--base-servo-bin`, or its commit as `base` on GitHub. It then
+takes the place of OpenCode, and of the feature turned off.
 
 A run's folder has a line for each attempt in `trials.jsonl`, and what each one left in `trials/`.
 

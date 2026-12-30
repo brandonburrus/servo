@@ -113,7 +113,7 @@ def test_a_run_says_what_it_is_missing(
 ) -> None:
     servo = tmp_path / "servo"
     servo.write_text("")
-    args = ["run", "--out", str(tmp_path / "out"), "--servo-bin", str(servo), "--total-usd", "1"]
+    args = ["run", "--out", str(tmp_path / "out"), "--servo-bin", str(servo), "--total-usd", "2"]
     args += ["--month-share", "5", "--suite"]
     monkeypatch.setenv(public.KEY, "k")
     assert cli.main([*args, "public"]) == 2

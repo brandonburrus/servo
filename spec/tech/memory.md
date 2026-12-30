@@ -183,6 +183,12 @@ In every project:
 - **Nothing is deleted for want of use.** A fact that is rarely needed is often the one that is costly to lose.
 - **With no notes there is no message**, and the owner is told of none: the transcript says what is loaded while the model works, and nothing of what a session starts with.
 
+### The reminder to save
+
+An experiment, off unless `experimental.memory.remind` is `true`. With a message of the owner that comes after 8 requests to the model since the start, a save, or the
+last reminder, Servo adds a note of its own: look back at the session, and save what the user said or what was found out and is not saved yet. It comes at most twice in a
+session, and never in a turn that is not the owner's. The longer tasks of the [memory evals](quality.md) measure it, with what it saves for nothing.
+
 ### Which notes are listed
 
 When all notes fit, all are listed. When they do not, code fills the room in this order:

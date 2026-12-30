@@ -277,6 +277,7 @@ for the same text, and their tokenizer is not published, so they were not measur
   - **Limits.** A public attempt has an hour and $1, which Servo is held to and OpenCode is only counted by, since it has no such limit. A run has a total in
     dollars and a share of the subscription's month, and starts nothing that could pass them. It also stops at 80% of a 5 hour window and 90% of a week.
   - **Luck.** Every task runs several times. A report gives each difference with its 95% range, measured within the tasks, and says "can't tell" when the range holds zero.
+    Two builds are compared in one run, which builds the older commit too and runs it in place of OpenCode or of the feature turned off.
     An attempt that the provider, the container, or Servo's start failed is left out and runs again.
   - **A change to Servo** is measured by running the old and the new build close together and giving both results to `servo_bench compare`. For the suite `public`, one run can hold both: with a commit as `base`, its build takes the place of OpenCode, and an attempt may cost $0.40. Nothing fails on one lost task.
   - **Where.** `.github/workflows/evals.yml` is started by hand and waits for the owner's approval in the environment `evals`, whose secret is the model's key. Its jobs may take

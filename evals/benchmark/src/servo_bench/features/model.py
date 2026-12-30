@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -34,12 +34,12 @@ class Score:
 class Task:
     """One piece of work.
 
-    Each prompt is a session of its own, in the same Servo home. The files are set back to how
-    they were before each of them.
+    Each prompt is a session of its own, in the same Servo home, and several in one are the
+    messages of one session. The files are set back to how they were before each session.
     """
 
     id: str
-    prompts: tuple[str, ...]
+    prompts: tuple[str | tuple[str, ...], ...]
     build: Callable[[Path], None]
     check: Callable[[Outcome], Score]
     limit_usd: float = 0.5
@@ -60,6 +60,8 @@ class Arm:
     after: str = ""
     # Files of the user's own, in the Servo home.
     home: Mapping[str, str] = field(default_factory=dict)
+    # Whether it runs the other build, which a comparison of two is given.
+    base: bool = False
 
     def says(self, prompt: str) -> str:
         return " ".join(part for part in (self.before, prompt, self.after) if part)
@@ -73,15 +75,26 @@ class Suite:
     arms: tuple[Arm, ...]
     repeats: int
 
-    def trials(self, repeats: int | None = None) -> list[Trial]:
-        """Every trial, with the arms in turns so that a change over time meets all of them."""
+    def trials(self, repeats: int | None = None, builds: bool = False) -> list[Trial]:
+        """Every trial, with the arms in turns so that a change over time meets all of them.
+
+        With two ``builds``, the first arm is the older build with the feature on, in place of
+        this one with the feature off.
+        """
         return [
             Trial(self.name, task, arm, repeat)
             for repeat in range(self.repeats if repeats is None else repeats)
             for task in self.tasks
-            for arm in self.arms
-            if task.arms is None or arm.name in task.arms
+            for arm in (self.of_builds if builds else self.arms)
+            if task.arms is None or arm.name in task.arms or (arm.base and "on" in task.arms)
         ]
+
+    @property
+    def of_builds(self) -> tuple[Arm, ...]:
+        on = next((arm for arm in self.arms if arm.name == "on"), None)
+        if on is None:
+            raise ValueError(f"{self.name} has no arm `on` to compare two builds with")
+        return (replace(on, name="base", base=True), *self.arms[1:])
 
 
 @dataclass(frozen=True)
