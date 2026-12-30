@@ -138,6 +138,9 @@ impl Drop for Running {
     }
 }
 
+/// How long a person takes at least from what they see to the key they press.
+const REACTION: Duration = Duration::from_millis(250);
+
 /// `servo` in a terminal, for what only a person at one sees or does. It is killed
 /// when a test is done with it.
 pub struct Terminal {
@@ -285,12 +288,15 @@ impl Terminal {
             .expect("the terminal takes keys");
     }
 
-    /// Send `keys` as they are, with no Enter after them.
+    /// Send `keys` as they are, with no Enter after them, as a person who has seen what is on
+    /// the screen. A key that comes with the first frame of a page was typed at what was
+    /// there before it, so Servo gives it to that.
     ///
     /// # Panics
     ///
     /// If the terminal is gone.
     pub fn press(&mut self, keys: &str) {
+        std::thread::sleep(REACTION);
         let mut keyboard = locked(&self.keys);
         keyboard
             .write_all(keys.as_bytes())
