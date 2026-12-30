@@ -1,0 +1,347 @@
+"""Use the browser of the real Servo.app as its owner would, and look at the pixels (needs a Mac and its screen).
+
+app.py <Servo.app>
+
+It clicks and types, and takes pictures of the screen. The page that it opens is of one color, so what of
+it can be seen can be counted. The model answers from a script, and all files are in a home of their own.
+Pictures of what went wrong are written to the log, small and as base64, since a log is all that can be read later.
+"""
+
+import base64
+import http.server
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import ApplicationServices as Ax
+import Quartz
+from PIL import Image
+
+PAGE = b"""<!doctype html><meta charset=utf-8><title>Colors</title>
+<style>body{margin:0;height:3000px;background:#ff00c8}button{position:absolute;left:60px;top:60px;width:120px;height:40px}</style>
+<button>Buy it</button>"""
+GREEN = (12, 132, 120)
+FAILED: list[str] = []
+Box = tuple[float, float, float, float]
+
+
+def check(what: str, is_so: object) -> None:
+    print("ok  " if is_so else "FAIL", what, flush=True)
+    if not is_so:
+        FAILED.append(what)
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    def do_GET(self) -> None:  # noqa: N802
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(PAGE)))
+        self.end_headers()
+        self.wfile.write(PAGE)
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+def is_page(red: int, green: int, blue: int) -> bool:
+    """A screen changes a color a little."""
+    return red > 200 and green < 90 and blue > 130
+
+
+def is_green(red: int, green: int, blue: int) -> bool:
+    return abs(red - GREEN[0]) < 45 and abs(green - GREEN[1]) < 25 and abs(blue - GREEN[2]) < 25
+
+
+class Screen:
+    """What is on the screen, in its points."""
+
+    def __init__(self) -> None:
+        with tempfile.NamedTemporaryFile(suffix=".png") as file:
+            subprocess.run(["screencapture", "-x", file.name], check=True)
+            self.image = Image.open(file.name).convert("RGB")
+        self.image.load()
+        wide = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID()).size.width
+        self.image = self.image.resize((int(wide), int(self.image.height * wide / self.image.width)), Image.Resampling.NEAREST)
+
+    def of(self, is_it: object) -> tuple[int, Box]:
+        """How many points have the color, and the box around them."""
+        wide = self.image.width
+        found = [at for at, it in enumerate(self.image.getdata()) if is_it(*it)]  # type: ignore[operator]
+        if not found:
+            return 0, (0, 0, 0, 0)
+        xs = [at % wide for at in found]
+        return len(found), (min(xs), found[0] // wide, max(xs) + 1, found[-1] // wide + 1)
+
+    def show(self, name: str) -> None:
+        small = self.image.resize((self.image.width * 2 // 3, self.image.height * 2 // 3))
+        file = io.BytesIO()
+        small.save(file, "JPEG", quality=55)
+        print(f"picture {name} {base64.b64encode(file.getvalue()).decode()}", flush=True)
+
+
+def value(of: object, name: str) -> object:
+    error, it = Ax.AXUIElementCopyAttributeValue(of, name, None)
+    return None if error else it
+
+
+def named(of: object) -> str:
+    return " ".join(str(it) for name in ("AXTitle", "AXDescription", "AXValue") if isinstance(it := value(of, name), str) and it)
+
+
+class App:
+    def __init__(self, app: Path, home: Path, env: dict[str, str]) -> None:
+        self.process = subprocess.Popen([next((app / "Contents/MacOS").iterdir())], env=env, cwd=home)
+        self.top = Ax.AXUIElementCreateApplication(self.process.pid)
+        Ax.AXUIElementSetMessagingTimeout(self.top, 10)
+
+    def walk(self, of: object = None, depth: int = 0) -> object:
+        for it in value(of or self.window, "AXChildren") or []:  # type: ignore[attr-defined]
+            yield it, depth
+            if depth < 60:
+                yield from self.walk(it, depth + 1)
+
+    @property
+    def window(self) -> object:
+        return value(self.top, "AXMainWindow") or (value(self.top, "AXWindows") or [None])[0]  # type: ignore[index]
+
+    def find(self, name: str, role: str = "", seconds: float = 15, starts: bool = False) -> object:
+        """What VoiceOver would read as `name`."""
+        until = time.monotonic() + seconds
+        while True:
+            for it, _ in self.walk():
+                said = named(it)
+                if (said == name or (starts and said.startswith(name))) and (not role or value(it, "AXRole") == role):
+                    return it
+            if time.monotonic() > until:
+                return None
+            time.sleep(0.3)
+
+    def says(self) -> str:
+        return " | ".join(said for it, _ in self.walk() if (said := named(it)))
+
+    def press(self, name: str, role: str = "", **more: object) -> bool:
+        it = self.find(name, role, **more)  # type: ignore[arg-type]
+        if it is None:
+            check(f"there is “{name}” to press", False)
+            return False
+        left, top, right, bottom = box(it)
+        click((left + right) / 2, (top + bottom) / 2)
+        return True
+
+    def sizes(self, width: float, height: float) -> None:
+        size = Ax.AXValueCreate(Ax.kAXValueCGSizeType, Quartz.CGSizeMake(width, height))
+        Ax.AXUIElementSetAttributeValue(self.window, "AXSize", size)
+
+    def end(self) -> None:
+        self.process.terminate()
+        self.process.wait(20)
+
+
+def box(of: object) -> Box:
+    _, at = Ax.AXValueGetValue(value(of, "AXPosition"), Ax.kAXValueCGPointType, None)
+    _, size = Ax.AXValueGetValue(value(of, "AXSize"), Ax.kAXValueCGSizeType, None)
+    return at.x, at.y, at.x + size.width, at.y + size.height
+
+
+def mouse(kind: int, x: float, y: float) -> None:
+    Quartz.CGEventPost(Quartz.kCGHIDEventTap, Quartz.CGEventCreateMouseEvent(None, kind, (x, y), Quartz.kCGMouseButtonLeft))
+    time.sleep(0.05)
+
+
+def move(x: float, y: float) -> None:
+    mouse(Quartz.kCGEventMouseMoved, x - 1, y)
+    mouse(Quartz.kCGEventMouseMoved, x, y)
+
+
+def click(x: float, y: float) -> None:
+    move(x, y)
+    mouse(Quartz.kCGEventLeftMouseDown, x, y)
+    mouse(Quartz.kCGEventLeftMouseUp, x, y)
+    time.sleep(0.4)
+
+
+def drag(x: float, y: float, to_x: float, to_y: float) -> None:
+    move(x, y)
+    mouse(Quartz.kCGEventLeftMouseDown, x, y)
+    for step in range(1, 11):
+        mouse(Quartz.kCGEventLeftMouseDragged, x + (to_x - x) * step / 10, y + (to_y - y) * step / 10)
+    mouse(Quartz.kCGEventLeftMouseUp, to_x, to_y)
+    time.sleep(0.4)
+
+
+def write(text: str) -> None:
+    for it in text:
+        for is_down in (True, False):
+            event = Quartz.CGEventCreateKeyboardEvent(None, 0, is_down)
+            Quartz.CGEventKeyboardSetUnicodeString(event, len(it), it)
+            Quartz.CGEventSetFlags(event, 0)
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+        time.sleep(0.02)
+
+
+RETURN, ESCAPE, M, B = 36, 53, 46, 11
+COMMAND, SHIFT, OPTION = Quartz.kCGEventFlagMaskCommand, Quartz.kCGEventFlagMaskShift, Quartz.kCGEventFlagMaskAlternate
+
+
+def key(code: int, flags: int = 0) -> None:
+    for is_down in (True, False):
+        event = Quartz.CGEventCreateKeyboardEvent(None, code, is_down)
+        Quartz.CGEventSetFlags(event, flags)
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+        time.sleep(0.05)
+    time.sleep(0.3)
+
+
+def seen(what: str, is_right: object, seconds: float = 8) -> Box:
+    """Wait until the count of the page's points and their box are right. It is wrong only if it stays so."""
+    until = time.monotonic() + seconds
+    while True:
+        screen = Screen()
+        count, around = screen.of(is_page)
+        if is_right(count, around):  # type: ignore[operator]
+            check(what, True)
+            return around
+        if time.monotonic() > until:
+            check(f"{what} ({count} points in {around})", False)
+            screen.show(what.replace(" ", "-"))
+            return around
+
+
+def is_whole(count: int, at: Box) -> bool:
+    """Nearly nothing of the page is covered."""
+    return count > 40_000 and count > 0.9 * (at[2] - at[0]) * (at[3] - at[1])
+
+
+def is_about(one: Box, other: Box, by: float = 3) -> bool:
+    return all(abs(a - b) <= by for a, b in zip(one, other, strict=True))
+
+
+def goes_through(app: App, theme: str, address: str) -> None:
+    says = lambda what: f"{theme}: {what}"  # noqa: E731
+    if not app.press("Message", "AXTextArea", seconds=60):
+        Screen().show(f"{theme}-start")
+        print(app.says()[:3000], flush=True)
+        return
+    write("hello")
+    key(RETURN)
+    check(says("the session answers"), app.find("Hi there", seconds=40, starts=True) is not None)
+    key(B, COMMAND | OPTION)
+    app.press("Browser")
+    app.press("Address", "AXTextField")
+    write(address)
+    key(RETURN)
+    page = seen(says("the page is there"), is_whole, 40)
+
+    def whole_again(what: str) -> None:
+        seen(says(what), lambda count, at: is_whole(count, at) and is_about(at, page))
+
+    key(M, COMMAND | SHIFT)
+    time.sleep(1.5)
+    whole_again("the page stays while it is annotated, in its place")
+    greens, _ = Screen().of(is_green)
+    check(says(f"Annotate is green while it is on ({greens} points)"), greens > 1000)
+    left, top, *_ = page
+    move(left + 120, top + 80)
+    time.sleep(0.8)
+    check(says("it names what is under the pointer"), "Buy it" in app.says())
+    Screen().show(f"{theme}-annotate")
+    click(left + 120, top + 80)
+    write("Make it wider")
+    key(RETURN)
+    time.sleep(0.8)
+    check(says("the note is in the message"), "Make it wider" in app.says())
+    app.press("Area")
+    drag(left + 40, top + 150, left + 240, top + 260)
+    write("Another color here")
+    key(RETURN)
+    time.sleep(1.5)
+    check(says("the area is in the message, with a picture"), "Another color here" in (said := app.says()) and "without a picture" not in said)
+    key(M, COMMAND | SHIFT)
+    time.sleep(0.5)
+    seen(says("the page is there after annotating"), lambda count, at: count > 40_000 and is_about(at, page))
+
+    app.press("More", "AXButton") or app.press("More")
+    time.sleep(0.6)
+    seen(says("the page is there under a menu"), lambda count, at: count > 30_000 and is_about(at, page))
+    key(ESCAPE)
+    app.press("New tab")
+    seen(says("a new tab has no page"), lambda count, _: count < 500)
+    app.press("Colors", starts=True)
+    seen(says("the first tab brings its page back"), lambda count, at: count > 40_000 and is_about(at, page))
+
+    app.press("Message", "AXTextArea")
+    write("/btw why")
+    time.sleep(0.6)
+    key(ESCAPE)
+    key(RETURN)
+    seen(says("a side question has the page's place"), lambda count, _: count < 500)
+    check(says("a side question is there"), app.find("Side question", seconds=5) is not None)
+    Screen().show(f"{theme}-side")
+    app.press("Hide", "AXButton")
+    seen(says("the page comes back after the side question"), lambda count, at: count > 40_000 and is_about(at, page))
+
+    app.sizes(1000, 640)
+    time.sleep(0.5)
+
+    def in_window(count: int, at: Box) -> bool:
+        around = box(app.window)
+        return count > 25_000 and at != page and at[2] <= around[2] and at[3] <= around[3] - 30
+
+    seen(says("the page follows the window when it gets smaller"), in_window)
+    app.sizes(1080, 760)
+    seen(says("and when it gets its size back"), lambda count, at: count > 40_000 and is_about(at, page))
+    app.press("Browse in the whole window")
+    seen(says("the page takes the whole window"), lambda count, at: at[2] - at[0] > 1.2 * (page[2] - page[0]) and count > 60_000)
+    Screen().show(f"{theme}-whole")
+    app.press("Back to the conversation")
+    seen(says("and goes back beside the conversation"), lambda count, at: count > 40_000 and is_about(at, page))
+    key(B, COMMAND | OPTION)
+    seen(says("the page goes with the panel"), lambda count, _: count < 500)
+    key(B, COMMAND | OPTION)
+    seen(says("and comes back with it"), lambda count, at: count > 40_000 and is_about(at, page))
+
+
+def main() -> None:
+    app = Path(sys.argv[1]).resolve()
+    site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    here = Path(__file__).resolve().parent
+    for theme in ("dark", "light"):
+        home = Path(os.path.realpath(tempfile.mkdtemp(prefix="servo-", dir="/tmp")))
+        project, kept = home / "work", home / "Library/Application Support/dev.getservo.mac"
+        for it in (project, kept, home / ".servo"):
+            it.mkdir(parents=True)
+        (home / ".servo/config.json").write_text(json.dumps({"sandbox": {"mode": "none"}, "permissions": {"mode": "ask"}}))
+        (kept / "workspaces.json").write_text(json.dumps({"roots": [str(project)]}))
+        (kept / "look.json").write_text(json.dumps({"theme": theme}))
+        script = home / "script.json"
+        script.write_text(json.dumps([{"text": "Hi there"}]))
+        model = subprocess.Popen(
+            [sys.executable, here.parents[1] / "page/test/model.py", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        )
+        assert model.stdout
+        port = model.stdout.readline().strip()
+        env = {
+            **os.environ, "HOME": str(home), "SERVO_MODEL": "mock/scenario", "SERVO_BASE_URL": f"http://127.0.0.1:{port}/v1",
+            "SERVO_API_KEY_ENV": "MOCK_API_KEY", "MOCK_API_KEY": "scenario-key", "SERVO_MODELS_DEV_URL": "",
+        }
+        running = App(app, home, env)
+        try:
+            goes_through(running, theme, f"localhost:{site.server_port}/")
+            check(f"{theme}: the app still runs", running.process.poll() is None)
+        finally:
+            running.end()
+            subprocess.run([app / "Contents/Helpers/servo", "session", "stop", "--all"], env=env, stdout=subprocess.DEVNULL)
+            model.terminate()
+    if FAILED:
+        sys.exit(f"{len(FAILED)} did not hold")
+
+
+if __name__ == "__main__":
+    main()
