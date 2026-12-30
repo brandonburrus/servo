@@ -999,6 +999,9 @@ pub struct PromptPart {
 }
 
 impl PromptPart {
+    /// The [`kind`](Self::kind) of the part whose name is the folder the session works in.
+    pub const FOLDER: &'static str = "working folder";
+
     /// The part `name` of `block`.
     #[must_use]
     pub fn new(
@@ -1916,6 +1919,11 @@ event_payload! {
         /// for. Absent means its default.
         @serde(default, skip_serializing_if = "Option::is_none")
         cache_ttl: Option<CacheTtl>,
+        /// How many bytes of the system prompt were marked to be cached on their
+        /// own, since sessions in other folders send them too. Recorded only with
+        /// `cache_markers`.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        shared_prompt: Option<u64>,
         /// The conversation whose prompt cache the request was sent under: this
         /// session's, or that of the session it was forked from or started by.
         /// Recorded for an API that takes such a key.

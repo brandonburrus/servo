@@ -25,8 +25,8 @@ use servo_agent_core::{
 use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload};
 use servo_agent_sdk::{
     AgentWorktree, ChildSpawnSpec, ChildSpec, Command, CommandEffect, CommandFilter, CommandIo,
-    CommandSpec, Error, Event, EventPayload, Invocation, RegisteredCommand, Result as PluginResult,
-    SessionId, Warning,
+    CommandSpec, Error, Event, EventPayload, Invocation, PromptLayout, RegisteredCommand,
+    Result as PluginResult, SessionId, Warning,
 };
 use tokio::io::AsyncWriteExt as _;
 
@@ -67,8 +67,9 @@ pub(crate) struct AgentPrompt {
     pub(crate) about: Option<String>,
     /// How it hands back what it found, for a step of a workflow that has to.
     pub(crate) closing: Option<String>,
-    /// The whole prompt, for one that keeps its parent's byte for byte.
-    pub(crate) verbatim: Option<String>,
+    /// The whole prompt and what it is made of, for one that keeps its parent's byte for
+    /// byte.
+    pub(crate) verbatim: Option<(String, Option<PromptLayout>)>,
 }
 
 impl AgentPrompt {
@@ -715,39 +716,58 @@ pub(crate) fn lock(store: &SessionStore, session: &SessionId) -> Result<LockedDi
     }
 }
 
-/// The system prompt the last run of `open`'s session sent.
-fn sent_prompt(open: &OpenSession, events: &[Event]) -> Result<String, Fail> {
-    let blob = events
-        .iter()
-        .rev()
-        .find_map(|event| match &event.payload {
+/// The system prompt the last run of `open`'s session sent, and what it is made of where
+/// the log says.
+fn sent_prompt(
+    open: &OpenSession,
+    events: &[Event],
+) -> Result<(String, Option<PromptLayout>), Fail> {
+    let mut sent = None;
+    let mut known = None;
+    for event in events {
+        let (blob, layout) = match &event.payload {
             EventPayload::SessionCreated {
-                system_prompt_blob, ..
+                system_prompt_blob,
+                system_prompt_layout,
+                ..
             }
             | EventPayload::SessionResumed {
-                system_prompt_blob, ..
+                system_prompt_blob,
+                system_prompt_layout,
+                ..
             }
             | EventPayload::SessionReloaded {
-                system_prompt_blob, ..
-            }
-            | EventPayload::PromptRenewed {
-                system_prompt_blob, ..
-            } => Some(system_prompt_blob),
-            _ => None,
-        })
-        .ok_or_else(|| {
-            Fail::new(
-                "the conversation to copy records no system prompt",
-                "start the agent without --fork",
-            )
-        })?;
+                system_prompt_blob,
+                system_prompt_layout,
+                ..
+            } => (system_prompt_blob, system_prompt_layout.as_ref()),
+            EventPayload::PromptRenewed {
+                system_prompt_blob,
+                system_prompt_layout,
+                ..
+            } => (system_prompt_blob, Some(system_prompt_layout)),
+            _ => continue,
+        };
+        // One that says nothing goes on with the prompt before it, or has another.
+        known = layout
+            .map(|layout| (blob, layout))
+            .or(known.filter(|(of, _)| *of == blob));
+        sent = Some(blob);
+    }
+    let blob = sent.ok_or_else(|| {
+        Fail::new(
+            "the conversation to copy records no system prompt",
+            "start the agent without --fork",
+        )
+    })?;
     let bytes = open.read_blob(blob).map_err(sessions::fail)?;
-    String::from_utf8(bytes).map_err(|_| {
+    let text = String::from_utf8(bytes).map_err(|_| {
         Fail::new(
             "the system prompt of the conversation to copy is not UTF-8",
             "start the agent without --fork",
         )
-    })
+    })?;
+    Ok((text, known.map(|(_, layout)| layout.clone())))
 }
 
 /// Run work that waits on files or processes off the threads that drive sessions.

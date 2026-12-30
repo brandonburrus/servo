@@ -290,6 +290,9 @@ pub struct ReasoningProfile {
     pub caching: CacheMode,
     /// How long marked cache entries are kept, when the config says.
     pub cache_ttl: Option<CacheTtl>,
+    /// Whether a session may ask for an hour by itself once it is worth it: at Anthropic
+    /// itself, when the config says nothing. Who else takes that is not known.
+    pub adapts_cache_ttl: bool,
     /// Whether a request names the conversation its prompt cache belongs to, which
     /// some providers use to find the cache again.
     pub cache_key: bool,
@@ -1963,6 +1966,11 @@ impl Config {
             .and_then(|profile| profile.cache_ttl)
             .or(provider.cache_ttl)
             .filter(|_| api == MESSAGES_API);
+        let adapts_cache_ttl = cache_ttl.is_none()
+            && api == MESSAGES_API
+            && endpoint
+                .and_then(|endpoint| super::Preset::at(&endpoint.base_url))
+                .is_some_and(|preset| preset.name == "anthropic");
         let max_output_tokens = crate::provider::requires_output_limit(api).then(|| {
             facts
                 .max_output_tokens
@@ -2006,6 +2014,7 @@ impl Config {
             context_window_source: window.map(|(_, source)| source),
             caching,
             cache_ttl,
+            adapts_cache_ttl,
             cache_key: provider.takes_cache_key(api),
             max_output_tokens,
             parts,

@@ -520,7 +520,8 @@ and the fork opens in the same subfolder of it that the source was in.
   index, and stash stay as they are.
 - Files that git ignores, such as `node_modules` or `.env`, are not copied, and
   submodules are empty.
-- The model is told once, with your next message, that it works in another folder.
+- The model is told once, with your next message, that it works in another folder. The
+  system prompt stays as it was, so the conversation so far stays in the provider's cache.
 - `worktree_create` hooks are not asked.
 
 The fork works in the source's directory, and the command says why, when that
@@ -656,7 +657,8 @@ new folder, with that folder's config, trust, and sandbox. A folder you have not
 
 The model is told with your next message that the folder changed, and the
 [instruction files](/reference/built-in-plugins/context-files/) it had seen are
-shown to it again when it reaches them.
+shown to it again when it reaches them. The system prompt stays as it was, so
+the conversation so far stays in the provider's cache.
 
 Two things do not carry over, because they were about the old folder's files:
 
@@ -876,14 +878,14 @@ stands in `prompt`, as byte offsets with `end` not included.
   "schema_version": 1,
   "system_prompt_warn_limit": 10000,
   "base_budget_tokens": 150,
-  "base_tokens": 107,
+  "base_tokens": 90,
   "total_tokens": 435,
   "over_system_prompt_warn_limit": false,
-  "contributions": [{ "id": "core.base", "bytes": 425, "tokens": 107 }],
+  "contributions": [{ "id": "core.base", "bytes": 361, "tokens": 90 }],
   "commands": [{ "name": "job", "summary": "Run a command in the background, …" }],
   "tools": [{ "name": "bash", "bytes": 1390, "tokens": 347 }],
   "prompt": "…",
-  "sections": [{ "id": "core.base", "start": 0, "end": 278 }],
+  "sections": [{ "id": "core.base", "start": 0, "end": 228 }],
   "tool_schema": [{ "type": "function", "function": { "name": "bash" } }]
 }
 ```
