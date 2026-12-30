@@ -18,7 +18,7 @@
 .sfind{display:flex;align-items:center;gap:7px;height:30px;width:200px;padding:0 10px;border-radius:15px;box-sizing:border-box}.sfind input{flex:1;min-width:0;width:0}
 .slead{margin:-12px 0 0;font-size:14px;line-height:21px;color:var(--dim);text-wrap:pretty}.sway{margin:-12px 0 0!important}
 .sbtns{display:flex;justify-content:flex-end;gap:10px;flex:none}.sheet .ch:disabled{opacity:.45}
-.sheet .ch.go,.sheet .ch.lt{height:28px;font-size:12.5px!important;padding:0 14px!important}
+
 .schoices{display:flex;flex-direction:column;gap:4px}.sheet .choice{text-align:left;padding:9px 14px!important;width:100%;box-sizing:border-box}.sheet .choice .ds,.mtext .ds{font-size:12.5px;line-height:18px;text-wrap:pretty}
 .sheet .sline{height:38px;border-radius:12px;padding:0 13px;font-size:14px;box-sizing:border-box;width:100%}.sheet .garea{width:100%;font-family:var(--ui);color:var(--ink);border:0;outline:0}
 .sheet select{appearance:none;border:0;background:var(--well);color:var(--ink);font:inherit}.sheet select.gin{padding:0 10px;font:13px/30px var(--ui)}

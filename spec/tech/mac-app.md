@@ -86,7 +86,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   agent that was entered or the inspector, and a click on a part goes back to it. An agent has its diamond before its
   name. When there is no room for the whole way, a button in its middle lists the parts that are left out. The branch opens [a
   menu](#the-branch-menu) to switch, to start a new one, and to move into a worktree.
-- **Buttons that stand together look alike.** Those at the top of the sidebar and in the toolbar have icons of one size and
+- **Buttons that stand together look alike.** Every button with words is a pill, and those of a dialog or the settings are 28 points high. Those at the top of the sidebar and in the toolbar have icons of one size and
   weight on one line, and no ground of their own until the pointer is on them. The one for a new session stands over the filter
   of the list. In the toolbar, those that belong together share one
   piece of glass.
@@ -155,6 +155,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **A context menu** on a session pins, renames, stops, exports, marks as seen, archives, and
   deletes it, copies its ID, and opens its pull request. Pinning is only there, and not on the row. Keeping a session whole is on
   the page for [storage](#storage).
+- **Workspaces stand as close as other rows**, with 4 points more after one whose sessions are open.
 - **Rows do not move** while the pointer is over the sidebar.
 - **Its rows are 30 points high with text of 13**, whatever icon size the system is set to, and a name fills the row from the
   same place. `↑` and `↓` go from session to session.
@@ -328,8 +329,8 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 - **Text is as heavy as its font**: the app turns off the smoothing with which macOS makes text heavier, by about a third in dark mode.
 - **The colors have the terminal's hues** ([DESIGN](../DESIGN.md)), adjusted for a window, which has large areas and small icons that a terminal has not. In dark they are
   a little calmer, and in light a little stronger, on a paler page. Text has a contrast of at least 4.5 to 1, and an icon of 3 to 1. The main
-  button, a switch that is on, and a ticked box are a deeper teal than the accent, with light text. The button and the switch have a soft gradient,
-  and the button a lit top edge, like the docs' `Get Started` but quieter. Over the button it gets a little lighter, and pressed it sinks in. The theme is
+  button, a switch that is on, and a ticked box are a deeper teal than the accent, with light text. A switch is flat, on and off. The button has a soft gradient
+  and a lit top edge, like the docs' `Get Started` but quieter. Over the button it gets a little lighter, and pressed it sinks in. The theme is
   light, dark, or the system's. How solid the sidebar and menus are can be set, and `Reduce transparency` makes
   them solid.
 - **Nothing waits for an animation.** A click or key takes effect in the first frame, each movement

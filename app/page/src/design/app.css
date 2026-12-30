@@ -238,3 +238,5 @@ header .glass:is(.cap,.br){background:var(--msg);box-shadow:none}header button.b
 .cme .cm-editor .cm-scroller .cm-selectionLayer .cm-selectionBackground{background:var(--sel)!important}.cme .cm-hid{color:var(--dim)}
 /* Over the veil that its own menu lies on. */
 .fbox:has(.plus .pop.on){z-index:4}
+/* WebKit starts an icon on a whole point, half a point under the words beside it, unless it is turned. */
+svg[aria-hidden]{rotate:0deg}

@@ -417,10 +417,10 @@ function Quit({ working, desk, close }: { working: { id: string; name: string }[
       <h2>{isOne ? "A session is still working" : `${working.length} sessions are still working`}</h2>
       <p>{shown.map((it, at) => <span key={at} className="cut" style={{ display: "block" }}>{it}</span>)}</p>
       <div className="askb">
-        <button type="button" className="ch sml" onClick={() => own.current?.close()}>Cancel</button>
+        <button type="button" className="ch lt" onClick={() => own.current?.close()}>Cancel</button>
         <span style={{ flex: 1 }} />
-        <button type="button" className="ch sml" onClick={() => void desk.stop(working.map((it) => it.id)).then(leave)}>{isOne ? "Stop It" : "Stop Them"}</button>
-        <button type="button" className="ch go" style={{ height: 30 }} autoFocus onClick={leave}>{isOne ? "Leave It Working" : "Leave Them Working"}</button>
+        <button type="button" className="ch lt" onClick={() => void desk.stop(working.map((it) => it.id)).then(leave)}>{isOne ? "Stop It" : "Stop Them"}</button>
+        <button type="button" className="ch go" autoFocus onClick={leave}>{isOne ? "Leave It Working" : "Leave Them Working"}</button>
       </div>
     </dialog>
   );
