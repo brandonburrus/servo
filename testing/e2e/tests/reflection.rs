@@ -194,3 +194,58 @@ fn the_plugin_says_what_it_reads_and_can_be_off() {
     open.enter("/reflect");
     open.wait_for("there is no /reflect");
 }
+
+/// Two suggestions wait: a line for the project's `AGENTS.md`, and a command to be asked about.
+#[test]
+fn what_is_accepted_is_written_and_works_in_the_next_session() {
+    let work = Workspace::repo();
+    work.write("AGENTS.md", "# Rules\n\n- Be kind\n");
+    work.git(&["add", "AGENTS.md"]);
+    work.git(&["commit", "--quiet", "-m", "rules"]);
+    let one = |id: &str, rank: u8, does: Value| json!({"id": id, "session": "ses_gone", "at": 1_798_000_000, "does": does, "rank": rank});
+    let line = json!({"line": {"line": LESSON, "folder": null, "instead_of": null}});
+    let rule = json!({"rule": {"pattern": "git push", "denies": false}});
+    let project = work.project.to_string_lossy().into_owned();
+    let waits = json!({"projects": {project: [one("a", 0, line), one("b", 1, rule)]}});
+    let folder = work.home.join("plugins/reflection");
+    std::fs::create_dir_all(&folder).expect("a folder");
+    std::fs::write(folder.join("suggestions.json"), waits.to_string()).expect("the suggestions");
+
+    let mock = Mock::start(vec![says("hello there"), says("I know")]);
+    configure(&work, &mock, &json!({"auto": true}));
+    work.succeeds(&mock, &["trust", "grant"]);
+    let mut open = terminal(&work, &mock);
+    open.wait_for("reader");
+    open.enter("hi");
+    open.wait_for("hello there");
+    open.wait_for("has some suggestions, review them with /reflect");
+    open.enter("/reflect");
+    open.wait_for("To decide");
+    open.wait_for("+ - Use pnpm in this project");
+    open.wait_for("The session that it came from was deleted");
+    open.press("\r");
+    open.wait_for("Done, and not committed");
+    open.wait_for("Accepted");
+    let agents = std::fs::read_to_string(work.project.join("AGENTS.md")).expect("the file");
+    assert_eq!(agents, format!("# Rules\n\n- Be kind\n- {LESSON}\n"));
+    open.press("k");
+    open.wait_for("first rule for commands");
+    open.press("\r");
+    open.wait_until_gone("To decide");
+    let config = std::fs::read_to_string(work.project.join(".servo.json")).expect("the file");
+    let config: Value = serde_json::from_str(&config).expect("JSON");
+    assert_eq!(config["permissions"]["commands"]["git push"], "ask");
+    open.press("\x1b");
+    open.wait_until_gone("Accepted");
+    open.enter("/quit");
+    open.wait_to_end();
+
+    // It starts without a question about its trust, and the model reads the line.
+    let next = servo(&work, &mock)
+        .args(["run", "which one"])
+        .output()
+        .expect("servo runs");
+    assert!(next.status.success(), "{next:?}");
+    let request = mock.requests()[1].to_string();
+    assert!(request.contains(LESSON), "{request}");
+}

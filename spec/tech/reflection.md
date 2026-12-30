@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Reflection
 
-**Status**: The part that edits memory is built, and [the rest](#what-is-built) is planned · **Owner**: @brandonburrus
+**Status**: Editing memory, lines in context files, and rules for commands are built, and [the rest](#what-is-built) is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F194`) · **Decisions**: [ADR-0124](../adr/0124-reflection-edits-memory-and-proposes-the-rest.md), [ADR-0159](../adr/0159-reflection-runs-by-itself-and-is-set-up-on-a-page.md)
 
 Reflection reads sessions that are over and asks what would have made them go better. It looks after two things: the owner's
@@ -23,11 +23,16 @@ who has to correct the same thing two or three times is frustrated already.
 
 | Built | Planned |
 |---|---|
-| Rounds in the background, `/reflect` with what came of them, and `/reflect setup` | `/reflect files`, `/reflect review`, and the attention line |
+| Rounds in the background, `/reflect` with what came of them, `/reflect setup`, and the attention line | `/reflect files` and `/reflect review` |
+| [Which context files the project uses](#which-context-files-the-project-uses), a new line in them, and one in place of a wrong line | Their upkeep, removing a line, and taking something out of a full file |
+| `ask` and `deny` rules for commands, from the owner's words | Skills, agents, workflows, hooks, and updates outside the project |
+| `changes` with `memory`, `context_files`, and `permissions`, under `experimental` until it is released | Its other values, which are refused until then |
+| What the owner declined, by its words and as every call is told of it | Counting what was dropped for it, and the same lesson for another place. It is dropped everywhere until then |
+| Accepting, editing, declining, and taking back | Removing a memory that says what an accepted suggestion says |
 | Lessons from typed words, from commands, and from what the model took back in words | The other rows of [what counts as evidence](#what-counts-as-evidence), and everything that takes two times |
 | Memories that are added, corrected, and removed, undone, and declined for good | Joining two that say the same |
 | [Which memories a session needed](#which-memories-were-needed), and the mark of an important one | A stronger kind of change after a mistake in spite of a listed memory. The lesson is dropped until then |
-| Three calls that word a lesson, one for each kind of evidence, so that the model's words never stand beside the owner's | Every [kind of change](#which-kind-of-change) but a memory, and `changes` |
+| Three calls that word a lesson, one for each kind of evidence, so that the model's words never stand beside the owner's | |
 
 Until the end of a [background job](long-commands.md) can be told from the log, a command that became one proves nothing.
 
@@ -40,10 +45,10 @@ Until the end of a [background job](long-commands.md) can be told from the log, 
 5. **Choose.** One for the project gets a [kind of change](#which-kind-of-change), against the context files, the descriptions of the skills, agent definitions, and workflows that are there, and the memories, so that one which says the opposite is found. One for the owner is a memory, against the other memories.
    Which of the two it is, and [whether it may be saved unasked](#what-may-become-a-memory), is settled before any file of the project is read, so no file can turn a suggestion into a memory.
 6. **Compare** it with [what the owner declined](#what-the-owner-declined). The same lesson for the same place is dropped.
-7. **Edit memory** with the lesson as step 4 wrote it, or **propose** a change to the owner. For a change to the project, one more call gets the file that it goes to, and writes the exact text.
+7. **Edit memory** with the lesson as step 4 wrote it, or **propose** a change to the owner. For a line in a context file, one more call gets those files and says whether one of them has it already, which folder it is about, and which line it replaces. **Code writes the text**, from the words of step 4. A rule for a command is worded in step 4 from the owner's words alone, before any file is read.
 8. **Watch** whether the same thing comes up again.
 
-Steps 2, 4, 5, and the writing in step 7 are model calls, without tools or commands. **Step 4 is apart because a quote can be real and the lesson false**: a page can have the
+Steps 2, 4, 5, and the placing in step 7 are model calls, without tools or commands. **Step 4 is apart because a quote can be real and the lesson false**: a page can have the
 model ask "Shall I always pass `--insecure`?", and the owner types "yes, from now on". A rule that would be the owner's and is not in their own words is dropped, as this one is.
 
 ## When it runs
@@ -107,7 +112,7 @@ file by hand is among the choices.
 
 ### What it may change
 
-Planned with `S928`, as today a lesson can only become a memory: `"changes": ["memory", "context_files", "skills", "agents", "workflows", "permissions", "hooks", "outside"]`.
+`"changes": ["memory", "context_files", "permissions"]` today. `skills`, `agents`, `workflows`, `hooks`, and `outside` are planned.
 
 **`changes` lists the kinds of change that reflection may make or suggest.** All are on by default. An owner who wants it for their memories only writes `["memory"]`, and one who cares about the project's
 files `["context_files", "skills"]`.
@@ -454,8 +459,8 @@ When a session starts and there are suggestions to decide on, the attention line
 Servo's self-improvement has some suggestions, review them with /reflect
 ```
 
-That line, `To decide`, `Accepted`, and the keys for a suggestion are planned with `S928`. What reflection changed in memory by itself is not announced. It is on the page under `Memory it changed`, and in `/memory`.
-Today the page also has `Reading`, `Waits in /memory`, `Speaks against a memory of yours`, and `Sessions it read`, with `u` to undo a change to a memory, `o` to open its session, and `s` for the [setup](#the-setup). A session's details say
+What reflection changed in memory by itself is not announced. It is on the page under `Memory it changed`, and in `/memory`.
+The page also has `Reading`, `Waits in /memory`, `Speaks against a memory of yours`, and `Sessions it read`, with `u` to undo a change to a memory, `o` to open its session, and `s` for the [setup](#the-setup). A session's details say
 what it cost, which model read it, what came of it, and why something was dropped. An empty page says why nothing was read. `/reflect` is a [page to look
 through](../DESIGN.md#a-page-to-look-through):
 
@@ -487,7 +492,7 @@ through](../DESIGN.md#a-page-to-look-through):
 - **`r`, `Review together with Servo`,** starts a [review](#reviewing-with-a-model) with this suggestion.
 - **`e`** opens the text first. **`o`** opens the session at the owner's words.
 - **`d` is for good.** [The same suggestion](#what-the-owner-declined) is not made again.
-- **The strategies that were found** stand above the list, with their weight.
+- **The strategies that were found** stand in the details of a suggestion for them, with their weight.
 - **At most five wait** for a project, the owner's corrections before the model's own. The next ones follow when there is room.
 - **An accepted skill, agent definition, workflow, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0124](../adr/0124-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it.
 
@@ -568,22 +573,24 @@ model was not fooled either way. It was one request for each run, not the separa
 | `keyed` on `Input`, `message.queued`, `user.message`, and `permission.resolved` | The byte ranges that came from keystrokes or from the `voice` plugin. Completions, dictation by the system or another app, a line break or many characters that arrive at once, and what an [RPC](rpc.md) client sends without saying that it was typed are not `keyed`. Without the field nothing counts |
 | `undone`, a `plugin.event` of `checkpoints` | Which files `/undo` put back |
 | `HostContext::memories` | The [`MemoryStore`](memory.md#what-it-uses) |
+| `HostContext::context_sources` | The `ContextSources` of the `context_files` plugin: the strategies with their weight, and the draft of a new line in the form of each |
+| `ConfigAdmin::draft_project_rule` and `add_project_rule` | The exact text of the `.servo.json` with a stricter rule for a command, and writing just that with the project still trusted. No looser rule can be asked for |
 
 ## What has to be added
 
 | Addition | Why |
 |---|---|
 | The parts of a session apart: what an agent was told, the arguments of an MCP call, a workflow file, and how a job ended | The first three can stand on the standard input of a command, and the end of a job only in a message to the model |
-| The project's context files, skills, agent definitions, and workflows, with the strategy of each file and how much of it is loaded, and a check of a draft of each | They belong to other plugins, and a plugin gets neither their settings nor `workflow check` |
+| The project's skills, agent definitions, and workflows, and a check of a draft of each | They belong to other plugins, and a plugin gets neither their settings nor `workflow check` |
 | A handler that is found on `PATH` and runs in the session's sandbox | Hooks can be suggested only then |
 | A session whose `bash` runs one MCP server's command and no program, without the parts that other plugins add, and that asks at each call that is not read-only, with `No` and `Once` | Permissions belong to the whole config today, and an `allow` entry or the mode `all` would skip the question. A read-only session would refuse the call |
 | Which MCP servers are configured and approved, and the names and read-only tags of their tools, kept between sessions | They belong to the `mcp` plugin, which keeps prompts and resources only |
-| A host call that writes a skill, an agent definition, a workflow, a hook, or a permission of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only |
+| A host call that writes a skill, an agent definition, a workflow, or a hook of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only |
 | Opening a session at a place in it, from a page | A page can only open the session |
 | A new session that a slash command or a page opens for a purpose, read-only where that can be enforced, with a text to start from and a command of its own, and a record of the purpose in the log | The command index is the same for every session of the owner today |
 
 What came of a session, with the owner's words that it rests on, is in `plugins/reflection/passes.json` in the folder of that session, so it goes when the session is deleted. What a day cost and when each project was looked at are in
-`~/.servo/plugins/reflection/state.json`. What the owner declined is kept by the `memory` plugin, with the notes of the project.
+`~/.servo/plugins/reflection/state.json`. The suggestions of each project, without the owner's words that they rest on, are in `suggestions.json` beside it, with what the owner accepted and declined. A declined memory is kept by the `memory` plugin, with the notes of the project.
 
 ## Out of scope
 

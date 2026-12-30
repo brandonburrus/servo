@@ -1,6 +1,6 @@
 ---
 title: Reflection
-description: "Let Servo read your finished sessions again in the background and save what the next one should know."
+description: "Let Servo read your finished sessions again in the background, save what the next one should know, and suggest changes to your project."
 order: 39
 ---
 
@@ -12,8 +12,16 @@ still change.
 With reflection on, Servo reads a session again after you are done with it and saves what would have made it go
 better. The next session starts with that, so you don't have to correct the same thing twice.
 
-What it saves are [memories](/docs/use/memory/): short notes that belong to your project and stay on your computer.
-The model already saves some while it works. Reflection finds those it missed.
+Where a lesson goes depends on who needs it:
+
+- **You alone.** It becomes a [memory](/docs/use/memory/), a short note that belongs to your project and stays on your
+  computer. Servo saves it by itself.
+- **Everybody who works in the project.** It becomes a suggestion for a line in the project's instructions, such as
+  `AGENTS.md`.
+- **Nobody should run that command.** It becomes a suggestion for a [permission](/docs/use/permissions/) that denies the
+  command, or asks you first.
+
+Nothing in your project changes until you accept a suggestion.
 
 ## Turn it on
 
@@ -38,14 +46,16 @@ Say you type this while the model works:
 Use pnpm here, not npm.
 ```
 
-If the model doesn't save that itself, reflection does later, and the next session in the project starts with it.
-It looks for three things:
+Everybody in the project needs to know that, so reflection later suggests it as a line for `AGENTS.md`. If you accept
+it, every session in the project starts with it. Reflection looks for three things:
 
-| In the session | What happens |
-|---|---|
-| You typed a correction, a rule, or a fact | It is saved |
-| A command failed, and another way to do the same passed | It is saved, unless that way may weaken security |
-| The model took back something it had said | It waits for you to approve it |
+| In the session | As a memory | For the project |
+|---|---|---|
+| You typed a correction, a rule, or a fact | Saved | Suggested |
+| A command failed, and another way to do the same passed | Saved, unless that way may weaken security | Suggested, unless that way may weaken security |
+| The model took back something it had said | Waits for you to approve it | Suggested |
+
+When you typed that a command must never run, or only after you were asked, it suggests a rule for that command.
 
 It also notes which memories a session needed. When a project has more of them than fit in the list a session starts with,
 those needed most come first. If you type that forgetting something was costly, its memory is marked as important, so it
@@ -57,19 +67,31 @@ is saved because of it alone.
 ## When a session is read
 
 You never start it. Servo reads a session once nothing has happened in it for three hours, while you work in another
-one. It says nothing about it in the conversation.
+one. The conversation says nothing about it. When there are new suggestions, the next session says so once, at its start.
 
 It looks for finished sessions a minute after you send the first message of a session, and then every 30 minutes
 while Servo is open. Sessions older than 14 days are left alone. So are those of agents and automations, and those in
 a project you declined to trust.
 
+## Decide on its suggestions
+
+1. Run `/reflect`. What waits for you is under `To decide`.
+2. Read the change. The page shows each file with the exact lines, and the words or commands that led to it.
+3. Press `Enter` to accept it, `e` to edit it first, or `d` to decline it.
+
+Servo then changes the files in your checkout and leaves the commit to you. The change works from the next session on,
+or after `/reload`. A suggestion that you declined isn't made again, and `u` takes that back.
+
+If your project has instructions for several tools, such as `AGENTS.md` and Cursor rules, a line goes into each one that
+holds a good part of them.
+
 ## See what it learned
 
-1. Run `/reflect`. It lists the memories that changed, beside the words you typed or the commands that led to each.
+1. Run `/reflect`. `Memory it changed` lists the memories, beside the words you typed or the commands that led to each.
 2. Press `u` to undo one. It isn't saved again.
 3. Press `o` to open the session it came from.
 
-What waits for you is in `/memory`, under `To approve`. `Enter` approves the selected one, and `d` declines it. A
+A memory that waits for you is in `/memory`, under `To approve`. `Enter` approves the selected one, and `d` declines it. A
 memory that you wrote or edited yourself is never changed.
 
 To approve every memory first, set `approve` to `reflection`, or to `both` for those the model saves too:
@@ -83,7 +105,8 @@ To approve every memory first, set `approve` to `reflection`, or to `both` for t
 ## What is sent, and to whom
 
 Your messages, the model's replies, and the commands that ran go to one model. What the commands printed, and the files
-and pages the model read, are left out. The model can still have quoted from them in a reply.
+and pages the model read, are left out. The model can still have quoted from them in a reply. To find the right place
+for a suggestion, the same model also gets the text of your project's instruction files.
 
 By default a session goes to the provider it ran on, or to your own `model.summarizer` if you set one. If you choose a
 model in `/reflect setup`, its provider receives every session that is read.
@@ -109,11 +132,13 @@ Choose `Off` in `/reflect setup`. The memories it saved stay, and you can remove
 
 - Reflection is experimental, and off until you turn it on in `/reflect setup`.
 - It reads a session three hours after you are done with it, for at most $1 a day.
-- `/reflect` shows what it learned and undoes it.
-- What only the model said, or what may weaken security, waits for you in `/memory`.
+- `/reflect` shows its suggestions for the project, which change nothing until you accept one.
+- It also shows the memories it saved, and undoes them.
+- A memory that only the model speaks for, or that may weaken security, waits for you in `/memory`.
 
 ## Next
 
 - [Memory](/docs/use/memory/)
+- [Instructions](/docs/customize/instructions/)
 - [`/reflect`](/reference/slash-commands/reflect/)
 - [Reflection plugin](/reference/built-in-plugins/reflection/), for every rule, limit, and setting

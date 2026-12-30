@@ -202,12 +202,16 @@ fn each_call_sees_only_its_own_kind_of_evidence() {
         "I was wrong, it is pnpm."
     );
     assert_eq!(super::input(Kind::Ran, &lessons[..1], &there), None);
+    let asks = Asks {
+        everybody: true,
+        stops: true,
+    };
     for kind in Kind::ALL {
-        let schema = kind.schema();
+        let schema = kind.schema(asks);
         let fields = schema["properties"]["notes"]["items"]["required"].as_array();
         for field in fields.unwrap() {
             let field = format!("\"{}\"", field.as_str().unwrap());
-            assert!(kind.instructions().contains(&field), "{kind:?} {field}");
+            assert!(kind.instructions(asks).contains(&field), "{kind:?} {field}");
         }
     }
 }
