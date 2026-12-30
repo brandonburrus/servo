@@ -16,6 +16,7 @@ schema = ["dep:schemars", "servo-agent-sdk/schema"]
 
 [dependencies]
 async-trait.workspace = true
+jiff.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 schemars = { workspace = true, optional = true }
