@@ -175,7 +175,7 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
     }));
 
   test("goes to another branch, and says why it does not", () =>
-    inRepository([{ run: ["touch began; while [ ! -e go ]; do sleep 0.02; done; rm began go"] }, { text: "Hello." }], async (world, git) => {
+    inRepository([{ run: ["touch began; while [ ! -e go ]; do sleep 0.02; done; rm began go"] }, { text: "Hello." }, { text: "Hello again." }], async (world, git) => {
       git("branch", "other");
       const it = await begin(world);
       expect(it.branchLabel).toBe("main");
@@ -191,6 +191,11 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
       await it.chooseBranch("other");
       expect(git("branch", "--show-current")).toBe("other");
       expect(it.branchLabel).toBe("other");
+      // The next turn is shorter, and its end is told before Servo has let go of it.
+      await work(it, "Hello again");
+      it.say(null);
+      await it.chooseBranch("main");
+      expect([it.notice, git("branch", "--show-current")]).toEqual([null, "main"]);
       await it.chooseBranch("mine", true);
       expect(git("branch", "--show-current")).toBe("mine");
       writeFileSync(join(world.project, "README.md"), "other\n");
