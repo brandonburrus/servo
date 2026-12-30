@@ -180,6 +180,32 @@ describe("what was changed", () => {
     it.touch();
     await new Promise((done) => setTimeout(done, 450));
     expect(calls).toHaveLength(6);
+    // Another program can have changed files while nobody looked.
+    at.files = [file("c", "3")];
+    it.watch();
+    await until("it is read for another look", () => it.set!.files[0]!.path === "c");
+  });
+  test("is read once at a time, and once more for what changed meanwhile", async () => {
+    let answer = () => {};
+    let reads = 0;
+    const ask = async (method: string) => {
+      if (method === "changes.views") return { views: [{ kind: "session" }] };
+      reads += 1;
+      await new Promise<void>((done) => (answer = done));
+      return { about: "", files: [], view: { kind: "session" } };
+    };
+    const it = new Changes({ ask } as unknown as Asks);
+    it.watch();
+    await until("it is being read", () => reads === 1);
+    it.touch();
+    it.touch();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(reads).toBe(1);
+    answer();
+    await until("it is read once more", () => reads === 2);
+    answer();
+    await new Promise((done) => setTimeout(done, 500));
+    expect(reads).toBe(2);
   });
   test("goes on without checkpoints, and without git", async () => {
     const { it } = world([], [{ kind: "uncommitted" }]);
