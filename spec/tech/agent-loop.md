@@ -311,7 +311,7 @@ conversation, and [Claude's earlier thinking](provider-apis.md#on-messages-nothi
 #### A command that comes and goes
 
 `Command::available` says whether a command can be used now, for one that depends on something outside the session, as `browser`
-does on the Mac app ([ADR-0155](../adr/0155-a-command-can-come-to-a-running-session.md)). The session asks before each request,
+does on the Mac app ([ADR-0159](../adr/0159-a-command-can-come-to-a-running-session.md)). The session asks before each request,
 after the owner's message is in the conversation. A command that came is put on the `PATH` and hosted, and the
 message about what changed names it. One that is gone is named too. It stays hosted until a reload, so that it can say itself
 why it does not work. Nothing else is read again, and an agent does with the commands it was started with.

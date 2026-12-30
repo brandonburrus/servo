@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0155: A command can come to a running session"
+title: "ADR-0159: A command can come to a running session"
 description: A command says whether it can be used now. A session takes in what came before each request, and one message tells the model, with no reload and no new system prompt.
 tags: [spec, adr, core, plugins, sdk, browser]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 ---
 
-# ADR-0155: A command can come to a running session
+# ADR-0159: A command can come to a running session
 
 **Status**: Accepted
 **Date**: 2026-12-30
