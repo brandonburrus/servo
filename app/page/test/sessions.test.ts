@@ -28,7 +28,7 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
     inWorld(
       [
         { run: ["echo marmalade; seq 1 60000"] }, { text: "Counted." },
-        ...Array.from({ length: 70 }, (_, n) => [{ run: ["true", "true"] }, { text: `Reply ${n}` }]).flat(),
+        ...Array.from({ length: 12 }, (_, n) => [{ run: Array.from({ length: 16 }, () => "true") }, { text: `Reply ${n}` }]).flat(),
       ],
       async (world) => {
         const { it } = await begin(world, "Count");
@@ -38,7 +38,7 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
         const all = it.outputOf(ran.output!.saved!);
         await all.go();
         expect([all.problem, all.lines, all.whole.slice(0, 13), all.whole.slice(-12)]).toEqual([null, 60_001, "marmalade\n1\n2", "\n59999\n60000"]);
-        for (let n = 0; n < 70; n += 1) {
+        for (let n = 0; n < 12; n += 1) {
           it.write(`Go on ${n}`);
           it.send();
           await until("it answers", () => linesOf(it).some((line) => line.includes(`Reply ${n}`)) && !it.isWorking && !it.sending.length);
