@@ -4,6 +4,7 @@ use super::*;
 
 fn pass(at: i64) -> Pass {
     Pass {
+        marked: None,
         at,
         model: "mine/small".to_owned(),
         cost_micros: None,

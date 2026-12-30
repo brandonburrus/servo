@@ -285,8 +285,8 @@ the docs say what that means before they show how.
 ## Testing
 
 The rows are covered by the unit tests in `action/tests` or by the workflow `action.yml`, which runs the
-action on GitHub's runners with a made-up model. A real model and a real pull request are tried by hand in
-`getservo/servo-action` before the first release.
+action on GitHub's runners with a made-up model. A comment and a pull request were tried in
+`getservo/servo-action` itself. A real model is tried by hand before the first release.
 
 | Area | Cases |
 |---|---|

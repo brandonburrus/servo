@@ -1,17 +1,19 @@
 ---
 title: Sandbox
-description: "The base sandbox plugin: a sandbox-exec executor on macOS, loopback egress broker, denial audit, and sandbox status."
+description: "The base sandbox plugin: a sandbox-exec executor on macOS, a bubblewrap executor on Linux, loopback egress broker, denial audit, and sandbox status."
 order: 40
 ---
 
 `sandbox` is the base sandbox plugin. Its first executor is `macos`, which runs
 each command under `/usr/bin/sandbox-exec` with a generated Seatbelt profile,
-and is the default executor on macOS.
+and is the default executor on macOS. Its second is [`linux`](#the-linux-executor), which
+you turn on. The rest of this page is about `macos` unless it says otherwise.
 
 ## Contributions
 
 - The `macos` executor factory, registered under the id `macos` and selected by
   `sandbox.mode` (available only on macOS).
+- On Linux, the `linux` executor factory, registered under the id `linux`.
 - Detection of what a command was refused, and grants that widen the profile for
   one command.
 - A loopback HTTP/CONNECT egress broker for sessions whose effective
@@ -497,6 +499,35 @@ session was granted. File entries do not hold for hosted commands.
   confinement and the OS keychain's access controls are the boundary.
 - Disabling the `sandbox` plugin while `sandbox.mode` still resolves to `macos` makes
   startup fail. Set `mode: "none"` in user configuration to opt out.
+
+## The `linux` executor
+
+`sandbox.mode: "linux"` runs each command under
+[bubblewrap](https://github.com/containers/bubblewrap), with the same writable, protected,
+and closed paths as `macos`. It needs `bwrap` in `/usr/bin`, `/bin`, `/usr/local/bin`, or
+`/run/current-system/sw/bin`. Startup fails with the reason when it is not installed or the
+system does not let it make a sandbox.
+
+| | What a command has |
+|---|---|
+| Files | All of them read-only, except the writable paths. `/tmp` is the session's temporary folder, and `/run` is empty except for name resolution. |
+| Processes | Its own only. It has no capabilities and no terminal. |
+| Network | All of it with `open`, and none with `off`. |
+| Sockets of other programs | None with a path. From Linux 6.12 on, no abstract ones either. |
+
+These are refused at startup: `network.mode` set to `allowlist`, `network.connect` while the
+network is `off`, and a file rule that matches more than 1,000 files.
+
+Limits:
+
+- A blocked command is not offered a rerun.
+- The check script of an automation runs as it does without a sandbox.
+- A new `.servo.json`, git hook folder, or git config that did not exist when the command
+  started is not blocked. The session shows a warning that names the file.
+- Git repositories and project files are looked for in the first 5,000 folders of the
+  project, without `node_modules`.
+- 32-bit programs do not run.
+- If root runs Servo, a command reads what root can read, except the closed paths.
 
 ## Settings
 

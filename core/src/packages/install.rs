@@ -150,7 +150,11 @@ impl<'a> Finding<'a> {
         read: &dyn Fn(&str) -> Result<Option<String>, String>,
     ) -> Result<Chosen, PackageError> {
         if self.name.is_none() {
-            for manifest in [super::standard::MANIFEST, super::claude::MANIFEST] {
+            // Copilot's are the standard's place and two more.
+            for manifest in [super::claude::MANIFEST]
+                .iter()
+                .chain(&super::copilot::MANIFESTS)
+            {
                 if read(manifest).is_ok_and(|text| text.is_some()) {
                     return Ok(Chosen::Root);
                 }
