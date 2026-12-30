@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
-use servo_agent_sdk::resume;
+use servo_agent_sdk::{Machine, resume};
 
 use super::drafts::Drafts;
 use super::preview::{Look, goes_back};
 use crate::app::vim::Field;
-use crate::app::{App, notch, plain, shorten};
+use crate::app::{App, notch, plain, shorten_on};
 use crate::history::History;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, Key, KeyAction, Keymap};
@@ -144,7 +144,7 @@ impl Compose {
             None if !Key::of(key).is_typing()
                 && keymap.sessions(key) == Some(KeyAction::SessionsScope) =>
             {
-                self.folders = Some(Folders::new(&self.dir, known));
+                self.folders = Some(Folders::new(&self.dir, known, self.app.machine.clone()));
                 Did::Stay
             }
             None => {
@@ -224,6 +224,8 @@ enum Went {
 
 /// The folders a new session can work in.
 pub(super) struct Folders {
+    /// The machine that they are on, when it is not this one.
+    machine: Option<Arc<Machine>>,
     all: Vec<PathBuf>,
     /// What is looked for, or the path that is typed.
     pub(super) search: Input,
@@ -236,9 +238,10 @@ pub(super) struct Folders {
 
 impl Folders {
     /// The folders `known`, with the cursor on `dir`, which is among them either way.
-    fn new(dir: &Path, known: &[PathBuf]) -> Self {
+    fn new(dir: &Path, known: &[PathBuf], machine: Option<Arc<Machine>>) -> Self {
         let others = known.iter().filter(|known| *known != dir);
         Self {
+            machine,
             all: std::iter::once(dir.to_path_buf())
                 .chain(others.cloned())
                 .collect(),
@@ -252,10 +255,10 @@ impl Folders {
 
     /// What the list shows: the path that is typed, and the folders with every word in them.
     pub(super) fn shown(&self) -> Vec<PathBuf> {
-        let typed = path_of(self.search.text());
+        let typed = path_of(self.search.text(), self.machine.as_deref());
         let words = self.search.text().to_lowercase();
         let has = |dir: &&PathBuf| {
-            let name = shorten(dir).to_lowercase();
+            let name = shorten_on(dir, self.machine.as_deref()).to_lowercase();
             words.split_whitespace().all(|word| name.contains(word))
         };
         let found = self.all.iter().filter(has);
@@ -312,8 +315,9 @@ impl Folders {
 
     fn choose(&self) -> Went {
         match self.shown().into_iter().nth(self.picked) {
-            Some(dir) if dir.is_dir() => Went::To(dir),
-            Some(dir) => Went::Refuse(format!("There is no folder {}", shorten(&dir))),
+            // Only the other machine knows whether it is there, and says so once it starts.
+            Some(dir) if self.machine.is_some() || dir.is_dir() => Went::To(dir),
+            Some(dir) => Went::Refuse(format!("There is no folder {}", shorten_on(&dir, None))),
             None => Went::Refuse("Type a path that begins with / or ~".to_owned()),
         }
     }
@@ -336,17 +340,25 @@ impl Folders {
     }
 }
 
-/// The path that `text` spells, when it is one from the root or from the home folder.
-fn path_of(text: &str) -> Option<PathBuf> {
+/// The path that `text` spells, when it is one from the root or from the home folder, which is
+/// that of `machine` if it is one there.
+fn path_of(text: &str, machine: Option<&Machine>) -> Option<PathBuf> {
     let text = text.trim();
     let path = match text.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            PathBuf::from(std::env::var_os("HOME")?).join(rest.trim_start_matches('/'))
+            home(machine)?.join(rest.trim_start_matches('/'))
         }
         _ => Some(PathBuf::from(text)).filter(|path| path.is_absolute())?,
     };
     // Without the `/` that a completed name ends in.
     Some(path.components().collect())
+}
+
+fn home(machine: Option<&Machine>) -> Option<PathBuf> {
+    match machine {
+        Some(machine) => machine.home.clone(),
+        None => std::env::var_os("HOME").map(PathBuf::from),
+    }
 }
 
 /// The folder that a session starts in for the project that `dir` is in: the repository

@@ -4,7 +4,10 @@ use crate::sessions::fake::{FakeLibrary, saved};
 
 /// Three sessions of this folder, of which `old` is archived.
 fn library() -> Arc<FakeLibrary> {
-    let here = here().expect("a folder").display().to_string();
+    let here = crate::frontend::here()
+        .expect("a folder")
+        .display()
+        .to_string();
     let used = "2026-12-24T12:00:00.000Z";
     let library = FakeLibrary::of(
         [],

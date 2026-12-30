@@ -61,8 +61,8 @@ use servo_agent_sdk::protocol::rpc::{
     ListReviewers, ListSessions, ListSettings, ListWorkspaces, MakeProject, MoveToWorktree,
     OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession, ReadAgent,
     ReadAppSettings, ReadBrowserProjects, ReadBrowserTabs, ReadCard, ReadChangelog, ReadCheckLog,
-    ReadDeletion, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords,
-    ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer,
+    ReadDeletion, ReadEvents, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull,
+    ReadRecords, ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer,
     RemovePackage, RemoveProvider, RenameSession, RerunCheck, RunDoctor, SaveMcpServer,
     SearchSessions, SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWorkspace,
     SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StartFromPull, StopSession,
@@ -362,6 +362,7 @@ impl App {
             ReadSession::METHOD => self.run(id, params, |app, asked: ReadSession| async move {
                 app.reading.page(asked).await.map_err(refusal)
             }),
+            ReadEvents::METHOD => self.run(id, params, keeping::events),
             ReadSessionBlob::METHOD => {
                 self.run(id, params, |app, asked: ReadSessionBlob| async move {
                     app.reading.blob(asked).await.map_err(refusal)

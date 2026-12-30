@@ -5,12 +5,12 @@ use serde_json::{Value, json};
 use super::*;
 use crate::far::tests::There;
 
-fn far(link: Link) -> Far {
+pub(in crate::far) fn far(link: Link) -> Far {
     let new = StartSession::new(PathBuf::from("/app"));
     Far::new(
         link,
         "mini",
-        asks(Which::New(new)),
+        Some(asks(Which::New(new))),
         &TerminalArgs::default(),
     )
 }
@@ -174,11 +174,36 @@ async fn a_branch_is_what_it_was_once_the_connection_is_lost() {
 }
 
 #[tokio::test]
-async fn nothing_of_this_machine_is_listed_or_forked() {
+async fn a_session_is_not_forked_from_here() {
     let (link, _mini) = There::greeted("").await;
     let far = far(link);
-    let listed = far.list(ListFilter::all()).await;
-    let said = listed.expect_err("it is refused").to_string();
+    let forked = far.fork(ForkOpts::new("s1")).await;
+    let said = forked.expect_err("it is refused").to_string();
     assert!(said.contains("this terminal shows mini"), "{said}");
     assert!(far.models().is_empty());
+}
+
+#[tokio::test]
+async fn the_project_of_a_picked_session_is_asked_about_before_it_is_opened() {
+    let (link, mut mini) = There::greeted("").await;
+    let far = far(link);
+    held(&far.first).asked = None;
+    let step = async {
+        let asked = mini.hears("folders.trust").await;
+        assert_eq!(asked["params"]["path"], "/app");
+        mini.answers(&asked, needs_trust("d1", true)).await;
+    };
+    let (step, ()) = tokio::join!(far.startup_in(Path::new("/app")), step);
+    assert!(matches!(step, Ok(StartupStep::Ask(_))));
+    assert!(far.answer_startup(false).await.expect("answered").proceed);
+    let opens = async {
+        let asked = mini.hears("sessions.open").await;
+        let trust = json!({"accept": false, "digest": "d1"});
+        assert_eq!(asked["params"]["answers"]["trust"], trust);
+        let need = json!({"needs": {"kind": "provider"}});
+        mini.answers(&asked, need).await;
+    };
+    let resume = ResumeOpts::new(ResumeTarget::Id("s1".to_owned()), "/app");
+    let (opened, ()) = tokio::join!(far.resume(resume), opens);
+    assert!(opened.is_err());
 }
