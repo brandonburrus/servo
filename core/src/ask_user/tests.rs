@@ -4,7 +4,8 @@ use std::task::{Context, Poll};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Command, CommandEffect, Error, Invocation, QuestionHost, QuestionReply, QuestionRequest, Result,
+    Asked, Command, CommandEffect, Error, Invocation, QuestionHost, QuestionReply, QuestionRequest,
+    Result,
 };
 use tokio::io::AsyncWrite;
 
@@ -88,10 +89,11 @@ impl FakeHost {
 
 #[async_trait]
 impl QuestionHost for FakeHost {
-    async fn ask_question(&self, request: &QuestionRequest) -> Result<QuestionReply> {
+    async fn ask_question(&self, request: &QuestionRequest) -> Result<Asked> {
         self.asked.lock().unwrap().push(request.clone());
         match &self.behavior {
-            Behavior::Reply(Ok(reply)) => Ok(reply.clone()),
+            Behavior::Reply(Ok(QuestionReply::Declined)) => Ok(Asked::Declined),
+            Behavior::Reply(Ok(reply)) => Ok(Asked::Answered(reply.clone())),
             Behavior::Reply(Err(message)) => Err(Error::Invalid(message.clone())),
         }
     }

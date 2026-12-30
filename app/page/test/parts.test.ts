@@ -140,6 +140,14 @@ describe("a card", () => {
     expect(ask.question!.takesWords).toBe(false);
   });
 
+  test("a question for a secret has no field, which would show it", () => {
+    const ask = askOf(live({
+      kind: "question", call_id: "c", question: "Paste the key", question_id: "q", secret: true, one_line: true,
+    }), () => undefined)!;
+    expect(ask.question!.takesWords).toBe(false);
+    expect(ask.reasons).toEqual(["This app cannot hide what you type. Answer it in a terminal"]);
+  });
+
   const asks = (item: object, more: object = {}) =>
     askOf(live({
       kind: "permission", permission_id: "p", line: "é; git push\u202e",
@@ -191,6 +199,8 @@ describe("words", () => {
     expect(Words.folded({ commands: 3, thought_ms: 4200 })).toBe("Thought for 4.2s and ran 3 commands");
     expect(Words.folded({ agents_started: 2, commands: 1, skills: 1 }))
       .toBe("Ran 1 command, loaded 1 skill, started 2 agents");
+    expect(Words.folded({ commands: 1, web_pages: 1 })).toBe("Ran 1 command and read 1 web page");
+    expect(Words.folded({ web_pages: 2 })).toBe("Read 2 web pages");
     expect(Words.folded({})).toBe("");
   });
 

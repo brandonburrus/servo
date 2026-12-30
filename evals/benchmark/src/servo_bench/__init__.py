@@ -1,9 +1,6 @@
-"""Benchmark adapter that runs servo against a fixed Harbor task subset.
+"""Measures how good Servo is: against another agent, and each feature on against off.
 
-The harness makes the roadmap's eval objective measurable: the same fixed
-10-task Terminal-Bench 2.0 subset and model, with fixed pricing and a stable
-JSON report. See ``spec/tech/quality.md`` for the subset rule and baseline
-procedure, and ``spec/roadmap/`` for the F62 deliverables.
+``spec/tech/quality.md`` says what is measured and how to read it.
 """
 
 __all__ = ["__version__"]

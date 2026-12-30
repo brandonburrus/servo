@@ -252,6 +252,31 @@ to the next. Both are user-only.
 | `approve` | string | `"none"` | `"model"` holds each change of the model until you approve it in [`/memory`](/reference/slash-commands/memory/). |
 | `disabled` | boolean | `false` | Turns the plugin off. The notes stay on disk. |
 
+## `search`
+
+Settings of the [`search`](/reference/built-in-plugins/search/) plugin, which searches the web and reads pages. They work only under
+`experimental`, except `disabled`, and are user-only. The [first search](/docs/use/web-search/) writes `strategy` and
+`searxng.url` for you.
+
+```jsonc title="~/.servo/config.json"
+{
+  "experimental": {
+    "search": {
+      "strategy": "tavily",
+      "tavily": { "api_key_env": "TAVILY_API_KEY" }
+    }
+  }
+}
+```
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `strategy` | string | none | `"exa-free"` for Exa's free trial, `"tavily"`, `"firecrawl"`, `"exa"`, or `"searxng"`. Without it, the first search asks you. |
+| `tavily`, `firecrawl`, `exa` | object | `{}` | Where the key of the service is: `api_key_env` for an environment variable, or `api_key_secret` for a [stored secret](/reference/commands/secret/). Setting both is an error. With neither, it is the secret `search/<service>`. |
+| `searxng.url` | string | none | The `https` or `http` address of your server, without a user name, a password, a `?`, or a `#`. |
+| `page_service` | boolean | `true` | Whether `fetch` may read a page that needs a browser through your service, which then gets its address. |
+| `disabled` | boolean | `false` | Turns the plugin off. Goes at the root of the file. |
+
 ## `github`
 
 Settings of the [`github`](/reference/built-in-plugins/github/) plugin, which brings the issues and

@@ -325,6 +325,7 @@ fn finished(output: &str) -> Tool {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        web_pages: 0,
         agents_started: 0,
     }
 }
@@ -4582,6 +4583,7 @@ fn a_call_is_drawn_while_it_is_being_written() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        web_pages: 0,
         agents_started: 0,
     })];
     let executing = Status::Executing;
@@ -7098,6 +7100,7 @@ fn a_summary_names_only_the_halves_it_has() {
                 skills,
                 background_jobs: 0,
                 mcp_calls: 0,
+                web_pages: 0,
                 agents_started: 0,
                 agents_completed: 0,
             },
@@ -7141,6 +7144,7 @@ fn a_summary_names_only_the_halves_it_has() {
                 background_jobs,
                 skills,
                 mcp_calls: 0,
+                web_pages: 0,
                 agents_started: 0,
                 agents_completed: 0,
             },
@@ -7163,6 +7167,16 @@ fn a_summary_names_only_the_halves_it_has() {
         "Thought for 500ms, loaded 1 skill, called 2 MCP tools"
     );
     assert_eq!(called(None, 0, 1), "Called 1 MCP tool");
+    let read = |commands, web_pages| {
+        let summary = Summary {
+            commands,
+            web_pages,
+            ..Summary::default()
+        };
+        summary_text(summary, false)
+    };
+    assert_eq!(read(2, 1), "Ran 2 commands and read 1 web page");
+    assert_eq!(read(0, 2), "Read 2 web pages");
 
     let with_agents = |thought: Option<u64>, commands, agents_started, agents_completed| {
         summary_text(
@@ -8331,6 +8345,68 @@ fn a_question_shows_its_warning_and_offers_no_context_with_only_choices() {
     let hints = frame.row(23);
     assert!(hints.contains("Enter Choose"), "{hints}");
     assert!(!hints.contains("Context"), "{hints}");
+}
+
+/// The field of a secret shows how long it is and never what it is, and the box has the words
+/// of whoever asks for what its keys do.
+#[test]
+fn a_question_for_a_secret_shows_only_how_long_it_is() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let text = "Make a key at https://a.com and paste it here.\nThe model never sees it.";
+    let mut q = owner_question(text, Some("Set up web search: Tavily"), &[], false);
+    q.look.secret = true;
+    q.look.one_line = true;
+    q.look.submit = Some("Check".to_owned());
+    q.look.decline = Some("Back".to_owned());
+    q.look.refused = true;
+    q.look.warning = Some("Tavily did not accept this key.".to_owned());
+    for key in ["", "k", "secret-key-123"] {
+        q.answer = crate::input::Input::default();
+        q.answer.insert(key);
+        let mut screen = view(&blocks, &status);
+        screen.question = Some(&q);
+        screen.hide_timers = true;
+        let frame = probe_at(&screen, 80, 24);
+        let drawn = drawn_at(&screen, 80, 24);
+        let shown = match key.len() {
+            0 => "Paste it here",
+            1 => "1 character ",
+            _ => "14 characters",
+        };
+        assert!(drawn.contains(shown), "{drawn}");
+        assert!(!drawn.contains("secret-key"), "{drawn}");
+        let (x, y) = frame.find("Tavily did not accept");
+        assert_eq!(frame.hue(x, y), hue(Role::Alert));
+        let hints = frame.row(23);
+        assert!(hints.contains("Enter Check"), "{hints}");
+        assert!(hints.contains("Esc Back"), "{hints}");
+        assert!(!hints.contains("Newline"), "{hints}");
+    }
+}
+
+/// The space that a row of a question was broken at does not indent the next row.
+#[test]
+fn a_question_that_wraps_starts_each_row_at_the_edge() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let q = owner_question(
+        "Exa, Tavily, Firecrawl, or your own server.",
+        None,
+        &[],
+        false,
+    );
+    for width in 24..60 {
+        let mut screen = view(&blocks, &status);
+        screen.question = Some(&q);
+        screen.hide_timers = true;
+        let drawn = drawn_at(&screen, width, 24);
+        let indented = drawn.lines().find(|row| {
+            row.split_once("│  ")
+                .is_some_and(|(_, rest)| rest.starts_with(char::is_alphabetic))
+        });
+        assert_eq!(indented, None, "at {width}: {drawn}");
+    }
 }
 
 /// What each choice does stands beside it, and the cursor is where the question wants it.

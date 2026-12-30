@@ -10,7 +10,7 @@ use tokio::io::AsyncWrite;
 
 use crate::CancellationToken;
 use crate::Result;
-use crate::protocol::{CallId, QuestionReply, QuestionRequest};
+use crate::protocol::{Asked, CallId, QuestionRequest};
 use crate::session::SessionOps;
 
 /// Everything the model can be told about a command without running it.
@@ -546,9 +546,9 @@ impl Eq for Invocation {}
 /// [`CommandIo::ask_question`], not by building this trait themselves.
 #[async_trait]
 pub trait QuestionHost: Send + Sync {
-    /// Ask one question and wait for the owner's reply. Refuses when no owner
-    /// or live call can take it.
-    async fn ask_question(&self, request: &QuestionRequest) -> Result<QuestionReply>;
+    /// Ask one question and wait for what becomes of it. Fails for a question that cannot
+    /// be put, such as a blank one.
+    async fn ask_question(&self, request: &QuestionRequest) -> Result<Asked>;
 }
 
 #[non_exhaustive]
@@ -578,19 +578,20 @@ impl CommandIo {
         self
     }
 
-    /// Ask the owner one question and wait for the reply.
+    /// Ask the owner one question and wait for what becomes of it.
     ///
-    /// Fails when no owner can be asked or this invocation has no live model
-    /// bash call.
+    /// It is [`Asked::Nobody`] when no owner can be asked or this invocation has no live
+    /// model bash call. A command to which every end but an answer is the same reads
+    /// [`Asked::answer`].
     pub fn ask_question<'a>(
         &self,
         request: &'a QuestionRequest,
-    ) -> impl std::future::Future<Output = Result<QuestionReply>> + Send + 'a {
+    ) -> impl std::future::Future<Output = Result<Asked>> + Send + 'a {
         let host = self.question_host.clone();
         async move {
             match host {
                 Some(host) => host.ask_question(request).await,
-                None => Err(crate::Error::Invalid(
+                None => Ok(Asked::Nobody(
                     "no user can answer a question in this session".to_owned(),
                 )),
             }

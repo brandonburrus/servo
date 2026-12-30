@@ -64,8 +64,11 @@ project's hooks and approved MCP servers ([ADR-0153](adr/0153-a-projects-program
 - **It cannot change Servo's config**, trust records, or anything else in Servo's home that Servo acts on, though it can read most of it.
 - **It reaches no more of the network than the owner or the project allows.** The network is open by default ([ADR-0149](adr/0149-commands-read-servos-files-and-use-the-network.md)).
   Servo's own commands, such as a call to a remote MCP server, run outside the sandbox.
+  `fetch` does too, and keeps the same [network policy](tech/web-pages.md#what-is-never-opened).
 - **A run that a stranger can have a say in has no network**, whatever the owner allows for the rest: an [automation](tech/automations.md#security) that
   reads what anyone wrote, or that somebody without write access to the repository started.
+- **`fetch` connects to no private address**, and an address that the model made up needs the owner's rule, their answer, or the reviewer. Behind a
+  proxy, the proxy decides where a name leads.
 - **More access is for one run**, and only with the owner's approval, given then or in advance.
 
 **Without a sandbox**, which today means every platform but macOS, a command can do whatever the owner's account can. Permission rules still catch

@@ -511,7 +511,7 @@ outside. A message with terms is refused as `busy` while anything is at work. Th
   decision, whatever the owner's config allows. That is each run of an automation with `by: anyone` or a script with `hosts`, and each run
   whose item, or the issue or pull request that it is about, is by somebody who cannot write to the repository (`RunItem::by_stranger`), also when its words
   were left out, since the run could fetch them. `RunTerms::offline` carries it, so a run that goes on after a crash is held to it, its agents are too, and the network is back
-  once the run is over. A command that Servo runs itself and that reaches the network, such as a call to an MCP server (`Command::has_network`), is refused in such a run. A person can still allow a command to run outside the sandbox. Where there is no sandbox, nothing holds a command to it.
+  once the run is over. [`search`](web-search.md#privacy-and-security) and [`fetch`](web-pages.md#what-is-never-opened) are refused in it, and so is a call to an MCP server (`Command::has_network`). A person can still allow a command to run outside the sandbox. Where there is no sandbox, nothing holds a command to it.
 - **What a stranger wrote is the main danger**: a comment, a web page that a script read, a commit
   message. It is marked, the sandbox and the owner's rules hold, only people who can write count by
   default, nothing allowed earlier carries over, and the day has a limit.

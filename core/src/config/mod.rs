@@ -118,7 +118,8 @@ pub(crate) const NEW_CONFIG_FILE: &str =
 
 pub use edit::*;
 pub use entries::{
-    NewProvider, add_provider, check_provider_name, remove_provider, set_default_model,
+    NewProvider, add_provider, check_provider_name, remove_provider, save_plugin_settings,
+    set_default_model,
 };
 pub use load::*;
 use narrow::*;
