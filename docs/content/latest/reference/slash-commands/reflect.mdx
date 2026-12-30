@@ -1,11 +1,11 @@
 ---
 title: /reflect
-description: "See what Servo learned from finished sessions, undo it, and set up when and how sessions are read."
+description: "Decide on what Servo suggests after finished sessions, see and undo what it learned, and set up how sessions are read."
 order: 38
 ---
 
 `/reflect` shows what [reflection](/reference/built-in-plugins/reflection/) made of the sessions it read in this
-project. It asks no model and sends nothing. Reflection is experimental, and off by default.
+project, and lets you decide on its suggestions. It asks no model and sends nothing. Reflection is experimental, and off by default.
 
 ```text
 /reflect
@@ -17,19 +17,26 @@ project. It asks no model and sends nothing. Reflection is experimental, and off
 | Group | Holds |
 |---|---|
 | Reading | The session that is being read now |
+| To decide | [Suggestions](/reference/built-in-plugins/reflection/#what-it-suggests) for the project, at most five at a time |
+| Accepted | Those you accepted |
 | Memory it changed | Memories that it saved, changed, or removed |
 | Waits in /memory | Those you have to approve in [`/memory`](/reference/slash-commands/memory/), and why |
 | Speaks against a memory of yours | What you said later that doesn't fit a memory you wrote. That memory was left as it is |
+| Declined | Suggestions that you declined |
 | Sessions it read | Each session, with the model, the cost, what came of it, and why something was dropped |
 
-The details of a memory show the words you typed or the commands that ran. The title row says what reflection cost
+The details of a suggestion show each file with the exact change, and then the words you typed or the commands that
+ran. Those of a memory show the same evidence. The title row says what reflection cost
 today. When less was read than there is, an empty page says why, such as a daily limit that is used up.
 
 ## Keys
 
 | Key | Action |
 |---|---|
-| `u` | Undo the change to a memory. Reflection doesn't make it again |
+| `Enter` | Accept a suggestion and change the files, once the end of its details was on screen |
+| `e` | Edit the line or the command of a suggestion |
+| `d` | Decline a suggestion. Reflection doesn't make it again |
+| `u` | Undo the change to a memory, which reflection doesn't make again, or take a declined suggestion back |
 | `o` | Open the session it came from |
 | `s` | Open the [setup](#setup) |
 | `/` | Search |

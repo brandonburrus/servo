@@ -29,6 +29,7 @@ mod host;
 mod inspect;
 mod logging;
 mod login;
+mod mac_app;
 mod manager;
 mod mcp;
 mod memory;
@@ -252,6 +253,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             overrides,
         ),
         Command::Acp { setup: false } => match rpc::run_acp(overrides) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::App => match mac_app::run() {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -939,7 +944,7 @@ fn installed(chosen: plugins::Surface) -> (Arc<dyn Frontend>, host::Own) {
     frontend.install(chosen.commands.clone());
     frontend.install_prompt_adornments(chosen.prompt_adornments);
     frontend.install_snippet_readers(chosen.snippet_readers);
-    let own = host::Own::of(&chosen.commands, &chosen.statuses);
+    let own = host::Own::of(&chosen.commands, &chosen.statuses, &chosen.dictations);
     frontend.install_statuses(chosen.statuses);
     frontend.install_dictations(chosen.dictations);
     (frontend, own)

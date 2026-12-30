@@ -37,6 +37,8 @@ pub struct Servo {
 const MOST_LINES: usize = 500;
 /// How much of its standard error is kept.
 const MOST_SAID: usize = 4096;
+/// How long one that nobody needs any more has to end.
+const ENDS: Duration = Duration::from_secs(10);
 
 impl Servo {
     fn running(&self) -> std::sync::MutexGuard<'_, HashMap<String, Running>> {
@@ -124,11 +126,20 @@ impl Servo {
         }
     }
 
+    /// Let it end by itself, without waiting. One that does not is stopped.
     pub fn end(&self, window: &str) {
         let running = self.running().remove(window);
-        if let Some(Running { mut child, .. }) = running {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(Running { mut child, input }) = running {
+            // It may be renewing the sign-in to GitHub, which would be lost if it were cut off.
+            drop(input);
+            thread::spawn(move || {
+                let until = Instant::now() + ENDS;
+                while Instant::now() < until && matches!(child.try_wait(), Ok(None)) {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            });
         }
     }
 }

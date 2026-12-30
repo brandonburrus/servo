@@ -32,18 +32,22 @@ export function Beside({ top, bottom, left = 0, isHidden = false, children }: { 
 }
 
 /** What can be done with lines that the owner picked, in the changes or in a file. */
-export function PickedBar({ at, of, canAttach, clear }: {
-  at: Conversation; of: { excerpt: Servo.Excerpt; name: string } | null; canAttach: boolean; clear: () => void;
+export function PickedBar({ at, of, name = of?.name, canAttach, clear, hint = "What should change here?", attach: attaches }: {
+  at: Conversation; of: { excerpt: Servo.Excerpt; name: string } | null; name?: string | undefined; canAttach: boolean; clear: () => void; hint?: string;
+  /** Attaches what is no part of a file. */
+  attach?: (note?: string) => void;
 }) {
   const [note, setNote] = useState<string | null>(null);
   const attach = (words?: string) => {
-    if (!of || !canAttach) return;
-    at.attachLines({ excerpt: of.excerpt, ...(words ? { note: words } : {}) });
+    if (!canAttach) return;
+    if (attaches) attaches(words);
+    else if (of) at.attachLines({ excerpt: of.excerpt, ...(words ? { note: words } : {}) });
+    else return;
     clear();
   };
   return (
     <div className="glass selbar in">
-      <span className="stx">{of?.name}</span>
+      <span className="stx">{name}</span>
       {canAttach && note === null && (
         <>
           <button type="button" className="ch go" onClick={() => attach()} style={{ display: "flex", alignItems: "center", gap: 6 }}><Icon of="CLIP" />Attach as context</button>
@@ -53,7 +57,7 @@ export function PickedBar({ at, of, canAttach, clear }: {
       {note !== null && (
         <>
           <input
-            type="text" aria-label="Comment" placeholder="What should change here?" value={note} autoFocus style={{ flex: "0 1 210px", minWidth: 0, paddingLeft: 10, fontSize: 13 }}
+            type="text" aria-label="Comment" placeholder={hint} value={note} autoFocus style={{ flex: "0 1 210px", minWidth: 0, paddingLeft: 10, fontSize: 13 }}
             onChange={(event) => setNote(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && note.trim() && !event.nativeEvent.isComposing) attach(note.trim());

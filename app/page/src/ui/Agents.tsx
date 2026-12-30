@@ -5,6 +5,7 @@ import type { Place } from "../model/place";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { cost } from "../model/words";
+import { ComingRows } from "./Coming";
 import { Icon, Line } from "./icons";
 
 const STATES: Partial<Record<Servo.AgentState, string>> = {
@@ -49,7 +50,7 @@ export function Agents({ at, place, isOpen, leaveWide }: { at: Conversation; pla
   }, [at, isOpen]);
   const entered = place.agent?.inside?.id;
   if (!at.agents.length) {
-    if (at.stage.is === "opening") return null;
+    if (at.stage.is === "opening") return <ComingRows label="Reading the agents" as="prw" icon={14} style={{ padding: "2px 8px" }} rows={[[90, 200], [120, 160], [80, 220]]} />;
     return (
       <p className="none">
         {at.stage.is === "needs" ? "Answer Servo’s question first. The agents stand here after that." : "No agents in this session."}

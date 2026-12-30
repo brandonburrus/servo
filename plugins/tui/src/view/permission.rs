@@ -37,10 +37,10 @@ const FOLDER: &str = "Folder:  ";
 const SHELL: &str = "Shell:   ";
 
 /// What the agent that asks is announced as, as wide as [`LABEL`].
-const AGENT: &str = "Agent:   ";
+pub(super) const AGENT: &str = "Agent:   ";
 
 /// The narrowest inside the box can be before the line is led by [`MARK`] alone.
-const LABELLED: usize = 24;
+pub(super) const LABELLED: usize = 24;
 
 /// The mark a command block leads with, in place of the label.
 const MARK: &str = "$ ";

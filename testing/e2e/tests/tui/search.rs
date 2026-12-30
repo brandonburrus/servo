@@ -5,7 +5,7 @@
 use std::io::{BufRead as _, BufReader};
 use std::net::TcpListener;
 
-use servo_agent_e2e::common::agents::{runs, says};
+use servo_agent_e2e::common::agents::{runs, says, to};
 
 use super::*;
 
@@ -147,6 +147,58 @@ fn a_key_is_masked_and_esc_goes_back_and_then_stops_search() {
         .collect();
     assert!(log.contains("question.requested"));
     assert!(!log.contains("pasted-key"));
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Both agents search before a service is chosen. One box asks, by the name of the agent, and
+/// what is set up there is what the other one searches with.
+#[test]
+fn agents_share_the_answer_to_one_box() {
+    let (address, got) = searxng();
+    let workspace = Workspace::repo();
+    let start = "agent start --name one 'find axum' && agent start --name two 'find tokio'";
+    let mock = Mock::start(vec![
+        to("lead it", runs(start)),
+        to("find axum", runs("search axum")),
+        to("find tokio", runs("search tokio")),
+        to("lead it", says("Both are looking.")),
+        to("find axum", says("Axum is a framework.")),
+        to("find tokio", says("Tokio is a runtime.")),
+        to("lead it", says("All found.")),
+        to("lead it", says("All found again.")),
+    ]);
+    workspace.succeeds(&mock, &["trust", "grant"]);
+    let mut surface = open(&workspace, &mock);
+    surface.type_at("lead it\r");
+    surface.wait_for("The agent wants to search for");
+    surface.wait_for("Agent:   ");
+    answer(&mut surface, "\x1b[B\r");
+    surface.wait_for("Choose the service that gets your searches.");
+    answer(&mut surface, "\x1b[B\x1b[B\x1b[B\r");
+    surface.wait_for("Set up web search: SearXNG");
+    answer(&mut surface, &format!("{address}\r"));
+    surface.wait_for("All found");
+    surface.wait_until_idle();
+
+    for task in ["find axum", "find tokio"] {
+        let requests = mock.requests_to(task);
+        let answer = told(requests.last().expect("a request"), "tool").concat();
+        assert!(answer.contains("https://docs.rs/axum"), "{answer}");
+    }
+    assert_eq!(got.lock().expect("a lock").len(), 2);
+    let asked = |task: &str| {
+        let log = workspace.log_of(task);
+        let asked = log.iter().filter(|it| it["type"] == "question.requested");
+        asked.cloned().collect::<Vec<_>>()
+    };
+    let above = asked("lead it");
+    assert_eq!(above.len(), 3, "the choice, the service and the address");
+    assert!(above.iter().all(|it| it["agent"] == above[0]["agent"]));
+    let call = above[0]["call_id"].as_str().expect("a call");
+    let id = above[0]["agent"]["id"].as_str().expect("an agent");
+    assert!(call.starts_with(&format!("{id}/")), "{call}");
+    assert!(asked("find axum").is_empty() && asked("find tokio").is_empty());
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
 }

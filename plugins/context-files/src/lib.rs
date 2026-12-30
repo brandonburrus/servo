@@ -15,6 +15,7 @@ mod hooks;
 mod paths;
 mod prompt;
 mod rules;
+mod sources;
 
 use std::path::{Component, Path, PathBuf};
 
@@ -79,11 +80,15 @@ impl Plugin for ContextFiles {
             }
         }
         let host = config.host();
+        let is_chat = host.is_chat();
         let mut config = Config::resolve(config.parse::<Settings>()?)?;
-        if host.is_chat() {
+        if is_chat {
             config.leave_out_workspace();
         }
         let config = Arc::new(config);
+        if !is_chat {
+            registry.context_sources(Arc::new(sources::Sources(Arc::clone(&config))));
+        }
         registry.prompt(Arc::new(prompt::RootFiles {
             config: Arc::clone(&config),
             servo_home: host.servo_home().map(Path::to_path_buf),

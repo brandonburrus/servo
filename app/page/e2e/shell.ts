@@ -1,7 +1,9 @@
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { type ChildProcess, spawn } from "node:child_process";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize } from "node:path";
+import { createInterface } from "node:readline";
 import type { StoreFile } from "../src/model/host";
 import type { Look } from "../src/model/look";
 import type { NodeHost } from "../test/world";
@@ -9,6 +11,7 @@ import type { NodeHost } from "../test/world";
 const PAGE = new URL("../dist/", import.meta.url).pathname;
 const SCENES = new URL("../dist-scenes/", import.meta.url).pathname;
 const CONFIG = new URL("../../shell/tauri.conf.json", import.meta.url);
+const TERMINALS = new URL("../../shell/target/debug/terminals-for-tests", import.meta.url).pathname;
 const TYPES: Record<string, string> = {
   ".css": "text/css", ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".ttf": "font/ttf",
   ".svg": "image/svg+xml",
@@ -25,6 +28,11 @@ function policy(): string {
  * browser, so it can use nothing from here. What goes wrong in the page is kept for the test to read.
  */
 function inPage() {
+  // A window opens before its content is there once it has waited 0.7 s, or 0.4 s for the settings. How far a busy machine is by
+  // then says nothing, so that wait has no end here: a window opens because its content is in it, or not at all.
+  const { setTimeout } = window;
+  window.setTimeout = ((then: () => void, after?: number, ...all: []) =>
+    "opened" in window || (after !== 700 && after !== 400) ? setTimeout(then, after, ...all) : 0) as typeof setTimeout;
   const calls = new Map<number, (it: unknown) => void>();
   let last = 0;
   const problems: string[] = [];
@@ -41,7 +49,10 @@ function inPage() {
     error(...all);
   };
   new EventSource("/heard").onmessage = (it) => {
-    const { id, message } = JSON.parse(it.data) as { id: number; message: unknown };
+    const { id, message } = JSON.parse(it.data) as { id: number; message: { message?: unknown } };
+    // Tauri gives a page bytes as they are.
+    const { bytes } = (message?.message ?? {}) as { bytes?: string };
+    if (bytes !== undefined) message.message = Uint8Array.from(atob(bytes), (one) => one.charCodeAt(0)).buffer;
     calls.get(id)?.(message);
   };
   Object.assign(window, {
@@ -56,6 +67,8 @@ function inPage() {
       },
       unregisterCallback: (id: number) => calls.delete(id),
       invoke: async (name: string, args: object) => {
+        // The window shows itself now, with what is in it.
+        if (name === "drawn" && !(args as { isPainted: boolean }).isPainted) Object.assign(window, { opened: document.body.innerText });
         const answer = await fetch("/invoke", { method: "POST", body: JSON.stringify({ name, args }) });
         const it = (await answer.json()) as { is?: unknown; refused?: string };
         if (it.refused !== undefined) throw it.refused;
@@ -134,15 +147,27 @@ export class Shell {
   look: Look = { glass: true, lights: "monotone", theme: "system" };
   /** The windows of the app, which all hear of a change of its look. */
   windows: Shell[] = [this];
+  /** The window that this one says things to: the panel over other apps, or the window that it belongs to. */
+  other: Shell | null = null;
+  /** What the item in the menu bar shows. */
+  bar = "";
   /** What the owner picks in a dialog of the system. */
   chosen: string | null = null;
   files: string[] = [];
+  /** The folders that wait for the page, as from `servo app`. */
+  opened: string[] = [];
   private readonly server: Server;
   private readonly listens = new Map<string, number[]>();
   /** The line to the page. What is said before there is one waits. */
   private line: ServerResponse | null = null;
   private waits: string[] = [];
   private index = 0;
+  /** The program that has the terminals, as the app does, and what hears each of them. */
+  private terminals: ChildProcess | null = null;
+  /** What they showed, one part after the other, and the size that the page gave the last one. */
+  readonly printed: string[] = [];
+  size: { columns: number; rows: number } | null = null;
+  private readonly hearing = new Map<string, (it: object) => void>();
 
   constructor(private readonly host: NodeHost) {
     const csp = policy();
@@ -156,7 +181,13 @@ export class Shell {
       }
       if (pathname === "/invoke") {
         const parts: Buffer[] = [];
-        for await (const it of request) parts.push(it as Buffer);
+        try {
+          for await (const it of request) parts.push(it as Buffer);
+        } catch (error) {
+          // A page that is left or closed while it asks sends only a part, and nobody waits for the answer.
+          if (request.aborted) return;
+          throw error;
+        }
         const { name, args } = JSON.parse(String(Buffer.concat(parts)));
         response.setHeader("Content-Type", "application/json");
         try {
@@ -172,6 +203,8 @@ export class Shell {
         return;
       }
       if (pathname === "/") {
+        // The page that listened is gone, and the new one counts from the start.
+        this.listens.clear();
         response.writeHead(200, { "Content-Type": "text/html", "Content-Security-Policy": csp });
         response.end(readFileSync(join(PAGE, "index.html"), "utf8").replace("<head>", '<head><script src="/shell.js"></script>'));
         return;
@@ -185,6 +218,7 @@ export class Shell {
     return listens(this.server);
   }
   close() {
+    this.terminals?.stdin?.end();
     this.server.closeAllConnections();
     this.server.close();
   }
@@ -201,6 +235,45 @@ export class Shell {
   /** Pick an item of the menu bar, which has the shortcuts that macOS takes before the page. */
   menu(name: string) {
     this.emit("picked", name);
+  }
+
+  /** Open a folder in the app that runs, as `servo app` does. */
+  opens(folder: string) {
+    this.opened.push(folder);
+    this.menu("opened");
+  }
+
+  private prefers(change: object) {
+    this.look = Object.fromEntries(Object.entries({ ...this.look, ...change }).filter(([, it]) => it !== null)) as unknown as Look;
+    for (const it of this.windows) {
+      it.look = this.look;
+      it.emit("look", this.look);
+    }
+  }
+  /** Keep a shortcut for the quick window, unless it is one of macOS. */
+  private takes(quick: string | null): string | null {
+    if (quick === "Cmd+Space") return "system";
+    this.prefers({ quick });
+    return null;
+  }
+
+  private terminal(...call: (string | number)[]) {
+    if (!this.terminals) {
+      if (!existsSync(TERMINALS)) throw new Error("The terminals are not built. Run `cargo build -p servo-agent-app-terminals` in app/shell.");
+      // The system's own prompt has the computer's name in it, and with a long one a test's command takes two rows.
+      writeFileSync(join(this.host.env.HOME!, ".bash_profile"), `PS1='$ '\n`);
+      this.terminals = spawn(TERMINALS, { env: { ...this.host.env, BASH_SILENCE_DEPRECATION_WARNING: "1" }, stdio: ["pipe", "pipe", "inherit"] });
+      createInterface({ input: this.terminals.stdout! }).on("line", (line) => {
+        const [id, what, given = ""] = line.split("\t");
+        const heard = this.hearing.get(id!);
+        if (what === "shows") this.printed.push(Buffer.from(given, "hex").toString());
+        if (what === "shows") heard?.({ bytes: Buffer.from(given, "hex").toString("base64") });
+        else if (what === "runs") heard?.({ runs: given || null });
+        else if (what === "over") heard?.({ over: true });
+        else throw new Error(given);
+      });
+    }
+    this.terminals.stdin!.write(`${call.join("\t")}\n`);
   }
 
   private async invoke(name: string, args: any): Promise<unknown> {
@@ -221,6 +294,19 @@ export class Shell {
         await host.start((lines) => tell({ lines }), (over) => tell({ over }));
         return true;
       }
+      case "terminal_shell": return "bash";
+      case "terminal_open": {
+        const id = Number(String(args.heard).split(":")[1]);
+        let index = 0;
+        this.size = { columns: args.columns, rows: args.rows };
+        this.hearing.set(String(args.id), (message) => this.say(id, { index: index++, message }));
+        return this.terminal("open", args.id, args.columns, args.rows, "/bin/bash", args.folder, join(host.folder, "marks"));
+      }
+      case "terminal_write": return this.terminal("write", args.id, Buffer.from(args.text).toString("hex"));
+      case "terminal_resize":
+        this.size = { columns: args.columns, rows: args.rows };
+        return this.terminal("resize", args.id, args.columns, args.rows);
+      case "terminal_taken": case "terminal_close": return this.terminal(name.slice("terminal_".length), args.id);
       case "send": return host.send(args.line);
       case "close": return host.close();
       case "end": return host.kill();
@@ -228,19 +314,22 @@ export class Shell {
       case "write": return host.write(args.name as StoreFile, args.text);
       case "choose_folder": case "choose_save": return this.chosen;
       case "choose_files": return this.files;
+      case "opened": return this.opened.splice(0);
       case "copied_files": return [];
       case "look": return this.look;
-      case "prefer":
-        this.look = Object.fromEntries(Object.entries({ ...this.look, ...args.change }).filter(([, it]) => it !== null)) as unknown as Look;
-        for (const it of this.windows) {
-          it.look = this.look;
-          it.emit("look", this.look);
-        }
-        return;
+      case "prefer": return this.prefers(args.change);
       case "fonts": return { text: ["Helvetica"], code: ["Menlo"] };
+      case "pass_on": return this.other?.emit("told", args.said);
+      case "menu_bar": return void (this.bar = `${args.needs || ""}${args.isWorking ? " working" : ""}`.trim());
+      case "quick_open": return this.emit("opens", "quick");
+      case "quick_key": return this.takes(args.key);
+      case "quick_records": return;
+      case "quick_ground":
+        this.asked.push(args.part ? "glass" : "no glass");
+        return;
       // The page is drawn, so the window can show itself.
       case "drawn": return;
-      case "open_link": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit":
+      case "open_link": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide":
         this.asked.push([name, ...Object.values(args ?? {})].join(" "));
         return;
       default: throw new Error(`The shell has no ${name}`);

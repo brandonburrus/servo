@@ -1,4 +1,4 @@
-//! What holds for one session while it is open: a service that could not be written down,
+//! What holds for one session and all of its agents while it is open: a service that could not be written down,
 //! that the owner wants no search, and what they were told.
 //!
 //! It is kept for the process and not for the plugin, because a reload makes a new plugin.
@@ -50,7 +50,7 @@ const STOPPED: &str = "stopped";
 
 static SESSIONS: LazyLock<Mutex<HashMap<SessionId, Arc<Held>>>> = LazyLock::new(Mutex::default);
 
-/// What is held for one session.
+/// What is held for one session. Its agents share it, though each has a plugin of its own.
 #[derive(Debug, Default)]
 pub(crate) struct Held {
     /// Held by the one search that asks the owner. Tokio gives it out in the order it was
@@ -68,7 +68,7 @@ struct Now {
 
 pub(crate) fn of(session: &dyn SessionOps) -> Arc<Held> {
     let mut sessions = SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    Arc::clone(sessions.entry(session.id()).or_default())
+    Arc::clone(sessions.entry(session.top_id()).or_default())
 }
 
 pub(crate) fn forget(session: &SessionId) {
@@ -115,5 +115,5 @@ impl Held {
 }
 
 fn file(session: &dyn SessionOps) -> Option<PathBuf> {
-    session.plugin_dir(ID).map(|dir| dir.join(STOPPED))
+    session.top_plugin_dir(ID).map(|dir| dir.join(STOPPED))
 }

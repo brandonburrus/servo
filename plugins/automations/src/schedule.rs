@@ -261,7 +261,10 @@ impl Cron {
             let field = &FIELDS[field];
             set.len() == usize::try_from(field.to - field.from + 1).unwrap_or_default()
         };
-        let every_day = all(&self.days, 2) && self.weekdays.len() == 7 && all(&self.months, 3);
+        // One of the two fields is enough here, so a full one is every day.
+        let either = !self.both && (all(&self.days, 2) || self.weekdays.len() == 7);
+        let any_weekday = either || self.weekdays.len() == 7;
+        let every_day = (either || all(&self.days, 2)) && any_weekday && all(&self.months, 3);
         let time = match (self.hours.len(), self.minutes.len()) {
             (hours, minutes) if hours * minutes <= 4 => {
                 let times: Vec<String> = self

@@ -591,7 +591,10 @@ impl OwnerRequests {
                 }
                 other => other,
             };
-            let refuses = matches!(reply, QuestionReply::Declined | QuestionReply::Unavailable);
+            let refuses = matches!(
+                reply,
+                QuestionReply::Declined | QuestionReply::Unavailable | QuestionReply::Cancelled
+            );
             let is_secret = matches!(reply, QuestionReply::Secret(_));
             if !refuses && is_secret != request.secret {
                 return Err(Error::Invalid(
@@ -665,6 +668,7 @@ impl OwnerRequests {
                     QuestionOutcome::Answered
                 }
                 QuestionReply::Declined | QuestionReply::Unavailable => QuestionOutcome::Declined,
+                QuestionReply::Cancelled => QuestionOutcome::Cancelled,
                 _ => {
                     return Err(Error::Invalid(
                         "the user returned an unknown reply".to_owned(),

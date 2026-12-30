@@ -24,3 +24,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-23T00:00:00Z" }
   - [x] **S259** — Return the workspace prompt, tool definitions, and per-contribution sizes.
   - [x] **S260** — Verify every supported operation over the connection, including that another process is refused the session while clients are connected, and reattachment to the event stream after reconnect.
   - [x] **S168** — Drive a full session through the connection's types inside one process, beyond individual round trips.
+- [x] **F67 — Visual session inspector** (M14) (P3) (after `F22`, `F157`) ([spec](../../tech/mac-app.md#the-inspector))
+  - [x] **S184** — Show each step with its records, the prompt and context, and the exact request with whether it matches its hash ([code](../../../app/page/src/model/inspector.ts), [tests](../../../app/page/e2e/inspector.test.ts)).

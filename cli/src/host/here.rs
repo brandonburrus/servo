@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_sdk::{
-    Error, Result, SessionHandle, SessionId, SessionRef as _, SlashCommandEntry, StatusContribution,
+    Dictation, Error, Result, SessionHandle, SessionId, SessionRef as _, SlashCommandEntry,
+    StatusContribution,
 };
 
 /// How long a host has to answer that a surface leaves.
@@ -19,6 +20,7 @@ pub(crate) const ENDS: Duration = Duration::from_secs(10);
 pub(crate) struct Own {
     pub(super) commands: Vec<Arc<SlashCommandEntry>>,
     pub(super) statuses: Vec<Arc<dyn StatusContribution>>,
+    pub(super) dictations: Vec<Arc<dyn Dictation>>,
 }
 
 impl Own {
@@ -27,12 +29,24 @@ impl Own {
     pub(crate) fn of(
         commands: &[Arc<SlashCommandEntry>],
         statuses: &[Arc<dyn StatusContribution>],
+        dictations: &[Arc<dyn Dictation>],
     ) -> Self {
         let commands = commands.iter().filter(|command| command.is_for_surface());
         Self {
             commands: commands.cloned().collect(),
             statuses: statuses.to_vec(),
+            dictations: dictations.to_vec(),
         }
+    }
+
+    /// Whether `other` has the same things, whichever load of the plugins made them.
+    pub(super) fn is_like(&self, other: &Self) -> bool {
+        fn same<T>(own: &[T], other: &[T], name: impl Fn(&T) -> &str) -> bool {
+            own.iter().map(&name).eq(other.iter().map(&name))
+        }
+        same(&self.commands, &other.commands, |command| command.name())
+            && same(&self.statuses, &other.statuses, |status| status.id())
+            && same(&self.dictations, &other.dictations, |source| source.id())
     }
 
     /// The same with its commands as `change` makes them.

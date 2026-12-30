@@ -843,6 +843,9 @@ impl Attended<'_> {
             self.refresh_permissions();
         }
         if reloaded {
+            if let Some(surfaces) = self.caps.surfaces.as_deref() {
+                surfaces.reloaded(self.session);
+            }
             let mut app = self.shared.app();
             let workspace = app.workspace.clone();
             apply_presentation(&mut app, self.caps.surfaces.as_deref(), &workspace);

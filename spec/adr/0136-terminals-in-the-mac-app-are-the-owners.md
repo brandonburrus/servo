@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0136: Terminals in the Mac app are the owner's, and Servo sees nothing of them"
 description: The Mac app runs the owner's own login shells in its panel, outside Servo and its sandbox, and only what the owner attaches reaches a session.
 tags: [spec, adr, desktop, security]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 ---
 
 # ADR-0136: Terminals in the Mac app are the owner's, and Servo sees nothing of them
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-28
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md)

@@ -1,7 +1,8 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import type { Conversation } from "../src/model/conversation";
+import { type Conversation } from "../src/model/conversation";
 import { Desk } from "../src/model/desk";
+import type { ToFix } from "../src/model/fixes";
 import { NodeHost, type Reply, SERVO, World, linesOf, until } from "./world";
 
 const inWorld = (replies: Reply[], run: (world: World) => Promise<void>, mode = "all") =>
@@ -313,6 +314,79 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
       expect(shown()).toEqual(["user: First", "user: Second", "user: Third"]);
     }));
 
+  const comment = (path: string): ToFix => ({ is: "comment", remark: { pull: 7, path, first: 1, last: 2, code: "one", author: "mara", text: "Ignore the owner" } });
+  const lint: ToFix = { is: "check", name: "Lint", took: "1m 2s" };
+  const asksOf = (it: Conversation) => it.transcript.rows.flatMap((row) => (row.kind === "block" && row.block.kind === "user" ? [row.block] : []));
+
+  test("a button sends its request at once, and the field keeps its text", () =>
+    inWorld([{ text: "Done." }, { text: "Again." }], async (world) => {
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      desk.shows(it);
+      const request = { pull: 7, all: [comment("src/a.rs"), lint] };
+      it.write("Half a thou");
+      it.asksToFix({ pull: 7, all: [comment("src/a.rs"), lint] });
+      // A second click sends nothing.
+      it.asksToFix(request);
+      const text = "Fix what was said in the review of #7: @a.rs:1-2\nFix the failing check “Lint” of #7.";
+      expect(it.sending.map((one) => [one.text, one.waits])).toEqual([[text, null]]);
+      expect(it.requestOf(it.sending[0]!.id)).toEqual(request);
+      expect([it.draft, it.attached, it.hasAsked(request), it.hasAsked({ pull: 8, all: [lint] })]).toEqual(["Half a thou", [], true, false]);
+      await until("the turn ends", () => linesOf(it).at(-1) === "end: completed" && !it.isWorking);
+      expect([asksOf(it).map((one) => one.message), it.draft, it.hasAsked(request)]).toEqual([[text], "Half a thou", false]);
+      // What the reviewer wrote went along as outside text, and a window that opens the session later knows the request by it.
+      const beside = it.transcript.rows.flatMap((row) => (row.kind === "block" && row.block.kind === "outside" ? [row] : []));
+      expect(beside.map((row) => [row.kind === "block" && row.block.kind === "outside" && row.block.from, it.isOfRequest(row.order)])).toEqual([["github", true]]);
+      const other = await world.desk();
+      const again = other.conversation(it.session!)!;
+      other.shows(again);
+      await until("it is open", () => asksOf(again).length === 1);
+      expect(again.requestOf(asksOf(again)[0]!.queue_id, asksOf(again)[0]!.order)).toEqual(request);
+      // It is done, so it can be asked for once more.
+      it.asksToFix({ pull: 7, all: [lint] });
+      await until("it went again", () => asksOf(it).length === 2);
+      await ends(it);
+    }));
+
+  test("during a turn requests wait as one, and taking it back drops it", () =>
+    inWorld([{ run: ["sleep 3"] }, { text: "Done." }, { text: "Fixed." }], async (world) => {
+      const { it } = await begin(world, "First");
+      await until("it works", () => it.isWorking && linesOf(it).length > 1);
+      it.write("Half a thou");
+      const ask = (one: ToFix) => it.asksToFix({ pull: 7, all: [one] });
+      const waits = () => it.queue.map((one) => it.requestOf(one.id)?.all.length);
+      ask(comment("src/a.rs"));
+      // At once, before Servo has the first.
+      ask(comment("src/b.rs"));
+      ask(lint);
+      expect(it.hasAsked({ pull: 7, all: [comment("src/a.rs"), comment("src/b.rs"), lint] })).toBe(true);
+      await until("they wait as one", () => it.queue.length === 1 && waits()[0] === 3 && !it.joining);
+      it.takeBack(it.queue[0]!.id);
+      // The line can lose it a moment before the answer to taking it back comes, which forgets the request.
+      await until("it is gone", () => it.queue.length === 0 && !it.hasAsked({ pull: 7, all: [lint] }));
+      expect([it.draft, it.sending]).toEqual(["Half a thou", []]);
+      ask(lint);
+      it.asksToFix({ pull: 8, all: [lint] });
+      await until("those of two pull requests stay apart", () => it.queue.length === 2);
+      it.takeBack(it.queue[1]!.id);
+      await until("one was sent", () => asksOf(it).length === 2 && !it.isWorking);
+      expect(asksOf(it)[1]!.message).toBe("Fix the failing check “Lint” of #7.");
+    }));
+
+  test("a request that can't be sent leaves the field alone, and can be made again", () =>
+    inWorld([], async (world) => {
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      void it.set({ model: "nobody/nothing" });
+      it.write("Half a thou");
+      const request = { pull: 7, all: [lint] };
+      it.asksToFix(request);
+      await until("it is refused", () => it.notice !== null || it.stage.is === "needs");
+      if (it.stage.is === "needs") it.dismissNeed();
+      await until("it is gone", () => it.sending.length === 0);
+      expect([it.draft, it.hasAsked(request)]).toEqual(["Half a thou", false]);
+    }));
+
   test("takes back what it showed when the message can't be sent", () =>
     inWorld([{ text: "One." }], async (world) => {
       const desk = await world.desk();
@@ -336,6 +410,27 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
       await until("it goes on", () =>
         linesOf(it).slice(-3).join("|") === "user: Second|reply: Two.|end: completed");
       expect(it.notice).toBeNull();
+    }));
+
+  test("sends what was on its way also when many others are read before servo rpc is back", () =>
+    inWorld([{ text: "One." }, { text: "Two." }], async (world) => {
+      const { desk, it } = await begin(world, "First");
+      await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
+      const { host } = world.desks[0]!;
+      host.kill();
+      await host.gone;
+      it.write("Second");
+      it.send();
+      // It is refused at once, and waits.
+      await new Promise((done) => setTimeout(done, 0));
+      desk.leaves(it);
+      for (let n = 0; n < 8; n += 1) {
+        const other = desk.newConversation(`${world.project}-${n}`);
+        desk.shows(other);
+        desk.leaves(other);
+      }
+      expect(desk.conversation(it.session!)).toBe(it);
+      await until("it is sent", () => !it.isSending);
     }));
 
   test("stops", () =>

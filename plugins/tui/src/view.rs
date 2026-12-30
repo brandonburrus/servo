@@ -164,8 +164,10 @@ pub(crate) struct View<'a> {
     pub(crate) news: &'a [BrowserCell],
     /// The reasoning effort the next turn asks for, when one is in effect.
     pub(crate) effort: Option<&'a str>,
-    /// How many agents wait for permission.
+    /// How many agents wait for permission or an answer.
     pub(crate) agents_asking: usize,
+    /// Whether one of them asks something else than a permission.
+    pub(crate) agents_ask_more: bool,
     /// Whether one of them has no box yet.
     pub(crate) agents_held: bool,
     /// Where the session runs.
@@ -600,6 +602,7 @@ impl<'a> From<&'a App> for View<'a> {
             news: &app.news,
             effort: app.effort.as_deref(),
             agents_asking: app.agents_asking(),
+            agents_ask_more: app.agents_ask_more(),
             agents_held: !app.agent_asks.is_empty(),
             cwd: &app.cwd,
             status: &app.status,
@@ -700,7 +703,7 @@ impl<'a> From<&'a App> for View<'a> {
             grant,
             question,
             permission,
-            permissions: app.permissions.len() + app.agent_asks.len(),
+            permissions: app.permissions_waiting(),
             hide_timers: app.plugin_status.is_some() || question.is_some(),
             shown: match (approval, leaving) {
                 (Some(approval), _) => Some(&approval.shown),
@@ -3574,15 +3577,20 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     if view.agents_asking > 0 {
         asks.push((left.len(), KeyAction::AnswerAgent));
     }
+    let what = if view.agents_ask_more {
+        "you"
+    } else {
+        "permission"
+    };
     match view.agents_asking {
         0 => {}
         1 => left.push(waits(
-            "1 agent needs permission".to_owned(),
+            format!("1 agent needs {what}"),
             KeyAction::AnswerAgent,
             "Answer",
         )),
         many => left.push(waits(
-            format!("{many} agents need permission"),
+            format!("{many} agents need {what}"),
             KeyAction::AnswerAgent,
             "Answer",
         )),
@@ -4906,25 +4914,53 @@ fn question_inner(width: usize) -> usize {
 }
 
 /// The question's text, wrapped after stripping terminal instructions, and after it what is
-/// not as usual about it.
+/// not as usual about it. The agent that asks stands above it, with an empty row between.
 fn question_lines(view: &View<'_>, inner: usize) -> Vec<String> {
     let Some(question) = view.question else {
         return vec![String::new()];
     };
+    let mut lines = Vec::new();
+    if let Some(agent) = question_agent(question, inner) {
+        lines.push(agent.into_iter().map(|(text, _)| text).collect());
+        lines.push(String::new());
+    }
     let text = servo_agent_sdk::without_escapes(&question.text);
-    let mut lines: Vec<String> = text
-        .split('\n')
-        .flat_map(|line| {
-            let mut rows = wrap(line, inner);
-            // The space that a row was broken at does not open the next one.
-            for row in rows.iter_mut().skip(1) {
-                row.drain(..row.len() - row.trim_start().len());
-            }
-            rows
-        })
-        .collect();
+    let asks = text.split('\n').flat_map(|line| {
+        let mut rows = wrap(line, inner);
+        // The space that a row was broken at does not open the next one.
+        for row in rows.iter_mut().skip(1) {
+            row.drain(..row.len() - row.trim_start().len());
+        }
+        rows
+    });
+    lines.extend(asks);
     lines.extend(question_warning(question, inner));
     lines
+}
+
+/// The row that names the agent that asks, as the box of a permission question has it.
+fn question_agent(question: &Question, inner: usize) -> Option<Vec<(String, Role)>> {
+    let agent = question.agent.as_ref()?;
+    let lead = if inner < permission::LABELLED {
+        ""
+    } else {
+        permission::AGENT
+    };
+    let mut room = inner;
+    let parts = [
+        (lead.to_owned(), Role::Dim),
+        (agent.id.clone(), Role::Accent),
+        (format!(" {}", agent.label), Role::Prose),
+    ];
+    let cut = parts.into_iter().map_while(|(text, role)| {
+        if room == 0 {
+            return None;
+        }
+        let text = clamp(&text, room);
+        room = room.saturating_sub(cells(&text));
+        Some((text, role))
+    });
+    Some(cut.collect())
 }
 
 /// The one line that stands out in the question's box, if it has one.
@@ -5229,7 +5265,13 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
                 true => Role::Warn,
                 false => Role::Prose,
             };
-            spans.push(Span::styled(line, palette.style(role)));
+            match question_agent(question, inner).filter(|_| y == 0) {
+                Some(agent) => {
+                    let parts = agent.into_iter();
+                    spans.extend(parts.map(|(text, role)| Span::styled(text, palette.style(role))));
+                }
+                None => spans.push(Span::styled(line, palette.style(role))),
+            }
         } else if y >= body_start && y < body_start + body_rows {
             let at = y - body_start;
             if choice {

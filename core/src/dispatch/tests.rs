@@ -2801,6 +2801,7 @@ fn model_host(
     redaction: Option<crate::plugins::RedactionBoundary>,
 ) -> ModelQuestionHost {
     ModelQuestionHost {
+        asker: None,
         from_model: true,
         wiring: QuestionWiring {
             owner: Arc::clone(requests),
@@ -2957,6 +2958,7 @@ async fn a_question_refuses_a_failed_log_before_registering() {
     let clocks = Arc::new(CallClocks::default());
     let call = CallId::from("call_1");
     let host = ModelQuestionHost {
+        asker: None,
         from_model: true,
         wiring: QuestionWiring {
             owner: Arc::clone(&requests),
@@ -3164,6 +3166,7 @@ async fn a_pasted_key_reaches_the_command_and_the_redactor_and_no_record() {
     let call = CallId::from("call_1");
     let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(MaskSeeds)), None);
     let host = ModelQuestionHost {
+        asker: None,
         from_model: false,
         ..model_host(&log, &requests, &call, &clocks, Some(boundary.clone()))
     };
@@ -4056,4 +4059,101 @@ fn commands_that_shadow_programs_share_one_warning() {
         "{said}"
     );
     assert!(said.contains(" and ls (/"), "{said}");
+}
+
+/// The owner of the session above is asked, by the agent's name and a call that is no other's,
+/// and what either session keeps secret stays out.
+#[tokio::test]
+async fn an_agents_question_is_asked_above_by_its_name() {
+    let log = QuestionLog::default();
+    let requests = Arc::new(OwnerRequests::default());
+    let clocks = Arc::new(CallClocks::default());
+    let knows = |secret: &str| {
+        let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(MaskSeeds)), None);
+        boundary.add_seeds([secret]);
+        boundary
+    };
+    let (own, above) = (knows("own-secret-123"), knows("above-secret-123"));
+    let host = ModelQuestionHost {
+        from_model: false,
+        asker: Some(Asker {
+            agent: AskingAgent::new("2", "finds above-secret-123"),
+            seat: None,
+            above: above.clone(),
+        }),
+        ..model_host(
+            &log,
+            &requests,
+            &CallId::from("call_1"),
+            &clocks,
+            Some(own.clone()),
+        )
+    };
+    let host = Arc::new(host);
+    let ask = |request: QuestionRequest| {
+        let host = Arc::clone(&host);
+        tokio::spawn(async move { host.ask_question(&request).await })
+    };
+    let last = || {
+        let asked = events(&log)
+            .into_iter()
+            .rev()
+            .find_map(|event| match event {
+                EventPayload::QuestionRequested {
+                    question_id,
+                    call_id,
+                    question,
+                    agent,
+                    ..
+                } => Some((question_id, call_id, question, agent)),
+                _ => None,
+            });
+        asked.expect("it was asked")
+    };
+    let wait = async || {
+        while requests.pending_questions() == 0 {
+            tokio::task::yield_now().await;
+        }
+    };
+
+    let asking = ask(QuestionRequest::new("own-secret-123 or above-secret-123?"));
+    wait().await;
+    let (id, call, question, agent) = last();
+    assert_eq!(call, CallId::from("2/call_1"));
+    assert_eq!(question, "[redacted] or [redacted]?");
+    let agent = agent.expect("the agent");
+    assert_eq!((&*agent.id, &*agent.label), ("2", "finds [redacted]"));
+    requests
+        .resolve_question(&id, QuestionReply::Cancelled)
+        .expect("it waits");
+    assert!(matches!(asking.await.expect("task"), Ok(Asked::Cancelled)));
+    assert!(matches!(
+        events(&log).last(),
+        Some(EventPayload::QuestionResolved {
+            outcome: QuestionOutcome::Cancelled,
+            ..
+        })
+    ));
+
+    let asking = ask(QuestionRequest::new("Key?").with_secret());
+    wait().await;
+    let secret = servo_agent_sdk::SecretAnswer::new("pasted-key-0123456789");
+    requests
+        .resolve_question(&last().0, QuestionReply::Secret(secret))
+        .expect("it waits");
+    assert!(matches!(
+        asking.await.expect("task"),
+        Ok(Asked::Answered(_))
+    ));
+    for boundary in [own, above] {
+        assert_eq!(boundary.redact_text("pasted-key-0123456789"), "[redacted]");
+    }
+
+    // The end of the agent's call takes down what it asks, under the name it has there.
+    let asking = ask(QuestionRequest::new("Still there?"));
+    wait().await;
+    requests.cancel_questions_for_call(&CallId::from("call_1"));
+    assert_eq!(requests.pending_questions(), 1, "that is a call of its own");
+    requests.cancel_questions_for_call(&CallId::from("2/call_1"));
+    assert!(matches!(asking.await.expect("task"), Ok(Asked::Cancelled)));
 }

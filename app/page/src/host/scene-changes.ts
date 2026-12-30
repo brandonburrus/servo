@@ -43,7 +43,7 @@ async fn a_full_bucket_says_when_to_try_again() {
 `;
 const all = (text: string, side: Servo.LineSide): Servo.Hunk =>
   ({ before: 1, after: 1, lines: text.replace(/\n$/, "").split("\n").map((it) => ({ side, text: it })) });
-const ROUTER: Servo.Hunk[] = [
+export const ROUTER: Servo.Hunk[] = [
   {
     before: 1, after: 1, under: "",
     lines: [

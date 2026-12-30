@@ -66,6 +66,7 @@ pub(crate) enum Denial {
     Completions,
     Rpc,
     Acp,
+    App,
     Web,
     Update,
     Uninstall,
@@ -225,6 +226,10 @@ impl Denial {
             Self::Acp => Fail::new(
                 "servo acp is not available from a bash tool call",
                 "use servo run <task> for a headless task",
+            ),
+            Self::App => Fail::new(
+                "servo app is not available from a bash tool call",
+                "ask the user to run it, which opens a window on their screen",
             ),
             Self::Web => Fail::new(
                 "servo web is not available from a bash tool call",
@@ -1163,6 +1168,18 @@ pub(crate) const VERBS: &[Verb] = &[
     },
     Verb {
         parent: HelpTopic::Root,
+        name: "app",
+        aliases: &[],
+        topic: HelpTopic::App,
+        access: denied(Denial::App),
+        parse: |line| args::no_arguments(line, Command::App),
+        help: args::APP_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: NO_WORDS,
+    },
+    Verb {
+        parent: HelpTopic::Root,
         name: "web",
         aliases: &[],
         topic: HelpTopic::Web,
@@ -2091,10 +2108,10 @@ pub(crate) fn resolve(parent: HelpTopic, word: &str) -> Option<&'static Verb> {
         .find(|verb| verb.parent == parent && (verb.name == word || verb.aliases.contains(&word)))
 }
 
-/// The command that Servo's own apps start and no person types, and the web interface until the
-/// owner makes it public. Neither the index nor a shell completion offers them, though
-/// they run and `--help` after one opens its page.
-const UNLISTED: &[HelpTopic] = &[HelpTopic::Rpc, HelpTopic::Web];
+/// The command that Servo's own apps start and no person types, and the Mac app and the web
+/// interface until the owner makes them public. Neither the index nor a shell completion offers
+/// them, though they run and `--help` after one opens its page.
+const UNLISTED: &[HelpTopic] = &[HelpTopic::Rpc, HelpTopic::App, HelpTopic::Web];
 
 /// Whether `verb` belongs on the page of its parent.
 pub(crate) fn is_listed(verb: &Verb) -> bool {

@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use async_trait::async_trait;
+use servo_agent_sdk::paths::PLUGIN_STATE_DIR;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, Assignment, AutomationRun, BackgroundProcesses, ChildHandle, ChildSpec,
     CommandFilter, EndReason, Error, EventStream, Executor, HostedJob, HostedWork, JobPost,
@@ -90,6 +91,8 @@ pub struct Place {
     /// What the top session calls it, when it is an agent with only agents above it.
     /// Its permission questions are put to the owner under this name.
     pub agent: Option<AskingAgent>,
+    /// The session at the top of the tree, when that is another one.
+    pub top: Option<TopSession>,
     /// What it works for, when that is not the session it was started from.
     pub assignment: Option<Assignment>,
     /// Whether the running turn read text that came from somewhere else than the owner.
@@ -101,6 +104,21 @@ pub struct Place {
     pub offline: Arc<AtomicBool>,
     /// What it does for a plugin rather than for a person or the model.
     pub(crate) own: OwnWork,
+}
+
+/// The session that a surface has open, as the ones below it know it.
+#[derive(Clone, Debug)]
+pub struct TopSession {
+    id: SessionId,
+    /// Its directory in the store, when it has one.
+    dir: Option<PathBuf>,
+}
+
+impl TopSession {
+    fn plugin_dir(&self, plugin: &str) -> Option<PathBuf> {
+        let dir = self.dir.as_ref()?;
+        Some(dir.join(PLUGIN_STATE_DIR).join(plugin))
+    }
 }
 
 impl Place {
@@ -1115,6 +1133,14 @@ impl Hosting {
         self.place.offline.load(Ordering::SeqCst)
     }
 
+    /// The session at the top of the tree, which is this one when nothing is above it.
+    pub(crate) fn top(&self) -> TopSession {
+        self.place.top.clone().unwrap_or_else(|| TopSession {
+            id: self.id.clone(),
+            dir: self.dir.clone(),
+        })
+    }
+
     /// The automation that it works for: the one whose run is at work in it, or else the one
     /// that started it.
     fn automation(&self) -> Option<AutomationRun> {
@@ -1429,6 +1455,14 @@ impl SessionRef for CurrentSession {
         self.lineage.hosting.dir.clone()
     }
 
+    fn top_id(&self) -> SessionId {
+        self.lineage.hosting.top().id
+    }
+
+    fn top_plugin_dir(&self, plugin: &str) -> Option<PathBuf> {
+        self.lineage.hosting.top().plugin_dir(plugin)
+    }
+
     fn hooks_active(&self, plugin: &str) -> bool {
         !self.lineage.hosting.faults.is_off(plugin)
     }
@@ -1674,6 +1708,27 @@ impl SessionOps for CurrentSession {
         }
     }
 
+    async fn warn_owner(&self, code: &str, warning: &Warning) -> Result<()> {
+        let hosting = &self.lineage.hosting;
+        let above = hosting.place.top.as_ref();
+        let Some((emitter, above)) = above.and_then(|_| hosting.permissions.owners_log()) else {
+            return self.log_warning(code, warning).await;
+        };
+        let own = hosting.redaction();
+        let scrub = |text: &str| above.redact_text(&own.redact_text(text));
+        emitter.commit(CommittedPayload::Warning {
+            code: code.to_owned(),
+            message: scrub(&warning.message),
+            hint: Some(scrub(&warning.hint)),
+        });
+        match emitter.failure() {
+            Some(error) => Err(Error::Other(format!(
+                "the session log could not be written: {error}"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     async fn log_warning(&self, code: &str, warning: &Warning) -> Result<()> {
         let hosting = &self.lineage.hosting;
         let redaction = hosting.redaction();
@@ -1882,6 +1937,14 @@ impl SessionRef for ChildSession {
 
     fn dir(&self) -> Option<PathBuf> {
         self.lineage.hosting.dir.clone()
+    }
+
+    fn top_id(&self) -> SessionId {
+        self.lineage.hosting.top().id
+    }
+
+    fn top_plugin_dir(&self, plugin: &str) -> Option<PathBuf> {
+        self.lineage.hosting.top().plugin_dir(plugin)
     }
 
     fn hooks_active(&self, plugin: &str) -> bool {
@@ -2316,6 +2379,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         read_only: above.read_only,
         max_depth: above.max_depth,
         agent: None,
+        top: Some(lineage.hosting.top()),
         assignment: None,
         outside: Arc::default(),
         automation: Arc::default(),

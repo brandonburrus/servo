@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Web search
 
-**Status**: Built, except that an agent cannot ask the owner (`S954`). The owner chose the default, the strategies, and the halt, and approved the [boxes](#the-boxes) and the [new crate](#delivery), on 2026-12-27 · **Owner**: @brandonburrus
+**Status**: Built. The owner chose the default, the strategies, and the halt, and approved the [boxes](#the-boxes) and the [new crate](#delivery), on 2026-12-27, and the box of an [agent](#from-an-agent) on 2026-12-30 · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F56`) · **Decisions**: [ADR-0129](../adr/0129-search-starts-as-a-trial-and-halts-at-its-limit.md)
 
 The `search` plugin gives the model one command, `search`, which returns web pages that match a query. It uses a service that
@@ -213,6 +213,29 @@ They use the [owner question box](../DESIGN.md#owner-question-box), without its 
   ↑↓ Move   Enter Choose   Esc Continue without search
 ```
 
+#### From an agent
+
+The agent stands above the text, as in the [permission box](../DESIGN.md#permission-box). The first box then says `The agent wants to search for`.
+
+```text
+╭ Web search is paused ────────────────────────────────────────────────╮
+│ Agent:   2 researcher                                                │
+│                                                                      │
+│ Servo can search the web through a service of your choice: Exa,      │
+│ Tavily, Firecrawl, or your own SearXNG server. Until you set one up, │
+│ it uses Exa's free trial, and the limit of that trial has been       │
+│ reached.                                                             │
+│                                                                      │
+│ This agent has stopped. To go on, set up a search service, or        │
+│ continue without web search. Your answer holds for this session and  │
+│ all of its agents.                                                   │
+│                                                                      │
+│ › Set up a search service                                            │
+│   Continue without web search in this session                        │
+╰──────────────────────────────────────────────────────────────────────╯
+  ↑↓ Move   Enter Choose   Esc Continue without search
+```
+
 The query of the first box takes two rows at most and is then cut, so it cannot push the rest away.
 
 For HTTP `403` the second sentence of the second box is `Until you set one up, it uses Exa's free trial, which does not work from this network.`
@@ -264,13 +287,22 @@ find that nobody had ended search, and because the trial may allow the next one.
 The owner gets one warning when a search was refused because nobody could be asked, which names `search.strategy`. The run's exit code does not
 change, because the model may well have finished without it.
 
-**Planned (`S954`): an agent's search halts that agent only.** Its question goes to the surface that has the top session open, labeled with the agent and
-queued as its [permission questions](permissions.md#questions-from-agents) are. The answer holds for the whole tree. An agent waits without
-holding a slot. Each agent has a plugin instance of its own, so the state of search (trial, asking, strategy, stopped) belongs to the top session: the
-plugin keeps it once per process under that session's ID, and writes only the stop to that session's plugin directory.
+### Agents
 
-Until `S954` an agent does not ask. It uses a strategy that is in the config, the trial included. Without one, or at the trial's limit, its search fails, and tells the agent to say in its answer what it could not look up, and that search has to be
-set up from the main session.
+**An agent asks as its session does, in both boxes, and halts alone.** Its question goes to the surface that has the top session open, labeled with the agent and
+queued with its [permission questions](permissions.md#questions-from-agents). Nothing else of the session stops.
+
+- **One answer holds for the whole tree.** A search of another agent, or of the session itself, that needs the same answer waits for it and shows no box of its own.
+  A service that was set up is used by all of them, and search that was stopped is stopped for all.
+- **An agent that waits holds no slot**, whether its own box is open or another's.
+- **`Ctrl+C` cancels that agent's search** and decides nothing, so the next search that waits asks.
+- **The steps of one setup follow each other at once.** Only the first waits until the prompt field is empty.
+- **Where nobody can answer**, only that search fails, and the agent is told to say in its answer what it could not look up, and that search has to be set up from the main session.
+  So it is for an agent whose session was opened directly, for the agents that this one starts.
+- **What the owner is told once, they are told in the session they have open**, also when an agent ran the search.
+
+Each agent has a plugin instance of its own, so the state of search (the strategy that could not be kept, who asks, the stop, what was told) belongs to the top session. The
+plugin keeps it once per process under that session's ID, and writes only the stop, to that session's plugin directory.
 
 ## Configuration
 
@@ -341,14 +373,15 @@ query to a company the owner did not choose. The trial also ends with exit `1` o
 | `CommandIo::ask_question` | A typed result: answered, declined, cancelled, refused by policy, or nobody to ask. All but the first are one text error today, so a command cannot tell `Esc` from `Ctrl+C` |
 | `QuestionRequest` | `secret`, for a masked field, and no context field and a word for `Esc` when the asker wants them |
 | `QuestionReply` | A variant for a secret, whose `Debug` does not print it. A secret question takes no other answer, and no other question takes this one. Core gives the value to the redactors before the command has it |
-| `question.requested`, `QuestionRecord` | `secret`, that a plugin asked, and the agent. For an agent, `call_id` is a call in the agent's own log |
+| `question.requested`, `QuestionRecord` | `secret`, that a plugin asked, and the agent. For an agent, `call_id` is its number and the call in its own log, such as `2/call_7`, because the top session can have a call of the same name |
 | The reviewer's history | Leaves out every question that a plugin wrote, since it is there to show what the owner told the model |
-| `Command` | A way to say that its questions may come from an agent (`S954`). Only then does an agent's call get a `QuestionHost`, which asks through the top session. `ask-user` and MCP forms stay as they are |
+| `Command` | `asks_for_agents`: its questions may come from an agent. Only then does an agent's call get a `QuestionHost`, which asks through the top session. `ask-user` and MCP forms stay as they are |
 | `SessionOps` | Write several settings of the plugin's own entry to the user config at once, and have them apply when the turn ends. It works from inside a command of that session, fails when the build would ignore the setting, and says when `-c` overrides it |
+| `QuestionReply::Cancelled` | What `Ctrl+C` answers to an agent's question: its command stops, and nothing is decided |
+| `CommandIo::waits_for_answer` | A command that waits for another's question gives its agent's slot back |
 | `SessionRef` | The top session's ID and its plugin directory |
+| `SessionOps::warn_owner` | A warning in the log of the top session |
 | `Registry` | Name a variable to keep out of commands' environment |
-
-The typed result, `secret`, the settings, and `Registry::secret_env` are there. The agent of a question and the top session's directory come with `S954`.
 
 A surface that does not know `secret` must not show the question, since it would show the key. The connection's version is raised for that. The Mac app shows it without a field and says to answer in a terminal. An editor gets no such question,
 because it may keep what is typed in a form.
@@ -361,7 +394,7 @@ The plugin is a crate, `servo-agent-plugin-search` in `plugins/search`, with the
 1. Built: the command and its boundary (`S151`), the four services with their setup, and the stop (`S951`, `S952`, `S1018`).
 2. Built: the trial with its first box (`S150`), and the halt (`S950`).
 3. Done: real searches with the trial from a second network, one with a filter (`S953`).
-4. `S954`: the halt for agents.
+4. Built: the question from an agent, with one answer for all of them (`S954`).
 
 ## Tests
 
@@ -380,7 +413,7 @@ The end-to-end tests set up a service and do not take the trial, which would ask
 | Together | Two searches at once, and the one that asked goes away; `Ctrl+C` and another search; two agents; an agent and its session; `Ctrl+C` in an agent's box |
 | Nobody there | `servo run`; each value of `on_ask_detached` and `--on-ask`, and a search after somebody attaches; a job and a `!` command |
 | Key | In no event, log, snapshot, reviewer request, or `Debug` text; a key with a known form typed into an `ask-user` box; redacted when a command prints it, before and after the check and in an agent; a variable that `bash` cannot read |
-| End to end | A session in the terminal with a stand-in for SearXNG: the first box, the setup, and a later session that has it. Again with a masked key, where `Esc` goes back box by box and then stops search |
+| End to end | A session in the terminal with a stand-in for SearXNG: the first box, the setup, and a later session that has it. Again with a masked key, where `Esc` goes back box by box and then stops search. Two agents that search at once, with one box for both |
 
 ## Decided here
 

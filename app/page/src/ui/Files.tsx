@@ -8,9 +8,11 @@ import type { Host } from "../model/host";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import type { Node } from "../model/tree";
+import { ComingFiles, ComingText } from "./Coming";
 import { Icon, Ui } from "./icons";
 import { FileIcon } from "./FileIcon";
 import type { FindInFile } from "../model/find-in-file";
+import { told } from "../model/words";
 import { FindInText, bringUp, useSought } from "./FindInFile";
 import { lightUp, rangesIn, reveal } from "./found";
 import { useMenuKeys } from "./RowMenu";
@@ -118,10 +120,10 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
           ignored={repository ? { isOn: showsIgnored, flip: () => flipIgnored(!showsIgnored) } : null}
         />
       )}
-      {it.problem ? <p className="none">{spelled(it.problem.message)}{it.problem.hint ? ` ${spelled(it.problem.hint)}` : ""}</p>
-      : nodes.length ? (
+      {it.problem ? <p className="none">{spelled(told(it.problem))}</p>
+      : nodes.length || it.path !== null ? (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: isAbove ? "column" : "row", gap: 6, padding: "0 8px 8px" }}>
-          {hasTree && <Tree
+          {hasTree && nodes.length > 0 && <Tree
             isAbove={isAbove} nodes={nodes} chosen={it.path}
             attach={(path) => {
               const inside = at.pathIn(`${it.root}/${path}`);
@@ -133,20 +135,20 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
           />}
           <File at={at} opensFormatted={opensFormatted} change={it.path ? changed.get(it.path) : undefined} />
         </div>
-      ) : it.isRead ? <p className="none">No files yet.</p> : null}
+      ) : it.isRead ? <p className="none">No files yet.</p> : <ComingFiles label="Reading the files" isAbove={isAbove} hasTree={hasTree} />}
     </>
   );
 }
 
-/** What the row of tabs has beside them. */
-function More({ find, ignored, close }: { find: (() => void) | null; ignored: { isOn: boolean; flip: () => void } | null; close: () => void }) {
+/** What a view of files offers beside them, here and for a pull request. */
+export function More({ find, ignored = null, close, top = 78 }: { top?: number; find: (() => void) | null; ignored?: { isOn: boolean; flip: () => void } | null; close: () => void }) {
   const keys = useMenuKeys<HTMLDivElement>(true);
   return (
     <>
       <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed", zIndex: 4 }} onClick={close} />
       <div
         {...keys} className="glass pop tr on" role="menu" aria-label="More"
-        style={{ position: "absolute", top: 78, right: 12, width: 226, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
+        style={{ position: "absolute", top, right: 12, width: 226, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
       >
         {find && (
           <button type="button" className="opt" role="menuitem" onClick={() => { close(); find(); }}>
@@ -222,7 +224,7 @@ function File({ at, opensFormatted, change }: {
       )}
       {isThere && edit.problem && !edit.theirs && (
         <div className="edn" role="alert">
-          <p>This file is not saved. {spelled(edit.problem.message)}{edit.problem.hint ? ` ${spelled(edit.problem.hint)}` : ""}</p>
+          <p>This file is not saved. {spelled(told(edit.problem))}</p>
           <span style={{ flex: 1 }} />
           <button type="button" className="ch go edb" onClick={() => { void edit.save(); edit.toText(); }}>Try again</button>
         </div>
@@ -255,7 +257,7 @@ function File({ at, opensFormatted, change }: {
         <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex", overflow: "hidden" }}>
           {shown?.is === "picture" ? (
             <img src={shown.url} alt={spelled(shownPath.split("/").at(-1)!)} style={{ margin: "auto", maxWidth: "calc(100% - 32px)", maxHeight: "calc(100% - 32px)", objectFit: "contain" }} />
-          ) : shown && <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.is === "failed" ? spelled(shown.problem.message) : ""}</p>}
+          ) : !shown ? <ComingText isCode label="Reading the file" /> : <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.is === "failed" ? spelled(shown.problem.message) : ""}</p>}
         </div>
       )}
     </div>

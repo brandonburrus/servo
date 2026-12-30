@@ -1,0 +1,27 @@
+/* The quick window and the menu of the item in the menu bar, from the canvas (desk.css). The panel has room around both for
+   their shadows, and the shell (quick.rs) knows its size: 800 and 376 wide, with 20 above the quick window. */
+.outer{position:absolute;inset:0;display:flex;justify-content:center;align-items:flex-start}
+.quick,.bmenu{box-sizing:border-box;background:linear-gradient(var(--g2),var(--g2)),var(--base2);box-shadow:0 0 0 .5px rgba(0,0,0,.5),inset 0 0 0 1px var(--rim),0 24px 50px -12px rgba(0,0,0,.55);transition:transform calc(var(--t)*130ms) var(--out),opacity calc(var(--t)*90ms) linear}
+.clear :is(.quick,.bmenu){background:linear-gradient(var(--g2),var(--g2)),color-mix(in srgb,var(--base2) 90%,transparent)}
+@media (prefers-reduced-transparency:reduce){.clear :is(.quick,.bmenu){background:linear-gradient(var(--g2),var(--g2)),var(--base2)}}
+.quick{width:680px;max-width:calc(100vw - 60px);margin-top:20px;border-radius:26px;padding:10px}
+.outer.shut>*{transform:scale(.97);opacity:0;pointer-events:none}
+.bmenu{width:316px;margin-top:6px;border-radius:18px;padding:8px;transform-origin:50% 0;max-height:calc(100vh - 46px);overflow-y:auto;scrollbar-width:none}
+.quick textarea{display:block;font-size:18px;line-height:26px;padding:4px 0;resize:none;max-height:216px;field-sizing:content;user-select:text;-webkit-user-select:text;scrollbar-width:none}
+.qhead{display:flex;align-items:flex-end;gap:6px;padding:2px 2px 2px 12px}
+.qto{display:flex;align-items:center;gap:6px;padding:6px 6px 0 4px}
+.qto .tx{min-width:0;color:var(--ink)!important;font-size:13px!important}
+.qkeys{font-size:12px;color:var(--dim);white-space:nowrap}
+.kbd{font-family:inherit;font-size:12px;line-height:20px;padding:0 7px;border-radius:6px;background:var(--fill2);white-space:nowrap;display:inline-block}
+.quick .grow>div{overflow:hidden}
+.qlist{border-top:1px solid var(--hair);margin:8px 4px 0;padding-top:4px;max-height:calc(100vh - 210px);overflow-y:auto;scrollbar-width:none}
+.quick .opt{height:34px}
+:is(.quick,.bmenu) h2{margin:0;padding:8px 8px 4px;font-size:12px;line-height:16px;font-weight:600;color:var(--dim)}
+.bmenu h2{padding:6px 10px 4px}
+.bmenu .opt.two{height:auto;min-height:34px;padding:7px 10px!important}
+:is(.quick,.bmenu) .opt:focus-visible{outline:none;background:var(--fill)}
+.bmenu hr{border:0;height:1px;margin:7px 10px;background:var(--hair)}
+.say{display:flex;align-items:center;gap:12px;margin:10px 4px 2px;padding:10px 12px;border-radius:14px;background:var(--well);line-height:19px}
+.keyrec{min-width:150px;height:32px;border-radius:16px;padding:0 14px!important;background:var(--well)!important;box-shadow:inset 0 0 0 .75px var(--rim);text-align:center!important;white-space:nowrap}
+.keyrec.on{box-shadow:inset 0 0 0 2px var(--accent)}
+.send.busy{opacity:.6}

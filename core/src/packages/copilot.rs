@@ -6,11 +6,11 @@
 
 use std::path::Path;
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::claude::{self, Reader};
 use super::contents::{self, Contents, Format, unreadable};
-use super::{PackageError, files, standard};
+use super::{PackageError, files, hooks, standard};
 
 /// Where its manifest can be, the first that is there.
 pub(super) const MANIFESTS: [&str; 3] = [
@@ -92,9 +92,7 @@ pub(super) fn read(
     } else {
         reader.servers(first(root, &SERVERS), &mut contents);
     }
-    if !reader.values("hooks").is_empty() || first(root, &HOOKS).is_some() {
-        contents.skip_first("the hooks", "Servo does not load the hooks of this format");
-    }
+    hooks(&reader, &mut contents);
     for (key, places, what) in UNKNOWN_PARTS {
         if !reader.values(key).is_empty() || first(root, places).is_some() {
             contents.skip(what, "Servo does not have them");
@@ -143,16 +141,60 @@ pub(super) fn add_namespace(root: &Path, contents: &mut Contents) {
     for (path, folders) in reader.markdown(&below("commands"), &[], contents) {
         reader.command(&path, &folders, contents);
     }
-    if root.join(below("hooks/hooks.json")).exists() {
-        contents.skip_first(
-            "the hooks for GitHub Copilot",
-            "Servo does not load the hooks of this format",
-        );
-    }
     for (name, what) in UNKNOWN_IN_NAMESPACE {
         if root.join(below(name)).exists() {
             contents.skip(what, "Servo does not have them");
         }
+    }
+}
+
+/// Add the hooks that such a package has for Copilot.
+pub(super) fn add_hooks(root: &Path, contents: &mut Contents) {
+    hooks_in(root, &format!("{NAMESPACE}/hooks/hooks.json"), contents);
+}
+
+/// The hooks that the manifest names or has in it, else those in the usual place.
+fn hooks(reader: &Reader<'_>, contents: &mut Contents) {
+    let values = reader.values("hooks");
+    if values.is_empty()
+        && let Some(place) = first(reader.root, &HOOKS)
+    {
+        hooks_in(reader.root, place, contents);
+    }
+    for value in values {
+        let entries = match value {
+            Value::Array(entries) => entries.iter().collect(),
+            value => vec![value],
+        };
+        for entry in entries {
+            match entry {
+                // The events with or without a `hooks` around them.
+                Value::Object(inline) if inline.contains_key("hooks") => {
+                    hooks::copilot::add(contents, inline);
+                }
+                Value::Object(events) => {
+                    let file = Map::from_iter([("hooks".to_owned(), json!(events))]);
+                    hooks::copilot::add(contents, &file);
+                }
+                Value::String(path) => match files::path_named(path) {
+                    Ok(path) if reader.root.join(&path).exists() => {
+                        hooks_in(reader.root, &path, contents);
+                    }
+                    Ok(_) => contents.skip(path.clone(), "it is not in the package"),
+                    Err(problem) => contents.skip(path.clone(), problem),
+                },
+                _ => contents.skip("hooks in the manifest", "it is not a path or an object"),
+            }
+        }
+    }
+}
+
+fn hooks_in(root: &Path, place: &str, contents: &mut Contents) {
+    match contents::read_object(root, place) {
+        Ok(Some(file)) => hooks::copilot::add(contents, &file),
+        Ok(None) => {}
+        // A guard may be in there, so that is the first thing to know.
+        Err(problem) => contents.skip_first(place, &problem),
     }
 }
 

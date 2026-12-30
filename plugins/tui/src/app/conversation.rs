@@ -55,7 +55,10 @@ pub(crate) struct Conversation {
     /// the one on screen.
     pub(crate) permissions: VecDeque<permission::Ask>,
     /// What agents ask, oldest first, until the person has time for it.
-    pub(crate) agent_asks: VecDeque<permission::Ask>,
+    pub(crate) agent_asks: VecDeque<AgentAsk>,
+    /// The agent's call whose question was answered last. What it asks next is another step
+    /// of the same thing, so that comes at once.
+    pub(crate) following: Option<CallId>,
     /// The person took up what agents ask, so each comes forward as the one before it
     /// is answered, whatever is in the prompt field.
     pub(crate) taking_agents: bool,
@@ -250,6 +253,7 @@ impl Conversation {
             grants: VecDeque::new(),
             permissions: VecDeque::new(),
             agent_asks: VecDeque::new(),
+            following: None,
             taking_agents: false,
             asked: HashMap::new(),
             mode: PermissionMode::default(),
@@ -863,12 +867,17 @@ impl Conversation {
                 question,
                 title,
                 choices,
+                agent,
                 // The page spells out what a terminal would act on, and does not take it out.
                 ..
             } => {
                 Self::safe(question);
                 Self::safe_option(title);
                 choices.iter_mut().for_each(Self::safe);
+                if let Some(agent) = agent {
+                    permission::spell::spell(&mut agent.id);
+                    permission::spell::spell(&mut agent.label);
+                }
             }
             EventPayload::ContextEdit { edit, .. } => {
                 if let Some(text) = edit.text.as_mut() {
@@ -1419,20 +1428,20 @@ impl Conversation {
                 allow_blank,
                 look,
                 page,
+                agent,
                 ..
-            } => self.question_requested(
-                &call_id,
-                WaitingQuestion {
-                    id: question_id,
-                    text: question,
-                    title,
-                    choices,
-                    multiple,
-                    allow_blank,
-                    look,
-                    page,
-                },
-            ),
+            } => self.question_requested(WaitingQuestion {
+                id: question_id,
+                call_id,
+                agent,
+                text: question,
+                title,
+                choices,
+                multiple,
+                allow_blank,
+                look,
+                page,
+            }),
             EventPayload::QuestionResolved { question_id, .. } => {
                 self.question_resolved(question_id)
             }
@@ -2195,14 +2204,19 @@ impl Conversation {
     }
 
     /// Ask the owner now, or queue the question behind what is on screen.
-    fn question_requested(&mut self, call_id: &CallId, asked: WaitingQuestion) -> bool {
+    ///
+    /// An agent's waits until the person has time for it, as its permission questions do.
+    fn question_requested(&mut self, asked: WaitingQuestion) -> bool {
         // A plugin's step with keys of its own, such as setting web search up, is part of
         // its command, and not a question from the model that the summary counts.
-        let counted = asked.look.decline.is_none() && self.count_question(call_id);
+        let counted = asked.look.decline.is_none() && self.count_question(&asked.call_id);
         if self.replaying {
             return counted;
         }
-        if self.question.is_none() && self.approval.is_none() {
+        if asked.agent.is_some() && self.following.as_ref() != Some(&asked.call_id) {
+            self.agent_asks
+                .push_back(AgentAsk::Question(Box::new(asked)));
+        } else if self.question.is_none() && self.approval.is_none() {
             self.question = Some(asked.into());
         } else {
             self.questions.push_back(asked);
@@ -2230,7 +2244,12 @@ impl Conversation {
         if changed {
             self.show_next_question();
         }
-        changed
+        let is_it =
+            |ask: &AgentAsk| matches!(ask, AgentAsk::Question(asked) if asked.id == question_id);
+        let held = self.agent_asks.len();
+        self.agent_asks.retain(|ask| !is_it(ask));
+        self.taking_agents &= !self.agent_asks.is_empty();
+        changed || self.agent_asks.len() != held
     }
 
     /// Count one question against the call running it, when that call has a row.
@@ -2262,10 +2281,13 @@ impl Conversation {
 
     /// Drop the questions that calls of the turn asked, including the draft being typed.
     ///
-    /// Anything else that asks, such as a step of a workflow, waits on without the turn.
+    /// Anything else that asks, such as a step of a workflow or an agent, waits on without the
+    /// turn.
     pub(crate) fn drop_turn_questions(&mut self) {
-        self.question.take_if(|question| !question.look.is_beside);
-        self.questions.retain(|question| question.look.is_beside);
+        self.question
+            .take_if(|question| !question.look.is_beside && question.agent.is_none());
+        self.questions
+            .retain(|question| question.look.is_beside || question.agent.is_some());
         if self.question.is_none() && self.approval.is_none() {
             self.question = self.questions.pop_front().map(Into::into);
         }

@@ -437,6 +437,35 @@ pub(crate) fn has_nested(root: &Path, names: &[String]) -> bool {
     false
 }
 
+/// The files in `folder` and below it, without what a start of Servo skips.
+pub(crate) fn below(root: &Path, folder: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut seen = 0;
+    let mut stack = vec![folder.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > SCAN_LIMIT {
+                return found;
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let is_skipped = name.starts_with('.') && folder == root;
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => {
+                    if !is_skipped && !SKIPPED_DIRS.contains(&&*name) {
+                        stack.push(entry.path());
+                    }
+                }
+                Ok(_) => found.push(entry.path()),
+                Err(_) => {}
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 /// The nearest directory at or above `path` that exists, never above `root`.
 pub(crate) fn nearest_dir(root: &Path, path: &Path) -> PathBuf {
     let mut here = path;

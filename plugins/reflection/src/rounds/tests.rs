@@ -2,6 +2,7 @@ use serde_json::json;
 use servo_agent_sdk::{EndReason, SessionInfo, Sha256Hex};
 
 use super::*;
+use crate::suggest::Does;
 use crate::testing::{HOUR, World, settings, typed};
 
 fn nothing(world: &World, times: usize) {
@@ -16,6 +17,32 @@ fn read(world: &World) -> Vec<String> {
 
 fn work() -> Vec<servo_agent_sdk::PastPart> {
     vec![typed(1, "do it")]
+}
+
+#[test]
+fn suggestions_are_told_of_once() {
+    let world = crate::suggest::tests::world("");
+    assert!(!world.reflection.has_news());
+    let add = |text: &str| {
+        let does = Does::Line {
+            line: text.to_owned(),
+            folder: None,
+            instead_of: None,
+        };
+        let from = crate::kept::Shown::Said(Vec::new());
+        let one = crate::suggest::new("one", 0, does, &from);
+        let project = &world.reflection.project;
+        let kept = &world.reflection.kept;
+        kept.change_suggestions(project, |there| there.push(one))
+            .unwrap();
+    };
+    add("Use pnpm");
+    let off = world.set(settings());
+    assert!(!off.has_news(), "that kind is off");
+    assert!(world.reflection.has_news());
+    assert!(!world.reflection.has_news());
+    add("Be kind");
+    assert!(world.reflection.has_news());
 }
 
 #[tokio::test]
@@ -114,8 +141,11 @@ fn info() -> SessionInfo {
 }
 
 async fn starts(rounds: &Rounds, world: &World) {
-    let ctx = world.ctx();
-    let start = SessionStartHook::call(rounds, SessionStartInput::new(info()), &ctx);
+    starts_with(rounds, &world.ctx()).await;
+}
+
+async fn starts_with(rounds: &Rounds, ctx: &SessionCtx) {
+    let start = SessionStartHook::call(rounds, SessionStartInput::new(info()), ctx);
     assert!(matches!(start.await, Ok(SessionStartAnswer::Continue)));
 }
 
@@ -150,6 +180,22 @@ async fn rounds_start_a_minute_after_the_first_message_and_end_with_the_session(
     ends(&rounds, &world).await;
     passes(FIRST * 2).await;
     assert!(world.reflection.hub.lock().timed.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_that_is_left_and_opened_again_at_once_has_rounds() {
+    let world = World::new();
+    nothing(&world, 9);
+    world.had("a", 4 * HOUR, work());
+    let rounds = Rounds(Arc::clone(&world.reflection));
+    starts(&rounds, &world).await;
+    passes(FIRST / 2).await;
+
+    ends(&rounds, &world).await;
+    // What is left of the first time still waits for its minute to pass.
+    starts_with(&rounds, &world.reopened()).await;
+    passes(FIRST * 2).await;
+    assert_eq!(read(&world), ["a"]);
 }
 
 #[tokio::test(start_paused = true)]

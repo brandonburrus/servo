@@ -3,6 +3,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { look, wait } from "./app";
 import { covered, crooked, unlike } from "./level";
 import { scenes } from "./shell";
+import { small } from "./small";
 import { type Browser, Driver } from "./webkit";
 
 /**
@@ -37,6 +38,9 @@ async function click(css: string, text: string | null = null, count = 1) {
     await wait(20);
   }
 }
+/** Not a text of Servo's: somebody wrote it into a memory. */
+const OF_OTHERS = new Set(["mara reviews everything in src/webhook"]);
+
 async function isLevel(name: string, isOpen = false) {
   await wait(250);
   // What still slides, on a slow machine, lies over others for that long.
@@ -44,9 +48,17 @@ async function isLevel(name: string, isOpen = false) {
   const slides = () => document.getAnimations().some((it) => it.playState === "running" && it.effect?.getTiming().iterations !== Infinity);
   while ((await page.run(slides)) && Date.now() < giveUp) await wait(50);
   expect(await page.run(crooked), name).toEqual([]);
+  expect((await page.run(small)).filter((it) => !OF_OTHERS.has(it)), name).toEqual([]);
   expect(await page.run(unlike), name).toEqual([]);
   // What is open lies over the others, as it should.
-  if (!isOpen) expect(await page.run(covered), name).toEqual([]);
+  if (isOpen) return;
+  let found = await page.run(covered);
+  // The side panel opens by itself once changes are found, which can be between the last look and this one.
+  while (found.length && (await page.run(slides)) && Date.now() < giveUp) {
+    await wait(50);
+    found = await page.run(covered);
+  }
+  expect(found, name).toEqual([]);
 }
 
 test("the conversation, in every state", async () => {
@@ -100,12 +112,51 @@ test("the list after an @ has files and agents, one heading for each, and one li
   expect(await page.run(() => [...document.querySelectorAll(".lst .lrow")].map((it) => it.classList.contains("on")).filter(Boolean).length)).toBe(1);
 });
 
+test("the menu of the item in the menu bar, and the quick window", async () => {
+  for (const query of ["quick=menu", "quick=menu&calm", "quick=quick"]) {
+    await open(query);
+    await isLevel(query);
+  }
+  await click(".qto .tx");
+  await isLevel("where a message can go");
+  await page.press("Escape");
+  await click(".keyrec");
+  await isLevel("a shortcut that is recorded");
+  await open("quick=quick&trust");
+  await click("textarea");
+  await page.type("Make it");
+  await page.press("Enter");
+  await click(".say button", "Look at it");
+  await open("settings=general");
+  await isLevel("the shortcut in the settings");
+});
+
+test("the terminals: one, two of them, what is pointed at, what is selected, and the question before one closes", async () => {
+  await open("scene=files");
+  await click('button[aria-label="Show the side panel"]');
+  await click("aside .segs .sg", "Terminal");
+  await isLevel("a terminal");
+  const area = await page.run(() => {
+    const { left: x, top: y } = document.querySelector(".tscr")!.getBoundingClientRect();
+    return { x, y };
+  });
+  await page.move({ x: area.x + 80, y: area.y + 100 });
+  await isLevel("the output under the pointer", true);
+  await page.drag({ x: area.x + 10, y: area.y + 80 }, { x: area.x + 200, y: area.y + 130 });
+  await isLevel("selected lines", true);
+  await click('button[aria-label="New terminal"]');
+  await isLevel("two terminals");
+  await click('aside [aria-label="Terminals"] .tbn', null, 2);
+  await isLevel("a terminal's name", true);
+  await page.press("Escape");
+});
+
 test("each part of the side panel", async () => {
   for (const scene of ["files", "agents"]) {
     await open(`scene=${scene}`);
     if (scene === "files") await click('button[aria-label="Show the side panel"]');
     else if (await page.run(look, 'button[aria-label="Show the side panel"]', null, false)) await click('button[aria-label="Show the side panel"]');
-    for (const n of [1, 2, 3]) {
+    for (const n of [1, 2, 3, 4, 5]) {
       await click(`aside .segs .sg:nth-of-type(${n})`);
       await isLevel(`part ${n} of the panel in ${scene}`);
     }
@@ -188,6 +239,213 @@ async function ask() {
   await wait(400);
 }
 
+test("pull requests that could not be read again", async () => {
+  await open("scene=reading&github=old");
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg", "Pull requests");
+  await click("aside button", "All pull requests");
+  await click('button[aria-label="Read them again"]');
+  await isLevel("what was read before");
+  const says = await page.run(() => {
+    const at = document.querySelector<HTMLElement>("aside [role=status], aside .stale");
+    return { text: at?.innerText ?? "", icons: at?.querySelectorAll("svg").length ?? 0 };
+  });
+  expect(says).toMatchObject({ icons: 1 });
+  expect(says.text).toMatch(/^The GitHub sign-in couldn't be renewed: GitHub answered with an error \(HTTP 502\)\. This was read/);
+});
+
+test("the pull requests, in every part", async () => {
+  await open("scene=reading&github=servo");
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg", "Pull requests");
+  await isLevel("the session's own");
+  await page.run(() => void (document.querySelector(".prd")!.scrollTop = 1e4));
+  await click(".rol");
+  await isLevel("what happened");
+  await page.run(() => void (document.querySelector(".prd")!.scrollTop = 0));
+  for (const name of ["Commits", "Checks", "Files changed"]) {
+    await click(".ptab", name);
+    await isLevel(name);
+  }
+  await click('aside button[aria-label="More"]');
+  await isLevel("the menu of its files", true);
+  await click("aside .pop .opt");
+  await isLevel("the search in one of its files");
+  await click("aside .lh .tx", "All pull requests");
+  await isLevel("all of them");
+  await click(".prw", "Retry webhooks");
+  await isLevel("one of somebody else");
+  // Its picture has no lines to show.
+  await click(".ptab", "Files changed");
+  await click('.nd[title="docs/webhooks.png"]');
+  await isLevel("a file without lines");
+  await open("scene=reading&github=servo&merging=paused");
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg", "Pull requests");
+  await click('button[aria-label="Review in the whole window"]');
+  await isLevel("the whole window, with auto-merge");
+  await click(".ptab", "Files changed");
+  await click('.nd[title="src/router.rs"]');
+  await isLevel("a comment beside two columns");
+});
+
+test("asking to fix a comment sends it at once as a card, and what is typed stays", async () => {
+  await open("scene=reading&github=servo");
+  await click('[aria-label="Message"]');
+  await page.type("half a thought");
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg", "Pull requests");
+  await click(".rvf .tx", "Ask to fix");
+  await wait(300);
+  const now = () => page.run(() => ({
+    field: document.querySelector<HTMLElement>('[aria-label="Message"]')!.innerText.trim(), log: document.querySelector<HTMLElement>('[role="log"]')!.innerText,
+    asked: [...document.querySelectorAll<HTMLButtonElement>("aside button:disabled")].map((it) => it.innerText),
+  }));
+  const { field, log, asked } = await now();
+  expect(field).toBe("half a thought");
+  expect(log).toContain("Fix a review comment");
+  expect(log).toContain("#412");
+  expect(log).toContain("limit.rs:24");
+  expect(asked).toEqual(["Asked"]);
+  await isLevel("a request that was sent");
+  await click(".fxr");
+  await isLevel("the comment that it is about");
+  expect(await page.run(() => document.querySelector(".ptab.on")!.textContent)).toContain("Files changed");
+});
+
+test("requests during a turn wait as one line, and taking it back brings the buttons back", async () => {
+  await open("scene=working&github=servo");
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg", "Pull requests");
+  const lines = () => page.run(() => [...document.querySelectorAll<HTMLElement>(".waits:has(.fxq)")].map((it) => it.innerText.replace(/\s+/g, " ").trim()));
+  await click(".rvf .tx", "Ask to fix");
+  await wait(200);
+  expect(await lines()).toEqual(["Next Fix a review comment #412 Take back"]);
+  await click(".ptab", "Checks");
+  await click("aside button", "Ask to fix");
+  await wait(200);
+  expect(await lines()).toEqual(["Next Fix a review comment and a failed check #412 Take back"]);
+  await isLevel("a request that waits");
+  await click(".waits:has(.fxq) .tx", "Take back");
+  await wait(200);
+  expect(await lines()).toEqual([]);
+  expect(await page.run(() => [...document.querySelectorAll<HTMLButtonElement>("aside button:disabled")].map((it) => it.innerText))).toEqual([]);
+});
+
+test("where the sidebar and the menus name a pull request", async () => {
+  await open("scene=reading&github=servo");
+  await isLevel("the sidebar with pull requests");
+  await click('button[aria-label^="Branch "]');
+  await isLevel("the menu of the branch", true);
+  await page.press("Escape");
+  await open("scene=reading&github=servo");
+  await page.move((await page.run(look, ".wsh .wsn", "Public API", false))!);
+  await click('button[aria-label="Create from, in Public API"]');
+  await isLevel("what a session can start from", true);
+  for (const name of ["A branch", "A pull request", "An existing worktree"]) {
+    await click('[aria-label="Create from"] .opt', name);
+    await isLevel(name, true);
+    await click('[aria-label="Create from"] .opt');
+  }
+});
+
+test("the line over the pull requests starts where the list does, also in the whole window", async () => {
+  await open("scene=reading&github=servo");
+  await click('button[aria-label="Show the side panel"]');
+  await click("aside .segs .sg", "Pull requests");
+  await click("aside .lh .tx", "All pull requests");
+  const starts = () => page.run(() => ["aside .lhs span", "aside .prs .mh", "aside .prw svg"].map((css) => {
+    const range = document.createRange();
+    const it = document.querySelector(css)!;
+    if (it.matches("svg")) return it.getBoundingClientRect().left;
+    range.selectNodeContents(it);
+    return range.getBoundingClientRect().left;
+  }));
+  for (const width of ["beside", "whole"]) {
+    if (width === "whole") await click("aside [data-wide]");
+    await wait(600);
+    const [line, heading, icon] = await starts();
+    expect(Math.abs(line! - heading!), width).toBeLessThan(1);
+    expect(Math.abs(line! - icon!), width).toBeLessThan(1);
+    // Its words are as high as the button at its other end.
+    const [words, button] = await page.run(() => ["aside .lhs span", "aside .lh .ib svg"].map((css) => {
+      const { top, bottom } = document.querySelector(css)!.getBoundingClientRect();
+      return (top + bottom) / 2;
+    }));
+    expect(Math.abs(words! - button!), width).toBeLessThan(1);
+  }
+});
+
+test("a button under the pointer stands out from its card in light", async () => {
+  /** How far the colors of the button and of what is under it are apart, from 0 to 255. */
+  const apart = () => page.run(() => {
+    const button = document.querySelector<HTMLElement>("button.ch:hover");
+    if (!button) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const to = canvas.getContext("2d", { willReadFrequently: true })!;
+    const under: string[] = [];
+    for (let at = button.parentElement; at; at = at.parentElement) under.unshift(getComputedStyle(at).backgroundColor);
+    const paint = (all: string[]) => {
+      for (const it of all) { to.fillStyle = it; to.fillRect(0, 0, 1, 1); }
+      return [...to.getImageData(0, 0, 1, 1).data];
+    };
+    const card = paint(["#fff", ...under]);
+    const own = paint([getComputedStyle(button).backgroundColor]);
+    return Math.max(...card.map((it, n) => Math.abs(it - own[n]!)));
+  });
+  const over = async (css: string, text: string) => {
+    await page.move((await page.run(look, css, text, false))!);
+    await wait(250);
+    expect(await apart(), text).toBeGreaterThan(20);
+  };
+  await open("settings=github&github=out");
+  await click(".srow .ch", "Sign in…");
+  // The pointer stays where the next button comes.
+  await over(".srow .ch", "Copy and open GitHub");
+  await open("scene=reading&github=servo");
+  await click('button[aria-label="Show the side panel"]');
+  await click("aside .segs .sg", "Pull requests");
+  await over("aside .gate .ch", "Ask to fix");
+  await over("aside .gate .ch", "Turn on…");
+});
+
+test("signing in to GitHub, in the settings and at the first start", async () => {
+  const signIn = (failed?: string) => page.run((failed) => (window as never as { signIn: (failed?: string) => void }).signIn(failed), failed);
+  await open("settings=github&github=out");
+  await isLevel("signed out");
+  await click(".srow .ch", "Sign in");
+  await isLevel("a code");
+  await click(".srow .ch", "Copy and open GitHub");
+  await isLevel("waiting");
+  await signIn("expired");
+  await isLevel("a code that ran out");
+  await signIn();
+  await isLevel("signed in");
+  await open("settings=github&github=gh");
+  await isLevel("signed in by gh");
+
+  await open("scene=first&github=out");
+  await click(".pick1", "Choose a folder");
+  await click(".ch", "Trust this folder");
+  await wait(400);
+  const isThere = () => page.run(() => document.querySelector("h1")?.textContent === "Do you use GitHub?");
+  for (let n = 0; n < 9 && !(await isThere()); n += 1) {
+    await click((await page.run(look, ".ch.go.lg:not(:disabled)", null, false)) ? ".ch.go.lg" : ".pick1");
+    await wait(400);
+  }
+  await isLevel("the step for GitHub");
+  await click(".pick1", "Sign in to GitHub");
+  await isLevel("the code of the first start");
+  await signIn();
+  await isLevel("signed in at the first start");
+});
+
 test("a side question beside each part of the panel", async () => {
   await page.size(1600, 900);
   await open("scene=files");
@@ -260,6 +518,37 @@ test("the tabs of open files, and the list of all", async () => {
   await isLevel("the list of all files", true);
 });
 
+test("the inspector, in each view, form and width", async () => {
+  await open("scene=thought");
+  await click('[aria-label="Message"]');
+  await page.type("/inspect");
+  await wait(200);
+  await page.press("Enter");
+  for (const form of ["Details", "Sent to the model", "Raw request", "Reviewer", "Log records"]) {
+    await click(".iph .sg", form);
+    await isLevel(form);
+  }
+  await click(".iph .sg", "Details");
+  for (const view of ["Commands", "Problems", "Permissions", "Cost and time", "Everything"]) {
+    await click(".itb .sg", view);
+    await isLevel(view);
+  }
+  for (const row of ["Whole session", "Compacted", "Restart the staging"]) {
+    await click(".ilist .cut", row);
+    await isLevel(row);
+  }
+  await click(".ilist .cut", "Review", 2);
+  await isLevel("an agent");
+  for (const width of [1100, 860, 780]) {
+    await page.size(width, 900);
+    await isLevel(`the list at ${width}`);
+    await click(".ilist .cut", "Read src/limit.rs");
+    await isLevel(`a step at ${width}`);
+    await click(".ibk");
+  }
+  await page.size(1440, 900);
+});
+
 test("each page of the settings", async () => {
   for (const name of ["general", "look", "models", "providers", "permissions", "budgets", "provider/", "provider/anthropic"]) {
     await open(`settings=${name}`);
@@ -301,5 +590,52 @@ test("each dialog", async () => {
     await wait(500);
     expect(await page.run(look, "dialog[open]", null, false), name).toBeTruthy();
     await isLevel(`/${name}`, true);
+  }
+});
+
+test("what loads has the shape of what comes, and no spinner", async () => {
+  const side = async (name: string) => {
+    await click('button[aria-label="Show the side panel"]');
+    await click("aside .segs .sg", name);
+  };
+  const run = async (command: string) => {
+    await click(".mdin");
+    await page.type(command);
+    await wait(250);
+    await page.press("Enter");
+  };
+  const all: [query: string, name: string, go?: () => Promise<void>][] = [
+    ["scene=reading&github=servo&wait=pulls.read", "Reading the pull request", () => side("Pull requests")],
+    ["scene=reading&github=servo&wait=pulls.list", "Reading the pull requests", async () => {
+      await side("Pull requests");
+      await click("aside .lh .tx", "All pull requests");
+    }],
+    ["scene=files&wait=files.list", "Reading the files", () => side("Files")],
+    ["scene=files&wait=session.changes.views", "Reading what changed", () => side("Changes")],
+    ["scene=thought&wait=session.view.open,sessions.read", "Reading the conversation"],
+    ["scene=thought&wait=usage", "Counting", () => run("/usage")],
+    ["scene=thought&wait=inspect.open", "Reading the session", () => run("/inspect")],
+    ["scene=thought&wait=sessions.search", "Searching what was said", async () => {
+      await click('button[aria-label="Search"]');
+      await page.type("zebra");
+    }],
+    ["settings=models&wait=config.app", "Loading"],
+    ["settings=github&github=servo&wait=github.status", "Reading the sign-in"],
+    ["settings=provider/&wait=providers.presets", "Looking at what is set up, and for servers on this Mac"],
+  ];
+  const stands = (name: string) => {
+    const it = [...document.querySelectorAll<HTMLElement>(".soon")].find((one) => one.getAttribute("aria-label") === name);
+    const bars = [...(it?.querySelectorAll("i") ?? [])].map((one) => one.getBoundingClientRect());
+    return !!it && bars.length > 0 && bars.every((one) => one.width > 0 && one.right <= innerWidth) && getComputedStyle(it.firstElementChild!).animationName.includes("skel");
+  };
+  for (const [query, name, go] of all) {
+    await open(query);
+    await go?.();
+    const giveUp = Date.now() + 5_000;
+    while (!(await page.run(stands, name))) {
+      if (Date.now() > giveUp) throw new Error(`never: ${name}`);
+      await wait(20);
+    }
+    await isLevel(name, true);
   }
 });

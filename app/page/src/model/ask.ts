@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { type Range, hasHidden, short, spelled, spelledWith } from "./seen";
-import { capital } from "./words";
+import { capital, sentence } from "./words";
 
 export interface Choice {
   kind: "no" | "always" | "session" | "once";
@@ -77,7 +77,8 @@ const oneLine = (text: string) => spelled(text).replaceAll("\n", " ");
 
 function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
   const ask = empty(it.order, spelled(it.question));
-  if (it.title) ask.reasons = [spelled(it.title)];
+  if (it.agent) ask.reasons.push(`Agent ${spelled(it.agent.id)} (${spelled(it.agent.label)})`);
+  if (it.title) ask.reasons.push(spelled(it.title));
   if (it.warning) ask.warning = spelled(it.warning);
   const choices = it.choices ?? [];
   ask.question = {
@@ -227,7 +228,7 @@ export function because(cause: Servo.PermissionCause): string {
   switch (cause.type) {
     case "entry": return `Asked by the entry “${spelled(cause.entry)}”${from(cause.source)}`;
     case "mode": return `Asked by the mode ${capital(cause.mode)}${from(cause.source)}`;
-    case "guard": return capital(spelled(cause.reason));
+    case "guard": return sentence(spelled(cause.reason));
     case "reviewer": {
       const reason = spelled(cause.reason);
       if (cause.failed) return `The permission reviewer could not check it: ${reason}`;
