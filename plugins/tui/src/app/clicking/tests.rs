@@ -64,6 +64,7 @@ fn asks_with(
         look,
         page,
         own_words: false,
+        agent: None,
     }));
     drawn(&mut app, 80, 24);
     app

@@ -1221,6 +1221,8 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
 - **A secret is typed in a masked field.** The box of a plugin's question for a [key](tech/web-search.md#key) shows `32 characters`
   in place of the text, and `Paste it here` in the dim tone while it is empty. The field is one line: a line break in a paste
   becomes a space, and `Shift+Enter` does nothing.
+- **A question from an agent** has the `Agent:` row of the [permission box](#permission-box) above it, with a blank row between.
+  `Ctrl+C` then stops the agent's command and not the turn.
 - **An answer that did not do is asked for again.** Why stands on a line of its own below the question, in the alert tone, and the
   field is empty.
 - **The status line carries the keys.** A plugin's question can have its own words for the keys that answer and refuse, such as
@@ -1942,7 +1944,7 @@ session's title and its folder, as `● Fix the rounding · shop`.
 
 One row between the field and the status line, blank as a rule, for what needs the person and is not in this conversation:
 
-- `1 agent needs permission` or `2 sessions need you` in `WARN`, with the key that answers and `Answer` after it.
+- `1 agent needs permission`, `1 agent needs you` when one asks something else, or `2 sessions need you` in `WARN`, with the key that answers and `Answer` after it.
 - What [automations](tech/automations.md#commands) ran since the last start, in `DIM` with what did not finish in `WARN`, until a line is sent.
 - The notice of a start, and that a backup model answers in place of the main one.
 - The adornments that a plugin puts below the field.
