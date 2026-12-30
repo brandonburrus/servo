@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, expect } from "vitest";
 import { Desk } from "../src/model/desk";
-import { NodeHost, type Reply, SERVO, World } from "../test/world";
+import { NodeHost, type Reply, SERVO, World, until } from "../test/world";
 import { Shell } from "./shell";
 import { type Browser, Driver, type Point } from "./webkit";
 
@@ -85,6 +85,29 @@ export class App {
     });
     await it.page.go(`${url}?settings=`);
     await it.box('[aria-label="Settings pages"]');
+    return it;
+  }
+  /** Open the panel over other apps, with the quick window or the menu of the item in the menu bar. */
+  async panel(shows: "quick" | "menu"): Promise<App> {
+    const host = new NodeHost(SERVO!, this.world.env, join(this.world.home, "panel"));
+    const shell = new Shell(host);
+    shell.look = this.shell.look;
+    this.shell.windows.push(shell);
+    shell.windows = this.shell.windows;
+    shell.other = this.shell;
+    this.shell.other = shell;
+    const url = await shell.open();
+    const driver = await Driver.start();
+    const it = new App(this.world, shell, await driver.browser(), host, url);
+    this.beside.push(async () => {
+      await it.close();
+      driver.stop();
+    });
+    await it.page.size(800, 560);
+    await it.page.go(`${url}?quick`);
+    await until("the panel can open", () => shell.asked.includes("quick_hide"));
+    shell.emit("opens", shows);
+    await it.box(shows === "quick" ? ".quick" : ".bmenu");
     return it;
   }
   private readonly beside: (() => Promise<void>)[] = [];

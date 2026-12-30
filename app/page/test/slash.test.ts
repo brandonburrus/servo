@@ -156,14 +156,14 @@ describe.skipIf(!SERVO)("a command with the real Servo", { timeout: 60_000 }, ()
 
   test("shows what the session cost, and what a project used", () =>
     inWorld([{ text: "First." }], async (world) => {
-      const { it, desk } = await begin(world);
+      const { it, desk, place } = await begin(world);
       say(it, "Hello");
       await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
       say(it, "/cost");
-      const page = await sheet(it, "page");
-      expect(pageOf(page).views[pageOf(page).view ?? 0]!.name).toContain("Cost");
-      it.slash.close(page);
-      await over(it);
+      const inspector = place.inspector!;
+      await until("the steps are read", () => inspector.steps.length > 0);
+      expect([inspector.isTable, inspector.steps.map((step) => step.text)]).toEqual([true, expect.arrayContaining(["First."])]);
+      place.leaveInspector();
       say(it, "/usage");
       await sheet(it, "usage");
       const used = await desk.server.ask("usage", { cwd: it.cwd });

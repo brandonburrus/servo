@@ -6,6 +6,7 @@ import { ago } from "../model/words";
 import type icons from "../design/ui.json";
 import { type About, Tone, aboutOf, countOf } from "./About";
 import { SpaceIcon, Ui } from "./icons";
+import { PullIcon } from "./PullParts";
 import { MARKS } from "./Sidebar";
 import { heat } from "./Under";
 
@@ -101,6 +102,7 @@ function HoverCard({ desk, shown, reads, enter, leave }: {
       <div className="sepl" style={{ margin: "12px 0 9px" }} />
       <div className="fact"><SpaceIcon icon={space.icon ?? null} color={space.color ?? null} size={15} /><span className="cut">{space.name}</span></div>
       {item.branch && <Fact icon={it.isWorktree ? "folder-git-2" : "git-branch"} name={item.branch} note={it.isWorktree ? "Worktree" : ""} />}
+      {item.pull && <div className="fact"><PullIcon of={item.pull} isMerging={item.pull.isMerging} size={15} /><span className="cut">{spelled(item.pull.title)}</span><span style={{ flex: 1 }} /><span style={{ color: "var(--dim)" }}>#{item.pull.number}</span></div>}
       {it.files > 0 && <Fact icon="file-diff" name={countOf(it.files, "file")} it={it} />}
       {it.runs && <Fact icon="diamond" name={`${it.runs} running`} />}
       {item.from === "terminal" && <Fact icon="square-terminal" name="Started in the terminal" />}

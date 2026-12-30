@@ -1,6 +1,6 @@
 use super::*;
 use crate::note::{Important, Note};
-use crate::store::{Key, Used};
+use crate::store::{Key, Need, Used};
 
 const NOW: i64 = 1_000_000_000;
 const DAY: i64 = 24 * 60 * 60;
@@ -71,7 +71,7 @@ fn the_owners_and_the_important_come_before_the_latest() {
     let mut uses = Uses::new();
     let read = Used {
         read: Some(NOW - DAY),
-        listed: None,
+        ..Used::default()
     };
     uses.insert("n093".into(), read);
     assert_eq!(why(&entries, &uses, "n090"), Why::Yours);
@@ -113,7 +113,11 @@ fn a_note_that_was_not_listed_for_long_gets_its_turn() {
             "n080" => Some(NOW - 50 * DAY),
             _ => Some(NOW - DAY),
         };
-        uses.insert(entry.key.id(), Used { read: None, listed });
+        let used = Used {
+            listed,
+            ..Used::default()
+        };
+        uses.insert(entry.key.id(), used);
     }
     assert_eq!(why(&entries, &uses, "n080"), Why::Unseen);
     uses.remove("n081");
@@ -128,9 +132,59 @@ fn a_new_note_is_listed_although_others_were_read_later() {
         let read = Used {
             read: Some(NOW - DAY),
             listed: Some(NOW - DAY),
+            ..Used::default()
         };
         uses.insert(entry.key.id(), read);
     }
     entries.push(entry("fresh", 3));
     assert_eq!(why(&entries, &uses, "fresh"), Why::New);
+}
+
+/// Needed by sessions, each with its points and how many days ago.
+fn needed(of: &[(u8, i64)]) -> Used {
+    let needs = of.iter().enumerate().map(|(at, (points, days))| {
+        let need = Need {
+            at: NOW - days * DAY,
+            points: *points,
+        };
+        (format!("ses_{at}"), need)
+    });
+    Used {
+        needed: needs.collect(),
+        ..Used::default()
+    }
+}
+
+#[test]
+fn the_most_needed_come_before_the_latest() {
+    let mut entries = many(100);
+    let mut uses = Uses::new();
+    uses.insert("n095".into(), needed(&[(4, 30), (1, 3)]));
+    uses.insert("n096".into(), needed(&[(1, 10)]));
+    // Next to nothing is left of this one.
+    uses.insert("n097".into(), needed(&[(1, 350)]));
+    assert_eq!(why(&entries, &Uses::new(), "n095"), Why::NotListed);
+    let at = NOW - 3 * DAY;
+    assert_eq!(
+        why(&entries, &uses, "n095"),
+        Why::Needed { sessions: 2, at }
+    );
+    assert!(matches!(why(&entries, &uses, "n096"), Why::Needed { .. }));
+    assert_eq!(why(&entries, &uses, "n097"), Why::NotListed);
+
+    // The most points come first when these alone are too many, whoever was read later.
+    for entry in &entries {
+        uses.insert(entry.key.id(), needed(&[(1, 1)]));
+    }
+    uses.insert("n099".into(), needed(&[(2, 40), (2, 40)]));
+    assert!(matches!(why(&entries, &uses, "n099"), Why::Needed { .. }));
+    assert_eq!(why(&entries, &uses, "n098"), Why::NotListed);
+    uses.insert("half".into(), needed(&[(4, 60)]));
+    assert_eq!(points(&entry("half", 1), &uses, NOW), 20);
+
+    // Points order those that are marked too.
+    for entry in &mut entries {
+        entry.note.important = Important::Reflection;
+    }
+    assert_eq!(why(&entries, &uses, "n099"), Why::Important);
 }

@@ -85,6 +85,9 @@ pub(crate) struct Outcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) why: Option<String>,
     pub(crate) from: Shown,
+    /// Whether the owner typed that forgetting it is costly.
+    #[serde(skip)]
+    pub(crate) costly: bool,
 }
 
 /// One time that a session was read.
@@ -96,6 +99,9 @@ pub(crate) struct Pass {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cost_micros: Option<u64>,
     pub(crate) outcomes: Vec<Outcome>,
+    /// The memory that it marked as important.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) marked: Option<String>,
     /// Why others were dropped, one line for each reason.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) dropped: Vec<String>,

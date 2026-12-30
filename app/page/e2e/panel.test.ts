@@ -107,6 +107,29 @@ test("changes show the lines around them, and the others on one line", () =>
     await app.box(".ln", "1");
   }));
 
+test("a git pull is no change of the session, and an edit beside it is", () =>
+  inApp({ files: FILES, replies: [{ text: "Hello." }] }, async (app) => {
+    const { project } = app.world;
+    const theirs = `${project}-theirs`;
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], { cwd, stdio: "ignore" });
+    git(project, "init", "--initial-branch=main");
+    git(project, "add", ".");
+    git(project, "commit", "-m", "first");
+    git(project, "clone", ".", theirs);
+    git(project, "remote", "add", "origin", theirs);
+    await app.send("Hi");
+    await app.click(".ask button", "Trust this folder");
+    await app.says("Hello.");
+    writeFileSync(join(theirs, "pulled.ts"), CODE);
+    git(theirs, "add", ".");
+    git(theirs, "commit", "-m", "theirs");
+    git(project, "pull", "origin", "main");
+    writeFileSync(join(project, "src/main.ts"), "export const own = 1;\n");
+    app.shell.menu("changes");
+    await app.box(".nd", "main.ts");
+    expect(await app.isThere(".nd", "pulled.ts")).toBe(false);
+  }));
+
 test("the panel gets wider and narrower by dragging, and leaves room for the conversation", () =>
   inApp({ files: FILES, size: [1500, 860] }, async (app) => {
     await app.click("button", "Show the side panel");

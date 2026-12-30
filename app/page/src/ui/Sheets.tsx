@@ -7,7 +7,7 @@ import { destination } from "../model/rich";
 import { spelled } from "../model/seen";
 import type { Sheet, SheetOf, Slash } from "../model/slash";
 import { useStore } from "../model/store";
-import { capital } from "../model/words";
+import { capital, sentence } from "../model/words";
 import { BrowserPage } from "./Browser";
 import { Dialog } from "./Dialog";
 import { Icon, Logo } from "./icons";
@@ -163,7 +163,7 @@ function Plain({ slash, it, close, answer }: { slash: Slash; it: SheetOf<"questi
           />
         ))}
         {preview.length > 0 && <PageParts parts={preview} />}
-        {question.error && <p className="serr" role="alert">{spelled(question.error)}</p>}
+        {question.error && <p className="serr" role="alert">{spelled(sentence(question.error))}</p>}
         {choices.length > 0 && (
           <div
             ref={list} role="group" aria-label="Answers" className="schoices"
@@ -201,7 +201,7 @@ function Choice({ name, note, tag, icon, opens, isFirst, take }: {
   return (
     <button type="button" className="choice" data-first={isFirst || undefined} title={link ?? undefined} onClick={once(link ? () => open(link) : take)}>
       {icon}
-      <span style={{ flex: 1, minWidth: 0 }}>{spelled(name)}{note && <span className="ds">{spelled(note)}</span>}</span>
+      <span style={{ flex: 1, minWidth: 0 }}>{spelled(name)}{note && <span className="ds">{spelled(sentence(note))}</span>}</span>
       {tag && <span className="sm2">{spelled(tag)}</span>}
       {link && <Icon of="OUT" />}
     </button>
@@ -248,7 +248,7 @@ function FormDialog({ it, form, close, answer }: { it: SheetOf<"question">; form
             value={typed[main]} data-first={(form.field ?? 0) === main || undefined} onChange={type(main)} onKeyDown={enter}
           />
         )}
-        {question.error && (!fields.length || (form.field ?? 0) === main) && <p className="serr" role="alert">{spelled(question.error)}</p>}
+        {question.error && (!fields.length || (form.field ?? 0) === main) && <p className="serr" role="alert">{spelled(sentence(question.error))}</p>}
         {items.length > 0 && (
           <div className="card2" role="group" aria-label={titleOf(it)}>
             {items.map((one, n) => {
@@ -269,7 +269,7 @@ function FormDialog({ it, form, close, answer }: { it: SheetOf<"question">; form
               <label key={n} className="gfl">
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span className="gl1">{spelled(one.name)}</span>
-                  {question.error && n === (form.field ?? 0) ? <span className="gl2" role="alert" style={{ color: "var(--bad)" }}>{spelled(question.error)}</span>
+                  {question.error && n === (form.field ?? 0) ? <span className="gl2" role="alert" style={{ color: "var(--bad)" }}>{spelled(sentence(question.error))}</span>
                   : hintOf(one) && <span className="gl2">{spelled(hintOf(one)!)}</span>}
                 </span>
                 <input
@@ -280,7 +280,7 @@ function FormDialog({ it, form, close, answer }: { it: SheetOf<"question">; form
             ))}
           </div>
         )}
-        {form.note && <p className="pnote">{spelled(form.note)}</p>}
+        {form.note && <p className="pnote">{spelled(sentence(form.note))}</p>}
         {switches.length > 0 && (
           <div className="card2">
             {switches.map((one, n) => (
@@ -297,7 +297,7 @@ function FormDialog({ it, form, close, answer }: { it: SheetOf<"question">; form
             <Segments label={form.level_name ?? titleOf(it)} style={{ alignSelf: "flex-start" }}>
               {levels.map((one, n) => <button key={n} type="button" className={`sg ${n === level ? "on" : ""}`} aria-pressed={n === level} onClick={() => setLevel(n)}>{spelled(one.label)}</button>)}
             </Segments>
-            {chosen && <p className="pnote" style={{ color: toneOf(chosen.tone) }}>{spelled([chosen.note, chosen.also && (chosen.while_on ?? []).every((n) => isOn(n)) ? chosen.also : ""].filter(Boolean).join(" "))}</p>}
+            {chosen && <p className="pnote" style={{ color: toneOf(chosen.tone) }}>{spelled(sentence([chosen.note, chosen.also && (chosen.while_on ?? []).every((n) => isOn(n)) ? chosen.also : ""].filter(Boolean).join(" ")))}</p>}
           </div>
         )}
       </div>
@@ -476,7 +476,7 @@ function AgentDialog({ it, at, close }: { it: SheetOf<"agent">; at: Conversation
       <div className="scroll sbody" style={{ gap: 22 }}>
         {transcript.hasOlder && <button type="button" className="tx" style={{ alignSelf: "center" }} onClick={() => agent.loadOlder()}>Show older</button>}
         {agent.notice && <Told isError text={agent.notice.message} hint={agent.notice.hint} />}
-        {wholes(transcript.rows).map((one) => <RowView key={one.row.id} canUndo={false} next={null} whole={one} at={agent} cost={null} remedies={NONE} level={transcript.detail.commands} reply={() => ""} />)}
+        {wholes(transcript.rows).map((one) => <RowView key={one.row.id} beside={null} canUndo={false} next={null} whole={one} at={agent} cost={null} remedies={NONE} level={transcript.detail.commands} reply={() => ""} />)}
       </div>
     </Dialog>
   );

@@ -64,9 +64,9 @@ use servo_agent_sdk::protocol::rpc::{
     ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer,
     RemovePackage, RemoveProvider, RenameSession, RunDoctor, SaveMcpServer, SearchSessions,
     SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWorkspace, SignInToGitHub,
-    SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StopSession, SwitchBranch, TakeFork, TellOwner,
-    TestProvider, TrustFolder, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome,
-    WriteAgent, WriteFile,
+    SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StartFromPull, StopSession, SwitchBranch, TakeFork,
+    TellOwner, TestProvider, TrustFolder, UnsetSetting, UntakeFork, WatchFiles, WatchSessions,
+    Welcome, WriteAgent, WriteFile,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -394,6 +394,7 @@ impl App {
             KeepSession::METHOD => self.run(id, params, keeping::keep),
             ArchiveSession::METHOD => self.run(id, params, keeping::archive),
             PinSession::METHOD => self.run(id, params, keeping::pin),
+            StartFromPull::METHOD => self.run(id, params, keeping::started_from),
             ReadCard::METHOD => self.run(id, params, card::read),
             ReadDeletion::METHOD => self.run(id, params, keeping::deletion),
             DeleteSession::METHOD => self.run(id, params, keeping::delete),

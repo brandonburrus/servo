@@ -9,9 +9,11 @@ import { useStore } from "../model/store";
 import { ago } from "../model/words";
 import type icons from "../design/ui.json";
 import { type About, Tone, aboutOf } from "./About";
+import { ComingRows } from "./Coming";
 import { Icon, SpaceIcon, Ui } from "./icons";
 import { NameField } from "./NameField";
 import { RowMenu, useMenuKeys } from "./RowMenu";
+import { PullIcon } from "./PullParts";
 import { MARKS } from "./Sidebar";
 
 /** The page with all sessions, in the place of a conversation. */
@@ -104,11 +106,11 @@ export function Hall({ hall, desk, place }: { hall: Model; desk: Desk; place: Pl
               </section>
             );
           })}
-          {!groups.length && (
+          {!groups.length && (hall.search.isBusy ? <ComingRows label="Searching what was said" as="skf" icon={16} end={48} rows={[220, 170, 260, 190]} /> : (
             <p style={{ margin: "60px auto", color: "var(--dim)" }}>
-              {hall.search.isBusy ? "Searching what was said…" : hall.text || hall.state ? "No session matches." : "No sessions yet."}
+              {hall.text || hall.state ? "No session matches." : "No sessions yet."}
             </p>
-          )}
+          ))}
         </div>
       </div>
       {isPicking && (
@@ -258,7 +260,7 @@ function Row(it: RowProps) {
       <span className="st">{item.mark && MARKS[item.mark][0]}</span>
       {rename ? <span style={{ position: "relative", display: "flex" }}><NameField name={item.name} label="Name of the session" done={rename} /></span> : <span className="cut hn">{item.name}</span>}
       <span className="hw">{it.showsSpace && <Where item={item} desk={desk} size={14} />}</span>
-      <span className="hb"><span className="cut">{item.branch}</span></span>
+      <span className="hb" style={{ display: "flex", alignItems: "center", gap: 6 }}>{item.pull && <PullIcon of={item.pull} isMerging={item.pull.isMerging} size={14} />}<span className="cut">{item.branch}</span></span>
       <span className="num hd2"><Tone of="ok">{about.adds}</Tone> <Tone of="bad">{about.dels}</Tone></span>
       <span className="num hc2">{about.cost}</span>
       <span className="num ht">{ago(item.used)}</span>

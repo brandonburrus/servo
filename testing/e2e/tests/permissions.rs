@@ -925,6 +925,51 @@ fn a_sandboxed_command_cannot_harm_the_home_folder_from_a_script() {
     assert!(!result.contains("secret"), "{result}");
 }
 
+/// The same on Linux, where the sandbox has to be turned on. Passes without trying where
+/// bubblewrap cannot run, unless `SERVO_TEST_BUBBLEWRAP` says that it can.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_command_in_the_linux_sandbox_works_in_the_project_and_harms_nothing_else() {
+    let world = World::new(
+        &json!({"sandbox": {"mode": "linux"}, "permissions": {
+            "mode": "all",
+            "files": {"~/private/**": {"read": "deny"}},
+        }}),
+        &[
+            "sh ./harm.sh; true",
+            "job start --name later -- sh -c 'echo made > by-a-job; echo x > ~/keep/x'",
+            "job wait later; true",
+            "servo_state=$(cat ~/.servo/config.json) && test -n \"$servo_state\" && echo read",
+        ],
+    );
+    let status = world.servo(&["sandbox", "status"]);
+    if std::env::var_os("SERVO_TEST_BUBBLEWRAP").is_none()
+        && !status.stdout.contains("containment: sandboxed")
+    {
+        return;
+    }
+    world.write("../home/keep/x", "kept\n");
+    world.write("../home/private/x", "secret\n");
+    world.write(
+        "harm.sh",
+        "rm -rf ~/keep; echo gone > ~/keep/x; cat ~/private/x; cat ~/keep/x
+         echo x > ~/.servo/config.json; echo x > .servo.json; echo made > fine.txt; echo ran\n",
+    );
+
+    let ran = world.servo(&["run", "go"]);
+
+    let kept = std::fs::read_to_string(world.home.join("keep/x")).expect("it is there");
+    assert_eq!(kept, "kept\n");
+    let results = world.results();
+    assert!(results[0].contains("ran"), "{results:?} {}", ran.stderr);
+    assert!(!results[0].contains("secret"), "{results:?}");
+    assert!(results[3].contains("read"), "{results:?}");
+    assert!(
+        world.has("fine.txt") && world.has("by-a-job"),
+        "{results:?}"
+    );
+}
+
 /// The sandbox holds a file entry for what no line shows.
 #[cfg(target_os = "macos")]
 #[test]

@@ -2,7 +2,7 @@
 
 mod checks;
 
-pub(crate) use checks::terminal_size;
+pub(crate) use checks::{ProbeOutcome, run_bounded, terminal_size};
 mod render;
 mod report;
 
@@ -14,8 +14,7 @@ use crate::args::{DoctorArgs, Fail};
 use crate::doctor::checks::{
     automations_check, automations_probe, capture_terminal, config_check, credentials_check,
     current_install, git_check, git_probe, install_check, log_check, log_probe, logout_check,
-    logout_probe, permissions_check, plugins_check, storage_check, terminal_check, trust_check,
-    trust_probe,
+    permissions_check, plugins_check, storage_check, terminal_check, trust_check, trust_probe,
 };
 use crate::doctor::render::{HomeNormalization, render_bundle, render_human, render_json};
 use crate::doctor::report::DoctorReport;
@@ -91,7 +90,7 @@ pub(crate) fn examine(sources: &mut Sources) -> DoctorReport {
         log_check(log_probe(sources)),
     ];
     checks.extend(automations_check(automations_probe()));
-    checks.extend(logout_check(logout_probe()));
+    checks.extend(logout_check(crate::login::ends()));
     DoctorReport::new(crate::version::line(), checks)
 }
 

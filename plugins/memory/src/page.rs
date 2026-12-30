@@ -14,7 +14,7 @@ use servo_agent_sdk::{
 use tokio::time::MissedTickBehavior;
 
 use crate::choose::{self, Why};
-use crate::note::{ABOUT_CHARS, By, DETAILS_BYTES, Note};
+use crate::note::{ABOUT_CHARS, By, DETAILS_BYTES, Important, Note};
 use crate::store::{Change, Entry, Key, Orphan, Problem, Scope, Store, Waiting};
 use crate::{Memory, day, store};
 
@@ -268,6 +268,10 @@ impl Look {
                     Some(why) => PagePart::field("Listed", why),
                     None => PagePart::field("Not listed", "others were needed more"),
                 });
+                if entry.note.important == Important::Reflection {
+                    let by = format!("important by {}", By::Reflection.said());
+                    parts.push(PagePart::field("Marked", by));
+                }
                 self.origin(&mut parts, entry);
             }
             Of::Was(entry) => {
@@ -333,6 +337,15 @@ fn said(why: Why, today: jiff::civil::Date) -> Option<String> {
         Why::Important => "important".to_owned(),
         Why::Lately { read: true, at } => format!("read on {}", day::of(at, today)),
         Why::Lately { read: false, at } => format!("changed on {}", day::of(at, today)),
+        Why::Needed { sessions: 1, at } => {
+            format!("needed in 1 session, on {}", day::of(at, today))
+        }
+        Why::Needed { sessions, at } => {
+            format!(
+                "needed in {sessions} sessions, last on {}",
+                day::of(at, today)
+            )
+        }
         Why::New => "new".to_owned(),
         Why::Unseen => "not seen for a while".to_owned(),
         Why::NotListed => return None,

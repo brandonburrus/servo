@@ -184,6 +184,24 @@ impl PinSession {
     }
 }
 
+/// Say that a session was started from a pull request, which is then its own. Only the app knows
+/// that, and the session has to be stored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct StartFromPull {
+    pub id: SessionId,
+    /// The branch of the pull request.
+    pub branch: String,
+}
+
+impl StartFromPull {
+    #[must_use]
+    pub fn new(id: SessionId, branch: String) -> Self {
+        Self { id, branch }
+    }
+}
+
 /// Read what a card about a session says beyond its row. It starts no host and does not mark
 /// the session as seen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

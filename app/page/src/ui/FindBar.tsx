@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { Awaited } from "./Coming";
 import { Icon, Line } from "./icons";
 
 const ABOVE = "M8 13V3M3.6 7.4 8 3l4.4 4.4";
@@ -49,7 +50,7 @@ export function FindBar({ text, count, place, isReading, isCut = false, calls, n
         }}
       />
       <span className="fcount" role="status">
-        {said}{isReading && !!text.trim() && <span title="Still reading older messages" style={{ display: "flex" }}><Icon of="SPIN" /></span>}
+        {said}{isReading && !!text.trim() && <span title="Still reading older messages"><Awaited>…</Awaited></span>}
         {isCut && !isReading && !!text.trim() && <span title="Some older messages could not be read">+</span>}
       </span>
       {step("above", enter === "above" ? "↩" : "⇧↩")}

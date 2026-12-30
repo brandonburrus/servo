@@ -7,6 +7,8 @@ import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import type icons from "../design/ui.json";
 import { MarkList, Marking, Picture, Tools, countOf } from "./Annotate";
+import { Again } from "./Coming";
+import { afterPaint } from "./drawn";
 import { Icon, Ui } from "./icons";
 import { Tabs } from "./Tabs";
 import { zoomAt } from "./zoom";
@@ -54,7 +56,7 @@ export function Web({ at, browser, host, isInView, isWide, flipWide }: {
         <button type="button" className="ib sm" aria-label="Back" title="Back" disabled={!ways.back} onClick={() => void browser.steps("back")}><Icon of="BACK" /></button>
         <button type="button" className="ib sm" aria-label="Forward" title="Forward" disabled={!ways.forward} onClick={() => void browser.steps("forward")}><Icon of="NEXT" /></button>
         <button type="button" className="ib sm" aria-label="Reload" title="Reload" disabled={!address} onClick={() => void browser.steps("reload")}>
-          {isLoading ? <Icon of="SPIN" /> : <Ui of="refresh-cw" size={15} />}
+          <Again name="Loading the page" isReading={isLoading} size={15} />
         </button>
         <Address key={shown?.id ?? ""} address={address} icon={!address ? "globe" : browser.sites.own(address) ? "server" : address.startsWith("https:") ? "lock-keyhole" : "globe"} go={(it) => void browser.goes(it)} />
         <button type="button" className={`ib sm ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} disabled={!shown?.tab} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
@@ -181,12 +183,6 @@ function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | nu
   }
   return null;
 }
-
-/** What a picture takes from its frame to the screen, since WebKit draws it in a process of its own, in milliseconds. */
-const PAINTS_FOR = 60;
-
-/** Once what was drawn last is on the screen. */
-const afterPaint = (then: () => void) => requestAnimationFrame(() => requestAnimationFrame(() => window.setTimeout(then, PAINTS_FOR)));
 
 /**
  * The place of the page. Its view lies over the app, so while something else is to be seen there a picture of

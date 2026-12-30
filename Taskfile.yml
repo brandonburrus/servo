@@ -137,6 +137,13 @@ tasks:
       # A command line is read before it runs, and the `bash` of macOS is an older one.
       - cargo nextest run {{.SELECTED}} --no-fail-fast -E 'package(servo-agent-plugin-sandbox) | (package(servo-agent-core) & test(/^permissions::tests::/))'
 
+  test:native:linux:
+    desc: Try what a command can do in the Linux sandbox (needs bubblewrap)
+    env:
+      SERVO_TEST_BUBBLEWRAP: 1
+    cmds:
+      - cargo nextest run -p servo-agent-plugin-sandbox --lib --locked --no-fail-fast -E 'test(/^linux::/)'
+
   test:native:cli:
     desc: Run the native tests of the CLI
     cmds:
@@ -397,9 +404,9 @@ tasks:
     dir: app/shell
     deps: [mac:page]
     cmds:
-      - cargo fmt --check
-      - cargo clippy --all-targets --locked -- -D warnings
-      - cargo test --locked
+      - cargo fmt --all --check
+      - cargo clippy --workspace --all-targets --locked -- -D warnings
+      - cargo test --workspace --locked
 
   mac:sessions:
     desc: Run the tests of the Mac app's page, its sessions against a real `servo rpc` included, also on Linux
@@ -414,6 +421,7 @@ tasks:
     cmds:
       - npm --prefix app/page run build:scenes
       - cargo build -p servo-agent --locked
+      - cd app/shell && cargo build -p servo-agent-app-terminals --locked
       - SERVO_BIN={{.ROOT_DIR}}/target/debug/servo npm --prefix app/page run test:e2e -- {{.CLI_ARGS}}
 
   mac:test:

@@ -108,6 +108,7 @@ impl Package {
         let root = self.root.display().to_string();
         let mut filled = text
             .replace("${CLAUDE_PLUGIN_ROOT}", &root)
+            .replace("${COPILOT_PLUGIN_ROOT}", &root)
             .replace("${PLUGIN_ROOT}", &root);
         if let Some(skill) = skill {
             filled = filled.replace("${CLAUDE_SKILL_DIR}", &skill.display().to_string());
@@ -141,6 +142,9 @@ impl PackageSkill {
 pub struct PackageAgent {
     pub name: String,
     pub file: PathBuf,
+    /// Whether it was written for GitHub Copilot, whose names of models are its own, so that
+    /// one in the file says nothing here.
+    pub for_copilot: bool,
 }
 
 impl PackageAgent {
@@ -149,6 +153,7 @@ impl PackageAgent {
         Self {
             name: name.into(),
             file: file.into(),
+            for_copilot: false,
         }
     }
 }

@@ -222,6 +222,8 @@ struct Written {
 }
 
 const NOTHING: &str = "there is nothing in it for a later session";
+/// Why a lesson is dropped that a note says.
+pub(crate) const KNOWN: &str = "a memory says it already";
 const NO_WORDS: &str = "no note could be written from it";
 
 /// The changes that `answer` to the call of `kind` leads to, and why others were dropped.
@@ -275,6 +277,7 @@ fn outcome(
                 why: (!carried)
                     .then(|| "Your words do not say all of it by themselves.".to_owned()),
                 from: Shown::Said(messages.clone()),
+                costly: lesson.costly,
             };
             match (written.changes.as_str(), there) {
                 ("remove", None) => return Err(NOTHING),
@@ -325,6 +328,7 @@ fn outcome(
                     failed: failed.clone(),
                     passed: passed.clone(),
                 },
+                costly: lesson.costly,
             }
         }
         Evidence::Reply(replies) => {
@@ -349,12 +353,13 @@ fn outcome(
                         .to_owned(),
                 ),
                 from: Shown::Reply(crate::line(&replies.join(" "), 600)),
+                costly: lesson.costly,
             }
         }
     };
     let same = |note: &KeptMemory| note.about == outcome.about && note.details == outcome.details;
     match !outcome.removed && memories.notes.iter().any(same) {
-        true => Err("a memory says it already"),
+        true => Err(KNOWN),
         false => Ok(outcome),
     }
 }

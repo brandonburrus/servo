@@ -4,14 +4,18 @@ import type { Given } from "../model/attach";
 import type { Chromium } from "../model/browser/views";
 import type { Host, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
+import type { Asked as Said, KeyRefusal, Known, PanelHost, Shows, Told } from "../model/quick";
 import { agents } from "./scene-agents";
 import { changes } from "./scene-changes";
 import { files } from "./scene-files";
+import { inspected } from "./scene-inspect";
 import { manage } from "./scene-manage";
+import { pulls } from "./scene-pulls";
 import { commands } from "./scene-commands";
 import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TESTED, TRUST, type Scene } from "./scene-data";
 import { tree } from "./scene-tree";
 import { SETTINGS } from "./scene-settings";
+import { shells } from "./scene-shells";
 
 interface Asked {
   id?: string;
@@ -30,6 +34,8 @@ export class SceneHost implements Host {
 
   /** Whoever draws the scene can lend a browser. */
   readonly chromium = (window as { chromium?: Chromium }).chromium!;
+
+  readonly shells = shells;
 
   constructor() {
     // A test can say anything that `servo rpc` could.
@@ -51,6 +57,8 @@ export class SceneHost implements Host {
   send(line: string) {
     const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: Asked };
     if (id === undefined || !method || this.scene.isSilent) return;
+    // `?wait=` names calls that never get an answer, to see what stands there until then.
+    if (this.at.get("wait")?.split(",").includes(method)) return;
     queueMicrotask(() => {
       try {
         const result = this.answer(method, params);
@@ -70,8 +78,12 @@ export class SceneHost implements Host {
     const inSession = (params as { params?: { agent?: string } }).params ?? {};
     const other = scene.hasOthers && this.others.answer(method.replace(/^session\./, ""), inSession);
     if (other) return other;
+    const steps = inspected(method, params as Parameters<typeof inspected>[1]);
+    if (steps) return steps;
     const managed = manage(method, params as Record<string, unknown>);
     if (managed) return managed;
+    const pulled = this.pulls(method, params as { root?: string; number?: number });
+    if (pulled) return pulled;
     switch (method) {
       case "hello": return { home: "/Users/sam/.servo", user_home: "/Users/sam", protocol: 1, version: "0.0.0" } satisfies Servo.Welcome;
       case "config.app": return SETTINGS[method];
@@ -107,13 +119,25 @@ export class SceneHost implements Host {
       }
       default: {
         const name = method.replace(/^session\./, "");
-        const given = ((params as { params?: object }).params ?? params) as { name?: string; path?: string; branch?: string };
+        const given = ((params as { params?: object }).params ?? params) as { name?: string; path?: string; branch?: string; send_id?: string; queue_id?: string; text?: string };
+        const waits = scene.isWorking && this.waits(name, given);
+        if (waits) return waits;
         if (name === "slash.run") this.isUndoing = given.name === "undo";
         return this.tree(method, given) ?? files(method, given) ?? (this.isUndoing || name.startsWith("changes") ? this.changes : this.commands)(name, given);
       }
     }
   }
   private isUndoing = false;
+  private queue: Servo.QueuedInput[] | null = null;
+  /** During a turn, what is sent waits. */
+  private waits(name: string, { send_id, queue_id, text = "" }: { send_id?: string; queue_id?: string; text?: string }) {
+    const queue = (this.queue ??= this.scene.queue ?? []);
+    if (name === "send") this.queue = [...queue, { id: send_id!, text, turn_id: "t" }];
+    else if (name === "queue.take") this.queue = queue.filter((it) => it.id !== queue_id);
+    else return null;
+    this.tell("view.queue", { queue: this.queue } satisfies Servo.ViewQueue);
+    return name === "send" ? {} : { ...queue.find((it) => it.id === queue_id) };
+  }
   private get tree() {
     return (this.madeTree ??= tree(ROWS.find((it) => it.id === this.scene.session)?.branch ?? null, this.at.has("linked"), this.at.has("meanwhile")));
   }
@@ -123,6 +147,7 @@ export class SceneHost implements Host {
     this.asked -= 1;
     this.say({ id: this.asked, method: `session.${method}`, params: { handle: "h", params } });
   };
+  private pulls = pulls(this.at, (method, params) => this.say({ method, params }));
   private changes = changes(this.ask);
   private others = agents((method, params) => this.tell(method, params));
   private commands = commands((method, params) => this.tell(method, params), this.ask);
@@ -184,6 +209,7 @@ export class SceneHost implements Host {
   }
   async look(heard: (look: Look) => void) {
     let look: Look = { glass: false, lights: "monotone", theme: "system", ...(JSON.parse(localStorage.getItem("look") ?? "{}") as Partial<Look>) };
+    this.looked = heard;
     addEventListener("storage", (it) => it.key === "look" && heard(JSON.parse(it.newValue!) as Look));
     this.prefer = async (change) => {
       look = Object.fromEntries(Object.entries({ ...look, ...change }).filter(([, it]) => it != null)) as unknown as Look;
@@ -191,6 +217,7 @@ export class SceneHost implements Host {
     };
     return look;
   }
+  private looked: (look: Look) => void = () => {};
   async prefer(_: LookChange) {}
   async fonts() {
     return { text: ["Avenir Next", "Charter", "Helvetica Neue", "Verdana"], code: ["Fira Code", "Menlo", "Monaco"] };
@@ -215,4 +242,52 @@ export class SceneHost implements Host {
   settingsChanged() {}
   drawn() {}
   quit() {}
+
+  /** `?quick=quick` and `?quick=menu` open the panel. `trust` refuses what is sent, and `calm` has no session. */
+  readonly panel: PanelHost = {
+    tell: (said) => {
+      const it = said as Said;
+      const says = (told: Told) => setTimeout(() => this.toPanel(told), 0);
+      if (it.is === "asks") says({ is: "known", known: this.at.has("calm") ? { ...QUICK, needs: [], works: [] } : QUICK });
+      if (it.is !== "send") return;
+      if (this.at.has("trust")) says({ is: "refused", n: it.n, why: { text: "Servo doesn’t trust Dotfiles yet. Your text stays here.", act: "Look at it", goes: true } });
+      else says({ is: "sent", n: it.n });
+    },
+    told: (heard) => void (this.toPanel = heard),
+    bar: () => {},
+    opens: async (heard) => {
+      const what = this.at.get("quick") as Shows | null;
+      if (what) setTimeout(() => heard(what), 0);
+      Object.assign(window, { panel: heard });
+    },
+    ground: () => {},
+    open: () => (window as never as { panel: (what: Shows) => void }).panel("quick"),
+    hide: () => {},
+    records: () => {},
+    takeKey: async (key) => {
+      if (key === "Cmd+Space") return "system" satisfies KeyRefusal;
+      await this.prefer({ quick: key });
+      this.looked(JSON.parse(localStorage.getItem("look")!) as Look);
+      return null;
+    },
+  };
+  private toPanel: (told: Told) => void = () => {};
 }
+
+const place = (root: string, name: string, icon: string, color: string) => ({ root, name, icon, color, session: null });
+const [API, BILLING, WEB, DOTS] = [
+  place("/api", "Public API", "zap", "teal"), place("/billing", "Billing", "credit-card", "amber"),
+  place("/web", "Website", "folder", "blue"), place("/dots", "Dotfiles", "folder", "gray"),
+] as const;
+const MINUTE = 60_000;
+const QUICK: Known = {
+  needs: [
+    { ...BILLING, session: "bill", name: "Export invoices as CSV", state: "needsYou", line: "Push to main?", since: Date.now() - 4.5 * MINUTE },
+    { ...API, session: "rate", name: "Rate limiter", state: "needsYou", line: "Which limit should admins get?", since: Date.now() - 12.5 * MINUTE },
+  ],
+  works: [
+    { ...WEB, session: "deps", name: "Dependency update", state: "working", line: null, since: Date.now() - 1.5 * MINUTE },
+    { ...API, session: "imp", name: "Nightly import", state: "working", line: null, since: Date.now() - 26.5 * MINUTE },
+  ],
+  fresh: [API, BILLING, WEB, DOTS],
+};
