@@ -22,11 +22,13 @@ prompt, tool definition, model, and reasoning effort so that its request is the
 session's next request plus the question, and refuses every command the model
 asks it to run.
 
-It has no log, no session directory, and no hooks, and it ends when it has
-answered, when you stop the question, or when the session ends. What its requests
-used is recorded in the log of the session, without a word of the question or the answer. The answer is shown through the
-surface's [`aside`](/reference/plugin-sdk/frontends/) service, so a surface that
-cannot show it apart from the conversation prints it under the question instead.
+It has no log, no session directory, and no hooks. It ends when it has answered, when you stop
+the question, or when the session ends. What its requests used is recorded in the log of the
+session, without a word of the question or the answer.
+
+The answer is shown through the surface's [`aside`](/reference/plugin-sdk/frontends/) service,
+so a surface that cannot show it apart from the conversation prints it under the question
+instead.
 
 The terminal holds the last question and its answer in memory, which is how
 `/btw` opens it again. The plugin keeps nothing.

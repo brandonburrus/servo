@@ -4,13 +4,13 @@ description: "The mcp built-in plugin: one command per configured MCP server, it
 order: 21
 ---
 
-`mcp` connects Servo to Model Context Protocol (MCP) servers. Each configured
-server becomes one command, `mcp-<server>`, and the server's tools are its
-subcommands. The command index grows by one line per server, and the model reads
-a tool's schema only when it asks for it. The default build links the plugin;
-setting `mcp.disabled: true` in user config removes its commands, hooks, and
-`/mcp`. The [MCP servers concept](/docs/customize/mcp/) explains the model, and
-[`servo mcp`](/reference/commands/mcp/) manages the configuration.
+`mcp` connects Servo to Model Context Protocol (MCP) servers. Each configured server becomes one
+command, `mcp-<server>`, and the server's tools are its subcommands. The command index grows by
+one line per server, and the model reads a tool's schema only when it asks for it.
+
+The default build links the plugin. Setting `mcp.disabled: true` in user config removes its
+commands, hooks, and `/mcp`. The [MCP servers concept](/docs/customize/mcp/) explains the model,
+and [`servo mcp`](/reference/commands/mcp/) manages the configuration.
 
 ## Contributions
 
@@ -218,12 +218,13 @@ sets either is refused naming the file and key.
 
 ### Disabling the plugin
 
-`servo plugin disable mcp`, or `"mcp": { "disabled": true }` in user config,
-takes effect after `/reload` or in the next session. The session then has no
-`mcp-*` commands, no lifecycle hooks, and no `/mcp`, and no server starts.
-`servo mcp` keeps working, because it reads and edits configuration without
-opening a session, and `tools` still starts a server briefly to list its tools
-(only an approved project server or a user-scope server).
+`servo plugin disable mcp`, or `"mcp": { "disabled": true }` in user config, takes effect after
+`/reload` or in the next session. The session then has no `mcp-*` commands, no lifecycle hooks,
+and no `/mcp`, and no server starts.
+
+`servo mcp` keeps working, because it reads and edits configuration without opening a session.
+Its `tools` still starts a server briefly to list its tools (only an approved project server or a
+user-scope server).
 
 ## The `mcp-<server>` command
 
@@ -272,12 +273,16 @@ has no flag, the input JSON Schema follows, pretty-printed under
 - `--json` takes a JSON object. Anything else is a usage error. `--json -` reads
   the object from stdin and is a usage error when nothing was piped or the input
   is not UTF-8.
-- `--<property> <value>` and `--<property>=<value>` set a top-level property
-  whose schema type is `string`, `integer`, `number`, or `boolean`, or an `enum`
-  of strings, numbers, and booleans. Strings pass verbatim, integers and numbers
-  are parsed, and booleans are `true` or `false`. A property that allows several
-  of those types takes the first that parses, trying boolean, integer, number,
-  then string. An `enum` value must be one of the listed choices.
+- `--<property> <value>` and `--<property>=<value>` set a top-level property. Its schema type
+  decides how the value is read:
+
+  | Schema type | Value |
+  |---|---|
+  | `string` | Passed verbatim. |
+  | `integer`, `number` | Parsed. |
+  | `boolean` | `true` or `false`. |
+  | `enum` of strings, numbers, and booleans | One of the listed choices. |
+  | Several of those types | The first that parses, trying boolean, integer, number, then string. |
 - Objects, arrays, untyped properties, and a property literally named `json` are
   reachable only through `--json`.
 - `--json` cannot be combined with property flags. A repeated flag, an unknown
@@ -321,9 +326,18 @@ one of these ways.
 | Code | When |
 |---|---|
 | `0` | The call returned a result without `isError`. |
-| `1` | The result set `isError`, the server returned a JSON-RPC error, asked for input Servo cannot give, returned a task or unrecognized result, the connection closed during the call, or the server could not be started or reached, or needs authorization. The message names the server. A failed start includes the last lines the server wrote to stderr. |
+| `1` | The call failed, for one of the reasons below. |
 | `2` | Usage: an unknown tool (with a hint to run `mcp-<server>`), a bad flag, or invalid JSON. |
 
+A call exits `1` when:
+
+- the result set `isError`;
+- the server returned a JSON-RPC error, or asked for input Servo cannot give;
+- the server returned a task or an unrecognized result;
+- the connection closed during the call;
+- the server could not be started or reached, or needs authorization.
+
+The message names the server. A failed start includes the last lines the server wrote to stderr.
 A failure of the call itself prints `error:` and `hint:` lines on stderr. A
 tool's own error result prints its content instead. A server that needs a login
 fails like this:
@@ -396,13 +410,14 @@ Any other call is refused, and `manual` does not ask about it first, unless an
 
 The plugin keeps one connection per effective server for a session.
 
-- **Start.** Servers are lazy by default: a command starts its server on first
-  use and waits for the connection. A server with `start: "eager"` starts
-  connecting in the background when the session begins; a command whose server
-  is connecting waits for it. A handshake that does not finish within 30 seconds
-  fails. After a `/reload`, new connections start when a command first needs
-  them. A change you make with `/mcp` leaves the servers it does not touch
-  running.
+- **Start.** Servers are lazy by default: a command starts its server on first use and waits for
+  the connection.
+
+  - A server with `start: "eager"` starts connecting in the background when the session begins. A
+    command whose server is connecting waits for it.
+  - A handshake that does not finish within 30 seconds fails.
+  - After a `/reload`, new connections start when a command first needs them. A change you make
+    with `/mcp` leaves the servers it does not touch running.
 - **Negotiation.** The client first tries `server/discover` (protocol
   `2026-07-28`) and falls back to `initialize` (`2025-11-25` down to
   `2024-11-05`), so it reaches servers on any revision in that range.
@@ -572,13 +587,15 @@ MCP servers run on the host, outside the session's executor and its sandbox:
 - `mcp-<server>` is a hosted command, and `servo sandbox status` and `/sandbox`
   report hosted commands as running outside containment.
 
-The boundary is the configuration that names a server. User config is yours.
-Project config needs a trust grant for its current content and an exact-definition
-approval per server before that program runs. Under a bash tool call
-(`SERVO_BASH`), `servo mcp add`, `add-json`, `rm`, `login`, `logout`, and `approve` are
-refused, because adding or approving a server can run code outside the sandbox and
-login is interactive. Config
-secret references cannot use the reserved `mcp/` login namespace.
+The boundary is the configuration that names a server:
+
+- User config is yours.
+- Project config needs a trust grant for its current content, and an exact-definition approval
+  per server before that program runs.
+- Under a bash tool call (`SERVO_BASH`), `servo mcp add`, `add-json`, `rm`, `login`, `logout`, and
+  `approve` are refused, because adding or approving a server can run code outside the sandbox and
+  login is interactive.
+- Config secret references cannot use the reserved `mcp/` login namespace.
 
 On macOS, the `macos` executor also write-protects every `.servo.json` and `.mcp.json`
 under the working directory and from the project root down to it, so a sandboxed command
@@ -601,10 +618,16 @@ source `hook`. Otherwise the owner is asked. In a session without an owner, such
 one of `servo run`, the request is declined by policy and reason `no_owner`. Nothing is accepted
 automatically.
 
-Form schemas support string (`minLength`/`maxLength`), number and integer
-(`minimum`/`maximum`), boolean, and string enum fields (`enum`, `enumNames`, or
-`oneOf` const labels), with `title`, `description`, and `propertyOrder`. An
-unsupported or invalid schema is declined with reason `invalid_schema` or
+Form schemas support these fields, with `title`, `description`, and `propertyOrder`:
+
+| Field | Limits and choices |
+|---|---|
+| String | `minLength`, `maxLength` |
+| Number and integer | `minimum`, `maximum` |
+| Boolean | None |
+| String enum | `enum`, `enumNames`, or `oneOf` const labels |
+
+An unsupported or invalid schema is declined with reason `invalid_schema` or
 `unsupported_schema`.
 
 An invalid answer is asked again, up to three times in all, then declined with
@@ -612,12 +635,16 @@ An invalid answer is asked again, up to three times in all, then declined with
 a browser; an unsupported mode is declined with `unsupported_mode` and a missing
 URL with `missing_url`.
 
-Every resolution logs `mcp.elicitation.resolved` with `server`, `request_id`,
-`mode`, `action` (`accept`, `decline`, or `cancel`), `source` (`user`, `hook`,
-`policy`, or `cancel`), and an optional `reason`, then fires
-`mcp_elicitation_result`. Only accepted field names are logged, never their
-values. A dropped connection, an interrupted or ended session, a failed log
-write, or a fork cancels a pending request.
+Every resolution logs `mcp.elicitation.resolved`, then fires `mcp_elicitation_result`. The record
+has:
+
+- `server`, `request_id`, and `mode`
+- `action`: `accept`, `decline`, or `cancel`
+- `source`: `user`, `hook`, `policy`, or `cancel`
+- an optional `reason`
+
+Only accepted field names are logged, never their values. A dropped connection, an interrupted or
+ended session, a failed log write, or a fork cancels a pending request.
 
 ## Known limits
 

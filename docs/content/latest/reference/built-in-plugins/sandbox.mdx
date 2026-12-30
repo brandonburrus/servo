@@ -62,11 +62,12 @@ The generated profile starts from `(deny default)` and then allows:
 
 ### Protected paths
 
-Protected paths are denied for read and write. The user's home (`HOME`, falling
-back to the account home when unset or empty) contributes `~/.ssh`, `~/.gnupg`,
-and `~/Library/Keychains`; the Servo home (`SERVO_HOME`, defaulting to
-`~/.servo`) contributes `secrets.json`, `credentials.json`, `deleted`, `run`,
-`locks`, `packages-data`, and every `*.lock` file directly in it.
+Protected paths are denied for read and write:
+
+| From | Paths |
+|---|---|
+| The user's home (`HOME`, falling back to the account home when unset or empty) | `~/.ssh`, `~/.gnupg`, and `~/Library/Keychains` |
+| The Servo home (`SERVO_HOME`, defaulting to `~/.servo`) | `secrets.json`, `credentials.json`, `deleted`, `run`, `locks`, `packages-data`, and every `*.lock` file directly in it |
 
 Three kinds of file in `~/.ssh` can be read, because `ssh` and git read them before they
 ask for a key: `config`, `known_hosts`, and public keys (`*.pub`). The folder cannot be
@@ -74,10 +75,13 @@ listed.
 
 These can be read and never written, whatever a rerun grants:
 
-- In the Servo home: `config.json`, `keybinds.json`, `trust.json`, `trust-files.json`,
-  `grants.json`, `workspaces.json`, `sessions`, `usage`, `history`, `logs`,
-  `automations`, and `plugins`, which holds [memory](/reference/built-in-plugins/memory/).
-  Lock files in these folders cannot be read.
+- In the Servo home:
+
+  `config.json`, `keybinds.json`, `trust.json`, `trust-files.json`, `grants.json`,
+  `workspaces.json`, `sessions`, `usage`, `history`, `logs`, `automations`, `plugins`
+
+  `plugins` holds [memory](/reference/built-in-plugins/memory/). Lock files in these folders cannot
+  be read.
 - The resolved user config file, wherever `SERVO_CONFIG` points. The `.lock` file beside it
   cannot be read.
 - The shared user config, `~/.agents/servo.json`.
@@ -100,13 +104,16 @@ A symbolic link on the way to a protected or `read_deny` path cannot be moved,
 removed, or replaced. A link inside a listed folder is not followed, so what it
 leads to needs its own entry.
 
-Paths are canonicalized through their longest existing prefix, so an absent
-protected path is still denied, then deduplicated. The current command's own
-session directory is readable after the protected denies, except its host-owned
-state (`blobs`, `outputs`, `bin`, `run`, `jobs`, `plugins`, `meta.json`,
-`meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `usage.json`, `usage.json.tmp`, `lock`, `dropped`,
-`dropped.tmp`, `reaped`, `reaped.tmp`, `unsaved`, and `storage.json`), which
-stays write-denied. Its `lock` cannot be read either.
+Paths are canonicalized through their longest existing prefix, so an absent protected path is
+still denied, then deduplicated.
+
+The current command's own session directory is readable after the protected denies. Its host-owned
+state stays write-denied, and its `lock` cannot be read either:
+
+| Kind | Names |
+|---|---|
+| Folders | `blobs`, `outputs`, `bin`, `run`, `jobs`, `plugins` |
+| Files | `meta.json`, `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `usage.json`, `usage.json.tmp`, `lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`, `unsaved`, `storage.json` |
 
 The whole Servo home is write-denied except that private session scratch and the
 session's own worktree, so `cache` (the models.dev prices a cost limit is
@@ -145,10 +152,13 @@ of each tool, such as `~/.npm`, stays read-only, because an MCP server that star
 runs what it finds there. You can delete the folder at any time.
 
 Cargo has no cache of its own in the sandbox. Commands can read `~/.cargo` and not write it, so a
-build whose crates are already there runs without a question. When it needs a new crate, Servo asks
-once. Allowing it lets that one command write `~/.cargo/registry` and the lock file
-`~/.cargo/.package-cache`. For a crate from a Git repository, Servo asks to run the command without
-the sandbox. You can run `cargo fetch` in your own terminal first to avoid either question.
+build whose crates are already there runs without a question.
+
+- When it needs a new crate, Servo asks once. Allowing it lets that one command write
+  `~/.cargo/registry` and the lock file `~/.cargo/.package-cache`.
+- For a crate from a Git repository, Servo asks to run the command without the sandbox.
+
+You can run `cargo fetch` in your own terminal first to avoid either question.
 
 If `package-cache` is a symbolic link, it stays closed. pnpm, Gradle, Maven, and tools that install
 programs for you, such as `cargo install`, write elsewhere, so Servo asks for them.
@@ -159,11 +169,11 @@ Writes to Git metadata (`config`, `config.worktree`, `hooks`, and `commondir`)
 are denied under every granted root's `.git` entries, nested repositories and
 submodules, and a worktree's resolved `gitdir` and `commondir` targets.
 
-A linked worktree workspace also allows writes to its own git directory and the
-repository's `objects`, `refs`, `logs`, and `packed-refs`, when the repository
-points back at the workspace. In any checkout, the `worktrees` directory and its
-entries cannot be created, renamed, or removed, and each worktree's `config`,
-`config.worktree`, `hooks`, `commondir`, and `gitdir` are write-denied.
+A linked worktree workspace also allows writes to its own git directory and the repository's
+`objects`, `refs`, `logs`, and `packed-refs`, when the repository points back at the workspace.
+
+In any checkout, the `worktrees` directory and its entries cannot be created, renamed, or removed.
+Each worktree's `config`, `config.worktree`, `hooks`, `commondir`, and `gitdir` are write-denied.
 
 So a commit works in a linked worktree, while the main checkout's index and other
 worktrees stay read-only. `git worktree add`, `git worktree remove`, and `git gc` are
@@ -273,12 +283,13 @@ random tag, which macOS writes to the unified log with each refusal. Each
 session's executor follows one `/usr/bin/log stream` filtered to sandbox
 messages carrying its tag, started before its first command.
 
-After a command fails, or succeeds while an `ask` file entry exists, the executor
-causes a tagged refusal of its own and reads the stream until that appears, so
-earlier refusals have been read. Only file and network refusals count, and a
-refused `/dev/tty` does not. A refused process lookup is never asked about. In
-`allowlist` mode, the destinations the broker refused are tracked against the
-command's proxy credential and reported without the log.
+After a command fails, or succeeds while an `ask` file entry exists, the executor causes a tagged
+refusal of its own and reads the stream until that appears, so earlier refusals have been read.
+
+- Only file and network refusals count, and a refused `/dev/tty` does not.
+- A refused process lookup is never asked about.
+- In `allowlist` mode, the destinations the broker refused are tracked against the command's proxy
+  credential and reported without the log.
 
 If the log stream cannot be started or stops, the executor emits one `warning`
 with code `sandbox.audit` and reports no kernel refusal for the rest of the
@@ -407,19 +418,25 @@ Rules take `host`, `host:port`, or `[ipv6]:port`. A leading `*.` matches strict
 subdomains, and port `0` is rejected.
 
 `sandbox.network.listen` and `sandbox.network.connect` are user-only lists of local ports.
-A job that names a listen port with `job start --port` may bind and accept on it once
-allowed, and a server others could reach is ended with its reason. In `open` mode any
-command may listen; a command may connect
-to a connect-listed port in `off` and `allowlist` modes, through the broker where one runs.
+
+- **Listen.** A job that names a listen port with `job start --port` may bind and accept on it once
+  allowed, and a server others could reach is ended with its reason. In `open` mode any command may
+  listen.
+- **Connect.** A command may connect to a connect-listed port in `off` and `allowlist` modes,
+  through the broker where one runs.
+
 Deny rules still win, and Servo's own port is always refused.
 
-In `allowlist` mode the broker binds `127.0.0.1:0` for the session. On each
-command spawn, the executor mints a fresh 24-byte random credential scoped to
-that command, sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lowercase
-forms to `http://servo:<token>@127.0.0.1:<port>`, replaces inherited values, and
-removes every `no_proxy` /`NO_PROXY` variant; it never sets `NO_PROXY`, because
-a proxy bypass would escape the allowlist. Requests without a valid credential
-get `407`.
+In `allowlist` mode the broker binds `127.0.0.1:0` for the session. On each command spawn, the
+executor:
+
+1. mints a fresh 24-byte random credential scoped to that command;
+2. sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lowercase forms to
+   `http://servo:<token>@127.0.0.1:<port>`, replacing inherited values;
+3. removes every `no_proxy`/`NO_PROXY` variant. It never sets `NO_PROXY`, because a proxy bypass
+   would escape the allowlist.
+
+Requests without a valid credential get `407`.
 
 A destination outside the effective allowlist or inside the deny list is refused
 and audited; deny rules win over allow rules. IP literals are canonicalized,
