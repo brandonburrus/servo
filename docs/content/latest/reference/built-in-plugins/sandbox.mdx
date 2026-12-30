@@ -6,8 +6,8 @@ order: 40
 
 `sandbox` is the base sandbox plugin. Its first executor is `macos`, which runs
 each command under `/usr/bin/sandbox-exec` with a generated Seatbelt profile,
-and is the default executor on macOS. Its second is [`linux`](#the-linux-executor), which
-you turn on. The rest of this page is about `macos` unless it says otherwise.
+and is the default executor on macOS. Its second is [`linux`](#the-linux-executor),
+the default on Linux where bubblewrap can run. The rest of this page is about `macos` unless it says otherwise.
 
 ## Contributions
 
@@ -536,8 +536,12 @@ session was granted. File entries do not hold for hosted commands.
 `sandbox.mode: "linux"` runs each command under
 [bubblewrap](https://github.com/containers/bubblewrap), with the same writable, protected,
 and closed paths as `macos`. It needs `bwrap` in `/usr/bin`, `/bin`, `/usr/local/bin`, or
-`/run/current-system/sw/bin`. Startup fails with the reason when it is not installed or the
-system does not let it make a sandbox.
+`/run/current-system/sw/bin`.
+
+When it is not installed, or the system does not let it make a sandbox, the default mode is
+`none`. A session then starts with a warning that has the reason, and
+[`servo doctor`](/reference/commands/doctor/) shows the fix. With `mode: "linux"` in your
+configuration, startup fails instead.
 
 | | What a command has |
 |---|---|
@@ -551,13 +555,19 @@ A file rule that matches more than 1,000 files is refused at startup.
 
 Limits:
 
-- A blocked command is not offered a rerun.
+- What a command was refused is read from its output: "Read-only file system" and `EROFS`
+  with a path, or a closed path that it could not read. A command whose messages are hidden
+  or in another language is not offered a rerun.
+- A grant needs a folder that exists. A command that has to make one is only offered a run
+  without the sandbox.
 - With `off` or `allowlist`, what a command leaves running has no network once the command
   ends.
 - A new `.servo.json`, git hook folder, or git config that did not exist when the command
   started is not blocked. The session shows a warning that names the file.
 - Git repositories and project files are looked for in the first 5,000 folders of the
   project, without `node_modules`.
+- When a file rule closes a file that Git tracks, `git status` shows it as changed and
+  `git add --all` fails.
 - 32-bit programs do not run.
 - If root runs Servo, a command reads what root can read, except the closed paths.
 

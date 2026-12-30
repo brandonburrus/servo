@@ -206,6 +206,99 @@ pub fn command(cwd: &Path, base_url: &str) -> Command {
     command_for("servo", cwd, base_url)
 }
 
+/// The `sandbox.mode` that holds commands on this system.
+pub const SANDBOX: &str = if cfg!(target_os = "macos") {
+    "macos"
+} else {
+    "linux"
+};
+
+/// A folder that a command in the sandbox cannot write in, and that a grant can open: outside
+/// of the project, of the test's own home, and of the temporary folders.
+///
+/// # Panics
+///
+/// If it cannot be made.
+#[must_use]
+pub fn outside() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        return PathBuf::from("/Users/Shared");
+    }
+    let home = std::env::var_os("HOME").expect("a home");
+    let folder = PathBuf::from(home).join(".servo-e2e");
+    std::fs::create_dir_all(&folder).expect("a folder outside");
+    folder.canonicalize().expect("a folder outside")
+}
+
+/// Whether Servo holds commands in a sandbox here when nobody chose one. A test of what the
+/// sandbox does passes without trying where there is none, unless `SERVO_TEST_BUBBLEWRAP`
+/// says that there has to be one.
+///
+/// # Panics
+///
+/// If there has to be one and is not.
+#[must_use]
+pub fn has_sandbox() -> bool {
+    static HAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HAS.get_or_init(|| {
+        let status = command(&std::env::temp_dir(), "")
+            .args(["sandbox", "status"])
+            .output()
+            .expect("servo runs");
+        let has = String::from_utf8_lossy(&status.stdout).contains("containment: sandboxed");
+        let has_to = std::env::var_os("SERVO_TEST_BUBBLEWRAP").is_some();
+        assert!(has || !has_to, "the sandbox has to run here: {status:?}");
+        has
+    })
+}
+
+/// Written by a command into a file for [`process_of`]: who it is, also when commands count
+/// their processes apart. Only Linux says where it counts.
+pub const WHO: &str = "$$ $(readlink /proc/self/ns/pid)";
+
+/// The process that wrote [`WHO`] or its id alone in `file`, as this computer counts, while it
+/// runs in the folder of `file`.
+///
+/// In the Linux sandbox a command has a count of its own, so the number in the file is one
+/// of another process here, or of none.
+#[must_use]
+pub fn process_of(file: &Path) -> Option<u32> {
+    let written = std::fs::read_to_string(file).ok()?;
+    let mut written = written.split_whitespace();
+    let id: u32 = written.next()?.parse().ok()?;
+    let counted_in = written.next();
+    if cfg!(target_os = "linux") {
+        let folder = std::fs::metadata(file.parent()?).ok()?;
+        return std::fs::read_dir("/proc")
+            .ok()?
+            .flatten()
+            .filter_map(|process| process.file_name().to_str()?.parse().ok())
+            .find(|pid| {
+                let place = std::fs::read_link(format!("/proc/{pid}/ns/pid")).ok();
+                let place = place.as_deref().and_then(Path::to_str);
+                (counted_in.is_none() || counted_in == place) && is_in(*pid, id, &folder)
+            });
+    }
+    let asked = Command::new("kill")
+        .args(["-0", &id.to_string()])
+        .stderr(Stdio::null())
+        .status();
+    asked.is_ok_and(|asked| asked.success()).then_some(id)
+}
+
+/// Whether the process `pid` counts itself as `written`, and works in `folder`.
+fn is_in(pid: u32, written: u32, folder: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+    let own = status
+        .lines()
+        .find_map(|line| line.strip_prefix("NSpid:"))
+        .and_then(|ids| ids.split_whitespace().last()?.parse().ok());
+    own == Some(written)
+        && std::fs::metadata(format!("/proc/{pid}/cwd"))
+            .is_ok_and(|cwd| (cwd.dev(), cwd.ino()) == (folder.dev(), folder.ino()))
+}
+
 /// A command for the named binary, for a test that needs the fixture build.
 pub fn command_for(name: &str, cwd: &Path, base_url: &str) -> Command {
     let bin = binary(name);

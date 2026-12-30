@@ -383,10 +383,12 @@ fn the_read_only_list_is_the_real_tools_and_can_be_turned_off() {
 
 /// The sandbox keeps a repository's configuration from every command, also the one
 /// a linked worktree shares, so `git` can be read from without a question.
-#[cfg(target_os = "macos")]
 #[test]
 fn git_reads_without_a_question_where_the_sandbox_keeps_its_configuration() {
-    let config = json!({"sandbox": {"mode": "macos"}, "permissions": {"mode": "manual"}});
+    if !harness::has_sandbox() {
+        return;
+    }
+    let config = json!({"sandbox": {"mode": harness::SANDBOX}, "permissions": {"mode": "manual"}});
     let commands = [
         "git status --short",
         "git log --oneline | head -1",
@@ -899,9 +901,11 @@ fn a_child_session_is_held_to_its_parents_permissions() {
 }
 
 /// The sandbox guards the home folder by itself, whatever the check made of the line.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_sandboxed_command_cannot_harm_the_home_folder_from_a_script() {
+    if !harness::has_sandbox() {
+        return;
+    }
     let world = World::new(
         &json!({"permissions": {
             "mode": "all",
@@ -1029,9 +1033,11 @@ fn a_command_in_the_linux_sandbox_reaches_what_the_config_lists() {
 }
 
 /// The sandbox holds a file entry for what no line shows.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_sandboxed_command_cannot_touch_a_guarded_file_from_a_script() {
+    if !harness::has_sandbox() {
+        return;
+    }
     let world = World::new(
         &json!({"permissions": {
             "commands": {},

@@ -190,7 +190,7 @@ end a run.
 | Your agent is not in `/agents list` | Servo could not use the settings at the top of the file. For `reviewer.md`, run `/agents start --agent reviewer test`, and the answer says what is wrong. A project's agents also stay out until you trust the project. |
 | `no agent definition is called ...` | Servo goes by the `name` setting and ignores what the file is called. The message lists the names it knows. |
 | `... asks for the model sonnet, which has no provider` | Add the short name to `agents.models`, or write `provider/model` in the file. |
-| A read-only agent is refused | Nothing on this system can enforce it, which is the case on Linux. See [Take away write access](/docs/use/agents/#take-away-write-access). |
+| A read-only agent is refused | There is no sandbox to enforce it, which is the case on Linux without bubblewrap. See [Take away write access](/docs/use/agents/#take-away-write-access). |
 | The model never picks your agent | Say in the description when to use it, or ask for it by name. |
 
 ## Recap

@@ -502,7 +502,7 @@ outside. A message with terms is refused as `busy` while anything is at work. Th
 
 - **The model cannot make one alone.** The sandbox keeps commands from writing to Servo's home and the folders of
   launchd and systemd, also when the workspace holds them, and `automation propose` asks the owner.
-- **Without a sandbox, as on Linux where the owner has not turned it on, that is not so.** A command there can write these
+- **Without a sandbox, as on Linux where bubblewrap cannot run, that is not so.** A command there can write these
   files, turn an automation on, or install a service of its own, as it can do anything else that the
   owner can. What is left is that the owner sees each run in the lists. The docs say this before
   they say how to turn one on there.

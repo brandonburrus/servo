@@ -11,21 +11,25 @@ use tempfile::TempDir;
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 
-const CHECK_IDS: [&str; 10] = [
+const CHECK_IDS: [&str; 11] = [
     "install",
     "config",
     "plugins",
     "credentials",
     "trust",
     "permissions",
+    "sandbox",
     "terminal",
     "git",
     "storage",
     "log",
 ];
 
-const CLEAN_STATUSES: [&str; 10] = [
-    "pass", "pass", "pass", "pass", "skip", "pass", "pass", "pass", "pass", "pass",
+/// So that a computer that cannot run the sandbox is clean too.
+const NO_SANDBOX: &[&str] = &["-c", "sandbox.mode=none"];
+
+const CLEAN_STATUSES: [&str; 11] = [
+    "pass", "pass", "pass", "pass", "skip", "pass", "pass", "pass", "pass", "pass", "pass",
 ];
 
 fn run(cwd: &Path, mock: &Mock, args: &[&str], env: &[(&str, &str)]) -> Output {
@@ -77,7 +81,12 @@ fn human_output_reports_checks_in_order_and_leaves_a_clean_environment_passing()
     let mock = Mock::start(Vec::new());
     let version = version_line(scratch.path(), &mock);
 
-    let output = run(scratch.path(), &mock, &["doctor"], &[]);
+    let output = run(
+        scratch.path(),
+        &mock,
+        &[NO_SANDBOX, &["doctor"]].concat(),
+        &[],
+    );
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(stderr(&output).is_empty());
     let human = stdout(&output);
@@ -106,7 +115,12 @@ fn json_output_has_the_versioned_fixed_schema() {
     let mock = Mock::start(Vec::new());
     let version = version_line(scratch.path(), &mock);
 
-    let output = run(scratch.path(), &mock, &["doctor", "--json"], &[]);
+    let output = run(
+        scratch.path(),
+        &mock,
+        &[NO_SANDBOX, &["doctor", "--json"]].concat(),
+        &[],
+    );
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(stderr(&output).is_empty());
     let text = stdout(&output);
@@ -265,7 +279,12 @@ fn doctor_is_read_only_and_does_not_create_logs_or_sessions() {
     let sentinel_text = "existing log line\n";
     std::fs::write(&sentinel, sentinel_text).expect("existing log");
 
-    let output = run(scratch.path(), &mock, &["doctor", "--json"], &[]);
+    let output = run(
+        scratch.path(),
+        &mock,
+        &[NO_SANDBOX, &["doctor", "--json"]].concat(),
+        &[],
+    );
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let report: Value = serde_json::from_str(&stdout(&output)).expect("json report");
     let log = report["checks"]

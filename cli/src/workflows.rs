@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::args::Fail;
 use async_trait::async_trait;
 use servo_agent_core::{
-    MACOS_SANDBOX_MODE, PluginSettings, ProjectContent, Sources, TrustStore, default_sandbox_mode,
-    plugin_config,
+    DEFAULT_SANDBOX_MODE, PluginSettings, ProjectContent, Sources, TrustStore,
+    default_sandbox_mode, plugin_config,
 };
 use servo_agent_plugin_agents::PLUGIN_ID as AGENTS;
 use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload_from};
@@ -220,8 +220,7 @@ impl WorkflowHost for Steps {
 
     fn sandbox(&self) -> Option<&str> {
         let mode = default_sandbox_mode();
-        // The only one that a build of Servo has by itself.
-        (mode == MACOS_SANDBOX_MODE).then_some(mode)
+        (mode != DEFAULT_SANDBOX_MODE).then_some(mode)
     }
 
     fn turn_sandbox_on(&self) -> Result<()> {

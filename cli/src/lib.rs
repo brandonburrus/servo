@@ -115,6 +115,8 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
 /// serves its session itself.
 #[doc(hidden)]
 pub fn run_in_process(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
+    #[cfg(target_os = "linux")]
+    servo_agent_core::check_linux_sandbox(|| servo_agent_plugin_sandbox::missing().is_none());
     plugins::install(program, plugins);
     dispatch(program, std::env::args_os())
 }

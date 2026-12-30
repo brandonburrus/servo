@@ -94,6 +94,75 @@ const OF_RUN: [&str; 7] = [
 /// The folders that a view starts without what the system has in them.
 const REPLACED: [&str; 2] = ["/run", "/tmp"];
 
+fn has_only_sockets(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|entries| {
+        entries.flatten().all(|entry| {
+            let kind = entry.file_type();
+            kind.is_ok_and(|kind| std::os::unix::fs::FileTypeExt::is_socket(&kind))
+        })
+    })
+}
+
+/// The file in which git keeps many refs together.
+const PACKED_REFS: &str = "packed-refs";
+
+/// Whether `path` is below one of the folders replaced, so that the view has to name it.
+fn is_replaced(path: &Path) -> bool {
+    REPLACED
+        .iter()
+        .any(|folder| path.starts_with(folder) && path != Path::new(folder))
+}
+
+fn is_git_directory(folder: &Path) -> bool {
+    folder.join("HEAD").is_file() && folder.join("objects").is_dir()
+}
+
+/// The git directory of the checkout that `folder` is in.
+fn git_directory_around(folder: &Path) -> Option<PathBuf> {
+    let checkout = folder
+        .ancestors()
+        .find(|folder| folder.join(".git").exists())?;
+    let own = checkout.join(".git");
+    if own.is_dir() {
+        return Some(own);
+    }
+    let pointer = std::fs::read_to_string(&own).ok()?;
+    let entry = normalized(&checkout.join(pointer.strip_prefix("gitdir:")?.trim()));
+    // The file is only a claim, which the repository has to confirm.
+    let points_back = std::fs::read_to_string(entry.join("gitdir")).ok()?;
+    (normalized(Path::new(points_back.trim())) == own).then_some(entry)
+}
+
+/// The folders of the repository whose git directory `path` is in: that directory, and each
+/// checkout below a folder replaced.
+fn repository_of(path: &Path) -> Vec<PathBuf> {
+    let mut above = path.ancestors();
+    let Some(shared) = above.find(|folder| is_replaced(folder) && is_git_directory(folder)) else {
+        return Vec::new();
+    };
+    let mut folders = vec![shared.to_path_buf()];
+    if let (true, Some(main)) = (shared.ends_with(".git"), shared.parent()) {
+        folders.push(main.to_path_buf());
+    }
+    for entry in names_in(&shared.join("worktrees")) {
+        let entry = shared.join("worktrees").join(entry);
+        let Ok(pointer) = std::fs::read_to_string(entry.join("gitdir")) else {
+            continue;
+        };
+        let pointer = PathBuf::from(pointer.trim());
+        // A command can write the entry, but not what the checkout says of itself.
+        let points_back = std::fs::read_to_string(&pointer).is_ok_and(|text| {
+            text.strip_prefix("gitdir:")
+                .is_some_and(|own| normalized(Path::new(own.trim())) == entry)
+        });
+        if let (true, Some(checkout)) = (points_back, pointer.parent()) {
+            folders.push(normalized(checkout));
+        }
+    }
+    folders.retain(|folder| is_replaced(folder));
+    folders
+}
+
 /// What a view does with a path and all below it. At the same path, the later one here wins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Kind {
@@ -125,6 +194,7 @@ impl View {
         spec: &SpawnSpec,
         own_state: Option<&Path>,
         online: bool,
+        granted: &[PathBuf],
     ) -> Self {
         let of_session = layout
             .own_session
@@ -146,7 +216,7 @@ impl View {
         let known = layout.own_session.iter().chain(&layout.readable);
         let known = known.chain(&layout.write_denied);
         for path in known.chain([&normalized(&spec.cwd)]) {
-            if REPLACED.iter().any(|folder| path.starts_with(folder)) {
+            if is_replaced(path) {
                 view.set(path, Kind::Shown);
             }
         }
@@ -154,6 +224,20 @@ impl View {
         for path in &layout.writable {
             if Some(path) != cache && !layout.scratch.contains(path) {
                 view.set(path, Kind::Open);
+            }
+        }
+        let is_packed = |path: &&PathBuf| path.file_name().is_some_and(|name| name == PACKED_REFS);
+        for path in granted.iter().filter(|path| !is_packed(path)) {
+            view.set(path, Kind::Open);
+        }
+        for path in granted.iter().filter(is_packed) {
+            view.open_packed_refs(path);
+        }
+        // Git needs more of a repository than the folder of the command and what can be written.
+        let around = git_directory_around(&normalized(&spec.cwd));
+        for path in layout.writable.iter().chain(granted).chain(&around) {
+            for folder in repository_of(path) {
+                view.set(&folder, Kind::Shown);
             }
         }
         for path in &layout.write_denied {
@@ -195,6 +279,32 @@ impl View {
             view.pass(&normalized(Path::new(socket)), Kind::Fixed);
         }
         view
+    }
+
+    /// Keep the writable folders above `path` where they are. A rule goes by the path, so a
+    /// file would be free once a command had moved a folder that it is in.
+    pub(super) fn keep_above(&mut self, path: &Path) {
+        for folder in path.ancestors().skip(1) {
+            if self.places.contains_key(folder) || self.nearest(folder) != Some(Kind::Open) {
+                return;
+            }
+            self.set(folder, Kind::Open);
+        }
+    }
+
+    /// Let git replace `file`, the packed refs of a repository. It does that with files of other
+    /// names beside it, so the folder is open, and closed again is all else in it.
+    fn open_packed_refs(&mut self, file: &Path) {
+        let Some(shared) = file.parent().filter(|folder| is_git_directory(folder)) else {
+            return;
+        };
+        self.set(shared, Kind::Open);
+        for name in names_in(shared) {
+            let beside = shared.join(&name);
+            if !name.starts_with(PACKED_REFS) && !self.places.contains_key(&beside) {
+                self.set(&beside, Kind::Fixed);
+            }
+        }
     }
 
     /// The view of a command that can read `only` that, and write only its temporary files.
@@ -263,16 +373,31 @@ impl View {
             .copied()
     }
 
+    /// Whether a write to `path` fails because of the view, and not of the system.
+    pub(super) fn keeps_from_writing(&self, path: &Path) -> bool {
+        // These are the command's own.
+        let own = ["/tmp", "/run", "/dev", "/proc"];
+        match self.nearest(path) {
+            Some(kind) => kind != Kind::Open,
+            None => !own.iter().any(|folder| path.starts_with(folder)),
+        }
+    }
+
     /// Cover each of these sockets that a command could reach. That a file can only be read
     /// keeps nobody from connecting to it.
+    ///
+    /// A folder with nothing but sockets is closed whole: one that goes away before bubblewrap
+    /// covers it would keep the command from starting.
     pub(super) fn cover_sockets(&mut self, sockets: &[PathBuf]) {
         for socket in sockets {
             let named = normalized(socket);
             let own = self.scratch.iter().any(|folder| named.starts_with(folder));
-            let gone = REPLACED.iter().any(|folder| named.starts_with(folder))
-                && self.nearest(&named).is_none();
+            let gone = is_replaced(&named) && self.nearest(&named).is_none();
             if !own && !gone && self.has(&named) && !self.through.contains_key(&named) {
-                self.set(&named, Kind::Closed);
+                let folder = named.parent().filter(|folder| {
+                    self.nearest(folder) != Some(Kind::Open) && has_only_sockets(folder)
+                });
+                self.set(folder.unwrap_or(&named), Kind::Closed);
             }
         }
     }

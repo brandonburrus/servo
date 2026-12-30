@@ -135,8 +135,10 @@ A new one is added here, with what it protects:
 - **Trust is asked about in a repository that brings nothing to trust**, where a yes gives nothing new any power.
 - **The trust question does not say what changed**, except in a linked worktree, so the owner cannot tell a new hook from a new skill.
 - **Only the questions about commands can be turned off for good.** The others have no setting for it.
-- **Only macOS has a sandbox by default.** On Linux the owner can [turn one on](tech/executors.md#linux-containment).
-  Making it the default is planned (`F39`). Until then, Linux has few questions and little protection.
+- **Some Linux systems cannot run the sandbox.** It needs [bubblewrap](tech/executors.md#linux-containment), which Servo does not bring, and Ubuntu 24.04
+  has to be told once to allow it. Where it cannot run, Servo starts without a sandbox, says so at each start, and names the fix in `servo doctor`.
+  There the owner has few questions and little protection.
+- **The Linux sandbox does not hold a protected name that nothing has yet**, such as a new `.servo.json`. Servo warns when a command made one in the project.
 
 ## What the owner still carries
 

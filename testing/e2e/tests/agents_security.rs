@@ -362,7 +362,8 @@ fn an_agent_started_from_another_directory_works_in_its_sessions_own() {
         to("dig here", runs("pwd")),
         to("dig here", says("dug")),
     ]);
-    workspace.succeeds(&mock, &["run", "lead the work"]);
+    // With no sandbox, in which a folder beside a project in `/tmp` is not there.
+    workspace.succeeds(&mock, &["-c", "sandbox.mode=none", "run", "lead the work"]);
     let result = tool_result(&mock.requests_to("lead the work")[1]);
     assert!(
         result.contains("no agent definition is called foreign, and there are no others\ncode 2\n"),

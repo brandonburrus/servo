@@ -9,7 +9,7 @@ use servo_agent_sdk::{
 };
 
 use crate::caches::Caches;
-use crate::layout::is_shared_temp;
+use crate::layout::{Layout, is_shared_temp};
 
 /// The operation of a refusal the egress broker made, whose target is
 /// `host:port`. The kernel has no such operation.
@@ -33,6 +33,25 @@ pub(crate) struct Rules<'a> {
     pub home: Option<&'a Path>,
     pub caches: &'a Caches,
     pub policy: &'a NetworkPolicy,
+}
+
+impl<'a> Rules<'a> {
+    pub(crate) fn new(
+        layout: &'a Layout,
+        home: Option<&'a Path>,
+        policy: &'a NetworkPolicy,
+    ) -> Self {
+        Self {
+            writable: &layout.writable,
+            protected: &layout.protected,
+            write_denied: &layout.write_denied,
+            write_denied_entries: &layout.write_denied_entries,
+            read_deny: &layout.read_deny,
+            home,
+            caches: &layout.caches,
+            policy,
+        }
+    }
 }
 
 /// The grant that answers every one of `denials`, or `None` when any of them
