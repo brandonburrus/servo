@@ -59,7 +59,7 @@ impl Reach {
             return Err(Refused::By(BrowserRefusal::Denied));
         }
         let service = |name: &&str| HostPort::parse(name).is_some_and(|it| it.matches(host, port));
-        if OF_CHROMIUM.iter().any(|name| service(name)) {
+        if OF_CHROMIUM.iter().any(service) {
             return Err(Refused::By(BrowserRefusal::Chromium));
         }
         let own = own_address(host);

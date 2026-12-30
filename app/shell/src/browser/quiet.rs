@@ -40,20 +40,22 @@ pub const FEATURES: &[&str] = &[
     "AimServerRequestOnIdentityChangeEnabled",
     "AimServerRequestOnStartupEnabled",
     "AimUrlNavigationFetchEnabled",
-    // A model on this computer. A few minutes after its start Chromium runs a process that measures
-    // whether the computer is fast enough for one, and would then fetch it.
+    // A model on this computer. Three minutes after its start Chromium runs a process that measures
+    // whether the computer is fast enough for one (`LogOnDeviceMetricsOnStartup`), and would then fetch it.
     "AIPromptAPI",
     "AIProofreadingAPI",
     "AIRewriterAPI",
     "AISummarizationAPI",
     "AIWriterAPI",
+    "LogOnDeviceMetricsOnStartup",
+    "OnDeviceAiDefaultEnabled",
+    "OnDeviceModelBackgroundDownload",
+    "OnDeviceModelFetchPerformanceClassEveryStartup",
     "OnDeviceModelPerformanceParams",
     "OptimizationGuideManifestBroker",
+    "OptimizationGuideModelExecution",
     "OptimizationGuideOnDeviceModel",
     "TranslationAPI",
-    "kOnDeviceModelBackgroundDownload",
-    "kOnDeviceModelFetchPerformanceClassEveryStartup",
-    "kOnDeviceModelPerformanceParams",
 ];
 
 /// What holds for all of Chromium.
@@ -67,7 +69,7 @@ pub fn of_all() -> Vec<(&'static str, Value)> {
         ),
         (
             "optimization_guide.on_device_foundational_model_user_settings",
-            json!(1),
+            json!(false),
         ),
     ]
 }

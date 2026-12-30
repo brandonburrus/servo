@@ -98,7 +98,7 @@ async fn pass(app: &App, client: TcpStream) -> std::io::Result<()> {
         // One that only says to go on comes before the real one.
         while let Some(lines) = head(&mut from_server).await? {
             to_client.write_all(&answered(&lines)).await?;
-            if !lines[0].get(9).is_some_and(|digit| *digit == b'1') {
+            if lines[0].get(9).is_none_or(|digit| *digit != b'1') {
                 copy(&mut from_server, &mut to_client).await?;
                 break;
             }

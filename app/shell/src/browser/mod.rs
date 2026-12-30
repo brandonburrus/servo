@@ -55,7 +55,7 @@ pub struct Proxy {
 pub struct Open {
     tab: String,
     address: String,
-    /// The folder of its cookies and sign-ins below `~/.servo/browser`.
+    /// The folder of its cookies and sign-ins below `~/.servo/browser/chromium`.
     profile: String,
     /// By which the proxy knows the profile.
     password: String,
@@ -171,7 +171,7 @@ pub async fn browser_start(
         .path()
         .home_dir()
         .map_err(|error| error.to_string())?
-        .join(".servo/browser");
+        .join(".servo/browser/chromium");
     let (done, answer) = std::sync::mpsc::channel();
     on_main(&app, move || {
         let _ = done.send(chromium::start(&data, &proxy.address, heard));

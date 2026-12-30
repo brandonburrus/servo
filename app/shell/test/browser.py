@@ -153,11 +153,36 @@ class App:
         answer = self.cdp(tab, "Runtime.evaluate", expression=text, returnByValue=True, awaitPromise=True)
         return answer.get("result", {}).get("value")
 
+    def becomes(self, tab: str, text: str, wanted: object, seconds: float = 20) -> bool:
+        """Whether a script gives what is wanted, now or soon."""
+        until = time.monotonic() + seconds
+        while (got := self.script(tab, text)) != wanted:
+            if time.monotonic() > until:
+                print(f"     {text} is {got!r}")
+                return False
+            time.sleep(0.3)
+        return True
+
     def children(self) -> list[str]:
         """The commands of Chromium's processes."""
         out = subprocess.run(["ps", "-axo", "ppid=,command="], capture_output=True, text=True, check=True).stdout
         rows = (line.strip().split(maxsplit=1) for line in out.splitlines())
         return [it[1] for it in rows if len(it) == 2 and it[0] == str(self.process.pid)]
+
+
+def give_a_keychain(home: Path) -> None:
+    """Chromium keeps the key of its cookies there, and without one macOS asks and everything waits."""
+    (home / "Library/Keychains").mkdir(parents=True)
+    (home / "Library/Preferences").mkdir()
+    path = str(home / "Library/Keychains/login.keychain-db")
+    for words in (
+        ["create-keychain", "-p", "test", path],
+        ["default-keychain", "-d", "user", "-s", path],
+        ["list-keychains", "-d", "user", "-s", path],
+        ["unlock-keychain", "-p", "test", path],
+        ["set-keychain-settings", path],
+    ):
+        subprocess.run(["security", *words], check=True, env={"HOME": str(home), "PATH": "/usr/bin:/bin"})
 
 
 def main() -> None:
@@ -166,6 +191,7 @@ def main() -> None:
     began = time.monotonic()
     Proxy.own = serve(Site)
     home = Path(tempfile.mkdtemp()).resolve()
+    give_a_keychain(home)
     app = App(path, home)
     app.say(do="start", proxy={"address": serve(Proxy)})
     started = app.wait(lambda it: it.get("did") == "start", 40)
@@ -173,20 +199,21 @@ def main() -> None:
 
     page = f"http://{Proxy.own}/"
     check("a tab opens", app.open("a", page, "one"))
-    time.sleep(2)
-    check("its page is there", app.script("a", "document.title") == "The page")
+    is_there = app.becomes("a", "document.title", "The page", 40)
+    check("its page is there", is_there)
+    if not is_there:
+        print("     ", app.script("a", "location.href + ' ' + document.body?.innerText"), Proxy.profiles, Proxy.others)
     middle = "(() => { const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()"
     x, y = app.script("a", middle) or (0, 0)
     for kind in ("mousePressed", "mouseReleased"):
         app.cdp("a", "Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
-    check("a click through the protocol is a real one", app.script("a", "document.title") == "pressed true")
+    check("a click through the protocol is a real one", app.becomes("a", "document.title", "pressed true", 5))
     check("and is not taken for the owner's", not app.wait(lambda it: "touched" in it, 0.5))
     size = app.script("a", "[innerWidth, innerHeight]")
     check(f"it is as large as its place: {size}", size == [450, 560])
 
     check("a tab of another profile opens", app.open("b", page, "two", shown=False))
-    time.sleep(1)
-    check("profiles have cookies of their own", app.script("b", "document.cookie") == "who=two-key")
+    check("profiles have cookies of their own", app.becomes("b", "document.cookie", "who=two-key"))
     check("and passwords of their own", Proxy.profiles == {"one-key", "two-key"})
     app.script("b", "window.open('/other')")
     app.cdp("b", "Runtime.evaluate", expression="window.open('/other')", userGesture=True)
@@ -205,7 +232,7 @@ def main() -> None:
     while time.monotonic() - began < seconds:
         seen |= {it for it in app.children() if "on_device_model" in it}
         time.sleep(3)
-    log = home / ".servo/browser/chromium.log"
+    log = home / ".servo/browser/chromium/chromium.log"
     text = log.read_text(errors="replace") if log.exists() else ""
     check(f"no model of Chromium's own was started: {seen}", not seen and "on_device_model" not in text)
     others = [it for it in Proxy.others if "no-such-name.example" not in it[1]]
