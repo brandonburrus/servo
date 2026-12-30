@@ -11,7 +11,7 @@ import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
 import { endedAs, printed } from "../model/said";
 import { output, spelled } from "../model/seen";
 import { clock, ended, type Part, sentence, took } from "../model/words";
-import { Picture, StoredPicture } from "./Attached";
+import { Picture, Shots, StoredPicture } from "./Attached";
 import { FullOutputDialog } from "./FullOutputDialog";
 import { FixCard } from "./FixCard";
 import { Icon, Ui, WorkIcon } from "./icons";
@@ -79,6 +79,10 @@ const nameOf = (it: Servo.Block): string =>
   : spelled(it.text);
 const isBad = (it: Servo.Block) =>
   (it.kind === "command" || it.kind === "shell") && (it.ran === "failed" || it.ran === "refused");
+
+/** The pictures that it took. */
+const Taken = ({ block, at }: { block: Servo.Block; at: Conversation }) =>
+  block.kind === "command" && block.pictures?.length ? <Shots files={block.pictures} name={nameOf(block)} pictures={at.pictures} /> : null;
 
 /** What a block has more to show of. */
 function Inside({ block, level, at }: { block: Servo.Block; level: Servo.CommandLevel; at: Conversation }): ReactNode {
@@ -184,6 +188,7 @@ function FoldRow({ row, inside, at }: { row: Folded; inside: Blocked[]; at: Conv
                 {can ? (
                   <button type="button" className="kidb" aria-expanded={it.isOpen} onClick={() => at.transcript.toggle(it.id)}>{line}</button>
                 ) : <div className="kidb">{line}</div>}
+                <Taken block={block} at={at} />
                 {can && <Grow show={it.isOpen}><div className="more" style={{ paddingTop: 6 }}><Inside block={block} level={level} at={at} /></div></Grow>}
               </div>
             );
@@ -400,7 +405,7 @@ export const RowView = memo(
               isOpen={can ? row.isOpen : null} isBad={isBad(block)} press={() => at.transcript.toggle(row.id)}
             />
             {line && !row.isOpen && !row.isFold && level !== "description" && <code className="cmd cut line1">{line}</code>}
-            {can && <Grow show={row.isOpen}><div style={{ padding: "8px 0 0 20px" }}><Inside block={block} level={level} at={at} /></div></Grow>}
+            {can && <Grow show={row.isOpen}><div style={{ padding: "8px 0 0 20px" }}><Taken block={block} at={at} /><Inside block={block} level={level} at={at} /></div></Grow>}
           </div>
         );
       }

@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
+import { daysOld, isOld } from "./browser/age";
 import { type Range, hasHidden, short, spelled, spelledWith } from "./seen";
-import { capital, sentence } from "./words";
+import { capital, sentence, sized } from "./words";
 
 export interface Choice {
   kind: "no" | "always" | "session" | "once";
@@ -36,6 +37,8 @@ export interface Ask {
   command?: string;
   page?: string;
   warning?: string;
+  /** What is wrong with the browser that it is about. */
+  old?: string;
   /** The parts of `command` or `page` that deserve a second look. */
   marks: Range[];
   /** From left to right. `No` is first. */
@@ -258,14 +261,15 @@ function grant(
     case "listen": return listens(it, request, call, lasting);
     case "site": {
       const ask = empty(it.order, `Open ${spelled(request.site)}?`);
-      ask.command = spelled(request.address);
+      ask.page = spelled(request.address);
       ask.reasons = ["Servo can read, click and type there. What it reads goes to your model."];
+      if (isOld()) ask.old = `The browser is ${daysOld()} days old. Security holes fixed since then are still open in it.`;
       ask.choices = lasting;
       return ask;
     }
     case "script": {
       const ask = empty(it.order, `Run a script on ${spelled(request.site)}?`);
-      ask.command = spelled(request.script);
+      ask.page = spelled(request.script);
       ask.reasons = ["It can do there whatever you can do on the page, with your sign-ins."];
       ask.choices = [no, once];
       return ask;
@@ -273,9 +277,20 @@ function grant(
     case "upload": {
       const { files } = request;
       const ask = empty(it.order, `Give ${files.length === 1 ? "a file" : `${files.length} files`} to ${spelled(request.site)}?`);
-      ask.command = files.map((file) => spelled(short(file))).join("\n");
+      ask.page = files.map((file) => spelled(short(file))).join("\n");
       ask.reasons = ["The site can keep what it is given."];
       ask.choices = [no, once];
+      return ask;
+    }
+    case "download": {
+      const { size } = request;
+      const ask = empty(it.order, `Download ${spelled(request.name)}?`);
+      ask.page = spelled(request.address);
+      ask.reasons = [
+        `${size == null ? "From" : `${sized(size)} from`} ${spelled(request.site)}. It goes into this session’s own folder, marked as downloaded.`,
+        ...(size == null ? ["Its size isn’t known, and Servo stops at 500 MB."] : []),
+      ];
+      ask.choices = [no, { ...once, name: "Allow" }];
       return ask;
     }
     default: {

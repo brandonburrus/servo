@@ -101,6 +101,8 @@ function noPages() {
     "Page.getNavigationHistory": { currentIndex: 0, entries: [{ id: 1, url: "about:blank" }] },
     "Page.getLayoutMetrics": { cssVisualViewport: box, cssLayoutViewport: box, cssContentSize: box },
     "Page.navigate": { frameId: "f", loaderId: "m" },
+    "DOMSnapshot.captureSnapshot": { documents: [], strings: [] },
+    "Accessibility.getFullAXTree": { nodes: [] },
     "Page.captureScreenshot": { data: pixel },
     "Runtime.evaluate": { result: { type: "undefined" } },
     "Runtime.callFunctionOn": { result: { type: "undefined" } },
@@ -113,6 +115,12 @@ function noPages() {
         for (const one of all) {
           const { id, method, params } = JSON.parse(one) as { id: number; method: string; params?: { url?: string } };
           const says = (message: object) => queueMicrotask(() => heard({ said: { tab, message: JSON.stringify(message) } }));
+          if (method === "Page.navigate" && params!.url!.endsWith(".zip")) {
+            says({ method: "Page.downloadWillBegin", params: { frameId: "f", guid: "g", url: params!.url, suggestedFilename: "invoices-2026.zip" } });
+            queueMicrotask(() => heard({ gives: { tab, id: 1, name: "invoices-2026.zip", address: params!.url, size: 48e6 } }));
+            says({ id, result: { frameId: "f", errorText: "net::ERR_ABORTED" } });
+            continue;
+          }
           if (method === "Page.navigate") {
             const frame = { id: "f", loaderId: "m", url: params!.url, securityOrigin: "", mimeType: "text/html" };
             says({ method: "Page.frameNavigated", params: { frame, type: "Navigation" } });
@@ -120,6 +128,13 @@ function noPages() {
           }
           says({ id, result: answers[method] ?? {} });
         }
+      },
+      /** Half of the file comes by itself, and the rest once the test calls `comes`. */
+      take: (tab: string, id: number, isTaken: boolean) => {
+        const writes = (got: number, is: string) => heard({ writes: { tab, id, got, size: 48e6, is, file: "d1" } });
+        if (!isTaken) return writes(0, "stopped");
+        writes(12e6, "loading");
+        Object.assign(window, { comes: () => writes(48e6, "done") });
       },
       /** Where the page is drawn, over the app. */
       place: (_: string, place: object) => Object.assign(window, { places: [...((window as never as { places?: object[] }).places ?? []), place] }), close: () => {},
@@ -147,8 +162,6 @@ export class Shell {
   look: Look = { glass: true, lights: "monotone", theme: "system" };
   /** The windows of the app, which all hear of a change of its look. */
   windows: Shell[] = [this];
-  /** The window that this one says things to: the panel over other apps, or the window that it belongs to. */
-  other: Shell | null = null;
   /** What the item in the menu bar shows. */
   bar = "";
   /** What the owner picks in a dialog of the system. */
@@ -319,7 +332,11 @@ export class Shell {
       case "look": return this.look;
       case "prefer": return this.prefers(args.change);
       case "fonts": return { text: ["Helvetica"], code: ["Menlo"] };
-      case "pass_on": return this.other?.emit("told", args.said);
+      case "pass_on": {
+        const [main, ...others] = this.windows;
+        for (const it of this === main ? others : [main!]) it.emit("told", args.said);
+        return;
+      }
       case "menu_bar": return void (this.bar = `${args.needs || ""}${args.isWorking ? " working" : ""}`.trim());
       case "quick_open": return this.emit("opens", "quick");
       case "quick_key": return this.takes(args.key);
