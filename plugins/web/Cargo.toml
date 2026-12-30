@@ -7,6 +7,8 @@ rust-version.workspace = true
 authors.workspace = true
 repository.workspace = true
 publish = true
+# A link to what `npm run build` makes in app/page, which a published crate does not have yet.
+exclude = ["/page"]
 license = "FSL-1.1-MIT"
 
 [dependencies]

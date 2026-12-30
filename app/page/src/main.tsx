@@ -46,6 +46,7 @@ if (page !== null) {
   const place = new Place(desk);
   beside(desk.server);
   web?.follows(place);
+  web?.shares(host as WebHost, desk);
   root.render(<App desk={desk} place={place} looks={looks} shellAnswered={() => host.shellAnswered ?? true} />);
   void desk.start();
 }

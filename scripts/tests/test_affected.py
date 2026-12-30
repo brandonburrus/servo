@@ -185,6 +185,8 @@ class MapTest(unittest.TestCase):
             for name, path in found
             if not path.is_relative_to(crates.dirs[name])
             and not path.is_relative_to(ROOT / "target")
+            # A build writes it, so it is in no change.
+            and path != ROOT / "app/page/dist"
         }
 
     def test_the_map_names_every_file_that_a_crate_reads_outside_of_it(self) -> None:

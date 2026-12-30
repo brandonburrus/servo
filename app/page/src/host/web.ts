@@ -5,6 +5,7 @@ import type { Look, LookChange } from "../model/look";
 import { Problem } from "../model/server";
 import { type Asked, connects, forget, keep, kept, type Kept, signsIn } from "./key";
 import { nameOfBrowser, pickOf } from "./browser";
+import { Shared } from "./tabs";
 
 type Answer = { welcome: { browser: string } } | { refused: Refused };
 export type Refused = "code" | "browser" | "unreadable" | "failed" | "full";
@@ -35,6 +36,7 @@ export class WebHost implements Host {
   /** The connection that signing in made, until `start` takes it. */
   private ready: WebSocket | null = null;
   private socket: WebSocket | null = null;
+  readonly shared = new Shared(localStorage);
   private readonly told = new BroadcastChannel("servo");
 
   /**
@@ -160,10 +162,10 @@ export class WebHost implements Host {
 
   // What the app keeps is kept in this browser, for all of its tabs.
   async read(name: StoreFile) {
-    return localStorage.getItem(`servo.${name}`);
+    return this.shared.read(`servo.${name}`);
   }
   async write(name: StoreFile, text: string) {
-    localStorage.setItem(`servo.${name}`, text);
+    this.shared.write(`servo.${name}`, text);
   }
   async look(heard: (look: Look) => void) {
     window.addEventListener("storage", (it) => {

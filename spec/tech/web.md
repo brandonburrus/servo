@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Web interface
 
-**Status**: Approved by the owner on 2026-12-24. The server and signing in are built, no command starts them yet · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24. `servo web` works on this computer and through SSH, and is [not in the help yet](#what-is-built) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F71`, `F162`, `F163`) · **Decisions**: [ADR-0084](../adr/0084-the-web-interface-signs-in-with-a-key.md), [ADR-0159](../adr/0159-an-access-password-comes-on-top-of-the-link.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
 
 `servo web` shows Servo in a browser: on this computer, on another one, and on a phone. The first
@@ -29,6 +29,16 @@ what the first release holds, and the additions to other contracts, as below. A 
 the owner sees or does goes back to them before it is built. Its screens are the Mac app's page
 ([ADR-0150](../adr/0150-the-mac-app-is-a-tauri-app.md)), and what that page does not have yet, such
 as signing in, gets a mock first (`S735`).
+
+## What is built
+
+`servo web [--port N]` with signing in, the page, and a second run that prints a new link. Not yet:
+`start`, `stop`, `status`, `forget`, the password, the setting for the port, Tailscale, phones,
+notifications, a line that says that the connection is lost, and the preview of a hidden page.
+
+`servo --help` and the completions leave it out until commands in the sandbox are [kept off its
+port](#security) and the released binaries hold the page. Until then `task mac:page` builds the page
+and the next `cargo build` packs it.
 
 ## Commands
 
@@ -64,8 +74,9 @@ Ctrl+C ends it. Your sessions go on.
   code. It also forgets every browser that this one let in, or a thief could stay by signing in a
   second. What it already told Servo to do is not undone. With no server running it works too.
 - **All of them are refused for the agent** (`SERVO_BASH`).
-- **They reach the running server** through a socket, `~/.servo/run/web.sock`, that is guarded [as a
-  host's is](detached-sessions.md#security). A lock beside it keeps a second server out. A server of
+- **They reach the running server** through a socket, `~/.servo/web/control.sock`, in the folder that
+  only the owner and no command in the sandbox can open. A lock on `browsers.json` keeps a second
+  server out. A server of
   another version understands at least `stop`, and the command says to use it.
 - **It does not open the browser itself.** The link would stand in the arguments of a program, where
   every user of the machine can read it.
@@ -242,7 +253,8 @@ how often it asks and what happens to browsers that already have a key.
   `session.on_ask_detached` then applies. A host that only previews watch ends after its 10 minutes,
   and the page goes on showing the stored session.
 - **Files are uploaded over the connection**, with the kinds and limits of [terminal
-  attachments](terminal-attachments.md#what-can-be-attached). A slow phone slows its own reading
+  attachments](terminal-attachments.md#what-can-be-attached). A browser tells no path, so a text goes as
+  [all of its lines](terminal-attachments.md#lines-of-a-file) under `/uploaded/<name>`. A slow phone slows its own reading
   down, by the rule for a [slow client](detached-sessions.md#the-connection).
 - **When Servo is updated** the page is older than the server. It keeps what is in the field, says
   so in one line, and loads itself again.
@@ -315,7 +327,7 @@ On a phone the list and the conversation are two screens:
   card appears only if nothing is being typed.
 - **A new session** needs a folder. The recent projects are offered, then `folders.list`, or a path
   that is typed.
-- **`Settings`** has the signed-in browsers and a link for another, notifications, model providers,
+- **`Settings` opens in a tab of its own.** It has the signed-in browsers and a link for another, notifications, model providers,
   and light, dark, or the system's choice. Every other setting is reached with `/config`.
 - **The first start** goes through the same [steps](mac-app.md#the-window): a folder, trust, and a
   model provider.
@@ -407,7 +419,8 @@ More rules:
 - **Limits**: 20 connections that have not signed in, each for 10 seconds, where a new one takes the
   place of the oldest. 32 pages. 100 browsers.
 - **The headers** of every answer: a content policy of `default-src 'none'` with Servo's own script,
-  style, font, manifest, worker, and connection, and pictures of its own and from `blob:`;
+  font, manifest, worker, and connection, its styles and those that the page writes into itself, as in the
+  Mac app, and pictures of its own and from `blob:`;
   `frame-ancestors`, `base-uri`, and `form-action` of `'none'`; `nosniff`; `Referrer-Policy:
   no-referrer`; and same-origin opener and resource policies. No answer allows another origin.
 
@@ -415,25 +428,14 @@ More rules:
 
 - **A crate of its own, `servo-agent-plugin-web`**, that depends only on the SDK, behind a feature
   `web` that is on by default as `tui` is. The server is `axum`, which only tests use today.
-- **It is not a `Frontend`**, whose contract is one session in one terminal. The SDK gains a second,
-  small one, and the plugin registers it under the ID `web`:
-
-  ```rust
-  pub trait Surface: Send + Sync + 'static {
-      fn id(&self) -> &str;
-      /// Serve until `host.stopped()`. The server knows nothing of sessions.
-      async fn serve(&self, host: Arc<dyn SurfaceHost>, options: Value) -> Result<(), SurfaceError>;
-  }
-  pub trait SurfaceHost: Send + Sync {
-      /// One new conversation with `servo rpc`, as lines in both directions.
-      fn connect(&self) -> RpcLines;
-      fn data_dir(&self) -> &Path;
-      async fn stopped(&self);
-  }
-  ```
-
-  With `web.disabled`, or in a build without the feature, `servo web` says so and exits `2`.
-- **The page is React and TypeScript**, built with Vite, in the same folder. Its types come from the
+- **It is not a `Frontend`**, whose contract is one session in one terminal. The CLI starts the
+  server and gives it one `servo rpc` for each page, which runs in the same process behind a pipe.
+  The server knows nothing of sessions. In a build without the feature, `servo web` says so and exits
+  `2`.
+- **The page is that of the Mac app**, `app/page`, with a `Host` of its own in `src/host/web.ts`
+  ([ADR-0150](../adr/0150-the-mac-app-is-a-tauri-app.md)). What only a browser shows is in
+  `src/web.tsx`: signing in, choosing a folder, and the addresses of sessions.
+- **The page is React and TypeScript**, built with Vite, in `app/page`. Its types come from the
   [schema](rpc.md#messages). Each block is drawn by itself, so a reply that streams does not draw
   the rest again.
 - **The built files are in the binary**, compressed, about 2.4 MB with gzip. Diagrams, fonts, and

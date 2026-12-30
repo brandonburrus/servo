@@ -1,5 +1,6 @@
 import { createRoot, type Root } from "react-dom/client";
 import { Out, type WebHost } from "./host/web";
+import type { Desk, Own } from "./model/desk";
 import { Folders } from "./model/folders";
 import type { Looks } from "./model/look";
 import type { Place } from "./model/place";
@@ -55,6 +56,15 @@ export function beside(host: WebHost, looks: Looks, server: Server) {
   host.folders = new Folders(server);
   const at = document.body.appendChild(document.createElement("div"));
   createRoot(at).render(<FolderLayer folders={host.folders} looks={looks} />);
+}
+
+/** Several tabs keep the same workspaces and sessions, and any of them can be closed at any time. */
+export function shares(host: WebHost, desk: Desk) {
+  const OWN = "servo.workspaces";
+  addEventListener("storage", (it) => {
+    if (it.key === OWN && it.newValue !== null) desk.sharesOwn(JSON.parse(host.shared.heard(OWN, JSON.stringify(desk.own))) as Own);
+  });
+  addEventListener("pagehide", () => void desk.saveAll());
 }
 
 const SESSION = /^\/s\/([0-9A-Z]{26})$/;

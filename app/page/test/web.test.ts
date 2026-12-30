@@ -4,6 +4,7 @@ import type * as Servo from "servo-protocol";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { nameOfBrowser, pickOf } from "../src/host/browser";
 import { bytesOf, encoded } from "../src/host/key";
+import { Shared } from "../src/host/tabs";
 import { Folders } from "../src/model/folders";
 import { Problem, type Server } from "../src/model/server";
 import { CHROMIUM, Chromium } from "./chromium";
@@ -33,6 +34,25 @@ test("the keys of the app's menus work where the browser leaves them", () => {
   expect(pickOf(key("∫", { code: "KeyB", metaKey: true, altKey: true }), true)).toBe("panel");
   expect(pickOf(key("G", { metaKey: true, shiftKey: true }), true)).toBe("find-previous");
   expect(pickOf(key("n", { metaKey: true }), true)).toBeUndefined();
+});
+
+test("two tabs keep what each of them changed", () => {
+  const kept = new Map<string, string>();
+  const storage = { getItem: (name: string) => kept.get(name) ?? null, setItem: (name: string, it: string) => void kept.set(name, it) };
+  const [one, other] = [new Shared(storage), new Shared(storage)];
+  const now = () => JSON.parse(kept.get("own")!) as object;
+  storage.setItem("own", JSON.stringify({ roots: ["/a"], sessions: ["1", "2"] }));
+  one.read("own");
+  other.read("own");
+  one.write("own", JSON.stringify({ roots: ["/a"], sessions: ["1", "2", "3"] }));
+  other.write("own", JSON.stringify({ roots: ["/a", "/b"], sessions: ["2"] }));
+  expect(now()).toEqual({ roots: ["/a", "/b"], sessions: ["2", "3"] });
+  // The first one didn't hear of it yet, and what it writes next takes nothing back.
+  one.write("own", JSON.stringify({ roots: ["/a"], sessions: ["1", "2", "3", "4"] }));
+  expect(now()).toEqual({ roots: ["/a", "/b"], sessions: ["2", "3", "4"] });
+  expect(JSON.parse(one.heard("own", JSON.stringify({ roots: ["/a"], sessions: ["1", "2", "3", "4"] })))).toEqual(now());
+  one.write("own", JSON.stringify({ roots: ["/b"], sessions: ["4"] }));
+  expect(now()).toEqual({ roots: ["/b"], sessions: ["4"] });
 });
 
 describe("a folder", () => {
@@ -125,8 +145,15 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
       for (const kind of ["keyDown", "keyUp"])
         await ask("Input.dispatchKeyEvent", { type: kind, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(kind === "keyDown" ? { text: "\r" } : {}) });
     };
-    const press = (name: string) =>
-      run(`(() => { const it = [...document.querySelectorAll("button")].find((it) => it.innerText.trim() === ${JSON.stringify(name)}); it?.click(); return !!it; })()`);
+    /** Press the button with this name, once it is there. */
+    const press = async (name: string) => {
+      const it = `[...document.querySelectorAll("button:enabled")].find((it) => it.innerText.trim() === ${JSON.stringify(name)})`;
+      const giveUp = Date.now() + 15_000;
+      while (!(await run(`(() => { const it = ${it}; it?.click(); return !!it; })()`))) {
+        if (Date.now() > giveUp) throw new Error(`there never was a button ${name}`);
+        await new Promise((done) => setTimeout(done, 30));
+      }
+    };
     return { run, shows, type, enter, press, go: (url: string) => ask("Page.navigate", { url }) };
   }
 
@@ -150,19 +177,23 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
         expect(web.said).toMatch(/✓ Chrome on \w+ signed in\./);
 
         await own.press("Choose a folder…");
-        await own.shows("work");
         await own.press("work");
-        await own.shows("Open work");
         await own.press("Open work");
         await own.shows("New session in work");
         await own.run(`document.querySelector(".mdin").focus()`);
         await own.type("Say hello");
         await own.enter();
         await own.shows("Hello there.");
-        expect(await own.run("location.pathname")).toMatch(/^\/s\/[0-9A-Z]{26}$/);
+        const path = String(await own.run("location.pathname"));
+        expect(path).toMatch(/^\/s\/[0-9A-Z]{26}$/);
         // Its own address shows it again, without a link.
-        await own.run("location.reload()");
+        await own.go("about:blank");
+        await own.go(web.address + path);
         await own.shows("Hello there.");
+        await own.shows("The title");
+        const other = await tab();
+        await other.go(web.address + path);
+        await other.shows("Hello there.");
 
         const port = web.address.split(":")[2]!;
         await web.end();
