@@ -986,12 +986,15 @@ fn parse_entries(out: &str) -> Vec<Entry> {
 ///
 /// `dir` is not in a working tree, or git refused.
 pub fn dirty_files(dir: &Path, untracked: bool) -> Result<Vec<String>, Refusal> {
-    let args: &[&str] = if untracked {
-        &["status", "--porcelain=v1", "--untracked-files=all"]
+    let untracked = if untracked {
+        "--untracked-files=all"
     } else {
-        &["status", "--porcelain=v1", "--untracked-files=no"]
+        "--untracked-files=no"
     };
-    Ok(git(dir, args)?
+    // Looking must not take the index's lock, which would fail what the owner or Servo
+    // does in the repository meanwhile.
+    let args = ["--no-optional-locks", "status", "--porcelain=v1", untracked];
+    Ok(git(dir, &args)?
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(str::to_owned)
