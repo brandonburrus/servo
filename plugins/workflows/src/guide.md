@@ -68,7 +68,8 @@ they can only read. An agent also sees an image, if its model takes images.
   in `workflows/write-docs/` of this folder, or named under `uses`. It gives what its last step gives.
 - A group that a script grows: `next: next.py`, with `at most: 40 steps` and `outputs`. Use it only when
   loops and conditions are not enough. A step below it can have `inputs: from (text)`, which the
-  script gives it. The script is asked at the start and whenever one of them ends:
+  script gives it. The script is `scripts/next.py` of this folder. It is asked at the start and
+  whenever one of them ends:
 
   ```python
   from servo_workflow import run
@@ -80,7 +81,10 @@ they can only read. An agent also sees an image, if its model takes images.
   ```
 
   `run.inputs`, `run.done(step)`, `run.running(step)`, and `run.failed(step)` say how it stands.
-  `run.start(step, **inputs)` starts one.
+  `run.highest` and `run.lowest` take `count=3` for more than one. `run.start(step, **inputs)` starts one.
+
+  `servo_workflow` is Servo's own Python helper, so there is nothing to install. Only a `next` script
+  can import it, while the workflow runs: in `bash` and in a `run` script, the import fails.
 
 ## Settings
 

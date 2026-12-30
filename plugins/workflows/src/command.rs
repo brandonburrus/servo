@@ -47,7 +47,8 @@ Run `workflow <subcommand> --help` for one of them.
 
 A workflow is a folder with a plan in Markdown: which agents and commands run, in what order,
 and what each hands to the next. `workflow list` shows the ones that are here,
-`workflow read` prints the file of one, and `workflow guide` prints how to write one.
+`workflow read` prints the file of one, and `workflow guide` prints how to write one,
+also with a Python script that decides what comes next.
 
 `workflow start` checks the workflow and its inputs, asks the user, and returns. The run goes
 on behind it as a job, and this session is told by itself when a step needs a repair and when
