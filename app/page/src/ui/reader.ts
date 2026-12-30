@@ -6,6 +6,8 @@ const LEAST = 56;
 const HEAD = 64;
 /** How long most of the way to the end takes, in milliseconds. */
 const GLIDE = 90;
+/** How long a row may take to open, in milliseconds. */
+const OPENS = 400;
 
 export interface Reader {
   /** Fit the room again. What the owner reads stays where it is when something above it changed. */
@@ -41,6 +43,8 @@ export function reader(
   let covered = 0;
   let width = 0;
   let view = 0;
+  /** Until when a row that opens or closes is held, also where the view would follow the end. */
+  let kept = 0;
   let isOver = false;
   let isAway = false;
   let rest: ReturnType<typeof setTimeout> | undefined;
@@ -126,7 +130,8 @@ export function reader(
     const lifted = Math.max(0, under - covered);
     covered = under;
     // In the room past the end it stays, until what is said reaches the end of the window.
-    if (follows || (was > last - 0.5 && was < last + 4) || (was > old && was <= last)) {
+    const isKept = performance.now() < kept;
+    if (follows || (!isKept && ((was > last - 0.5 && was < last + 4) || (was > old && was <= last)))) {
       const by = isResized ? 0 : pushed();
       end = follows && !isResized ? Math.min(Math.max(last, end + by), most) : last;
       follows = true;
@@ -220,6 +225,7 @@ export function reader(
     },
     keep(row) {
       follows = false;
+      kept = performance.now() + OPENS;
       halt();
       anchor = { row, top: row.getBoundingClientRect().top };
     },

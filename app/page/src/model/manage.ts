@@ -90,9 +90,9 @@ export class Manage extends Store {
 
   /** Show `change` now, and take it back when Servo refuses it. */
   private async change(id: string, change: Partial<Servo.SessionRow>, call: () => Promise<unknown>): Promise<boolean> {
+    // A session that just began is not listed yet, and can be changed all the same.
     const row = this.desk.row(id);
-    if (!row) return false;
-    const before = Object.fromEntries(Object.keys(change).map((key) => [key, row[key as keyof Servo.SessionRow]]));
+    const before = row ? Object.fromEntries(Object.keys(change).map((key) => [key, row[key as keyof Servo.SessionRow]])) : {};
     this.desk.marks(id, change);
     try {
       await call();

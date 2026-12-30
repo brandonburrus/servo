@@ -225,3 +225,5 @@ header .glass:is(.cap,.br){background:var(--msg);box-shadow:none}header button.b
 .cme .cm-editor .cm-news{width:24px}.cme .cm-news .m{margin-left:8px;box-shadow:inset 3px 0 0 var(--ok)}
 .cme .cm-editor .cm-activeLine{background:none}.cme .cm-editor.cm-focused .cm-activeLine{background:var(--hov)}.cme .cm-editor:has(.cm-selectionBackground) .cm-activeLine{background:none!important}.cme .cm-editor .cm-cursor{border-left:2px solid var(--accent);margin-left:-1px}
 .cme .cm-editor .cm-scroller .cm-selectionLayer .cm-selectionBackground{background:var(--sel)!important}.cme .cm-hid{color:var(--dim)}
+/* Over the veil that its own menu lies on. */
+.fbox:has(.plus .pop.on){z-index:4}
