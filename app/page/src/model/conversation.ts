@@ -505,7 +505,10 @@ export class Conversation extends Store {
 
   private standsAs(state: Servo.State) {
     if (state.session) {
-      this.title = state.session.title ?? this.title;
+      const title = state.session.title ?? this.title;
+      const isNamed = title !== this.title;
+      this.title = title;
+      if (isNamed) this.desk.named(this);
       this.branch = state.session.branch ?? null;
       this.cwd = state.session.cwd ?? this.cwd;
     }
