@@ -551,7 +551,7 @@ Servo's own, and both machines need Servo.
   its Servo is another one now. The terminal then ends with the reason.
 - **`-r` opens the newest session there**, or one by its ID or title. `--cwd` starts one, and the project is
   trusted by the same question. `--fork`, `--agent`, `--read-only`, `--simple`, and `--sessions` are refused,
-  as are `/sessions`, `/provider`, and `/update`, which would act on this machine.
+  as are `/sessions`, `/provider`, `/import`, and `/update`, which would act on this machine.
 
 ## Security
 

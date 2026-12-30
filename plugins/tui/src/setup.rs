@@ -8,15 +8,16 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Error, ModelOffers, ModelPick, OfferedModel, OffersState, ProviderAdded, ProviderAdmin,
-    ProviderChecked, ProviderChoice, ProviderOffers, ProviderSetUp, ProviderSetup, SecretValue,
-    SetupKey,
+    Error, ImportReport, ModelOffers, ModelPick, OfferedModel, OffersState, ProviderAdded,
+    ProviderAdmin, ProviderChecked, ProviderChoice, ProviderOffers, ProviderSetUp, ProviderSetup,
+    SecretValue, SetupKey,
 };
 use tokio::sync::{mpsc, oneshot};
 
 use self::reviewing::{Reviewing, could_not};
 use crate::app::modal::Shown;
 use crate::form::{Answer, Choice, Field, Form};
+use crate::importing;
 use crate::models::{self, Models};
 use crate::surface::Shared;
 
@@ -48,13 +49,25 @@ pub(crate) enum Purpose {
     ForItsModels,
 }
 
+/// What a first setup brings from other tools.
+enum Brings {
+    /// There is nothing to ask about.
+    Nothing,
+    /// The person said not now.
+    Later,
+    Chosen(importing::Chosen),
+}
+
+/// Where to find what was put off.
+const LATER: &str = "/import brings your setup from other tools whenever you like";
+
 /// A step that was not answered.
-enum Gone {
+pub(crate) enum Gone {
     Back,
     Leave,
 }
 
-type Step<T> = Result<T, Gone>;
+pub(crate) type Step<T> = Result<T, Gone>;
 
 /// Where a key comes from once it was asked for, and what to call that.
 struct Chosen {
@@ -65,7 +78,7 @@ struct Chosen {
 
 impl Shared {
     /// Put one step up, and wait for its answer.
-    async fn step(&self, form: Form) -> Step<Answer> {
+    pub(crate) async fn step(&self, form: Form) -> Step<Answer> {
         let (heard, answer) = oneshot::channel();
         let shown = Shown::Form {
             form: Box::new(form),
@@ -80,7 +93,7 @@ impl Shared {
     }
 
     /// Say `what` is under way until `work` is done, unless the person has enough of it.
-    async fn while_working<T>(
+    pub(crate) async fn while_working<T>(
         &self,
         path: &[&str],
         what: &str,
@@ -94,7 +107,7 @@ impl Shared {
         }
     }
 
-    fn form(&self, path: &[&str]) -> Form {
+    pub(crate) fn form(&self, path: &[&str]) -> Form {
         Form::new(Arc::clone(&self.app().keymap), path)
     }
 
@@ -419,7 +432,7 @@ impl Shared {
                 Ok(Some(SetupKey::Env(name.to_owned())))
             }
             Answer::Row(row) => Ok(set.get(row).cloned().map(SetupKey::Env)),
-            Answer::Back | Answer::Leave => Err(Gone::Back),
+            _ => Err(Gone::Back),
         }
     }
 
@@ -510,6 +523,10 @@ impl Shared {
                 Err(gone) => return Err(gone),
             }
         };
+        let brings = match purpose {
+            Purpose::First => self.first_import().await?,
+            _ => Brings::Nothing,
+        };
         setup.reviewer = reviewing.reviewer.clone();
         setup.permissions = reviewing.mode;
         let path = [TITLE, title, "Save"];
@@ -546,7 +563,56 @@ impl Shared {
                 _ => reviewing.gives_up(),
             }
         }
-        Ok(ProviderSetUp::new(added.name, model).with_said(reviewing.said(&added.path)))
+        let mut said: Vec<String> = reviewing.said(&added.path).into_iter().collect();
+        match brings {
+            Brings::Nothing => {}
+            Brings::Later => said.push(LATER.to_owned()),
+            Brings::Chosen(chosen) => {
+                if let Some(report) = self.first_brought(&chosen).await {
+                    said.push(report.text());
+                }
+            }
+        }
+        let said = (!said.is_empty()).then(|| said.join("\n"));
+        Ok(ProviderSetUp::new(added.name, model).with_said(said))
+    }
+
+    /// Ask once whether to bring the setups of other tools, when there are any.
+    async fn first_import(&self) -> Step<Brings> {
+        let Some(imports) = self.imports() else {
+            return Ok(Brings::Nothing);
+        };
+        // Nobody asked for this, so what goes wrong with it is not said.
+        let tools = imports.first_offer().await.unwrap_or_default();
+        if tools.is_empty() {
+            return Ok(Brings::Nothing);
+        }
+        let path = [TITLE, "Your setup"];
+        let chosen = self.offered(&path, &*imports, &tools).await?;
+        Ok(chosen.map_or(Brings::Later, Brings::Chosen))
+    }
+
+    /// Bring what was chosen, until it works or the person goes on without it.
+    async fn first_brought(&self, chosen: &importing::Chosen) -> Option<ImportReport> {
+        let path = [TITLE, "Your setup"];
+        loop {
+            let problem = match self.brought(&path, chosen).await {
+                Ok(report) => return Some(report),
+                Err(problem) => text_of(&problem),
+            };
+            let form = self
+                .form(&path)
+                .alert(problem)
+                .rows(vec![
+                    Choice::new("Try again"),
+                    Choice::new("Go on without it"),
+                ])
+                .verb("Choose");
+            match self.step(form).await {
+                Ok(Answer::Row(0)) => {}
+                _ => return None,
+            }
+        }
     }
 
     /// Write `setup` down. It is seen through even when the person has enough of it: the key
@@ -557,10 +623,21 @@ impl Shared {
         path: &[&str],
         setup: &ProviderSetup,
     ) -> servo_agent_sdk::Result<ProviderAdded> {
-        let form = self.form(path).say("Writing it to your config…").busy();
+        self.seen_through(path, "Writing it to your config…", admin.add(setup))
+            .await
+    }
+
+    /// Say `what` is under way until `work` is done, whatever the person presses.
+    pub(crate) async fn seen_through<T>(
+        &self,
+        path: &[&str],
+        what: &str,
+        work: impl Future<Output = servo_agent_sdk::Result<T>>,
+    ) -> servo_agent_sdk::Result<T> {
+        let form = self.form(path).say(what).busy();
         tokio::select! {
             biased;
-            added = admin.add(setup) => added,
+            done = work => done,
             () = async {
                 let _ = self.step(form).await;
                 std::future::pending().await
@@ -616,7 +693,7 @@ fn id_of(pick: &ModelPick) -> &str {
 }
 
 /// An error as the setup shows it, without the kind of error it is.
-fn text_of(error: &Error) -> String {
+pub(crate) fn text_of(error: &Error) -> String {
     match error {
         Error::Other(text) | Error::Invalid(text) => format!("✗ {text}"),
         error => format!("✗ {error}"),
@@ -702,4 +779,4 @@ fn free_name(url: &str, taken: &[String], listed: &[ProviderChoice]) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

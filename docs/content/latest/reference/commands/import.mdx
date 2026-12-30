@@ -1,0 +1,101 @@
+---
+title: servo import
+description: "Copy your instructions, MCP servers, and command rules from Claude Code, Codex, Cursor, GitHub Copilot, OpenCode, or Pi."
+order: 51
+---
+
+`servo import` copies your own setup from other coding tools into Servo's files. It
+reads your home folder, never a project, and never changes the other tool's files.
+In a session, [`/import`](/reference/slash-commands/import/) does the same.
+
+## Synopsis
+
+```text
+servo import [claude|codex|cursor|copilot|opencode|pi] [--dry-run] [--yes]
+```
+
+Without a name it looks for all six. In a terminal it opens a list, and copies what you
+leave ticked when you press `Enter`.
+
+## Options
+
+| Option | What it does |
+|---|---|
+| `--dry-run` | Print the list, and write nothing. |
+| `-y`, `--yes` | Copy what is ticked at the start, without asking. |
+
+The two cannot be used together. Without a terminal, one of them is required.
+
+## What is copied
+
+| Kind | Claude Code | Codex | Cursor |
+|---|---|---|---|
+| Instructions | `~/.claude/CLAUDE.md`, and rules in `~/.claude/rules` without `paths` | `~/.codex/AGENTS.md` | Not copied: Cursor keeps them in its own database |
+| MCP servers | `~/.claude.json`, the ones for every project | `~/.codex/config.toml` | `~/.cursor/mcp.json` |
+| Command rules | `~/.claude/settings.json` | `prefix_rule` in `~/.codex/rules` | Not copied |
+
+| Kind | GitHub Copilot | OpenCode | Pi |
+|---|---|---|---|
+| Instructions | `~/.copilot/copilot-instructions.md`, and `~/.copilot/instructions` without `applyTo` | `~/.config/opencode/AGENTS.md` | `AGENTS.override.md`, `AGENTS.md`, or `CLAUDE.md` in `~/.pi/agent` |
+| MCP servers | `~/.copilot/mcp-config.json` | `mcp.servers` in `~/.config/opencode/opencode.json` or `.jsonc` | `~/.pi/agent/mcp.json` |
+| Command rules | Not copied | `permissions` with the action `shell` | It has none |
+
+Skills and agents that Servo already reads where they are get a line that says so. Hooks,
+models, themes, keys, sign-ins, and conversations stay behind. The list names what it leaves
+out and why.
+
+## Where it goes
+
+| What | Where |
+|---|---|
+| Instructions | The end of `~/.servo/AGENTS.md`, between two comments with the source and the day |
+| MCP servers | `mcp.servers` in your config |
+| Command rules | `permissions.commands` in your config |
+| Values in a server's `env` and `headers` | The OS keychain. The config holds only their names |
+
+New sessions have what was copied. There is no undo command: the last lines name the files
+that were written, and you take the lines out of them.
+
+## What starts unticked
+
+- Commands that the other tool allows. They would run without a question here.
+- A server that is switched off there, or of which only some tools are used there.
+- A server that shares its name with a different one of another tool. Only one can be ticked.
+- What you left out of an earlier import.
+
+## Rules for commands
+
+A rule is copied only when Servo reads it the same way. `Bash(git push:*)` becomes
+`"git push"`. A Servo rule also covers what follows its words, so `Bash(npm test)`, which
+stands for that line alone, is listed as not copied.
+
+In OpenCode the last matching rule wins, and in Servo a denied command always is. A rule
+that a later one softens is not copied.
+
+## Servers
+
+- `${env:NAME}` of Cursor, `$NAME` of Copilot, and `{env:NAME}` of OpenCode become `${NAME}`,
+  which Servo [fills from your environment](/reference/built-in-plugins/mcp/#variables).
+- A server with what looks like a key in its arguments or its address is not copied.
+- A server with values for the keychain is not copied when there is no keychain.
+- A value that comes from a file or a command is not read, and its server is not copied.
+- A server or a rule that Servo has already stays as it is.
+
+## A second import
+
+The list then has only what is new or changed. Instructions that changed there replace the
+text between the two comments. If you edited that text, the list warns you, and `v` shows
+the changes. `--yes` never replaces text that you edited.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | It is done, you left the list, or there was nothing to copy. |
+| `2` | A file could not be written, or there is no terminal and neither option was given. |
+
+## Related
+
+- [Working with Other Harnesses](/docs/use/other-harnesses/)
+- [`servo mcp`](/reference/commands/mcp/)
+- [Sandbox and Permissions](/reference/configuration/sandbox-and-permissions/)

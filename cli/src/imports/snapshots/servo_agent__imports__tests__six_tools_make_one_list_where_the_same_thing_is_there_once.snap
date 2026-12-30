@@ -1,0 +1,64 @@
+---
+source: cli/src/imports/tests.rs
+expression: printed(&offer)
+---
+Claude Code
+  [x] Instructions  ~/.claude/CLAUDE.md, 1 line
+        Added to the end of ~/.servo/AGENTS.md, between two comments that name the source and the day.
+  [x] MCP server  files  files-mcp
+        Added to mcp.servers in the config.
+        New sessions start with it.
+        Only one server can be called files.
+  [x] 1 MCP server  tracker
+        Added to mcp.servers in the config. 1 value goes to the keychain, and the config only names it.
+        New sessions start with it.
+  [x] 1 denied command  git push
+        Added to permissions in the config.
+  [x] 1 command asked about  cargo publish
+        Added to permissions in the config.
+  [ ] 1 allowed command  npm test
+        Added to permissions in the config.
+        Not ticked: these would run without a question, and auto mode already covers most of them.
+
+Codex
+  [x] Instructions  ~/.codex/AGENTS.md, 1 line
+        Added to the end of ~/.servo/AGENTS.md, between two comments that name the source and the day.
+  [ ] MCP server  few  few
+        Added to mcp.servers in the config.
+        New sessions start with it.
+        Not ticked: only some of its tools are used there, and Servo has all of them.
+   ✓  1 MCP server  the same as files of Claude Code
+
+Cursor
+  [ ] MCP server  files  other
+        Added to mcp.servers in the config.
+        New sessions start with it.
+        Not ticked: another tool has a different server of this name.
+        Only one server can be called files.
+
+GitHub Copilot
+  [x] Instructions  ~/.copilot/copilot-instructions.md, 1 line
+        Added to the end of ~/.servo/AGENTS.md, between two comments that name the source and the day.
+
+OpenCode
+  [x] 1 MCP server  local
+        Added to mcp.servers in the config.
+        New sessions start with it.
+  [x] 1 denied command  rm
+        Added to permissions in the config.
+  [ ] 1 allowed command  git status
+        Added to permissions in the config.
+        Not ticked: these would run without a question, and auto mode already covers most of them.
+
+Pi
+   ✓  Instructions  the same text as Claude Code's
+
+Not copied
+   -  User rules  Cursor keeps them in its own database
+        From Cursor.
+   -  ~/.copilot/mcp-config.json  it cannot be read: it is not JSON
+        From GitHub Copilot.
+   -  1 permission rule  a later rule there takes some of it back
+        OpenCode: deny shell git status *
+
+[x] is what --yes brings. Nothing was written, and the other tools' files are never changed.

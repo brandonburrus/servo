@@ -181,7 +181,9 @@ pub(super) fn strict_options() -> ParseOptions {
     }
 }
 
-pub(super) fn parse_jsonc(text: &str) -> Result<Option<Value>, String> {
+/// Parse JSON that can have comments and trailing commas, as the config files can. `None` is a
+/// text with no value in it.
+pub fn parse_jsonc(text: &str) -> Result<Option<Value>, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let options = strict_options();
     let value = parse_to_value(text, &options).map_err(|error| error.to_string())?;

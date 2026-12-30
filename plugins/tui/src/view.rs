@@ -1890,10 +1890,16 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             }
         };
     }
+    if let Some(form) = view.form {
+        let hints = form.hints().into_iter().map(|(keys, verb)| Hint {
+            keys: crate::keymap::caps(keys),
+            verb,
+        });
+        return hints.collect();
+    }
     let screen = view.models.map(crate::models::Models::hints);
-    let step = || view.form.map(crate::form::Form::hints);
     let inputs = || view.inputs.map(crate::fill::Fill::hints);
-    if let Some(hints) = screen.or_else(step).or_else(inputs) {
+    if let Some(hints) = screen.or_else(inputs) {
         let hints = hints.into_iter().map(|(keys, verb)| Hint {
             keys: crate::keymap::caps(keys),
             verb: verb.into(),

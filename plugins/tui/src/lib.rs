@@ -41,6 +41,7 @@ mod held;
 mod help;
 mod highlight;
 mod history;
+mod importing;
 mod input;
 mod joining;
 mod keybinds;

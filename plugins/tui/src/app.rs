@@ -1693,6 +1693,8 @@ pub(crate) struct App {
     /// Whether the line read last was let go from the ones that waited, so that the person
     /// may be writing another when what it asks for comes up.
     pub(crate) released: bool,
+    /// What to print once the terminal is the person's again.
+    pub(crate) last_words: Option<String>,
     /// The first row of the transcript the view shows, once it is scrolled up.
     pub(crate) scroll: usize,
     /// The bottom row the last draw reported, used to leave follow mode from a
@@ -1937,6 +1939,7 @@ impl App {
             cancellable: false,
             placing: None,
             released: false,
+            last_words: None,
             scroll: 0,
             bottom: 0,
             window: 0,

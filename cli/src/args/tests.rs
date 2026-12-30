@@ -3972,6 +3972,34 @@ fn storage_reads_its_options_and_refuses_what_does_not_fit_together() {
 }
 
 #[test]
+fn import_reads_its_tool_and_its_options() {
+    let parsed = |line: &str| {
+        parse_invocation(line.split_whitespace().map(OsString::from))
+            .map(|invocation| invocation.command)
+            .map_err(|fail| fail.message())
+    };
+    let args = |only: Option<&str>, dry_run, yes| {
+        let only = only.map(str::to_owned);
+        Ok(Command::Import(ImportArgs { only, dry_run, yes }))
+    };
+    assert_eq!(parsed("import"), args(None, false, false));
+    assert_eq!(
+        parsed("import codex --dry-run"),
+        args(Some("codex"), true, false)
+    );
+    assert_eq!(parsed("import -y pi"), args(Some("pi"), false, true));
+    for (line, problem) in [
+        ("import vim", "does not know vim"),
+        ("import codex pi", "pi"),
+        ("import --yes --dry-run", "together"),
+        ("import --json", "--json"),
+    ] {
+        let refused = parsed(line).expect_err(line);
+        assert!(refused.contains(problem), "{line}: {refused}");
+    }
+}
+
+#[test]
 fn update_and_uninstall_read_their_options() {
     let parsed = |line: &str| {
         parse_invocation(line.split_whitespace().map(OsString::from))
