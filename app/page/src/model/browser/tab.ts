@@ -440,9 +440,21 @@ export class Tab {
     await Promise.all(origins.map((origin) => this.cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" }).catch(() => {})));
   }
 
+  /**
+   * Take one picture after the other. For one of a part Chromium gives the page another size, and a second picture
+   * that begins meanwhile would have that size, and leave the page with it.
+   */
+  private shoot(how: object): Promise<{ data: string }> {
+    const { cdp } = this;
+    const next = this.shooting.then(() => cdp.send("Page.captureScreenshot", how)) as Promise<{ data: string }>;
+    this.shooting = next.catch(() => {});
+    return next;
+  }
+  private shooting: Promise<unknown> = Promise.resolve();
+
   /** The page as it looks now. */
   async picture(): Promise<Blob> {
-    const got = await this.orDialog(this.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 80 }));
+    const got = await this.orDialog(this.shoot({ format: "jpeg", quality: 80 }));
     if (!got) throw new Failed("A dialog of the page is open.");
     return new Blob([bytesOf(got.data)], { type: "image/jpeg" });
   }
@@ -475,12 +487,11 @@ export class Tab {
 
   /** A picture of a part of the page as it is, and where the fields in it are that only the owner may see. */
   async cutOut(box: Box): Promise<{ data: string; covers: Box[] }> {
-    const { cdp } = this;
     await this.peek("pinsShown", false);
     try {
       for (let tries = 0; tries < 3; tries += 1) {
         const before = await this.secretPlaces();
-        const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 1 }, captureBeyondViewport: true });
+        const { data } = await this.shoot({ format: "png", clip: { ...box, scale: 1 }, captureBeyondViewport: true });
         const covers = await this.secretPlaces();
         if (JSON.stringify(before) === JSON.stringify(covers)) return { data, covers: covers.map((it) => ({ ...it, x: it.x - box.x, y: it.y - box.y })) };
       }

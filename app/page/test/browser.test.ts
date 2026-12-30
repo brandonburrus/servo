@@ -73,6 +73,14 @@ const PAGES: Record<string, string> = {
     <button onclick="x.firstChild.textContent='Delete all'">Rename</button>`,
 };
 
+/** The size of a JPEG is in the block that says how it is packed. */
+function jpegSize(bytes: Uint8Array): string {
+  const view = new DataView(bytes.buffer, bytes.byteOffset);
+  for (let at = 2; ; at += 2 + view.getUint16(at + 2)) {
+    if ([0xc0, 0xc2].includes(bytes[at + 1]!)) return `${view.getUint16(at + 7)}x${view.getUint16(at + 5)}`;
+  }
+}
+
 describe.skipIf(!CHROMIUM)("a tab", () => {
   let chromium: Chromium;
   let servers: Server[];
@@ -126,6 +134,22 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
     allowed.add(siteOf(other));
     await run("open", other + path);
   };
+
+  it("keeps its size while pictures of all and of a part are taken at once", async () => {
+    await run("open", `${own}/`);
+    const size = () => tab.cdp.send("Runtime.evaluate", { expression: "[innerWidth, innerHeight].join()", returnByValue: true }).then((it) => it.result.value);
+    const before = await size();
+    const sizes = new Set<string>();
+    let isOver = false;
+    const all = (async () => {
+      while (!isOver) sizes.add(jpegSize(new Uint8Array(await (await tab.picture()).arrayBuffer())));
+    })();
+    for (let n = 0; n < 8; n += 1) await tab.cutOut({ x: 40, y: 10, width: 200, height: 110 });
+    isOver = true;
+    await all;
+    expect([...sizes]).toHaveLength(1);
+    expect(await size()).toBe(before);
+  });
 
   it("reads a page as a screen reader would", async () => {
     expect(await run("open", `${own}/`)).toMatch(/Opened .*\/\nTitle: Billing\n`browser read` gives its \d+ lines/);
