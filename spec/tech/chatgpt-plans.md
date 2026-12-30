@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: ChatGPT plans
-description: "The proposed sign-in with a ChatGPT plan: how OpenAI lets local tools use a person's plan, how it would fit Servo's providers, what the plan can't do, and what has to be settled first."
+description: "The planned sign-in with a ChatGPT plan: how OpenAI lets local tools use a person's plan, how it would fit Servo's providers, and what the plan can't do."
 tags: [spec, tech, providers]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # ChatGPT plans
 
-**Status**: Proposed, nothing built. Nobody has contacted OpenAI, and no client was registered · **Owner**: @brandonburrus
+**Status**: Planned, nothing built. The owner put it on the roadmap on 2026-12-30, and approves the build separately. Nobody has contacted OpenAI, and no client was registered · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F219`) · **Builds on**: [Provider setup](provider-setup.md), [Provider APIs](provider-apis.md)
 
 A person with a ChatGPT plan could use Servo without an API key. OpenAI offers this to tools that run on the person's computer, as
@@ -19,19 +19,10 @@ The facts here are from summaries of OpenAI's pages and from Pi 1.12.0's publish
 
 ## Whether Servo may
 
-**This is not settled.** OpenAI's pages name "open-source projects" and "personal projects that run locally". Paid or hosted apps apply through a form. No page that was found says what counts as open source.
+OpenAI offers this to "open-source projects" and "personal projects that run locally", and a tool registers itself at the first sign-in. The owner decided on 2026-12-30 that Servo takes part as an open-source project:
+its source is public, it is free, and it runs on the person's computer.
 
-| For | Against |
-|---|---|
-| Servo runs on the person's computer, is free, and its source is public | Most of Servo is under FSL-1.1-MIT, which is source-available and not an open-source license by the usual definition |
-| Each version becomes MIT after two years, and the SDK is MIT today | OpenAI lists only OpenClaw, OpenCode, Pi, and T3 as open-source integrations |
-| There is no approval step: a tool registers itself at the first sign-in | OpenAI can switch a tool off for breaking its terms, and people would lose their provider |
-
-The ways forward, for the owner to choose:
-
-1. **Ask OpenAI** whether FSL counts, in words that the owner approves.
-2. **Go through Codex instead.** The [agents of another harness](#going-through-codex) use the person's plan with no license question.
-3. **Publish the provider's plugin alone under MIT.** This helps only if OpenAI looks at the client and not at the whole program, so it needs the same question.
+OpenAI can switch off a tool that it finds breaking its terms. Servo then says that the plan can't be used, and points at the other providers.
 
 ## How it works
 
@@ -66,17 +57,13 @@ It is a preset of its own beside `openai`, as the two OpenCode presets are, so t
 
 Whether `prompt_cache_key` is allowed was not found. Without it the cache works less well.
 
-## Going through Codex
-
-The person signs in to the `codex` program with their plan, and Servo starts it as an [agent](subagents.md) through the Agent Client Protocol. Servo never sees the sign-in. It works for single tasks and not as the
-model of a session, and Codex's own permissions and sandbox apply. The mock for agents of other harnesses shows it.
-
 ## What else changes
 
-Interactive sign-in to a provider is deferred in the [roadmap](../ROADMAP.md) and in [provider setup](provider-setup.md). Approving this lifts it for ChatGPT, and both lines change then.
+Interactive sign-in to a provider is deferred in the [roadmap](../ROADMAP.md) and in [provider setup](provider-setup.md). Building this lifts it for ChatGPT, and both lines change then.
 
 ## Left out
 
+- **Going through the Codex program.** It would work for single tasks and not as the model of a session, and Codex's own permissions and sandbox would apply.
 - **Using the login that Codex left on the computer.** It belongs to another program.
 - **A Claude plan as a provider.** Anthropic [doesn't permit](https://code.claude.com/docs/en/legal-and-compliance) it. Running the person's own Claude Code is the way that remains.
 - **Several ChatGPT accounts.**
