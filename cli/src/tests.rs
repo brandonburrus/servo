@@ -841,7 +841,7 @@ fn a_frontend_is_started_without_a_look_at_the_project() {
             let (chosen, tui) = terminal_frontend(&["tui.transcript_verbosity=full"])
                 .expect("the person's own config is enough");
 
-            assert_eq!(chosen.id, "tui");
+            assert_eq!(chosen.frontend.id(), "tui");
             let offers = |name: &str| chosen.commands.iter().any(|entry| entry.name() == name);
             assert!(
                 offers("help") && offers("model"),

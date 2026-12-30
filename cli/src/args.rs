@@ -560,6 +560,10 @@ pub(crate) struct TerminalArgs {
     pub sessions: bool,
     /// Set up a provider, and open no session.
     pub setup: bool,
+    /// `--on`: the machine that the session runs on, as `ssh` knows it.
+    pub on: Option<String>,
+    /// `--cwd` with `on`, which names a folder of that machine.
+    pub folder: Option<PathBuf>,
 }
 
 impl TerminalArgs {
@@ -587,6 +591,7 @@ impl TerminalArgs {
                 "drop the other options, or drop --sessions to start a session with them",
             ));
         }
+        self.check_on()?;
         let resuming = self.resume.is_some();
         worktree_fits(
             resuming,
@@ -599,6 +604,33 @@ impl TerminalArgs {
             return Err(Fail::new(
                 "--name cannot be used with --resume",
                 "it names a new session; servo session rename <id> <name> names this one",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Refuse what a session on another machine cannot be opened with.
+    fn check_on(&self) -> Result<(), Fail> {
+        let Some(machine) = &self.on else {
+            return Ok(());
+        };
+        let refused = [
+            ("--fork", self.fork),
+            ("--agent", self.agent.is_some()),
+            ("--read-only", self.read_only),
+            ("--simple", self.simple),
+        ];
+        if let Some((option, _)) = refused.iter().find(|(_, given)| *given) {
+            return Err(Fail::new(
+                format!("{option} cannot be used with --on"),
+                format!("run servo there with it: ssh {machine}, then servo {option}"),
+            ));
+        }
+        if self.resume.is_none() && self.folder.is_none() {
+            return Err(Fail::new(
+                format!("--on {machine} needs a session or a folder"),
+                "add -r for the latest session there, -r <id> for another one, or --cwd <dir> \
+                 to start one in that folder",
             ));
         }
         Ok(())
@@ -1402,6 +1434,13 @@ pub(crate) fn parse_invocation(
     let mut cwd = None;
     let (command, verb) = loop {
         let Some(arg) = parser.next()? else {
+            if terminal.on.is_some() {
+                // It is a folder of the other machine, which this process cannot go to.
+                terminal.folder = cwd.take();
+                if terminal.folder.is_some() && matches!(terminal.resume, Some(Reopen::Named(_))) {
+                    return Err(folder_of_a_session());
+                }
+            }
             terminal.check()?;
             break (Command::Tui(terminal), &verbs::BARE);
         };
@@ -1461,6 +1500,7 @@ pub(crate) fn parse_invocation(
                 terminal.sessions = true;
             }
             Short('n') | Long("name") => session_name(&mut terminal.name, &mut parser)?,
+            Long("on") => machine_name(&mut terminal.on, &mut parser)?,
             Long("cwd") => set_cwd(&mut cwd, &mut parser)?,
             Short('c') => {
                 let text = parser.value()?.into_string().map_err(|_| {
@@ -1487,6 +1527,12 @@ pub(crate) fn parse_invocation(
                     return Err(Fail::new(
                         "--name names a session in the terminal, so no command can follow it",
                         "servo session rename <id> <name> names a stored one",
+                    ));
+                }
+                if terminal.on.is_some() {
+                    return Err(Fail::new(
+                        "--on opens a session in the terminal, so no command can follow it",
+                        "ssh runs any other command there, as in ssh <machine> servo session ls",
                     ));
                 }
                 if terminal.sessions {
@@ -1518,13 +1564,43 @@ pub(crate) fn parse_invocation(
         verb,
     };
     if invocation.cwd.is_some() && invocation.names_a_session() {
-        return Err(Fail::new(
-            "--cwd cannot be used with a session you name",
-            "a session runs in its own folder; drop --cwd, or drop the session to resume the \
-             latest one in that folder",
-        ));
+        return Err(folder_of_a_session());
     }
     Ok(invocation)
+}
+
+fn folder_of_a_session() -> Fail {
+    Fail::new(
+        "--cwd cannot be used with a session you name",
+        "a session runs in its own folder; drop --cwd, or drop the session to resume the \
+         latest one in that folder",
+    )
+}
+
+/// Read the machine after `--on`, which `ssh` is given as it is.
+fn machine_name(on: &mut Option<String>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
+    let takes = || {
+        Fail::new(
+            "--on takes the name of a machine",
+            "pass what you give to ssh, such as --on mini or --on me@mini.local",
+        )
+    };
+    let name = parser.value().map_err(|_| takes())?;
+    let name = name.into_string().map_err(|_| takes())?;
+    // What begins with a dash is an option to ssh, and one of those runs a program here.
+    let is_name = !name.is_empty()
+        && !name.starts_with('-')
+        && !name.contains(|c: char| c.is_whitespace() || c.is_control());
+    if !is_name {
+        return Err(takes());
+    }
+    if on.replace(name).is_some() {
+        return Err(Fail::new(
+            "servo opens a session on one machine",
+            "pass --on only once",
+        ));
+    }
+    Ok(())
 }
 
 /// Read the folder after `--cwd`, which is given once.
@@ -4610,6 +4686,10 @@ Options:
   -c <key>=<value>       Set a config key for this run only; repeatable
       --cwd <dir>        Run as if servo had been started in this folder; also
                          accepted after `run`
+      --on <machine>     With no command: open a session on another machine, over
+                         SSH. Servo has to be installed there. Add `-r` for a
+                         stored session, or `--cwd` with a folder there for a new
+                         one
   -r, --resume [<session>]
                          With no command: open a stored session in the terminal,
                          by its id or words from its title. Without either, one

@@ -297,4 +297,3 @@ is read, and a place that is undone or taken over by another session while the c
 - **Images in the prompt field and in a reply.** Only what a message carried is drawn.
 - **Images through tmux.** It passes them on only when `allow-passthrough` is on, which it is not by default.
 - **Files on a line that loads a skill, and in a message to an agent.**
-- **A client on another computer** (`F137`). Its denied list has to come from its own machine.

@@ -4138,3 +4138,73 @@ fn a_run_starts_a_workflow_in_place_of_a_task() {
     let fail = parse_args(&["run", "go", "--input", "a=b"]).unwrap_err();
     assert!(fail.to_string().contains("is for a workflow"), "{fail:?}");
 }
+
+#[test]
+fn on_opens_a_session_of_the_machine_that_is_named() {
+    for argv in [
+        &["--on", "mini", "-r"][..],
+        &["--on=mini", "-r", "01ABC"][..],
+        &["-r", "the login", "--on", "mini"][..],
+        &["--on", "mini", "--cwd", "~/code/app"][..],
+        &["--cwd=code/app", "-P", "auto", "--on", "mini"][..],
+        &["--cwd", "app", "--on", "mini", "-r"][..],
+    ] {
+        assert_eq!(terminal_of(argv).on.as_deref(), Some("mini"), "{argv:?}");
+    }
+    let there = invoke(&["--on", "me@mini.local", "--cwd", "app"]).unwrap();
+    assert_eq!(there.cwd, None, "it is no folder of this machine");
+    let Command::Tui(args) = there.command else {
+        panic!("it opens the terminal")
+    };
+    assert_eq!(args.folder, Some(PathBuf::from("app")));
+    assert_eq!(terminal_of(&["-r"]).on, None);
+}
+
+#[test]
+fn on_takes_one_name_that_is_no_option_of_ssh() {
+    for argv in [
+        &["--on"][..],
+        &["--on=", "-r"][..],
+        &["--on", "-r"][..],
+        &["--on=-oProxyCommand=evil", "-r"][..],
+        &["--on", "mini evil", "-r"][..],
+        &["--on", "mini\nevil", "-r"][..],
+    ] {
+        let error = invoke(argv).unwrap_err();
+        assert_eq!(
+            error.problem, "--on takes the name of a machine",
+            "{argv:?}"
+        );
+    }
+    assert!(invoke(&["--on", "mini", "--on", "maxi", "-r"]).is_err());
+}
+
+#[test]
+fn on_says_what_it_cannot_do() {
+    for (argv, said) in [
+        (
+            &["--on", "mini"][..],
+            "--on mini needs a session or a folder",
+        ),
+        (
+            &["--on", "mini", "--cwd", "app", "-r", "01ABC"][..],
+            "--cwd cannot be used with a session you name",
+        ),
+        (
+            &["--on", "mini", "-r", "01ABC", "--fork"][..],
+            "--fork cannot be used with --on",
+        ),
+        (
+            &["--on", "mini", "--simple", "-r"][..],
+            "--simple cannot be used with --on",
+        ),
+        (
+            &["--on", "mini", "--sessions"][..],
+            "--sessions opens the list of sessions, and only --cwd goes with it",
+        ),
+    ] {
+        assert_eq!(invoke(argv).unwrap_err().problem, said, "{argv:?}");
+    }
+    assert!(invoke(&["--on", "mini", "run", "x"]).is_err());
+    assert!(invoke(&["--on", "mini", "session", "ls"]).is_err());
+}

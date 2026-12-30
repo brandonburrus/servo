@@ -28,9 +28,10 @@ use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, Delivery, Dictation, EndReason, Error, EventStream, Frontend, FrontendHost,
-    FrontendServices, FrontendStart, OpenOptions, Opened, PromptAdornment, ProviderAdmin, Result,
-    ResumeOpts, SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
-    SnippetReader, StatusContribution, StreamItem, TurnOutcome, Warning,
+    FrontendServices, FrontendStart, Machine, OpenOptions, Opened, PromptAdornment, ProviderAdmin,
+    Result, ResumeOpts, SessionControl, SessionHandle, SessionSurfaces, Sessions,
+    SlashCommandEntry, SnippetReader, StatusContribution, StreamItem, TurnOutcome, Warning,
+    display_safe,
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 use tokio::time::Instant;
@@ -1026,7 +1027,10 @@ impl Attended<'_> {
                 let mut app = self.shared.app();
                 match &error {
                     // It runs in a process of its own, which hangs, and the error says that.
-                    Error::Timeout(said) => app.warning(said, ends_it(&landed.session.id())),
+                    Error::Timeout(said) => {
+                        let hint = ends_it(&landed.session.id(), app.machine.as_deref());
+                        app.warning(said, hint);
+                    }
                     _ => {
                         let hint = crate::error_hint::hint(
                             &error,
@@ -1275,7 +1279,7 @@ impl Attended<'_> {
         let mut app = self.shared.app();
         let question = Leaving::new(going);
         app.leaving = Some(match app.surfaces {
-            Some(_) => question.or_detach(),
+            Some(_) => question.or_detach(app.machine.as_deref()),
             None => question,
         });
         app.give_back_since(since, "you asked to quit");
@@ -1492,7 +1496,11 @@ impl Attended<'_> {
             self.shared.app().apply(item);
         }
         let committed = self.shared.app().committed() || used;
-        let palette = self.shared.app().palette.clone();
+        let (palette, machine) = {
+            let app = self.shared.app();
+            (app.palette.clone(), app.machine.clone())
+        };
+        let machine = machine.as_deref();
         if let Some(error) = &failure {
             say(notice::error(&palette, error));
         }
@@ -1509,11 +1517,11 @@ impl Attended<'_> {
                 _ if Arc::ptr_eq(&session, self.session) => closed = Some(error),
                 Some(unshown) if Arc::ptr_eq(&session, unshown) => {
                     let what = "a session that was opened could not be closed";
-                    say_unclosed(&palette, &session.id(), what, &error);
+                    say_unclosed(&palette, &session.id(), what, &error, machine);
                 }
                 _ => {
                     let what = "the previous session could not be closed";
-                    say_unclosed(&palette, &session.id(), what, &error);
+                    say_unclosed(&palette, &session.id(), what, &error, machine);
                 }
             }
         }
@@ -1530,11 +1538,18 @@ impl Attended<'_> {
                     }
                     Parting::Ends | Parting::Detached => "Detached.",
                 };
-                say(notice::come_back(&palette, words, &id));
+                say(notice::come_back(&palette, words, &id, machine));
             }
             return Ok(exit_code(reason));
         }
-        Ok(finish(&id, committed, reason, closed.as_ref(), &palette))
+        Ok(finish(
+            &id,
+            committed,
+            reason,
+            closed.as_ref(),
+            &palette,
+            machine,
+        ))
     }
 
     /// Wait until no session is being closed or left any more, and note what went wrong.
@@ -1592,10 +1607,16 @@ async fn outcome_on_leaving(
 
 /// Print that the session `id` did not close properly, on a terminal that has been given back.
 /// `what` says which one that is.
-fn say_unclosed(palette: &Palette, id: &SessionId, what: &str, error: &Error) {
+fn say_unclosed(
+    palette: &Palette,
+    id: &SessionId,
+    what: &str,
+    error: &Error,
+    machine: Option<&Machine>,
+) {
     // It runs in a process of its own, which hangs, and the error says that by itself.
     let (problem, hint) = match error {
-        Error::Timeout(said) => (said.clone(), ends_it(id)),
+        Error::Timeout(said) => (said.clone(), ends_it(id, machine)),
         _ => (
             format!("{what}: {error}"),
             "check that the session directory is writable, then run it again".to_owned(),
@@ -1618,15 +1639,22 @@ pub(crate) fn finish(
     reason: TurnReason,
     closed: Option<&Error>,
     palette: &Palette,
+    machine: Option<&Machine>,
 ) -> u8 {
     if let Some(error) = closed {
-        say_unclosed(palette, id, "the session could not be closed", error);
+        say_unclosed(
+            palette,
+            id,
+            "the session could not be closed",
+            error,
+            machine,
+        );
     }
     // A session that committed nothing is one the store discards as it closes, so
     // the command that would bring it back names a directory that is already gone:
     // a parting line that cannot be followed is worse than none.
     if committed {
-        say(notice::resume(palette, id));
+        say(notice::resume(palette, id, machine));
     }
     match closed {
         Some(_) => exit_code(reason).max(1),
@@ -1882,13 +1910,20 @@ async fn edit_page(shared: &Shared, asked: Editing) {
 
 /// Open a changed file in the editor, and say on the `/diff` screen when that fails.
 async fn open_file(shared: &Shared, at: &crate::diff::At) {
-    let opened = match at.file.is_file() {
-        true => match shared.edit_file(&at.file, at.line).await {
+    let machine = shared.app().machine.clone();
+    let opened = if let Some(machine) = machine {
+        let name = &machine.name;
+        Err(format!(
+            "The file is on {name}, where no editor of this machine can open it"
+        ))
+    } else if at.file.is_file() {
+        match shared.edit_file(&at.file, at.line).await {
             Ok(Edited::Saved(_)) => Ok(()),
             Ok(Edited::Failed(why)) => Err(why),
             Err((problem, hint)) => Err(format!("{problem}: {hint}")),
-        },
-        false => Err("There is no such file any more".to_owned()),
+        }
+    } else {
+        Err("There is no such file any more".to_owned())
     };
     if let Some(screen) = &mut shared.app().diff {
         screen.edited(opened);
@@ -1993,8 +2028,9 @@ impl Beside {
 }
 
 /// What ends the session `id` when its process does not answer.
-fn ends_it(id: &SessionId) -> String {
-    format!("end it with servo session stop {id}")
+fn ends_it(id: &SessionId, machine: Option<&Machine>) -> String {
+    let there = machine.map_or_else(String::new, |machine| format!("ssh {} ", machine.name));
+    format!("end it with {there}servo session stop {id}")
 }
 
 /// What is said of a session put away that did not close properly.
@@ -2107,6 +2143,12 @@ fn refresh_reasoning(shared: &Shared, session: &dyn SessionHandle) {
 /// worktree before its first turn has no log to say so, and the branch the main
 /// checkout is on is not the one it works on.
 fn refresh_branch(shared: &Shared, session: &dyn SessionHandle) {
+    if shared.app().machine.is_some() {
+        let surfaces = shared.surfaces();
+        let there = session.cwd().and_then(|cwd| surfaces?.branch(&cwd));
+        shared.app().branch = there.map(|branch| display_safe(&branch).into_owned());
+        return;
+    }
     shared.app().read_branch(session.cwd().as_deref());
 }
 

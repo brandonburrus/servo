@@ -30,8 +30,9 @@ async fn new_session(terminal: &Hosted, home: &Moving) -> Arc<dyn SessionHandle>
 /// The same session for another terminal.
 async fn joined(home: &Moving, id: &SessionId) -> (Hosted, Arc<dyn SessionHandle>) {
     let terminal = hosted(&home.root);
-    let session = terminal.hosts.join_as_is(id).await.expect("it is joined");
-    terminal.remember(&session);
+    let joined = terminal.hosts.join_as_is::<Arc<RemoteSession>>(id).await;
+    let session = joined.expect("it is joined");
+    terminal.open.remember(&session);
     (terminal, session)
 }
 

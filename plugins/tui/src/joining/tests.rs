@@ -31,7 +31,10 @@ fn at_work(log: &Log, moment: Moment) -> Arc<FakeTree> {
 }
 
 async fn joined(session: &Arc<FakeTree>) -> App {
-    join(&**session, None, &[]).await.expect("it is joined").0
+    join(&**session, None, &[], None)
+        .await
+        .expect("it is joined")
+        .0
 }
 
 /// Load every older page of `session` into `app`.
@@ -134,7 +137,9 @@ async fn a_session_with_no_log_opens_empty() {
 #[tokio::test]
 async fn what_a_session_says_after_it_was_joined_comes_over_the_stream() {
     let session = stored(&long(200));
-    let (_, mut events) = join(&*session, None, &[]).await.expect("it is joined");
+    let (_, mut events) = join(&*session, None, &[], None)
+        .await
+        .expect("it is joined");
     assert!(events.next().now_or_never().is_none(), "nothing yet");
     session.commit(CommittedPayload::SteerRefused {
         turn_id: "turn".to_owned().into(),
@@ -149,7 +154,9 @@ async fn what_a_session_says_after_it_was_joined_comes_over_the_stream() {
 async fn what_the_session_opened_with_stands_below_its_log() {
     let warnings = [Warning::new("The config has a typo", "Fix it")];
     let session = stored(&long(200));
-    let (app, _) = join(&*session, None, &warnings).await.expect("it joins");
+    let (app, _) = join(&*session, None, &warnings, None)
+        .await
+        .expect("it joins");
     assert!(matches!(app.blocks.last(), Some(Block::Warning { .. })));
 }
 
@@ -158,7 +165,7 @@ async fn a_session_that_cannot_be_joined_says_why() {
     let session = stored(&long(3));
     session.sits_on("watch");
     session.answers("watch", Err(Error::Other("the log is damaged".to_owned())));
-    let refused = join(&*session, None, &[]).await;
+    let refused = join(&*session, None, &[], None).await;
     let refused = refused.map(drop).expect_err("it is not joined");
     assert!(refused.to_string().contains("the log is damaged"));
 }
@@ -494,10 +501,30 @@ async fn the_agents_at_work_are_those_the_session_has() {
         of("3", servo_agent_sdk::AgentState::Finished),
         agent("4", "no definition", servo_agent_sdk::AgentState::Running),
     ]);
-    let (app, _) = join(&*session, None, &[]).await.expect("joined");
+    let (app, _) = join(&*session, None, &[], None).await.expect("joined");
     let working = app.working.iter();
     let working: Vec<_> = working
         .map(|(id, name)| (id.as_str(), name.as_str()))
         .collect();
     assert_eq!(working, [("2", "reviewer")]);
+}
+
+/// A path of another machine says nothing about the folder of that name here.
+#[tokio::test]
+async fn a_session_of_another_machine_reads_nothing_of_its_folder_here() {
+    let here = tempfile::tempdir().expect("a folder");
+    let project = here.path().join("project");
+    std::fs::create_dir_all(project.join(".git")).expect("a folder");
+    std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/not-its\n").expect("a branch");
+    let session = stored(&long(3));
+    *session.cwd.lock().expect("not poisoned") = Some(project.clone());
+    assert_eq!(joined(&session).await.branch.as_deref(), Some("not-its"));
+
+    let mini = Machine::new("mini").with_home(Some(here.path().to_path_buf()));
+    let (app, _) = join(&*session, None, &[], Some(Arc::new(mini)))
+        .await
+        .expect("it is joined");
+    assert_eq!(app.cwd, "~/project");
+    assert_eq!(app.workspace, project);
+    assert_eq!((&app.branch, &app.folder), (&None, &None));
 }

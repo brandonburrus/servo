@@ -13,6 +13,7 @@ export const pageIcons: Record<string, IconName> = {
   'use/github-action': 'brand-github',
   'use/sessions': 'history',
   'use/detach': 'log-out',
+  'use/ssh': 'monitor-up',
   'use/editors': 'square-code',
   'use/models': 'graph-star',
   'use/auto-merge': 'git-merge',

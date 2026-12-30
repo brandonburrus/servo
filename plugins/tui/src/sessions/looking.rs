@@ -213,7 +213,7 @@ async fn read(library: &dyn SessionLibrary, id: &SessionId, found: Option<Place>
     }
     Ok(match library.preview(id).await? {
         servo_agent_sdk::Preview::Running(session) => {
-            let (app, events) = crate::joining::join(&*session, None, &[]).await?;
+            let (app, events) = crate::joining::join(&*session, None, &[], None).await?;
             Seen::Runs(Box::new(app), session, events)
         }
         servo_agent_sdk::Preview::Stored(page) => Seen::Stored(Box::new(stored(id, page))),

@@ -1168,4 +1168,4 @@ macOS itself (the windows, the menu bar, the Finder, a drop, notifications) is t
 - **Editing files**, and accepting or rejecting changes (`F115`).
 - **Buttons that commit or open a pull request.** The owner asks Servo for it.
 - **A terminal that Servo can use.** The model has `bash` and jobs.
-- **Sessions on another machine.** `servo rpc` over SSH makes that possible later (`F137`).
+- **Sessions on another machine.** `servo rpc` over SSH makes that possible, as the [terminal](rpc.md#over-ssh) does it.

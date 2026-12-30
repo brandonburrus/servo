@@ -2256,9 +2256,19 @@ impl App {
     /// from — which is every resume of another project's session.
     pub(crate) fn opened(&mut self, cwd: &str) {
         let path = Path::new(cwd);
-        self.cwd = shorten(path);
-        self.branch = branch_at(path);
-        self.checkout = Some(path.to_path_buf());
+        match &self.machine {
+            // Its branch is asked for there, and nothing here opens what is in it.
+            Some(machine) => {
+                self.cwd = shorten_in(path, machine.home.as_deref());
+                self.branch = None;
+                self.checkout = None;
+            }
+            None => {
+                self.cwd = shorten(path);
+                self.branch = branch_at(path);
+                self.checkout = Some(path.to_path_buf());
+            }
+        }
         // Another workspace has other files: what the last one had is not offered in it.
         if self.workspace != path {
             self.workspace = path.to_path_buf();
@@ -2271,7 +2281,7 @@ impl App {
     /// session that has not committed anything to say where it runs: it runs
     /// where the surface was started, which is also what the title row shows.
     pub(crate) fn rooted(&mut self) {
-        if self.workspace.as_os_str().is_empty() {
+        if self.workspace.as_os_str().is_empty() && self.machine.is_none() {
             self.workspace = std::env::current_dir().unwrap_or_default();
         }
     }
@@ -4952,11 +4962,15 @@ fn is_chat(folder: &Path) -> bool {
 ///
 /// The folder of a chat is named after its session, which says nothing.
 pub(crate) fn shorten(path: &Path) -> String {
+    shorten_in(path, servo_agent_sdk::home_dir().as_deref())
+}
+
+/// [`shorten`] for a path of whoever has the folder `home`.
+fn shorten_in(path: &Path, home: Option<&Path>) -> String {
     if is_chat(path) {
         return "Chat".to_owned();
     }
-    let home = servo_agent_sdk::home_dir();
-    display_safe(&servo_agent_sdk::shown_path(path, home.as_deref())).into_owned()
+    display_safe(&servo_agent_sdk::shown_path(path, home)).into_owned()
 }
 
 /// The branch the working tree the surface was started in is on.

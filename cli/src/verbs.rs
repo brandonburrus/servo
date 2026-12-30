@@ -532,6 +532,7 @@ pub(crate) static BARE: Verb = Verb {
         &[
             always(&["-c"], Value::Text),
             CWD,
+            always(&["--on"], Value::Text),
             RESUME,
             SESSIONS,
             PROMPT,

@@ -80,6 +80,8 @@ pub(crate) struct Watch {
 impl Watch {
     /// Ask for what the screen needs next, and drop what is out for one that closed.
     pub(crate) fn follow(&mut self, app: &mut App, session: &Arc<dyn SessionHandle>) {
+        // What is in the files of another machine is not known here.
+        let elsewhere = app.machine.is_some();
         let screen = app.diff.as_mut();
         let id = screen.as_ref().map(|screen| screen.id);
         if self.screen != id {
@@ -92,8 +94,11 @@ impl Watch {
             return;
         };
         while self.out.len() < AT_ONCE
-            && let Some(want) = screen.wants()
+            && let Some(mut want) = screen.wants()
         {
+            if elsewhere && let Want::Check(checks) = &mut want {
+                checks.clear();
+            }
             self.out.push(asked(want, Arc::clone(session)));
         }
         if self.look.is_none()
