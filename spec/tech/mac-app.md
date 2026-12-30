@@ -447,7 +447,7 @@ How these pages work:
 - **`+` opens a menu** with what can begin or join a message: a file or an image, a mention, a skill, a shell command, and a side question.
 - **A reply has a button that copies it.**
 - **When a backup model answers**, a line above the field names both models, with a button that tries the first one again.
-- **Markdown is styled while it is typed**, with the marks kept and dimmed: emphasis, code, headings, lists, and quotes. What is sent is what was typed.
+- **Markdown is styled while it is typed**, with the marks kept and dimmed: emphasis, code, headings, lists, and quotes. No letter moves sideways when a style begins or ends, and code looks like code from its first mark on. What is sent is what was typed.
 - **Files are attached** by dropping or pasting them, or with a button. An attachment is [a mention in the text](surfaces.md), in its color and where the
   owner put it, such as `@limit.rs:22-26` or `@latency.png`, with a small picture of the code or the image over the field. Removing either removes the
   other, and a typed mention of a file that exists gets its picture too. Two files of one name are told apart by their folder. The limits and the paths that are never read are those of [terminal

@@ -57,6 +57,8 @@ test("names a file from the list, by key and by click", () =>
     await app.page.press("Enter");
     await app.gone(".lst.open .lrow");
     expect((await app.field()).text).toMatch(/^Read @notes\.md\s?$/);
+    // The file is shown over the text once it is read, which moves the list up.
+    await app.box(".att");
     await app.page.type("and @main");
     await app.click(".lst.open .lrow", "main.ts");
     expect(await app.field()).toMatchObject({ text: expect.stringMatching(/^Read @notes\.md and @src\/main\.ts\s?$/), hasFocus: true });
@@ -70,4 +72,47 @@ test("keeps a draft until the app is opened again", () =>
     await expect.poll(() => app.kept("drafts"), { timeout: 5000 }).toContain("not sent yet");
     await app.again();
     await app.until("the draft is back", (css) => document.querySelector<HTMLElement>(css)!.innerText.trim() === "not sent yet", FIELD);
+  }));
+
+/** Where each letter in the field begins. */
+const letters = (css: string) => {
+  const walk = document.createTreeWalker(document.querySelector(css)!, NodeFilter.SHOW_TEXT);
+  const found: [letter: string, left: number][] = [];
+  for (let it = walk.nextNode() as Text | null; it; it = walk.nextNode() as Text | null)
+    for (let at = 0; at < it.length; at += 1) {
+      const range = document.createRange();
+      range.setStart(it, at);
+      range.setEnd(it, at + 1);
+      found.push([it.data[at]!, range.getBoundingClientRect().left]);
+    }
+  return found;
+};
+
+test("moves no letter sideways while more is typed", () =>
+  inApp({ files: { "notes.md": "one\n" } }, async (app) => {
+    const { page } = app;
+    // WebKit rounds where a letter is to whole points, so it is measured at four times its size. No line wraps at this width.
+    const size = 4;
+    await page.run((css: string, zoom: number) => {
+      document.querySelector<HTMLElement>(css)!.style.cssText += `;zoom:${zoom};position:fixed;left:10px;top:10px;width:310px;z-index:99`;
+    }, FIELD, size);
+    const all = [
+      "AVATAR To, fi ->  yes ", "use `code` now", "``a b`` c", "a **bold** one", "an *old* _one_", "***both*** ~~no~~", "# Title **b**", "## _x_ `d` e",
+      "1. one", "- two", "> three", "```rust", "a*b snake_case", "/help me", "see @notes.md ok",
+    ];
+    for (const words of all) {
+      await page.press("Control", "a");
+      await page.press("Backspace");
+      let before: [string, number][] = [];
+      for (const key of words) {
+        await page.type(key);
+        const now = await page.run(letters, FIELD);
+        const moved = before.flatMap(([letter, left], at) => {
+          const by = (now[at]![1] - left) / size;
+          return letter.trim() && Math.abs(by) > 0.3 ? [`${letter} by ${by}`] : [];
+        });
+        expect(moved, `"${key}" of ${words}`).toEqual([]);
+        before = now;
+      }
+    }
   }));

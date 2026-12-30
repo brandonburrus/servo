@@ -5,6 +5,9 @@
 @font-face{font-family:Geist;font-weight:600;font-style:italic;src:url(/fonts/Geist-SemiBoldItalic.ttf)}
 @font-face{font-family:Geist;font-weight:650;src:url(/fonts/Geist-Strong.ttf)}
 @font-face{font-family:Geist;font-weight:650;font-style:italic;src:url(/fonts/Geist-StrongItalic.ttf)}
+/* Without an italic of its own, so that a letter keeps its width when the message field leans it. */
+@font-face{font-family:"Geist Upright";font-weight:400;src:url(/fonts/Geist-Regular.ttf)}
+@font-face{font-family:"Geist Upright";font-weight:650;src:url(/fonts/Geist-Strong.ttf)}
 @font-face{font-family:"JetBrains Mono";font-weight:400;src:url(/fonts/JetBrainsMono-Regular.ttf)}
 @font-face{font-family:"JetBrains Mono";font-weight:400;font-style:italic;src:url(/fonts/JetBrainsMono-Italic.ttf)}
 @font-face{font-family:"JetBrains Mono";font-weight:600;src:url(/fonts/JetBrainsMono-SemiBold.ttf)}

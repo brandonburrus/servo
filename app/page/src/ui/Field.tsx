@@ -33,10 +33,14 @@ function marksEnd(root: HTMLElement) {
   if (it) (it as HTMLBRElement).dataset.end = "";
 }
 
-/** Draw `text` with its Markdown. Its marks stay, so what is seen is what is sent. */
-function draw(root: HTMLElement, text: string, names: Name[]) {
-  const parts = [...partsOf(text), ...names.map((it) => ({ from: it.from, to: it.to, kind: "name", level: undefined }) as const)];
-  const cuts = [...new Set([0, text.length, ...parts.flatMap((it) => [it.from, it.to])])].sort((a, b) => a - b);
+/** What can begin or end a style. It is always apart from the letters beside it, because they come closer or go away where a part begins. */
+const MARKS = /[*_~`@#]+/g;
+
+/** Draw `text` with its Markdown. Its marks stay, so what is seen is what is sent, and no style moves a letter that is there. */
+function draw(root: HTMLElement, text: string, names: Name[], caret?: number) {
+  const parts = [...partsOf(text, caret), ...names.map((it) => ({ from: it.from, to: it.to, kind: "name", level: undefined }) as const)];
+  const marks = [...text.matchAll(MARKS)].flatMap((it) => [it.index, it.index + it[0].length]);
+  const cuts = [...new Set([0, text.length, ...parts.flatMap((it) => [it.from, it.to]), ...marks])].sort((a, b) => a - b);
   const nodes: Node[] = [];
   for (let at = 0; at + 1 < cuts.length; at += 1) {
     const [from, to] = [cuts[at]!, cuts[at + 1]!];
@@ -123,7 +127,7 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
   const caret = useRef<[number, number] | null>(null);
   const paint = (now: string) => {
     const names = named(now);
-    draw(own.current!, now, names);
+    draw(own.current!, now, names, caret.current?.[1]);
     drawn.current = keyOf(names);
   };
 
@@ -155,10 +159,10 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
   }));
   useLayoutEffect(() => {
     if (text === shown.current) return;
+    caret.current = null;
     paint(text);
     const isActive = document.activeElement === own.current;
     shown.current = text;
-    caret.current = null;
     if (isActive) select(own.current!, text.length, text.length);
   }, [text]);
   // A name gets its color once it is known to be one.

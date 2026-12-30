@@ -29,7 +29,11 @@ const SPANS: [RegExp, Typed["kind"]][] = [
   [/(?<!~)(~~)(?=[^\s~]).+?(?<=\S)\1(?!~)/gu, "struck"],
 ];
 
-export function partsOf(text: string): Typed[] {
+/**
+ * The parts of `text`. Code that is typed at the end of its line looks like code before its last mark is there,
+ * so that nothing moves when the mark comes. `caret` says where that is.
+ */
+export function partsOf(text: string, caret?: number): Typed[] {
   if (text.length > MOST) return [];
   if (isShell(text)) return [{ from: 0, to: 1, kind: "bang" }, { from: 1, to: text.length, kind: "shell" }];
   const parts: Typed[] = [];
@@ -49,7 +53,7 @@ export function partsOf(text: string): Typed[] {
       fence = words.slice(0, 3);
       parts.push({ from, to: at, kind: "mark" });
     } else {
-      parts.push(...startOf(line.replace(/\n$/, ""), from), ...spansOf(line, from));
+      parts.push(...startOf(line.replace(/\n$/, ""), from), ...spansOf(line, from, caret));
     }
   }
   return parts;
@@ -69,8 +73,12 @@ function startOf(line: string, from: number): Typed[] {
   return [];
 }
 
-function spansOf(line: string, from: number): Typed[] {
+/** Code without its last mark. */
+const OPEN = /(?<!`)(`+)(?!`)(?:(?!(?<!`)\1(?!`)).)+$/u;
+
+function spansOf(line: string, from: number, caret?: number): Typed[] {
   const parts: Typed[] = [];
+  const words = line.replace(/\n$/, "");
   for (const [pattern, kind] of SPANS) {
     for (const found of line.matchAll(pattern)) {
       const start = from + found.index;
@@ -83,6 +91,11 @@ function spansOf(line: string, from: number): Typed[] {
         { from: end - mark, to: end, kind: "mark" },
       );
     }
+    const open = kind === "code" && caret === from + words.length ? OPEN.exec(words) : null;
+    const start = from + (open?.index ?? 0);
+    // In code that ends there, the mark is its last one.
+    if (open && !parts.some((it) => it.from <= start && it.to > start))
+      parts.push({ from: start, to: caret!, kind }, { from: start, to: start + open[1]!.length, kind: "mark" });
   }
   return parts;
 }
