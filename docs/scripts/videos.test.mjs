@@ -22,6 +22,12 @@ test('every video on a page is pinned in both themes and has posters and caption
   assert.deepEqual(beside, names.flatMap((name) => [`${name}-dark.webp`, `${name}-light.webp`, `${name}.vtt`]).sort());
 });
 
+// The notes are how a change finds the videos that it makes wrong.
+test('every video has a note, and every note has a video', () => {
+  const notes = globSync('*/*.md', { cwd: fileURLToPath(new URL('../videos', import.meta.url)) });
+  assert.deepEqual(notes.map((note) => note.slice(0, -3)).sort(), names);
+});
+
 test('a video is in the folder of a docs section', () => {
   assert.deepEqual(names.filter((name) => !/^[a-z-]+\/[a-z0-9-]+$/.test(name)), []);
 });

@@ -38,6 +38,10 @@ Field names below were read from each provider's documentation on 2026-12-22, an
   encoder needs is on the request, so nothing is read from config or the catalog while encoding.
 - **One tool**, `bash`, in the API's own form.
 - **A part that cannot be sent is an error**, not dropped.
+- **A picture in a tool's result goes with the result**, where the API has a place for it. `chat_completions` and
+  [Copilot](copilot.md) take only text there, so it follows the results of that reply, in a user message that says where
+  it is from. `chat_completions` has done so since its encoder version 9, without a new version: a request like that was
+  refused before, so no log holds one, and a new version would cost every open session its cache.
 - **Usage follows one rule**: input counts the whole prompt, with cache reads and writes
   reported as parts of it.
 

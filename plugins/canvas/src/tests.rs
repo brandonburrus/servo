@@ -6,8 +6,8 @@ use std::task::{Context, Poll};
 
 use servo_agent_sdk::testing::FakeSession;
 use servo_agent_sdk::{
-    Audience, BrowserDone, BrowserSurface, Command, CommandEffect, CommandIo, HostContext,
-    Invocation, RunBrowser, SessionOps,
+    Attachment, Audience, BrowserDone, BrowserSurface, Command, CommandEffect, CommandIo, Error,
+    HostContext, Invocation, PictureHost, RunBrowser, SessionOps,
 };
 use tokio::io::AsyncWrite;
 
@@ -49,7 +49,11 @@ struct App;
 impl BrowserSurface for App {
     async fn run(&self, run: RunBrowser) -> Result<BrowserDone> {
         let said = format!("{} in {}\n", run.args.join("|"), run.cwd);
-        Ok(BrowserDone::new(2, said, "wrong\n"))
+        let done = BrowserDone::new(2, said, "wrong\n");
+        Ok(match run.args.first().map(String::as_str) {
+            Some("picture") => done.with_picture("/9j/AAAA"),
+            _ => done,
+        })
     }
 
     fn cancel(&self, _: u64) {}
@@ -103,6 +107,48 @@ async fn a_line_goes_to_the_app_as_it_is_and_so_does_what_it_says() {
     let (code, out, err) = ran(&link, session()).await;
     assert_eq!((code, err.as_str()), (2, "wrong\n"));
     assert_eq!(out, "type|e1|two words in /work\n");
+}
+
+/// A model that sees, or one that does not.
+struct Eyes(bool, Mutex<Vec<Attachment>>);
+
+impl PictureHost for Eyes {
+    fn picture(&self, picture: Attachment) -> Result<()> {
+        if !self.0 {
+            return Err(Error::Invalid("model m takes no image input".to_owned()));
+        }
+        self.1.lock().unwrap().push(picture);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_picture_goes_to_the_model_or_the_model_reads_why_not() {
+    let link = BrowserLink::default();
+    let _attached = link.attach(Arc::new(App));
+    for sees in [true, false] {
+        let eyes = Arc::new(Eyes(sees, Mutex::default()));
+        let mut invocation = Invocation::new(vec!["picture".to_owned()], PathBuf::from("/work"));
+        invocation.session = session();
+        let (out, err) = (Capture::default(), Capture::default());
+        let io = CommandIo::new(out.clone(), err.clone()).with_picture_host(eyes.clone());
+        let exit = BrowserCommand(link.clone()).invoke(invocation, io).await;
+        let taken = eyes.1.lock().unwrap();
+        if sees {
+            assert_eq!(exit.unwrap(), 2);
+            assert_eq!(taken[0].bytes(), b"\xff\xd8\xff\x00\x00\x00");
+        } else {
+            assert_eq!(exit.unwrap(), 1);
+            assert!(taken.is_empty());
+            assert_eq!(out.text(), "");
+            assert!(
+                err.text().contains("takes no image input"),
+                "{}",
+                err.text()
+            );
+            assert!(err.text().contains("`browser read`"), "{}", err.text());
+        }
+    }
 }
 
 #[tokio::test]

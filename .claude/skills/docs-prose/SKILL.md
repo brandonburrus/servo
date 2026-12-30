@@ -18,7 +18,8 @@ Apply the profile in `docs/PROSE.md` to every page under `docs/content/latest/`.
 5. Move internals out of Docs. Keep reader-facing paths, commands, settings, and file names. Link to Reference or Understand when the explanation needs internals.
 6. Run the curse-of-knowledge pass from `docs/PROSE.md` as its own check. Supply missing definitions, stakes, consequences, and examples only from real source material. Flag gaps instead of inventing details.
 7. Run the humanize workflow from `references/humanize/SKILL.md`, loading the catalog at `references/humanize/references/ai-patterns.md`. Do not do a single pass: draft, self-audit, then final rewrite. Apply the cluster rule and preserve specific details and normal technical vocabulary.
-8. Run the final checks below before finishing.
+8. If the page has a `<Video>`, compare the page with its note in `docs/videos/`. Tell the owner when the video no longer matches. Never replace or remake a video without their yes.
+9. Run the final checks below before finishing.
 
 ## Final checks
 

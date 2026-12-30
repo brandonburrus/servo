@@ -19,13 +19,18 @@ disabled.
 - The [`wake`](/reference/built-in-plugins/jobs/#wakes) command, which waits for
   background jobs and agents. It is listed only in a session that has `job` or
   `agent`.
-- The owner-only `ask-user` command:
-  `ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...` asks the
-  person at the session one question and prints the answer as ordinary output.
-  `-t`, `--title <title>`, or `--title=<title>` sets the box title instead of
-  `Question`; `-c`, `--choice <choice>`, or `--choice=<choice>` offers a
-  one-line choice and may repeat; `-m` or `--multiple` makes the question
-  multi-select and requires at least one choice.
+- The owner-only `ask-user` command, which asks the person at the session one question and
+  prints the answer as ordinary output:
+
+  ```text
+  ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...
+  ```
+
+  | Option | What it does |
+  |---|---|
+  | `-t`, `--title <title>`, `--title=<title>` | Sets the box title instead of `Question`. |
+  | `-c`, `--choice <choice>`, `--choice=<choice>` | Offers a one-line choice. May repeat. |
+  | `-m`, `--multiple` | Makes the question multi-select. Requires at least one choice. |
 
   Titles and choices are trimmed, must be non-blank and single-line, and choices
   must be distinct. Options come before the first positional argument. A

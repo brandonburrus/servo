@@ -2126,6 +2126,10 @@ event_payload! {
         cwd: Option<String>,
         @serde(flatten)
         shell: ShellRecord,
+        /// The pictures that its commands handed to the model, which reads them after the
+        /// output.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        parts: Vec<ContentPart>,
         /// What hooks recorded about the result, after redaction.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         annotations: Vec<OutputAnnotation>,

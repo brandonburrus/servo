@@ -1,8 +1,8 @@
-import type { Cdp, Told } from "./cdp";
+import type { Talk, Told } from "./cdp";
 
 /** Something on the page, in the order that a screen reader goes through it. */
 export interface Row {
-  /** Its element, as the protocol numbers it. */
+  /** Its element, as `nodeIn` numbers it. */
   node: number;
   depth: number;
   role: string;
@@ -86,22 +86,47 @@ function factsOf({ documents, strings }: Told): Facts {
   return facts;
 }
 
+/** A part of the tab with a process of its own: the page, or a frame of another site with what is in it. */
+export interface Part {
+  talk: Talk;
+  /** Its number in the tab. */
+  n: number;
+  /** The frame that it begins with. */
+  root: string;
+  /** The part that has that frame's element, or null for the page. */
+  above: Part | null;
+}
+
 export interface FrameOf {
   id: string;
   address: string;
+  part: Part;
 }
+
+const NODES = 2 ** 32;
+/** Each part numbers its elements from the start, so an element's number has that of its part in it. */
+export const nodeIn = (part: Part, backendNodeId: number) => part.n * NODES + backendNodeId;
+export const partOf = (node: number) => Math.floor(node / NODES);
+export const within = (node: number) => node % NODES;
 
 /**
  * Read a tab. `allowed` says whether a frame is of a site that may be read, and `found` hears in which
  * frame each element is.
  */
 export async function read(
-  cdp: Cdp, main: string, frames: Map<string, FrameOf>, allowed: (address: string) => boolean, found: (node: number, frame: string) => void,
+  main: string, frames: Map<string, FrameOf>, allowed: (address: string) => boolean, found: (node: number, frame: string) => void,
 ): Promise<Reading> {
-  const facts = factsOf(await cdp.send("DOMSnapshot.captureSnapshot", { computedStyles: ["cursor"], includePaintOrder: false }));
+  const known = new Map<Part, Promise<Facts>>();
+  const factsIn = (part: Part) => {
+    const facts = known.get(part)
+      ?? part.talk.send("DOMSnapshot.captureSnapshot", { computedStyles: ["cursor"], includePaintOrder: false }).then(factsOf);
+    known.set(part, facts);
+    return facts;
+  };
   const rows: Reading["rows"] = [];
-  const ofFrame = async (id: string, depth: number) => {
-    const { nodes } = await cdp.send("Accessibility.getFullAXTree", { frameId: id });
+  const ofFrame = async ({ id, part }: FrameOf, depth: number) => {
+    const facts = await factsIn(part);
+    const { nodes } = await part.talk.send("Accessibility.getFullAXTree", { frameId: id });
     const all = new Map<string, Told>(nodes.map((it: Told) => [it.nodeId, it]));
     const visit = async (it: Told, depth: number): Promise<void> => {
       const role: string = it.role?.value ?? "none";
@@ -112,14 +137,14 @@ export async function read(
         for (const child of children) await visit(child, depth);
       };
       if (/^Iframe/.test(role)) {
-        const { node: described } = await cdp.send("DOM.describeNode", { backendNodeId: node });
+        const { node: described } = await part.talk.send("DOM.describeNode", { backendNodeId: node });
         const frame = frames.get(described.frameId);
-        if (frame && allowed(frame.address)) return ofFrame(frame.id, depth);
+        if (frame && allowed(frame.address)) return ofFrame(frame, depth);
         if (frame || described.frameId) rows.push({ address: frame?.address ?? "" });
         return;
       }
       if (role === "StaticText") {
-        if (name) rows.push({ node, depth, role: "", name, more: [], isUsable: false });
+        if (name) rows.push({ node: nodeIn(part, node), depth, role: "", name, more: [], isUsable: false });
         return;
       }
       const isClickable = facts.clickable.has(node) && !USABLE.has(role) && !it.ignored;
@@ -128,11 +153,11 @@ export async function read(
       const more = moreOf(it, facts.secret.has(node));
       const before = rows.length;
       const row: Row = {
-        node, depth, role: own, name: name || (own === "clickable" || own === "listitem" ? textIn(children, all) : ""), more,
+        node: nodeIn(part, node), depth, role: own, name: name || (own === "clickable" || own === "listitem" ? textIn(children, all) : ""), more,
         isUsable: isClickable || USABLE.has(role) || it.properties?.some((it: Told) => it.name === "editable"),
       };
       rows.push(row);
-      found(node, id);
+      found(row.node, id);
       if (WHOLE.has(own) && row.name) {
         // What can be used inside of it is still there, such as a button in a card that takes clicks too.
         await inner(depth + 1);
@@ -153,7 +178,8 @@ export async function read(
     const root = nodes.find((it: Told) => !it.parentId);
     if (root) await visit(root, depth);
   };
-  await ofFrame(main, 0);
+  const page = frames.get(main);
+  if (page) await ofFrame(page, 0);
   return { rows: joined(rows) };
 }
 

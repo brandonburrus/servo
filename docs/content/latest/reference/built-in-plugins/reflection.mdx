@@ -241,6 +241,18 @@ A session that couldn't be read is left alone for six hours.
 
 All of them can be set in your config only, not in a project's.
 
+To read finished sessions in the background, for at most 50 cents a day:
+
+```jsonc title="~/.servo/config.json"
+{
+  "reflection": {
+    "auto": true,
+    "model": "anthropic/claude-haiku-5-5",
+    "day_cost": 0.5
+  }
+}
+```
+
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `reflection.auto` | boolean | `false` | Read finished sessions in the background. |

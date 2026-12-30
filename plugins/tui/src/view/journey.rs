@@ -114,6 +114,7 @@ fn ran(app: &mut App, id: &str, command: &str, exit: i32, lines: usize) {
                 .with_exit_code(Some(exit))
                 .with_output_bytes(output.len() as u64)
                 .with_output_lines(lines as u64),
+            parts: Vec::new(),
             annotations: Vec::new(),
         },
     );
@@ -161,6 +162,7 @@ fn history() -> Vec<Event> {
                     .with_exit_code(Some(i32::from(turn == 3 && call == 3)))
                     .with_output_bytes(output.len() as u64)
                     .with_output_lines(lines),
+                parts: Vec::new(),
                 annotations: Vec::new(),
             }));
         }

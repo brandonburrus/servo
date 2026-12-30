@@ -15,7 +15,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
-use servo_agent_e2e::common::scenario::{Assert, Reply};
+use servo_agent_e2e::common::scenario::{Assert, Reply, ToolCall};
 
 /// The smallest PNG there is: one transparent pixel.
 const PNG: &[u8] = &[
@@ -233,6 +233,98 @@ fn files_attached_to_a_task_reach_the_model_and_survive_a_resume_an_inspect_and_
     }
     inspected(scratch.path(), &mock, &fork, requests[0]);
     assert_eq!(mock.failures(), Vec::<String>::new());
+}
+
+fn runs(command: &str) -> Reply {
+    Reply {
+        tool_calls: vec![ToolCall {
+            name: "bash".to_owned(),
+            arguments: json!({ "command": command, "description": "Look" }),
+        }],
+        ..reply("")
+    }
+}
+
+fn fixture(cwd: &Path, mock: &Mock, args: &[&str]) -> String {
+    let output = harness::command_for("servo-fixture", cwd, &mock.base_url())
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .expect("servo runs");
+    succeeded(&output)
+}
+
+/// A picture that a command hands over is kept with its result: the next request has it, and
+/// so do a resume, an inspection and a fork.
+#[test]
+fn a_commands_picture_reaches_the_model_and_survives_a_resume_an_inspect_and_a_fork() {
+    let scratch = scratch();
+    let mock = Mock::start(vec![
+        runs("hello --picture shot.png; hello --picture spec.pdf"),
+        reply("one pixel"),
+        reply("still one"),
+    ]);
+    let said = fixture(scratch.path(), &mock, &["run", "look at it"]);
+    assert!(said.contains("one pixel"), "{said}");
+
+    let sent = &mock.requests()[1]["messages"];
+    let result = sent[3]["content"].as_str().expect("text");
+    assert!(result.contains("here it is"), "{result}");
+    assert!(result.contains("spec.pdf"), "the PDF is refused: {result}");
+    let picture = &sent[4]["content"];
+    assert_eq!(sent[4]["role"], "user");
+    assert_eq!(picture[0], image_url(PNG), "{picture}");
+    assert_eq!(picture.as_array().map(Vec::len), Some(2), "{picture}");
+
+    let said = fixture(scratch.path(), &mock, &["run", "-r", "and now?"]);
+    assert!(said.contains("still one"), "{said}");
+    assert_eq!(&mock.requests()[2]["messages"][4]["content"], picture);
+
+    let [session] = sessions(scratch.path()).try_into().expect("one session");
+    let log = events(&session);
+    let finished = of_type(&log, "tool.finished")[0];
+    assert_eq!(finished["parts"][0]["name"], "shot.png", "{finished}");
+    let last = of_type(&log, "model.request")
+        .last()
+        .and_then(|event| event["seq"].as_u64())
+        .expect("a request");
+    let id = id_of(&session);
+    let replays = |session: &str| {
+        let request = ["session", "inspect", "request", session, &last.to_string()];
+        let said = fixture(scratch.path(), &mock, &request);
+        assert!(
+            said.contains("the replayed bytes match the record"),
+            "{said}"
+        );
+    };
+    replays(&id);
+    let forked = fixture(scratch.path(), &mock, &["session", "fork", &id]);
+    let fork = forked
+        .lines()
+        .find_map(|line| line.strip_prefix("Resume with: servo-fixture session resume "))
+        .or_else(|| {
+            forked
+                .lines()
+                .find_map(|line| line.strip_prefix("Resume with: servo session resume "))
+        })
+        .unwrap_or_else(|| panic!("the fork names how to resume it: {forked}"));
+    replays(fork);
+    assert_eq!(mock.failures(), Vec::<String>::new());
+}
+
+/// A model that is declared not to take pictures reads why, and nothing is stored.
+#[test]
+fn a_model_that_cannot_see_reads_why_a_commands_picture_is_not_shown() {
+    let scratch = scratch();
+    declare(scratch.path(), &json!(["text"]));
+    let mock = Mock::start(vec![runs("hello --picture shot.png"), reply("a pity")]);
+    let said = fixture(scratch.path(), &mock, &["run", "look at it"]);
+    assert!(said.contains("a pity"), "{said}");
+    let sent = &mock.requests()[1]["messages"];
+    let result = sent[3]["content"].as_str().expect("text");
+    assert!(result.contains("image"), "{result}");
+    assert!(!result.contains("here it is"), "{result}");
+    assert_eq!(sent.as_array().map(Vec::len), Some(4), "{sent}");
 }
 
 /// A file that cannot be sent ends the run before a session exists for it: a

@@ -78,8 +78,13 @@ fn a_file_is_sent_whole_and_what_cannot_be_sent_is_named() {
     };
     let refused = encode("m", &asks(vec![user(recording)])).expect_err("refused");
     assert!(refused.message().contains("a recording"));
-    let result = Message::tool(CallId::from("a"), vec![image], false);
-    assert!(encode("m", &asks(vec![result])).is_err());
+    // The runtime takes only text as a result, so a picture in one follows it.
+    request.messages = vec![Message::tool(CallId::from("a"), vec![image], false)];
+    let turns = body_of("m", &request).turns;
+    let Some(Turn::User { files, .. }) = turns.last() else {
+        panic!("the picture is not after the result");
+    };
+    assert_eq!((turns.len(), files[0].data.as_str()), (2, "aGk="));
 }
 
 #[test]

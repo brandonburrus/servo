@@ -4,12 +4,12 @@ description: "The worktree built-in plugin: a git worktree of its own for a sess
 order: 25
 ---
 
-`worktree` gives a session its own linked git worktree on its own branch, so two
-sessions in one repository stop editing the same files and sharing one branch.
-Servo creates and removes these worktrees itself rather than through the agent's
-`bash` tool, and a new checkout of a trusted project is trusted while its project
-files match. The default build links the plugin. Setting `worktree.disabled: true` in
-user config removes it.
+`worktree` gives a session its own linked git worktree on its own branch, so two sessions in one
+repository stop editing the same files and sharing one branch. Servo creates and removes these
+worktrees itself rather than through the agent's `bash` tool, and a new checkout of a trusted project
+is trusted while its project files match.
+
+The default build links the plugin. Setting `worktree.disabled: true` in user config removes it.
 
 ## Contributions
 
@@ -36,14 +36,15 @@ user config removes it.
 
 ## Where a worktree goes
 
-A worktree made for a session, by `servo run --worktree`, `/worktree new`, or
-`worktree.auto`, sits at `<worktree.root>/<repo>/<branch>`, on a new branch from
-the HEAD of the directory it was created from, or from the commit that
-[`--base`](/reference/commands/run/#worktrees) names. The branch
-is the name under `worktree.default_prefix` (`agents/fix-login`), or the bare
-name when the prefix is empty. `worktree.root` defaults to
-`<SERVO_HOME>/worktrees`, which is `~/.servo/worktrees` when `SERVO_HOME` is
-unset.
+A worktree made for a session, by `servo run --worktree`, `/worktree new`, or `worktree.auto`, sits at
+`<worktree.root>/<repo>/<branch>`:
+
+- `worktree.root` defaults to `<SERVO_HOME>/worktrees`, which is `~/.servo/worktrees` when `SERVO_HOME`
+  is unset.
+- The branch is the name under `worktree.default_prefix` (`agents/fix-login`), or the bare name when
+  the prefix is empty.
+- It is a new branch from the HEAD of the directory it was created from, or from the commit that
+  [`--base`](/reference/commands/run/#worktrees) names.
 
 An [agent's worktree](/reference/built-in-plugins/agents/#worktrees) follows
 other rules. It sits at `<worktree.root>/<repo>/agents/<label>` on branch
@@ -170,13 +171,15 @@ with the files it had then.
 - Nothing is recorded outside a git checkout, before the first commit, in the middle of a
   merge or rebase, for an agent's session, or when more than 100 MiB is uncommitted.
 
-A session keeps the records of its latest 100 turns. Set `worktree.snapshots` in your user
-config to keep another number, or to `0` for none. Servo also
-[removes them with other old files](/reference/commands/storage/) of sessions you have not
-used for a while. In an open session, the oldest go when it reaches
-[`session.storage.session_limit`](/reference/configuration/config-json/#session), and a turn
-that there is no room for is not recorded. These records are not what [`/undo`](/reference/slash-commands/undo/)
-goes back to.
+A session keeps the records of its latest 100 turns. Set `worktree.snapshots` in your user config to
+keep another number, or to `0` for none. Records also go when:
+
+- Servo [removes them with other old files](/reference/commands/storage/) of sessions you have not used
+  for a while;
+- an open session reaches [`session.storage.session_limit`](/reference/configuration/config-json/#session).
+  The oldest go first, and a turn that there is no room for is not recorded.
+
+These records are not what [`/undo`](/reference/slash-commands/undo/) goes back to.
 
 ## Trust
 

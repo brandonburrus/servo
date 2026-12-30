@@ -75,6 +75,8 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
   let asked: Servo.AskForBrowser[];
   let admitted: Servo.AdmitBrowser[];
   let decision: Servo.BrowserAllowed;
+  let kept: Servo.BrowserTabs;
+  let begins: () => Browser;
   const shows = vi.fn();
   let last = 0;
 
@@ -83,7 +85,7 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
     await chromium.starts();
     servers = [0, 1].map((at) => createServer((_, response) => {
       response.writeHead(200, { "content-type": "text/html" });
-      response.end(`<title>Server ${at}</title><h1>Server ${at}</h1><a href="http://localhost:${ports[1 - at]}/next">Over</a><button>Press</button><input type=file>`);
+      response.end(`<title>Server ${at}</title><h1>Server ${at}</h1><a href="http://localhost:${ports[1 - at]}/next">Over</a><button>Press</button><input type=file><input aria-label=Note>`);
     }));
     await Promise.all(servers.map((it) => new Promise<void>((done) => it.listen(0, "127.0.0.1", done))));
     ports = servers.map((it) => (it.address() as AddressInfo).port);
@@ -99,14 +101,21 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
     decision = { decision: "deny", reason: "the user did not allow it" };
     shows.mockReset();
     const server = {
-      ask: async (_: string, it: Servo.AdmitBrowser) => {
+      ask: async (method: string, it: Servo.AdmitBrowser & Servo.KeepBrowserTabs) => {
+        if (method === "browser.tabs") return kept;
+        if (method === "browser.keep") return void (kept = it.kept);
         admitted.push(it);
         return { address: "127.0.0.1:9", password: "p", profile: it.server ? `session-${it.server}` : "project" };
       },
       askIn: async (_: string, __: string, it: Servo.AskForBrowser) => (asked.push(it), decision),
     } as unknown as Server;
-    browser = new Browser({ session: "s", root: "/work", handle: "h", draft: "", marked: () => {}, shows }, new Views(played, () => server), () => server);
-    browser.knows({ ports: [{ port: ports[0]!, job: "web", pid: 7 }] });
+    kept = { names: 0, opened: 0 };
+    begins = () => {
+      const it = new Browser({ session: "s", root: "/work", handle: "h", draft: "", marked: () => {}, shows }, new Views(played, () => server), () => server);
+      it.knows({ ports: [{ port: ports[0]!, job: "web", pid: 7 }] });
+      return it;
+    };
+    browser = begins();
   });
   afterEach(() => browser.end());
 
@@ -154,6 +163,72 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
     expect(done.stdout).toContain("the user did not allow it");
     expect(browser.shown?.address).toBe(`http://${own()}/`);
     expect(played.opened).toHaveLength(1);
+  });
+
+  it("gives a picture with what it says of it", async () => {
+    await run("open", own());
+    browser.covers = async ({ covers }) => `covered ${covers.length}`;
+    expect(await run("picture")).toMatchObject({ exit: 0, stderr: "", picture: "covered 0", stdout: expect.stringContaining("what the tab shows") });
+    expect(await run("picture", "e1", "--full")).toMatchObject({ exit: 2, stdout: "" });
+  });
+
+  const HERE = { x: 0, y: 0, width: 800, height: 600, is_shown: true };
+  const MINUTE = 60_000;
+
+  it("has its tabs again after a restart, and loads one when it is used or seen", async () => {
+    await run("open", own());
+    const old = await refOf("Press");
+    browser.plus();
+    await browser.goes(own());
+    const last = browser.shown!;
+    await until(() => kept.tabs?.length === 2);
+    expect(kept.tabs).toEqual([
+      { id: "t1", address: `http://${own()}/`, title: "Server 0", is_shared: true, is_driven: true, is_shown: false },
+      { id: last.id, address: `http://${own()}/`, title: "Server 0", is_shared: false, is_driven: false, is_shown: true },
+    ]);
+    const before = kept;
+    browser.end();
+    kept = before;
+    played.opened = [];
+
+    browser = begins();
+    await browser.recalls();
+    expect(browser.leaves.map((it) => [it.id, it.name, it.tab])).toEqual([["t1", "Server 0", null], [last.id, "Server 0", null]]);
+    expect(played.opened).toEqual([]);
+    expect(browser.isUsed).toBe(false);
+    // What the model remembers from before is nothing now, and no other thing has that name.
+    expect((await run("click", old)).stderr).toContain("not on the page any more");
+    expect(await refOf("Press")).not.toBe(old);
+    expect(played.opened).toHaveLength(1);
+    await browser.stirs(browser.shown!);
+    expect(browser.shown!.address).toBe(`http://${own()}/`);
+    expect(played.opened).toHaveLength(2);
+  });
+
+  it("lets a page rest that nobody uses, but not one that is seen or was filled in", async () => {
+    await run("open", own());
+    const leaf = browser.shown!;
+    const { tab } = leaf;
+    await browser.rests(Date.now() + 4 * MINUTE);
+    expect(tab!.isFrozen).toBe(false);
+    await browser.rests(Date.now() + 6 * MINUTE);
+    expect(tab!.isFrozen).toBe(true);
+    expect((await run("read")).stdout).toContain("Server 0");
+    expect(tab!.isFrozen).toBe(false);
+    browser.place(leaf, HERE);
+    await browser.rests(Date.now() + 40 * MINUTE);
+    expect(leaf.tab).toBe(tab);
+    browser.place(leaf, { ...HERE, is_shown: false });
+
+    expect((await run("type", await refOf("Note"), "a")).stderr).toBe("");
+    await browser.rests(Date.now() + 40 * MINUTE);
+    expect(leaf.tab).toBe(tab);
+    await run("reload");
+    await browser.rests(Date.now() + 40 * MINUTE);
+    expect(leaf).toMatchObject({ tab: null, isAsleep: true, name: "Server 0", address: `http://${own()}/` });
+    expect(played.closed).toHaveLength(1);
+    expect((await run("read")).stdout).toContain("Server 0");
+    expect(leaf.isAsleep).toBe(false);
   });
 
   it("answers a wrong line and one that has no page", async () => {

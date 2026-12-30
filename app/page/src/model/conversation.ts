@@ -573,6 +573,7 @@ export class Conversation extends Store {
       for (const it of this.within.values()) if (it.viewers) it.look();
       this.desk.tellsWhoIsSeen();
       this.browser?.offer(handle);
+      void this.browser?.recalls();
       return handle;
     } catch (error) {
       if (this.stage.is !== "needs") {
@@ -761,7 +762,7 @@ export class Conversation extends Store {
     if ([...this.within.values()].some((it) => it.viewers || it.isSending)) return;
     // Servo stores no session without a message, so this one would be gone.
     if (this.isBlank) return;
-    if (this.browser?.leaves.length) return;
+    if (this.browser?.isUsed) return;
     if (this.asks.length || this.outbox.length || this.queue.length || this.undo || !this.slash.isIdle) return;
     this.close();
     this.stands({ is: "stored" });

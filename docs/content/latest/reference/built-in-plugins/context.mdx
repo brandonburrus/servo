@@ -66,12 +66,12 @@ messages:
   msg_4  assistant  40 bytes  out of view
 ```
 
-Each row is the message's id, its role, its size in bytes, and `pinned`,
-`out of view`, or both (`pinned, out of view`: a message dropped or summarized
-before it was pinned is still out of view, because a pin restores nothing).
-After the rows come the committed edits, numbered in the order they were made,
-with the text of each summary indented under it, so the summary a compaction
-wrote can be read here:
+Each row is the message's id, its role, its size in bytes, and `pinned`, `out of view`, or both.
+`pinned, out of view` is a message dropped or summarized before it was pinned: it is still out
+of view, because a pin restores nothing.
+
+After the rows come the committed edits, numbered in the order they were made. The text of each
+summary is indented under it, so the summary a compaction wrote can be read here:
 
 ```text
 edits:
@@ -105,13 +105,14 @@ model's reasoning when the model's endpoint is sent it back with each request.
 - `context drop <id>...` leaves the messages out of what the model is sent.
   Dropping the assistant message that made a tool call takes its results with
   it, so the model is never sent a result without its call.
-- `context summarize <id>... --text <summary>` leaves the messages out and shows
-  the model one message with your summary where the first of them stood.
-  `--text` is required, as `--text <summary>` or `--text=<summary>`, and a blank
-  summary is refused. The model sees the summary as a user message that starts
-  `[summary of earlier context]`. A later summary over the same messages
-  supersedes an earlier one. The summary text is redacted for secrets before it
-  is recorded.
+- `context summarize <id>... --text <summary>` leaves the messages out and shows the model one
+  message with your summary where the first of them stood.
+
+  - `--text` is required, as `--text <summary>` or `--text=<summary>`, and a blank summary is
+    refused.
+  - The model sees the summary as a user message that starts `[summary of earlier context]`.
+  - A later summary over the same messages supersedes an earlier one.
+  - The summary text is redacted for secrets before it is recorded.
 - `context pin <id>...` protects messages from a later `drop` or `summarize`,
   and `context unpin <id>...` withdraws the pin. Edits apply in the order they
   were made, so a pin does not bring back a message an earlier `drop` or
@@ -193,6 +194,12 @@ guessing.
 
 `context` accepts no plugin-owned settings. The host-owned `context.disabled`
 and `context.hook_timeout_s` keys apply.
+
+```jsonc title="~/.servo/config.json"
+{
+  "context": { "disabled": true }
+}
+```
 
 ## Related
 

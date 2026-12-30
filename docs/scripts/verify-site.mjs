@@ -33,15 +33,43 @@ function localTarget(dist, raw) {
   return candidates.find((candidate) => existsSync(candidate) && statSync(candidate).isFile()) ?? null;
 }
 
-/** `llms.txt` is there and each page it links to was built. */
-function verifyMarkdownIndex(dist) {
-  const index = join(dist, 'llms.txt');
-  if (!existsSync(index)) return ['missing llms.txt'];
-  const links = [...readFileSync(index, 'utf8').matchAll(/\]\(https:\/\/getservo\.dev([^)]*)\)/g)];
-  if (links.length === 0) return ['llms.txt links to no page'];
-  return links
-    .filter((link) => !localTarget(dist, link[1]))
-    .map((link) => `llms.txt: broken link "${link[1]}"`);
+/** The most a fetched index may take of a model's context. */
+const MAX_INDEX_BYTES = 10 * 1024;
+
+/** A page that says `hidden: true` is in no sidebar, so no index lists it either. */
+function isHidden(root, page) {
+  const source = join(root, 'content/latest', page.replace(/^\/docs\//, '/').replace(/\.md$/, '.mdx'));
+  return existsSync(source) && /^---\n(?:(?!---).*\n)*?hidden: true\n/.test(readFileSync(source, 'utf8'));
+}
+
+/** `llms.txt` and the indexes it links to are small, their links work, and they miss no page. */
+function verifyMarkdownIndex(dist, root) {
+  if (!existsSync(join(dist, 'llms.txt'))) return ['missing llms.txt'];
+  const errors = [];
+  const listed = new Set(['/llms.txt']);
+  // A set gives what is added to it while it is walked, so this follows each index once.
+  for (const path of listed) {
+    if (!/^\/llms(\/[^/]+)?\.txt$/.test(path)) continue;
+    const name = path.slice(1);
+    const text = readFileSync(join(dist, name), 'utf8');
+    const size = Buffer.byteLength(text);
+    if (size > MAX_INDEX_BYTES) errors.push(`${name}: ${size} bytes, over the ${MAX_INDEX_BYTES} an index may have`);
+    const links = [...text.matchAll(/\]\(https:\/\/getservo\.dev([^)]*)\)/g)].map((link) => link[1]);
+    if (links.length === 0) errors.push(`${name} links to no page`);
+    for (const link of links) {
+      if (localTarget(dist, link)) listed.add(link);
+      else errors.push(`${name}: broken link "${link}"`);
+    }
+  }
+  for (const section of ['docs', 'reference']) {
+    const folder = join(dist, section);
+    if (!existsSync(folder)) continue;
+    for (const file of readdirSync(folder, { recursive: true })) {
+      const page = `/${section}/${file.replaceAll('\\', '/')}`;
+      if (page.endsWith('.md') && !listed.has(page) && !isHidden(root, page)) errors.push(`llms.txt: no index lists "${page}"`);
+    }
+  }
+  return errors;
 }
 
 /** Search engines see one edition: archives stay out of the index, and current titles are distinct. */
@@ -120,7 +148,7 @@ export function verifySite(dist, root = DOCS_ROOT, options = {}) {
   }
   if (!existsSync(join(dist, 'pagefind', 'pagefind.js'))) errors.push('missing Pagefind index');
   if (!existsSync(join(dist, 'sitemap-index.xml'))) errors.push('missing sitemap');
-  errors.push(...verifyMarkdownIndex(dist));
+  errors.push(...verifyMarkdownIndex(dist, root));
   errors.push(...verifyIndexing(dist, htmlFiles));
 
   return { htmlFiles: htmlFiles.length, errors };

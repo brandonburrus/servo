@@ -576,6 +576,7 @@ impl Transcript {
                 annotations,
                 shell,
                 shell_reset,
+                parts,
                 ..
             } => {
                 self.answered.insert(call_id.clone());
@@ -584,9 +585,11 @@ impl Transcript {
                     id: None,
                     message: Message::Tool {
                         tool_call_id: call_id.clone(),
-                        content: vec![ContentPart::Text {
+                        content: std::iter::once(ContentPart::Text {
                             text: in_shell(call_result_text(outcome), shell, *shell_reset),
-                        }],
+                        })
+                        .chain(parts.iter().cloned())
+                        .collect(),
                         is_error: outcome.is_error(),
                         annotations: annotations.clone(),
                     },

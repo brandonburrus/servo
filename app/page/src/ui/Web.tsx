@@ -35,6 +35,11 @@ export function Web({ at, browser, host, isInView, isWide, flipWide }: {
   const { ways, isLoading, sized } = shown?.tab ?? { ways: { back: false, forward: false }, isLoading: false, sized: null };
   const { address = "" } = shown ?? {};
   useEffect(() => setMenu(false), [shown, isInView]);
+  useEffect(() => void browser.recalls(), [browser, at.session]);
+  const isAsleep = !!shown?.isAsleep && isInView;
+  useEffect(() => {
+    if (isAsleep) void browser.stirs(shown!);
+  }, [browser, shown, isAsleep]);
   return (
     <div className="web">
       {browser.leaves.length > 0 && (
@@ -292,6 +297,7 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
       : hasPage ? picture && <Picture of={picture} />
       : leaf?.hasCrashed ? <Says text="This page crashed" act="Load it again" press={() => void browser.steps("reload")} />
       : leaf?.problem ? <Says text={spelled(leaf.problem)} {...(leaf.address ? { act: "Try again", press: () => void browser.goes(leaf.address) } : {})} />
+      : leaf?.isAsleep ? null
       : leaf?.was ? <Says text={`${spelled(leaf.was)} was closed when Servo started again`} act="Open it again" press={() => void browser.steps("reload")} />
       : <Start browser={browser} />}
     </div>

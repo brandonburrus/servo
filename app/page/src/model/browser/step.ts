@@ -8,6 +8,7 @@ export type Step =
   | { do: "press"; key: string }
   | { do: "scroll"; to: string }
   | { do: "wait"; text?: string; gone?: string; address?: string; idle: boolean; timeout: number }
+  | { do: "picture"; ref?: string; full: boolean }
   | { do: "console"; errors: boolean }
   | { do: "network"; id?: string; failed: boolean }
   | { do: "size"; size: [number, number] | null }
@@ -43,6 +44,7 @@ const SHAPES: Record<Step["do"], Shape> = {
     usage: "wait --text T | --gone T | --address A | --idle [--timeout S]",
     options: { text: true, gone: true, address: true, idle: false, timeout: true }, words: [0, 0],
   },
+  picture: { usage: "picture [<ref>] [--full]", options: { full: false }, words: [0, 1] },
   console: { usage: "console [--errors]", options: { errors: false }, words: [0, 0] },
   network: { usage: "network [<id>] [--failed]", options: { failed: false }, words: [0, 1] },
   size: { usage: "size <width>x<height>|full", words: [1, 1] },
@@ -103,6 +105,10 @@ export function stepOf(args: string[]): Step {
       const timeout = Number(text("timeout") ?? WAIT.usual);
       if (!(timeout > 0 && timeout <= WAIT.most)) throw wrong(`--timeout is in seconds, at most ${WAIT.most}`);
       return { do: "wait", text: text("text"), gone: text("gone"), address: text("address"), idle: "idle" in given, timeout };
+    }
+    case "picture": {
+      if (words.length && "full" in given) throw wrong("it is of one thing or of the whole page");
+      return { do: "picture", ref: words[0], full: "full" in given };
     }
     case "console": return { do: "console", errors: "errors" in given };
     case "network": return { do: "network", id: words[0], failed: "failed" in given };

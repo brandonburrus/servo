@@ -2919,6 +2919,7 @@ fn as_tool_event(payload: EventPayload) -> (EventPayload, bool) {
                     .with_output_bytes(output_bytes)
                     .with_output_lines(output_lines)
                     .with_binary(binary),
+                parts: Vec::new(),
                 annotations: Vec::new(),
             },
             true,

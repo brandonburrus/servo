@@ -44,13 +44,14 @@ separately:
 
 - `start/`, `use/`, `customize/`, and `understand/` serve Documentation at
   `/docs/<slug>/` for Getting Started and `/docs/<group>/<slug>/` for the other
-  groups. Older editions keep their archived `concepts/` and `architecture/`
+  groups. `DOC_TABS` in `src/lib/versioning.ts` puts each page in a topbar tab and
+  a sidebar group, so add a new page there. Older editions keep their archived `concepts/` and `architecture/`
   groups in place.
 - `reference/` serves Reference at `/reference/<slug>/`.
 - `content/changelog/` serves release notes at `/changelog/`.
 
 Every entry needs `title` and `description` frontmatter and may set `order`
-(default `100`).
+(default `100`), which orders Reference and archived editions.
 
 ## Authoring
 
@@ -77,6 +78,9 @@ Every entry needs `title` and `description` frontmatter and may set `order`
   README says how to add one. `videos.json` names the commit and a checksum for each
   file, and `npm run dev` and every build download the ones that are missing. Without a
   network they go on without the videos. A deployment stops instead.
+- Each video has a note in [`videos/`](videos/README.md) that says what it shows. When a
+  change makes a video wrong, tell the owner, and ask before you replace or remake it:
+  they review every video before it goes on a page.
 - Internal links are root-relative and point at `/docs/...` or
   `/reference/...`. The build rewrites those prefixes to `/v/<version>/...`
   inside archived editions so a frozen page stays within its own version tree.

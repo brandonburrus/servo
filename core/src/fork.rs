@@ -250,7 +250,7 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
             ..
         } => messages_blob.iter().chain(tools_blob).collect(),
         EventPayload::ModelResponse { reply_blob, .. } => reply_blob.iter().collect(),
-        // The files that came with a message, which it cites and nothing else
+        // The files that came with a message or a command's result, which it cites and nothing else
         // holds. Only these: a file a hook adds to a request lives in that
         // request's `messages_blob`, which is copied but not opened.
         EventPayload::UserMessage { content, .. }
@@ -258,7 +258,8 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::MessageQueued {
             attachments: content,
             ..
-        } => content
+        }
+        | EventPayload::ToolFinished { parts: content, .. } => content
             .iter()
             .filter_map(|part| match part {
                 ContentPart::Image { blob, .. }
@@ -288,7 +289,6 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::ModelSideRequest { .. }
         | EventPayload::ModelUnfinished { .. }
         | EventPayload::ToolStarted { .. }
-        | EventPayload::ToolFinished { .. }
         | EventPayload::ToolVetoed { .. }
         | EventPayload::ShellStarted { .. }
         | EventPayload::ShellFinished { .. }
