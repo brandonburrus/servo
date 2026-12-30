@@ -18,7 +18,7 @@ and its tools are subcommands, so the command index grows by one line per
 server rather than one tool definition per capability
 ([ADR-0001](../adr/0001-single-bash-tool-progressive-disclosure.md)). The model
 never sees an MCP tool schema until it asks for one. A server's prompts become slash commands of the person,
-and its resources can be named in a message or read by the model ([below](#prompts-and-resources)).
+and the model can read its resources ([below](#prompts-and-resources)).
 
 The plugin speaks MCP through `rmcp`, the official Rust SDK, and negotiates any
 protocol revision from `2024-11-05` through `2026-07-28`. Servers run on the
@@ -390,25 +390,13 @@ arguments, and never what a prompt or a resource holds.
   of the line. When a required one is missing, the line goes back into the field and a warning says what it is.
 - The server's messages become one message of the person's, sent at once and shown whole in the transcript. An
   exchange with both sides is written with `User:` and `Assistant:` before each part. A message over 256 KiB is refused.
+- A resource that a prompt holds is a `<resource>` block in the message. Data that is not text is named there
+  with its type and size and not sent. Text is escaped like other [server text](#the-mcp-server-command), and a closing
+  tag in it cannot end the block.
 - Text the server wrote does not count as the person's own words for [auto mode](auto-permissions.md).
 
-**Resources for the person.** `@<server>:<address>` in a message names a resource, through a
-[reference source](plugin-system.md). The list after `@` finds them by title, name, and address. A template
-such as `docs://{page}` offers what the server suggests for the place being typed, asked for at most 5
-seconds. Typing a server's name and colon starts a server that has never been asked. The name stays in the message,
-and what it stands for follows the words when the turn starts:
-
-```text
-<resource server="docs" uri="guide://money" title="Money and rounding">
-Prices are whole cents.
-</resource>
-```
-
-Text goes through the same escaping as other [server text](#the-mcp-server-command), and a closing tag in it cannot end the
-block. Data that is not text is named with its type and size and not sent. A resource that cannot be read
-leaves the message as it was typed, with a warning.
-
-**Resources for the model.** `mcp-<server> --resources` lists them, with `--grep` and `--all` as for tools, and
+**Resources.** They are for the model alone, and `@` in a message names none of them.
+`mcp-<server> --resources` lists them, with `--grep` and `--all` as for tools, and
 `mcp-<server> --read <address>` prints one. The tool listing says how many there are, since nothing else tells
 the model. Both only read, so a read-only session has them and no permission question is asked for them.
 
@@ -571,8 +559,8 @@ A surface without pages prints the table of `/mcp ls` instead.
   where it is defined. Values of variables whose names look like secrets and all plain header values
   are not shown. Opening the page starts the approved servers.
 - **Inside a server** are its tools, prompts, and resources. The description and arguments of each are beside it. `/` searches
-  over all servers and everything they offer, from what is known without asking them. A prompt or a resource is put
-  into the field, as `/server:prompt ` or `@server:address`, for the person to go on with.
+  over all servers and everything they offer, from what is known without asking them. A prompt is put
+  into the field, as `/server:prompt `, for the person to go on with. A resource shows its address, and `v` shows what it holds.
 - **Actions**, also under `Ctrl+K`: approve, log in, log out, try again or restart, turn off or on, add, and remove. `Enter` does
   what the row needs most. Removing asks first. Restarting stops one server and starts it again.
 - **Approving** shows the exact program and arguments, or the address, before it records the approval for that
@@ -646,7 +634,7 @@ the [plugin system](plugin-system.md):
 - `PluginAdmin::edit_plugin_setting` (with `SettingEdit`), so `/mcp add` and
   `/mcp rm` write config through the host's JSONC writer, which core also exposes as
   `servo_agent_core::edit_plugin_setting` for the CLI.
-- `Registry::slash_command_source` for the prompts and `Registry::name_source` for the resources.
+- `Registry::slash_command_source` for the prompts.
 - `FrontendServices::open_page`, `fill_prompt`, and `PluginAdmin::approve_entry`, for the page.
 
 ## Testing

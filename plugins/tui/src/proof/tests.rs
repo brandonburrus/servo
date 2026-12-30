@@ -124,7 +124,7 @@ fn a_file_that_is_not_there_is_unknown() {
     let dir = tempfile::tempdir().expect("a folder");
     std::fs::create_dir(dir.path().join("src")).expect("a folder in it");
     std::fs::write(dir.path().join("src/cart.rs"), "").expect("a file");
-    let text = "see @src/cart.rs, @src/cart.sr, @src @docs:guide @ada and me@src/no";
+    let text = "see @src/cart.rs, @src/cart.sr, @src @ada and me@src/no";
     let draft = draft(text);
     let agents = ["ada".to_owned()];
     let proof = Proof::default();

@@ -1,5 +1,4 @@
-//! The names in a message that a plugin has, such as those of agents, of the resources of MCP
-//! servers, and of issues.
+//! The names in a message that a plugin has, such as those of agents and of issues.
 
 use std::ops::Range;
 use std::panic::AssertUnwindSafe;
@@ -144,7 +143,7 @@ impl Sources {
             .into_iter()
             .partition(|row| row.kind == Some(CompletionKind::Agent));
         // The few that match come before the many: a workspace has more files that hold a
-        // word than servers have resources, and a list that is full of files has no room.
+        // word than a plugin has names, and a list that is full of files has no room.
         // Before anything is typed the files are what is asked for, but for the agents, which
         // are fewer still.
         match typed.is_empty() {
