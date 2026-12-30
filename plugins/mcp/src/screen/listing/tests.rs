@@ -151,7 +151,7 @@ fn a_tool_says_what_it_changes_and_takes() {
 }
 
 #[test]
-fn a_prompt_and_a_resource_say_what_to_type() {
+fn a_prompt_says_what_to_type_and_a_resource_where_it_is() {
     let listing = listing(vec![github()]);
     let prompt = behind(&listing, "prompt github review");
     assert!(
@@ -164,21 +164,15 @@ fn a_prompt_and_a_resource_say_what_to_type() {
     );
     assert!(prompt.contains("focus: optional"), "{prompt}");
     let page = behind(&listing, "resource github api://{name}");
-    assert!(page.contains("You type: @github:api://<name>"), "{page}");
+    assert!(page.contains("Address: api://{name}"), "{page}");
+    assert!(!page.contains("You type"), "{page}");
 
     let typed = |id: &str| listing.typed(listing.thing(id).expect("a row"));
     assert_eq!(
         typed("prompt github review").as_deref(),
         Some("/github:review ")
     );
-    assert_eq!(
-        typed("resource github guide://two words").as_deref(),
-        Some("@\"github:guide://two words\" ")
-    );
-    assert_eq!(
-        typed("resource github api://{name}").as_deref(),
-        Some("@github:api://")
-    );
+    assert_eq!(typed("resource github guide://two words"), None);
     assert_eq!(typed("tool github search_issues"), None);
 }
 

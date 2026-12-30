@@ -16,7 +16,6 @@ use crate::command::McpCommand;
 use crate::config::{self, Resolved};
 use crate::connection::{Connections, Starter, Transports};
 use crate::prompts::PromptCommands;
-use crate::resources::Resources;
 use crate::slash::McpSlash;
 
 /// The plugin handle for the composition root.
@@ -144,7 +143,6 @@ impl Plugin for Mcp {
             )));
         }
         registry.slash_command_source(Arc::new(PromptCommands::new(Arc::clone(&connections))));
-        registry.name_source(Arc::new(Resources::new(Arc::clone(&connections))));
         registry.slash_command_with(
             Arc::new(McpSlash::new(setup, Arc::clone(&self.hub))),
             SlashCommandOptions::new().topic(HelpTopic::Setup),
