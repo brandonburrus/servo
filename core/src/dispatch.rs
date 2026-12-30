@@ -26,7 +26,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use servo_agent_sdk::protocol::is_invisible;
 use servo_agent_sdk::{
-    CallId, CommittedPayload, EmptyResult, Error, FileRule, InvocationId, InvokeParams,
+    Asked, CallId, CommittedPayload, EmptyResult, Error, FileRule, InvocationId, InvokeParams,
     InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, METHOD_SECRET_RESOLVED, METHOD_SESSION_RENAME,
     Notification, OUTPUT_CHUNK, OutputParams, QuestionHost, QuestionId, QuestionOutcome,
     QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, RenameParams, RenameResult, Request,
@@ -1711,6 +1711,9 @@ async fn serve(
 /// The live model call's question host, backed by the session's shared owner
 /// registry.
 struct ModelQuestionHost {
+    /// Whether the words of the question are the model's, as `ask-user` puts them, and not a
+    /// plugin's.
+    from_model: bool,
     wiring: QuestionWiring,
     call_id: CallId,
     cancel: Interrupt,
@@ -1746,7 +1749,7 @@ fn holds_unseen(request: &QuestionRequest) -> bool {
 
 #[async_trait::async_trait]
 impl QuestionHost for ModelQuestionHost {
-    async fn ask_question(&self, request: &QuestionRequest) -> SdkResult<QuestionReply> {
+    async fn ask_question(&self, request: &QuestionRequest) -> SdkResult<Asked> {
         let mut request = request.clone().validate()?;
         // The owner has to be able to read all of what they answer.
         if holds_unseen(&request) {
@@ -1756,9 +1759,17 @@ impl QuestionHost for ModelQuestionHost {
                     .to_owned(),
             ));
         }
-        if !self.live.load(std::sync::atomic::Ordering::SeqCst) || self.cancel.is_cancelled() {
-            return Err(Error::Invalid(
+        if self.cancel.is_cancelled() {
+            return Ok(Asked::Cancelled);
+        }
+        if !self.live.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(Asked::Nobody(
                 "no live model call can ask the user a question".to_owned(),
+            ));
+        }
+        if self.wiring.owner.never_waits() {
+            return Ok(Asked::Nobody(
+                "nobody is there to answer a question during this run".to_owned(),
             ));
         }
         if self.emitter.failure().is_some() {
@@ -1789,7 +1800,7 @@ impl QuestionHost for ModelQuestionHost {
             .and_then(|clock| clock.pause());
         let release: Option<Box<dyn FnOnce() + Send>> =
             pause.map(|pause| Box::new(move || drop(pause)) as Box<dyn FnOnce() + Send>);
-        let (mut receiver, mut attempt) = self.wiring.owner.begin_question_with_choices(
+        let (mut receiver, attempt) = self.wiring.owner.begin_question_with_choices(
             question_id.clone(),
             self.call_id.clone(),
             &request,
@@ -1797,7 +1808,7 @@ impl QuestionHost for ModelQuestionHost {
             release,
         )?;
         let asked = request.question.clone();
-        self.emitter.commit(CommittedPayload::QuestionRequested {
+        let requested = attempt.request(CommittedPayload::QuestionRequested {
             question_id: question_id.clone(),
             call_id: self.call_id.clone(),
             question: request.question,
@@ -1809,19 +1820,18 @@ impl QuestionHost for ModelQuestionHost {
             look: request.look,
             page: request.page,
         });
-        if self.emitter.failure().is_some() {
+        if !requested {
             return Err(Error::Invalid(
                 "the session log cannot record a question".to_owned(),
             ));
         }
-        attempt.mark_requested();
 
         let request = Waiting::Question(&question_id);
         let reply = tokio::select! {
             biased;
             () = self.cancel.cancelled() => {
                 attempt.finish(QuestionOutcome::Cancelled);
-                return Err(Error::Invalid("the question was cancelled".to_owned()));
+                return Ok(Asked::Cancelled);
             }
             reply = self.wiring.owner.wait(request, &mut receiver) => reply,
         };
@@ -1830,29 +1840,37 @@ impl QuestionHost for ModelQuestionHost {
                 reply @ (QuestionReply::Answered(_) | QuestionReply::AnsweredChoices { .. }),
             )) => {
                 attempt.finish(QuestionOutcome::Answered);
-                if let Some(permissions) = &self.permissions {
+                if let Some(permissions) = self.permissions.as_ref().filter(|_| self.from_model) {
                     permissions.history().answered(asked, answer_text(&reply));
                 }
-                Ok(reply)
+                Ok(Asked::Answered(reply))
+            }
+            Ok(Ok(QuestionReply::Secret(secret))) => {
+                // Known to the redactor before the command has it, which can print it.
+                if let Some(redaction) = &self.redaction {
+                    redaction.add_seeds([secret.expose_secret(), secret.expose_secret().trim()]);
+                }
+                attempt.finish(QuestionOutcome::Answered);
+                Ok(Asked::Answered(QuestionReply::Secret(secret)))
             }
             Ok(Err(Nobody)) => {
                 attempt.finish(QuestionOutcome::Declined);
-                Err(Error::Invalid(Nobody::WHY.to_owned()))
+                Ok(Asked::Nobody(Nobody::WHY.to_owned()))
             }
             Ok(Ok(QuestionReply::Declined)) => {
                 attempt.finish(QuestionOutcome::Declined);
-                Err(Error::Invalid("the user declined to answer".to_owned()))
+                Ok(Asked::Declined)
             }
             Ok(Ok(QuestionReply::Unavailable)) => {
                 attempt.finish(QuestionOutcome::Declined);
-                Err(Error::Invalid(
+                Ok(Asked::Nobody(
                     "nobody can answer a question on this surface: ask it in your reply instead"
                         .to_owned(),
                 ))
             }
             Err(_) => {
                 attempt.finish(QuestionOutcome::Cancelled);
-                Err(Error::Invalid("the question was cancelled".to_owned()))
+                Ok(Asked::Cancelled)
             }
             Ok(Ok(_)) => {
                 attempt.finish(QuestionOutcome::Declined);
@@ -2038,7 +2056,13 @@ impl Server {
                 }
                 return Ok(());
             }
-            let io = self.command_io(active.as_ref(), boundary.as_ref(), frames, output);
+            let io = self.command_io(
+                &params.name,
+                active.as_ref(),
+                boundary.as_ref(),
+                frames,
+                output,
+            );
             let mut ran = self.spawn_command(command, invocation, io, wants_help);
             // Named before it is waited on, so a shutdown that arrives while it
             // runs stops it and lets it record its own completion.
@@ -2270,6 +2294,7 @@ impl Server {
     /// inside may ask.
     fn command_io(
         &self,
+        command: &str,
         active: Option<&Caller>,
         boundary: Option<&crate::plugins::RedactionBoundary>,
         frames: &mpsc::UnboundedSender<Frame>,
@@ -2295,6 +2320,7 @@ impl Server {
                 .clone()
                 .map(|wiring| {
                     Arc::new(ModelQuestionHost {
+                        from_model: command == crate::ask_user::SPEC_NAME,
                         wiring,
                         call_id,
                         cancel: active.cancel.clone(),

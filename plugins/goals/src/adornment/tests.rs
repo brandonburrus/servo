@@ -36,6 +36,26 @@ async fn a_session_that_is_opened_again_says_that_its_goal_is_paused() {
     assert_eq!(text(&line).as_deref(), Some("Goal: Paused"));
 }
 
+/// A terminal still draws a session that closes. The goal is not read again for it, which
+/// would say that it is paused before the session is opened again, and to a closed log.
+#[tokio::test]
+async fn a_session_that_closes_says_nothing_of_its_goal() {
+    let world = World::new();
+    world.set(wish("x")).await;
+    world.said();
+    let line = Line::new(Arc::clone(&world.hub));
+    world.state().set_ending(true);
+    line.shown(&*world.session);
+    world.hub.forget(&world.session.id());
+    line.shown(&*world.session);
+    assert!(world.said().is_empty());
+    assert!(world.hub.known(&world.session.id()).is_none());
+
+    let world = world.again();
+    Line::new(Arc::clone(&world.hub)).shown(&*world.session);
+    assert_eq!(world.said().len(), 1, "it says so when it is opened again");
+}
+
 /// It is said under the message that sets the goal, and that is not in the conversation yet.
 #[tokio::test]
 async fn that_a_goal_is_set_waits_for_the_message() {

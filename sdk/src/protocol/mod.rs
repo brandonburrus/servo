@@ -102,8 +102,8 @@ pub use plugin_host::{
 };
 pub use prompt::PromptEnv;
 pub use question::{
-    QuestionId, QuestionLine, QuestionLook, QuestionOutcome, QuestionPage, QuestionRecord,
-    QuestionReply, QuestionRequest, QuestionSection,
+    Asked, QuestionId, QuestionLine, QuestionLook, QuestionOutcome, QuestionPage, QuestionRecord,
+    QuestionReply, QuestionRequest, QuestionSection, SecretAnswer,
 };
 pub use queue::{QueueId, QueuedFile, QueuedInput, UnsentInput, Withdrawal};
 pub use run::{AutomationRun, OnAsk, OutsideText, RunTells, RunTerms};

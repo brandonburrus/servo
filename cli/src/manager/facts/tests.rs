@@ -232,6 +232,11 @@ fn a_cost_limit_needs_a_known_price_and_a_free_model_has_one() {
     });
     let free = prepared_with(dir.path(), &config.to_string());
     assert!(check(&free, &costing(1)).is_ok());
+
+    let config = json!({"model": {"default": "p/m"}, "providers": {"p": {"preset": "ollama"}}});
+    let local = prepared_with(dir.path(), &config.to_string());
+    assert!(check(&local, &costing(1)).is_ok());
+    assert!(!missing(&local, &costing(1)), "it waits for no catalog");
 }
 
 #[test]

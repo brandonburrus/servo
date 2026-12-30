@@ -4,22 +4,24 @@
 //! has this much of it: one more turn, a question to the owner, and a hold on the session.
 
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
+use serde_json::{Map, Value};
 use servo_agent_sdk::{
     CallId, ContentPart, Error, OwnTurn, OwnerNews, QuestionReply, QuestionRequest, Result,
     StayOpen, TurnId, WakeTrigger,
 };
 use tokio::sync::mpsc;
 
-use super::{Call, Idle};
+use super::{Call, Idle, off_the_runtime};
 use crate::background::Background;
 use crate::events::Emitter;
 use crate::outside::{check_outside_name, fenced};
 use crate::plugins::RedactionBoundary;
 use crate::sealed::Sealed;
-use crate::session::{Approvals, Ids, OwnerAsked as Asked, ask_owner};
+use crate::session::{Approvals, Ids, OwnerAsked as Asked, SessionRefresher, ask_owner};
 
 /// Shared by a session and the handles of whatever runs inside it. It works from the moment
 /// the session is driven.
@@ -32,13 +34,15 @@ pub(crate) struct OwnWork {
     asking: Arc<AtomicUsize>,
 }
 
-struct Wired {
-    calls: mpsc::WeakUnboundedSender<Call>,
-    idle: Arc<Idle>,
-    ids: Ids,
-    owner: Weak<Approvals>,
+/// The parts of a driven session that it works with.
+pub(super) struct Wired {
+    pub(super) calls: mpsc::WeakUnboundedSender<Call>,
+    pub(super) idle: Arc<Idle>,
+    pub(super) ids: Ids,
+    pub(super) owner: Weak<Approvals>,
     /// The jobs and agents of the session.
-    background: Weak<Background>,
+    pub(super) background: Weak<Background>,
+    pub(super) refresher: Option<Weak<dyn SessionRefresher>>,
 }
 
 impl fmt::Debug for OwnWork {
@@ -50,22 +54,9 @@ impl fmt::Debug for OwnWork {
 }
 
 impl OwnWork {
-    /// Have it reach the session that is driven through `calls`.
-    pub(super) fn wire(
-        &self,
-        calls: mpsc::WeakUnboundedSender<Call>,
-        idle: Arc<Idle>,
-        ids: Ids,
-        owner: Weak<Approvals>,
-        background: Weak<Background>,
-    ) {
-        let _ = self.wired.set(Wired {
-            calls,
-            idle,
-            ids,
-            owner,
-            background,
-        });
+    /// Have it reach the session that is driven through the calls of `wired`.
+    pub(super) fn wire(&self, wired: Wired) {
+        let _ = self.wired.set(wired);
     }
 
     /// Whether something holds the session open.
@@ -157,6 +148,11 @@ impl OwnWork {
         let Wired { ids, owner, .. } = self.wired()?;
         let owner = owner.upgrade().ok_or_else(over)?;
         let mut question = question.validate()?;
+        if question.look.secret {
+            return Err(Error::Invalid(
+                "only a command can ask the user for a secret".to_owned(),
+            ));
+        }
         if !owner.asks_now() {
             return Ok(None);
         }
@@ -174,6 +170,32 @@ impl OwnWork {
             Asked::Unattended => Ok(None),
             Asked::Cancelled(why) => Err(Error::Other(why)),
         }
+    }
+
+    /// See [`SessionOps::plugin_settings`](servo_agent_sdk::SessionOps::plugin_settings).
+    pub(crate) async fn plugin_settings(&self, plugin: &str) -> Result<Map<String, Value>> {
+        let (refresher, plugin) = (self.refresher()?, plugin.to_owned());
+        off_the_runtime(move || refresher.plugin_settings(&plugin)).await
+    }
+
+    /// Write `settings`, and have the session read the config again when its turn is over.
+    pub(crate) async fn save_plugin_settings(
+        &self,
+        plugin: &str,
+        settings: Vec<(Vec<String>, Value)>,
+    ) -> Result<PathBuf> {
+        let (refresher, plugin) = (self.refresher()?, plugin.to_owned());
+        let calls = self.wired()?.calls.upgrade().ok_or_else(over)?;
+        let written =
+            off_the_runtime(move || refresher.save_plugin_settings(&plugin, &settings)).await?;
+        let _ = calls.send(Call::Apply { reply: None });
+        Ok(written)
+    }
+
+    fn refresher(&self) -> Result<Arc<dyn SessionRefresher>> {
+        let refresher = self.wired()?.refresher.as_ref().and_then(Weak::upgrade);
+        refresher
+            .ok_or_else(|| Error::Other("this session cannot read its config again".to_owned()))
     }
 
     fn wired(&self) -> Result<&Wired> {

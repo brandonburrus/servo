@@ -27,6 +27,7 @@ plane ([ADR-0035](../adr/0035-owner-questions.md)): it resolves the named pendin
 `QuestionId` with a `QuestionReply` (`Answered`, `AnsweredChoices`, or `Declined`) only on the driven handle,
 and every other handle refuses by default, just as for approvals. The snapshot carries
 the redacted question records and outcomes, never an answer.
+The end of a session closes each question that still waits as `cancelled`, and its record is in the log before the log is let go of.
 The signatures and the rules behind them are in
 [tech/plugin-system.md](plugin-system.md#session-api). A durable fork a plugin drives
 (`S246`), and a method that requests an approval (`S248`), are planned, not

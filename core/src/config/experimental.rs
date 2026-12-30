@@ -28,6 +28,12 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["app", "bash_verbosity"],
     &["app", "transcript_verbosity"],
     &["app"],
+    &["search", "exa"],
+    &["search", "firecrawl"],
+    &["search", "page_service"],
+    &["search", "searxng"],
+    &["search", "strategy"],
+    &["search", "tavily"],
 ];
 
 /// Whether the plugins of a build take the settings that core read from a config.
@@ -240,11 +246,12 @@ pub fn written_key(key: &str) -> String {
     placed_key(key, UNRELEASED)
 }
 
-/// The same for a key that is given name by name, whatever the names in it hold.
+/// The same for a key that is given name by name, whatever the names in it hold. It can also
+/// be below a setting that is not released.
 pub(super) fn placed_path(path: &[&str]) -> Vec<String> {
     let is = |pattern: &&&[&str]| {
         let names = pattern.iter().zip(path);
-        pattern.len() == path.len()
+        pattern.len() <= path.len()
             && names
                 .into_iter()
                 .all(|(want, name)| *want == "*" || want == name)

@@ -25,6 +25,7 @@ members = [
   "plugins/reflection",
   "plugins/reviewer",
   "plugins/sandbox",
+  "plugins/search",
   "plugins/secrets",
   "plugins/skills",
   "plugins/tui",
@@ -76,6 +77,7 @@ servo-agent-plugin-jobs = { path = "plugins/jobs", version = "0.25.0" }
 servo-agent-plugin-memory = { path = "plugins/memory", version = "0.25.0" }
 servo-agent-plugin-mcp = { path = "plugins/mcp", version = "0.25.0" }
 servo-agent-plugin-reviewer = { path = "plugins/reviewer", version = "0.25.0" }
+servo-agent-plugin-search = { path = "plugins/search", version = "0.25.0" }
 servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.25.0" }
 servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.25.0" }
 servo-agent-plugin-skills = { path = "plugins/skills", version = "0.25.0" }
@@ -136,6 +138,11 @@ criterion = { version = "0.8", default-features = false, features = ["cargo_benc
 flate2 = "1"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 proptest = "1"
+# The `fetch` command: the letters of an old page, and its HTML as Markdown. `html5ever` is the
+# parser of `htmd`, used by itself to see what a page would cost before it is kept.
+encoding_rs = "0.8"
+html5ever = "0.40"
+htmd = "0.8.1"
 # The dispatcher token is 256 bits from the operating system's generator. A token
 # guessed from a counter or from the clock is the same as no token: anything in
 # the workspace can connect to the socket.

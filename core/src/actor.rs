@@ -599,16 +599,17 @@ pub(crate) fn launch(
     session.begin_plugins_log();
     let budget = session.budget();
     let own = session.place().own.clone();
-    own.wire(
-        calls.downgrade(),
-        Arc::clone(&idle),
-        ids.clone(),
-        Arc::downgrade(&approvals),
-        session
+    own.wire(own_work::Wired {
+        calls: calls.downgrade(),
+        idle: Arc::clone(&idle),
+        ids: ids.clone(),
+        owner: Arc::downgrade(&approvals),
+        background: session
             .background()
             .map(|background| Arc::downgrade(&background))
             .unwrap_or_default(),
-    );
+        refresher: refresher.clone(),
+    });
     let watch = Watch {
         own,
         attention: reach_owner(&session, &approvals),
@@ -767,6 +768,10 @@ impl SessionRef for Driven {
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.hosted.sandbox()
+    }
+
+    fn is_offline(&self) -> bool {
+        self.hosted.is_offline()
     }
 
     fn read_denied(&self) -> Option<Vec<std::path::PathBuf>> {

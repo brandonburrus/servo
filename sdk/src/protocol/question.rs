@@ -1,6 +1,8 @@
 //! The vocabulary of a model-authored question to the owner and the owner's
 //! reply. A question is information, never an approval.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::{CallId, id_type};
@@ -56,11 +58,75 @@ pub enum QuestionReply {
         choices: Vec<String>,
         context: Option<String>,
     },
+    /// What the owner typed in the masked field of a question that asks for a
+    /// [`secret`](QuestionLook::secret). No other question takes it, and that one takes no
+    /// other answer.
+    Secret(SecretAnswer),
     /// The owner declined to answer.
     Declined,
     /// This surface has no way to put the question to a person. It is not a no: the model is
     /// told that it can ask in its reply instead.
     Unavailable,
+}
+
+/// A secret on its way from the owner to the command that asked for it.
+///
+/// It is written out only where it is sent, between a surface and the session. `Debug` does
+/// not show it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(transparent)]
+pub struct SecretAnswer(String);
+
+impl SecretAnswer {
+    #[must_use]
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// The value itself.
+    #[must_use]
+    pub fn expose_secret(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SecretAnswer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+/// What became of a question that a command asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Asked {
+    /// The owner answered. This is never [`QuestionReply::Declined`] or
+    /// [`QuestionReply::Unavailable`].
+    Answered(QuestionReply),
+    /// The owner refused to answer.
+    Declined,
+    /// The turn, the call, or the session ended first.
+    Cancelled,
+    /// Nobody answers here, for the reason given.
+    Nobody(String),
+}
+
+impl Asked {
+    /// The answer, or an error that says why there is none, for a command that treats every
+    /// other end alike.
+    ///
+    /// # Errors
+    ///
+    /// The question was not answered.
+    pub fn answer(self) -> Result<QuestionReply> {
+        Err(Error::Invalid(match self {
+            Self::Answered(reply) => return Ok(reply),
+            Self::Declined => "the user declined to answer".to_owned(),
+            Self::Cancelled => "the question was cancelled".to_owned(),
+            Self::Nobody(why) => why,
+        }))
+    }
 }
 
 /// What the model asked: its question, an optional title, and optional
@@ -99,9 +165,25 @@ pub struct QuestionLook {
     /// One line on what is not as usual about it, which stands out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// Whether the warning says what was wrong with the answer before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
     /// Whether the choices are all there is to answer, so that no field offers more.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub only_choices: bool,
+    /// Whether the answer is a secret, so that the field shows only how much was typed. A
+    /// surface that cannot hide it does not show the question.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+    /// Whether a free-form answer is one line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_line: bool,
+    /// What the key that answers does, in a word or two, such as `Check`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submit: Option<String>,
+    /// What the key that refuses does, such as `Back`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decline: Option<String>,
     /// What each choice does, in the order of the choices. Empty when they say it themselves.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub about: Vec<String>,
@@ -273,6 +355,36 @@ impl QuestionRequest {
         self
     }
 
+    /// Ask for a secret, on one line. The answer is a [`QuestionReply::Secret`].
+    #[must_use]
+    pub fn with_secret(mut self) -> Self {
+        self.look.secret = true;
+        self.with_one_line()
+    }
+
+    /// Take one line for an answer.
+    #[must_use]
+    pub fn with_one_line(mut self) -> Self {
+        self.look.one_line = true;
+        self
+    }
+
+    /// Ask again after an answer that did not do, and say `why` on one line.
+    #[must_use]
+    pub fn with_refusal(mut self, why: Option<String>) -> Self {
+        self.look.refused = why.is_some();
+        self.look.warning = why;
+        self
+    }
+
+    /// Say what the key that answers and the one that refuses do, in a word or two each.
+    #[must_use]
+    pub fn with_keys(mut self, submit: impl Into<String>, decline: impl Into<String>) -> Self {
+        self.look.submit = Some(submit.into());
+        self.look.decline = Some(decline.into());
+        self
+    }
+
     /// Offer `choices`, each with what it does, and select the one at `first`. The owner takes
     /// one of them and says nothing else.
     #[must_use]
@@ -370,14 +482,20 @@ impl QuestionRequest {
             ));
         }
         self.choices = choices;
-        if self
-            .look
-            .warning
-            .as_ref()
-            .is_some_and(|said| said.contains(['\n', '\r']))
+        if self.look.secret && (!self.choices.is_empty() || self.allow_blank) {
+            return Err(Error::Invalid(
+                "a question for a secret takes no choices and no blank answer".to_owned(),
+            ));
+        }
+        let look = &self.look;
+        let lines = [&look.warning, &look.submit, &look.decline];
+        if lines
+            .into_iter()
+            .flatten()
+            .any(|said| said.contains(['\n', '\r']))
         {
             return Err(Error::Invalid(
-                "a question's warning must be one line".to_owned(),
+                "a question's warning and the words of its keys must be one line each".to_owned(),
             ));
         }
         Ok(self)

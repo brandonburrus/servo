@@ -5002,6 +5002,8 @@ extension Servo {
         public var skills: Swift.UInt64
         /// Time spent thinking.
         public var thoughtMs: Swift.UInt64
+        /// Web pages that were read with `fetch`.
+        public var webPages: Swift.UInt64
 
         public init(
             agentsFinished: Swift.UInt64 = 0,
@@ -5012,7 +5014,8 @@ extension Servo {
             memories: Servo.MemoryCounts? = nil,
             questions: Swift.UInt64 = 0,
             skills: Swift.UInt64 = 0,
-            thoughtMs: Swift.UInt64 = 0
+            thoughtMs: Swift.UInt64 = 0,
+            webPages: Swift.UInt64 = 0
         ) {
             self.agentsFinished = agentsFinished
             self.agentsStarted = agentsStarted
@@ -5023,6 +5026,7 @@ extension Servo {
             self.questions = questions
             self.skills = skills
             self.thoughtMs = thoughtMs
+            self.webPages = webPages
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
@@ -5035,6 +5039,7 @@ extension Servo {
             case questions
             case skills
             case thoughtMs = "thought_ms"
+            case webPages = "web_pages"
         }
 
         public init(from decoder: any Decoder) throws {
@@ -5048,6 +5053,7 @@ extension Servo {
             questions = try box.decodeIfPresent(Swift.UInt64.self, forKey: .questions) ?? 0
             skills = try box.decodeIfPresent(Swift.UInt64.self, forKey: .skills) ?? 0
             thoughtMs = try box.decodeIfPresent(Swift.UInt64.self, forKey: .thoughtMs) ?? 0
+            webPages = try box.decodeIfPresent(Swift.UInt64.self, forKey: .webPages) ?? 0
         }
 
         public func encode(to encoder: any Encoder) throws {
@@ -5061,6 +5067,7 @@ extension Servo {
             if questions != 0 { try box.encode(questions, forKey: .questions) }
             if skills != 0 { try box.encode(skills, forKey: .skills) }
             if thoughtMs != 0 { try box.encode(thoughtMs, forKey: .thoughtMs) }
+            if webPages != 0 { try box.encode(webPages, forKey: .webPages) }
         }
     }
 
@@ -8749,12 +8756,16 @@ extension Servo {
                 public var allowBlank: Swift.Bool
                 public var callId: Servo.CallId
                 public var choices: [Swift.String]
+                /// What the key that refuses does, such as `Back`.
+                public var decline: Swift.String?
                 /// The choice that is selected first, counted from 0.
                 public var first: Swift.Int
                 /// Whether it waits on when the turn that runs beside it ends, because no call of that
                 /// turn asked it. The host says so.
                 public var isBeside: Swift.Bool
                 public var multiple: Swift.Bool
+                /// Whether a free-form answer is one line.
+                public var oneLine: Swift.Bool
                 /// Whether the choices are all there is to answer, so that no field offers more.
                 public var onlyChoices: Swift.Bool
                 /// Whether the owner may answer in their own words instead of with a choice.
@@ -8762,6 +8773,13 @@ extension Servo {
                 public var page: Servo.QuestionPage?
                 public var question: Swift.String
                 public var questionId: Servo.QuestionId
+                /// Whether the warning says what was wrong with the answer before.
+                public var refused: Swift.Bool
+                /// Whether the answer is a secret, so that the field shows only how much was typed. A
+                /// surface that cannot hide it does not show the question.
+                public var secret: Swift.Bool
+                /// What the key that answers does, in a word or two, such as `Check`.
+                public var submit: Swift.String?
                 public var title: Swift.String?
                 /// One line on what is not as usual about it, which stands out.
                 public var warning: Swift.String?
@@ -8773,14 +8791,19 @@ extension Servo {
                     allowBlank: Swift.Bool = false,
                     callId: Servo.CallId,
                     choices: [Swift.String] = [],
+                    decline: Swift.String? = nil,
                     first: Swift.Int = 0,
                     isBeside: Swift.Bool = false,
                     multiple: Swift.Bool = false,
+                    oneLine: Swift.Bool = false,
                     onlyChoices: Swift.Bool = false,
                     ownWords: Swift.Bool = false,
                     page: Servo.QuestionPage? = nil,
                     question: Swift.String,
                     questionId: Servo.QuestionId,
+                    refused: Swift.Bool = false,
+                    secret: Swift.Bool = false,
+                    submit: Swift.String? = nil,
                     title: Swift.String? = nil,
                     warning: Swift.String? = nil,
                     workflow: Swift.String? = nil
@@ -8789,14 +8812,19 @@ extension Servo {
                     self.allowBlank = allowBlank
                     self.callId = callId
                     self.choices = choices
+                    self.decline = decline
                     self.first = first
                     self.isBeside = isBeside
                     self.multiple = multiple
+                    self.oneLine = oneLine
                     self.onlyChoices = onlyChoices
                     self.ownWords = ownWords
                     self.page = page
                     self.question = question
                     self.questionId = questionId
+                    self.refused = refused
+                    self.secret = secret
+                    self.submit = submit
                     self.title = title
                     self.warning = warning
                     self.workflow = workflow
@@ -8807,14 +8835,19 @@ extension Servo {
                     case allowBlank = "allow_blank"
                     case callId = "call_id"
                     case choices
+                    case decline
                     case first
                     case isBeside = "is_beside"
                     case multiple
+                    case oneLine = "one_line"
                     case onlyChoices = "only_choices"
                     case ownWords = "own_words"
                     case page
                     case question
                     case questionId = "question_id"
+                    case refused
+                    case secret
+                    case submit
                     case title
                     case warning
                     case workflow
@@ -8826,14 +8859,19 @@ extension Servo {
                     allowBlank = try box.decodeIfPresent(Swift.Bool.self, forKey: .allowBlank) ?? false
                     callId = try box.decode(Servo.CallId.self, forKey: .callId)
                     choices = try box.decodeIfPresent([Swift.String].self, forKey: .choices) ?? []
+                    decline = try box.decodeIfPresent(Swift.String.self, forKey: .decline)
                     first = try box.decodeIfPresent(Swift.Int.self, forKey: .first) ?? 0
                     isBeside = try box.decodeIfPresent(Swift.Bool.self, forKey: .isBeside) ?? false
                     multiple = try box.decodeIfPresent(Swift.Bool.self, forKey: .multiple) ?? false
+                    oneLine = try box.decodeIfPresent(Swift.Bool.self, forKey: .oneLine) ?? false
                     onlyChoices = try box.decodeIfPresent(Swift.Bool.self, forKey: .onlyChoices) ?? false
                     ownWords = try box.decodeIfPresent(Swift.Bool.self, forKey: .ownWords) ?? false
                     page = try box.decodeIfPresent(Servo.QuestionPage.self, forKey: .page)
                     question = try box.decode(Swift.String.self, forKey: .question)
                     questionId = try box.decode(Servo.QuestionId.self, forKey: .questionId)
+                    refused = try box.decodeIfPresent(Swift.Bool.self, forKey: .refused) ?? false
+                    secret = try box.decodeIfPresent(Swift.Bool.self, forKey: .secret) ?? false
+                    submit = try box.decodeIfPresent(Swift.String.self, forKey: .submit)
                     title = try box.decodeIfPresent(Swift.String.self, forKey: .title)
                     warning = try box.decodeIfPresent(Swift.String.self, forKey: .warning)
                     workflow = try box.decodeIfPresent(Swift.String.self, forKey: .workflow)
@@ -8845,14 +8883,19 @@ extension Servo {
                     if allowBlank != false { try box.encode(allowBlank, forKey: .allowBlank) }
                     try box.encode(callId, forKey: .callId)
                     if choices != [] { try box.encode(choices, forKey: .choices) }
+                    try box.encodeIfPresent(decline, forKey: .decline)
                     if first != 0 { try box.encode(first, forKey: .first) }
                     if isBeside != false { try box.encode(isBeside, forKey: .isBeside) }
                     if multiple != false { try box.encode(multiple, forKey: .multiple) }
+                    if oneLine != false { try box.encode(oneLine, forKey: .oneLine) }
                     if onlyChoices != false { try box.encode(onlyChoices, forKey: .onlyChoices) }
                     if ownWords != false { try box.encode(ownWords, forKey: .ownWords) }
                     try box.encodeIfPresent(page, forKey: .page)
                     try box.encode(question, forKey: .question)
                     try box.encode(questionId, forKey: .questionId)
+                    if refused != false { try box.encode(refused, forKey: .refused) }
+                    if secret != false { try box.encode(secret, forKey: .secret) }
+                    try box.encodeIfPresent(submit, forKey: .submit)
                     try box.encodeIfPresent(title, forKey: .title)
                     try box.encodeIfPresent(warning, forKey: .warning)
                     try box.encodeIfPresent(workflow, forKey: .workflow)
@@ -19978,12 +20021,16 @@ extension Servo {
         public var allowBlank: Swift.Bool
         public var callId: Servo.CallId
         public var choices: [Swift.String]
+        /// What the key that refuses does, such as `Back`.
+        public var decline: Swift.String?
         /// The choice that is selected first, counted from 0.
         public var first: Swift.Int
         /// Whether it waits on when the turn that runs beside it ends, because no call of that
         /// turn asked it. The host says so.
         public var isBeside: Swift.Bool
         public var multiple: Swift.Bool
+        /// Whether a free-form answer is one line.
+        public var oneLine: Swift.Bool
         /// Whether the choices are all there is to answer, so that no field offers more.
         public var onlyChoices: Swift.Bool
         /// Absent while it waits.
@@ -19995,6 +20042,13 @@ extension Servo {
         public var page: Servo.QuestionPage?
         public var question: Swift.String
         public var questionId: Servo.QuestionId
+        /// Whether the warning says what was wrong with the answer before.
+        public var refused: Swift.Bool
+        /// Whether the answer is a secret, so that the field shows only how much was typed. A
+        /// surface that cannot hide it does not show the question.
+        public var secret: Swift.Bool
+        /// What the key that answers does, in a word or two, such as `Check`.
+        public var submit: Swift.String?
         public var title: Swift.String?
         /// One line on what is not as usual about it, which stands out.
         public var warning: Swift.String?
@@ -20006,15 +20060,20 @@ extension Servo {
             allowBlank: Swift.Bool = false,
             callId: Servo.CallId,
             choices: [Swift.String] = [],
+            decline: Swift.String? = nil,
             first: Swift.Int = 0,
             isBeside: Swift.Bool = false,
             multiple: Swift.Bool = false,
+            oneLine: Swift.Bool = false,
             onlyChoices: Swift.Bool = false,
             outcome: Servo.QuestionOutcome? = nil,
             ownWords: Swift.Bool = false,
             page: Servo.QuestionPage? = nil,
             question: Swift.String,
             questionId: Servo.QuestionId,
+            refused: Swift.Bool = false,
+            secret: Swift.Bool = false,
+            submit: Swift.String? = nil,
             title: Swift.String? = nil,
             warning: Swift.String? = nil,
             workflow: Swift.String? = nil
@@ -20023,15 +20082,20 @@ extension Servo {
             self.allowBlank = allowBlank
             self.callId = callId
             self.choices = choices
+            self.decline = decline
             self.first = first
             self.isBeside = isBeside
             self.multiple = multiple
+            self.oneLine = oneLine
             self.onlyChoices = onlyChoices
             self.outcome = outcome
             self.ownWords = ownWords
             self.page = page
             self.question = question
             self.questionId = questionId
+            self.refused = refused
+            self.secret = secret
+            self.submit = submit
             self.title = title
             self.warning = warning
             self.workflow = workflow
@@ -20042,15 +20106,20 @@ extension Servo {
             case allowBlank = "allow_blank"
             case callId = "call_id"
             case choices
+            case decline
             case first
             case isBeside = "is_beside"
             case multiple
+            case oneLine = "one_line"
             case onlyChoices = "only_choices"
             case outcome
             case ownWords = "own_words"
             case page
             case question
             case questionId = "question_id"
+            case refused
+            case secret
+            case submit
             case title
             case warning
             case workflow
@@ -20062,15 +20131,20 @@ extension Servo {
             allowBlank = try box.decodeIfPresent(Swift.Bool.self, forKey: .allowBlank) ?? false
             callId = try box.decode(Servo.CallId.self, forKey: .callId)
             choices = try box.decodeIfPresent([Swift.String].self, forKey: .choices) ?? []
+            decline = try box.decodeIfPresent(Swift.String.self, forKey: .decline)
             first = try box.decodeIfPresent(Swift.Int.self, forKey: .first) ?? 0
             isBeside = try box.decodeIfPresent(Swift.Bool.self, forKey: .isBeside) ?? false
             multiple = try box.decodeIfPresent(Swift.Bool.self, forKey: .multiple) ?? false
+            oneLine = try box.decodeIfPresent(Swift.Bool.self, forKey: .oneLine) ?? false
             onlyChoices = try box.decodeIfPresent(Swift.Bool.self, forKey: .onlyChoices) ?? false
             outcome = try box.decodeIfPresent(Servo.QuestionOutcome.self, forKey: .outcome)
             ownWords = try box.decodeIfPresent(Swift.Bool.self, forKey: .ownWords) ?? false
             page = try box.decodeIfPresent(Servo.QuestionPage.self, forKey: .page)
             question = try box.decode(Swift.String.self, forKey: .question)
             questionId = try box.decode(Servo.QuestionId.self, forKey: .questionId)
+            refused = try box.decodeIfPresent(Swift.Bool.self, forKey: .refused) ?? false
+            secret = try box.decodeIfPresent(Swift.Bool.self, forKey: .secret) ?? false
+            submit = try box.decodeIfPresent(Swift.String.self, forKey: .submit)
             title = try box.decodeIfPresent(Swift.String.self, forKey: .title)
             warning = try box.decodeIfPresent(Swift.String.self, forKey: .warning)
             workflow = try box.decodeIfPresent(Swift.String.self, forKey: .workflow)
@@ -20082,15 +20156,20 @@ extension Servo {
             if allowBlank != false { try box.encode(allowBlank, forKey: .allowBlank) }
             try box.encode(callId, forKey: .callId)
             if choices != [] { try box.encode(choices, forKey: .choices) }
+            try box.encodeIfPresent(decline, forKey: .decline)
             if first != 0 { try box.encode(first, forKey: .first) }
             if isBeside != false { try box.encode(isBeside, forKey: .isBeside) }
             if multiple != false { try box.encode(multiple, forKey: .multiple) }
+            if oneLine != false { try box.encode(oneLine, forKey: .oneLine) }
             if onlyChoices != false { try box.encode(onlyChoices, forKey: .onlyChoices) }
             try box.encodeIfPresent(outcome, forKey: .outcome)
             if ownWords != false { try box.encode(ownWords, forKey: .ownWords) }
             try box.encodeIfPresent(page, forKey: .page)
             try box.encode(question, forKey: .question)
             try box.encode(questionId, forKey: .questionId)
+            if refused != false { try box.encode(refused, forKey: .refused) }
+            if secret != false { try box.encode(secret, forKey: .secret) }
+            try box.encodeIfPresent(submit, forKey: .submit)
             try box.encodeIfPresent(title, forKey: .title)
             try box.encodeIfPresent(warning, forKey: .warning)
             try box.encodeIfPresent(workflow, forKey: .workflow)
@@ -20346,6 +20425,10 @@ extension Servo {
         /// context is the whole answer, which only a question that takes
         /// `own_words` accepts.
         case answeredChoices(AnsweredChoices)
+        /// What the owner typed in the masked field of a question that asks for a
+        /// `secret`. No other question takes it, and that one takes no
+        /// other answer.
+        case secret(Servo.SecretAnswer)
         /// The owner declined to answer.
         case declined
         /// This surface has no way to put the question to a person. It is not a no: the model is
@@ -20379,6 +20462,7 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case answered
             case answeredChoices = "answered_choices"
+            case secret
         }
 
         public init(from decoder: any Decoder) throws {
@@ -20396,6 +20480,8 @@ extension Servo {
                 self = .answered(try box.decode(Swift.String.self, forKey: .answered))
             } else if box.contains(.answeredChoices) {
                 self = .answeredChoices(try box.decode(AnsweredChoices.self, forKey: .answeredChoices))
+            } else if box.contains(.secret) {
+                self = .secret(try box.decode(Servo.SecretAnswer.self, forKey: .secret))
             } else {
                 self = .newer(try JSONValue(from: decoder))
             }
@@ -20409,6 +20495,9 @@ extension Servo {
             case .answeredChoices(let it):
                 var box = encoder.container(keyedBy: CodingKeys.self)
                 try box.encode(it, forKey: .answeredChoices)
+            case .secret(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .secret)
             case .declined:
                 var box = encoder.singleValueContainer()
                 try box.encode("declined")
@@ -22700,6 +22789,18 @@ extension Servo {
             case project
             case since
             case text
+        }
+    }
+
+    /// A secret on its way from the owner to the command that asked for it.
+    ///
+    /// It is written out only where it is sent, between a surface and the session. `Debug` does
+    /// not show it.
+    public struct SecretAnswer: RawRepresentable, Codable, Hashable, Sendable {
+        public var rawValue: Swift.String
+
+        public init(rawValue: Swift.String) {
+            self.rawValue = rawValue
         }
     }
 

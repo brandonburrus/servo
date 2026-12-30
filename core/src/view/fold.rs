@@ -169,6 +169,7 @@ enum Inside {
     Job,
     Mcp,
     AgentStarted,
+    WebPage,
 }
 
 #[derive(Debug, Default)]
@@ -757,6 +758,7 @@ impl Fold {
                     let count = match kind {
                         Inside::Job => &mut counts.jobs,
                         Inside::Mcp => &mut counts.mcp_calls,
+                        Inside::WebPage => &mut counts.web_pages,
                         Inside::AgentStarted => &mut counts.agents_started,
                     };
                     *count += 1;
@@ -1767,6 +1769,7 @@ impl Inside {
         match (name, first) {
             ("job", "start") => Some(Self::Job),
             ("agent", "start") => Some(Self::AgentStarted),
+            ("fetch", flag) if flag != "--help" && flag != "-h" => Some(Self::WebPage),
             // Listing the tools of a server, and reading about one, calls nothing on it.
             _ if name.starts_with("mcp-") && !first.starts_with('-') => Some(Self::Mcp),
             _ => None,

@@ -87,7 +87,19 @@ jobs:
       - name: Build
         env:
           SERVO_RELEASE_BUILD: "1"
-        run: cargo build --profile dist --locked -p servo-agent --bin servo --target "$TARGET"
+        # On a Mac the frameworks for the keychain and for voice load at their first use, which
+        # saves every start their time. Only here: an older linker does not know the option, and
+        # `cargo install` has to work with one. macOS before 15 loads them at the start.
+        run: |
+          delayed=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            for name in Security AudioToolbox CoreAudio Foundation CoreFoundation; do
+              delayed+=(-C "link-arg=-Wl,-delay_framework,$name")
+            done
+          fi
+          # The `+` form, because the Bash of macOS takes an empty array for an unset one.
+          cargo rustc --profile dist --locked -p servo-agent --bin servo --target "$TARGET" \
+            -- ${delayed[@]+"${delayed[@]}"}
       - name: Pack
         run: |
           python3 scripts/release-assets.py pack \

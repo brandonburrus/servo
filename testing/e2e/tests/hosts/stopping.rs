@@ -100,6 +100,31 @@ fn a_session_at_work_ends_with_its_job_and_its_agent() {
     assert_eq!(printed_out(&again), format!("{id} is not running.\n"));
 }
 
+/// Servo asks at the limit of a goal in no turn, so the session is what takes the question
+/// back, and the log has that before it closes.
+#[test]
+fn a_session_that_asks_about_its_goal_ends_with_a_whole_log() {
+    let home = Home::new();
+    let mock = Mock::start(vec![says("I looked."), says("I looked again.")]);
+    let servo = harness::binary("servo");
+    let args = ["-c", "goals.limits.turns=1"];
+    let mut terminal = Terminal::of(&servo, home.path(), &mock, &args, |_| {});
+    terminal.wait_until_ready();
+    terminal.type_at("/goal note.txt says yes\r");
+    terminal.wait_for("The goal has used 1 turn, its limit");
+    let id = home.host().session.to_string();
+
+    let stopped = home.servo_at(home.path(), &mock, &["session", "stop", "--all"]);
+    assert_eq!(printed_out(&stopped), format!("Stopped {id}.\n"));
+    terminal.wait_for_exit();
+    let log = home.servo().join("sessions").join(&id).join("events.jsonl");
+    let log = std::fs::read_to_string(log).expect("a log");
+    let count = |kind: &str| log.matches(kind).count();
+    assert_eq!(count("\"question.requested\""), 1, "{log}");
+    assert_eq!(count("\"question.resolved\""), 1, "{log}");
+    assert_eq!(count("Goal paused"), 0, "it is said when it opens again");
+}
+
 /// What a command printed. A wait of more than a second is told of on standard error.
 fn printed_out(output: &Output) -> String {
     assert!(output.status.success(), "{output:?}");

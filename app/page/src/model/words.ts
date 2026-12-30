@@ -70,6 +70,8 @@ export function parts(counts: Servo.Counts): Part[] {
   };
   if (counts.thought_ms) out.push({ kind: "thought", text: `Thought for ${took(counts.thought_ms)}` });
   add("command", counts.commands, "command", "commands", (x) => `ran ${x}`);
+  // `fetch` is a command too, so it has the icon of one.
+  add("command", counts.web_pages, "web page", "web pages", (x) => `read ${x}`);
   add("job", counts.jobs, "background job", "background jobs", (x) => `started ${x}`);
   add("question", counts.questions, "question", "questions", (x) => `asked ${x}`);
   add("skill", counts.skills, "skill", "skills", (x) => `loaded ${x}`);
