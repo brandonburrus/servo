@@ -52,7 +52,7 @@ pub async fn end(window: WebviewWindow, servo: State<'_, Servo>) -> Answer<()> {
 
 /// The files of the page, by name, so that it can reach no others.
 fn file(app: &AppHandle, name: &str) -> Answer<PathBuf> {
-    if !["drafts", "edits", "workspaces"].contains(&name) {
+    if !["drafts", "edits", "tabs", "workspaces"].contains(&name) {
         return Err(format!("There is no file {name}"));
     }
     let folder = app
@@ -272,6 +272,12 @@ pub async fn settings_changed(app: AppHandle) -> Answer<()> {
 #[tauri::command]
 pub async fn show(app: AppHandle) {
     look::front(&app);
+}
+
+/// The page has drawn something, so its window can be seen.
+#[tauri::command]
+pub async fn drawn(window: WebviewWindow) -> Answer<()> {
+    look::open(&window).map_err(|error| error.to_string())
 }
 
 /// Open the place where macOS keeps whether the app may show notices.

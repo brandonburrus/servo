@@ -1,0 +1,162 @@
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { type App, inApp } from "./app";
+
+const LONG = Array.from({ length: 300 }, (_, n) => `const value${n + 1} = ${n + 1};${n === 199 ? ` // ${"far ".repeat(60)}needle` : ""}`).join("\n") + "\n";
+const PLAIN = "Some words before it.\n\n";
+const FILES = {
+  ".gitignore": "out/\n.env.local\n", "out/deep/made.ts": "made();\n", ".env.local": "A=1\n", ".github/ci.yml": "on: push\n",
+  "src/long.ts": LONG, "src/made-up.ts": "export {};\n", "README.md": `# Hello\n\n${PLAIN.repeat(60)}The needle is here.\n`,
+};
+/** A project in a repository, with its files beside the conversation. */
+const inFiles = (body: (app: App) => Promise<void>) =>
+  inApp({ files: FILES, replies: [{ text: "A needle in the reply." }], size: [1500, 860] }, async (app) => {
+    execFileSync("git", ["init"], { cwd: app.world.project, stdio: "ignore" });
+    app.shell.menu("files");
+    await app.box(".nd", "README.md");
+    await app.box('button[aria-label="More"]');
+    await body(app);
+  });
+const counted = (app: App) => app.page.run(() => document.querySelector<HTMLElement>(".findf .fcount")?.innerText ?? null);
+const names = (app: App) => app.page.run(() => [...document.querySelectorAll<HTMLElement>(".fl:not([hidden]) .nd")].map((it) => it.innerText.trim().replace(/\n+/g, " < ")));
+const flip = async (app: App) => {
+  await app.click('button[aria-label="More"]');
+  await app.click(".opt", "Show gitignored files");
+};
+
+test("⌘F finds text in the file that was used last, and moves nothing when it opens and closes", () =>
+  inFiles(async (app) => {
+    await app.send("Begin");
+    // Git's own files can run commands, so the folder has to be trusted first.
+    await app.click(".ask button", "Trust this folder");
+    await app.says("A needle");
+    await app.click(".nd", "src");
+    await app.click(".nd", "long.ts");
+    const top = async () => (await app.box(".cm-line", "const value1 ")).top;
+    const before = await top();
+    app.shell.menu("find");
+    await app.box(".findf .findb");
+    expect(await app.isThere(".findt")).toBe(false);
+    expect(await top()).toBeCloseTo(before, 0);
+    await app.page.press("Escape");
+    await app.gone(".findf .findb");
+    expect(await top()).toBeCloseTo(before, 0);
+
+    app.shell.menu("find");
+    await app.page.type("needle");
+    await expect.poll(() => counted(app)).toBe("1 of 1");
+    // It is far down, and far to the side.
+    await app.frames(5);
+    const [hit, text] = [await app.box(".fnw"), await app.box(".cme")];
+    expect(hit.left).toBeGreaterThan(text.left);
+    expect(hit.right).toBeLessThan(text.right);
+    expect(hit.top).toBeGreaterThan(text.top + 40);
+    expect(hit.bottom).toBeLessThan(text.bottom);
+    app.shell.menu("find");
+    await app.frames(3);
+    await app.page.type("value29");
+    await expect.poll(() => counted(app)).toBe("2 of 11");
+    await app.page.press("Enter");
+    await expect.poll(() => counted(app)).toBe("3 of 11");
+    await app.page.press("Shift", "Enter");
+    app.shell.menu("find-previous");
+    await expect.poll(() => counted(app)).toBe("1 of 11");
+
+    // It stays for the next file, and what is typed in the file is found too.
+    app.shell.menu("find");
+    await app.frames(3);
+    await app.page.type("needle");
+    await app.click(".nd", "README.md");
+    await app.box(".doc p", "The needle");
+    await expect.poll(() => counted(app)).toBe("1 of 1");
+    await app.until("it is in view", () => {
+      const it = [...document.querySelectorAll(".doc p")].at(-1)!.getBoundingClientRect();
+      const box = document.querySelector(".doc")!.getBoundingClientRect();
+      return it.top > box.top + 40 && it.bottom <= box.bottom;
+    });
+    await app.click(".nd", "made-up.ts");
+    await expect.poll(() => counted(app)).toBe("Not found");
+    await app.click(".cm-line", "export");
+    await app.page.type("needle");
+    await expect.poll(() => counted(app)).toBe("1 of 1");
+
+    // After a click in the conversation it is that one's.
+    await app.click('[role="log"] p', "A needle");
+    app.shell.menu("find");
+    await app.box(".findt");
+  }));
+
+test("⌘F finds text in the changes", () =>
+  inApp({ files: FILES, replies: [{ text: "Hello." }], size: [1500, 860] }, async (app) => {
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], { cwd: app.world.project, stdio: "ignore" });
+    git("init");
+    git("add", "README.md");
+    git("commit", "-m", "first");
+    await app.send("Begin");
+    // Git's own files can run commands, so the folder has to be trusted first.
+    await app.click(".ask button", "Trust this folder");
+    await app.says("Hello.");
+    writeFileSync(join(app.world.project, "src/new.ts"), LONG);
+    app.shell.menu("changes");
+    await app.click(".nd", "new.ts");
+    await app.click(".ln [data-words]", "const value3 ");
+    app.shell.menu("find");
+    await app.page.type("needle");
+    await expect.poll(() => counted(app)).toBe("1 of 1");
+    await app.until("it is in view", () => {
+      const range = [...(CSS.highlights.get("file-found-now") as unknown as Set<Range> | undefined) ?? []][0];
+      const it = range?.getBoundingClientRect();
+      const box = document.querySelector("[data-sought]")!.getBoundingClientRect();
+      return !!it && it.top > box.top + 40 && it.bottom < box.bottom && it.left > box.left && it.right < box.right;
+    });
+    await app.page.press("Escape");
+    await app.gone(".findf .findb");
+  }));
+
+test("what Git ignores is hidden until the menu shows it, also after the next start", () =>
+  inFiles(async (app) => {
+    expect(await names(app)).toEqual([".github", "src", ".gitignore", "README.md"]);
+    await flip(app);
+    await app.box(".nd", "out");
+    expect(await names(app)).toEqual([".github", "out", "src", ".env.local", ".gitignore", "README.md"]);
+    await app.click(".nd", ".env.local");
+    await app.box(".tmt.on", ".env.local");
+    await flip(app);
+    await app.gone(".nd", "out");
+    await app.box(".tmt.on", ".env.local");
+    await flip(app);
+    await app.box(".nd", "out");
+    await app.again();
+    app.shell.menu("files");
+    await app.box(".nd", "out");
+  }));
+
+test("a file is found by its name at the bottom of the tree", () =>
+  inFiles(async (app) => {
+    await app.click(".nd", "src");
+    await app.box(".nd", "long.ts");
+    const before = await names(app);
+    await app.click('input[aria-label="Find a file"]');
+    await app.page.type("made");
+    await app.box(".ffr", "made-up.ts");
+    expect(await names(app)).toEqual(["made-up.ts < src"]);
+    await app.page.press("Enter");
+    await app.box(".tmt.on.pv", "made-up.ts");
+    await app.page.press("Meta", "Enter");
+    await app.gone(".tmt.on.pv");
+    await app.page.press("Escape");
+    await app.gone(".ffr");
+    expect(await names(app)).toEqual(before);
+    // Hidden files are found, and those that Git ignores once they are shown.
+    await app.page.type("ci.");
+    await app.box(".ffr", "ci.yml");
+    await app.page.press("Escape");
+    await app.page.type("made.");
+    await app.box(".nofi", "No file named “made.”");
+    await app.click(".fl .ch", "Show gitignored files");
+    await app.box(".ffr", "made.ts");
+    await app.click('button[aria-label="Clear"]');
+    await app.box(".nd", "out");
+  }));

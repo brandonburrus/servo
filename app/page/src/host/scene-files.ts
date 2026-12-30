@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import { Problem } from "../model/server";
 
 export const CODE = `/// How many requests a key has left.
 pub struct Bucket {
@@ -25,9 +26,11 @@ export const CHART = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height
 <rect x="164" y="100" width="22" height="14" rx="2"/><rect x="200" y="106" width="22" height="8" rx="2"/></g><rect x="128" y="30" width="22" height="84" rx="2" fill="#c2452d"/></svg>`;
 
 const PATHS = [
-  "src/ratelimit.rs", "src/main.rs", "src/api.rs", "src/requests.rs", "src/", "tests/ratelimit.rs", "docs/limits.md", "requests.png", "Cargo.toml",
+  "src/ratelimit.rs", "src/limit.rs", "src/main.rs", "src/api.rs", "src/requests.rs", "src/", "tests/ratelimit.rs", "docs/limits.md", "requests.png", "Cargo.toml",
   "web/routes.ts", "web/README.md", ".github/workflows/release.yml", "docs/",
 ];
+/** What an older Servo offers too: the resources of an MCP server, some of them by one name. */
+const RESOURCES = ["Repository", "Branch", "Commit"].map((label) => ({ value: "github:repo://", label, detail: "github" }));
 const AGENTS = [["review", "Reviews a change and says what is wrong"], ["research", "Reads the code and reports back"]] as const;
 const NUMBERS = [
   ["214", "Limit requests for each API key", "PR", "open"], ["209", "Retry failed webhooks for longer", "merged PR", "merged"],
@@ -41,7 +44,8 @@ export function files(method: string, params: Record<string, unknown>): object |
   switch (method) {
     case "files.attach": {
       const path = String(params.path);
-      if (!PATHS.includes(path) || path.endsWith("/")) throw new Error(`there is no ${path}`);
+      if (PATHS.includes(path) && path.endsWith("/")) throw new Problem(`${path} is a folder`, undefined, "invalid");
+      if (!PATHS.includes(path)) throw new Error(`there is no ${path}`);
       const picture = { bytes: CHART.length, kind: "picture", media_type: "image/svg+xml", data_b64: btoa(CHART) } as const;
       const content: Servo.FileContent = path.endsWith(".png") ? picture : { bytes: CODE.length, kind: "text", text: CODE };
       return { name: path.split("/").at(-1)!, path, content } satisfies Servo.FileToAttach;
@@ -52,7 +56,7 @@ export function files(method: string, params: Record<string, unknown>): object |
     case "session.complete":
       if (params.kind === "file") {
         const agents = AGENTS.filter(([name]) => name.startsWith(typed)).map(([value, detail]) => ({ value, detail, kind: "agent" }) as const);
-        return { rows: [...agents, ...PATHS.filter((it) => it.toLowerCase().includes(typed)).map((value) => ({ value }))] } satisfies Servo.Completions;
+        return { rows: [...agents, ...RESOURCES.filter((it) => it.value.includes(typed)), ...PATHS.filter((it) => it.toLowerCase().includes(typed)).map((value) => ({ value }))] } satisfies Servo.Completions;
       }
       if (params.kind === "arguments") return null;
       return { rows: NUMBERS.map(([value, title, detail, state]) => ({ value, label: `#${value}: ${title}`, detail, state })) } satisfies Servo.Completions;

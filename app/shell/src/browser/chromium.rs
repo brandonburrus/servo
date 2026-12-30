@@ -154,6 +154,10 @@ pub fn start(data: &Path, proxy: &str, heard: Channel<Told>) -> Result<(), Strin
         root_cache_path: path(data.to_owned()),
         log_file: path(data.join("chromium.log")),
         log_severity: LogSeverity::WARNING,
+        // The key of the cookies. With Chromium's own name it would be the entry of every Chromium on
+        // this Mac, and macOS would ask the owner whether Servo may have it.
+        keychain_service_name: CefString::from(KEY.0),
+        keychain_account_name: CefString::from(KEY.1),
         ..Default::default()
     };
     let args = cef::args::Args::new();
@@ -239,6 +243,9 @@ pub fn open(open: Open, parent: usize) {
         PROFILES.with_borrow_mut(|all| all.insert(name, context));
     }
 }
+
+/// The entry in the keychain and its account. With another one, everybody is signed out everywhere.
+const KEY: (&str, &str) = ("Servo Safe Storage", "Servo");
 
 /// A profile is one folder, so its name leads nowhere else.
 fn is_name(name: &str) -> bool {

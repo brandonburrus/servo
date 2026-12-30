@@ -3439,6 +3439,14 @@
     "FindFiles": {
       "description": "Find files and folders of a project by their names.",
       "properties": {
+        "by_name": {
+          "description": "Find files alone, hidden ones too, first by their own names and then by those of\ntheir folders.",
+          "type": "boolean"
+        },
+        "ignored": {
+          "description": "Also find what git ignores, after the rest.",
+          "type": "boolean"
+        },
         "root": {
           "description": "As [`ListFiles::root`].",
           "type": "string"
@@ -3901,8 +3909,15 @@
     "FoundFiles": {
       "description": "Paths, from the root of the project on, the best match first.",
       "properties": {
+        "ignored": {
+          "description": "Those of `paths` that git ignores.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "paths": {
-          "description": "At most 100, each folder with a `/` at its end. What is hidden or ignored is not\namong them, and in a very large project not every file is looked at.",
+          "description": "At most 100, each folder with a `/` at its end. What is hidden or ignored is only\namong them when asked for, and in a very large project not every file is looked at.",
           "items": {
             "type": "string"
           },

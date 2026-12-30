@@ -1607,6 +1607,12 @@ impl Registered<CommandEntry> {
         self.item.automation_only
     }
 
+    /// Whether this command can be used now, which can change.
+    #[must_use]
+    pub fn available(&self) -> bool {
+        self.item.command.available()
+    }
+
     /// The command itself.
     #[must_use]
     pub fn command(&self) -> Arc<dyn Command> {

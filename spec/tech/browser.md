@@ -52,11 +52,14 @@ Everything on this page but these is built:
 |   (the page)                                             |
 |                                                          |
 |----------------------------------------------------------|
-| Servo clicked "Sign in"                      [Take over] |
+| [Share with Servo]  Annotate   Only you see this tab     |
 +----------------------------------------------------------+
 ```
 
-- **The bottom line says what matters now**, the first of these that holds: that the model asks for the page, that only the
+- **The row under the page has its buttons first**: `Share with Servo` while only the owner sees the tab, then `Annotate`, which is green while it
+  is on and has its tools beside it. What is said comes after them, and is cut first where there is little room. What
+  answers it, such as `Take over`, is at the right end.
+- **It says what matters now**, the first of these that holds: that the model asks for the page, that only the
   owner sees this tab, that the owner has it, that the model waits for an answer, that the page may not load from a site, or
   what the model did last.
 - **A page is a view of its own over the window.** While something of the app covers it, such as a menu, the app shows the
@@ -116,9 +119,10 @@ browser hand-over <why>               let the owner do something, and wait
 
 ### Which sessions have it
 
-**A session has the command when it was started or resumed in the Mac app.** The prompt is made then, and does not
-change by itself. In any other session the command does not exist, and the prompt does not name it. A session
-that was started in a terminal and is opened in the app gets it with `/reload`.
+**A session has the command while the Mac app has it open.** One that is started or resumed there has it in its prompt.
+One that the app opens later has it from the next request on, without a reload: its prompt stays, with the provider's cache,
+and [a message after the owner's](agent-loop.md#a-command-that-comes-and-goes) tells the model. When the app goes, a
+message says so in the same way. In any other session the command does not exist, and the prompt does not name it.
 
 - **It works while the app runs.** When the app does not have the session open, it [opens
   it](canvases.md#between-a-session-and-a-surface) as a preview. When the app does not run, the command fails at once:
@@ -241,6 +245,21 @@ The question about the site is where that is decided, so it says so.
 - **The model never moves the keyboard's focus** in the app. Its typing goes to the page, wherever the
   owner is typing.
 
+### What lies over the page
+
+The page is a view of Chromium's over the app, so a menu of the app would be under it. While something of the app covers
+its place, or the owner annotates, a picture of the page is there and the page itself is far outside the window, where it is
+still drawn. **One of the two is always seen**: the page goes only when its picture is on the screen, and the picture only when
+the page is back. The view is not hidden for it, since one that is shown again is empty until Chromium draws it.
+Pictures of a tab are taken one after the other: for one of a part Chromium gives the page that size, and one that begins
+meanwhile would leave the page with it.
+
+### The icon of a site
+
+A tab shows the icon that its page names, or else `/favicon.ico`. It has a globe while there is none. Chromium loads it through
+the proxy as a picture of the page, so it can come only from where the page may load from. It is not in
+`browser network` or `browser console`. An icon over 500 kB is left out.
+
 ## Profiles
 
 **For other sites, each project has a browser of its own**: its cookies and sign-ins are shared by the
@@ -256,8 +275,9 @@ its own.
   site does. A form that is sent across, and a popup that talks to the page that opened it, do not
   survive that. The owner is told when it happens.
 - **They are in `~/.servo/browser/chromium/`**, by the project's root and by session, which no command can
-  read or write. Cookies are encrypted with a key in the keychain, the entry `Chromium Safe Storage`. Chromium gives it that
-  name, so on a Mac that has another Chromium macOS can ask once whether the app may use it.
+  read or write. Cookies are encrypted with a key in the keychain, the entry `Servo Safe Storage`. It is not
+  the one that Chromium's other apps share, so macOS has nothing to ask the owner about.
+  macOS ties it to who signed the app: a copy that is signed ad hoc is asked about anew after each build.
 - **The settings list each project** with its size, the sites that have cookies, and the sites that
   were allowed. Each can be cleared. Deleting a project's last session offers to.
 - **A session in a worktree** uses its project's.
@@ -304,7 +324,7 @@ model -- bash -- session's host -- session connection -- Mac app -- Chromium
 
 | Call | Holds | Answer |
 |---|---|---|
-| `browser.offer`, from the app | Nothing. It has a browser for this session, for as long as it is connected | `waits_for_reload`, when the session was started without one |
+| `browser.offer`, from the app | Nothing. It has a browser for this session, for as long as it is connected | None |
 | `browser.run`, from the host | `run`, a number, `args`, `cwd` | `exit`, `stdout`, `stderr` |
 | `browser.cancel`, from the host | `run`. Sent when the command is interrupted or runs out of time | None |
 | `browser.ask`, from the app | `run`, and what it `wants`: a `site` with the address, a `script`, or an `upload` with the files | `decision`, one of `deny`, `once`, `session`, and `project`; the `reason` when it may not; and the `files` as they were checked, which are the ones to give |
@@ -427,7 +447,7 @@ model's command to it is tested with a scripted model and a stand-in for the app
 | Area | Cases |
 |---|---|
 | Journey | A dev server started in the sandbox, opened, a form filled in and sent, an error found in the console, fixed, and seen to be gone |
-| Which sessions | Started in the app, in a terminal, by `servo run`, and by an automation; opened in the app afterwards, before and after `/reload`; opened in a terminal later, with the app running and not; turned off in the app; without the `canvas` plugin |
+| Which sessions | Started in the app, in a terminal, by `servo run`, and by an automation; opened in the app afterwards, between two turns and during one; opened in a terminal later, with the app running and not; turned off in the app; without the `canvas` plugin |
 | Reading | Frames, shadow DOM, a list of 10,000, a menu, a dialog, a canvas element, another script than Latin; cut and gone on; a stale name; text that tells the model what to do, and that it is marked |
 | Input | Each step on ordinary, covered, disabled, moving, and hidden elements; a page that listens for real input; an editor that is not a field |
 | Sites | Each row, and each answer, in every permission mode; `browser` from a script, a job, and a line that cannot be read; a rule, a hook, and a reviewer that allow; redirects by server, script, form, and meta; a click that opens a window; a name that leads to a private address, and one that changes; another session's server; Servo's own port; `file:` by each way in; a frame of another site; nobody there; the config of a project that allows |

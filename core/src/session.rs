@@ -454,6 +454,8 @@ pub struct SessionRefresh {
     pub commands: Vec<RegisteredCommand>,
     /// Those that the session has only while an automation's run is at work in it.
     pub run_commands: Vec<RegisteredCommand>,
+    /// Those that the session has once they are there.
+    pub later_commands: Vec<RegisteredCommand>,
     /// A dispatcher to adopt when the session had none and now hosts commands.
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
@@ -3099,6 +3101,7 @@ impl Session {
         if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
             dispatcher.apply_commands(prepared);
             dispatcher.keep_for_runs(&refresh.run_commands);
+            dispatcher.keep_for_later(&refresh.later_commands);
         } else if let Some(dispatcher) = &fresh {
             self.open_dispatcher(dispatcher);
         }
@@ -4844,7 +4847,9 @@ impl Session {
             }
 
             // Again before each request: a compaction may have taken out what the model
-            // had been told.
+            // had been told. What came to be there since is told here, after the message
+            // that the owner sent.
+            self.take_in_commands();
             self.settle_prompt(true);
             self.prompt_sent();
             let first = std::mem::take(&mut opening);

@@ -213,6 +213,56 @@ impl Prompt {
         }
     }
 
+    /// Name `command` in the index, last, or no longer. Nothing changes when it is as said.
+    pub(crate) fn lists(&mut self, command: &IndexEntry, is_there: bool) {
+        let Some(pieces) = &mut self.pieces else {
+            return;
+        };
+        let line = index_entry(command);
+        let is_it = |piece: &Piece| {
+            piece.block == CORE_INDEX && piece.kind.is_some() && piece.name == line.name
+        };
+        if pieces.iter().any(is_it) == is_there {
+            return;
+        }
+        let index = self.sections.iter().position(|it| it.id == CORE_INDEX);
+        let (start, end) = index.map_or((self.text.len(), self.text.len()), |at| {
+            (self.sections[at].start, self.sections[at].end)
+        });
+        let written = format!("\n{}", line.text);
+        let before = self.text.len();
+        if is_there {
+            self.text.insert_str(end, &written);
+            let piece = piece_of(CORE_INDEX, &line);
+            let last = pieces.iter().rposition(|it| it.block == CORE_INDEX);
+            pieces.insert(last.map_or(pieces.len(), |at| at + 1), piece);
+        } else {
+            pieces.retain(|piece| !is_it(piece));
+            let index = &self.text[start..end];
+            let at = index.match_indices(&written).find(|(at, _)| {
+                let rest = &index[at + written.len()..];
+                rest.is_empty() || rest.starts_with('\n')
+            });
+            if let Some((at, _)) = at {
+                let at = start + at;
+                self.text.replace_range(at..at + written.len(), "");
+            }
+        }
+        let after = self.text.len();
+        let moved = |place: usize| (place + after) - before;
+        if let Some(at) = index {
+            self.sections[at].end = moved(end);
+            for section in &mut self.sections[at + 1..] {
+                section.start = moved(section.start);
+                section.end = moved(section.end);
+            }
+        }
+        if let Some(size) = self.sizes.iter_mut().find(|size| size.id == CORE_INDEX) {
+            size.bytes = moved(size.bytes);
+            size.tokens = estimate_tokens(size.bytes);
+        }
+    }
+
     /// A copy carrying different text, for a caller that must scrub secrets
     /// before the prompt is stored and hashed.
     ///
@@ -637,15 +687,20 @@ pub async fn render_with_blocks(
 /// `block`, and each thing it names.
 fn pieces_of(block: &Block) -> impl Iterator<Item = Piece> {
     let whole = Piece::block(&block.id, &block.text, block.entries.is_some());
-    let entries = block.entries.iter().flatten().map(|entry| Piece {
-        block: block.id.clone(),
+    let entries = block.entries.iter().flatten();
+    std::iter::once(whole).chain(entries.map(|entry| piece_of(&block.id, entry)))
+}
+
+/// One thing that the block `id` names.
+fn piece_of(id: &str, entry: &PromptEntry) -> Piece {
+    Piece {
+        block: id.to_owned(),
         kind: Some(entry.kind.clone()),
         name: entry.name.clone(),
         text: entry.text.clone(),
         document: entry.document,
         listed: false,
-    });
-    std::iter::once(whole).chain(entries)
+    }
 }
 
 /// The line of one command in the index.

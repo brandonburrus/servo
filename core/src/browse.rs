@@ -17,7 +17,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ignore::Match;
@@ -34,11 +34,7 @@ use servo_agent_sdk::protocol::rpc::{
 use servo_agent_sdk::{AttachmentError, AttachmentKind, Error, ErrorCode, RpcError};
 
 use crate::hash::sha256_hex;
-use crate::names::{
-    Folder,
-    files::FILE_LIMIT,
-    index::{Index, scan},
-};
+use crate::names::{Folder, files::FILE_LIMIT};
 
 /// The most entries that one page of a folder has.
 pub const PAGE: usize = 1_000;
@@ -147,8 +143,10 @@ pub struct Browse {
     root: PathBuf,
     /// What is kept from being read, as it is spelled.
     denied: Vec<PathBuf>,
-    names: Mutex<Option<(Instant, Arc<Index>)>>,
+    names: Mutex<Option<(Instant, Arc<find::Names>)>>,
 }
+
+pub use find::Found;
 
 impl fmt::Debug for Browse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -232,29 +230,6 @@ impl Browse {
         let more = entries.len() > from + PAGE;
         let page = entries.into_iter().skip(from).take(PAGE).collect();
         Ok((page, more))
-    }
-
-    /// The paths that `text` finds, best first, without what is hidden or ignored.
-    pub fn find(&self, text: &str) -> Vec<String> {
-        let known = {
-            let names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
-            let fresh = names.as_ref().filter(|(at, _)| at.elapsed() < FRESH);
-            fresh.map(|(_, index)| Arc::clone(index))
-        };
-        let index = known.unwrap_or_else(|| {
-            let index = Arc::new(scan(&Folder {
-                root: self.root.clone(),
-                protected: self.denied.clone(),
-            }));
-            let mut names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
-            *names = Some((Instant::now(), Arc::clone(&index)));
-            index
-        });
-        index
-            .matching(text)
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
     }
 
     /// What is in the file at `path`, if an app can show it.
@@ -666,6 +641,8 @@ impl Ignored {
         matches!(said, Some(Match::Ignore(_)))
     }
 }
+
+mod find;
 
 #[cfg(test)]
 mod tests;

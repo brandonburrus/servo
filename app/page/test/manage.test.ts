@@ -252,6 +252,26 @@ describe.skipIf(!SERVO)("managing sessions", { timeout: 30_000 }, () => {
         await settings.server.leave();
       }
     }));
+
+  test("a folder that was just opened gets a name and a color before its first session", () => World.with([], "auto", async (world) => {
+    const desk = await world.desk();
+    const root = await desk.add(world.project);
+    const { host } = world.desks[0]!;
+    await until("the app kept it", () => existsSync(`${host.folder}/workspaces.json`));
+    const { NodeHost } = await import("./world");
+    const settings = new Settings(new NodeHost(SERVO!, world.env, host.folder));
+    await settings.start();
+    try {
+      await until("it is listed", () => settings.spaces.length === 1);
+      settings.dress(root, { color: "teal" });
+      settings.dress(root, { name: "Fresh" });
+      await until("the sidebar has it", () => desk.space(root).name === "Fresh");
+      expect(desk.space(root)).toMatchObject({ color: "teal" });
+      expect(settings.refusal(`workspace/${root}`)).toBeUndefined();
+    } finally {
+      await settings.server.leave();
+    }
+  }));
 });
 
 test("a name becomes a folder", () => {
