@@ -392,6 +392,20 @@ test("reviewers, labels, and the description of a pull request can be changed", 
   expect(await texts(".pno")).toEqual([expect.stringMatching(/^The description was changed on GitHub/)]);
 });
 
+test("a tab of a pull request comes into view, and the panel stays where it is", async () => {
+  await pulls();
+  const stands = () => page.run(() => {
+    const [aside, row, tab] = ["aside", "aside .ptabs", "aside .ptab.on"].map((css) => document.querySelector(css)!.getBoundingClientRect());
+    return { panel: row!.left - aside!.left, isSeen: tab!.left >= row!.left - 1 && tab!.right <= row!.right + 1 };
+  });
+  const { panel } = await stands();
+  for (const name of ["Comments", "Commits", "Overview"]) {
+    await click(".ptab", name);
+    await wait(200);
+    expect(await stands(), name).toEqual({ panel, isSeen: true });
+  }
+});
+
 test("a check that failed opens to its log", async () => {
   await pulls();
   await click(".ptab", "Checks");

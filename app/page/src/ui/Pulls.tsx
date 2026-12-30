@@ -1,5 +1,5 @@
 import type * as Servo from "servo-protocol";
-import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import { excerptOf } from "../model/diff";
 import type { Host } from "../model/host";
@@ -221,6 +221,13 @@ function Head({ known, summary, pull, me, isMerging }: { known: PullMark; summar
 }
 
 function Parts({ at, pull, part }: Shown & { part: Part }) {
+  const row = useRef<HTMLDivElement>(null);
+  // The chosen tab is in the middle of its row. `scrollIntoView` would move the whole panel too.
+  useLayoutEffect(() => {
+    const all = row.current!;
+    const [own, box] = [all.querySelector(".on")!.getBoundingClientRect(), all.getBoundingClientRect()];
+    all.scrollLeft += own.left + own.width / 2 - box.left - box.width / 2;
+  }, [part]);
   const { summary, left_out: more } = pull;
   const tone = toneOf(summary.checks);
   const talked = pull.comments.length + more.comments + pull.reviews.filter((it) => it.text.text.trim()).length;
@@ -233,9 +240,9 @@ function Parts({ at, pull, part }: Shown & { part: Part }) {
     ["commits", "Commits", "git-commit-horizontal", pull.commits.length + more.commits],
   ];
   return (
-    <div className="ptabs" role="group" aria-label="Parts of the pull request">
+    <div ref={row} className="ptabs" role="group" aria-label="Parts of the pull request">
       {parts.map(([id, name, icon, count]) => (
-        <button key={id} type="button" className={`ptab ${part === id ? "on" : ""}`} aria-pressed={part === id} onClick={(event) => { event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" }); at.pulls.toPart(id); }}>
+        <button key={id} type="button" className={`ptab ${part === id ? "on" : ""}`} aria-pressed={part === id} onClick={() => at.pulls.toPart(id)}>
           <Ui of={icon} size={14} />{name}{count !== "" && <span className="cnt">{typeof count === "number" ? count.toLocaleString() : count}</span>}
           {id === "checks" && tone === "bad" && <span className="mk1" role="img" aria-label="One failed"><Icon of="CROSS" /></span>}
         </button>
