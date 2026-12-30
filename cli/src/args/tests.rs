@@ -805,6 +805,26 @@ fn workflow_names_one_or_lists_them() {
     assert_eq!(topic, Command::Help(HelpTopic::WorkflowCheck));
 }
 
+#[test]
+fn workflow_setup_is_a_run_that_only_prepares_one_workflow() {
+    let Command::Run(run) = parse_args(&["workflow", "setup", "fix"]).unwrap() else {
+        panic!("it is a run");
+    };
+    assert_eq!(run.workflow.as_deref(), Some("fix"));
+    assert!(run.sets_up && run.no_session);
+    assert_eq!(run.worktree, WorktreeChoice::Off);
+    for (argv, said) in [
+        (&["workflow", "setup"][..], "needs a workflow name"),
+        (&["workflow", "setup", "a", "b"][..], "only one workflow"),
+        (&["workflow", "setup", "--bogus", "a"][..], "--bogus"),
+    ] {
+        let fail = parse_args(argv).unwrap_err();
+        assert!(fail.to_string().contains(said), "{fail:?}");
+    }
+    let topic = parse_args(&["workflow", "setup", "-h"]).unwrap();
+    assert_eq!(topic, Command::Help(HelpTopic::WorkflowSetup));
+}
+
 fn usage(session: Option<&str>, since: Option<&str>, json: bool) -> Command {
     Command::Usage(UsageArgs {
         session: session.map(str::to_owned),
@@ -1104,6 +1124,9 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             quiet: true,
             commands: None,
             agent: None,
+            workflow: None,
+            sets_up: false,
+            inputs: Vec::new(),
             model: Some("local/llama".to_owned()),
             effort: None,
             resume: None,
@@ -4074,4 +4097,44 @@ fn an_export_names_one_session_and_at_most_one_file() {
         let line = [&["session", "export"], refused].concat();
         parse_args(&line).expect_err("it is refused");
     }
+}
+
+#[test]
+fn a_run_starts_a_workflow_in_place_of_a_task() {
+    let argv = [
+        "run",
+        "--workflow",
+        "fix",
+        "--input",
+        "a=b c",
+        "--input",
+        "a=d",
+        "-q",
+    ];
+    let run = run_of(&argv);
+    assert_eq!(run.workflow.as_deref(), Some("fix"));
+    assert_eq!(run.inputs, ["a=b c", "a=d"]);
+    assert_eq!(run.task, Task::Missing);
+    let raw = argv.iter().map(OsString::from);
+    let refused = Access::AgentBash.denied(&parse_invocation(raw).unwrap());
+    let refused = refused.expect("refused").to_string();
+    assert!(refused.contains("--workflow is not available"), "{refused}");
+
+    for (more, why) in [
+        (&["go"][..], "cannot be used with a task"),
+        (&["-r"], "cannot be used with --resume"),
+        (&["-A", "judge"], "cannot be used with --agent"),
+        (&["-i", "a.png"], "cannot be used with --attach"),
+        (&["-F", "mail"], "cannot be used with --from"),
+        (&["-d"], "cannot be used with --detach"),
+        (&["-R"], "cannot be used with --read-only"),
+        (&["--workflow", "more"], "starts one workflow"),
+        (&["--input"], "takes an input"),
+        (&["--input", ""], "takes an input"),
+    ] {
+        let fail = parse_args(&[&["run", "--workflow", "fix"], more].concat()).unwrap_err();
+        assert!(fail.to_string().contains(why), "{more:?}: {fail:?}");
+    }
+    let fail = parse_args(&["run", "go", "--input", "a=b"]).unwrap_err();
+    assert!(fail.to_string().contains("is for a workflow"), "{fail:?}");
 }

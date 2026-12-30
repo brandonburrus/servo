@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -64,6 +65,14 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertIn('servo-agent = { path = "cli", version = "1.2.3" }', updated)
         self.assertIn('serde = "1.0"', updated)
         self.assertNotIn('version = "0.1.0"', updated)
+
+    def test_the_python_package_has_the_version_of_the_workspace(self) -> None:
+        root = SCRIPT.parents[1]
+        text = (root / release.PYTHON_PACKAGE).read_text()
+        workspace = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"]
+        self.assertEqual(tomllib.loads(text)["project"]["version"], workspace["version"])
+        updated = tomllib.loads(release.rewrite_python(text, "1.2.3-rc.1"))
+        self.assertEqual(updated["project"]["version"], "1.2.3-rc.1")
 
     def test_rewrite_lock_updates_only_workspace_members(self) -> None:
         updated = release.rewrite_lock(LOCK, {"servo-agent-core", "servo-agent"}, "1.2.3")

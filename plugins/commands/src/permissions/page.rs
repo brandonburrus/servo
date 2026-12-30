@@ -612,10 +612,11 @@ impl Shown {
         {
             self.limit(
                 "Outside the sandbox",
-                "MCP servers and plugins",
+                "Your MCP servers and plugins",
                 vec![PagePart::note(
-                    "MCP servers, and commands that plugins bring, run on your computer without \
-                     these limits. Your rules still apply to them.",
+                    "Your own MCP servers, and commands that plugins bring, run on your computer \
+                     without these limits. A project's servers have the limits. Your rules still \
+                     apply to all of them.",
                 )],
             );
         }

@@ -18,6 +18,7 @@ solves the problem.
 | A plan of several agents and commands that runs the same way each time | [Workflows](/docs/customize/workflows/) | A folder with `WORKFLOW.md` |
 | The model to call an external service's tools | [MCP Servers](/docs/customize/mcp/) | `mcp.servers` or `servo mcp add` |
 | To watch, log, or block actions at a point in a session | [Hooks](/docs/customize/hooks/) | `hooks.handlers` in config |
+| To use skills, commands, agents, hooks, and MCP servers that somebody else published | [Agent Plugins](/docs/customize/agent-plugins/) | `servo plugin add` or `/plugin` |
 | To keep a key out of config and out of model-visible text | [Secrets](/docs/customize/secrets/) | The OS keychain, through `servo secret` |
 | To turn a built-in feature off or on | [Harness Built-ins](/docs/customize/plugins/) | Each plugin's settings block |
 | To change colors or keys | [Themes](/docs/customize/themes/) and [Keybinds](/docs/customize/keybinds/) | `/theme` and `/keybinds`, saved under `~/.servo/` |
@@ -36,6 +37,9 @@ solves the problem.
   each step, repeats a loop until its check holds, and hands results on.
 - An MCP server is a program that already exists. A skill that calls a script
   you wrote is simpler when nothing else needs the server.
+- An Agent Plugin can bring several of these in one install. Look for one when
+  somebody may have solved your problem already, and write your own skill or hook
+  when the rule is specific to your project.
 - Secrets hold values you might type into config otherwise. Provider keys, MCP
   tokens, and header values all read from the same store, so storing one also
   lets Servo redact it from model-visible text.

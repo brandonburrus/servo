@@ -6,12 +6,14 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use rmcp::transport::TokioChildProcess;
-use servo_agent_sdk::BASE_ENV;
+use rmcp::RoleClient;
+use rmcp::transport::{IntoTransport, TokioChildProcess};
+use servo_agent_sdk::{BASE_ENV, Confinement, SpawnSpec, Stdin};
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::{ChildStderr, Command};
+use tokio::process::Command;
 
 use crate::client::{self, Client, ElicitationBridge, Stale, StartError};
+use crate::confined::ConfinedProcess;
 use crate::pids;
 
 /// How many of a server's last stderr lines are kept to explain a failure.
@@ -67,6 +69,8 @@ pub(crate) struct Start<'a> {
     pub(crate) only_base_env: bool,
     pub(crate) cwd: &'a Path,
     pub(crate) pid_dir: Option<&'a Path>,
+    /// What it runs in, unless it may do what any program of the owner's may.
+    pub(crate) confinement: Option<Confinement>,
 }
 
 pub(crate) async fn start(
@@ -84,7 +88,33 @@ pub(crate) async fn start(
         only_base_env,
         cwd,
         pid_dir,
+        confinement,
     } = start;
+    if let Some(confinement) = confinement {
+        // Which session it is in is for commands to know, which run Servo's own.
+        let confinement = confinement.with_env_of(|name| !name.starts_with("SERVO_"));
+        let spec = SpawnSpec::new(program, cwd)
+            .with_args(args.to_vec())
+            .with_env(env.to_vec())
+            .with_stdin(Stdin::Piped)
+            .with_errors_apart(true);
+        let mut child = confinement
+            .spawn(spec)
+            .await
+            .map_err(|error| StartError::Permanent(error.to_string().replace(program, shown)))?;
+        let stderr = child.errors();
+        let transport = ConfinedProcess::new(child)
+            .map_err(|error| StartError::Permanent(spawn_problem(shown, &error)))?;
+        pids::register(pid_dir, server, transport.id());
+        let served = serve(transport, stderr, server, project_root, stale, elicitation).await;
+        return served.map_err(|error| match error {
+            // A sandbox names the program that it could not start.
+            StartError::Permanent(detail) if confinement.is_sandboxed() => {
+                said_where(&detail.replace(program, shown), server)
+            }
+            other => other,
+        });
+    }
     let mut command = Command::new(program);
     if only_base_env {
         let kept = BASE_ENV.iter();
@@ -101,6 +131,30 @@ pub(crate) async fn start(
         .spawn()
         .map_err(|error| StartError::Permanent(spawn_problem(shown, &error)))?;
     pids::register(pid_dir, server, transport.id());
+    serve(transport, stderr, server, project_root, stale, elicitation).await
+}
+
+/// `detail` with what to do when it is the sandbox that keeps the server from starting.
+fn said_where(detail: &str, server: &str) -> StartError {
+    StartError::Permanent(format!(
+        "{detail}\nIt runs in the sandbox, because a project defines it. To let it run \
+         outside, name {server} for this project in mcp.outside_sandbox of your user config."
+    ))
+}
+
+/// Run the handshake with a program that has started.
+async fn serve<T, E, A>(
+    transport: T,
+    stderr: Option<impl AsyncRead + Send + Unpin + 'static>,
+    server: &str,
+    project_root: Option<&Path>,
+    stale: Arc<Stale>,
+    elicitation: Arc<ElicitationBridge>,
+) -> Result<(Client, Arc<StderrTail>), StartError>
+where
+    T: IntoTransport<RoleClient, E, A>,
+    E: std::error::Error + Send + Sync + 'static,
+{
     let tail = Arc::new(StderrTail::default());
     let draining =
         stderr.map(|stderr| tokio::spawn(drain(server.to_owned(), stderr, Arc::clone(&tail))));
@@ -199,11 +253,7 @@ impl LineReader {
     }
 }
 
-async fn drain(server: String, stderr: ChildStderr, tail: Arc<StderrTail>) {
-    drain_reader(server, stderr, tail).await;
-}
-
-async fn drain_reader<R: AsyncRead + Unpin>(server: String, mut reader: R, tail: Arc<StderrTail>) {
+async fn drain<R: AsyncRead + Unpin>(server: String, mut reader: R, tail: Arc<StderrTail>) {
     let mut line = LineReader::new();
     let mut buffer = [0u8; 8192];
     loop {

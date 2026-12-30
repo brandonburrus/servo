@@ -21,7 +21,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Command, CommandSpec, Manifest, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
+    Command, CommandSpec, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
+    SlashCommandOptions,
 };
 
 use crate::catalog::{Catalog, SKILL_FILE, Skill, discover};
@@ -34,6 +35,9 @@ use crate::slash::SkillSlash;
 
 /// The manifest id, which is also the top-level config key.
 pub const PLUGIN_ID: &str = "skills";
+
+/// Trust in a project covers no folder outside it.
+const NARROW_RULES: &[NarrowRule] = &[NarrowRule::user_only("global_dirs")];
 
 /// The skills plugin, for the CLI composition root.
 #[must_use]
@@ -91,6 +95,7 @@ impl Plugin for Skills {
             env!("CARGO_PKG_VERSION"),
             "Loads your skills and suggests them.",
         )
+        .with_narrow(NARROW_RULES)
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {

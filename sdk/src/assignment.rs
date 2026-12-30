@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::AgentOutcome;
+use crate::{AgentOutcome, Attachment, Invocation};
 
 /// What an agent works for.
 ///
@@ -25,14 +25,21 @@ pub trait Assigner: Send + Sync {
     /// the agent has no command to hand anything back with.
     fn closing(&self) -> Option<String>;
 
-    /// Take what a command of the agent handed back: the words after the command's
-    /// verb, and its standard input when it had one.
+    /// The files that go with the task. They are asked for when the session of the agent
+    /// opens, so again when it is continued, and one that its model does not take is left out.
+    fn attachments(&self) -> Vec<Attachment> {
+        Vec::new()
+    }
+
+    /// Take what a command of the agent handed back: `words` are those after the command's
+    /// verb, and `call` is the whole of it, from the session of the agent.
     ///
     /// # Errors
     ///
     /// Everything that is wrong with it, for the agent to correct. Nothing was taken
     /// then.
-    fn hand_back(&self, words: &[String], stdin: Option<&[u8]>) -> Result<String, HandBackError>;
+    async fn hand_back(&self, words: &[String], call: &Invocation)
+    -> Result<String, HandBackError>;
 
     /// The agent ended. Called for every ending, so again when it was continued.
     async fn ended(&self, outcome: AgentOutcome);

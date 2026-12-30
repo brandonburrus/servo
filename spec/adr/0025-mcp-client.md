@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0015](0015-macos-containment-policy-and-egress.md)
-**Amended by**: [ADR-0127](0127-project-mcp-json-interoperability.md)
+**Amended by**: [ADR-0127](0127-project-mcp-json-interoperability.md) · [ADR-0153](0153-a-projects-programs-run-as-commands-do.md)
 
 ## Context
 

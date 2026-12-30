@@ -290,7 +290,6 @@ set up from the main session.
   network. One with a user name, a password, a query, or a fragment is refused.
 - **The whole entry is user-only.** A project could otherwise choose who receives every query.
 - **`search.disabled`** removes the command, as for every plugin.
-- Until the release, the entry works only under [`experimental`](config.md#experimental-settings), and that is where the setup writes it.
 - A strategy with a missing key fails when it is used. The model is told that search is not set up correctly, and the owner sees
   which setting is missing. This does not halt.
 

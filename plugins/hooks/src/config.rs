@@ -10,7 +10,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use servo_agent_sdk::{
-    ConfigScope, Error, HookPoint, HostContext, PluginConfig, Result, SettingsLayer,
+    ConfigScope, Error, HookPoint, HostContext, OutsideSandbox, PluginConfig, Result, SettingsLayer,
 };
 use url::Url;
 
@@ -56,6 +56,8 @@ pub(crate) enum Transport {
     Command {
         command: PathBuf,
         args: Vec<String>,
+        /// Whether it runs as any program of the owner's, and not as the model's commands.
+        outside: bool,
     },
     Http {
         url: Url,
@@ -78,6 +80,11 @@ pub(crate) struct BlockKeys {
     #[serde(deserialize_with = "written")]
     #[cfg_attr(feature = "schema", schemars(with = "Vec<HandlerKeys>"))]
     handlers: Option<Value>,
+    /// Which programs of a project's handlers run outside the sandbox: their paths, by the
+    /// folder of the project. User config only.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, Vec<String>>"))]
+    outside_sandbox: Option<Value>,
 }
 
 // A value stays raw JSON until it is checked, so a refusal names the file and key in
@@ -175,20 +182,51 @@ impl Settings {
         } else {
             supplied.to_vec()
         };
+        let mut outside = OutsideSandbox::default();
+        for layer in layers.iter().filter(|it| it.scope != ConfigScope::Project) {
+            if let Some(value) = layer.settings.get(OUTSIDE) {
+                outside = parse_outside(value, &layer.file.display().to_string())?;
+            }
+        }
         let mut handlers = Vec::new();
         for layer in layers {
             if layer.scope == ConfigScope::Project && !host.project_trusted() {
                 continue;
             }
-            handlers.extend(parse_layer(&layer, host)?);
+            handlers.extend(parse_layer(&layer, host, &outside)?);
         }
         Ok(Self { handlers })
     }
 }
 
-fn parse_layer(layer: &SettingsLayer, host: &HostContext) -> Result<Vec<HandlerEntry>> {
+/// The setting that names what of a project runs outside the sandbox.
+pub(crate) const OUTSIDE: &str = "outside_sandbox";
+
+fn parse_outside(value: &Value, file: &str) -> Result<OutsideSandbox> {
+    let outside = OutsideSandbox::deserialize(value).map_err(|_| {
+        let problem = "expected an object of lists of program paths, by project folder";
+        fail(file, OUTSIDE, problem)
+    })?;
+    match outside.unusable() {
+        None => Ok(outside),
+        Some(folder) => {
+            let problem = format!("{folder} must be an absolute path or start with ~/");
+            Err(fail(file, OUTSIDE, &problem))
+        }
+    }
+}
+
+fn parse_layer(
+    layer: &SettingsLayer,
+    host: &HostContext,
+    outside: &OutsideSandbox,
+) -> Result<Vec<HandlerEntry>> {
     let file = layer.file.display().to_string();
-    if let Some(key) = layer.settings.keys().find(|key| *key != "handlers") {
+    if let Some(key) = layer
+        .settings
+        .keys()
+        .find(|key| *key != "handlers" && *key != OUTSIDE)
+    {
         return Err(fail(&file, key, "unknown key"));
     }
     let block = BlockKeys::deserialize(Value::Object(layer.settings.clone()))
@@ -203,7 +241,7 @@ fn parse_layer(layer: &SettingsLayer, host: &HostContext) -> Result<Vec<HandlerE
         .enumerate()
         .map(|(index, item)| {
             let key = format!("handlers[{index}]");
-            parse_handler(item, layer.scope, &file, &key, host)
+            parse_handler(item, layer.scope, &file, &key, host, outside)
         })
         .collect()
 }
@@ -222,7 +260,8 @@ fn parse_handler(
     scope: ConfigScope,
     file: &str,
     key: &str,
-    _host: &HostContext,
+    host: &HostContext,
+    outside: &OutsideSandbox,
 ) -> Result<HandlerEntry> {
     let Some(map) = value.as_object() else {
         return Err(fail(file, key, "expected an object"));
@@ -282,8 +321,12 @@ fn parse_handler(
         Some(_) => return Err(fail(file, &format!("{key}.matcher"), "expected a string")),
     };
     let transport = match kind {
-        "command" => parse_command(&entry, file, key)?,
-        "http" => parse_http(&entry, file, key)?,
+        "command" => {
+            let is_outside =
+                |program: &str| scope != ConfigScope::Project || outside.has(host, program);
+            parse_command(&entry, is_outside, file, key)?
+        }
+        "http" => parse_http(&entry, scope, file, key)?,
         other => {
             return Err(fail(
                 file,
@@ -301,7 +344,12 @@ fn parse_handler(
     })
 }
 
-fn parse_command(entry: &HandlerKeys, file: &str, key: &str) -> Result<Transport> {
+fn parse_command(
+    entry: &HandlerKeys,
+    is_outside: impl Fn(&str) -> bool,
+    file: &str,
+    key: &str,
+) -> Result<Transport> {
     for (forbidden, value) in [("url", &entry.url), ("headers", &entry.headers)] {
         if value.is_some() {
             return Err(fail(
@@ -346,10 +394,11 @@ fn parse_command(entry: &HandlerKeys, file: &str, key: &str) -> Result<Transport
     Ok(Transport::Command {
         command: path,
         args,
+        outside: is_outside(command),
     })
 }
 
-fn parse_http(entry: &HandlerKeys, file: &str, key: &str) -> Result<Transport> {
+fn parse_http(entry: &HandlerKeys, scope: ConfigScope, file: &str, key: &str) -> Result<Transport> {
     for (forbidden, value) in [("command", &entry.command), ("args", &entry.args)] {
         if value.is_some() {
             return Err(fail(
@@ -409,6 +458,21 @@ fn parse_http(entry: &HandlerKeys, file: &str, key: &str) -> Result<Transport> {
                                 "invalid secret name",
                             ));
                         }
+                        // Trust in a project is no permission to send it any stored secret.
+                        if scope == ConfigScope::Project
+                            && !PROJECT_SECRETS
+                                .iter()
+                                .any(|start| logical.starts_with(start))
+                        {
+                            return Err(fail(
+                                file,
+                                &format!("{key}.headers.{name}"),
+                                &format!(
+                                    "a project's hook can only name a secret that starts with {}",
+                                    PROJECT_SECRETS.join(" or ")
+                                ),
+                            ));
+                        }
                         HeaderSource::Secret(logical.clone())
                     }
                     _ => {
@@ -440,6 +504,9 @@ fn string<'a>(value: Option<&'a Value>, field: &str, file: &str, key: &str) -> R
         )),
     }
 }
+
+/// How the stored secrets begin that the hooks of a project can name.
+const PROJECT_SECRETS: [&str; 2] = ["hooks-", "hooks/"];
 
 fn is_valid_secret_name(name: &str) -> bool {
     (1..=200).contains(&name.len())

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
 import test from 'node:test';
 import { isCommandPage, pageIcons } from '../src/lib/page-icons.ts';
 import { rehypePageStructure } from '../src/lib/page-structure.ts';
@@ -49,6 +50,14 @@ test('closing links become cards with the icon of the page they open', () => {
     (anchor) => anchor.children[0].attributes[0].value,
   );
   assert.deepEqual(icons, [pageIcons['use/checkpoints'], pageIcons['start/install'], 'file-text']);
+});
+
+test('every current page that shows an icon has its own', () => {
+  const missing = readdirSync(new URL('../content/latest/', import.meta.url), { recursive: true })
+    .filter((file) => file.endsWith('.mdx'))
+    .map((file) => file.replaceAll('\\', '/').replace(/\.mdx$/, ''))
+    .filter((slug) => !isCommandPage(slug) && !pageIcons[slug]);
+  assert.deepEqual(missing, []);
 });
 
 test('command page cards have no icon', () => {

@@ -264,15 +264,20 @@ pub(super) struct ProjectLayer {
     pub(super) value: Value,
     pub(super) origins: Origins,
     pub(super) gated: Vec<KeyPath>,
+    /// The text it was read as. `None` when it stands in for the file, as the text of an
+    /// edit that is not written yet does.
+    pub(super) text: Option<String>,
 }
 
 /// Parse and security-check a project layer, recording which plugin/built-in
 /// keys wait for the project-trust decision.
 pub(super) fn read_project_layer(path: &Path) -> Result<Option<ProjectLayer>, ConfigError> {
-    match parse_file(path)? {
-        Some(value) => checked_layer(path, value).map(Some),
-        None => Ok(None),
-    }
+    let Some(text) = read_file(path)? else {
+        return Ok(None);
+    };
+    let mut layer = checked_layer(path, parse_settings(path, &text)?)?;
+    layer.text = Some(text);
+    Ok(Some(layer))
 }
 
 /// [`read_project_layer`] of a file at `path` that holds `text`.
@@ -290,6 +295,7 @@ fn checked_layer(path: &Path, value: Value) -> Result<ProjectLayer, ConfigError>
         value,
         origins,
         gated,
+        text: None,
     })
 }
 
@@ -344,18 +350,21 @@ pub(super) fn strip_gated(layer: &mut ProjectLayer) {
 /// Read and parse one JSONC file whose top level is an object. A file that does
 /// not exist is `None`, and a comments-only file is an empty object.
 pub(super) fn parse_file(path: &Path) -> Result<Option<Value>, ConfigError> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(ConfigError::file(
-                path,
-                format!("could not be read: {error}"),
-                "check the file's permissions",
-            ));
-        }
-    };
-    parse_settings(path, &text).map(Some)
+    read_file(path)?
+        .map(|text| parse_settings(path, &text))
+        .transpose()
+}
+
+fn read_file(path: &Path) -> Result<Option<String>, ConfigError> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(ConfigError::file(
+            path,
+            format!("could not be read: {error}"),
+            "check the file's permissions",
+        )),
+    }
 }
 
 /// The settings that `text`, which is in the file at `path`, holds.

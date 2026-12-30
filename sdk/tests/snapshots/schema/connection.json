@@ -460,6 +460,10 @@
           "description": "The branch it is on. Servo removes a branch by this name and never by its\nshape, so one the owner made is left alone.",
           "type": "string"
         },
+        "shared": {
+          "description": "Whether it belongs to a run of a plugin, whose agents and commands share it. None of\nthem removes it when it ends.",
+          "type": "boolean"
+        },
         "source": {
           "description": "The checkout it was made from, as an absolute path to its root.",
           "type": "string"
@@ -3524,6 +3528,10 @@
             "null"
           ]
         },
+        "kind": {
+          "$ref": "#/$defs/DiagramKind",
+          "description": "What does its work, which its Mermaid shows by the shape."
+        },
         "name": {
           "description": "The line at its top.",
           "type": "string"
@@ -3596,6 +3604,23 @@
         "title"
       ],
       "type": "object"
+    },
+    "DiagramKind": {
+      "description": "What does the work of a box.",
+      "oneOf": [
+        {
+          "enum": [
+            "agent",
+            "command"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "question",
+          "description": "It asks the owner.",
+          "type": "string"
+        }
+      ]
     },
     "DiagramLink": {
       "description": "An arrow.",
@@ -6343,6 +6368,10 @@
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            },
+            "is_beside": {
+              "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
+              "type": "boolean"
             },
             "multiple": {
               "default": false,
@@ -11003,6 +11032,17 @@
             "type": {
               "const": "start",
               "type": "string"
+            },
+            "workflow": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkflowStart"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The same in parts, when it is a workflow."
             }
           },
           "required": [
@@ -12270,6 +12310,10 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "is_beside": {
+          "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
+          "type": "boolean"
         },
         "multiple": {
           "type": "boolean"
@@ -16427,6 +16471,81 @@
       },
       "required": [
         "step"
+      ],
+      "type": "object"
+    },
+    "WorkflowGiven": {
+      "description": "An input of a [`WorkflowStart`].",
+      "properties": {
+        "is_file": {
+          "description": "Whether the value names files, each as `@path`.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "WorkflowStart": {
+      "description": "A workflow that would begin, in the parts that a surface lays out for its owner.",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "diagram": {
+          "description": "The same steps as a Mermaid flowchart.",
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/WorkflowGiven"
+          },
+          "type": "array"
+        },
+        "limits": {
+          "description": "What it may use, as a sentence without its full stop.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "Its steps, a line each, with those of a group below it and two spaces further in.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "updates": {
+          "description": "When the session looks in on it, when it does.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warning": {
+          "description": "What the owner has to know before a yes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflow": {
+          "description": "Its name, as its file has it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workflow",
+        "description",
+        "steps",
+        "diagram",
+        "limits"
       ],
       "type": "object"
     },

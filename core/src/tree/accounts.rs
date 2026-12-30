@@ -56,6 +56,8 @@ struct Account {
     live: Share,
     /// Whether some of either has no known price.
     unpriced: bool,
+    /// What else counts for it and for none above it, and whether some of that has no price.
+    carried: (Spend, bool),
     /// Its request that has no reply yet, as its estimated input. It is one request
     /// until it is sent, and none after, because `live` has it then.
     open: Option<Spend>,
@@ -278,6 +280,11 @@ impl Accounts {
         }
     }
 
+    /// Count `before` for `session`, and for none above it.
+    pub(super) fn carry(&mut self, session: &SessionId, before: Spend, is_unpriced: bool) {
+        self.account(session).carried = (before, is_unpriced);
+    }
+
     /// The sessions at or below `top` whose logs are still to be read.
     pub(super) fn unread(&self, top: &SessionId) -> Vec<SessionId> {
         self.0
@@ -373,6 +380,11 @@ impl Accounts {
 
     pub(super) fn total(&self, top: &SessionId) -> Total {
         let mut total = Total::default();
+        if let Some(account) = self.0.get(top) {
+            let (spent, is_unpriced) = account.carried;
+            total.spent += spent;
+            total.unpriced |= is_unpriced;
+        }
         for (id, account) in &self.0 {
             // Up from each session rather than down from this one: a chain is as
             // long as the tree is deep, which is a handful.

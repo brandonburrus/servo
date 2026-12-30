@@ -59,6 +59,19 @@ Servo makes no worktree through a link below `worktree.root`, or through one ins
 the checkout. It names the link and stops. A `worktree.root` that is itself a link,
 outside the checkout, is followed.
 
+### Hooks, filters, and submodules
+
+The git commands that Servo itself runs to create a worktree or switch a branch are
+stricter than your own. They need git 2.26 or newer.
+
+- They run no git hooks, so a `post-checkout` hook does not run.
+- They run a filter from your own git config, such as the one Git LFS installs. When the
+  repository's own `.git/config` sets another one, Servo refuses and names it. Set it with
+  `git config --global`, or run git yourself.
+- They refuse a repository that uses Git LFS when its own config names a program for
+  connecting to a server.
+- Switching a branch does not update submodules.
+
 Servo marks each session branch it creates with `branch.<branch>.servo` in the
 repository's git config, holding the branch's name, so removing the worktree
 deletes only its own branches: a copy or a renamed branch is yours. A branch

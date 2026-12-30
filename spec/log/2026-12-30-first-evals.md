@@ -2,5 +2,5 @@
 type: Log Entry
 ---
 
-- The pilot of the [evals](../tech/quality.md#testing-strategy) ran. Its tasks were too easy to tell an arm from another, so several are larger or need what only the user said. Servo against OpenCode
-  gave nothing yet: the harness ran each attempt in an event loop of its own, and the second one waited forever for the image.
+- The pilot of the [evals](../tech/quality.md#testing-strategy) ran twice. It says too little to compare arms yet, and showed flaws of the harness that are fixed: attempts at the same time waited
+  for each other forever, a model could read the earlier session's log in place of a memory, and Servo was asked for whole replies, which end after 120 seconds.

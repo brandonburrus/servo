@@ -1,11 +1,14 @@
 //! `servo sandbox status`: what would confine a session, without starting one.
 
 use servo_agent_sdk::json::sorted;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use servo_agent_core::{ConfigOverride, LoadedConfig, SandboxConfig, SandboxSetup, Sources};
-use servo_agent_sdk::{PriceTable, SandboxPosture};
+use servo_agent_core::{
+    ConfigOverride, LoadedConfig, PluginSet, SandboxConfig, SandboxSetup, Sources,
+};
+use servo_agent_sdk::{Confinement, PriceTable, SESSION_TMP_DIR, SandboxPosture};
 
 use crate::args::Fail;
 use crate::out::Out;
@@ -168,6 +171,67 @@ pub(crate) fn containment(
         .map_or((false, Vec::new()), |posture| {
             (posture.sandboxed, posture.writable_paths)
         }))
+}
+
+/// What the programs of a project run in where no session is open: what the model's commands
+/// would, in a folder for temporary files that goes with this.
+pub(crate) struct Bare {
+    pub(crate) confinement: Confinement,
+    _scratch: tempfile::TempDir,
+}
+
+impl Bare {
+    /// For a project whose folder is `paths.cwd`. `env` is what Servo was started with, and
+    /// none of `sensitive` is handed on.
+    pub(crate) fn new(
+        plugins: &PluginSet,
+        sandbox: &SandboxConfig,
+        paths: &SandboxPaths,
+        env: &BTreeMap<String, String>,
+        sensitive: &[String],
+    ) -> Result<Self, Fail> {
+        let failed = |error: std::io::Error| {
+            Fail::new(
+                format!("no temporary directory could be made: {error}"),
+                "check that the system's temporary directory is writable",
+            )
+        };
+        let scratch = tempfile::Builder::new()
+            .prefix("servo-project-")
+            .tempdir()
+            .map_err(failed)?;
+        // Laid out as a session's directory, the only place a sandbox lets commands write
+        // temporary files.
+        let dir = scratch.path().canonicalize().map_err(failed)?;
+        let tmp = dir.join(SESSION_TMP_DIR);
+        std::fs::create_dir(&tmp).map_err(failed)?;
+        let context = context(sandbox, paths)
+            .with_session_dir(Some(dir))
+            .with_reads_denials(false);
+        let executor = crate::app::create_executor(plugins, &sandbox.mode, &context)?;
+        let env = env
+            .iter()
+            .filter(|(_, value)| !sensitive.contains(value))
+            .map(|(name, value)| (name.clone(), value.clone()));
+        let own = [("TMPDIR".to_owned(), tmp.display().to_string())];
+        let env = servo_agent_core::command_env(env, &sandbox.env_allow, &[], &own);
+        Ok(Self {
+            confinement: Confinement::new(executor, env),
+            _scratch: scratch,
+        })
+    }
+
+    /// One that holds nothing back.
+    #[cfg(test)]
+    pub(crate) fn unconfined() -> Self {
+        let info = servo_agent_sdk::ExecutorInfo::new(false, "none");
+        let executor = servo_agent_sdk::ProcessExecutor::new("none", info);
+        let env = std::env::vars().filter(|(name, _)| name == "PATH");
+        Self {
+            confinement: Confinement::new(std::sync::Arc::new(executor), env.collect()),
+            _scratch: tempfile::tempdir().expect("a folder"),
+        }
+    }
 }
 
 /// The context of an executor for commands in `paths.cwd` that belong to no session.

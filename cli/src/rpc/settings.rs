@@ -91,7 +91,10 @@ impl App {
                     ConfigError::global(fail.message(), fail.hint())
                 })
         });
-        let change = config::change(&path, edit.map_err(|error| failure(&error.into()))?);
+        let edit = edit.map_err(|error| failure(&error.into()))?;
+        // A nearer file can define a server of the same name, which the owner did not set.
+        let written = edit.path.canonicalize().ok();
+        let change = config::change(&path, edit);
         let whole = path.len() <= 3;
         let mut now = match servers.is_empty() {
             true => Resolved::default(),
@@ -101,7 +104,11 @@ impl App {
             let Some(entry) = now.servers.remove(&name) else {
                 continue;
             };
-            if entry.scope == ConfigScope::Project && (whole || approved.contains(&name)) {
+            let is_the_owners = written.is_some() && entry.file.canonicalize().ok() == written;
+            if entry.scope == ConfigScope::Project
+                && is_the_owners
+                && (whole || approved.contains(&name))
+            {
                 approve_plugin_entry(&sources, "mcp", &name, &entry.def.definition_sha256())
                     .map_err(|error| failure(&error.into()))?;
             }

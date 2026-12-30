@@ -1,4 +1,5 @@
 use super::agent_steps::{Heading, SeenAgent, Step};
+use super::permission::spell::spell;
 use super::*;
 use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::{
@@ -109,6 +110,9 @@ pub(crate) struct Conversation {
     pub(crate) agents: HashMap<String, SeenAgent>,
     /// Hosted commands that are still running, and what a rollup counts of each.
     pub(crate) nested: HashMap<InvocationId, Option<(CallId, Nested)>>,
+    /// The commands at work that the transcript shows without what a terminal would act on,
+    /// as they are.
+    hiding: HashMap<CallId, String>,
     pub(crate) person: Option<CallId>,
     /// The notes that say a compaction is running, until each says how it went.
     pub(crate) compacting: Compacting,
@@ -277,6 +281,7 @@ impl Conversation {
             workflow: None,
             agents: HashMap::new(),
             nested: HashMap::new(),
+            hiding: HashMap::new(),
             person: None,
             compacting: Compacting::default(),
             own: Own::default(),
@@ -555,6 +560,22 @@ impl Conversation {
         }
     }
 
+    /// Keep the command of a call whole when the transcript is going to drop a part of it, for
+    /// a question that is answered on what it shows.
+    fn keep_hidden(&mut self, payload: &EventPayload) {
+        match payload {
+            EventPayload::ToolStarted {
+                call_id, command, ..
+            } if matches!(display_safe(command), std::borrow::Cow::Owned(_)) => {
+                self.hiding.insert(call_id.clone(), command.clone());
+            }
+            EventPayload::ToolFinished { call_id, .. } => {
+                self.hiding.remove(call_id);
+            }
+            _ => {}
+        }
+    }
+
     /// Replace `text` with the characters a surface may safely draw.
     pub(crate) fn safe(text: &mut String) {
         if let std::borrow::Cow::Owned(clean) = display_safe(text) {
@@ -589,19 +610,16 @@ impl Conversation {
         }
     }
 
+    /// A question is answered on this, so nothing is dropped from it.
     pub(crate) fn safe_escalation(detail: &mut Escalation) {
         for denial in &mut detail.denials {
-            Self::safe(&mut denial.operation);
-            Self::safe(&mut denial.target);
+            spell(&mut denial.operation);
+            spell(&mut denial.target);
         }
         if let Some(grant) = &mut detail.grant {
-            for path in &mut grant.write {
-                Self::safe(path);
-            }
+            grant.write.iter_mut().for_each(spell);
             if let Some(NetworkGrant::Hosts(hosts)) = &mut grant.network {
-                for host in hosts {
-                    Self::safe(host);
-                }
+                hosts.iter_mut().for_each(spell);
             }
         }
     }
@@ -852,6 +870,7 @@ impl Conversation {
             self.unplaced.push(event);
             return false;
         }
+        self.keep_hidden(&event.payload);
         Self::sanitize(&mut event.payload);
         let at = event
             .stamp
@@ -977,7 +996,7 @@ impl Conversation {
                     Some(news) => {
                         // It comes whenever it happens, so a reply that is still being
                         // written goes on where it began.
-                        self.push_block(Block::Workflow(news));
+                        self.workflow_news(news);
                         true
                     }
                     None => false,
@@ -1313,10 +1332,13 @@ impl Conversation {
                 detail,
                 ..
             } => {
-                let command = self.blocks.iter().rev().find_map(|block| match block {
-                    Block::Tool(tool) if tool.call_id == call_id => Some(tool.command.clone()),
-                    _ => None,
-                });
+                let shown = || {
+                    self.blocks.iter().rev().find_map(|block| match block {
+                        Block::Tool(tool) if tool.call_id == call_id => Some(tool.command.clone()),
+                        _ => None,
+                    })
+                };
+                let command = self.hiding.get(&call_id).cloned().or_else(shown);
                 self.approval = Some(Approval::new(approval_id, &detail, command.as_deref()));
                 true
             }
@@ -1450,6 +1472,21 @@ impl Conversation {
             agents: Vec::new(),
         });
         true
+    }
+
+    /// Show what happened to a run. An answer joins its question, unless something was said
+    /// in between.
+    fn workflow_news(&mut self, news: WorkflowNews) {
+        let last = self.blocks.end().checked_sub(1);
+        if let Some(at) = last
+            && let Some(Block::Workflow(before)) = self.blocks.get_mut(at)
+            && news.answers(before)
+        {
+            *before = news;
+            self.touch(at);
+            return;
+        }
+        self.push_block(Block::Workflow(news));
     }
 
     /// Mark the agents in the message before `note`, which names them to the model: each has
@@ -1986,7 +2023,7 @@ impl Conversation {
             self.stand_grant();
             self.stand_permission();
         }
-        self.clear_questions();
+        self.drop_turn_questions();
         // What the turn did not read, the session runs next as turns of
         // their own, ahead of what was queued behind it. The dock says the
         // same: those lines are queued now, in the order they were typed.
@@ -2200,10 +2237,15 @@ impl Conversation {
         }
     }
 
-    /// Drop every open and queued question, including the draft being typed.
-    pub(crate) fn clear_questions(&mut self) {
-        self.question = None;
-        self.questions.clear();
+    /// Drop the questions that calls of the turn asked, including the draft being typed.
+    ///
+    /// Anything else that asks, such as a step of a workflow, waits on without the turn.
+    pub(crate) fn drop_turn_questions(&mut self) {
+        self.question.take_if(|question| !question.look.is_beside);
+        self.questions.retain(|question| question.look.is_beside);
+        if self.question.is_none() && self.approval.is_none() {
+            self.question = self.questions.pop_front().map(Into::into);
+        }
     }
 
     /// Count a nested invocation against the call that hosted it.

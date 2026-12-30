@@ -7,41 +7,53 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::future::join_all;
-use servo_agent_sdk::protocol::WorkflowAt;
+use servo_agent_sdk::protocol::{WorkflowAt, time_taken};
 use servo_agent_sdk::{
     CancellationToken, ChildHandle, HostedWork, JobPost, JobStop, SessionOps, WorkflowState,
     WorkflowSupport,
 };
 use tokio::sync::Semaphore;
 
-use crate::file::Kind;
-use crate::run::{Action, Ended, Run, State};
+use crate::file::{Kind, Workflow};
+use crate::flows::Folders;
+use crate::plan::Plan;
+use crate::run::{Action, Ended, Progress, Run, State};
 use crate::store::{self, Stored, Told};
 
 mod agent;
+mod ask;
 pub(crate) use agent::wanted;
+pub(crate) use ask::CLOSED;
 mod command;
+mod decide;
 mod news;
+mod ready;
+mod tree;
+pub(crate) use tree::end_all;
 
 /// How often a run with a limit on its time looks at the clock.
 const TICK: Duration = Duration::from_secs(1);
 
+/// What a limit is told as that is not one of the run.
+const SESSIONS_LIMIT: &str = "the session has reached its limit";
+
 /// What a run is made of when it begins.
 pub(crate) struct Begin {
     pub(crate) run: Run,
-    /// The number among the runs of the session.
-    pub(crate) number: u32,
+    /// How it is written down, which has more in it when another process began it.
+    pub(crate) stored: Stored,
     /// Its folder in the state of the plugin.
     pub(crate) dir: PathBuf,
     pub(crate) host: WorkflowSupport,
     pub(crate) session: Arc<dyn SessionOps>,
-    /// Whether its read-only agents are only told not to write, as the owner said for this run.
-    pub(crate) only_told: bool,
+    /// The servo home, where prepared folders are.
+    pub(crate) home: Option<PathBuf>,
 }
 
 /// A run and the work of its steps.
@@ -49,7 +61,11 @@ pub(crate) struct Live {
     pub(crate) name: String,
     pub(crate) number: u32,
     dir: PathBuf,
+    /// Which copy of the workflow it goes by.
+    copy: AtomicU32,
     host: WorkflowSupport,
+    home: Option<PathBuf>,
+    /// Whether its read-only agents are only told not to write, as the owner said for this run.
     only_told: bool,
     /// Gone once the run is over, so that it does not keep the session open.
     session: Mutex<Option<Arc<dyn SessionOps>>>,
@@ -57,6 +73,8 @@ pub(crate) struct Live {
     held: Mutex<Held>,
     /// How many commands run together.
     slots: Semaphore,
+    /// Held while a worktree is made.
+    making: tokio::sync::Mutex<()>,
     cancel: CancellationToken,
 }
 
@@ -68,6 +86,14 @@ struct Held {
     reported: BTreeSet<usize>,
     /// Those that its next news name.
     fresh: Vec<usize>,
+    /// Whether the session was told that the run is interrupted.
+    told_paused: bool,
+    /// Whether its end was told, which is news once.
+    told_over: bool,
+    /// The worktrees that are being ended.
+    closing: BTreeSet<usize>,
+    /// What prepares the folders of the workflow.
+    preparing: Option<Worker>,
 }
 
 /// One agent or command at work.
@@ -95,9 +121,10 @@ pub(crate) struct Moment {
 }
 
 impl Moment {
-    /// Whether the run is still going, or waits for a repair.
+    /// Whether the run is still going, or waits for a repair or to be resumed.
     pub(crate) fn goes_on(&self) -> bool {
-        self.is_live && !standing(self.run.state()).is_over()
+        let state = self.run.state();
+        state.is_paused() || (self.is_live && !standing(state).is_over())
     }
 
     /// The steps that failed and wait for a repair.
@@ -112,48 +139,151 @@ impl Live {
     pub(crate) fn new(begin: Begin) -> Arc<Self> {
         let Begin {
             run,
-            number,
+            stored,
             dir,
             host,
             session,
-            only_told,
+            home,
         } = begin;
         let slots = Semaphore::new(host.at_once().max(1));
-        let stored = Stored::new(number, &run);
+        // It heard of these before.
+        let repairs = run.repairs().into_iter();
+        let reported = repairs.filter_map(|lane| run.last(lane)).collect();
+        let told_paused = run.state().is_paused();
         Arc::new(Self {
             name: run.workflow().name.clone(),
-            number,
+            number: stored.number,
             dir,
+            copy: AtomicU32::new(stored.copy),
             host,
-            only_told,
+            home,
+            only_told: stored.only_told,
             session: Mutex::new(Some(session)),
             post: OnceLock::new(),
             held: Mutex::new(Held {
                 run,
                 stored,
                 workers: BTreeMap::new(),
-                reported: BTreeSet::new(),
+                reported,
                 fresh: Vec::new(),
+                told_paused,
+                told_over: false,
+                closing: BTreeSet::new(),
+                preparing: None,
             }),
             slots,
+            making: tokio::sync::Mutex::default(),
             cancel: CancellationToken::new(),
         })
     }
 
     /// Start the first steps, as the job that `post` speaks for.
     pub(crate) fn go(self: &Arc<Self>, post: Arc<dyn JobPost>) {
-        // Set once: a run is hosted before it starts and never again.
-        let _ = self.post.set(post);
+        self.hosted_as(post);
         self.log_start();
         self.change(|run| Ok::<_, String>(run.advance())).ok();
-        if let Some(limit) = self.held().run.workflow().limits.time {
-            tokio::spawn(timed(Arc::downgrade(self), limit));
+    }
+
+    /// Be the job that `post` speaks for.
+    pub(crate) fn hosted_as(self: &Arc<Self>, post: Arc<dyn JobPost>) {
+        // Set once: a run is hosted before it starts and never again.
+        let _ = self.post.set(post);
+        tokio::spawn(timed(Arc::downgrade(self)));
+    }
+
+    /// Go on with a run that was interrupted.
+    ///
+    /// # Errors
+    ///
+    /// When it was not, or is still over a limit.
+    pub(crate) async fn resume(self: &Arc<Self>) -> Result<(), String> {
+        // A step starts again as the same time that it ran, so nothing of the old one may be
+        // left to end in its place.
+        self.all_gone().await;
+        if self.held().run.state().is_paused()
+            && let Some(limit) = self.over_limit()
+        {
+            return Err(format!("{limit}, so nothing could go on; raise it first"));
         }
+        self.change(Run::resume)
+    }
+
+    /// The limit that lets nothing of the run go on, as a sentence.
+    fn over_limit(&self) -> Option<String> {
+        let held = self.held();
+        if let Some(limit) = held.run.workflow().limits.time
+            && Duration::from_millis(held.stored.worked_ms) >= limit
+        {
+            return Some(format!("it has reached its limit of {}", time_taken(limit)));
+        }
+        drop(held);
+        let mut reached = self.post.get()?.spent().reached?;
+        let whose = match reached.above.take() {
+            Some(_) => SESSIONS_LIMIT,
+            None => "it has reached its limit",
+        };
+        Some(format!("{whose}: {reached}"))
+    }
+
+    /// Wait until nothing of it works that was told to stop.
+    async fn all_gone(&self) {
+        let left: Vec<Worker> = {
+            let held = self.held();
+            let steps = held.workers.values();
+            steps.chain(&held.preparing).cloned().collect()
+        };
+        join_all(left.iter().map(|worker| worker.gone.cancelled())).await;
+    }
+
+    /// Cut the run off because the session ends, and let go of that.
+    async fn let_go(self: &Arc<Self>, reason: &str) {
+        let paused = self.apply(|run| Ok::<_, String>(run.pause(State::Interrupted, reason)));
+        stop_all(paused.unwrap_or_default()).await;
+        self.all_gone().await;
+        self.cancel.cancel();
+        self.lock_session().take();
+    }
+
+    /// Whether the session that it ran in is still there for it.
+    pub(crate) fn has_session(&self) -> bool {
+        self.lock_session().is_some()
     }
 
     /// The copy of the workflow that the run goes by.
     pub(crate) fn folder(&self) -> PathBuf {
-        store::folder(&self.dir)
+        store::folder(&self.dir, self.copy.load(Relaxed))
+    }
+
+    /// Its own folder, in the state of the plugin.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Go on by the workflow `new`, which is the copy with this number and has these `prepared`
+    /// folders.
+    ///
+    /// # Errors
+    ///
+    /// Every reason why it cannot, and then nothing has changed.
+    pub(crate) fn goes_by(
+        self: &Arc<Self>,
+        new: &Workflow,
+        copy: u32,
+        prepared: BTreeMap<PathBuf, PathBuf>,
+    ) -> Result<(), Vec<String>> {
+        {
+            let mut held = self.held();
+            // The run may have gone on since this was looked at.
+            let run = held.run.changed(new)?;
+            held.stored.goes_by(&run, copy);
+            held.stored.prepared.extend(prepared);
+            held.run = run;
+            self.copy.store(copy, Relaxed);
+        }
+        if let Some(post) = self.post.get() {
+            post.limit(new.limits.spend);
+        }
+        self.change(|run| Ok(run.prepared()))
     }
 
     pub(crate) fn moment(&self) -> Moment {
@@ -199,8 +329,7 @@ impl Live {
             .unwrap_or_default();
         stop_all(stopped).await;
         // Some may have been told to stop before, and still be at it.
-        let left: Vec<Worker> = self.held().workers.values().cloned().collect();
-        join_all(left.iter().map(|worker| worker.gone.cancelled())).await;
+        self.all_gone().await;
     }
 
     /// [`change`](Self::change), but the workers that have to stop are given back.
@@ -210,16 +339,31 @@ impl Live {
     ) -> Result<Vec<Worker>, E> {
         let mut held = self.held();
         let actions = with(&mut held.run)?;
+        let session = self.session();
         let mut stopped = Vec::new();
+        let mut closing = Vec::new();
         for action in actions {
             match action {
-                Action::Start(work) => {
-                    let worker = Worker {
-                        cancel: self.cancel.child_token(),
-                        ..Worker::default()
-                    };
+                Action::Prepare => {
+                    let worker = self.worker();
+                    held.preparing = Some(worker.clone());
+                    tokio::spawn(Arc::clone(self).prepare(worker));
+                }
+                Action::Decide(work) => {
+                    let worker = self.worker();
                     held.workers.insert(work, worker.clone());
-                    held.stored.steps.insert(work, Told::now());
+                    let told = held.stored.steps.entry(work).or_insert_with(Told::now);
+                    told.ended_ms = None;
+                    tokio::spawn(Arc::clone(self).decide(work, worker));
+                }
+                Action::Start(work) => {
+                    let worker = self.worker();
+                    held.workers.insert(work, worker.clone());
+                    let told = Told {
+                        is_again: held.stored.steps.contains_key(&work),
+                        ..Told::now()
+                    };
+                    held.stored.steps.insert(work, told);
                     tokio::spawn(work_on(Arc::clone(self), work, worker));
                 }
                 Action::Stop(work) => {
@@ -228,20 +372,60 @@ impl Live {
                         stopped.push(worker.clone());
                     }
                 }
+                Action::Close(tree) => closing.push(tree),
             }
+        }
+        if !held.run.is_preparing()
+            && let Some(worker) = &held.preparing
+        {
+            worker.cancel.cancel();
         }
         held.close();
         self.tell(&mut held);
-        if let Err(error) = store::save(&self.dir, &self.stored(&held)) {
-            self.warn(&error);
-        }
+        self.write_down(&held);
         let is_over = standing(held.run.state()).is_over();
         drop(held);
         if is_over {
             self.cancel.cancel();
             self.lock_session().take();
         }
+        for tree in closing {
+            if let Some(session) = &session {
+                self.close(tree, Arc::clone(session));
+            }
+        }
+        self.sweep(session);
         Ok(stopped)
+    }
+
+    fn worker(&self) -> Worker {
+        Worker {
+            cancel: self.cancel.child_token(),
+            ..Worker::default()
+        }
+    }
+
+    /// Where the paths of files begin that the run was given.
+    fn base(&self) -> PathBuf {
+        let session = self.session();
+        session.and_then(|it| it.cwd()).unwrap_or_default()
+    }
+
+    /// The folders that the step of `work` goes by.
+    fn folders(&self, held: &Held, work: usize) -> Folders {
+        let step = held.run.record.stages[held.run.record.works[work].stage].step;
+        let folders = Plan::new(held.run.workflow()).folders(step, &self.folder());
+        folders.at_prepared(&held.stored.prepared)
+    }
+
+    fn save(&self) {
+        self.write_down(&self.held());
+    }
+
+    fn write_down(&self, held: &Held) {
+        if let Err(error) = store::save(&self.dir, &self.stored(held)) {
+            self.warn(&error);
+        }
     }
 
     /// How `work` ended.
@@ -252,12 +436,14 @@ impl Live {
                 told.said = said;
             }
         }
-        let reached = self.post.get().and_then(|post| post.spent().reached);
-        let limited = reached.map(|reached| format!("it has reached its limit: {reached}"));
-        // It is the run's limit that ended the agent, and no repair of the step helps.
+        // It is a limit that ended the agent then, and no repair of the step helps.
+        let limit = match &ended {
+            Ended::Failed(_) => self.over_limit(),
+            Ended::Finished(_) => None,
+        };
         let done = self.change(|run| {
-            Ok::<_, String>(match (&ended, limited) {
-                (Ended::Failed(_), Some(reason)) => run.fail(&reason),
+            Ok::<_, String>(match limit {
+                Some(reason) => run.pause(State::Limited, &reason),
                 _ => run.ended(work, ended),
             })
         });
@@ -276,9 +462,13 @@ impl Live {
         self.lock_session().clone()
     }
 
-    /// Where `work` can keep files.
-    fn own(&self, work: usize) -> PathBuf {
-        self.dir.join("work").join(work.to_string())
+    /// Make a folder where `work` can keep files, and give its real path, which is how the
+    /// sandbox knows it.
+    fn made_own(&self, work: usize) -> Result<PathBuf, String> {
+        let own = self.dir.join("work").join(work.to_string());
+        std::fs::create_dir_all(&own)
+            .and_then(|()| std::fs::canonicalize(&own))
+            .map_err(|error| format!("its folder could not be made: {error}"))
     }
 
     fn stored(&self, held: &Held) -> Stored {
@@ -296,11 +486,17 @@ impl Live {
 impl Held {
     /// Write down when what works no more has ended.
     fn close(&mut self) {
-        let working: BTreeSet<usize> = self.run.working().into_iter().collect();
+        let works = &self.run.record.works;
         for (work, told) in &mut self.stored.steps {
-            if !working.contains(work) && told.ended_ms.is_none() {
+            if works[*work].state != Progress::Running && told.ended_ms.is_none() {
                 told.ended_ms = Some(store::now_ms());
             }
+        }
+        if self.run.state().is_paused() {
+            self.stored.pause();
+        } else {
+            self.stored.unpause();
+            self.told_paused = false;
         }
         if standing(self.run.state()).is_over() && self.stored.ended_ms.is_none() {
             self.stored.ended_ms = Some(store::now_ms());
@@ -318,6 +514,8 @@ pub(crate) fn standing(state: State) -> WorkflowState {
     match state {
         State::Running => WorkflowState::Running,
         State::Blocked => WorkflowState::Blocked,
+        State::Interrupted => WorkflowState::Interrupted,
+        State::Limited => WorkflowState::Limited,
         State::Finished => WorkflowState::Finished,
         State::Failed => WorkflowState::Failed,
         State::Stopped => WorkflowState::Stopped,
@@ -325,14 +523,23 @@ pub(crate) fn standing(state: State) -> WorkflowState {
 }
 
 async fn work_on(live: Arc<Live>, work: usize, worker: Worker) {
-    let is_agent = matches!(live.held().run.step(work).kind, Kind::Agent { .. });
+    let (is_agent, is_question) = {
+        let held = live.held();
+        let kind = &held.run.step(work).kind;
+        let is_agent = matches!(kind, Kind::Agent { .. });
+        (is_agent, matches!(kind, Kind::Ask { .. }))
+    };
     if is_agent {
+        // Its agent goes on after this, and says itself when it is gone.
         live.start_agent(work, &worker).await;
-    } else {
-        live.run_command(work, &worker).await;
-        live.held().workers.remove(&work);
-        worker.gone.cancel();
+        return;
     }
+    match is_question {
+        true => live.ask(work, &worker).await,
+        false => live.run_command(work, &worker).await,
+    }
+    live.held().workers.remove(&work);
+    worker.gone.cancel();
 }
 
 async fn stop_all(workers: Vec<Worker>) {
@@ -345,30 +552,47 @@ async fn stop_all(workers: Vec<Worker>) {
     join_all(stops).await;
 }
 
-/// End the run once it has worked for `limit`, without the time that it waited for a repair.
-async fn timed(live: Weak<Live>, limit: Duration) {
-    let mut left = limit;
+/// Count the time that the run works, without what it waits for a repair or an answer, and
+/// hold it to its limit.
+async fn timed(live: Weak<Live>) {
+    let mut last = Instant::now();
     loop {
-        let wait = left.min(TICK);
+        let wait = {
+            let Some(live) = live.upgrade() else {
+                return;
+            };
+            let held = live.held();
+            let worked = Duration::from_millis(held.stored.worked_ms);
+            let limit = held.run.workflow().limits.time;
+            let left = limit.map(|limit| limit.saturating_sub(worked));
+            // One that waits looks again now and then, also when it has no time left.
+            left.filter(|left| !left.is_zero())
+                .map_or(TICK, |left| left.min(TICK))
+        };
         tokio::time::sleep(wait).await;
         let Some(live) = live.upgrade() else {
             return;
         };
-        let state = live.held().run.state();
-        if standing(state).is_over() {
-            return;
-        }
-        if state == State::Running {
-            left = left.saturating_sub(wait);
-        }
-        if left.is_zero() {
-            let reason = format!(
-                "it has reached its limit of {}",
-                servo_agent_sdk::protocol::time_taken(limit)
-            );
-            let failed = live.change(|run| Ok::<_, String>(run.fail(&reason)));
-            failed.ok();
-            return;
+        let passed = last.elapsed();
+        last = Instant::now();
+        let over = {
+            let mut held = live.held();
+            let state = held.run.state();
+            if standing(state).is_over() || live.cancel.is_cancelled() {
+                return;
+            }
+            if state != State::Running {
+                continue;
+            }
+            held.stored.worked_ms += u64::try_from(passed.as_millis()).unwrap_or(u64::MAX);
+            let worked = Duration::from_millis(held.stored.worked_ms);
+            let limit = held.run.workflow().limits.time;
+            limit.filter(|limit| worked >= *limit)
+        };
+        if let Some(limit) = over {
+            let reason = format!("it has reached its limit of {}", time_taken(limit));
+            let paused = live.change(|run| Ok::<_, String>(run.pause(State::Limited, &reason)));
+            paused.ok();
         }
     }
 }
@@ -376,12 +600,12 @@ async fn timed(live: Weak<Live>, limit: Duration) {
 #[async_trait]
 impl HostedWork for Hosted {
     async fn stop(&self, why: JobStop) {
-        let reason = match why {
-            JobStop::SessionEnded => "the session ended",
-            JobStop::Exiting => store::EXITED,
-            _ => "it was stopped",
-        };
-        self.0.stop(reason).await;
+        match why {
+            JobStop::SessionEnded => self.0.let_go("the session ended").await,
+            JobStop::Exiting => self.0.let_go(store::EXITED).await,
+            JobStop::ByOwner => self.0.stop_for_owner().await,
+            _ => self.0.stop("it was stopped").await,
+        }
     }
 
     fn beside_message(&self) -> Option<String> {
@@ -425,7 +649,8 @@ fn kept(text: &str) -> String {
     format!("{NOTE}{}", end_of(text, most - NOTE.len()))
 }
 
-fn script_line(line: &str, folder: &Path) -> String {
+/// `line`, with the script in `folder` that it begins with, if it begins with one.
+pub(crate) fn script_line(line: &str, folder: &Path) -> String {
     match crate::folder::script(line) {
         Some(script) => {
             let path = folder.join("scripts").join(script).display().to_string();

@@ -15,7 +15,7 @@ use std::process::Command;
 use std::sync::{Mutex, PoisonError};
 
 use servo_agent_sdk::changes::git::{self as compare, Problem};
-use servo_agent_sdk::{AgentWorktree, ChangedFile, FileDiff};
+use servo_agent_sdk::{AgentWorktree, ChangedFile, FileDiff, read_unlinked};
 
 use super::agent::{Repo, STARTS, Tree};
 use super::{Checkout, HEAD_COMMIT, Refusal, finished};
@@ -26,6 +26,10 @@ const FOLDER: &str = "changes";
 /// How much the private repository may hold before it starts over. It keeps what was
 /// compared so that a file can still be read after it changed again.
 const MOST_KEPT: u64 = 256 * 1024 * 1024;
+
+/// The most that is read of the checkout's own ignore rules. The copy can be read by a
+/// command that can put a link in their place, so no link is followed.
+const MAX_EXCLUDE_BYTES: u64 = 1024 * 1024;
 
 /// Outranks the attributes of the checkout. One could say of a file that it has no lines
 /// to compare, and hide a change.
@@ -301,7 +305,12 @@ impl Compared {
         }
         private_dir(&git_dir.join("objects/info"))?;
         private_dir(&git_dir.join("info"))?;
-        let exclude = fs::read(self.checkout.common_dir.join("info/exclude")).unwrap_or_default();
+        let exclude = read_unlinked(
+            &self.checkout.common_dir,
+            Path::new("info/exclude"),
+            MAX_EXCLUDE_BYTES,
+        )
+        .unwrap_or_default();
         for (file, contents) in [
             ("objects/info/alternates", format!("{line}\n").as_bytes()),
             ("info/attributes", ATTRIBUTES.as_bytes()),

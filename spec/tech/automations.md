@@ -23,8 +23,7 @@ The owner approved the file and its keys, the triggers, where a run goes, the li
 
 ## What is built
 
-All of this but [workflows](#starting-a-workflow) (`S811`). A file with `workflow` or `inputs` is refused with the name of that key. The queries to
-GitHub are checked against its published schema and tried against a stand-in.
+All of this. The queries to GitHub are checked against its published schema and tried against a stand-in.
 
 ## The file
 
@@ -193,7 +192,7 @@ inputs: { url: "{{item.url}}" }
 - **It is found as in a session in `cwd`**, and refused there when the project is not trusted or was not trusted with a workflow of that name.
 - **What was approved is what runs.** The digest covers the workflow and every one that it uses, wherever they are, so a change turns the automation off as any other does. The
   page shows the steps as an outline, the limits, and `wake`.
-- **`{{item.url}}` is a field of the item**, as text. It counts as coming from outside, as a step's result does. It can fill a text, a number, a `yes/no`, or a fixed choice, and never a
+- **`{{item.url}}` is a field of the item**, as text, and so are `{{item.id}}`, `{{item.title}}`, and `{{item.text}}`. An input can have other text around it. It counts as coming from outside, as a step's result does. It can fill a text, a number, a `yes/no`, or a fixed choice, and never a
   `file` or an `image`, because an item could then name any file of the owner's. The run fails when the item has no such field, and an automation that only a time starts has none.
 - **Only `goes_to: new`** goes with it, because another session can have a run of its own.
 - **Turning the automation on checks the workflow and its inputs.** A text below the settings is refused. `agent` and `model` are for the session that
@@ -511,12 +510,15 @@ outside. A message with terms is refused as `busy` while anything is at work. Th
   decision, whatever the owner's config allows. That is each run of an automation with `by: anyone` or a script with `hosts`, and each run
   whose item, or the issue or pull request that it is about, is by somebody who cannot write to the repository (`RunItem::by_stranger`), also when its words
   were left out, since the run could fetch them. `RunTerms::offline` carries it, so a run that goes on after a crash is held to it, its agents are too, and the network is back
-  once the run is over. [`search`](web-search.md#privacy-and-security) and [`fetch`](web-pages.md#what-is-never-opened) are refused in it. A person can still allow a command to run outside the sandbox. Where there is no sandbox, nothing holds a command to it.
+  once the run is over. [`search`](web-search.md#privacy-and-security) and [`fetch`](web-pages.md#what-is-never-opened) are refused in it, and so is a call to an MCP server (`Command::has_network`). A person can still allow a command to run outside the sandbox. Where there is no sandbox, nothing holds a command to it.
 - **What a stranger wrote is the main danger**: a comment, a web page that a script read, a commit
   message. It is marked, the sandbox and the owner's rules hold, only people who can write count by
   default, nothing allowed earlier carries over, and the day has a limit.
-- **An answer carried from run to run** could carry a stranger's instructions with it. It is marked
-  in the same way. `continue` keeps everything, which the docs name as the reason to prefer `new`
+- **What a stranger had a say in stays so.** A later run in the same session has no network either, whoever its own item is by. Servo
+  remembers the last 1,000 such sessions. The answer of such a run is passed on only to a run that has no network itself.
+- **A `git` item names its commits by their hashes only**, because anyone can have written the messages. The run can read them with `git log`.
+- **An answer carried from run to run** is marked as text that the owner did not write.
+  `continue` keeps everything, which the docs name as the reason to prefer `new`
   for anything a stranger can reach.
 - **With `auto`, a model stands where the owner would.** It can be wrong, and an item may be written to mislead it. It never sees the item, so it
   cannot tell that a command is what a stranger asked for, only that a stranger may have. The sandbox and the rules hold as before, and the docs advise `manual` with `by: anyone`.

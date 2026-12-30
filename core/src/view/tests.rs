@@ -763,6 +763,31 @@ fn what_has_to_be_read_before_an_answer_comes_with_the_question() {
     assert_eq!(serde_json::to_value(&asked.page).unwrap(), page);
 }
 
+/// A step of a workflow asks beside the turn, so its question names no call that is there.
+#[test]
+fn a_question_that_no_call_asked_outlives_the_turn() {
+    let mut script = Script::new();
+    script.turn("t");
+    script.asks();
+    script.log(json!({
+        "type": "question.requested", "question_id": "q1", "call_id": "own",
+        "question": "Which one?", "choices": ["a", "b"],
+        "is_beside": true,
+    }));
+    script.log(json!({"type": "turn.finished", "turn_id": "t", "reason": "completed"}));
+    let question = |script: &mut Script| {
+        let blocks = script.blocks();
+        let mut asked = blocks.iter();
+        let asked = asked.find(|block| matches!(block.kind, BlockKind::Question(_)));
+        asked.expect("a question").state
+    };
+    assert_eq!(question(&mut script), BlockState::Live);
+    script.log(json!({
+        "type": "question.resolved", "question_id": "q1", "outcome": "answered",
+    }));
+    assert_eq!(question(&mut script), BlockState::Done);
+}
+
 #[test]
 fn a_question_ends_with_its_answer_or_with_the_turn() {
     let mut script = Script::new();
@@ -955,6 +980,33 @@ fn what_a_workflow_did_is_a_note_and_other_records_of_plugins_are_not_shown() {
         "{lines:?}"
     );
     assert!(lines[1].ends_with("Look failed. No answer"), "{lines:?}");
+}
+
+#[test]
+fn the_answer_to_a_workflow_joins_its_question_though_its_choices_are_in_between() {
+    let mut script = Script::new();
+    let news = |script: &mut Script, news: WorkflowNews| {
+        let (kind, data) = news.event();
+        script.log(
+            json!({"type": "plugin.event", "plugin": "workflows", "kind": kind, "data": data}),
+        );
+    };
+    news(
+        &mut script,
+        WorkflowNews::question("a", 1, "Approve", "Go on?"),
+    );
+    script.log(
+        json!({"type": "question.requested", "question_id": "q", "call_id": "c",
+        "question": "Go on?", "choices": ["yes", "no"]}),
+    );
+    script.log(json!({"type": "question.resolved", "question_id": "q", "outcome": "answered"}));
+    news(
+        &mut script,
+        WorkflowNews::answered("a", 1, "Approve", "Go on?", "yes", ""),
+    );
+    let lines = script.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0], "note: A workflow asks: Go on?\nyes");
 }
 
 #[test]

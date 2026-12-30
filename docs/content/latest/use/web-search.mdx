@@ -94,11 +94,9 @@ On a machine without a keychain, such as a CI runner, name a variable that holds
 
 ```jsonc title="~/.servo/config.json"
 {
-  "experimental": {
-    "search": {
-      "strategy": "tavily",
-      "tavily": { "api_key_env": "TAVILY_API_KEY" }
-    }
+  "search": {
+    "strategy": "tavily",
+    "tavily": { "api_key_env": "TAVILY_API_KEY" }
   }
 }
 ```

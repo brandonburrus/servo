@@ -281,13 +281,74 @@ fn a_command_with_a_value_where_it_could_run_does_not_fit() {
 }
 
 #[test]
-fn a_file_is_an_input_and_no_result() {
+fn a_file_is_an_input_and_a_result() {
     let read = |body: &str| parse(&format!("---\nname: s\ndescription: d\n{body}"));
     let workflow = read("inputs:\n  at (file): Where\n---\n# A\n{{at}}\n").expect("a workflow");
     assert_eq!(check(&workflow), []);
-    let refused = read("---\n# A\n- outputs: at (file)\n\nGo.\n").expect_err("a file as a result");
+    let text = "---\n# A\n- outputs: at (file), shot (image)\n\nGo.\n# B\n{{A.at}} {{A.shot}}\n";
+    assert_eq!(check(&read(text).expect("a workflow")), []);
+}
+
+#[test]
+fn an_agent_is_kept_for_rounds_that_follow_each_other() {
+    let keep = "- keep agent\n\nGo.\n";
+    fits(&format!("# Go\n- repeat: 3 times\n{keep}"));
+    fits(&format!(
+        "# All\n- for each: file in files\n## Loop\n- repeat: 3 times\n### Go\n{keep}"
+    ));
+    wrong(&format!("# Go\n{keep}"), "is for a step in a loop");
+    let several = "`Go` starts several; put the loop inside it";
+    wrong(
+        &format!("# Loop\n- repeat: 3 times\n## Go\n- for each: file in files\n{keep}"),
+        several,
+    );
+    wrong(
+        &format!("# Go\n- repeat: 3 times, in parallel\n{keep}"),
+        several,
+    );
+}
+
+#[test]
+fn a_worktree_does_not_stand_in_another() {
+    let text = "---\nname: sample\ndescription: A sample\n---\n# A\n- worktree\n\n## B\n- worktree\n\nDo it.\n";
+    let wrong = check(&crate::parse(text).unwrap());
     assert!(
-        refused[0].text.contains("cannot be a file in this version"),
-        "{refused:?}"
+        wrong[0].text.contains("cannot stand inside `A`"),
+        "{wrong:?}"
+    );
+}
+
+#[test]
+fn a_script_gives_names_to_its_steps_only() {
+    let group = |step: &str, after: &str| {
+        format!(
+            "# Try\n- next: next.py\n- at most: {{{{rounds}}}} steps\n- outputs: best (text)\n\
+             ## One\n- inputs: start (text)\n- outputs: commit (text)\n{step}\n{after}"
+        )
+    };
+    fits(&group(
+        "From {{start}} for {{topic}}.",
+        "# End\n{{Try.best}}\n",
+    ));
+    fits(
+        &group("From {{One.commit}}.", "")
+            .replace("- outputs: commit", "- repeat: 2 times\n- outputs: commit"),
+    );
+    wrong(&group("Go.", "# End\n{{start}}\n"), "`start` is neither");
+    wrong(
+        &group("Go.", "# End\n{{One.commit}}\n"),
+        "only the script of `Try` gets `One.commit`",
+    );
+    wrong(
+        &group("Go.", "## Two\n{{One.commit}}\n"),
+        "only the script of `Try` gets `One.commit`",
+    );
+    wrong(
+        &group("Go.", "").replace("start (text)", "topic (text)"),
+        "`topic` needs a name that nothing around it has",
+    );
+    wrong(
+        &group("Go.", "").replace("next.py", "next.py {{topic}}"),
+        "`next`",
     );
 }

@@ -3,13 +3,14 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use servo_agent_sdk::format_usd;
 use servo_agent_sdk::protocol::{WorkflowAt, time_taken, workflow_step};
 
-use crate::file::Workflow;
+use servo_agent_sdk::{format_count, format_usd};
+
+use crate::file::{Limits, Workflow};
 use crate::live::{Moment, standing};
 use crate::run::{Progress, Run};
-use crate::store::now_ms;
+use crate::store::{Stored, now_ms};
 use crate::value::Value;
 
 /// More entries than this are folded into one row for each state.
@@ -69,6 +70,7 @@ pub(crate) fn state(progress: Progress) -> &'static str {
     match progress {
         Progress::Waiting => "waiting",
         Progress::Running => "running",
+        Progress::Interrupted => "interrupted",
         Progress::Finished => "finished",
         Progress::Failed => "failed",
         Progress::Skipped => "skipped",
@@ -180,7 +182,10 @@ fn stage_rows(run: &Run, at: usize, depth: usize, rows: &mut Vec<Row>) {
     let folds = lanes.len() > ENTRIES_MAX;
     let mut folded: BTreeMap<&'static str, (Progress, usize)> = BTreeMap::new();
     for lane in lanes {
-        let is_near = matches!(lane.state, Progress::Running | Progress::Failed);
+        let is_near = matches!(
+            lane.state,
+            Progress::Running | Progress::Interrupted | Progress::Failed
+        );
         let works = lane.tries.iter().flatten();
         if (folds && !is_near) || works.clone().next().is_none() {
             let count = folded.entry(state(lane.state)).or_insert((lane.state, 0));
@@ -219,18 +224,22 @@ fn stage_rows(run: &Run, at: usize, depth: usize, rows: &mut Vec<Row>) {
 
 /// How many agents and commands have each state, in words: `3 finished, 1 running`.
 pub(crate) fn progress(run: &Run) -> String {
-    let leaves = run
-        .record
-        .works
-        .iter()
-        .filter(|work| work.stages.is_empty());
+    let leaves = run.record.works.iter().filter(|work| work.is_leaf());
     let count = |state: Progress| leaves.clone().filter(|work| work.state == state).count();
-    let parts = [Progress::Finished, Progress::Running, Progress::Failed].map(|progress| {
+    let parts = [
+        Progress::Finished,
+        Progress::Running,
+        Progress::Interrupted,
+        Progress::Failed,
+    ];
+    let parts = parts.map(|progress| {
         let many = count(progress);
         (many > 0).then(|| format!("{many} {}", state(progress)))
     });
     let parts: Vec<String> = parts.into_iter().flatten().collect();
-    if parts.is_empty() {
+    if parts.is_empty() && run.is_preparing() {
+        "its setup runs".to_owned()
+    } else if parts.is_empty() {
         "no steps yet".to_owned()
     } else {
         parts.join(", ")
@@ -241,7 +250,7 @@ pub(crate) fn progress(run: &Run) -> String {
 pub(crate) fn failed(run: &Run) -> Vec<String> {
     let works = run.record.works.iter().enumerate();
     works
-        .filter(|(_, work)| work.state == Progress::Failed && work.stages.is_empty())
+        .filter(|(_, work)| work.state == Progress::Failed && work.is_leaf())
         .map(|(at, _)| run.name(at))
         .collect()
 }
@@ -271,10 +280,12 @@ fn given(run: &Run, stage: usize, found: &mut Vec<(usize, String)>) {
             continue;
         };
         let record = &run.record.works[*work];
-        if record.state == Progress::Finished && record.stages.is_empty() {
+        let gives = record.is_leaf() || record.grows.is_some();
+        if record.state == Progress::Finished && gives {
             let text = results(&record.results);
             if !text.is_empty() {
                 found.push((*work, text));
+                continue;
             }
         }
         for inner in &record.stages {
@@ -315,13 +326,43 @@ fn results_brief(values: &BTreeMap<String, Value>) -> String {
 /// The time and the spending of a run.
 pub(crate) fn spent(moment: &Moment) -> String {
     let stored = &moment.stored;
-    let end = stored.ended_ms.unwrap_or_else(now_ms);
-    let time = lasted_ms(end.saturating_sub(stored.started_ms));
+    let time = lasted_ms(stored.lasted_ms(now_ms()));
     match stored.cost_micros {
         // Exact enough for a sum that a person reads.
         #[allow(clippy::cast_precision_loss)]
         Some(cost) if cost > 0 => format!("{time}, {}", format_usd(cost as f64 / 1e6)),
         _ => time,
+    }
+}
+
+/// How long a run took and what it cost, with the limits that it has.
+pub(crate) fn spent_of(stored: &Stored, limits: &Limits) -> String {
+    // Exact enough for sums that a person reads.
+    #[allow(clippy::cast_precision_loss)]
+    let money = |cost: u64| format_usd(cost as f64 / 1e6);
+    let of = |used: String, most: Option<String>| match most {
+        Some(most) => format!("{used} of {most}"),
+        None => used,
+    };
+    let time = lasted_ms(stored.lasted_ms(now_ms()));
+    let mut parts = vec![of(time, limits.time.map(time_taken))];
+    if let Some(cost) = stored.cost_micros.filter(|cost| *cost > 0) {
+        parts.push(of(money(cost), limits.spend.cost_micros.map(money)));
+    }
+    if let Some(most) = limits.spend.tokens {
+        let (used, most) = (format_count(stored.tokens), format_count(most));
+        parts.push(format!("{used} of {most} tokens"));
+    }
+    if let Some(most) = limits.spend.requests {
+        parts.push(format!("{} of {most} requests", stored.requests));
+    }
+    parts.join(", ")
+}
+
+pub(crate) fn steps(count: u32) -> String {
+    match count {
+        1 => "step".to_owned(),
+        count => format!("{count} steps"),
     }
 }
 
@@ -336,6 +377,7 @@ pub(crate) fn table(moment: &Moment) -> String {
     );
     let mut lines = vec![match run.reason() {
         Some(reason) => format!("{head}\n{reason}"),
+        None if run.is_preparing() => format!("{head}\nits setup runs"),
         None => head,
     }];
     let mut cells = vec![["STEP", "STATE", "AGENT", "TIME", "RESULTS"].map(str::to_owned)];
@@ -407,11 +449,22 @@ pub(crate) fn step(moment: &Moment, work: usize) -> String {
     if let Some(entry) = run.entry(work) {
         part("ENTRY", &entry.text());
     }
+    let given = run.record.stages[record.stage].given.iter();
+    let given = given.chain(&record.given);
+    let given = given.map(|(name, given)| format!("{name}: {}", given.value.text()));
+    part("INPUTS", &given.collect::<Vec<_>>().join("\n"));
     let told = moment.stored.steps.get(&work);
     if let Some(told) = told {
         part("AGENT", told.agent.as_deref().unwrap_or_default());
         part("TASK", told.task.as_deref().unwrap_or_default());
         part("COMMAND", told.line.as_deref().unwrap_or_default());
+    }
+    let tree = run.tree_of(work);
+    if let Some(tree) = tree.and_then(|tree| moment.stored.trees.get(&tree)) {
+        part("WORKTREE", &tree.dir.display().to_string());
+    }
+    if tree.is_some() {
+        part("BRANCH", run.branch(work).unwrap_or_default());
     }
     if !record.stages.is_empty() {
         let mut rows = Vec::new();
@@ -439,18 +492,26 @@ pub(crate) fn step(moment: &Moment, work: usize) -> String {
 
 /// Where the run is: the step at work, or the group and how far it is where many run at once.
 pub(crate) fn at(run: &Run) -> Option<WorkflowAt> {
+    if run.is_preparing() {
+        return Some(WorkflowAt::new("setup".to_owned(), false));
+    }
     let mut tops = run.record.tops.iter();
     let going = tops.find(|at| run.record.stages[**at].state == Progress::Running)?;
     Some(WorkflowAt::new(
         place(run, *going),
-        !run.repairs().is_empty(),
+        !run.repairs().is_empty() || !run.questions().is_empty(),
     ))
 }
 
 fn place(run: &Run, at: usize) -> String {
     let stages = &run.record.stages;
     let (stage, name) = (&stages[at], &run.heading(stages[at].step).name);
-    let is_over = |state: Progress| !matches!(state, Progress::Waiting | Progress::Running);
+    let is_over = |state: Progress| {
+        !matches!(
+            state,
+            Progress::Waiting | Progress::Running | Progress::Interrupted
+        )
+    };
     if stage.lanes.len() > 1 {
         // One that waits for a repair is not done with.
         let ended = stage.lanes.iter().filter(|lane| {
@@ -508,9 +569,14 @@ pub(crate) fn beside_message(moment: &Moment) -> String {
             more => format!("{} and {more} more", names.join(", ")),
         }
     };
-    let working = run.working();
+    let questions = run.questions();
+    let mut working = run.working();
+    working.retain(|work| !questions.contains(work));
     if !working.is_empty() {
         lines.push(format!("Running now: {}", named(working)));
+    }
+    if !questions.is_empty() {
+        lines.push(format!("Waits for the user's answer: {}", named(questions)));
     }
     let repairs = run.repairs().into_iter();
     let repairs: Vec<usize> = repairs.filter_map(|lane| run.last(lane)).collect();
@@ -547,6 +613,7 @@ fn standing_of(run: &Run, at: usize) -> String {
     let states = [
         Progress::Finished,
         Progress::Running,
+        Progress::Interrupted,
         Progress::Failed,
         Progress::Skipped,
         Progress::Waiting,

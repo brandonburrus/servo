@@ -3,21 +3,21 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::SessionId;
+use servo_agent_sdk::protocol::{AgentWorktree, SessionId};
 use servo_agent_sdk::{
-    AgentInfo, AgentOutcome, AgentSent, AgentState, Assignment, CallId, CancellationToken,
-    ChildHandle, ChildSpec, Command as _, CommandIo, Completion, Completions, ConfigApplied, Error,
-    EventStream, ExitStatus, HostedJob, HostedWork, Input, Invocation, JobNews, JobPost, JobSpent,
-    LineOutcome, LineRan, ModelInfo, NetworkPolicy, OwnTurn, PluginLine, QuestionReply,
-    QuestionRequest, ReloadReport, Result, SandboxPosture, SessionDriver, SessionOps, SessionRef,
-    SessionSnapshot, Spawned, StartRequest, StepAgent, TurnId, TurnOutcome, WorkflowHost,
-    WorkflowState, WorkflowSupport,
+    AgentInfo, AgentOutcome, AgentSent, AgentState, Assignment, Attachment, CallId,
+    CancellationToken, ChildHandle, ChildSpec, Command as _, CommandIo, Completion, Completions,
+    ConfigApplied, Error, EventStream, ExitStatus, HostedJob, HostedWork, Input, Invocation,
+    JobNews, JobPost, JobSpent, JobStop, LineOutcome, LineRan, ModelInfo, NetworkPolicy, OwnTurn,
+    PluginLine, QuestionReply, QuestionRequest, ReloadReport, Result, SandboxPosture,
+    SessionDriver, SessionOps, SessionRef, SessionSnapshot, SharedWorktree, Spawned, SpendLimits,
+    StartRequest, StepAgent, TurnId, TurnOutcome, WorkflowHost, WorkflowState, WorkflowSupport,
+    WorktreeLeft,
 };
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::Notify;
@@ -28,6 +28,9 @@ use crate::start::Workflows;
 
 mod desk;
 pub(crate) use desk::Desk;
+
+/// An answer that the owner has not given yet.
+pub(crate) const LATER: &str = "(later)";
 
 /// What an agent does with its task.
 pub(crate) enum Reply {
@@ -60,6 +63,8 @@ pub(crate) struct Stage {
     pub(crate) questions: Mutex<Vec<QuestionRequest>>,
     pub(crate) turns: Mutex<Vec<OwnTurn>>,
     pub(crate) sandbox: Arc<Sandbox>,
+    /// What each worktree was made for.
+    pub(crate) trees: Mutex<Vec<String>>,
 }
 
 /// The sandbox of the machine, and what the session has taken in of it.
@@ -82,6 +87,9 @@ pub(crate) struct Heard {
     pub(crate) log: Mutex<Vec<(String, serde_json::Value)>>,
     pub(crate) state: Mutex<Option<WorkflowState>>,
     pub(crate) spent: Mutex<JobSpent>,
+    /// What the job may use, and what it had used before this process.
+    pub(crate) limits: Mutex<SpendLimits>,
+    pub(crate) before: Mutex<JobSpent>,
     changed: Notify,
 }
 
@@ -92,6 +100,10 @@ impl JobPost for Heard {
 
     fn spent(&self) -> JobSpent {
         self.spent.lock().expect("a lock").clone()
+    }
+
+    fn limit(&self, limits: SpendLimits) {
+        *self.limits.lock().expect("a lock") = limits;
     }
 
     fn stands(&self, state: WorkflowState, _note: Option<String>) {
@@ -199,6 +211,7 @@ impl Stage {
             questions: Mutex::default(),
             turns: Mutex::default(),
             sandbox,
+            trees: Mutex::default(),
         })
     }
 
@@ -247,6 +260,12 @@ impl Stage {
         let waited = tokio::time::timeout(Duration::from_secs(20), wait).await;
         let state = *self.heard.state.lock().expect("a lock");
         assert!(waited.is_ok(), "it is {state:?} and not {wanted:?}");
+    }
+
+    /// Close the session, and open it again as another process does.
+    pub(crate) async fn reopen(&self) {
+        let work = self.hosted.lock().expect("a lock").take();
+        work.expect("a run").stop(JobStop::Exiting).await;
     }
 
     /// The tasks that agents were started with, by step.
@@ -304,6 +323,13 @@ impl<W: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Both<W> {
 pub(crate) struct Agent {
     pub(crate) spec: ChildSpec,
     info: Mutex<AgentInfo>,
+    /// Who hears of its end now.
+    assignment: Mutex<Option<Assignment>>,
+    /// What it was sent.
+    pub(crate) told: Mutex<Vec<String>>,
+    /// The files that went with its task.
+    pub(crate) attached: Mutex<Vec<Attachment>>,
+    stage: Weak<Stage>,
 }
 
 impl Agent {
@@ -318,8 +344,31 @@ impl Agent {
             info.clone()
         };
         let outcome = AgentOutcome::new(info, answer.map(str::to_owned));
-        if let Some(assignment) = &self.spec.assignment {
+        let assignment = self.assignment.lock().expect("a lock").clone();
+        if let Some(assignment) = assignment {
             assignment.ended(outcome).await;
+        }
+    }
+
+    async fn answer(&self, reply: Reply) {
+        match reply {
+            Reply::Gives(words) => {
+                let words: Vec<String> = words.lines().map(str::to_owned).collect();
+                let assignment = self.assignment.lock().expect("a lock").clone();
+                let stage = self.stage.upgrade().expect("it is there");
+                let call = Invocation::new(Vec::new(), stage.path("project")).with_session(stage);
+                let refused = assignment
+                    .expect("a step")
+                    .hand_back(&words, &call)
+                    .await
+                    .err();
+                let said = refused.map(|refused| refused.problems.join("\n"));
+                let said = said.unwrap_or_else(|| "done".to_owned());
+                self.end(AgentState::Finished, None, Some(&said)).await;
+            }
+            Reply::Says(text) => self.end(AgentState::Finished, None, Some(text)).await,
+            Reply::Fails(why) => self.end(AgentState::Failed, Some(why), None).await,
+            Reply::Works => {}
         }
     }
 }
@@ -330,8 +379,25 @@ impl ChildHandle for Agent {
         self.info.lock().expect("a lock").clone()
     }
 
-    async fn send(&self, _message: &str) -> Result<AgentSent> {
-        Ok(AgentSent::Delivered)
+    async fn send(&self, message: &str) -> Result<AgentSent> {
+        let mut spec = self.spec.clone();
+        message.clone_into(&mut spec.task);
+        self.info.lock().expect("a lock").state = AgentState::Running;
+        self.told.lock().expect("a lock").push(message.to_owned());
+        let stage = self.stage.upgrade().expect("it is there");
+        let reply = (stage.script)(&spec.step.clone().unwrap_or_default(), &spec);
+        let agents = stage.agents.lock().expect("a lock").clone();
+        let me = agents
+            .into_iter()
+            .find(|it| std::ptr::eq(&raw const **it, self));
+        let me = me.expect("one of its agents");
+        tokio::spawn(async move { me.answer(reply).await });
+        Ok(AgentSent::Continued)
+    }
+
+    async fn assign(&self, assignment: Assignment, _job: Option<String>) -> Result<()> {
+        *self.assignment.lock().expect("a lock") = Some(assignment);
+        Ok(())
     }
 
     async fn stop(&self) -> Result<AgentInfo> {
@@ -424,29 +490,21 @@ impl SessionOps for Stage {
             let session = SessionId::new(format!("agent-{id}"));
             let info = AgentInfo::new(id, label, spec.task.clone(), AgentState::Running)
                 .with_session_id(Some(session));
+            let assignment = spec.assignment.as_ref();
+            let attached = assignment.map_or_else(Vec::new, |it| it.attachments());
             let agent = Arc::new(Agent {
+                attached: Mutex::new(attached),
+                assignment: Mutex::new(spec.assignment.clone()),
                 spec,
                 info: Mutex::new(info),
+                told: Mutex::default(),
+                stage: self.me.clone(),
             });
             agents.push(Arc::clone(&agent));
             agent
         };
         let works = Arc::clone(&agent);
-        tokio::spawn(async move {
-            match reply {
-                Reply::Gives(words) => {
-                    let words: Vec<String> = words.lines().map(str::to_owned).collect();
-                    let assignment = works.spec.assignment.clone().expect("a step");
-                    let refused = assignment.hand_back(&words, None).err();
-                    let said = refused.map(|refused| refused.problems.join("\n"));
-                    let said = said.unwrap_or_else(|| "done".to_owned());
-                    works.end(AgentState::Finished, None, Some(&said)).await;
-                }
-                Reply::Says(text) => works.end(AgentState::Finished, None, Some(text)).await,
-                Reply::Fails(why) => works.end(AgentState::Failed, Some(why), None).await,
-                Reply::Works => {}
-            }
-        });
+        tokio::spawn(async move { works.answer(reply).await });
         Ok(agent)
     }
 
@@ -460,16 +518,60 @@ impl SessionOps for Stage {
     async fn host_job(&self, job: HostedJob) -> Result<Arc<dyn JobPost>> {
         *self.hosted.lock().expect("a lock") = Some(job.work);
         *self.heard.state.lock().expect("a lock") = None;
+        *self.heard.limits.lock().expect("a lock") = job.limits;
+        *self.heard.before.lock().expect("a lock") = job.before;
         Ok(Arc::clone(&self.heard) as Arc<dyn JobPost>)
     }
 
+    /// A folder with the files of the project, which stands for a worktree.
+    async fn start_worktree(&self, label: &str) -> Result<SharedWorktree> {
+        let number = {
+            let mut labels = self.trees.lock().expect("a lock");
+            labels.push(label.to_owned());
+            labels.len()
+        };
+        if label.ends_with("Barred") {
+            return Err(Error::Invalid("this is no repository".to_owned()));
+        }
+        let dir = self.path(&format!("trees/{number}"));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        for entry in std::fs::read_dir(self.path("project")).expect("a folder") {
+            let entry = entry.expect("an entry");
+            if entry.path().is_file() {
+                std::fs::copy(entry.path(), dir.join(entry.file_name())).expect("a copy");
+            }
+        }
+        let worktree = AgentWorktree::new("project", number.to_string(), "0", None);
+        let notes = vec!["submodules are empty".to_owned()];
+        Ok(SharedWorktree::new(worktree.with_shared(true), dir, notes))
+    }
+
+    /// `done` in it stands for a commit, and `loose` for a file without one.
+    async fn end_worktree(&self, worktree: &AgentWorktree) -> WorktreeLeft {
+        let dir = self.path(&format!("trees/{}", worktree.branch));
+        let has = |name: &str| dir.join(name).exists();
+        let loose = has("loose").then(|| "loose".to_owned());
+        let left = WorktreeLeft::new(
+            vec!["Its worktree stays.".to_owned()],
+            has("done"),
+            loose.into_iter().collect(),
+        );
+        if left.uncommitted.is_empty() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        left
+    }
+
     async fn run_line(&self, line: PluginLine, cancel: &CancellationToken) -> Result<LineOutcome> {
+        let input = line.own.join(".stdin");
+        std::fs::write(&input, line.input.as_deref().unwrap_or_default()).expect("a file");
         let child = tokio::process::Command::new("bash")
             .arg("-c")
             .arg(&line.line)
-            .current_dir(self.path("project"))
+            .current_dir(line.dir.clone().unwrap_or_else(|| self.path("project")))
             .env("TMPDIR", &line.own)
-            .stdin(Stdio::null())
+            .envs(line.env.iter().cloned())
+            .stdin(std::fs::File::open(&input).expect("a file"))
             .kill_on_drop(true)
             .output();
         let output = tokio::select! {
@@ -481,9 +583,14 @@ impl SessionOps for Stage {
         if let Some(tap) = &line.tap {
             tap(&text(&output.stdout));
         }
+        let mut stdout = text(&output.stdout);
+        if let Some(file) = &line.file {
+            std::fs::write(&file.path, &output.stdout).expect("a new file");
+            stdout.clear();
+        }
         Ok(LineOutcome::Ran(LineRan::new(
             status,
-            text(&output.stdout),
+            stdout,
             text(&output.stderr),
         )))
     }
@@ -505,12 +612,22 @@ impl SessionOps for Stage {
         let question = question.validate()?;
         let answer = self.answers.lock().expect("a lock").pop_front();
         self.questions.lock().expect("a lock").push(question);
+        if answer == Some(LATER) {
+            return std::future::pending().await;
+        }
         Ok(answer.map(|answer| match answer {
             "" => QuestionReply::Declined,
-            answer => QuestionReply::AnsweredChoices {
-                choices: vec![answer.to_owned()],
-                context: None,
-            },
+            answer => {
+                // What is behind a colon was typed beside the choice.
+                let (choice, comment) = match answer.split_once(": ") {
+                    Some((choice, comment)) => (choice, Some(comment.to_owned())),
+                    None => (answer, None),
+                };
+                QuestionReply::AnsweredChoices {
+                    choices: vec![choice.to_owned()],
+                    context: comment,
+                }
+            }
         }))
     }
 

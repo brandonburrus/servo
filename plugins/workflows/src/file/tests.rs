@@ -134,7 +134,7 @@ fn each_way_to_run_many_is_read() {
         times(Count::Input("rounds".to_owned()), Parallel::No)
     );
     assert!(
-        matches!(&steps[5].kind, Kind::Group { parallel: Parallel::Yes, steps } if steps.len() == 1)
+        matches!(&steps[5].kind, Kind::Group { parallel: Parallel::Yes, steps, .. } if steps.len() == 1)
     );
 }
 
@@ -169,7 +169,9 @@ fn what_is_wrong_with_a_setting_is_told_on_its_line() {
             "is not a setting; if this list is part of the task",
         ),
         ("model:", "`model` needs a value"),
-        ("worktree", "`worktree` does not work in this version"),
+        ("ask: yes", "`ask` needs 2 to 20 choices"),
+        ("ask: yes, yes", "twice"),
+        ("worktree: yes", "stands alone"),
         ("effort: very high", "single token"),
         ("skills: a,,b", "a name is missing"),
         ("outputs: Score (number)", "`Score` cannot be a name"),
@@ -214,6 +216,16 @@ fn settings_that_do_not_go_together_are_refused() {
             "# A\n- run: ls\n- model: opus\n",
             "a command cannot have `model`",
         ),
+        ("# A\n- ask: yes, no\n", "which is what the user is asked"),
+        (
+            "# A\n- ask: yes, no\n- for each: a in b, c\n\nGo on?\n",
+            "a question to the user cannot have `for each`",
+        ),
+        (
+            "# A\n- ask: yes, no\n- run: ls\n\nGo on?\n",
+            "a question to the user cannot have `run`",
+        ),
+        ("# A\n- ask: yes, no\n## B\nLook.\n", "cannot have `ask`"),
         (
             "# A\nLook.\n## B\nLook.\n",
             "is a step with headings below it",
@@ -275,14 +287,7 @@ fn the_front_matter_has_rules() {
             "name: x\ndescription: x\ninput: {}",
             "did you mean `inputs`",
         ),
-        (
-            "name: x\ndescription: x\nsetup: make",
-            "`setup` does not work",
-        ),
-        (
-            "name: x\ndescription: x\nuses: { workflows: [a] }",
-            "`uses: workflows`",
-        ),
+        ("name: x\ndescription: x\nsetup: make {{a}}", "`setup`"),
         (
             "name: x\ndescription: x\nuses: { agent: [a] }",
             "did you mean `agents`",
@@ -349,4 +354,87 @@ fn everything_wrong_is_told_at_once_in_the_order_of_the_file() {
     let lines: Vec<u32> = problems.iter().map(|problem| problem.line).collect();
     assert_eq!(lines, [6, 7, 10]);
     assert_eq!(problems[2].step.as_deref(), Some("B"));
+}
+
+#[test]
+fn only_a_step_that_changes_something_gets_a_worktree() {
+    for (setting, why) in [
+        ("read only", "changes nothing"),
+        ("ask: a, b", "cannot have `worktree`"),
+        ("run: ls", "cannot have `worktree`"),
+    ] {
+        let text = format!(
+            "---\nname: sample\ndescription: A sample\n---\n# A\n- worktree\n- {setting}\n\nDo it.\n"
+        );
+        let wrong = parse(&text).unwrap_err();
+        let told = wrong
+            .iter()
+            .any(|wrong| wrong.line == 6 && wrong.text.contains(why));
+        assert!(told, "{wrong:?}");
+    }
+}
+
+#[test]
+fn a_script_and_another_workflow_have_their_settings() {
+    let text = "---\nname: x\ndescription: x\nsetup: make\nuses: { workflows: [a] }\n---\n\
+                # Try\n- next: next.py --fast\n- at most: {{n}} steps\n- outputs: best (text)\n\
+                ## One\n- inputs: from (text), size (number)\nGo.\n\
+                # Use\n- workflow: a\n- with: topic = a, b, count = 3, all = {{all One.x}}\n";
+    let workflow = parse(text).expect("it is right");
+    assert_eq!(workflow.workflows, ["a"]);
+    assert_eq!(workflow.setup, Some(("make".to_owned(), 4)));
+    let Kind::Group {
+        next: Some(next), ..
+    } = &workflow.steps[0].kind
+    else {
+        panic!("{:?}", workflow.steps[0].kind);
+    };
+    assert_eq!(next.line, "next.py --fast");
+    assert_eq!(next.most, Count::Input("n".to_owned()));
+    let takes = &workflow.steps[0].steps()[0].takes;
+    assert_eq!(takes[1].ty, Type::Number);
+    let Kind::Uses { name, with, .. } = &workflow.steps[1].kind else {
+        panic!("{:?}", workflow.steps[1].kind);
+    };
+    assert_eq!(name, "a");
+    assert_eq!(
+        with[0],
+        ("topic".to_owned(), With::Written("a, b".to_owned()))
+    );
+    assert_eq!(with[1], ("count".to_owned(), With::Written("3".to_owned())));
+    assert!(matches!(&with[2].1, With::Result(_, true)));
+}
+
+#[test]
+fn their_settings_are_refused_where_they_mean_nothing() {
+    for (body, why) in [
+        ("# A\n- next: n.py\nGo.\n", "next"),
+        ("# A\n- next: n.py\n## B\nGo.\n", "at most"),
+        ("# A\n- at most: 3 steps\n## B\nGo.\n", "at most"),
+        ("# A\n- next: n.py\n- at most: 3\n## B\nGo.\n", "at most"),
+        (
+            "# A\n- next: n.py\n- at most: 3 steps\n- steps: in parallel\n## B\nGo.\n",
+            "steps",
+        ),
+        ("# A\n- inputs: x (text)\nGo.\n", "inputs"),
+        ("# A\n## B\n- inputs: x (text)\nGo.\n", "inputs"),
+        ("# A\n- workflow: b\nGo.\n", "text"),
+        ("# A\n- workflow: b\n## C\nGo.\n", ""),
+        ("# A\n- with: a = 1\nGo.\n", "with"),
+        (
+            "# A\n- workflow: b\n- with: a\n",
+            "topic = {{topic}}, count = 3",
+        ),
+        (
+            "# A\n- workflow: b\n- with: a = 1, a = 2\n",
+            "`a` is there twice",
+        ),
+        ("# A\n- workflow: b\n- with: a =\n", "`a` has no value"),
+        ("# A\n- workflow: b\n- with: a = x {{b}}\n", "a"),
+        ("# A\n- workflow: ../b\n", "workflow"),
+    ] {
+        let problems = parse(&format!("{FRONT}{body}")).expect_err(body);
+        let all: Vec<&str> = problems.iter().map(|problem| &*problem.text).collect();
+        assert!(all.join("\n").contains(why), "{body}: {all:?}");
+    }
 }

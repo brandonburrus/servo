@@ -236,7 +236,7 @@ async fn no_configured_servers_is_no_rows() {
 
     assert_eq!(probe(&Resolved::default(), &fake).await, []);
     assert_eq!(
-        overview(&Resolved::default(), &SecretsHandle::new(), cwd()).await,
+        overview(&Resolved::default(), &SecretsHandle::new(), cwd(), None).await,
         []
     );
 }
@@ -260,7 +260,7 @@ fn each_status_has_its_json_word() {
 async fn asking_for_the_tools_of_an_unknown_server_names_the_configured_ones() {
     let resolved = resolved(&["beta", "alpha"]);
 
-    let error = tools(&resolved, "gamma", &SecretsHandle::new(), cwd())
+    let error = tools(&resolved, "gamma", &SecretsHandle::new(), cwd(), None)
         .await
         .expect_err("there is no gamma");
 
@@ -271,9 +271,15 @@ async fn asking_for_the_tools_of_an_unknown_server_names_the_configured_ones() {
 
 #[tokio::test]
 async fn asking_for_the_tools_of_a_server_when_none_is_configured_points_to_add() {
-    let error = tools(&Resolved::default(), "gamma", &SecretsHandle::new(), cwd())
-        .await
-        .expect_err("nothing is configured");
+    let error = tools(
+        &Resolved::default(),
+        "gamma",
+        &SecretsHandle::new(),
+        cwd(),
+        None,
+    )
+    .await
+    .expect_err("nothing is configured");
 
     assert_eq!(error.kind(), Kind::Usage);
     assert_eq!(
@@ -466,7 +472,7 @@ async fn an_unapproved_project_server_cannot_be_probed_for_tools_or_logged_in() 
     resolved.servers.get_mut("github").expect("github").approved = false;
     let fake = Arc::new(Fake::serving());
 
-    let error = tools(&resolved, "github", &SecretsHandle::new(), cwd())
+    let error = tools(&resolved, "github", &SecretsHandle::new(), cwd(), None)
         .await
         .expect_err("tools refused");
     assert_eq!(error.kind(), Kind::NeedsApproval);

@@ -115,6 +115,8 @@ mod offers;
 #[cfg(feature = "plugin")]
 mod opening_text;
 #[cfg(feature = "plugin")]
+mod outside;
+#[cfg(feature = "plugin")]
 pub mod packages;
 #[cfg(feature = "plugin")]
 mod page_actions;
@@ -170,6 +172,8 @@ pub mod testing;
 mod theme;
 #[cfg(feature = "plugin")]
 mod tokens;
+#[cfg(all(unix, feature = "files"))]
+mod unlinked;
 #[cfg(feature = "plugin")]
 mod update;
 #[cfg(feature = "plugin")]
@@ -229,8 +233,9 @@ pub use auto_merge::{
 };
 #[cfg(feature = "plugin")]
 pub use automation::{
-    CheckScript, Checked, ModelAnswer, RunCommit, RunGlance, RunHost, RunItem, RunOutlook,
-    RunRequest, RunState, RunStatus, Runner, SeenSession, StartRun, check_variable,
+    CheckScript, Checked, ModelAnswer, RunCommit, RunGlance, RunHost, RunInput, RunItem,
+    RunOutlook, RunRequest, RunState, RunStatus, RunWorkflow, Runner, SeenSession, StartRun,
+    WorkflowOutlook, check_variable,
 };
 #[cfg(feature = "plugin")]
 pub use background::{
@@ -262,7 +267,7 @@ pub use context::{
     IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
 };
 #[cfg(feature = "plugin")]
-pub use diagram::{Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramLink};
+pub use diagram::{Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramKind, DiagramLink};
 #[cfg(feature = "plugin")]
 pub use dictation::{Dictation, DictationEvent, RecordMode, Recording};
 #[cfg(feature = "protocol")]
@@ -294,15 +299,16 @@ pub use home::{home_dir, shown_path, tilde, tilde_said};
 pub use hooks::SessionState;
 #[cfg(feature = "plugin")]
 pub use hooks::{
-    BashCall, BashOutput, ConfiguredHook, ElicitationOutcome, ElicitationRequest, EndReason,
-    FaultPolicy, HandlerCtx, HookOutcome, HookPayload, HookPhase, HookRunner, ModelRequestAnswer,
-    ModelRequestHook, ModelRequestInput, ModelRequestPatch, ModelResponseAnswer, ModelResponseHook,
-    ModelResponseInput, NoticeFn, RecordFn, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer,
-    SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
-    StorageFn, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
-    ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput,
-    TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
-    UserMessageInput, UserMessagePatch, WarnFn,
+    BashCall, BashOutput, ConfiguredHook, Confinement, ElicitationOutcome, ElicitationRequest,
+    EndReason, FaultPolicy, HandlerCtx, HookOutcome, HookPayload, HookPhase, HookRunner,
+    ModelRequestAnswer, ModelRequestHook, ModelRequestInput, ModelRequestPatch,
+    ModelResponseAnswer, ModelResponseHook, ModelResponseInput, NoticeFn, RecordFn, RedactFn,
+    RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
+    SessionStartAnswer, SessionStartHook, SessionStartInput, StorageFn, ToolAfterAnswer,
+    ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer, ToolBeforeHook,
+    ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput, TurnStartAnswer,
+    TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput,
+    UserMessagePatch, WarnFn,
 };
 #[cfg(feature = "plugin")]
 pub use hosted::{HostedJob, HostedWork, JobNews, JobPost, JobSpent, JobStop};
@@ -320,7 +326,9 @@ pub use library::{
     UsageStream,
 };
 #[cfg(feature = "plugin")]
-pub use lines::{LINE_OUTPUT_MAX, LineOutcome, LineRan, LineTap, PluginLine, StartRequest};
+pub use lines::{
+    LINE_OUTPUT_MAX, LineFile, LineOutcome, LineRan, LineTap, PluginLine, StartRequest,
+};
 #[cfg(feature = "plugin")]
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked, ListFilter,
@@ -345,6 +353,8 @@ pub use offers::{
 };
 #[cfg(feature = "plugin")]
 pub use opening_text::OpeningText;
+#[cfg(feature = "plugin")]
+pub use outside::OutsideSandbox;
 #[cfg(feature = "plugin")]
 pub use page_actions::{
     FormField, FormItem, FormLevel, FormSwitch, OpenPage, PageAct, PageAction, PageAnswer,
@@ -439,9 +449,9 @@ pub use session::{
     Activity, ApprovalReport, BTW_PURPOSE, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery,
     EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, OwnTurn,
     PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
-    SessionOps, SessionRef, Spawned, StayOpen, StoredRecord, StreamItem, SummarizerReply,
-    SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages, ViewStream, Viewed,
-    WatchFrom, Watched, WorkOrigin, counts_as_request,
+    SessionOps, SessionRef, SharedWorktree, Spawned, StayOpen, StoredRecord, StreamItem,
+    SummarizerReply, SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages,
+    ViewStream, Viewed, WatchFrom, Watched, WorkOrigin, WorktreeLeft, counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};
@@ -471,6 +481,8 @@ pub use telling::{
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};
 #[cfg(feature = "plugin")]
 pub use tokens::{calibration, estimate_tokens, scaled};
+#[cfg(all(unix, feature = "files"))]
+pub use unlinked::read_unlinked;
 #[cfg(feature = "plugin")]
 pub use update::{AutoUpdates, UpdateAdmin, UpdateCheck};
 #[cfg(feature = "plugin")]

@@ -266,8 +266,10 @@ fn an_unreleased_setting_is_written_where_it_works() {
 
 #[test]
 fn a_setting_below_an_unreleased_one_is_written_with_it() {
-    let key = placed_path(&["search", "searxng", "url"]);
-    assert_eq!(key, ["experimental", "search", "searxng", "url"]);
+    let key = placed_path(&["app", "bash_verbosity", "new"]);
+    assert_eq!(key, ["experimental", "app", "bash_verbosity", "new"]);
+    let released = ["search", "searxng", "url"];
+    assert_eq!(placed_path(&released), released);
     assert_eq!(placed_path(&["search", "disabled"]), ["search", "disabled"]);
     assert_eq!(placed_path(&["search"]), ["search"]);
 }

@@ -559,7 +559,11 @@ name, attempting both even if one fails and reporting the failure.
 
 MCP servers run on the host, outside the session's executor and its sandbox:
 
-- A stdio server is an ordinary program with your user's rights. It inherits
+- A project's stdio server runs with the limits and the environment of the commands
+  the model runs, plus `env`. With no sandbox to run it in, it does not start. The
+  user-only `outside_sandbox` lets one out: an object of lists of server names by
+  project folder. A linked git worktree counts as its main checkout.
+- Any other stdio server is an ordinary program with your user's rights. It inherits
   Servo's own environment, plus `env`, in full. That includes variables the
   `bash` tool strips from commands it runs, such as the key named by a
   provider's `api_key_env`.
@@ -570,7 +574,7 @@ MCP servers run on the host, outside the session's executor and its sandbox:
 
 The boundary is the configuration that names a server. User config is yours.
 Project config needs a trust grant for its current content and an exact-definition
-approval per server before that program runs on your machine. Under a bash tool call
+approval per server before that program runs. Under a bash tool call
 (`SERVO_BASH`), `servo mcp add`, `add-json`, `rm`, `login`, `logout`, and `approve` are
 refused, because adding or approving a server can run code outside the sandbox and
 login is interactive. Config
@@ -578,8 +582,8 @@ secret references cannot use the reserved `mcp/` login namespace.
 
 On macOS, the `macos` executor also write-protects every `.servo.json` and `.mcp.json`
 under the working directory and from the project root down to it, so a sandboxed command
-cannot ordinarily plant a server in a trusted project and have it run
-unsandboxed after the next reload.
+cannot ordinarily plant a server in a trusted project and have it run after the
+next reload.
 
 The protection has a known limit: Seatbelt checks the path being created, so a
 command that builds a directory tree outside the workspace and renames it in can
@@ -617,8 +621,8 @@ write, or a fork cancels a pending request.
 
 ## Known limits
 
-- A server's work is not sandboxed. Trust a server the way you would trust a
-  program you run from a shell.
+- Only a project's stdio servers are sandboxed. Trust any other server the way you
+  would trust a program you run from a shell.
 - TLS trusts the root certificates compiled into Servo and does not consult the
   system certificate store, so a certificate authority installed only there is
   not trusted.

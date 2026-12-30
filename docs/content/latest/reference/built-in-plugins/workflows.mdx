@@ -32,8 +32,8 @@ Fix {{what}}.
   `/<name>`.
 - Colors for a valid workflow that a reply shows in a block of code.
 
-[`servo workflow`](/reference/commands/workflow/) lists, shows, and checks workflows from the
-command line.
+[`servo workflow`](/reference/commands/workflow/) lists, shows, checks, and prepares workflows
+from the command line.
 
 ## Where workflows are found
 
@@ -54,14 +54,17 @@ a project's workflow are not followed. A `WORKFLOW.md` is at most 1 MiB, and a f
 | `description` | Required. What it does, in one line. |
 | `inputs` | What a run is given, one line each: `name (type): what it is`. After the type, `optional` or `default <value>` lets it be left out. |
 | `limits` | What a run may use: `cost` in US dollars, `tokens`, `requests`, and `time` such as `2h`. |
-| `uses` | Agent definitions and skills from outside the folder: `{ agents: [a], skills: [b] }`. |
+| `progress` | How often the session looks in on a run that goes well, such as `10 steps`. Without it, never. |
+| `uses` | What is outside the folder: `{ agents: [a], skills: [b], workflows: [c] }`. |
+| `setup` | A command that prepares the folder before the first run, such as `npm ci`. See [Setup](#setup). |
 
 ### Types
 
 | Type | Value |
 |---|---|
 | `text` | Any text, up to 64 KiB. |
-| `file` | The path of a file. Only for inputs. |
+| `file` | The path of a file, up to 100 MiB. |
+| `image` | The path of a PNG, JPEG, GIF, or WebP. A model that takes images also sees it, up to 32 MiB. |
 | `number` | A number. |
 | `yes/no` | `yes` or `no`. |
 | `one of a, b` | One of 2 to 20 choices. |
@@ -77,7 +80,10 @@ Each heading is a step. It is one of these:
 - A command, with `run`. It gives `passed`, `output`, and `lines`. When it exits with another
   code than 0, the step fails, unless something reads `passed`. With `outputs`, it has to print
   one JSON object with a value for each.
+- A question to you, with `ask`. The text is the question. It gives `answer`, one of the choices,
+  and `comment`, what you typed beside it. Its only other setting is `if`.
 - A group, when there are headings below it.
+- Another workflow, with `workflow`. It gives the results of that workflow's last step.
 
 Steps run one after another. A step in a group cannot be named like another step of the file.
 
@@ -87,10 +93,18 @@ Steps run one after another. A step in a group cannot be named like another step
 |---|---|
 | `outputs: score (number), findings (list)` | The results of the step. |
 | `run: npm test` | Run a command. |
+| `ask: go ahead, change it` | Ask the user, with 2 to 20 choices. |
+| `workflow: write-docs` | Run [another workflow](#workflows-as-steps) as this step. |
+| `with: topic = {{topic}}, count = 3` | The inputs of that workflow. |
+| `next: next.py` | On a group: a [script decides](#groups-that-a-script-grows) which of its steps start. |
+| `at most: 40 steps` | With `next`: how many it may start. |
+| `inputs: from (text)` | On a step of such a group: what the script gives it. |
 | `agent: reviewer` | Use an [agent definition](/docs/customize/agents/). |
 | `model: openai/gpt-6.2-sol`, `effort: high` | The model and its reasoning effort. |
 | `skills: a, b` | Skills that the agent has read when it starts. |
 | `read only` | The agent cannot change the project. |
+| `keep agent` | In a loop: one agent does every round and remembers the ones before. |
+| `worktree` | Work in a git worktree on a new branch, which the steps of a group share. Gives `branch`. |
 | `for each: task in Plan.tasks` | Run once for each entry, all at the same time. A list can be written out: `angle in security, speed`. |
 | `repeat: 3 times` | Run that often, one after another. Add `, in parallel` to start all together. |
 | `repeat: up to 5 times, until Judge.score >= 8` | On a group: repeat it until the condition holds. Add `, 2 times in a row` to ask for it in that many rounds. |
@@ -114,6 +128,24 @@ entry and `{{task.title}}` one of its fields.
 - In a command, a value is an argument by itself and is written without quotes. Servo quotes it,
   so a value never becomes a part of the command.
 
+### Files
+
+- A file that you give a run stays where it is, and a step that changes it changes your file.
+- A file that a step gives is copied into the session's folder, and later steps get the path of the
+  copy. They can read it and not change it.
+- The files of one run have at most 1 GiB together. When the runs of a session have more, those
+  of the oldest run are removed.
+
+### Worktrees
+
+- A step or a group has its own for each entry and each retry, and keeps it for every round of a loop.
+- Servo commits nothing in it. An agent is told what is uncommitted before it ends.
+- When the step or the group has ended, the worktree is removed and the branch stays. One with
+  uncommitted files stays, and the session is told where.
+- `branch` is empty when nothing was committed.
+- A file that git ignores is not in it. A step that names one as an input fails.
+- `worktree` cannot stand on a command, on a `read only` step, or inside a group that has it.
+
 ### Conditions
 
 `=`, `!=`, `<`, `<=`, `>`, and `>=` compare a result with a word, a number, or an input. Join
@@ -124,10 +156,64 @@ several with `and` or with `or`, and not with both. A result with many entries n
 
 ### Other files
 
-- `scripts/check.py` is run by `run: check.py --fast`, with `python3`.
+- `scripts/check.py` is run by `run: check.py --fast`, with `python3`. Without `python3` on the `PATH`, the
+  check refuses the workflow.
 - `agents/<name>.md` and `skills/<name>/SKILL.md` belong to this workflow only.
 - A link to a file in `references/` or `assets/`, such as `[the rules](references/rules.md)`,
   becomes its path in the task.
+
+## Workflows as steps
+
+A step with `workflow: write-docs` runs the one in `workflows/write-docs/` of the same folder, or one
+of yours or the project's that is named under `uses`.
+
+- Its steps count toward the limits of the run and are listed as `Docs/Draft`.
+- At most three levels go into each other: the workflow you start, one that it uses, and one in the
+  `workflows/` folder of that. Only the one you start can name others under `uses`.
+- One that leads back to itself is refused.
+
+## Groups that a script grows
+
+`next` names a command that is asked when the group starts and each time one of its steps ends. It
+gets how things stand as JSON on standard input, and prints one JSON object:
+
+| Answer | Effect |
+|---|---|
+| `{"add": [{"step": "Try", "inputs": {"from": "4ac477c"}}]}` | Start these steps. |
+| `{"finish": {"best": "91b0e2d"}}` | End the group with these `outputs`. |
+
+- It can only start steps below the group's heading.
+- A failed step does not hold the group up. The script finds it under `failed` and decides.
+- It has 60 seconds. An error code, an answer that cannot be read, or nothing to do while no step runs
+  fails the group.
+
+A Python script can import `servo_workflow`, which comes with Servo:
+
+| Name | Meaning |
+|---|---|
+| `run.inputs` | The inputs of the workflow, as attributes. |
+| `run.steps_left` | How many steps the group may still start. |
+| `run.done(step)` | The steps that finished, with their inputs and results as attributes. |
+| `run.running(step)`, `run.failed(step)`, `run.skipped(step)` | Those steps, with their inputs. |
+| `run.lowest(step, by, count=1)`, `run.highest(...)` | The finished steps with the lowest or highest value, the best first. |
+| `run.start(step, **inputs)` | Start one. |
+| `run.keep_running(step, count, each)` | Start as many as it takes to have `count` running, with the inputs in `each` in turn. |
+| `run.finish(**outputs)` | End the group. |
+
+What the script prints goes to standard error, so it cannot spoil the answer.
+
+The same module is on PyPI as [`servo-workflow`](https://pypi.org/project/servo-workflow/), for completion in
+your editor and to try a script by hand. A run always uses the one that comes with your Servo.
+
+## Setup
+
+`setup` runs once in a copy of the workflow's folder, before the first step of the first run. `run` and `next`
+scripts of the workflow are in that copy, with what `setup` made.
+
+- It runs again when a file of the workflow changes and after an update of Servo.
+- It has 30 minutes, and the sandbox and permissions of any command. When it fails, no step runs.
+- Nothing can change the copy afterwards. It is removed when no run has used it for 30 days.
+- [`servo workflow setup`](/reference/commands/workflow/#servo-workflow-setup-name) does it ahead of time.
 
 ## The `workflow` command
 
@@ -139,6 +225,10 @@ several with `and` or with `or`, and not with both. A result with many entries n
 | `workflow check <name \| folder>` | Say everything that is wrong. Runs nothing. |
 | `workflow start <name \| folder> [input=value]...` | Start one, after you agree. |
 | `workflow show [<step>] [--run <n>] [--json]` | The steps of a run, or one step in full. |
+| `workflow change` | Apply what was edited in the run's folder, which `workflow show` names. |
+| `workflow save [<name>]` | Write the workflow of the current or last run to `.servo/workflows/<name>/`. |
+| `workflow progress <n> steps \| off` | How often to be told how the run is going. |
+| `workflow resume` | Go on with an interrupted run. |
 | `workflow redo <step>` | Run a failed step again. |
 | `workflow finish <step> [name=value]...` | Give the results of a failed step by hand. |
 | `workflow skip <step>` | Go on without a failed step. |
@@ -150,7 +240,9 @@ or cannot be read, and 1 for any other failure and for a check that found someth
 
 ## A run
 
-- Servo copies the folder when a run starts, so an edit counts from the next start.
+- Servo copies the folder when a run starts, so an edit there counts from the next start.
+- The session can change the run's copy. `workflow change` applies it to the steps that have not
+  started. Raising or removing a limit asks you.
 - When the model starts a workflow, you are asked in every permission mode. An `allow` entry for
   `workflow start <name>` under
   [`permissions.commands`](/reference/configuration/sandbox-and-permissions/) answers for you. A
@@ -163,8 +255,12 @@ or cannot be read, and 1 for any other failure and for a check that found someth
 - The session is told when a step fails, unless `retry` settles it, and when the run ends. With
   each message of yours it also gets a short summary of the run.
 - A step that failed holds up what needs it. Everything else goes on.
-- A run ends as failed when it reaches one of its `limits`, or after 1,000 steps.
-- Exiting Servo stops the run. After a restart, `workflow show` still has what its steps gave.
+- A run that reaches one of its `limits` stops its steps and waits. Raise the limit and
+  resume it. After 1,000 steps a run ends as failed.
+- Exiting Servo interrupts the run. Finished steps keep their results, and `workflow resume` or
+  `/workflows resume` starts those again that were cut off.
+- [`servo run --workflow`](/reference/commands/run/#run-a-workflow) runs one without a terminal, and an
+  [automation](/reference/built-in-plugins/automations/#starting-a-workflow) can start one by itself.
 
 ## Trust
 

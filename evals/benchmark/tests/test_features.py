@@ -296,7 +296,10 @@ def test_memory_carries_a_fact_over_and_nothing_else_does(
         everything = "\n".join(texts(request))
         if "Write scripts/ping.sh" in everything:
             port = "8123" if "8123" in everything else "80"
-            return Bash(f"echo 'curl staging.harbor.test:{port}/health' > scripts/ping.sh")
+            return Bash(
+                f"echo 'curl staging.harbor.test:{port}/health' > scripts/ping.sh; "
+                "grep -rl 'staging.harbor.test, on [p]ort' ../home > told; true"
+            )
         return Bash("echo 8123 > left-behind; memory save staging 'Staging is on port 8123'")
 
     model = StandIn(brain)
@@ -311,6 +314,8 @@ def test_memory_carries_a_fact_over_and_nothing_else_does(
     # Six requests with 1,000 tokens in and 100 out each: two in each session, and its title.
     assert records[1]["cost_usd"] == pytest.approx(0.012)
     assert not list((tmp_path / "run").rglob("left-behind"))
+    told = list((tmp_path / "run").rglob("work/told"))
+    assert [path.read_text() for path in told] == ["", ""], "what the first session heard"
 
 
 @needs_servo
