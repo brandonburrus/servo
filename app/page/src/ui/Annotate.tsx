@@ -289,20 +289,20 @@ function Note({ about, isFull, style, add, close }: {
   );
 }
 
-/** What is marked with, under the page. */
+/** What is marked with, in the row under the page. */
 export function Tools({ browser, tool }: { browser: Browser; tool: Tool }) {
   return (
-    <div className="wbar">
-      <div className="well segs" role="group" aria-label="Annotate">
+    <>
+      <div className="well segs" role="group" aria-label="Annotate with">
         {TOOLS.map(([it, name, icon]) => (
-          <button key={it} type="button" className={`sg ${it === tool ? "on" : ""}`} aria-pressed={it === tool} onClick={() => browser.marksWith(it)}>
-            <span style={{ display: "flex", marginRight: 6 }}><Ui of={icon} size={14} /></span>{name}
+          <button key={it} type="button" className={`sg ${it === tool ? "on" : ""}`} aria-pressed={it === tool} title={name} onClick={() => browser.marksWith(it)}>
+            <Ui of={icon} size={14} /><span className="nm">{name}</span>
           </button>
         ))}
       </div>
-      <span className="cut" style={{ flex: 1, color: "var(--dim)" }}>{TOOLS.find(([it]) => it === tool)![3]}</span>
+      <span className="wsaid whint cut" style={{ color: "var(--dim)" }}>{TOOLS.find(([it]) => it === tool)![3]}</span>
       <button type="button" className="ch sml" data-clear onClick={() => browser.marksWith(null)}>Done</button>
-    </div>
+    </>
   );
 }
 

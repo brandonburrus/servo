@@ -52,11 +52,14 @@ Everything on this page but these is built:
 |   (the page)                                             |
 |                                                          |
 |----------------------------------------------------------|
-| Servo clicked "Sign in"                      [Take over] |
+| [Share with Servo]  Annotate   Only you see this tab     |
 +----------------------------------------------------------+
 ```
 
-- **The bottom line says what matters now**, the first of these that holds: that the model asks for the page, that only the
+- **The row under the page has its buttons first**: `Share with Servo` while only the owner sees the tab, then `Annotate`, which is green while it
+  is on and has its tools beside it. What is said comes after them, and is cut first where there is little room. What
+  answers it, such as `Take over`, is at the right end.
+- **It says what matters now**, the first of these that holds: that the model asks for the page, that only the
   owner sees this tab, that the owner has it, that the model waits for an answer, that the page may not load from a site, or
   what the model did last.
 - **A page is a view of its own over the window.** While something of the app covers it, such as a menu, the app shows the

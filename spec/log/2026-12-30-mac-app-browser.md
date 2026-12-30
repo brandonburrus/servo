@@ -14,3 +14,4 @@ type: Log Entry
 - A running session has `browser` as soon as the app opens it, [without a reload](../adr/0155-a-command-can-come-to-a-running-session.md).
 - The page [no longer flickers](../tech/browser.md#what-lies-over-the-page) under a menu, tabs show
   [the site's icon](../tech/browser.md#the-icon-of-a-site), and the key of the cookies has a name of its own in the keychain.
+- [Browser](../tech/browser.md): `Share with Servo` is at the left of the row under the page, and `Annotate` has moved there from beside the address, after it.
