@@ -28,6 +28,8 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["app", "bash_verbosity"],
     &["app", "transcript_verbosity"],
     &["app"],
+    &["hooks", "outside_sandbox"],
+    &["mcp", "outside_sandbox"],
 ];
 
 /// Whether the plugins of a build take the settings that core read from a config.

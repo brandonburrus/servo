@@ -543,9 +543,10 @@ impl Shown {
 
     /// What it means to let it run.
     pub(super) fn risk(&self) -> &'static str {
-        match self.is_remote() {
-            true => "It gets what the model sends it.",
-            false => "It runs on your computer with your rights, outside the sandbox.",
+        match (self.is_remote(), self.entry.outside) {
+            (true, _) => "It gets what the model sends it.",
+            (_, false) => "It runs on your computer, with the limits of the model's commands.",
+            (_, true) => "It runs on your computer with your rights, outside the sandbox.",
         }
     }
 

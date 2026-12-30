@@ -64,7 +64,7 @@ const REFS: [&str; 6] = [
 /// What working on the worktree of an agent or a fork takes.
 pub(crate) struct Ground {
     worktrees: Worktrees,
-    plugins: PluginSet,
+    plugins: Arc<PluginSet>,
     hooks: BareHooks,
     sandbox: SandboxConfig,
     /// What the owner guards from the session these are made for.
@@ -174,6 +174,7 @@ impl Ground {
             overrides,
         )?;
         let paths = SandboxPaths::of(&sources)?;
+        let plugins = Arc::new(plugins);
         let enabled = plugins
             .enabled()
             .any(|manifest| manifest.id == servo_agent_plugin_worktree::ID);
@@ -193,7 +194,13 @@ impl Ground {
         };
         Ok(Self {
             worktrees,
-            hooks: BareHooks::of(&setup, &plugins),
+            hooks: BareHooks::of(
+                &setup,
+                &plugins,
+                sandbox.clone(),
+                paths.clone(),
+                sources.env.clone(),
+            ),
             plugins,
             sandbox,
             permissions,

@@ -221,6 +221,8 @@ impl Starter for Fake {
             secrets,
             stale,
             elicitation,
+            outside: _,
+            confinement: _,
         }: StartContext<'_>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
         self.attempts.fetch_add(1, Ordering::SeqCst);
@@ -294,6 +296,7 @@ pub(crate) fn entry_with_env(
         default_cwd: (scope == ConfigScope::User).then(|| PathBuf::from("/home/me/.servo")),
         approved: true,
         fixed: false,
+        outside: true,
     }
 }
 

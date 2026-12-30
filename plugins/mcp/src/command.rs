@@ -76,7 +76,7 @@ enum Unfit {
 ///
 /// The tags are the server's own word, and the protocol calls them hints. They
 /// are enough here because the owner configured the server, or approved it when a
-/// project did, and it already runs outside the sandbox. An `ask` or `deny` entry
+/// project did. An `ask` or `deny` entry
 /// for the tool still holds.
 fn unfit(tool: &Tool) -> Option<Unfit> {
     let tags = tool.annotations.as_ref();
@@ -383,7 +383,7 @@ impl Command for McpCommand {
         CommandSpec::new(name, def.summary(), help)
     }
 
-    /// A program on this machine has it as well, since servers run outside the sandbox.
+    /// A program on this machine can have it as well, and may run already.
     fn has_network(&self) -> bool {
         true
     }

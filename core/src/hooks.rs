@@ -620,6 +620,7 @@ impl HookChain {
             let state = self.inner.state.clone();
             let ctx = HandlerCtx::new(&self.inner.cwd)
                 .with_session(self.inner.session.clone())
+                .with_confinement(self.inner.state.confinement())
                 .with_redactor(Arc::new(move |text: &str| state.redact(text)));
             let timeout = allowed(&*hook, &entry.plugin, &read(&self.inner.timeouts));
             let started = Instant::now();

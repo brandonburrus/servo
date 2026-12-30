@@ -7,6 +7,7 @@ mod changes;
 mod client;
 mod command;
 mod config;
+mod confined;
 mod connection;
 mod error;
 mod given;
