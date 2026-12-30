@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FullOutput } from "../model/output";
 import { useStore } from "../model/store";
+import { ComingText } from "./Coming";
 import { Dialog } from "./Dialog";
 import { FindBar } from "./FindBar";
 import { lightOff, lightUp, rangesIn } from "./found";
@@ -118,7 +119,7 @@ export function FullOutputDialog({ title, facts, from, skipped, close }: {
         }}
       >
         {from.pieces.map((text, at) => <Piece key={at} text={text} at={at} />)}
-        {!from.pieces.length && !from.problem && <span style={{ color: "var(--dim)" }}>{from.next === null ? "It printed nothing" : "Reading…"}</span>}
+        {!from.pieces.length && !from.problem && (from.next === null ? <span style={{ color: "var(--dim)" }}>It printed nothing</span> : <ComingText isCode label="Reading the output" className="skn" />)}
       </div>
       {from.problem ? <Told isError text={from.problem.message} hint={from.problem.hint} />
       : from.next !== null && !from.isReading && from.bytes !== null && (

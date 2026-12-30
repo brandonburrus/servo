@@ -1,0 +1,17 @@
+[package]
+name = "servo-agent-app-terminals"
+version = "0.0.0"
+edition = "2024"
+license = "FSL-1.1-MIT"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+portable-pty = "=0.9.0"
+
+# The tests of the page run it in place of the app, also on Linux.
+[[bin]]
+name = "terminals-for-tests"
+path = "src/for_tests.rs"

@@ -3,7 +3,7 @@
 
 use crate::look::MAIN;
 use std::sync::{Mutex, PoisonError};
-use tauri::{AppHandle, Emitter, Manager, State, Url};
+use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewWindow};
 
 #[derive(Default)]
 pub struct Opened(Mutex<Vec<String>>);
@@ -30,10 +30,16 @@ pub fn hear(app: &AppHandle, urls: &[Url]) {
     let _ = app.emit_to(MAIN, "picked", "opened");
 }
 
-/// The page takes what waits for it.
+/// The page takes what waits for it. The other windows have the same page and get nothing.
 #[tauri::command]
-pub async fn opened(opened: State<'_, Opened>) -> Result<Vec<String>, String> {
-    Ok(opened.take())
+pub async fn opened(
+    window: WebviewWindow,
+    opened: State<'_, Opened>,
+) -> Result<Vec<String>, String> {
+    Ok(match window.label() {
+        MAIN => opened.take(),
+        _ => Vec::new(),
+    })
 }
 
 /// Files are left out, since the app opens none.

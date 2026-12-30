@@ -15,7 +15,7 @@ import affected  # noqa: E402
 
 # A program made of a core and two plugins, as this one is: plugins know the SDK only.
 SDK, CORE, TUI, MCP = (f"servo-agent-{name}" for name in ("sdk", "core", "tui", "plugin-mcp"))
-CLI, E2E = affected.CLI_CRATE, affected.E2E_CRATE
+CLI, E2E, SANDBOX = affected.CLI_CRATE, affected.E2E_CRATE, affected.SANDBOX_CRATE
 
 
 class SelectTest(unittest.TestCase):
@@ -29,14 +29,16 @@ class SelectTest(unittest.TestCase):
                 CORE: self.root / "core",
                 TUI: self.root / "plugins/tui",
                 MCP: self.root / "plugins/mcp",
+                SANDBOX: self.root / "plugins/sandbox",
                 CLI: self.root / "cli",
                 E2E: self.root / "testing/e2e",
             },
             {
-                SDK: {CORE, TUI, MCP, CLI, E2E},
+                SDK: {CORE, TUI, MCP, SANDBOX, CLI, E2E},
                 CORE: {CLI, E2E},
                 TUI: {CLI},
                 MCP: {CLI},
+                SANDBOX: {CLI},
                 CLI: {E2E},
                 E2E: set(),
             },
@@ -50,6 +52,7 @@ class SelectTest(unittest.TestCase):
             "unit": [group["name"] for group in json.loads(planned["unit"])],
             "e2e": json.loads(planned["e2e"]),
             "macos": json.loads(planned["macos"]),
+            "linux_sandbox": json.loads(planned["linux_sandbox"]),
             "lint": json.loads(planned["lint"]),
             "app": json.loads(planned["app"]),
             "floors": planned["floors"],
@@ -78,6 +81,13 @@ class SelectTest(unittest.TestCase):
             ["unit", "cli", "e2e"],
         )
         self.assertEqual(self.plan("cli/src/sandbox/tests.rs")["macos"], ["cli", "e2e"])
+
+    def test_the_linux_sandbox_is_tried_when_it_changes(self) -> None:
+        self.assertTrue(self.plan("plugins/sandbox/src/linux.rs")["linux_sandbox"])
+        self.assertTrue(self.plan("Taskfile.yml")["linux_sandbox"])
+        for path in ("plugins/mcp/src/lib.rs", "cli/src/sandbox/tests.rs", "Cargo.lock"):
+            with self.subTest(path=path):
+                self.assertFalse(self.plan(path)["linux_sandbox"])
 
     def test_macos_is_left_out_when_everything_else_runs(self) -> None:
         self.assertEqual(self.plan("Cargo.lock")["macos"], [])
@@ -109,13 +119,29 @@ class SelectTest(unittest.TestCase):
     def test_the_spec_needs_neither_a_test_nor_lint(self) -> None:
         self.assertEqual(
             self.plan("spec/log.md"),
-            {"unit": [], "e2e": False, "macos": [], "lint": False, "app": False, "floors": ""},
+            {
+                "unit": [],
+                "e2e": False,
+                "macos": [],
+                "linux_sandbox": False,
+                "lint": False,
+                "app": False,
+                "floors": "",
+            },
         )
 
     def test_a_docs_page_runs_only_the_tests_of_what_reads_it(self) -> None:
         self.assertEqual(
             self.plan("docs/content/latest/use/sessions.mdx"),
-            {"unit": ["cli"], "e2e": False, "macos": [], "lint": False, "app": False, "floors": ""},
+            {
+                "unit": ["cli"],
+                "e2e": False,
+                "macos": [],
+                "linux_sandbox": False,
+                "lint": False,
+                "app": False,
+                "floors": "",
+            },
         )
         for page in ("config-json", "models", "terminal"):
             with self.subTest(page=page):

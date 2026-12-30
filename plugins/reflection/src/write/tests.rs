@@ -2,6 +2,8 @@ use super::*;
 
 fn said(memory: Option<&str>) -> Lesson {
     Lesson {
+        known: None,
+        costly: false,
         from: Evidence::Said {
             quotes: vec!["port 8443".to_owned()],
             messages: vec!["staging is on port 8443".to_owned()],
@@ -13,6 +15,8 @@ fn said(memory: Option<&str>) -> Lesson {
 
 fn ran(weakens: Option<&str>) -> Lesson {
     Lesson {
+        known: None,
+        costly: false,
         from: Evidence::Ran {
             failed: "cargo test".to_owned(),
             passed: "KEY=\u{2026} cargo test".to_owned(),
@@ -24,6 +28,8 @@ fn ran(weakens: Option<&str>) -> Lesson {
 
 fn reply() -> Lesson {
     Lesson {
+        known: None,
+        costly: false,
         from: Evidence::Reply(vec!["I was wrong, it is pnpm.".to_owned()]),
         memory: None,
     }

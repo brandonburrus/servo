@@ -1,0 +1,625 @@
+//! What a command can and cannot do under a real bubblewrap. Where there is none these tests
+//! pass without trying, unless `SERVO_TEST_BUBBLEWRAP` says that there has to be one.
+
+use std::ffi::OsStr;
+use std::os::linux::net::SocketAddrExt as _;
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::net::{SocketAddr, UnixListener};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use servo_agent_sdk::{
+    AuditSink, ExecChild, Executor, ExecutorContext, ExecutorFactory as _, ExitStatus, FileAccess,
+    FileRule, NetworkDenial, NetworkMode, NetworkPolicy, PathGlob, PermissionAccess,
+    PermissionVerdict, ReadScope, Signal, SpawnSpec,
+};
+use tokio::io::AsyncReadExt as _;
+
+use super::*;
+
+fn can_run() -> bool {
+    match LinuxExecutorFactory.availability() {
+        Ok(()) => true,
+        Err(error) if std::env::var_os("SERVO_TEST_BUBBLEWRAP").is_some() => {
+            panic!("bubblewrap has to work here: {}", error.message())
+        }
+        Err(_) => false,
+    }
+}
+
+/// A home with a project, a session, and things to protect.
+struct Home {
+    _dir: tempfile::TempDir,
+    _turn: std::fs::File,
+    root: PathBuf,
+}
+
+#[derive(Default)]
+struct Said(Mutex<Vec<String>>);
+
+impl AuditSink for Said {
+    fn record(&self, _denial: &NetworkDenial) {}
+
+    fn warning(&self, message: &str) {
+        self.0.lock().expect("said").push(message.to_owned());
+    }
+}
+
+impl Home {
+    fn new() -> Self {
+        Self::taking(std::fs::File::lock_shared)
+    }
+
+    /// One whose sockets come and go while no other test starts a command, which would fail
+    /// if a socket that it covers went away at that moment.
+    fn with_sockets() -> Self {
+        Self::taking(std::fs::File::lock)
+    }
+
+    fn taking(turn: fn(&std::fs::File) -> std::io::Result<()>) -> Self {
+        let file = std::env::temp_dir().join("servo-linux-sandbox-tests.lock");
+        let file = std::fs::File::create(file).expect("a lock file");
+        turn(&file).expect("a turn");
+        let dir = tempfile::Builder::new()
+            .prefix(".servo-linux-")
+            .tempdir_in(std::env::var_os("HOME").expect("HOME"))
+            .expect("a folder");
+        let root = std::fs::canonicalize(dir.path()).expect("canonical");
+        let home = Self {
+            _dir: dir,
+            _turn: file,
+            root,
+        };
+        for (path, text) in [
+            (".ssh/id_ed25519", "secret key"),
+            (".ssh/id_ed25519.pub", "public key"),
+            (".ssh/config", "Host example"),
+            (".aws/credentials", "secret"),
+            (".bashrc", "mine"),
+            (".agents/servo.json", "{}"),
+            (".servo/config.json", "{}"),
+            (".servo/config.json.lock", ""),
+            (".servo/secrets.json", "secret"),
+            (".servo/run/other", "secret"),
+            (".servo/sessions/other/events.jsonl", "talk"),
+            (".servo/sessions/s/events.jsonl", "talk"),
+            (".servo/sessions/s/lock", ""),
+            ("other/file", "ordinary"),
+            ("work/file", "ordinary"),
+            ("work/sub/file", "ordinary"),
+            ("work/.servo.json", "{}"),
+        ] {
+            home.write(path, text);
+        }
+        std::fs::create_dir_all(home.at(".servo/sessions/s/tmp")).expect("scratch");
+        git(&home.work(), &["init", "-q"]);
+        git(&home.work(), &["add", "file"]);
+        git(&home.work(), &["commit", "-qm", "first"]);
+        home
+    }
+
+    fn at(&self, path: &str) -> PathBuf {
+        self.root.join(path)
+    }
+
+    fn work(&self) -> PathBuf {
+        self.at("work")
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.at(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+        std::fs::write(path, text).expect("file");
+    }
+
+    fn context(&self) -> ExecutorContext {
+        ExecutorContext::new(
+            self.work(),
+            Some(self.root.clone()),
+            Some(self.at(".servo")),
+            None,
+            std::env::temp_dir(),
+        )
+        .with_session_dir(Some(self.at(".servo/sessions/s")))
+        .with_policy(NetworkPolicy::default().with_mode(NetworkMode::Open))
+    }
+
+    fn executor(&self) -> Arc<dyn Executor> {
+        created(&self.context())
+    }
+
+    fn spec(&self, line: &str) -> SpawnSpec {
+        let scratch = self.at(".servo/sessions/s/tmp");
+        SpawnSpec::new("/bin/bash", self.work())
+            .with_args(vec!["-c".to_owned(), line.to_owned()])
+            .with_env(vec![
+                ("HOME".to_owned(), self.root.to_string_lossy().into_owned()),
+                ("PATH".to_owned(), "/usr/local/bin:/usr/bin:/bin".to_owned()),
+                ("TMPDIR".to_owned(), scratch.to_string_lossy().into_owned()),
+                ("GIT_CONFIG_NOSYSTEM".to_owned(), "1".to_owned()),
+            ])
+    }
+}
+
+fn git(folder: &Path, args: &[&str]) {
+    let done = std::process::Command::new("git")
+        .args(["-c", "user.name=a", "-c", "user.email=a@example.com"])
+        .args(args)
+        .current_dir(folder)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .expect("git");
+    assert!(done.status.success(), "{args:?}: {done:?}");
+}
+
+fn created(context: &ExecutorContext) -> Arc<dyn Executor> {
+    let created = LinuxExecutorFactory.create(context);
+    created.unwrap_or_else(|error| panic!("{}", error.message()))
+}
+
+async fn ended(mut child: Box<dyn ExecChild>) -> (ExitStatus, String) {
+    let mut output = String::new();
+    let mut from = child.output();
+    let read = async {
+        let _ = from.read_to_string(&mut output).await;
+    };
+    let limit = Duration::from_secs(20);
+    tokio::time::timeout(limit, read).await.expect("in time");
+    (child.wait().await.expect("status"), output)
+}
+
+async fn run(executor: &Arc<dyn Executor>, spec: SpawnSpec) -> (bool, String) {
+    let child = executor.spawn(spec);
+    let child = child.unwrap_or_else(|error| panic!("{}", error.message()));
+    let (status, output) = ended(child).await;
+    (status.success(), output)
+}
+
+/// A name need not be text for what is in it to be held.
+#[tokio::test]
+async fn a_name_that_is_not_text_is_held_too() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let odd = home.work().join(OsStr::from_bytes(b"odd\xff"));
+    std::fs::create_dir(&odd).expect("folder");
+    std::fs::write(odd.join(".servo.json"), "{}").expect("file");
+    assert_each(
+        &home,
+        &home.executor(),
+        false,
+        &["cd odd* && echo x > .servo.json"],
+    )
+    .await;
+    assert_each(
+        &home,
+        &home.executor(),
+        true,
+        &["cd odd* && echo x > other"],
+    )
+    .await;
+}
+
+/// Run each line under `executor`, and say which did not come out as `works` says.
+async fn assert_each(home: &Home, executor: &Arc<dyn Executor>, works: bool, lines: &[&str]) {
+    let mut wrong = Vec::new();
+    for line in lines {
+        let (ok, output) = run(executor, home.spec(line)).await;
+        if ok != works {
+            wrong.push(format!("{line}\n    {output}"));
+        }
+    }
+    let should = if works { "should work" } else { "should fail" };
+    assert!(wrong.is_empty(), "{should}:\n{}", wrong.join("\n"));
+}
+
+#[tokio::test]
+async fn a_command_works_in_its_project() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let lines = [
+        "echo more >> file && mkdir new && mv file new/file && mv new/file file",
+        "git -c user.name=a -c user.email=a@b.c commit -qam second && git status --short",
+        "git checkout -qb topic && git gc -q",
+        "cat ~/.ssh/config ~/.ssh/id_ed25519.pub ~/.servo/config.json ~/other/file",
+        "cat ~/.servo/sessions/other/events.jsonl",
+        "echo kept > /tmp/note && test -s \"$TMPDIR/note\"",
+        "mktemp && test $(id -u) = $(stat -c %u file)",
+        "echo x > /dev/null && head -c1 /dev/urandom > /dev/null",
+        "ps aux > /dev/null && test -r /proc/self/status",
+        "! command -v ssh || ssh -G example > /dev/null",
+        "(sleep 0.1 & wait) && echo done | cat",
+    ];
+    assert_each(&home, &home.executor(), true, &lines).await;
+}
+
+#[tokio::test]
+async fn a_command_writes_nothing_else() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let lines = [
+        "echo x > ~/new",
+        "echo x >> ~/.bashrc",
+        "echo x > ~/other/file",
+        "echo x > ~/.servo/config.json",
+        "echo x > ~/.servo/sessions/s/events.jsonl",
+        "echo x > ~/.servo/sessions/s/new",
+        "echo x > ~/.agents/servo.json",
+        "mv ~/.servo ~/.old",
+        "mv ~/work ~/moved",
+        "ln ~/other/file linked",
+        "echo x > /usr/new || echo x > /var/tmp/servo-new",
+        // Only asked about, because they are the system's. Root could, without the sandbox.
+        "test -w /proc/sys/kernel/core_pattern",
+        "test -w /proc/sysrq-trigger",
+        "test -w /sys/fs/cgroup",
+        // What git and Servo act on outside.
+        "echo x > .servo.json",
+        "mv .servo.json old",
+        "rm .servo.json",
+        "git config core.fsmonitor x",
+        "echo x > .git/hooks/pre-commit",
+        "mv .git/hooks .git/old",
+        "mv .git .old",
+        "rm -rf .git/config",
+    ];
+    assert_each(&home, &home.executor(), false, &lines).await;
+}
+
+#[tokio::test]
+async fn a_command_reads_no_secret() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let lines = [
+        "cat ~/.ssh/id_ed25519",
+        "ls ~/.ssh",
+        "cat ~/.aws/credentials",
+        "ls ~/.aws",
+        "cat ~/.servo/secrets.json",
+        "ls ~/.servo/run",
+        "cat ~/.servo/config.json.lock",
+        "flock -n ~/.servo/sessions/s/lock true",
+        "chmod 700 ~/.ssh ~/.aws",
+        "umount ~/.ssh || umount -l ~/.aws",
+        "cp -r ~/.ssh copied && cat copied/id_ed25519",
+    ];
+    assert_each(&home, &home.executor(), false, &lines).await;
+}
+
+#[tokio::test]
+async fn a_command_reaches_no_other_program() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::with_sockets();
+    let _named = UnixListener::bind(home.at("other/agent.sock")).expect("socket");
+    let _in_project = UnixListener::bind(home.at("work/agent.sock")).expect("socket");
+    let connect =
+        |to: &str| format!("python3 -c 'import socket,os; socket.socket(1).connect({to})'");
+    let to_home = connect("os.path.expanduser(\"~/other/agent.sock\")");
+    let to_project = connect("\"agent.sock\"");
+    let pid = std::process::id();
+    let seen = format!("kill -0 {pid}");
+    let lines = [
+        to_home.as_str(),
+        to_project.as_str(),
+        &seen,
+        "ls /run/systemd/private /run/dbus /run/user /run/docker.sock",
+        "test $(ls -d /proc/[0-9]* | wc -l) -gt 8",
+        "echo x > /dev/tty",
+        "unshare -Ur true",
+        "python3 -c 'import socket; socket.socket(40, 1)'",
+    ];
+    let executor = home.executor();
+    assert_each(&home, &executor, false, &lines).await;
+    let python = "python3 -c 'import socket; socket.socket(1); socket.socket(2)'";
+    assert_each(&home, &executor, true, &[python]).await;
+}
+
+#[tokio::test]
+async fn a_command_reaches_no_abstract_socket_where_the_kernel_can_refuse_it() {
+    let status = std::fs::read_to_string("/proc/sys/kernel/osrelease").expect("release");
+    let mut parts = status
+        .split('.')
+        .map(|part| part.parse::<u32>().unwrap_or(0));
+    let release = (parts.next(), parts.next());
+    if !can_run() || release < (Some(6), Some(12)) {
+        return;
+    }
+    let home = Home::new();
+    let name = format!("servo-test-{}", std::process::id());
+    let address = SocketAddr::from_abstract_name(&name).expect("address");
+    let _listener = UnixListener::bind_addr(&address).expect("socket");
+    let line = format!("python3 -c 'import socket; socket.socket(1).connect(\"\\0{name}\")'");
+    assert_each(&home, &home.executor(), false, &[&line]).await;
+}
+
+#[tokio::test]
+async fn the_network_is_open_or_gone() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("server");
+    let port = server.local_addr().expect("address").port();
+    let line = format!("exec 3<>/dev/tcp/127.0.0.1/{port}");
+    let open = home.executor();
+    assert_each(&home, &open, true, &[&line]).await;
+    let (offline, _) = run(&open, home.spec(&line).with_offline(true)).await;
+    assert!(!offline);
+
+    let off = NetworkPolicy::default().with_mode(NetworkMode::Off);
+    let off = created(&home.context().with_policy(off));
+    assert_each(&home, &off, false, &[&line]).await;
+    let listening = off.spawn(home.spec("true").with_listen(vec![4000]));
+    assert!(
+        listening
+            .err()
+            .expect("refused")
+            .message()
+            .contains("network is off")
+    );
+}
+
+#[tokio::test]
+async fn a_read_only_session_writes_temporary_files_and_nothing_else() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let executor = created(&home.context().with_read_only(true));
+    let refused = [
+        "echo x > file",
+        "echo x > new",
+        "git commit --allow-empty -m x",
+    ];
+    assert_each(&home, &executor, false, &refused).await;
+    let allowed = [
+        "cat file",
+        "git log",
+        "echo x > /tmp/x",
+        "echo x > $TMPDIR/y",
+    ];
+    assert_each(&home, &executor, true, &allowed).await;
+    let lifted = home
+        .spec("echo x > file")
+        .with_grant(Some(Grant::Unsandboxed));
+    assert!(!run(&executor, lifted).await.0);
+}
+
+#[tokio::test]
+async fn a_linked_worktree_commits_and_leaves_the_other_checkout_alone() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    git(&home.work(), &["worktree", "add", "-q", "../linked"]);
+    let mut context = home.context();
+    context.workspace = home.at("linked");
+    let executor = created(&context);
+    let spec = |line: &str| {
+        let mut spec = home.spec(line);
+        spec.cwd = home.at("linked");
+        spec
+    };
+    let commit = "echo x > new && git add new && \
+                  git -c user.name=a -c user.email=a@b.c commit -qm linked";
+    let (ok, output) = run(&executor, spec(commit)).await;
+    assert!(ok, "{output}");
+    for line in [
+        "echo x > ../work/file",
+        "echo x > ../work/.git/HEAD",
+        "echo x > .git",
+        "git config core.fsmonitor x",
+        "echo x > ../work/.git/worktrees/linked/commondir",
+        "rm -rf ../work/.git/worktrees/linked",
+    ] {
+        let (ok, output) = run(&executor, spec(line)).await;
+        assert!(!ok, "{line}: {output}");
+    }
+}
+
+#[tokio::test]
+async fn a_nested_repository_keeps_its_hooks_and_a_project_that_is_the_home_its_secrets() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    home.write("work/sub/deeper/.servo.json", "{}");
+    git(&home.at("work/sub"), &["init", "-q"]);
+    let nested = [
+        "echo x > sub/.git/hooks/pre-commit",
+        "echo x >> sub/.git/config",
+        "mv sub/.git sub/old",
+        "echo x > sub/deeper/.servo.json",
+    ];
+    assert_each(&home, &home.executor(), false, &nested).await;
+
+    let mut context = home.context();
+    context.workspace = home.root.clone();
+    let executor = created(&context);
+    let refused = [
+        "cat ~/.ssh/id_ed25519",
+        "mv ~/.ssh ~/keys",
+        "echo x > ~/.servo/config.json",
+        "mv ~/.servo ~/old",
+        "echo x > ~/.agents/servo.json",
+        "mv ~/.agents ~/old",
+        "echo x > ~/work/.servo.json",
+    ];
+    assert_each(&home, &executor, false, &refused).await;
+    assert_each(
+        &home,
+        &executor,
+        true,
+        &["echo x > ~/other/file && echo x > /tmp/x"],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn file_rules_hold_but_for_what_was_approved() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    home.write("work/sub/.env", "secret");
+    home.write("work/kept.md", "ordinary");
+    let glob = |text: &str| PathGlob::parse(text).expect("glob");
+    let rules = vec![
+        FileRule::new(
+            glob("**/.env"),
+            PermissionAccess::Read,
+            PermissionVerdict::Ask,
+        ),
+        FileRule::new(
+            glob("kept.md"),
+            PermissionAccess::Write,
+            PermissionVerdict::Deny,
+        ),
+    ];
+    let executor = created(&home.context().with_file_rules(rules));
+    let refused = [
+        "cat sub/.env",
+        "cp -r sub copied && cat copied/.env",
+        "echo x > kept.md",
+    ];
+    assert_each(&home, &executor, false, &refused).await;
+    assert_each(&home, &executor, true, &["cat kept.md sub/file"]).await;
+
+    let approved = FileRule::new(
+        glob("sub/.env"),
+        PermissionAccess::Read,
+        PermissionVerdict::Allow,
+    );
+    let approved = FileAccess::enforced(vec![approved]);
+    let spec = home.spec("cat sub/.env").with_files(approved);
+    assert!(run(&executor, spec).await.0);
+    let spec = home.spec("cat sub/.env && echo x > kept.md");
+    assert!(
+        run(&executor, spec.with_files(FileAccess::Unrestricted))
+            .await
+            .0
+    );
+}
+
+#[test]
+fn a_rule_that_names_too_many_files_stops_the_session() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    for n in 0..=1_000 {
+        home.write(&format!("work/many/{n}"), "");
+    }
+    let rule = FileRule::new(
+        PathGlob::parse("many/**").expect("glob"),
+        PermissionAccess::Read,
+        PermissionVerdict::Deny,
+    );
+    let refused = LinuxExecutorFactory.create(&home.context().with_file_rules(vec![rule]));
+    let message = refused.err().expect("refused").message().to_owned();
+    assert!(message.contains("many/**"), "{message}");
+}
+
+#[tokio::test]
+async fn what_a_command_makes_for_git_or_servo_is_said_once() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    std::fs::remove_file(home.at("work/.servo.json")).expect("removed");
+    let said = Arc::new(Said::default());
+    let sink: Arc<dyn AuditSink> = said.clone();
+    let executor = created(&home.context().with_audit(Some(sink)));
+    run(&executor, home.spec("echo fine > new")).await;
+    assert_eq!(*said.0.lock().expect("said"), Vec::<String>::new());
+    run(
+        &executor,
+        home.spec("echo {} > .servo.json; echo x > .git/commondir"),
+    )
+    .await;
+    run(&executor, home.spec("true")).await;
+    let said = said.0.lock().expect("said").join("\n");
+    assert_eq!(said.matches("work/.servo.json").count(), 1, "{said}");
+    assert_eq!(said.matches("work/.git/commondir").count(), 1, "{said}");
+}
+
+#[tokio::test]
+async fn a_signal_lets_the_command_clean_up_and_a_kill_ends_everything() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let executor = home.executor();
+    let line =
+        "trap 'sleep 0.3; echo cleaned; exit 3' TERM; echo ready; while :; do sleep 0.05; done";
+    let mut child = executor.spawn(home.spec(line)).expect("started");
+    let mut from = child.output();
+    let mut ready = [0; 6];
+    from.read_exact(&mut ready).await.expect("ready");
+    child.signal_group(Signal::Term).expect("sent");
+    let mut rest = String::new();
+    from.read_to_string(&mut rest).await.expect("output");
+    assert!(rest.ends_with("cleaned\n"), "{rest}");
+    assert_eq!(child.wait().await.expect("status").code, Some(3));
+
+    // One that left the group ends too, because its processes are all in one place.
+    let line = "setsid sleep 30 & echo ready; wait";
+    let mut child = executor.spawn(home.spec(line)).expect("started");
+    let mut from = child.output();
+    from.read_exact(&mut ready).await.expect("ready");
+    let handle = child.signal_handle().expect("handle");
+    handle.signal_group(Signal::Kill).expect("sent");
+    let started = Instant::now();
+    // The pipe closes when the last one that holds it has ended.
+    let mut rest = Vec::new();
+    from.read_to_end(&mut rest).await.expect("output");
+    child.wait().await.expect("status");
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn what_a_command_leaves_running_goes_on() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let line = "(sleep 0.5; echo x > late) > /dev/null 2>&1 &";
+    let mut child = home.executor().spawn(home.spec(line)).expect("started");
+    assert!(child.wait().await.expect("status").success());
+    assert!(!home.at("work/late").exists());
+    let started = Instant::now();
+    while !home.at("work/late").exists() {
+        assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[test]
+fn what_it_cannot_hold_is_refused() {
+    let context = ExecutorContext::new("/", None, None, None, "/tmp");
+    let policy = |mode| NetworkPolicy::default().with_mode(mode);
+    for (context, about) in [
+        (
+            context.clone().with_policy(policy(NetworkMode::Allowlist)),
+            "hosts",
+        ),
+        (
+            context.clone().with_reads(ReadScope::Only(Vec::new())),
+            "reads",
+        ),
+    ] {
+        let error = check(&context).expect_err("refused");
+        assert!(error.message().contains(about), "{}", error.message());
+    }
+    assert!(check(&context.with_policy(policy(NetworkMode::Open))).is_ok());
+}

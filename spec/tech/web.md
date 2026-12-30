@@ -338,6 +338,8 @@ On a phone the list and the conversation are two screens:
   that is typed.
 - **It stays in one page.** What is a window of its own in the Mac app lies over the page here, and
   only a link to another website opens a tab.
+- **What only an app on the same computer can do is not offered**: the owner's
+  [terminals](mac-app.md), the item in the menu bar, and the quick window, with their settings.
 - **`Settings` lie over the page**, which goes on under them. They have the pages of the app's window
   and `Browsers`, with the signed-in browsers and a link for another. `Esc`, the button, a click
   beside them, and the browser's Back close them. They are in the address, as `?settings=<page>`, so a

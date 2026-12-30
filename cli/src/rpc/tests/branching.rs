@@ -151,6 +151,11 @@ fn a_session_goes_on_in_a_worktree_with_what_is_not_committed() {
             assert_eq!(there["result"]["linked"], true, "{there}");
             assert_eq!(there["result"]["current"], place["branch"], "{there}");
             assert_eq!(there["result"]["changed"], 2, "{there}");
+            assert_eq!(there["result"]["worktrees"], Value::Null, "{there}");
+            let ask_here = json!({"folder": project});
+            let here = other.call("workspaces.branches", ask_here).await;
+            let trees = json!([{"path": top, "branch": place["branch"]}]);
+            assert_eq!(here["result"]["worktrees"], trees, "{here}");
             let code = refused(&mut other, "sessions.move_to_worktree", ask).await;
             assert_eq!(code, "invalid", "it has one");
         },

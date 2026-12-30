@@ -2,6 +2,8 @@ import type { Given } from "./attach";
 import type { Chromium } from "./browser/views";
 import type { BrowsersHost } from "./browsers";
 import type { Look, LookChange } from "./look";
+import type { PanelHost } from "./quick";
+import type { Shells } from "./terminals";
 
 /**
  * What the page needs from whatever it runs in. The Tauri shell is one, and a page in a browser that
@@ -61,13 +63,17 @@ export interface Host {
   /** Hear whether the window is in front, now and whenever that changes. */
   fronts(heard: (isFront: boolean) => void): void;
   /** The page has something to show, so its window appears. */
-  drawn(): void;
+  drawn(isPainted: boolean): void;
   /** Bring the window to the front. */
   show(): void;
   /** Servo's settings are not what they were, so what shows sessions reads them again. */
   settingsChanged(): void;
   /** The Chromium of the app, where it has one. */
   readonly chromium?: Chromium;
+  /** The menu bar and the panel over other apps, where there are some. */
+  readonly panel?: PanelHost;
+  /** The shells of the owner, where the app runs on their computer. */
+  readonly shells?: Shells;
   /** The page is ready to leave. */
   quit(): void;
 }

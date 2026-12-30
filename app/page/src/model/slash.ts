@@ -2,7 +2,7 @@ import type * as Servo from "servo-protocol";
 import { Problem } from "./server";
 import { Store } from "./store";
 import type { Answering, Asks } from "./undo";
-import { capital } from "./words";
+import { capital, sentence } from "./words";
 
 /** One dialog. The newest one is on top. */
 export type Sheet = { key: number } & (
@@ -142,7 +142,7 @@ export class Slash extends Store {
   }
 
   say(text: string, isWorking = false) {
-    this.said = { name: this.running?.name ?? this.said?.name ?? "", text: capital(text.trim()), isWorking };
+    this.said = { name: this.running?.name ?? this.said?.name ?? "", text: sentence(text.trim()), isWorking };
     this.changed();
   }
   /** Say something in the name of a command that the app does itself. */

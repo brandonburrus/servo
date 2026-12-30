@@ -11,10 +11,10 @@ you run with `!`, whatever program the command starts.
 [Permissions](/docs/use/permissions/) are the separate check that decides whether a
 command starts at all. Allowing a command there never widens the sandbox.
 
-<Callout type="warning" label="macOS only">
-This version of Servo has a sandbox on macOS, where it is on by default. On other
-platforms commands run with your own user permissions, and
-[permission rules](/docs/use/permissions/) are the control you have.
+<Callout type="warning" label="On by default on macOS only">
+The sandbox is on by default on macOS only. On Linux you can
+[turn one on](#use-the-sandbox-on-linux). Without it, commands run with your own user
+permissions, and [permission rules](/docs/use/permissions/) are the control you have.
 </Callout>
 
 ## What a command can reach
@@ -255,6 +255,43 @@ Anything that would weaken your limits stops Servo at startup with an error nami
 file and key. [Project narrowing](/reference/configuration/sandbox-and-permissions/#project-narrowing)
 has the rules for each setting.
 
+## Use the sandbox on Linux
+
+1. Install the package `bubblewrap`, for example with `sudo apt install bubblewrap`.
+2. Set the mode in your user config, `~/.servo/config.json`:
+
+   ```json
+   {
+     "sandbox": { "mode": "linux" }
+   }
+   ```
+
+3. Run `servo sandbox status`. It shows `containment: sandboxed`, or why bubblewrap cannot
+   run.
+
+Commands then get the limits in the table above, with four differences:
+
+- The network is open or `off`. Servo does not start with `allowlist`.
+- A blocked command fails, and Servo does not ask to run it again.
+- `/tmp` is the session's private temporary folder, so a command does not see the files
+  that other programs keep there.
+- A command can make a `.servo.json` or a git hook folder where there was none. Servo shows
+  a warning that names it.
+
+On Ubuntu 24.04, AppArmor also has to let bubblewrap make a sandbox. Save this as
+`/etc/apparmor.d/bwrap`, then run `sudo apparmor_parser -r /etc/apparmor.d/bwrap`:
+
+```text
+abi <abi/4.0>,
+include <tunables/global>
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+```
+
+This lets any program you start use bubblewrap to make a sandbox of its own. In a Docker
+container with the default settings, bubblewrap cannot run.
+
 ## Turn it off
 
 To run commands with no sandbox, set `"sandbox": { "mode": "none" }` in your user
@@ -262,7 +299,8 @@ config. A project file cannot do this.
 
 Without the sandbox, a command can read the environment of your other programs, Servo
 included. Keeping a key out of the command's own environment does not hide it. The same
-goes for a rerun you approve without the sandbox, and for every command outside macOS.
+goes for a rerun you approve without the sandbox, and for every command where the sandbox
+is not on.
 
 ## What the sandbox does not cover
 

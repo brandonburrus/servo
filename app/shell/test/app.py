@@ -8,6 +8,7 @@ Pictures of what went wrong are written to the log, small and as base64, since a
 """
 
 import base64
+import contextlib
 import functools
 import http.server
 import io
@@ -20,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import ApplicationServices as Ax
@@ -113,6 +115,7 @@ def names(of: object) -> list[str]:
 class App:
     def __init__(self, app: Path, home: Path, env: dict[str, str]) -> None:
         self.process = subprocess.Popen([next((app / "Contents/MacOS").iterdir())], env=env, cwd=home)
+        self.env = env
         self.is_process(self.process.pid)
 
     def is_process(self, pid: int) -> None:
@@ -234,14 +237,18 @@ class Steady:
         self.is_over = False
 
     def looks(self) -> None:
+        before = time.monotonic()
         while not self.is_over:
             image = Quartz.CGWindowListCreateImage(self.spot, Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID, Quartz.kCGWindowImageDefault)
             if image is None:
                 continue
-            blue, green, red = bytes(Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image)))[:3]
+            blue, green, red, solid = bytes(Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image)))[:4]
             self.looked += 1
+            now = time.monotonic()
             if not all(low <= it <= high for it, (low, high) in zip((red, green, blue), PAGE_IS, strict=True)):
-                self.missed.append((round(time.monotonic() - CLICKED[0], 3), (red, green, blue)))
+                # A look that is not solid (255) found nothing at all, most likely a fault of the look and not of the app.
+                self.missed.append((round(now - CLICKED[0], 3), (red, green, blue, solid), f"{now - before:.3f} s after the look before"))
+            before = now
 
     def __enter__(self) -> None:
         self.thread = threading.Thread(target=self.looks)
@@ -381,8 +388,41 @@ def goes_through(app: App, theme: str, address: str) -> None:
     seen(says("and comes back with it"), lambda count, at: count > 40_000 and is_about(at, page))
 
 
-def opens_folders(app: Path, running: App, home: Path, env: dict[str, str]) -> None:
+@contextlib.contextmanager
+def runs(app: Path, look: dict[str, object], replies: list[object]) -> Iterator[tuple[App, Path]]:
+    """The app in a home of its own with one project, and a model that answers with `replies`."""
+    here = Path(__file__).resolve().parent
+    home = Path(os.path.realpath(tempfile.mkdtemp(prefix="servo-", dir="/tmp")))
+    project, kept = home / "work", home / "Library/Application Support/dev.getservo.mac"
+    for it in (project, kept, home / ".servo"):
+        it.mkdir(parents=True)
+    give_a_keychain(home)
+    (home / ".servo/config.json").write_text(json.dumps({"sandbox": {"mode": "none"}, "permissions": {"mode": "all"}}))
+    (kept / "workspaces.json").write_text(json.dumps({"roots": [str(project)]}))
+    (kept / "look.json").write_text(json.dumps(look))
+    script = home / "script.json"
+    script.write_text(json.dumps(replies))
+    model = subprocess.Popen(
+        [sys.executable, here.parents[1] / "page/test/model.py", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    )
+    assert model.stdout
+    port = model.stdout.readline().strip()
+    env = {
+        **os.environ, "HOME": str(home), "SERVO_MODEL": "mock/scenario", "SERVO_BASE_URL": f"http://127.0.0.1:{port}/v1",
+        "SERVO_API_KEY_ENV": "MOCK_API_KEY", "MOCK_API_KEY": "scenario-key", "SERVO_MODELS_DEV_URL": "",
+    }
+    running = App(app, home, env)
+    try:
+        yield running, home
+    finally:
+        running.end()
+        subprocess.run([app / "Contents/Helpers/servo", "session", "stop", "--all"], env=env, stdout=subprocess.DEVNULL)
+        model.terminate()
+
+
+def opens_folders(app: Path, running: App, home: Path) -> None:
     """What `servo app` does with the app that runs, and what macOS then does with one that does not."""
+    env = running.env
     folders = [home / "one", home / "two"]
     for it in folders:
         it.mkdir()
@@ -416,39 +456,14 @@ def main() -> None:
     app = Path(sys.argv[1]).resolve()
     site = Server(("127.0.0.1", 0), Site)
     threading.Thread(target=site.serve_forever, daemon=True).start()
-    here = Path(__file__).resolve().parent
     # macOS checks all of a new app when it is first used, which takes a minute here and is not what is looked at.
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
     for theme in ("dark", "light"):
-        home = Path(os.path.realpath(tempfile.mkdtemp(prefix="servo-", dir="/tmp")))
-        project, kept = home / "work", home / "Library/Application Support/dev.getservo.mac"
-        for it in (project, kept, home / ".servo"):
-            it.mkdir(parents=True)
-        give_a_keychain(home)
-        (home / ".servo/config.json").write_text(json.dumps({"sandbox": {"mode": "none"}, "permissions": {"mode": "all"}}))
-        (kept / "workspaces.json").write_text(json.dumps({"roots": [str(project)]}))
-        (kept / "look.json").write_text(json.dumps({"theme": theme}))
-        script = home / "script.json"
-        script.write_text(json.dumps([{"text": "Hi there"}]))
-        model = subprocess.Popen(
-            [sys.executable, here.parents[1] / "page/test/model.py", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
-        )
-        assert model.stdout
-        port = model.stdout.readline().strip()
-        env = {
-            **os.environ, "HOME": str(home), "SERVO_MODEL": "mock/scenario", "SERVO_BASE_URL": f"http://127.0.0.1:{port}/v1",
-            "SERVO_API_KEY_ENV": "MOCK_API_KEY", "MOCK_API_KEY": "scenario-key", "SERVO_MODELS_DEV_URL": "",
-        }
-        running = App(app, home, env)
-        try:
+        with runs(app, {"theme": theme}, [{"text": "Hi there"}]) as (running, home):
             goes_through(running, theme, f"localhost:{site.server_port}/")
             check(f"{theme}: the app still runs", running.process.poll() is None)
             if theme == "light":
-                opens_folders(app, running, home, env)
-        finally:
-            running.end()
-            subprocess.run([app / "Contents/Helpers/servo", "session", "stop", "--all"], env=env, stdout=subprocess.DEVNULL)
-            model.terminate()
+                opens_folders(app, running, home)
     if FAILED:
         sys.exit(f"{len(FAILED)} did not hold")
 

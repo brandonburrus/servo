@@ -1126,6 +1126,9 @@ const SANDBOX: Node = Node::Object(&[
             "Executor id registered by an enabled plugin factory. `none` runs commands \
              unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt \
              profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. \
+             `linux` runs them under bubblewrap; it is available only on Linux where \
+             bubblewrap is installed and can start, and does not take \
+             the network mode `allowlist`. \
              An unknown or unavailable id is validated after plugins load and is an error \
              naming the key and registered executors.",
         ),

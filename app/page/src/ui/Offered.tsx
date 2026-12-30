@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import type { Finder, Offer, Offers, Source } from "../model/offers";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { ComingRows } from "./Coming";
 
 /**
  * The list that slides out from behind the top edge of the message field. The field itself never changes. It
@@ -45,7 +46,7 @@ export function Offered({ finder }: { finder: Finder }) {
                 take={() => finder.take(n)}
               />
             ))}
-            {shown && !shown.offers.rows.length && <p className="lno">{shown.offers.none}</p>}
+            {shown && !shown.offers.rows.length && (shown.offers.isComing ? <ComingRows label={shown.offers.none} as="lrow" icon={16} rows={[120, 164, 96]} /> : <p className="lno">{shown.offers.none}</p>)}
           </div>
         </div>
       </div>

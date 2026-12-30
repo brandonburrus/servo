@@ -19,6 +19,7 @@ use std::{
 use tauri::{
     AppHandle, Emitter, LogicalPosition, Manager, Theme, TitleBarStyle, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
+    utils::config::BackgroundThrottlingPolicy,
     window::{Effect, EffectState, EffectsBuilder},
 };
 use tauri_plugin_liquid_glass::{LiquidGlassConfig, LiquidGlassExt};
@@ -39,8 +40,9 @@ const LEAST_BLUR: f64 = 0.06;
 /// How far the windows can be zoomed. The page has the steps between.
 const ZOOM: (f64, f64) = (0.75, 2.0);
 
-/// How long a window waits for its page to draw.
-const DRAWS: Duration = Duration::from_secs(2);
+/// How long a window waits for its page to draw. The page itself opens it sooner, also when it has nothing yet.
+/// This is for one that never does.
+const DRAWS: Duration = Duration::from_secs(5);
 
 /// The names of the windows.
 pub const MAIN: &str = "main";
@@ -122,7 +124,7 @@ impl Look {
     }
 
     /// How large everything in a window is, beside what it is by itself.
-    fn zoom(&self) -> f64 {
+    pub fn zoom(&self) -> f64 {
         let zoom = self.page.get("zoom").and_then(Value::as_f64);
         zoom.unwrap_or(1.0).clamp(ZOOM.0, ZOOM.1)
     }
@@ -249,6 +251,7 @@ pub fn change(app: &AppHandle, change: Map<String, Value>) -> Result<(), String>
         new.color(app);
     }
     app.state::<Marks>().set(&new);
+    crate::quick::follow(app, &new);
     new.save(app);
     app.emit("look", new).map_err(|error| error.to_string())
 }
@@ -267,6 +270,9 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .traffic_light_position(BUTTONS)
         .transparent(true)
         .visible(false)
+        // Notifications and the menu bar come from this page, also while its window is closed. macOS would
+        // stop its timers some minutes after that.
+        .background_throttling(BackgroundThrottlingPolicy::Disabled)
         // The page is its own and never leaves for another one.
         .on_navigation(|url| url.scheme() == "tauri")
         .build()?;
@@ -274,36 +280,50 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     Ok(window)
 }
 
-/// The window's `NSWindow`, on the main thread.
-fn main_window(main: MainThreadMarker) -> Option<Retained<NSWindow>> {
-    let windows = NSApplication::sharedApplication(main).windows();
-    windows.iter().find(|it| it.title().to_string() == TITLE)
+/// The `NSWindow` with this title, on the main thread.
+fn native(title: &str) -> Option<Retained<NSWindow>> {
+    let windows = NSApplication::sharedApplication(MainThreadMarker::new()?).windows();
+    windows.iter().find(|it| it.title().to_string() == title)
 }
 
-/// Show a window for the first time, once its page has something to show or takes too long for that.
+fn title(label: &str) -> &'static str {
+    if label == MAIN { TITLE } else { SETTINGS_TITLE }
+}
+
+/// Nobody sees a window that is as faint as this, but macOS counts it as one on the screen, so its page is painted.
+const FAINT: f64 = 0.01;
+
+/// Put a window on the screen for the first time, once its page has something to show or takes too long for
+/// that. WebKit paints nothing while a window is hidden, so it is faint until [`reveal`].
 pub fn open(window: &WebviewWindow) -> tauri::Result<()> {
-    if window.label() != MAIN {
-        if !window.is_visible()? {
-            window.show()?;
-            window.set_focus()?;
-        }
-        return Ok(());
-    }
     static IS_OPEN: AtomicBool = AtomicBool::new(false);
-    if IS_OPEN.swap(true, Ordering::Relaxed) {
+    let is_main = window.label() == MAIN;
+    if (is_main && IS_OPEN.swap(true, Ordering::Relaxed)) || (!is_main && window.is_visible()?) {
         return Ok(());
     }
-    let app = window.app_handle().clone();
+    let it = window.clone();
     window.run_on_main_thread(move || {
-        // It gets its size while it is hidden, since macOS would show how it grows. Its button brings back
-        // the size it was made with.
-        if let Some(window) = MainThreadMarker::new().and_then(main_window)
-            && !window.setFrameUsingName(&NSString::from_str(MAIN))
-            && !window.isZoomed()
-        {
-            window.zoom(None);
+        if let Some(window) = native(title(it.label())) {
+            window.setAlphaValue(FAINT);
+            // It gets its size while it is hidden, since macOS would show how it grows. Its button brings
+            // back the size it was made with.
+            if is_main && !window.setFrameUsingName(&NSString::from_str(MAIN)) && !window.isZoomed()
+            {
+                window.zoom(None);
+            }
         }
-        front(&app);
+        let _ = it.show();
+        let _ = it.set_focus();
+    })
+}
+
+/// Have a window that is on the screen seen, once its page is painted.
+pub fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
+    let label = window.label().to_owned();
+    window.run_on_main_thread(move || {
+        if let Some(window) = native(title(&label)) {
+            window.setAlphaValue(1.0);
+        }
     })
 }
 
@@ -313,6 +333,7 @@ fn open_anyway(window: &WebviewWindow) {
     std::thread::spawn(move || {
         std::thread::sleep(DRAWS);
         let _ = open(&window);
+        let _ = reveal(&window);
     });
 }
 
@@ -323,7 +344,7 @@ pub fn remember(app: &AppHandle) -> tauri::Result<()> {
         let Some(main) = MainThreadMarker::new() else {
             return;
         };
-        let Some(window) = main_window(main) else {
+        let Some(window) = native(TITLE) else {
             return;
         };
         if !window.isVisible() || window.styleMask().contains(NSWindowStyleMask::FullScreen) {

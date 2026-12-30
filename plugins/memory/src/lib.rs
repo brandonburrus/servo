@@ -139,12 +139,12 @@ impl OpeningText for Opening {
             let store = &memory.store;
             let entries = store.all().ok()?;
             let uses = store.uses().unwrap_or_default();
-            let (text, listed) = choose::opening(&entries, &uses, store::now())?;
-            memory
-                .sessions
-                .saw(session.as_ref(), listed.iter().copied());
+            let opening = choose::opening(&entries, &uses, store::now());
+            let (text, listed) = opening.unzip();
+            let listed = listed.unwrap_or_default();
+            memory.sessions.started(session.as_ref(), &entries, &listed);
             let _ = store.use_now(listed.iter().map(|entry| &entry.key), false);
-            Some(text)
+            text
         });
         read.await.ok().flatten()
     }

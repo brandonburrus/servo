@@ -7,7 +7,7 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
   the only place that reaches outside of the page. `servo web` packs the same page with another `Host`, `web.ts`
   ([spec](../spec/tech/web.md)). What only a browser has begins in `src/web.tsx`. `host.isAway` is true there: hide what needs the Mac that the owner sits at.
 - `shell/`: Rust. The windows, the menu bar, and a `servo rpc` process for each window. A Cargo workspace of its own. `src/browser` puts Chromium into the window, and `page/src/model/browser` has all that the
-  [browser](../spec/tech/browser.md) decides.
+  [browser](../spec/tech/browser.md) decides. `terminals/` is a crate of its own that runs the owner's shells and needs no Mac to be tested.
 
 ## Constraints
 
@@ -17,14 +17,25 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 - **A reply is untrusted text.** `page/src/model/html.ts` lists the HTML tags that are drawn, and only the attributes in
   `Tag` go on. Never set HTML from a string.
   The SVG of a diagram goes through `page/src/model/drawing.ts`, which lists the elements, attributes, and styles that are drawn.
-- **A command that the page may call is named in `shell/build.rs` and in `shell/capabilities/main.json`.**
+- **What a terminal shows is untrusted too.** `page/src/ui/screen.ts` is the only file that knows `ghostty-web`. A new version needs a look at the internals
+  that it reaches into (`hidesAnchors` and `sharpens`), and a run of `page/e2e/terminal.test.ts`.
+- **A command that the page may call is named in `shell/build.rs` and in `shell/capabilities/main.json`, or in `quick.json` for the panel over other apps.**
 - **Nothing may flicker or jump.** A row keeps its identity while it changes, what is above the view keeps its place, and
   sending a message does not scroll.
+- **The panel over other apps has no `servo rpc`.** It holds the quick window and the menu of the item in the menu bar (`ui/Quick.tsx`, `shell/src/quick.rs`). The main window's page
+  knows and does all of it (`model/quick.ts`), so that page has to go on while its window is closed.
+
+- **Each text that stands by itself begins with a capital**: a label, a message, a hint, an error. Servo's own texts often begin small, because the terminal puts them
+  into a line, so they go through `sentence` or `told` in `page/src/model/words.ts`, and `Problem` does it by itself. Names stay as they are. `screens.test.ts` finds
+  what begins small.
+- **A warning or an error has an icon**, `triangle-alert`, and no dot.
+- **A spinner says that a session works, and never that something loads.** What loads has its shape from `page/src/ui/Coming.tsx`, `?wait=<call>` keeps a scene waiting for that
+  call, and `parts.test.ts` lists the files that may draw a spinner.
 
 ## Working on it
 
 - A setting is a row in `page/src/model/pages.ts`. One of the app alone goes into `Look` in `model/look.ts`, which the shell keeps in `look.json` for all windows.
-- `npm run dev` in `page/` opens it without Servo, and `?settings=<page>` the settings. `?scene=<name>` picks one of `src/host/scene-data.ts`, such as `gfm`.
+- `npm run dev` in `page/` opens it without Servo, `?settings=<page>` the settings, and `?quick=quick` or `?quick=menu` the panel over other apps. `?scene=<name>` picks one of `src/host/scene-data.ts`, such as `gfm`.
 - `task mac:test` runs every check. `task mac:build` puts `Servo.app` under `shell/target/release/bundle/macos/`.
 - `task mac:e2e` uses the built page in WebKit on Linux with real clicks and keys, against a real `servo rpc` (`page/e2e/`). A failed test leaves a picture in
   `page/e2e/failed/`. A bug that the owner found gets a test there. `screens.test.ts` measures whether icons and words in a line are level, whether buttons side by

@@ -4,6 +4,7 @@ import { type Line, type Look, groupsOf, hasMore, keyOf, lineOf, listOf } from "
 import { spelled } from "../model/seen";
 import type { SheetOf, Slash } from "../model/slash";
 import { capital } from "../model/words";
+import { ComingText } from "./Coming";
 import { Dialog } from "./Dialog";
 import { Icon, Ui } from "./icons";
 import { Cell, Leads, PageParts } from "./PageParts";
@@ -262,7 +263,7 @@ function Inside({ slash, page, line, sheet, pick, goTo, act }: {
         </div>
       )}
       {row.title && row.title !== line.text && row.title !== row.name && <h3 className="phead">{spelled(row.title)}</h3>}
-      {now && (parts ? <PageParts parts={parts} /> : <p className="pnote">Reading</p>)}
+      {now && (parts ? <PageParts parts={parts} /> : <ComingText label="Reading" lines={3} className="skn" />)}
       <span ref={end} style={{ display: "block", height: 1 }} />
       {actions.length > 0 && (
         <div className="mac">
