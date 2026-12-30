@@ -1,9 +1,10 @@
 import type * as Servo from "servo-protocol";
 import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
-import type { Conversation, ToFix } from "../model/conversation";
+import type { Conversation } from "../model/conversation";
 import { excerptOf } from "../model/diff";
 import type { Host } from "../model/host";
 import type { Place } from "../model/place";
+import type { Request } from "../model/fixes";
 import {
   type Gate, type Happened, type Part, type PullMark, type Pulls as Repository, type Thread, activityOf, checkTone, checksSay, countOf, gatesOf, isOpen, lineOf, lookOf, named,
   peopleOf, plural, threadsOf, timeOf, toneOf,
@@ -285,11 +286,11 @@ function Merging({ at, pull, me, isOwn, fix }: Shown) {
     if (gate.tone === "ok") return null;
     if (gate.id === "checks") {
       const failed = pull.checks.filter((it) => it.state === "failed");
-      return failed.length > 0 && fix ? <AskToFix at={at} ask={askToMend(failed)} />
+      return failed.length > 0 && fix ? <AskToFix at={at} ask={askToMend(number, failed)} />
       : <button type="button" className="tx" onClick={() => at.pulls.toPart("checks")}>Show</button>;
     }
     return gate.id === "state" && pull.conflicts && gate.tone === "bad" && fix
-      ? <AskToFix at={at} ask={{ words: `Settle the conflicts of #${number} with its base branch.`, remarks: [] }} /> : null;
+      ? <AskToFix at={at} ask={{ pull: number, all: [{ is: "conflicts", base: pull.summary.base }] }} /> : null;
   };
   return (
     <section className="pcard mbox" aria-label="Ready to merge?">
@@ -314,11 +315,10 @@ function Merging({ at, pull, me, isOwn, fix }: Shown) {
   );
 }
 
-/** The name of a check is chosen by whoever set it up, so it stands in quotes, on one line. */
-const askToMend = (failed: Servo.PullCheck[]): ToFix => {
-  const names = failed.slice(0, 5).map((it) => `“${spelled(it.name).replace(/[“”\n]/g, "").slice(0, 80)}”`);
-  return { remarks: [], words: names.length === 1 ? `Fix the failing check ${names[0]}.` : `Fix the failing checks ${names.join(", ")}${failed.length > 5 ? ` and ${failed.length - 5} more` : ""}.` };
-};
+/** The request about checks that failed. */
+const askToMend = (pull: number, failed: Servo.PullCheck[]): Request => ({
+  pull, all: failed.map((it) => ({ is: "check", name: it.name, ...(lasted(it) ? { took: lasted(it) } : {}) })),
+});
 
 function Activity(it: Shown) {
   const { at, pull } = it;
@@ -446,7 +446,7 @@ function Checks({ at, pull, fix }: Shown) {
                 <div key={n} className="prc">
                   <Stands is={checkTone(it.state)} /><span className="cut" title={spelled(it.name)}>{spelled(it.name)}</span>
                   <span className="cut sm2" style={{ flex: 1 }}>{it.state === "running" && lasted(it) ? `for ${lasted(it)}` : lasted(it)}</span>
-                  {it.state === "failed" && fix && <AskToFix at={at} ask={askToMend([it])} />}
+                  {it.state === "failed" && fix && <AskToFix at={at} ask={askToMend(summary.number, [it])} />}
                   {url && <button type="button" className="ib sm" aria-label={`Open ${spelled(it.name)} in the browser`} title={url} onClick={() => open(url)}><Icon of="OUT" /></button>}
                 </div>
               );

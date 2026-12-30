@@ -13,6 +13,7 @@ import type { Place } from "../model/place";
 import { firstNewer } from "../model/rows";
 import { spelled } from "../model/seen";
 import { Problem } from "../model/server";
+import type { Request } from "../model/fixes";
 import { useStore } from "../model/store";
 import { isShell } from "../model/typed";
 import * as Words from "../model/words";
@@ -20,6 +21,7 @@ import { twins } from "../design/orbit.js";
 import { AgentsButton } from "./Agents";
 import { AskCard, NeedCard } from "./Cards";
 import { AttachedRow } from "./Attached";
+import { FixCard, FixWaits } from "./FixCard";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
 import { SaidText, Tip } from "./Mention";
@@ -81,12 +83,13 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
           {crash && <Notice problem={crash} act="Open again" press={() => home.again()} />}
           {home !== at && home.notice && <Notice problem={home.notice} act="Close" press={() => home.say(null)} />}
           {at.notice && <Notice problem={at.notice} act="Close" press={() => at.say(null)} />}
-          {!at.inside && at.unsent.map((it) => <Waiting key={it.id} at={at} what="Not sent" text={it.text} act="Send" press={() => at.sendUnsent(it.id)} />)}
+          {!at.inside && at.unsent.map((it) => <Waiting key={it.id} at={at} what="Not sent" text={it.text} request={at.requestOf(it.id)} act="Send" press={() => at.sendUnsent(it.id)} />)}
           {[
-            ...at.queue.map((it) => (
-              <Waiting key={it.id} at={at} what={it.steering ? "Now" : "Next"} text={it.text} names={at.namedByWaiting(it)} {...(at.inside ? {} : { act: "Take back", press: () => at.takeBack(it.id) })} />
+            ...at.queue.filter((it) => it.id !== at.joining?.id).map((it) => (
+              <Waiting key={it.id} at={at} what={it.steering ? "Now" : "Next"} text={it.text} names={at.namedByWaiting(it)} request={at.requestOf(it.id)} {...(at.inside ? {} : { act: "Take back", press: () => at.takeBack(it.id) })} />
             )),
-            ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} at={at} what={it.waits} text={it.text} names={saidIn(it.text, it.files)} />] : [])),
+            ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} at={at} what={it.waits} text={it.text} names={saidIn(it.text, it.files)} request={at.requestOf(it.id)} />] : [])),
+            ...(at.joining ? [<Waiting key="joining" at={at} what="Next" text="" request={at.joining.request} />] : []),
           ]}
           {at.isBlank && (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16, paddingBottom: 26 }}>
@@ -156,10 +159,10 @@ function SaidLine({ at }: { at: Conversation }) {
   );
 }
 
-const Waiting = ({ at, what, text, names = [], act, press }: { at: Conversation; what: string; text: string; names?: Said[]; act?: string; press?: () => void }) => (
+const Waiting = ({ at, what, text, names = [], request, act, press }: { at: Conversation; what: string; text: string; names?: Said[]; request?: Request | null; act?: string; press?: () => void }) => (
   <div className="waits" style={{ display: "flex", alignItems: "center", gap: 9, margin: "0 0 8px", padding: "4px 8px 4px 14px", borderRadius: 14, fontSize: 13, lineHeight: "26px" }}>
     <span style={{ color: "var(--need)", fontWeight: 600 }}>{what}</span>
-    <span className="cut" style={{ flex: 1 }} title={text}><SaidText text={text} names={names} open={(it) => at.opens(it)} /></span>
+    {request ? <FixWaits request={request} /> : <span className="cut" style={{ flex: 1 }} title={text}><SaidText text={text} names={names} open={(it) => at.opens(it)} /></span>}
     {act && <button type="button" className="tx" onClick={press}>{act}</button>}
   </div>
 );
@@ -237,7 +240,10 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
               ? [<div key="since" className="since" role="separator"><span>New since {since!.time}</span></div>, view]
               : [view];
           })}
-          {begins.map((it) => <Message key={it.id} text={it.text} sent={it.files} open={(one) => at.opens(one)} nameOf={(tag) => at.markedAs(tag)} />)}
+          {begins.map((it) => {
+            const request = at.requestOf(it.id);
+            return request ? <FixCard key={it.id} request={request} at={at} /> : <Message key={it.id} text={it.text} sent={it.files} open={(one) => at.opens(one)} nameOf={(tag) => at.markedAs(tag)} />;
+          })}
         </div>
         <div className="past" aria-hidden />
       </div>

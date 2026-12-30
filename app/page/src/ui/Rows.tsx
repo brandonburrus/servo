@@ -13,6 +13,7 @@ import { output, spelled } from "../model/seen";
 import { type Part, clock, ended, took } from "../model/words";
 import { Picture, StoredPicture } from "./Attached";
 import { FullOutputDialog } from "./FullOutputDialog";
+import { FixCard } from "./FixCard";
 import { Icon, Ui, WorkIcon } from "./icons";
 import { SaidText } from "./Mention";
 import { Grow, Pane, useCopy } from "./Parts";
@@ -350,7 +351,12 @@ export const RowView = memo(
     const { block } = row;
     const isLive = block.state === "live";
     switch (block.kind) {
-      case "user": return <Message text={typedIn(block.message)} open={(it) => at.opens(it)} nameOf={(tag) => at.markedAs(tag, row.order)} block={beside ? { ...block, beside } : block} order={block.order} pictures={at.pictures} undo={canUndo ? () => at.openUndo(block.message) : undefined} />;
+      case "user": {
+        const request = at.requestOf(block.queue_id, row.order);
+        const undo = canUndo ? () => at.openUndo(block.message) : undefined;
+        if (request) return <FixCard request={request} at={at} order={block.order} undo={undo} />;
+        return <Message text={typedIn(block.message)} open={(it) => at.opens(it)} nameOf={(tag) => at.markedAs(tag, row.order)} block={beside ? { ...block, beside } : block} order={block.order} pictures={at.pictures} undo={undo} />;
+      }
       case "reply":
         return (
           <>
@@ -382,6 +388,7 @@ export const RowView = memo(
       case "outside": {
         // What a terminal showed, or a page says about its annotations, which the message before it names already.
         if (block.kind === "outside" && at.isBeside(row.order) && (isTerminal(block.from) || (block.from === FROM && readBeside(block.message)))) return null;
+        if (isRemark(block) && at.isOfRequest(row.order)) return null;
         if (isLive && !(block.kind === "command" && block.ran === "job")) return <Live row={row} at={at} />;
         const can = opens(block);
         const line = isRemark(block) ? null : firstLine(block);

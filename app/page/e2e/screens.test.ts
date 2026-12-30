@@ -245,7 +245,7 @@ test("the pull requests, in every part", async () => {
   await isLevel("a comment beside two columns");
 });
 
-test("asking to fix a comment sends it at once, without its words, and what is typed stays", async () => {
+test("asking to fix a comment sends it at once as a card, and what is typed stays", async () => {
   await open("scene=reading&github=servo");
   await click('[aria-label="Message"]');
   await page.type("half a thought");
@@ -260,11 +260,34 @@ test("asking to fix a comment sends it at once, without its words, and what is t
   }));
   const { field, log, asked } = await now();
   expect(field).toBe("half a thought");
-  expect(log).toContain("Fix what was said in the review of #412:");
+  expect(log).toContain("Fix a review comment");
+  expect(log).toContain("#412");
   expect(log).toContain("limit.rs:24");
-  expect(log).not.toContain("bursts");
   expect(asked).toEqual(["Asked"]);
   await isLevel("a request that was sent");
+  await click(".fxr");
+  await isLevel("the comment that it is about");
+  expect(await page.run(() => document.querySelector(".ptab.on")!.textContent)).toContain("Files changed");
+});
+
+test("requests during a turn wait as one line, and taking it back brings the buttons back", async () => {
+  await open("scene=working&github=servo");
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg", "Pull requests");
+  const lines = () => page.run(() => [...document.querySelectorAll<HTMLElement>(".waits:has(.fxq)")].map((it) => it.innerText.replace(/\s+/g, " ").trim()));
+  await click(".rvf .tx", "Ask to fix");
+  await wait(200);
+  expect(await lines()).toEqual(["Next Fix a review comment #412 Take back"]);
+  await click(".ptab", "Checks");
+  await click("aside button", "Ask to fix");
+  await wait(200);
+  expect(await lines()).toEqual(["Next Fix a review comment and a failed check #412 Take back"]);
+  await isLevel("a request that waits");
+  await click(".waits:has(.fxq) .tx", "Take back");
+  await wait(200);
+  expect(await lines()).toEqual([]);
+  expect(await page.run(() => [...document.querySelectorAll<HTMLButtonElement>("aside button:disabled")].map((it) => it.innerText))).toEqual([]);
 });
 
 test("where the sidebar and the menus name a pull request", async () => {

@@ -114,13 +114,25 @@ export class SceneHost implements Host {
       }
       default: {
         const name = method.replace(/^session\./, "");
-        const given = ((params as { params?: object }).params ?? params) as { name?: string; path?: string; branch?: string };
+        const given = ((params as { params?: object }).params ?? params) as { name?: string; path?: string; branch?: string; send_id?: string; queue_id?: string; text?: string };
+        const waits = scene.isWorking && this.waits(name, given);
+        if (waits) return waits;
         if (name === "slash.run") this.isUndoing = given.name === "undo";
         return this.tree(method, given) ?? files(method, given) ?? (this.isUndoing || name.startsWith("changes") ? this.changes : this.commands)(name, given);
       }
     }
   }
   private isUndoing = false;
+  private queue: Servo.QueuedInput[] | null = null;
+  /** During a turn, what is sent waits. */
+  private waits(name: string, { send_id, queue_id, text = "" }: { send_id?: string; queue_id?: string; text?: string }) {
+    const queue = (this.queue ??= this.scene.queue ?? []);
+    if (name === "send") this.queue = [...queue, { id: send_id!, text, turn_id: "t" }];
+    else if (name === "queue.take") this.queue = queue.filter((it) => it.id !== queue_id);
+    else return null;
+    this.tell("view.queue", { queue: this.queue } satisfies Servo.ViewQueue);
+    return name === "send" ? {} : { ...queue.find((it) => it.id === queue_id) };
+  }
   private get tree() {
     return (this.madeTree ??= tree(ROWS.find((it) => it.id === this.scene.session)?.branch ?? null, this.at.has("linked"), this.at.has("meanwhile")));
   }
