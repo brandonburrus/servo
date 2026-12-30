@@ -1,0 +1,37 @@
+WEBVTT
+
+00:00.400 --> 00:02.030
+Some commands take a while.
+
+00:02.030 --> 00:03.790
+You don't have to sit and wait for them.
+
+00:04.440 --> 00:06.850
+Ask Servo to run it in the background,
+
+00:06.850 --> 00:08.631
+and to do something else in the meantime.
+
+00:09.030 --> 00:11.040
+Say what should happen at the end, too.
+
+00:11.040 --> 00:12.881
+When it finishes, fix what fails.
+
+00:15.730 --> 00:19.243
+Then Servo picks it up by itself, as soon as the tests are done.
+
+00:21.430 --> 00:23.580
+It's great for a dev server, too.
+
+00:23.580 --> 00:26.056
+It stays up, while Servo changes the code.
+
+00:27.230 --> 00:31.229
+Type /jobs to see what's running, read the output, or stop one.
+
+00:32.030 --> 00:34.080
+Jobs keep going when you detach.
+
+00:34.080 --> 00:35.643
+They stop when the session ends.

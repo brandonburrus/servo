@@ -1,0 +1,40 @@
+WEBVTT
+
+00:00.400 --> 00:01.550
+Tired of typing "go on"?
+
+00:01.550 --> 00:05.916
+Tell Servo where you want to end up, and it keeps going until it's there.
+
+00:06.420 --> 00:09.010
+Type /goal, and what has to be true.
+
+00:09.010 --> 00:13.503
+For example: all tests pass, and the changelog has an entry for the new flag.
+
+00:14.200 --> 00:15.650
+Pick something you can check.
+
+00:15.650 --> 00:17.460
+"Make the code better" is too vague.
+
+00:17.960 --> 00:21.310
+When the model says it's done, Servo takes a second look.
+
+00:21.310 --> 00:23.658
+If something is missing, the work goes on.
+
+00:24.260 --> 00:27.350
+For the best proof, add a command that has to succeed.
+
+00:27.350 --> 00:29.645
+Type /goal on its own, and fill it in.
+
+00:30.160 --> 00:31.750
+Every goal has a limit.
+
+00:31.750 --> 00:35.112
+Unless you change it, that's five dollars, or fifty turns.
+
+00:35.810 --> 00:38.014
+And when it's all true, you get the good news.

@@ -1,0 +1,46 @@
+WEBVTT
+
+00:00.400 --> 00:02.530
+Got a job that splits into parts?
+
+00:02.530 --> 00:05.662
+Servo can hand them to agents, and they run in parallel.
+
+00:06.310 --> 00:07.780
+Just say how to split it.
+
+00:07.780 --> 00:10.300
+Review the parser and the lexer for bugs.
+
+00:10.300 --> 00:11.778
+Use one agent for each.
+
+00:12.280 --> 00:16.290
+They all work at the same time, each in a conversation of its own.
+
+00:16.290 --> 00:18.722
+When one is done, it sends back its answer.
+
+00:19.320 --> 00:21.670
+An agent can't see your conversation.
+
+00:21.670 --> 00:24.062
+So if something matters, put it in your message.
+
+00:24.660 --> 00:27.510
+Type /agents to see what each one is doing.
+
+00:27.510 --> 00:30.368
+You can watch it, send it a message, or stop it.
+
+00:31.070 --> 00:32.660
+Will they change files?
+
+00:32.660 --> 00:35.815
+Ask for a worktree for each, so they don't get in each other's way.
+
+00:36.970 --> 00:40.428
+Every agent uses the model, so each one adds to the cost.
+
+00:41.130 --> 00:43.069
+Start with two, and see how it feels.

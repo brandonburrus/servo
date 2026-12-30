@@ -1,0 +1,46 @@
+WEBVTT
+
+00:00.400 --> 00:02.350
+A good prompt goes a long way.
+
+00:02.350 --> 00:04.208
+Here's how to give Servo what it needs.
+
+00:04.860 --> 00:07.370
+Say what you want, and how you'll know it worked.
+
+00:07.370 --> 00:09.825
+Fix this failing test, then run the tests.
+
+00:10.320 --> 00:13.610
+Want to point at a file? Type the at sign, and pick it.
+
+00:13.610 --> 00:16.058
+Servo reads the file along with your message.
+
+00:16.560 --> 00:18.430
+If your project is on GitHub,
+
+00:18.430 --> 00:21.475
+type a hash sign to pick an issue or a pull request.
+
+00:21.980 --> 00:24.990
+Got a screenshot? Copy it, and press Ctrl+V.
+
+00:24.990 --> 00:26.603
+You can drag files in, too.
+
+00:27.100 --> 00:31.130
+To run a command yourself, start the line with an exclamation mark.
+
+00:31.130 --> 00:33.640
+Servo sees the output with your next message.
+
+00:34.140 --> 00:38.127
+And when a prompt gets long, press Ctrl+E to write it in your own editor.
+
+00:40.940 --> 00:41.550
+That's it.
+
+00:41.550 --> 00:44.682
+Tell Servo the goal, show it the right files, and send it off.
