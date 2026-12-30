@@ -174,7 +174,8 @@ def give_a_keychain(home: Path) -> None:
     """Chromium keeps the key of its cookies there, and without one macOS asks and everything waits."""
     (home / "Library/Keychains").mkdir(parents=True)
     (home / "Library/Preferences").mkdir()
-    path = str(home / "Library/Keychains/login.keychain-db")
+    # Not "login", which macOS opens with the password of the account.
+    path = str(home / "Library/Keychains/test.keychain-db")
     for words in (
         ["create-keychain", "-p", "test", path],
         ["default-keychain", "-d", "user", "-s", path],
