@@ -227,12 +227,18 @@ def downloads(app: App, home: Path) -> None:
     """A page gives a file, which is there only after a yes."""
     folder = home / ".servo/browser/downloads"
 
+    link = "l = document.createElement('a'); l.href = '/invoices'; l.style = 'position:fixed;inset:0;z-index:9'; document.body.append(l); 1"
+    app.script("a", link)
+
     def asked() -> dict:
-        app.script("a", "location.href = '/invoices'; 1")
+        # A real click, because Chromium lets a page start only one download by itself.
+        for kind in ("mousePressed", "mouseReleased"):
+            app.cdp("a", "Input.dispatchMouseEvent", type=kind, x=200, y=300, button="left", clickCount=1)
         return (app.wait(lambda it: it.get("gives", {}).get("tab") == "a", 10) or {}).get("gives", {})
 
-    def over() -> dict:
-        said = app.wait(lambda it: it.get("writes", {}).get("is") in ("done", "stopped"), 10) or {}
+    def over(id: int) -> dict:
+        is_it = lambda it: it.get("id") == id and it.get("is") in ("done", "stopped")  # noqa: E731
+        said = app.wait(lambda it: is_it(it.get("writes", {})), 10) or {}
         return said.get("writes", {})
 
     wants = asked()
@@ -244,12 +250,13 @@ def downloads(app: App, home: Path) -> None:
     check("nor after a no", not list(folder.iterdir()))
     wants = asked()
     app.say(do="take", tab="a", id=wants.get("id", 0), is_taken=True)
-    done = over()
+    done = over(wants.get("id", 0))
     file = folder / done.get("file", "none")
     is_whole = file.is_file() and file.read_bytes() == INVOICES
     check(f"after a yes it is there, and whole: {done}", done.get("is") == "done" and is_whole)
     marked = subprocess.run(["xattr", "-p", "com.apple.quarantine", file], capture_output=True, text=True, check=False).stdout
     check(f"and marked as downloaded: {marked.strip()}", ";Servo;" in marked)
+    app.script("a", "l.remove()")
     check("and the page stays", app.script("a", "document.title") is not None)
 
 

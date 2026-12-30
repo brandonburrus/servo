@@ -54,6 +54,7 @@ const PAGES: Record<string, string> = {
     <iframe srcdoc="<button>In a frame</button>"></iframe><iframe src="http://127.0.0.1:OTHER/frame"></iframe>`,
   "/icons": `<meta http-equiv=content-security-policy content="default-src 'none'; img-src 'self'"><title>Icons</title>
     <link rel="shortcut icon" sizes=16x16 href=/small.png><link rel=icon type=image/svg+xml href=/icon.svg>`,
+  "/no-icons": "<title>No icons</title><link rel=icon type=image/svg+xml href=/held><link rel=icon href=/held?2>",
   "/next": "<title>Next</title><h1>Next</h1>",
   "/frame": "<button>Foreign</button>",
   "/form": `<title>Form</title><form onsubmit="event.preventDefault(); out.textContent = 'Hello ' + n.value + ' ' + c.value + ' ' + keys">
@@ -103,6 +104,8 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
   let servers: Server[];
   let own = "";
   let other = "";
+  /** Whether a page asked for an icon that never comes. */
+  let held = false;
   let tab: Tab;
   let asked: Question[];
   let answer: (it: Question) => Answer;
@@ -114,6 +117,8 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
     await chromium.starts();
     servers = [0, 1].map(() => createServer((request, response) => {
       const path = request.url!.split("?")[0]!;
+      if (path === "/held") return void (held = true);
+      if (path === "/favicon.ico" && held) return void setTimeout(() => response.writeHead(404).end(), 300);
       if (path === "/later") return void setTimeout(() => response.end("It came"), 400);
       if (path === "/go") return void response.writeHead(302, { location: `http://localhost:${siteOf(other).split(":")[1]}/next` }).end();
       if (path === "/icon.svg") return void response.writeHead(200, { "content-type": "image/svg+xml" }).end(SVG);
@@ -276,7 +281,22 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
     expect(page).toContain(`[a frame of ${siteOf(other)}, which is not read]`);
   });
 
-  it("has the icon of the site", async () => {
+  it("keeps the icon when a page before it still looked for its own", async () => {
+    // Chromium drops the first icon when the page is left and the second with the page, so the third was looked for on the next one.
+    held = false;
+    await tab.visit(`${own}/no-icons`);
+    await until(() => held && !tab.isLoading);
+    await new Promise((done) => setTimeout(done, 200));
+    await tab.visit(`${own}/icons`);
+    await until(() => tab.icon?.type === "image/svg+xml");
+    await new Promise((done) => setTimeout(done, 500));
+    held = false;
+    expect(tab.icon?.type).toBe("image/svg+xml");
+  });
+
+  it("has the icon of the site", async ({ onTestFailed }) => {
+    // It ran out of time once on GitHub, and nothing told where.
+    onTestFailed(() => console.error("the tab is at", tab.address, "loading", tab.isLoading, "with the icon", tab.icon?.type));
     const icon = () => tab.icon?.text();
     await tab.visit(`${own}/icons`);
     await until(() => tab.icon?.type === "image/svg+xml");

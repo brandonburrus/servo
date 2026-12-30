@@ -91,6 +91,8 @@ export class Tab {
   private iconAt = "";
   /** What was loaded for the tab, and not because the page asked for it. */
   private iconsAsked = new Set<string>();
+  /** How often a page was looked through for its icon. Only the last look counts. */
+  private iconsLooked = 0;
   /** Who has it. The model waits while the owner does. */
   holder: "servo" | "owner" = "servo";
   /** What the model did last, for the line under the page. */
@@ -279,7 +281,8 @@ export class Tab {
   private loads(it: boolean) {
     this.isLoading = it;
     this.changed();
-    if (!it) {
+    if (it) this.iconsLooked += 1;
+    else {
       void this.looksAround().catch(() => {});
       void this.findsIcon().catch(() => {});
     }
@@ -304,12 +307,13 @@ export class Tab {
 
   private async findsIcon() {
     const { address } = this;
+    const n = ++this.iconsLooked;
     if (!/^https?:/.test(address)) return;
     for (const at of ((await this.peek<string[]>("icons")) ?? []).slice(0, 4)) {
       if (at === this.iconAt) return;
       const icon = await this.loadsIcon(at).catch(() => null);
       // Another page came meanwhile, which looks for its own.
-      if (originOf(this.address) !== originOf(address)) return;
+      if (n !== this.iconsLooked || originOf(this.address) !== originOf(address)) return;
       if (!icon) continue;
       this.icon = icon;
       this.iconAt = at;
