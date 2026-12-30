@@ -17,7 +17,6 @@ use crate::escape::{escape, escape_line};
 use crate::offers::{Offers, PromptInfo, ResourceInfo};
 use crate::prompts;
 use crate::render::size_text;
-use crate::resources::nameable;
 
 /// The title of the page, which every path on it starts with.
 pub(super) const TITLE: &str = "MCP servers";
@@ -228,7 +227,6 @@ impl Listing {
         let server = self.server(thing)?;
         match thing {
             Thing::Prompt(_, n) => spelled(server.name(), &server.offers.prompts[n]),
-            Thing::Resource(_, n) => address(server.name(), &server.offers.resources[n]),
             _ => None,
         }
     }
@@ -405,11 +403,9 @@ impl BrowserSource for Listing {
             Thing::Server(_) => server.details(),
             Thing::Tool(_, n) => tool_details(&server.tools()[n]),
             Thing::Prompt(_, n) => prompt_details(server.name(), &server.offers.prompts[n]),
-            Thing::Resource(_, n) => resource_details(
-                server.name(),
-                &server.offers.resources[n],
-                self.shows(*thing),
-            ),
+            Thing::Resource(_, n) => {
+                resource_details(&server.offers.resources[n], self.shows(*thing))
+            }
         }
     }
 
@@ -797,21 +793,6 @@ fn spelled(server: &str, prompt: &PromptInfo) -> Option<String> {
     CommandSpec::is_valid_sourced_spelling(&name).then(|| format!("/{name} "))
 }
 
-/// What names a resource in a message, or for a template the part before what is typed.
-fn address(server: &str, resource: &ResourceInfo) -> Option<String> {
-    let uri = resource.fixed_part();
-    if !resource.template && !nameable(uri) {
-        return None;
-    }
-    Some(
-        match (resource.template, uri.contains(char::is_whitespace)) {
-            (true, _) => format!("@{server}:{uri}"),
-            (false, true) => format!("@\"{server}:{uri}\" "),
-            (false, false) => format!("@{server}:{uri} "),
-        },
-    )
-}
-
 fn prompt_details(server: &str, prompt: &PromptInfo) -> Vec<PagePart> {
     let about = match prompt.description.trim() {
         "" => prompt.title.as_deref().unwrap_or_default(),
@@ -843,17 +824,9 @@ fn prompt_details(server: &str, prompt: &PromptInfo) -> Vec<PagePart> {
     parts
 }
 
-fn resource_details(server: &str, resource: &ResourceInfo, text: Option<&str>) -> Vec<PagePart> {
+fn resource_details(resource: &ResourceInfo, text: Option<&str>) -> Vec<PagePart> {
     let mut parts = described(&resource.description);
-    if let Some(line) = address(server, resource) {
-        let rest = resource.uri.strip_prefix(resource.fixed_part());
-        let places = match resource.template {
-            true => rest.unwrap_or_default().replace('{', "<").replace('}', ">"),
-            false => String::new(),
-        };
-        let line = escape_line(&format!("{line}{places}"));
-        parts.push(field("You type", line, Role::Accent));
-    }
+    parts.push(field("Address", escape_line(&resource.uri), Role::Prose));
     let kind = resource.mime_type.as_deref().map(escape_line);
     let size = resource.size.map(|size| size_text(size as usize));
     let kind: Vec<String> = kind.into_iter().chain(size).collect();
@@ -863,7 +836,7 @@ fn resource_details(server: &str, resource: &ResourceInfo, text: Option<&str>) -
     if resource.template {
         parts.push(PagePart::text(""));
         parts.push(PagePart::note(
-            "It stands for many. The server may suggest names as you type.",
+            "It stands for many: the model fills in the parts in braces.",
         ));
     }
     if let Some(text) = text {

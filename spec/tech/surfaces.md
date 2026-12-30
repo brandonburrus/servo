@@ -867,7 +867,7 @@ Everything on the surface that a key can choose takes a click of the left button
 
 The prompt marks what may not say what the person meant ([`proof.rs`](../../plugins/tui/src/proof.rs), [look](../DESIGN.md)).
 
-- **Names.** A command is looked up among the commands of the session, and a file on the disk, once for each path while the message is written. A name with a `:` is left alone, because only the session knows the resources of a server.
+- **Names.** A command is looked up among the commands of the session, and a file on the disk, once for each path while the message is written.
 - **Words.** The check is [`spellbook`](https://crates.io/crates/spellbook) with the US English dictionary of SCOWL, both built in, and nothing leaves the machine. The dictionary is read on a thread when the first message is written, about 20 ms, and takes about 5 MB. A check takes under a microsecond for each word, and the marks are kept until the text or the cursor changes.
 - **What is not checked:** code in backticks and fences, pastes, mentions, a word with anything but letters in it, one with a capital letter that does not begin a sentence, a name of three or more parts such as `feature-flag-name`, and the names of files in the project (5,000 of them, four folders deep). A list of words that programmers use is built in ([`code.txt`](../../plugins/tui/src/proof/code.txt)).
 - **Another language.** With four or more unknown words that are over a third of those checked, none is marked.

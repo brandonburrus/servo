@@ -1,5 +1,5 @@
-//! What a message can name besides a file: with `@`, such as an agent or a resource of an MCP
-//! server, and with `#`, such as an issue.
+//! What a message can name besides a file: with `@`, such as an agent, and with `#`, such as
+//! an issue.
 //!
 //! The session reads such a name where it reads the files a message names: when the turn
 //! that carries it starts. What it holds goes after the words of the message, so
@@ -44,7 +44,7 @@ impl NameSign {
 /// the person, so nothing looks for a name in pasted text or in what a model writes.
 #[async_trait]
 pub trait NameSource: Send + Sync + 'static {
-    /// What the source is called, such as `mcp`.
+    /// What the source is called, such as `agents`.
     fn id(&self) -> &str;
 
     /// What its names begin with. One of [`NameSign::Hash`] is only asked about whole numbers.

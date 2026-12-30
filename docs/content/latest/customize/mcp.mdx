@@ -1,6 +1,6 @@
 ---
 title: MCP Servers
-description: "Connect MCP servers to Servo so the model can use their tools, and you can use their prompts and resources."
+description: "Connect MCP servers to Servo so the model can use their tools, and you can use their prompts."
 order: 22
 ---
 
@@ -208,20 +208,17 @@ The server writes the message, Servo sends it, and the transcript shows all of
 it. Put a value with spaces in quotes, unless it is the last one. If you leave out something
 the prompt needs, Servo puts your line back for you to finish.
 
-## Give the model a resource
+## Let the model read resources
 
-A resource is something a server lets you read, such as a page of documentation.
-Type `@` and part of its title, and choose it from the list beside your files:
+A resource is something a server lets the model read, such as a page of documentation.
+The model finds these by itself: it runs `mcp-docs --resources` to list them and
+`mcp-docs --read <address>` to read one. To have it use one, say so in your message:
 
 <Prompt>
-  Does our checkout follow @docs:guide://money?
+  Does our checkout follow the money guide from the docs server?
 </Prompt>
 
-Servo reads the resource when it sends your message and puts the text after your words.
-Pictures and other data that is not text are only named, with their size.
-
-The model can find resources by itself too. It runs `mcp-docs --resources` to
-list them and `mcp-docs --read <address>` to read one.
+To see what a server has, open it in `/mcp`. Press `v` on a resource to read it.
 
 ## Give a slow tool more time
 
@@ -254,8 +251,7 @@ A pending request is canceled when its connection drops or the session ends.
 - Permission entries such as `"mcp-linear": "ask"` decide which tool calls ask
   you first.
 - `/mcp` manages servers in a session, and its changes apply without `/reload`.
-- A server's prompts are `/<server>:<prompt>`, and its resources are
-  `@<server>:<address>`.
+- A server's prompts are `/<server>:<prompt>`. Its resources are for the model.
 
 ## Next
 
