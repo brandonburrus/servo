@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Widgets
-description: "The planned widgets: small programs that an owner asks Servo to make, which add a line, a band, a page, or a command to the interface, and run in the sandbox without a say in permissions."
+description: "The planned widgets: small programs that an owner asks Servo to make, which add an entry, a line, a page, or a command to the interface, and run in the sandbox without a say in permissions."
 tags: [spec, tech, plugins, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
@@ -21,7 +21,7 @@ show instead of drawing it.
 
 | It can | It can't |
 |---|---|
-| Show a **line** beside the title or status line's entries, a **band** above the prompt field, or a **page** that a command opens | Change or cover what Servo draws, a permission question least of all |
+| Show an **entry** beside the title or status line's own, a **line** in one of [five places](#where-a-line-stands), or a **page** that a command opens | Change or cover what Servo draws, a permission question least of all |
 | Add a slash command that answers without the model | Run a command as the model or the owner |
 | Put text in the message field, for the owner to send. It counts as pasted, so a `!`, `/`, or `@` in it does nothing | Send a message, or change what the model reads |
 | Follow the session: turns, the name and exit code of each command, files changed, tokens, and cost | Answer or see a permission question |
@@ -40,12 +40,26 @@ A [hook](plugin-system.md#hooks) stays the way to refuse a command or to tell th
   Mac app and the web interface. Escape codes are dropped.
 - **It runs in the sandbox** with the narrow reads of `ReadScope::Only`: the system, what runs the program, its own files, and the project. It writes only to a state folder that is apart from its files, and has no network but its sites. Where Servo has no sandbox, widgets don't start.
 - **One process for each session that is open on a screen**, started after the first frame, so it never holds up the start. None runs in `servo run`, in agents, or in a session that nobody looks at.
-- **Limits.** 8 widgets, 1 band each and 3 on the screen, 4 rows in a band, and 4 redraws a second. One that uses more than 256 MB is stopped, which needs a measurement that Servo doesn't have yet. One that doesn't answer for 2 seconds keeps its last rows, and one that fails 3 times is off until `/reload`, with one warning.
+- **Limits.** 8 widgets, 1 line each and 5 on the screen, 4 rows in a line, and 4 redraws a second. One that uses more than 256 MB is stopped, which needs a measurement that Servo doesn't have yet. One that doesn't answer for 2 seconds keeps its last rows, and one that fails 3 times is off until `/reload`, with one warning.
+
+## Where a line stands
+
+| Place | In the terminal |
+|---|---|
+| Very top | Above the title line |
+| Below the title line | Between it and the conversation |
+| Above the message field | Below the readout |
+| Below the message field | Above the attention line |
+| Very bottom | Below the status line |
+
+- **The widget suggests a place, and the owner decides.** `/widgets` moves a line, and Servo keeps that place when the widget changes.
+- **Lines in the same place** stand in the order in which they were turned on.
+- **Lines give way before the conversation does.** In a low terminal they go once fewer than 5 rows of it would be left.
 
 ## Making one
 
 ```
-/widgets                       the list: turn on, turn off, look at, remove
+/widgets                       the list: turn on, turn off, look at, move, remove
 /widgets new <what it should show>
 ```
 
@@ -53,13 +67,13 @@ A [hook](plugin-system.md#hooks) stays the way to refuse a command or to tell th
   `~/.servo`. It tries it with `widget check <folder>`, a command of Servo's that starts the program in the same sandbox as later, feeds it a recorded session, and prints what it would draw.
 - **The model can't turn one on.** `widget add <folder>` copies the files to `~/.servo/widgets`, and Servo asks the owner, and shows a preview, what the widget wants to know, the sites it reaches, and the program it starts.
 - **The answer holds for those files.** When one of them changes, the widget is off until the owner has seen the question again, as for a [package](agent-plugins.md#approval).
-- **In the Mac app** the bands sit on top of the message field, a page is a tab in the side panel, and the list is a page in Settings.
+- **In the Mac app** the title is part of the window, so the two upper places both stand under it, in their order. A page is a tab in the side panel, and the list is a page in Settings.
 - **Only the owner's own folder counts.** A project can't bring widgets.
 
 ## Risks
 
 - **What it reads can leave** through a site it was allowed. Every widget can read the project, so the question for one with a site always says both: "Reads this project and your messages, and reaches api.example.com".
-- **What it shows can lie.** A band says whose it is, in the same place each time, and can't look like a question of Servo's.
+- **What it shows can lie.** A line says whose it is, in the same place each time, and can't look like a question of Servo's.
 - **The model writes the program**, perhaps after reading something hostile. The sandbox and the question are the guard, and neither depends on the model.
 
 ## Open
