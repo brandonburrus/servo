@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { type Ask, type Choice, askOf } from "./ask";
 import type { Desk } from "./desk";
+import { spelled } from "./seen";
 import { Problem } from "./server";
 import type { Item } from "./sidebar";
 import { Store } from "./store";
@@ -378,22 +379,32 @@ export class Manage extends Store {
     return this.models.get(selector) ?? selector.split("/").slice(1).join("/");
   }
 
-  /** Answer the question of a session that is not in view. */
-  async answer(id: string, choice: Choice) {
+  /** Answer the question of a session that is not in view. It says whether Servo took it. */
+  async answer(id: string, choice: Pick<Choice, "answer">): Promise<boolean> {
     try {
       const open = this.desk.openHere(id);
-      if (open) return void (await this.server.askIn(open.handle!, "answer", choice.answer));
-      // A preview is nobody being there, so what the session does when it is alone stays as it is.
-      const opening = await this.server.ask("sessions.open", { id, as: "preview" });
-      if (!("opened" in opening)) return this.opens(id);
-      const { handle } = opening.opened;
-      try {
-        await this.server.askIn(handle, "answer", choice.answer);
-      } finally {
-        this.server.call("sessions.close", { handle }, () => {});
+      if (open) await this.server.askIn(open.handle!, "answer", choice.answer);
+      else {
+        // A preview is nobody being there, so what the session does when it is alone stays as it is.
+        const opening = await this.server.ask("sessions.open", { id, as: "preview" });
+        if (!("opened" in opening)) {
+          this.opens(id);
+          return false;
+        }
+        const { handle } = opening.opened;
+        try {
+          await this.server.askIn(handle, "answer", choice.answer);
+        } finally {
+          this.server.call("sessions.close", { handle }, () => {});
+        }
       }
+      // It may have asked something else in the meantime.
+      this.details.delete(id);
+      this.changed();
+      return true;
     } catch (error) {
       this.fails(error);
+      return false;
     }
   }
 }
@@ -407,6 +418,32 @@ export function quickly(ask: Ask | null): { no: Choice; once: Choice } | null {
   const no = ask.choices.find((it) => it.kind === "no");
   const once = ask.choices.find((it) => it.kind === "once");
   return no && once ? { no, once } : null;
+}
+
+/** The most of a question, and of each of its choices, that has room in the sidebar. */
+const BRIEF = { text: 160, choice: 24, choices: 3 };
+
+/** What can be answered in the sidebar: a command as above, or a short question with a few short choices. All that it asks is shown there. */
+export interface Brief {
+  command?: string;
+  choices: { name: string; answer: Servo.Answer; isNext?: boolean }[];
+}
+export function briefly(ask: Ask | null): Brief | null {
+  const quick = quickly(ask);
+  // Another way to run it than `Once` needs more words than there is room for.
+  if (quick)
+    return quick.once.name !== "Once" ? null : {
+      command: ask!.command!,
+      choices: [{ name: quick.once.name, answer: quick.once.answer, isNext: true }, { name: quick.no.name, answer: quick.no.answer }],
+    };
+  const it = ask?.question;
+  if (!ask || !it || it.takesSeveral || ask.page || ask.warning || ask.title.length > BRIEF.text || ask.title.includes("\n")) return null;
+  if (it.choices.length < 2 || it.choices.length > BRIEF.choices) return null;
+  const names = it.choices.map(spelled);
+  if (names.some((name) => name.length > BRIEF.choice || name.includes("\n"))) return null;
+  return {
+    choices: names.map((name, n) => ({ name, answer: { question_id: it.id, reply: { answered_choices: { choices: [it.choices[n]!] } } } })),
+  };
 }
 
 /** A name for a file, from a title that can have anything in it. */

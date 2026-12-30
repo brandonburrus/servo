@@ -182,7 +182,7 @@ span.tx.why:hover{background:none}
 .shot1 .half2{position:absolute;inset:0;clip-path:polygon(0 0,58% 0,42% 100%,0 100%)}
 .sv.tiny{position:absolute;inset:0;height:112px;min-height:0;display:flex;--ba:1;background:var(--base)}
 .tiny i{display:block;border-radius:50%;flex:none}.tiny b{display:block;height:4px;border-radius:2px;background:var(--ink);opacity:.34}
-.tside{height:102px;width:31%;margin:5px 0 5px 5px;padding:7px 6px;box-sizing:border-box;border-radius:5px;background:var(--g1);box-shadow:inset 0 0 0 .5px var(--rim);display:flex;flex-direction:column;gap:3px}
+.tside{height:102px;width:31%;margin:5px 0 5px 5px;padding:7px 6px;box-sizing:border-box;border-radius:5px;background:var(--side);box-shadow:inset 0 0 0 .5px var(--hair);display:flex;flex-direction:column;gap:3px}
 .tl3{display:flex;gap:2.5px;margin-bottom:5px}.tl3 i{width:4px;height:4px;background:#ff5f57}.tl3 i:nth-child(2){background:#febc2e}.tl3 i:nth-child(3){background:#28c840}
 .trow{display:flex;align-items:center;gap:4px;height:11px;padding:0 4px;border-radius:4px}.trow.on{background:var(--fill)}.trow i{width:4px;height:4px}.trow b{height:3px}
 .tmain{flex:1;min-width:0;box-sizing:border-box;height:112px;padding:12px 12px 8px;display:flex;flex-direction:column;gap:6px}.tiny .tme{align-self:flex-end;flex:none;width:46%;height:13px;border-radius:6.5px;background:var(--msg);opacity:1;margin-bottom:3px}
@@ -259,3 +259,18 @@ svg[aria-hidden]{rotate:0deg}
 .tpick{position:absolute;inset:0;overflow:auto;font:13px/20px var(--ui);pointer-events:none;scrollbar-width:none}
 .tbad{display:flex;align-items:center;gap:9px;flex:none;margin:8px 0 0;font:13px/20px var(--ui);color:var(--ink)}
 .tmt .renm{width:120px;height:22px!important;margin:0}
+/* The sidebar is one plain color, with the edge of the side panel. It is as solid as the window. */
+.sv{--side:#34323b;--ask:rgba(234,176,83,.14)}.sv.light{--side:#fefbf1;--ask:rgba(210,116,0,.13)}
+.side1{background:color-mix(in srgb,var(--side) calc(var(--ba,1)*100%),transparent);box-shadow:inset 0 0 0 1px var(--hair)}.solid .side1{background:var(--side)}
+.tabs .sg.on>span:first-child{color:var(--accent)}
+/* A session that waits, with its question. Its name covers the card, so that a click anywhere opens it, and the buttons lie over that. */
+.needs{box-sizing:border-box;padding:10px 10px 10px 35px;border-radius:12px;background:var(--ask);font-size:13px;line-height:18px}.needs:hover,.needs.on{background:linear-gradient(var(--hov),var(--hov)),var(--ask)}
+.needs .wh{position:absolute;left:10px;top:10px;width:16px;height:18px;display:flex;align-items:center}
+.needs .nm{display:block;width:100%;color:var(--ink);text-align:left}.needs .nm::after{content:"";position:absolute;inset:0;border-radius:inherit}
+.sv .needs .nm:focus-visible{outline:none}.needs .nm:focus-visible::after{border-radius:12px;outline:2px solid var(--accent);outline-offset:-1px}
+.needs .nmf{position:relative;display:flex;height:18px;margin:0 -6px 0 -7px}.needs .nmf .renm{margin-top:-4px}
+.needs .wr{display:block;font-size:12px;line-height:16px;color:var(--dim)}
+.needs p{margin:1px 0 0;color:var(--need);font-weight:600;text-wrap:pretty;overflow-wrap:anywhere}.needs p.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.needs code{display:block;margin-top:4px;font:11.5px/17px var(--code);font-variant-ligatures:none;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.needs .as{position:relative;display:flex;flex-wrap:wrap;gap:6px;min-height:28px;margin-top:9px;width:fit-content}
+.needs .ch{height:28px;padding:0 13px!important;font-size:12.5px!important;white-space:nowrap}.needs .ch:not(.go){background:color-mix(in srgb,var(--ink) 11%,transparent)!important}.needs .ch:not(.go):hover{background:color-mix(in srgb,var(--ink) 18%,transparent)!important}

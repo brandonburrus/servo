@@ -189,3 +189,21 @@ test("text is found in a conversation", () =>
     await app.page.type("on");
     expect((await app.field()).text).toBe("on");
   }));
+
+test("a command of another session is answered in the sidebar, and the session stays closed", () =>
+  inApp({ mode: "manual", replies: [{ run: ["touch made.txt"] }, { text: "Made." }] }, async (app) => {
+    const card = '.needs[role="group"]';
+    await app.send("Make it");
+    await app.box(`${card} button`, "Once");
+    await app.click("button", "New");
+    await app.click('[role="menu"] .opt', "New Session");
+    await app.box(`${card} code`, "touch made.txt");
+    // The list is where its cards end.
+    const [waiting, next] = [await app.box(card), await app.box('nav[aria-label="Sessions"] button', "Sessions")];
+    expect(next.top).toBeGreaterThanOrEqual(waiting.bottom);
+    await app.click(`${card} button`, "Once");
+    await app.page.move({ x: 900, y: 300 });
+    await app.gone(card);
+    await app.until("it ran", () => !document.querySelector('nav[aria-label="Sessions"] [aria-current="true"]'));
+    await app.box('nav[aria-label="Sessions"] [data-id]', "The title");
+  }));
