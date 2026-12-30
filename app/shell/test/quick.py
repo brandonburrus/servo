@@ -15,22 +15,23 @@ from pathlib import Path
 import ApplicationServices as Ax
 import Quartz
 from app import COMMAND, ESCAPE, FAILED, OPTION, RETURN, App, Box, Screen, box, check, click, key, names, runs, value, write
-from AppKit import NSWorkspace
 
-S, Z, V, W, RIGHT, DOWN = 1, 6, 9, 13, 124, 125
+A, S, Z, V, W, DELETE, RIGHT, DOWN = 0, 1, 6, 9, 13, 51, 124, 125
 SHORTCUT = "Alt+Cmd+KeyS"
 
 
-def in_front() -> str:
-    # `NSWorkspace` learns of a change only in a loop that runs, so the list of windows says it.
+def app_in_front() -> str:
+    """The app whose menus are in the menu bar. VoiceOver takes the one with the keyboard for it, also when that is only a panel."""
+    # `NSWorkspace` learns of a change only in a loop that runs.
+    front = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run(["lsappinfo", "info", "-only", "name", front], capture_output=True, text=True, check=True).stdout
+
+
+def window_in_front() -> str:
     for it in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID):
         if it["kCGWindowLayer"] == 0:
             return str(it["kCGWindowOwnerName"])
     return ""
-
-
-def is_active(app: App) -> bool:
-    return bool(value(app.top, "AXFrontmost"))
 
 
 def panel(app: App) -> Box | None:
@@ -101,17 +102,13 @@ class Editor:
         file = Path(tempfile.mkdtemp(prefix="other-", dir="/tmp")) / "other.txt"
         file.write_text("")
         subprocess.run(["open", "-a", "TextEdit", file], check=True)
-        until(lambda: self.is_there(), 30)
-        pid = next(it.processIdentifier() for it in NSWorkspace.sharedWorkspace().runningApplications() if it.bundleIdentifier() == "com.apple.TextEdit")
-        self.top = Ax.AXUIElementCreateApplication(pid)
-        self.front()
-
-    def is_there(self) -> bool:
-        return in_front() == "TextEdit"
+        check("the other app has a window", until(lambda: window_in_front() == "TextEdit", 30))
+        pid = subprocess.run(["pgrep", "-nx", "TextEdit"], capture_output=True, text=True, check=True).stdout
+        self.top = Ax.AXUIElementCreateApplication(int(pid))
 
     def front(self) -> None:
         Ax.AXUIElementSetAttributeValue(self.top, "AXFrontmost", True)
-        check("the other app is in front", until(lambda: bool(value(self.top, "AXFrontmost"))))
+        check("the other app is in front", until(lambda: "TextEdit" in app_in_front()))
         time.sleep(0.5)
 
     @property
@@ -127,15 +124,17 @@ class Editor:
         time.sleep(2)
 
 
-def goes_through(app: App, theme: str) -> None:
+def goes_through(app: App, editor: Editor, theme: str) -> None:
     check("the window is there", app.find("Message", "AXTextArea", seconds=60) is not None)
     check("the item is in the menu bar", until(lambda: item(app) is not None))
-    editor = Editor()
+    editor.front()
+    key(A, COMMAND)
+    key(DELETE)
 
     key(S, COMMAND | OPTION)
     comes(app, "the shortcut opens the quick window")
     Screen().show(f"{theme}-quick")
-    check("the other app stays in front", in_front() == "TextEdit" and not is_active(app))
+    check("the other app stays in front", "TextEdit" in app_in_front())
     write("Make a thing")
     check(f"it has the keyboard at once ({typed(app)!r})", until(lambda: typed(app) == "Make a thing"))
     check("the other app got nothing of it", editor.text() == "")
@@ -159,7 +158,7 @@ def goes_through(app: App, theme: str) -> None:
     key(ESCAPE)
     key(RETURN)
     goes(app, "it goes away once the message is sent")
-    check("the window stays behind", in_front() == "TextEdit" and not is_active(app))
+    check("the window stays behind", "TextEdit" in app_in_front())
 
     press_item(app)
     comes(app, "the item opens its menu")
@@ -178,7 +177,7 @@ def goes_through(app: App, theme: str) -> None:
     editor.fills(True)
     key(S, COMMAND | OPTION)
     comes(app, "the quick window comes over an app that fills the screen")
-    check("which stays there", bool(value(editor.window, "AXFullScreen")) and not is_active(app))
+    check("which stays there", bool(value(editor.window, "AXFullScreen")) and "TextEdit" in app_in_front())
     Screen().show(f"{theme}-full")
     key(S, COMMAND | OPTION)
     goes(app, "the shortcut closes it too")
@@ -188,10 +187,10 @@ def goes_through(app: App, theme: str) -> None:
     press_item(app)
     comes(app, "the menu is there for the window")
     press(app, "Open Servo")
-    check("the window comes to the front", until(lambda: is_active(app)))
+    check("the window comes to the front", until(lambda: "Servo" in app_in_front()))
     check("with the session in it", app.find("The title", seconds=10, starts=True) is not None)
     key(W, COMMAND)
-    check("and is closed", until(lambda: in_front() != "Servo"))
+    check("and is closed", until(lambda: window_in_front() != "Servo"))
     editor.front()
     time.sleep(8)
     key(S, COMMAND | OPTION)
@@ -199,7 +198,7 @@ def goes_through(app: App, theme: str) -> None:
     write("Once more")
     key(RETURN, COMMAND)
     goes(app, "and sends")
-    check("Command and Return bring the window", until(lambda: is_active(app)))
+    check("Command and Return bring the window", until(lambda: "Servo" in app_in_front()))
     check("with the new session", app.find("Second answer", seconds=20, starts=True) is not None)
     Screen().show(f"{theme}-opened")
 
@@ -207,12 +206,12 @@ def goes_through(app: App, theme: str) -> None:
 def main() -> None:
     app = Path(sys.argv[1]).resolve()
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    editor = Editor()
     for theme in ("dark", "light"):
         replies = [{"text": "First answer", "pause": 8}, {"text": "Second answer"}]
         with runs(app, {"theme": theme, "quick": SHORTCUT}, replies) as (running, _):
-            goes_through(running, theme)
+            goes_through(running, editor, theme)
             check(f"{theme}: the app still runs", running.process.poll() is None)
-        subprocess.run(["killall", "-9", "TextEdit"], check=False)
     if FAILED:
         sys.exit(f"{len(FAILED)} did not hold")
 
