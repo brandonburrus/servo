@@ -1,11 +1,13 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type Conversation, type Tab, TABS } from "../model/conversation";
 import type { Host } from "../model/host";
 import type { Place } from "../model/place";
+import { hasRoomForPanel, QUESTION, type Room, panelBeside, panelMost, SIDEBAR } from "../model/room";
 import { useStore } from "../model/store";
 import { Agents, liveCount } from "./Agents";
 import { Changes } from "./Changes";
 import { Files } from "./Files";
+import { dragEdge } from "./grip";
 import { Icon, Line, Ui } from "./icons";
 import { Web } from "./Web";
 import { Segments } from "./Segments";
@@ -14,8 +16,9 @@ import { SidePane } from "./Side";
 /** `least` is what the owner can make it. In a small window it is `small`, whatever they chose. */
 const WIDTH = { usual: 620, least: 400, small: 360 };
 /** What it leaves: the sidebar, and as much of the conversation as can be read well, or more until the owner drags it. */
-const SIDEBAR = 272;
 const TALK = { least: 400, usual: 508 };
+/** So long a side question slides, with a frame or two to spare. */
+const SLIDES = 320;
 const WIDE = "M10 2h4v4M14 2l-4.67 4.67M2 14l4.67 -4.67M6 14h-4v-4";
 const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33h4v4";
 
@@ -23,9 +26,12 @@ const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33
 const ICONS = { Files: "files", Changes: "file-diff", Agents: "diamond", Browser: "globe" } as const satisfies Record<Tab, string>;
 
 /** The side panel, which can also take the whole window. The conversation keeps its place under it. */
-export function Panel({ at, place, host, isOpen, isCovered, isWide, hasSide, opensFormatted, flipWide, hide }: {
-  /** `isCovered` says that a side question stands over it, or in its place. */
-  at: Conversation; place: Place; host: Host; isOpen: boolean; isCovered: boolean; isWide: boolean; hasSide: boolean; opensFormatted: boolean; flipWide: () => void; hide: () => void;
+export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSide, opensFormatted, flipWide, hide }: {
+  /** Where a side question is, while one is open. */
+  question: Room | null;
+  /** Make the column of a side question this wide, or as wide as at first. */
+  widen: (to: number | null) => void;
+  at: Conversation; place: Place; host: Host; isOpen: boolean; isWide: boolean; hasSide: boolean; opensFormatted: boolean; flipWide: () => void; hide: () => void;
 }) {
   const own = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("panel")) || null);
@@ -36,26 +42,30 @@ export function Panel({ at, place, host, isOpen, isCovered, isWide, hasSide, ope
   const wasOpen = useRef(isOpen);
   if (isOpen) wasOpen.current = true;
 
-  const drag = (event: React.PointerEvent) => {
-    const it = event.currentTarget;
-    const from = own.current!.offsetWidth;
-    it.setPointerCapture(event.pointerId);
-    let next: number | null = null;
-    const move = (to: PointerEvent) => {
-      const most = Math.max(WIDTH.small, window.innerWidth - (hasSide ? SIDEBAR : 0) - TALK.least);
-      next = Math.min(most, Math.max(WIDTH.least, from + event.clientX - to.clientX));
+  const isCovered = question?.is === "over";
+  const beside = question?.is === "beside" ? question.width : 0;
+  const drag = (event: React.PointerEvent) =>
+    dragEdge(event, own.current!.offsetWidth, (to) => {
+      const most = beside ? panelMost(window.innerWidth, hasSide, beside) : Math.max(WIDTH.small, window.innerWidth - (hasSide ? SIDEBAR : 0) - TALK.least);
+      const next = Math.min(most, Math.max(WIDTH.least, to));
       setWidth(next);
-    };
-    it.addEventListener("pointermove", move as EventListener);
-    it.addEventListener("lostpointercapture", () => {
-      it.removeEventListener("pointermove", move as EventListener);
-      if (next !== null) localStorage.setItem("panel", String(next));
-    }, { once: true });
-  };
+      return next;
+    }, (last) => localStorage.setItem("panel", String(last)));
   const left = width === null ? SIDEBAR + TALK.usual : (hasSide ? SIDEBAR : 0) + TALK.least;
+  const isShown = isOpen && hasRoomForPanel(window.innerWidth);
   const wideName = isWide ? "Back to the conversation" : tab === "Browser" ? "Browse in the whole window" : "Review in the whole window";
-  const usual = `min(${width ?? WIDTH.usual}px, max(${WIDTH.small}px, 100vw - ${left}px))`;
-  const whole = `calc(100vw - ${hasSide ? 288 : 16}px)`;
+  const usual = beside ? panelBeside(width ?? WIDTH.usual, hasSide, beside) : `min(${width ?? WIDTH.usual}px, max(${WIDTH.small}px, 100vw - ${left}px))`;
+  const whole = `calc(100vw - ${(hasSide ? 288 : 16) + beside}px)`;
+  // A page of the browser lies over the app, so it comes back once the question is out of its way.
+  const [isClear, setClear] = useState(!isCovered);
+  useEffect(() => {
+    if (isCovered) return setClear(false);
+    const timer = setTimeout(() => setClear(true), SLIDES);
+    return () => clearTimeout(timer);
+  }, [isCovered]);
+  // It keeps its width while it slides away.
+  const asked = useRef(`${QUESTION.usual - 8}px`);
+  if (question) asked.current = beside ? `${beside - 8}px` : !isShown ? "min(420px, calc(100% - 16px))" : isWide ? whole : `calc(${usual} - 8px)`;
   return (
     <>
     <div
@@ -91,7 +101,7 @@ export function Panel({ at, place, host, isOpen, isCovered, isWide, hasSide, ope
             </div>
             {tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} opensFormatted={opensFormatted} />
             : tab === "Agents" ? <Agents at={at} place={place} isOpen={isOpen} leaveWide={() => isWide && flipWide()} />
-            : tab === "Browser" && browser ? <Web at={at} browser={browser} host={host} isInView={isOpen && !isCovered} isWide={isWide} flipWide={flipWide} />
+            : tab === "Browser" && browser ? <Web at={at} browser={browser} host={host} isInView={isOpen && !isCovered && isClear} isWide={isWide} flipWide={flipWide} />
             : <Changes at={at} host={host} isWide={isWide} isOpen={isOpen} />}
           </>
         )}
@@ -101,8 +111,13 @@ export function Panel({ at, place, host, isOpen, isCovered, isWide, hasSide, ope
         setWidth(null);
       }} />}
     </div>
-    <div className={`slot asp ${isCovered && !isOpen ? "on" : ""}`} aria-hidden />
-    <SidePane at={at} isFirst={isOpen && isWide && !hasSide} width={!isOpen ? "min(420px, calc(100% - 16px))" : isWide ? whole : `calc(${usual} - 8px)`} />
+    <div className="slot asp" style={{ width: beside }}>
+      {beside > 0 && <div className="grip" onPointerDown={(event) => dragEdge(event, beside, (to) => (widen(to), to), widen)} onDoubleClick={() => widen(null)} />}
+    </div>
+    <SidePane
+      at={at} isAlone={isCovered && !isShown} isFirst={isCovered && isShown && isWide && !hasSide} isLate={beside > 0 && isShown && tab === "Browser"}
+      width={asked.current}
+    />
     </>
   );
 }

@@ -216,6 +216,7 @@ span.tx.why:hover{background:none}
 /* How many agents work, over the message field */
 .agents{position:absolute;right:24px;top:-36px;display:flex!important;align-items:center;gap:7px;height:28px;padding:0 12px 0 11px!important;border-radius:14px;font-size:12.5px!important;line-height:18px!important;color:var(--dim)!important;visibility:hidden;opacity:0;transition:opacity calc(var(--t)*120ms) linear,visibility 0s calc(var(--t)*120ms)}.agents[data-on=true]{visibility:visible;opacity:1;transition-delay:0s}.agents b{color:var(--ink);font-weight:600}.dock:has(.lst.open) .agents{visibility:hidden;opacity:0}
 /* `.crumb` says how it is laid out, which would keep the project's name in a narrow conversation, where the title needs the room. */
+@container (max-width:560px){header .br .cut,header .br svg:last-child{display:none!important}header:not(:has(>.narrow)) .crumb.hide-s,header:not(:has(>.narrow)) .hide-s{display:none!important}}
 @container (max-width:520px){.crumb.hide-s{display:none!important}}@media (max-width:760px){.crumb.hide-s{display:none!important}}
 /* In dark what is chosen, and a button that is not the one to press next, are gray, as in the settings. */
 .sv{--fill:rgba(255,255,255,.12);--hov:rgba(255,255,255,.06);--thumb:rgba(255,255,255,.22)}

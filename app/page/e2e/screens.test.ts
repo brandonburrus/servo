@@ -132,6 +132,69 @@ test.skipIf(!HAS_BROWSER)("the browser in the side panel", async () => {
   await isLevel("the browser in the whole window");
 });
 
+const QUESTION = 'aside[aria-label="Side question"]';
+/** Ask one, by the menu of the message field. */
+async function ask() {
+  await click('button[aria-label="Add to the message"]');
+  await click('[role="menuitem"],.plus .opt', "Ask a side question");
+  await wait(400);
+}
+
+test("a side question beside each part of the panel", async () => {
+  await page.size(1600, 900);
+  await open("scene=files");
+  await click('button[aria-label="Show the side panel"]');
+  await ask();
+  for (const name of ["Files", "Changes", "Agents"]) {
+    await click("aside .segs .sg", name);
+    await isLevel(`a side question beside ${name}`);
+  }
+  for (const [width, name] of [[1300, "without the sidebar"], [1100, "over the panel"], [780, "over the conversation"]] as const) {
+    await page.size(width, 900);
+    // What it lies over can't be clicked, as it should.
+    await isLevel(`a side question ${name}`, width < 1200);
+  }
+  await page.size(1440, 900);
+});
+
+test.skipIf(!HAS_BROWSER)("the page of the browser never lies over a side question", async () => {
+  for (const width of [1600, 1300, 1100]) {
+    await page.size(width, 900);
+    await open("scene=page");
+    await click('button[aria-label="Show the side panel"]');
+    await click("aside .segs .sg", "Browser");
+    await click(".wnew .lrow", "localhost");
+    await wait(400);
+    await page.run(() => {
+      const it = window as never as { places: { x: number; width: number; is_shown: boolean }[]; over: number[] };
+      it.over = [];
+      const look = () => {
+        const last = it.places.at(-1)!;
+        const question = document.querySelector<HTMLElement>(".aside")!;
+        if (last.is_shown && question.checkVisibility({ visibilityProperty: true })) {
+          const over = Math.min(innerWidth, last.x + last.width) - question.getBoundingClientRect().left;
+          if (over > 0 && last.x >= 0) it.over.push(Math.round(over));
+        }
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await ask();
+    const last = () => page.run(() => {
+      const { x, width, is_shown } = (window as never as { places: { x: number; width: number; is_shown: boolean }[] }).places.at(-1)!;
+      return { isShown: is_shown && x >= 0, right: x + width };
+    });
+    const { isShown, right } = await last();
+    expect(isShown, `the page is in view at ${width}`).toBe(width > 1168);
+    if (isShown) expect(right).toBeLessThan((await page.run(look, QUESTION, null, false))!.left);
+    await click(`${QUESTION} [data-hide]`);
+    await wait(700);
+    expect((await last()).isShown, "it is there again").toBe(true);
+    expect(await page.run(() => (window as never as { over: number[] }).over), `over the question at ${width}`).toEqual([]);
+  }
+  await page.size(1440, 900);
+});
+
 test("the tabs of open files, and the list of all", async () => {
   await open("scene=thought");
   await click('button[aria-label="Show the side panel"]');

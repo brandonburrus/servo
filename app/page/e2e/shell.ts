@@ -108,7 +108,8 @@ function noPages() {
           says({ id, result: answers[method] ?? {} });
         }
       },
-      place: () => {}, close: () => {},
+      /** Where the page is drawn, over the app. */
+      place: (_: string, place: object) => Object.assign(window, { places: [...((window as never as { places?: object[] }).places ?? []), place] }), close: () => {},
     },
   });
 }

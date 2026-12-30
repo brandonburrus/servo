@@ -3,6 +3,7 @@ import type { Conversation, Tab } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { type Looks, rootOf } from "../model/look";
 import type { Place } from "../model/place";
+import { QUESTION, roomFor } from "../model/room";
 import { SILENT } from "../model/server";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
@@ -50,20 +51,36 @@ export function App({ desk, place, looks, shellAnswered }: {
   const [isFinding, setFinding] = useState(false);
   const menu = useRef<Record<string, () => void>>({});
   const before = useRef<ReturnType<typeof places> | null>(null);
-  const shut = (next: (is: boolean) => boolean) => {
-    before.current = places();
-    setShut(next);
-  };
   // The panel belongs to a conversation. It can open by itself, so what it moves is measured before it is drawn.
   const at = useSyncExternalStore(place.subscribe, () => place.conversation);
   const project = useSyncExternalStore(place.subscribe, () => place.project);
   const hasPanel = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at?.isPanelOpen);
   const hasQuestion = useSyncExternalStore(at ? at.slash.subscribe : nobody, () => !!at?.slash.isSideOpen);
-  const isBeside = hasPanel || hasQuestion;
   const [isWide, setWide] = useState(false);
-  const drawn = useRef({ at, isBeside });
-  if (drawn.current.at === at && drawn.current.isBeside !== isBeside) before.current ??= places();
-  drawn.current = { at, isBeside };
+  const width = useSyncExternalStore(resized, () => window.innerWidth);
+  const [column, setColumn] = useState(() => Number(localStorage.getItem("question")) || null);
+  const [keepsSide, setKeeps] = useState(false);
+  const question = hasQuestion ? roomFor({ window: width, hasPanel, isWide, hasSide: !isShut, keepsSide, chosen: column }) : null;
+  const hasSide = !isShut && !question?.tucks;
+  // The owner's choice for the sidebar is for this question alone.
+  useEffect(() => {
+    if (!hasQuestion) setKeeps(false);
+  }, [hasQuestion]);
+  const showSide = (is: boolean) => {
+    before.current = places();
+    setShut(!is);
+    if (is && hasQuestion) setKeeps(true);
+  };
+  const widen = (to: number | null) => {
+    const next = to && Math.min(QUESTION.most, Math.max(QUESTION.least, to));
+    if (next) localStorage.setItem("question", String(next));
+    else localStorage.removeItem("question");
+    setColumn(next);
+  };
+  const shape = `${hasPanel} ${question?.is} ${hasSide}`;
+  const drawn = useRef({ at, shape });
+  if (drawn.current.at === at && drawn.current.shape !== shape) before.current ??= places();
+  drawn.current = { at, shape };
   const panelIs = (is: boolean, tab: Tab | null = null) => {
     place.conversation?.showPanel(is, tab);
     if (!is) setWide(false);
@@ -72,7 +89,9 @@ export function App({ desk, place, looks, shellAnswered }: {
   useLayoutEffect(() => {
     if (before.current) slip(before.current);
     before.current = null;
-  }, [isShut, isBeside]);
+  }, [shape]);
+  const flipSide = useRef(() => {});
+  flipSide.current = () => showSide(!hasSide);
   const hasBegun = useRef(false);
 
   useEffect(() => {
@@ -94,7 +113,7 @@ export function App({ desk, place, looks, shellAnswered }: {
     const acts: Record<string, () => void> = {
       new: () => place.newHere(), project: () => place.projects(true), folder: () => void place.chooseFolder(), back: () => place.move(-1),
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
-      stop: () => place.view?.stop(), sidebar: () => shut((it) => !it), panel: () => panelIs(!place.conversation?.isPanelOpen),
+      stop: () => place.view?.stop(), sidebar: () => flipSide.current(), panel: () => panelIs(!place.conversation?.isPanelOpen),
       changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
       annotate: () => {
         const browser = place.conversation?.browser;
@@ -158,7 +177,6 @@ export function App({ desk, place, looks, shellAnswered }: {
 
   const isStarting = !!desk.first && server.state.is !== "failed";
   const isLoading = !isStarting && server.state.is !== "failed" && !(desk.isRead && (desk.isListed || desk.problem));
-  const hasSide = !isShut;
   const root = rootOf(look, isLight);
   return (
     <OpenLink.Provider value={(url) => desk.host.openLink(url)}>
@@ -171,15 +189,15 @@ export function App({ desk, place, looks, shellAnswered }: {
           ) : isLoading ? <Loading /> : (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
               <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
-                <Sidebar desk={desk} place={place} hide={() => shut(() => true)} search={() => setFinding(true)} />
+                <Sidebar desk={desk} place={place} hide={() => showSide(false)} search={() => setFinding(true)} />
               </div>
               <Main
-                desk={desk} place={place} hasSide={hasSide} isGone={isOver} show={() => shut(() => false)}
+                desk={desk} place={place} hasSide={hasSide} isGone={isOver} show={() => showSide(true)}
                 {...(at && !hasPanel ? { showPanel: () => panelIs(true) } : {})}
               />
               {at && (
                 <Panel
-                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} isCovered={hasQuestion} isWide={isOver} hasSide={hasSide} opensFormatted={look.markdown !== "source"}
+                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} question={question} widen={widen} isWide={isOver} hasSide={hasSide} opensFormatted={look.markdown !== "source"}
                   flipWide={() => setWide(!isWide)} hide={() => panelIs(false)}
                 />
               )}
@@ -198,6 +216,10 @@ export function App({ desk, place, looks, shellAnswered }: {
 }
 
 const nobody = () => () => {};
+const resized = (heard: () => void) => {
+  window.addEventListener("resize", heard);
+  return () => window.removeEventListener("resize", heard);
+};
 
 /** Open the search of what is in view: of a dialog that has one, or else of the conversation. */
 function findText(at: Conversation | null) {
@@ -219,7 +241,9 @@ function inPanel(): HTMLElement | null {
   const panel = document.querySelector<HTMLElement>(".slot.panel:not(.shut)");
   const focus = document.activeElement;
   const question = document.querySelector<HTMLElement>(".aside.on");
-  // A dialog over it and the list of the message field close first.
+  // What is picked in the panel beside it goes first when the keyboard is there, and a dialog over it and the list of the message field do too.
+  const picked = panel?.contains(focus) && panel.querySelector<HTMLElement>(".pane:not(.hid) [data-clear]");
+  if (question && picked) return focus?.matches(".selbar input") ? null : picked;
   if (question && !document.querySelector("dialog[open],.lst.open")) return question.querySelector<HTMLElement>("[data-hide]");
   const isWide = !!panel?.matches(".wide");
   // The field of a comment closes itself first.

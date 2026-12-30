@@ -42,7 +42,7 @@ export function crooked(): string[] {
         const { rotate, transform } = getComputedStyle(it);
         const top = rotate === "none" && transform === "none" ? Math.round(box.top) : box.top;
         if (inView(box) && isSeen(it)) all.push({ name: "an icon", middle: box.top + box.height / 2, seen: top + box.height / 2, left: box.left, right: box.right, top: box.top, bottom: box.bottom, isIcon: true, most: it.closest(WORK) ? MOST_IN_WORK : MOST });
-      } else if (it instanceof Text && it.data.trim() && isSeen(it.parentElement!)) {
+      } else if (it instanceof Text && it.data.trim() && isSeen(it.parentElement!) && getComputedStyle(it.parentElement!).clipPath !== "inset(50%)") {
         const range = document.createRange();
         range.selectNodeContents(it);
         const boxes = [...range.getClientRects()];

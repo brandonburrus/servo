@@ -192,7 +192,7 @@ test("a file is attached with the paperclip at the end of its row, and its menu 
     expect(row.right - right).toBeLessThan(6);
     expect((await app.box(".nd .nn", "main.ts")).left).toBe(before.left);
     await app.click(clip);
-    await app.box(`${FIELD} .fm`, "main.ts");
+    await app.box(`${FIELD} .fm`);
     expect((await app.field()).text).toContain("@src/main.ts");
     // It did not open the file.
     expect(await tabsOf(app)).toEqual(["README.md? <"]);

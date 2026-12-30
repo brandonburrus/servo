@@ -525,10 +525,18 @@ For [forks in a worktree of their own](fork-worktrees.md):
 
 ### A side question
 
-`/btw` opens a panel over the right side of the window. It covers the [side panel](#the-panel) at the same width, or comes in where that would be,
-and in a narrow window it stands over the conversation. Its answer is not part of the conversation. Hiding the panel, also with `Esc`,
+`/btw` opens a column of its own at the far right of the window, so the [side panel](#the-panel) stays open and in use beside it. Its left edge can be dragged, and a double click there
+takes that back. The answer is not part of the conversation. Hiding the panel, also with `Esc`,
 keeps the answer, and `Put in message` copies it to the field. It can be asked while a turn runs. The panel has a field for the next question,
 whose answer takes the place of the last one. `/btw` alone and `+` open it with the keyboard in that field.
+
+When the window is too narrow for all columns, this gives way, in this order:
+
+1. The panel and the conversation get narrower, down to 380 and 440 points. A column that was dragged wider goes back to its usual width.
+2. The sidebar steps aside, and comes back when the question closes.
+3. The question covers the panel, or without one the conversation. It does so too when the owner shows the sidebar meanwhile and there is no room for both.
+
+A page of the browser is drawn over the app, so it never lies where the question is, also while that slides in or out.
 
 ### Markdown
 
