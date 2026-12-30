@@ -7,8 +7,13 @@ import { Agents, liveCount } from "./Agents";
 import { Changes } from "./Changes";
 import { Files } from "./Files";
 import { Icon, Line, Ui } from "./icons";
+import { SidePane } from "./Side";
 
-const WIDTH = { usual: 620, least: 400, most: 860 };
+/** `least` is what the owner can make it. In a small window it is `small`, whatever they chose. */
+const WIDTH = { usual: 620, least: 400, small: 360 };
+/** What it leaves: the sidebar, and as much of the conversation as can be read well, or more until the owner drags it. */
+const SIDEBAR = 272;
+const TALK = { least: 400, usual: 508 };
 const WIDE = "M10 2h4v4M14 2l-4.67 4.67M2 14l4.67 -4.67M6 14h-4v-4";
 const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33h4v4";
 
@@ -16,11 +21,12 @@ const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33
 const ICONS = { Files: "files", Changes: "file-diff", Agents: "diamond" } as const satisfies Record<Tab, string>;
 
 /** The side panel, which can also take the whole window. The conversation keeps its place under it. */
-export function Panel({ at, place, host, isOpen, isWide, hasSide, opensFormatted, flipWide, hide }: {
-  at: Conversation; place: Place; host: Host; isOpen: boolean; isWide: boolean; hasSide: boolean; opensFormatted: boolean; flipWide: () => void; hide: () => void;
+export function Panel({ at, place, host, isOpen, isCovered, isWide, hasSide, opensFormatted, flipWide, hide }: {
+  /** `isCovered` says that a side question stands over it, or in its place. */
+  at: Conversation; place: Place; host: Host; isOpen: boolean; isCovered: boolean; isWide: boolean; hasSide: boolean; opensFormatted: boolean; flipWide: () => void; hide: () => void;
 }) {
   const own = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(() => Number(localStorage.getItem("panel")) || WIDTH.usual);
+  const [width, setWidth] = useState(() => Number(localStorage.getItem("panel")) || null);
   const tab = useStore(at).panelTab;
   const count = liveCount(at);
   // Once it was open, it stays drawn, so that it is still there while it slides away.
@@ -31,34 +37,39 @@ export function Panel({ at, place, host, isOpen, isWide, hasSide, opensFormatted
     const it = event.currentTarget;
     const from = own.current!.offsetWidth;
     it.setPointerCapture(event.pointerId);
-    let next = from;
+    let next: number | null = null;
     const move = (to: PointerEvent) => {
-      next = Math.min(WIDTH.most, Math.max(WIDTH.least, from + event.clientX - to.clientX));
+      const most = Math.max(WIDTH.small, window.innerWidth - (hasSide ? SIDEBAR : 0) - TALK.least);
+      next = Math.min(most, Math.max(WIDTH.least, from + event.clientX - to.clientX));
       setWidth(next);
     };
     it.addEventListener("pointermove", move as EventListener);
     it.addEventListener("lostpointercapture", () => {
       it.removeEventListener("pointermove", move as EventListener);
-      localStorage.setItem("panel", String(next));
+      if (next !== null) localStorage.setItem("panel", String(next));
     }, { once: true });
   };
+  const left = width === null ? SIDEBAR + TALK.usual : (hasSide ? SIDEBAR : 0) + TALK.least;
   const wideName = isWide ? "Back to the conversation" : "Review in the whole window";
+  const usual = `min(${width ?? WIDTH.usual}px, max(${WIDTH.small}px, 100vw - ${left}px))`;
+  const whole = `calc(100vw - ${hasSide ? 288 : 16}px)`;
   return (
+    <>
     <div
       ref={own} className={`slot panel ${isOpen ? "" : "shut"} ${isWide ? "wide" : ""}`}
-      style={{ flex: "none", position: "relative", "--pw": `min(${width}px, max(360px, 100vw - 780px))` } as React.CSSProperties}
+      style={{ flex: "none", position: "relative", "--pw": usual } as React.CSSProperties}
     >
       <aside
-        className="pane" aria-label="Side panel" inert={!isOpen}
+        className={`pane ${isCovered ? "hid" : ""}`} aria-label="Side panel" inert={!isOpen || isCovered}
         style={{
           position: "absolute", top: 8, bottom: 8, right: 8, boxSizing: "border-box", borderRadius: "var(--corner)",
-          width: isWide ? `calc(100vw - ${hasSide ? 288 : 16}px)` : "calc(var(--pw) - 8px)", display: "flex", flexDirection: "column", overflow: "hidden",
+          width: isWide ? whole : "calc(var(--pw) - 8px)", display: "flex", flexDirection: "column", overflow: "hidden",
         }}
       >
         {wasOpen.current && (
           <>
             <div style={{ containerType: "inline-size", containerName: "ptop" }}>
-              <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, padding: `6px 9px 8px ${isWide && !hasSide ? 82 : 12}px` }}>
+              <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
                 <div className="well segs" role="group" aria-label="Show">
                   {TABS.map((it) => (
                     <button key={it} type="button" className={`sg ${tab === it ? "on" : ""}`} aria-pressed={tab === it} onClick={() => at.showPanel(true, it)}>
@@ -81,11 +92,14 @@ export function Panel({ at, place, host, isOpen, isWide, hasSide, opensFormatted
           </>
         )}
       </aside>
-      {isOpen && !isWide && <div className="grip" onPointerDown={drag} onDoubleClick={() => {
+      {isOpen && !isWide && !isCovered && <div className="grip" onPointerDown={drag} onDoubleClick={() => {
         localStorage.removeItem("panel");
-        setWidth(WIDTH.usual);
+        setWidth(null);
       }} />}
     </div>
+    <div className={`slot asp ${isCovered && !isOpen ? "on" : ""}`} aria-hidden />
+    <SidePane at={at} isFirst={isOpen && isWide && !hasSide} width={!isOpen ? "min(420px, calc(100% - 16px))" : isWide ? whole : `calc(${usual} - 8px)`} />
+    </>
   );
 }
 

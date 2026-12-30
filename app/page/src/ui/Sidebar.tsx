@@ -93,7 +93,7 @@ function layOut(desk: Desk, row: number) {
       y += row + 1;
     }
     if (isOpen) rest(group.root, group.more, group.items.length, SHOWN);
-    y += 3;
+    y += 12;
   }
   return { heads, rows, spaces, texts, height: y };
 }
@@ -141,10 +141,10 @@ export function Sidebar({ desk, place, hide, search }: {
       className="glass" aria-label="Sessions"
       style={{
         position: "absolute", top: 8, bottom: 8, left: 8, width: 264, boxSizing: "border-box",
-        borderRadius: "var(--corner)", padding: "8px 8px 12px", display: "flex", flexDirection: "column", gap: 18,
+        borderRadius: "var(--corner)", padding: "0 8px 12px", display: "flex", flexDirection: "column", gap: 18,
       }}
     >
-      <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: "calc(var(--strip) - 32px)", flex: "none", padding: "0 2px 0 10px" }}>
+      <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: "calc(var(--strip) - 16px)", marginBottom: -8, flex: "none", padding: "0 2px 0 10px" }}>
         <Lights margin={12} />
         <button type="button" className="ib" aria-label="Hide the sidebar" title="Hide the sidebar" onClick={hide}>
           <Icon of="SIDE" />
@@ -230,7 +230,7 @@ export function Sidebar({ desk, place, hide, search }: {
         </div>
       </div>
       <div style={{ display: "flex", alignItems: "center" }}>
-        <button type="button" className="tx t13" style={{ gap: 8 }} title="Settings  ⌘," onClick={() => desk.host.openSettings()}>
+        <button type="button" className="tx t13" style={{ gap: 9, marginLeft: 2 }} title="Settings  ⌘," onClick={() => desk.host.openSettings()}>
           <Ui of="settings" stroke={1.4} />Settings
         </button>
       </div>
@@ -242,7 +242,7 @@ export function Sidebar({ desk, place, hide, search }: {
       )}
     </nav>
     {menu && <button type="button" className="veil" aria-label="Close" onClick={closeMenu} onContextMenu={(e) => { e.preventDefault(); closeMenu(); }} />}
-    <NewMenu place={place} isOpen={menu === "new"} close={closeMenu} className="tr" style={{ top: 48, left: 64 }} />
+    <NewMenu place={place} isOpen={menu === "new"} close={closeMenu} className="tr" style={{ top: "calc(var(--strip) - 12px)", left: 64 }} />
     <ViewMenu desk={desk} isOpen={menu === "view"} close={closeMenu} />
     {menu && typeof menu !== "string" && ("item" in menu
       ? <RowMenu desk={desk} item={menu.item} x={menu.x} y={menu.y} at="sidebar" close={closeMenu} />
@@ -328,13 +328,19 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
   const title = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     if (title.current) measure(title.current);
-  }, [item.name, item.mark]);
-  const enter = (event: React.SyntheticEvent) => {
+  }, [item.name, item.mark, showsTime]);
+  // The time comes in and leaves less room for the name.
+  const glide = () => {
+    if (title.current) measure(title.current);
     slide(title.current);
+  };
+  const enter = (event: React.SyntheticEvent) => {
+    glide();
     over(event.currentTarget);
   };
   const leave = () => {
     unslide(title.current);
+    if (title.current) measure(title.current);
     out();
   };
   if (rename)
@@ -351,7 +357,7 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
       <button
         type="button" className="row" data-id={item.id} aria-current={isChosen} onClick={open} onDoubleClick={beginName} onBlur={leave}
         // Only the keyboard asks for the card this way. A click opens the session.
-        onFocus={(event) => (event.currentTarget.matches(":focus-visible") ? enter(event) : slide(title.current))}
+        onFocus={(event) => (event.currentTarget.matches(":focus-visible") ? enter(event) : glide())}
         onKeyDown={(event) => event.key === "Escape" && hide()}
         onContextMenu={(event) => {
           event.preventDefault();
@@ -364,7 +370,7 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
         }}
       >
         <span className="st" style={{ width: 16 }}>
-          {isApart && <SpaceIcon icon={group?.icon ?? null} color={group?.color ?? null} size={15} />}
+          {isApart && <SpaceIcon icon={group?.icon ?? null} color={group?.color ?? null} />}
         </span>
         <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
           <span ref={title} className="ttl" style={{ lineHeight: "18px", color: item.isArchived ? "var(--dim)" : "var(--ink)" }}>

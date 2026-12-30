@@ -107,7 +107,7 @@ export class Conversation extends Store {
   };
   readonly changes = new Changes(this.inSession);
   readonly branches = new Branches((method, params) => this.server.ask(method, params as Servo.ListBranches & Servo.SwitchBranch), () => this.cwd);
-  readonly files = new Files(() => this.server, this.branches);
+  readonly files: Files;
   agents: Servo.AgentInfo[] = [];
   readonly jobs = new Jobs(this.inSession);
   /** For the conversation of an agent, the session that has it, and what that calls it. */
@@ -185,6 +185,7 @@ export class Conversation extends Store {
   private constructor(private readonly desk: Desk, public cwd: string, public root: string) {
     super();
     this.draft = "";
+    this.files = new Files(() => this.server, this.branches, desk.edits, () => this.isWorking);
   }
 
   static fresh(root: string, desk: Desk): Conversation {
@@ -262,6 +263,19 @@ export class Conversation extends Store {
   }
   get modelName() {
     return (this.inside ? this.info?.model : this.model?.name) ?? this.storedModel;
+  }
+  /**
+   * The model, effort, and mode to show. Until the session says its own, such as while Servo asks about
+   * trust, they are what it will start with, as far as that is known.
+   */
+  get now(): Chosen {
+    const own = { model: this.modelName, effort: this.model?.reasoning.effort, mode: this.mode };
+    const { chosen } = this;
+    const [first, then] = this.isNew ? [chosen, own] : [own, chosen];
+    return {
+      model: first.model ?? then.model ?? undefined, effort: first.effort ?? then.effort ?? undefined,
+      mode: first.mode ?? then.mode ?? this.usualMode ?? undefined,
+    };
   }
   get isWorking() {
     return this.inside ? this.wasLive : this.activity?.phase === "working";
@@ -1359,13 +1373,14 @@ export class Conversation extends Store {
 
   /** How hard its model can think, and how hard it does. */
   efforts(offers: Servo.ModelOffers | null): { levels: string[]; current: string | null } {
-    const name = (this.isNew ? this.chosen.model : null) ?? this.modelName ?? offers?.current;
+    const { now } = this;
+    const name = now.model ?? offers?.current;
     const known = offers?.providers
       .flatMap((it) => it.models.map((model) => ({ model, name: `${it.name}/${model.id}` })))
       .find((it) => it.name === name)?.model;
     return {
       levels: (!this.isNew && this.model?.reasoning.supported) || known?.efforts || [],
-      current: (this.isNew ? (this.chosen.effort ?? known?.effort) : this.model?.reasoning.effort) ?? null,
+      current: now.effort ?? known?.effort ?? null,
     };
   }
 

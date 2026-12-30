@@ -98,8 +98,8 @@ header>.narrow{display:none!important}
 .sets .none{margin:40px auto;color:var(--dim)}
 /* The first start, as the design's `desk.css` has it. */
 .sv{--card:rgba(255,255,255,.06)}.sv.light{--card:rgba(255,255,255,.6)}
-.setup{flex:1;min-width:0;overflow-y:auto;scrollbar-width:none;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:calc(var(--strip) - 4px) minmax(max-content,1fr) max-content}
-.steps{display:flex;align-items:center;gap:7px;font-size:14px;line-height:20px;height:calc(var(--strip) - 4px);padding:0 20px 0 26px}.steps button:disabled{opacity:1}
+.setup{flex:1;min-width:0;overflow-y:auto;scrollbar-width:none;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:max(var(--strip) - 4px,30px) minmax(max-content,1fr) max-content}
+.steps{display:flex;align-items:center;gap:7px;font-size:14px;line-height:20px;height:max(var(--strip) - 4px,30px);padding:0 20px 0 26px}.steps button:disabled{opacity:1}
 .steps [aria-current]{color:var(--ink)!important;font-weight:600!important}
 .big1{margin:0;font-size:28px;line-height:36px;font-weight:700;letter-spacing:-.01em;text-wrap:balance}.lead{margin:10px 0 0;font-size:15px;line-height:23px;color:var(--dim);text-wrap:balance}
 .pick1{display:flex!important;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 14px!important;box-sizing:border-box;border-radius:14px;background:var(--card)!important;text-align:left;transition:background-color calc(var(--t)*90ms) linear}.pick1:hover{background:var(--hov)!important}.pick1.on{box-shadow:inset 0 0 0 2px var(--accent)}
@@ -126,7 +126,7 @@ header>.narrow{display:none!important}
 .half{flex:1;min-width:0;overflow-x:auto;overflow-y:hidden}.half.after{border-left:1px solid var(--hair)}
 .ln.gap{color:var(--dim);cursor:default;background:var(--well)}.ln.gap .n{cursor:default}.ln.gap .n:hover{color:var(--dim)}
 .ln.gap.more{width:100%;box-sizing:border-box;height:21px;border-radius:0;text-align:left;cursor:pointer;background:color-mix(in srgb,var(--c2) 13%,transparent)}.ln.gap.more:hover,.ln.gap.more:focus-visible{color:var(--ink);background:color-mix(in srgb,var(--c2) 22%,transparent)}
-.unfl{position:sticky;left:0;display:flex;min-width:0;max-width:100%}.unfl .n{display:flex!important;align-items:center;justify-content:flex-end;cursor:pointer!important;color:inherit!important}.unfl .fn{margin-left:1.5em;opacity:.75}
+.unfl{position:sticky;left:0;display:flex;min-width:0;max-width:100%}.unfl .n{display:flex!important;align-items:center;justify-content:flex-end;cursor:pointer!important;color:inherit!important}.unfl>*{white-space:nowrap}.unfl>:not(.fn){flex:none}.unfl .fn{min-width:0;margin-left:1.5em;opacity:.75}
 .ln.lack{height:21px;background:var(--well);opacity:.6;cursor:default}
 .ln .n{height:21px;padding:0;user-select:none;-webkit-user-select:none}
 .ln{-webkit-user-select:none}.ln.s{box-shadow:none}
@@ -141,7 +141,6 @@ span.tx.why:hover{background:none}
 .selbar input{height:26px;background:none;border:0;outline:none;color:inherit;font-family:inherit}
 .ch:disabled{opacity:.5;pointer-events:none}
 /* A part of the way is always laid out as a row, which would keep it when there is no room. */
-@container (max-width:520px){main .crumb.hide-s{display:none!important}}
 /* The menu of the branch button. */
 .fldb{display:flex;align-items:center;gap:7px;height:28px;padding:0 9px;margin:0 0 6px;border-radius:10px;color:var(--dim)}
 .fldb input,.sv input.bare{flex:1;min-width:0;height:26px;padding:0;background:none;border:0;outline:none;color:var(--ink);font:inherit}
@@ -188,9 +187,40 @@ span.tx.why:hover{background:none}
 /* Quiet text nears the ink as the window's ground goes away. From its usual ground on it is as drawn. */
 .sv{--fades:calc((1 - min(1,var(--ba)/.45))*70%);--dim:color-mix(in srgb,var(--ink) var(--fades),#aaa6b2)}.sv.light{--dim:color-mix(in srgb,var(--ink) var(--fades),#655f66)}
 /* The window's own buttons don't zoom: they start 26 points from the left, their middle is 30 from the top,
-   and what is beside them starts at 90. So the strip that they are in is 60 points high at any zoom, as far as what else is in it has room. */
-.sv{--strip:max(60px/var(--zoom),46px)}
+   and what is beside them starts at 90. So the strip that they are in is 60 points high at any zoom,
+   and what else is in it grows with the zoom only as far as it has room there. */
+.sv{--strip:calc(60px/var(--zoom));--clear:max(90px/var(--zoom) - 8px,12px)}
+.strip>:is(.ib,.cap,.segs,.tx,nav,.br,h2){zoom:min(1,1.125/var(--zoom),(60/var(--zoom) - 16)/32)}
+/* macOS takes the buttons away in full screen, and the shell says so. */
+.full .tls{display:none}.full .sv{--clear:12px}
 .tls{display:flex;flex:none;width:max(90px/var(--zoom) - 38px,0px);height:0;align-items:center;gap:calc(8px/var(--zoom))}
 .tls .tl{flex:none;width:calc(12px/var(--zoom));height:calc(12px/var(--zoom));position:relative;left:calc(26px/var(--zoom) - 26px)}
 /* How many agents work, over the message field */
 .agents{position:absolute;right:24px;top:-36px;display:flex!important;align-items:center;gap:7px;height:28px;padding:0 12px 0 11px!important;border-radius:14px;font-size:12.5px!important;line-height:18px!important;color:var(--dim)!important;visibility:hidden;opacity:0;transition:opacity calc(var(--t)*120ms) linear,visibility 0s calc(var(--t)*120ms)}.agents[data-on=true]{visibility:visible;opacity:1;transition-delay:0s}.agents b{color:var(--ink);font-weight:600}.dock:has(.lst.open) .agents{visibility:hidden;opacity:0}
+/* `.crumb` says how it is laid out, which would keep the project's name in a narrow conversation, where the title needs the room. */
+@container (max-width:520px){.crumb.hide-s{display:none!important}}@media (max-width:760px){.crumb.hide-s{display:none!important}}
+/* In dark what is chosen, and a button that is not the one to press next, are gray, as in the settings. */
+.sv{--fill:rgba(255,255,255,.12);--hov:rgba(255,255,255,.06);--thumb:rgba(255,255,255,.22)}
+/* Replies are as bright as the owner's messages. */
+.p,.md{color:var(--ink)}
+/* The buttons over the conversation have a soft ground without a rim, so that the message field stands out. */
+header .glass:is(.cap,.br){background:var(--msg);box-shadow:none}header button.br:is(:hover,.on,[aria-expanded=true]){background:var(--fill)}
+/* The time takes its room from a session's name only while it shows. */
+.rw .tm{display:none}.rw .tm.on,.rw:hover .tm,.rw .row:focus-visible .tm{display:block}
+/* In the sidebar icons start at 10 and names at 35, also while a name is typed. */
+.wfo{padding-left:10px!important}.wsh .renm{margin-left:-3px}
+/* What is on a card keeps to one edge at each side. */
+.ask .rule{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 10px;align-items:center;padding:0}.ask .rule label{display:contents}.ask .rule p{grid-column:2;padding:0}.ask .ports{padding:0}
+/* A box in a list is in the middle of its line. */
+.li .bx{margin-top:calc((1lh - 15px)/2)}
+/* The editor of a file. Its rows look like those of a change. */
+.unsv{width:7px;height:7px;border-radius:4px;background:var(--accent);flex:none}.row.nd .unsv{margin-left:auto}.row.nd .unsv+.nm2{margin-left:0}
+.edb{flex:none;white-space:nowrap;height:26px!important;font-size:12px!important;padding:0 11px!important}
+.edn{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0;padding:9px 8px 9px 14px;border-radius:12px;background:var(--fill);font-size:13px;line-height:18px}.edn>p{margin:0;flex:1 1 100%}
+.cme{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;border-radius:var(--inner);display:flex;flex-direction:column}.cme>div{position:relative;flex:1 0 auto;display:flex;flex-direction:column}.cme .cm-editor{flex:1 0 auto}.cme .cm-editor,.cme .cm-content{outline:none!important}
+.cme .cm-editor .cm-scroller{flex:1;font-family:var(--code);font-size:12px;line-height:21px;font-variant-ligatures:none;overflow-y:hidden}
+.cme .cm-editor .cm-content{align-self:stretch;min-height:0;padding:10px 0 44px;caret-color:var(--accent);user-select:text;-webkit-user-select:text;cursor:text}.cme .cm-editor .cm-line{padding:0 14px 0 0}
+.pane .cme .cm-editor .cm-gutters{background:var(--sheet)}.cme .cm-editor .cm-gutters{background:var(--paper);border:0;color:var(--dim);user-select:none;-webkit-user-select:none}.cme .cm-editor .cm-lineNumbers .cm-gutterElement{width:40px;min-width:0;box-sizing:border-box;padding:0;text-align:right;cursor:pointer}.cme .cm-lineNumbers .cm-gutterElement:hover{color:var(--ink)}
+.cme .cm-editor .cm-news{width:24px}.cme .cm-news .m{margin-left:8px;box-shadow:inset 3px 0 0 var(--ok)}
+.cme .cm-editor .cm-activeLine{background:none}.cme .cm-editor.cm-focused .cm-activeLine{background:var(--hov)}.cme .cm-editor:has(.cm-selectionBackground) .cm-activeLine{background:none!important}.cme .cm-editor .cm-cursor{border-left:2px solid var(--accent);margin-left:-1px}
+.cme .cm-editor .cm-scroller .cm-selectionLayer .cm-selectionBackground{background:var(--sel)!important}.cme .cm-hid{color:var(--dim)}

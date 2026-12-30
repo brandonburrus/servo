@@ -144,9 +144,10 @@ has a `root`, the project it belongs to. All worktrees of a repository belong to
 | `files.list` | Lists one folder of a project |
 | `files.find` | Finds files by name |
 | `files.read` | Reads a text file up to 4 MiB or a picture up to 32 MiB |
+| `files.write` | Saves a text file that you edited in the app, unless it changed since the app read it |
 | `files.watch` | Reports when files or folders change |
 
-These calls only read, except for `workspaces.set` and `workspaces.create`. Except for the three that read pull requests, they never follow a link or run `git` on a project.
+These calls only read, except for `files.write`, `workspaces.set`, and `workspaces.create`. Except for the three that read pull requests, they never follow a link or run `git` on a project.
 Those three only ask GitHub about a project you trust.
 A file that [the sandbox protects](/reference/built-in-plugins/sandbox) is listed, but an app can't read it.
 A hidden project comes back when you start a session there.

@@ -1,3 +1,4 @@
+import { Problem } from "../model/server";
 import type * as Servo from "servo-protocol";
 import { CHART, CODE } from "./scene-files";
 import { LIMIT, TESTS } from "./scene-changes";
@@ -86,14 +87,14 @@ impl<S: Service> Service for Guard<S> {
 };
 
 /** Answers for the calls about a project's files and branches. */
-export function tree(branch: string | null, isLinked: boolean) {
+export function tree(branch: string | null, isLinked: boolean, isMeanwhile = false) {
   let current = branch ?? "main";
   const branches = new Map([["main", "2 hours ago"], ["rate-limiter", "8 minutes ago"], ["csv-export", "yesterday"], ["webhook-retries", "3 days ago"]]);
   const now = (): Servo.Branches => ({
     root: "/Users/sam/api", repository: true, linked: isLinked, current, changed: 3,
     branches: [...branches].filter(([name]) => name !== current).map(([name, age]) => ({ name, age, remote: name === "webhook-retries" })),
   });
-  return (method: string, params: { path?: string; branch?: string }): object | null => {
+  return (method: string, params: { path?: string; branch?: string; text?: string; sha256?: string }): object | null => {
     switch (method) {
       case "workspaces.branches": return now();
       case "workspaces.switch":
@@ -116,7 +117,18 @@ export function tree(branch: string | null, isLinked: boolean) {
         if (path.endsWith(".png")) return { bytes: CHART.length, kind: "picture", media_type: "image/svg+xml", data_b64: btoa(CHART), sha256: path } satisfies Servo.FileContent;
         const text = TEXTS[path];
         if (text === undefined) throw new Error(`there is no ${path}`);
-        return { bytes: text.length, kind: "text", text, sha256: path } satisfies Servo.FileContent;
+        return { bytes: text.length, kind: "text", text, sha256: text } satisfies Servo.FileContent;
+      }
+      case "files.write": {
+        const { path = "", text = "", sha256 } = params;
+        // With `meanwhile`, Servo changed the file that the owner saves first.
+        if (isMeanwhile) {
+          isMeanwhile = false;
+          TEXTS[path] = `${TEXTS[path]!.replace("{ limits, inner }", "{ inner, limits }")}\n// The limits come from the plan.\npub mod plan;\n`;
+        }
+        if (sha256 !== TEXTS[path]) throw new Problem(`${path} changed since it was read`, undefined, "changed");
+        TEXTS[path] = text;
+        return { sha256: text } satisfies Servo.WrittenFile;
       }
       default: return null;
     }

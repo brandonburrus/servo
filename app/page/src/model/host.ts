@@ -30,6 +30,8 @@ export interface Host {
   picks(heard: (name: string) => void): void;
   /** How the app looks now, and from then on whenever that changes. */
   look(heard: (look: Look) => void): Promise<Look>;
+  /** Hear when the window begins and ends to fill the screen, where macOS hides its buttons. */
+  fills(heard: (isFull: boolean) => void): void;
   /** Keep a change of it, where `null` takes a value back to what it is by itself. */
   prefer(change: LookChange): Promise<void>;
   /** The font families there are, for text and for code. */
@@ -42,4 +44,4 @@ export interface Host {
   quit(): void;
 }
 
-export type StoreFile = "drafts" | "workspaces";
+export type StoreFile = "drafts" | "edits" | "workspaces";

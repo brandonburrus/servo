@@ -11434,7 +11434,7 @@
           "type": "string"
         },
         "files": {
-          "description": "The files that trust covers, from the root.",
+          "description": "The files that trust covers, from the root, and the `.mcp.json` of the folder, whose\nservers wait for trust and then for an approval each.",
           "items": {
             "type": "string"
           },
@@ -12278,6 +12278,49 @@
         "instructions"
       ],
       "type": "object"
+    },
+    "WriteFile": {
+      "description": "Save a text that the owner edited in an app.",
+      "properties": {
+        "path": {
+          "description": "As [`ListFiles::path`].",
+          "type": "string"
+        },
+        "root": {
+          "description": "As [`ListFiles::root`].",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The [`FileContent::sha256`] of what the owner edited. A file that is another one by now is\nleft as it is. Without it there may be no file yet.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "All of the text, at most 4 MiB.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path",
+        "text"
+      ],
+      "type": "object"
+    },
+    "WrittenFile": {
+      "description": "A file that was saved.",
+      "properties": {
+        "sha256": {
+          "description": "As [`FileContent::sha256`], for the next time that it is saved.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha256"
+      ],
+      "type": "object"
     }
   },
   "error": {
@@ -12429,6 +12472,15 @@
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "files.write": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/WriteFile"
+      },
+      "reply": {
+        "$ref": "#/$defs/WrittenFile"
       }
     },
     "folders.list": {
