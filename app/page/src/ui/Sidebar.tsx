@@ -113,7 +113,7 @@ export function Sidebar({ desk, place, hide }: { desk: Desk; place: Place; hide:
         borderRadius: 18, padding: "8px 8px 12px", display: "flex", flexDirection: "column", gap: 18,
       }}
     >
-      <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: 28, padding: "0 2px 0 10px" }}>
+      <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: "calc(var(--strip) - 32px)", flex: "none", padding: "0 2px 0 10px" }}>
         <Lights margin={12} />
         <button type="button" className="ib" aria-label="Hide the sidebar" title="Hide the sidebar" onClick={hide}>
           <Icon of="SIDE" />
@@ -204,9 +204,9 @@ export function Sidebar({ desk, place, hide }: { desk: Desk; place: Place; hide:
   );
 }
 
-/** The room of the window's own buttons, which macOS draws there. In a browser they are drawn here. */
+/** The room of the window's own buttons, which macOS draws there, in one size at any zoom. In a browser they are drawn here. */
 export const Lights = ({ margin }: { margin: number }) => (
-  <span aria-hidden data-tauri-drag-region style={{ display: "flex", gap: 8, marginRight: margin }}>
+  <span aria-hidden data-tauri-drag-region className="tls" style={{ marginRight: margin }}>
     {["#ff5f57", "#febc2e", "#28c840"].map((it) => (
       <i key={it} className="tl" style={{ background: "isTauri" in window ? "none" : it }} />
     ))}

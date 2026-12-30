@@ -8,6 +8,7 @@ import { useLight } from "./App";
 import { Icon, Line, Logo, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
 import { Lights } from "./Sidebar";
+import { useZoomKey } from "./zoom";
 import { Heading, More, Search, useLit } from "./menus";
 
 const isPage = (name: string): name is PageId => (PAGES as readonly string[]).includes(name);
@@ -34,8 +35,10 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
       if (name.startsWith("page-")) go(name.slice(5));
       else if (name === "active") void settings.read();
       else if (name === "undo" || name === "redo") document.execCommand(name);
+      else looks.zoom(name);
     });
-  }, [settings]);
+  }, [settings, looks]);
+  useZoomKey(looks);
   useLayoutEffect(() => {
     body.current?.scrollTo(0, 0);
   }, [at, text]);
@@ -65,7 +68,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
           className="glass scroll" aria-label="Settings pages"
           style={{ margin: "8px 0 8px 8px", width: 212, flex: "none", boxSizing: "border-box", borderRadius: 16, padding: "12px 8px", display: "flex", flexDirection: "column", gap: 12, overflow: "auto" }}
         >
-          <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: 20, paddingLeft: 10 }}><Lights margin={0} /></div>
+          <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: "calc(var(--strip) - 40px)", flex: "none", paddingLeft: 10 }}><Lights margin={0} /></div>
           <label className="well" style={{ display: "flex", alignItems: "center", gap: 7, height: 30, flex: "none", padding: "0 10px", borderRadius: 15 }}>
             <Icon of="FIND" />
             <input ref={search} type="text" aria-label="Search settings" placeholder="Search" spellCheck={false} value={text} onChange={(event) => setText(event.target.value)} />

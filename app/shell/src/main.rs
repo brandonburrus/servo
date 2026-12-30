@@ -35,6 +35,7 @@ fn main() {
             let look = look::Look::load(app.handle());
             menu::set(app.handle(), &look)?;
             let window = look::window(app.handle())?;
+            look.scale(&window);
             look.show(&window)?;
             look.color(app.handle());
             app.manage(std::sync::Mutex::new(look));

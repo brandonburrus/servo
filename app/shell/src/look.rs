@@ -26,6 +26,9 @@ const SOLID: (f64, f64) = (45.0, 80.0);
 /// What stays of the blur at 0, since macOS gives clicks on nothing to what is behind.
 const LEAST_BLUR: f64 = 0.06;
 
+/// How far the windows can be zoomed. The page has the steps between.
+const ZOOM: (f64, f64) = (0.75, 2.0);
+
 /// The names of the windows.
 pub const MAIN: &str = "main";
 pub const SETTINGS: &str = "settings";
@@ -104,6 +107,19 @@ impl Look {
         (all * (solid.unwrap_or(usual) / usual).min(1.0)).max(LEAST_BLUR)
     }
 
+    /// How large everything in a window is, beside what it is by itself.
+    fn zoom(&self) -> f64 {
+        let zoom = self.page.get("zoom").and_then(Value::as_f64);
+        zoom.unwrap_or(1.0).clamp(ZOOM.0, ZOOM.1)
+    }
+
+    /// Zoom the page of a window as a browser does. It stays readable without it.
+    pub fn scale(&self, window: &WebviewWindow) {
+        if let Err(error) = window.set_zoom(self.zoom()) {
+            eprintln!("The window has no zoom: {error}");
+        }
+    }
+
     /// Give the blur of every window its strength, which Tauri has no way to say. The settings keep all
     /// of theirs, since they stand over the main window, whose text would show through.
     fn fade(&self, app: &AppHandle) -> tauri::Result<()> {
@@ -170,6 +186,11 @@ pub fn change(app: &AppHandle, change: Map<String, Value>) -> Result<(), String>
     } else if old.blur() != new.blur() {
         new.fade(app).map_err(|error| error.to_string())?;
     }
+    if old.zoom() != new.zoom() {
+        for window in app.webview_windows().values() {
+            new.scale(window);
+        }
+    }
     if old.theme != new.theme {
         new.color(app);
     }
@@ -228,6 +249,7 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
         .lock()
         .map(|it| it.clone())
         .unwrap_or_default();
+    look.scale(&window);
     // It can be read without its glass too.
     if let Err(error) = look.show(&window) {
         eprintln!("The settings have no glass: {error}");
@@ -272,6 +294,15 @@ mod tests {
         assert_eq!(at(json!({"solid": 100})), UNDER_GLASS);
         assert_eq!(at(json!({"solid": 0})), LEAST_BLUR);
         assert_eq!(at(json!({"solid": 40, "glass": false})), 0.5);
+    }
+
+    #[test]
+    fn a_window_is_never_zoomed_out_of_reach() {
+        let at = |look| Look::default().with(of(look)).unwrap().zoom();
+        assert_eq!(Look::default().zoom(), 1.0);
+        assert_eq!(at(json!({"zoom": 1.25})), 1.25);
+        assert_eq!((at(json!({"zoom": 0})), at(json!({"zoom": 90}))), ZOOM);
+        assert_eq!(at(json!({"zoom": "large"})), 1.0);
     }
 
     #[test]
