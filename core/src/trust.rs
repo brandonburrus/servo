@@ -410,6 +410,19 @@ impl ProjectContent {
         self.root == after.root && expected == found
     }
 
+    /// Whether the file at `path` held `text` when this was read.
+    pub(crate) fn has(&self, path: &Path, text: &str) -> bool {
+        let hash: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+        path.strip_prefix(self.root.as_path())
+            .ok()
+            .and_then(Path::to_str)
+            .is_some_and(|path| {
+                self.files
+                    .iter()
+                    .any(|(file, held)| file == path && *held == hash)
+            })
+    }
+
     /// The files the digest covers, by their path below the root.
     pub fn files(&self) -> Vec<&str> {
         self.files.iter().map(|(path, _)| path.as_str()).collect()

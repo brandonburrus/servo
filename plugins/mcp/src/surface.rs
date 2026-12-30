@@ -375,6 +375,20 @@ pub fn logout_report(name: &str, was: bool) -> String {
 /// The widest a status reason or a tool description gets in a listing, in characters.
 const CELL_WIDTH: usize = 100;
 
+/// What a server runs or where it is and what it is given, one line for each, with every
+/// value written out. It is for whoever approves the server.
+#[must_use]
+pub fn definition_text(def: &ServerDef) -> String {
+    let mut text = String::new();
+    let mut last = "";
+    for (name, value) in crate::screen::definition(&def.transport, true) {
+        let name = if name.is_empty() { last } else { name };
+        text.push_str(&format!("  {name}: {value}\n"));
+        last = name;
+    }
+    text
+}
+
 /// How a listing words a row's status: `ready`, `needs login`, `failed: <reason>`, or
 /// `shadowed by <file>`.
 ///

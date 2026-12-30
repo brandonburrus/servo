@@ -62,6 +62,7 @@ impl Executor for ProcessExecutor {
             Error::Process(format!("could not make the pipe blocking: {error}"))
         })?;
         let stderr = match &spec.stderr {
+            None if spec.errors_apart => Stdio::piped(),
             None => Stdio::from(std::fs::File::from(stdout.try_clone().map_err(
                 |error| Error::Process(format!("could not duplicate the output pipe: {error}")),
             )?)),
@@ -289,6 +290,11 @@ impl ExecChild for ProcessChild {
 
     fn output(&mut self) -> Box<dyn AsyncRead + Send + Unpin> {
         Box::new(self.output.take().expect("output is taken once"))
+    }
+
+    fn errors(&mut self) -> Option<Box<dyn AsyncRead + Send + Unpin>> {
+        let stderr = self.child.stderr.take()?;
+        Some(Box::new(stderr))
     }
 
     fn process_id(&self) -> Option<u32> {

@@ -2245,6 +2245,7 @@ impl Session {
             env,
             program: self.shell.program().to_owned(),
             guard_dir: self.shell.settings().guard_dir.clone(),
+            offline: Arc::clone(&self.place.offline),
         });
         shared.set_lines(&lines);
         self.lines = Some(lines);
@@ -2675,6 +2676,7 @@ impl Session {
             gate: self.gate(),
             around: self.surroundings(None, None),
             clocks: Arc::clone(&self.call_clocks),
+            offline: Arc::clone(&self.place.offline),
         };
         dispatcher.install_checkpoint(checkpoint);
         if let Some(background) = self.shell.background() {

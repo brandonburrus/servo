@@ -9,6 +9,7 @@ use std::io::{ErrorKind, Write as _};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use servo_agent_sdk::paths::{CACHE_DIR, PLUGIN_STATE_DIR};
@@ -25,6 +26,7 @@ use super::permission::{
     Asked, Gate, Permitted, Settled, Subject, checkout_of, command_env, file_access, shown,
 };
 use crate::child::LinePlace;
+use crate::exec::Offline;
 use crate::hooks::Verdict;
 use crate::permissions::{Examined, Surroundings, hardened_git_env};
 use crate::plugins::RedactionBoundary;
@@ -67,6 +69,8 @@ pub(crate) struct LineHost {
     /// The `bash` of the session.
     pub(crate) program: String,
     pub(crate) guard_dir: Option<PathBuf>,
+    /// Whether the run at work gets no network, which the executor knows for itself.
+    pub(crate) offline: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for LineHost {
@@ -140,7 +144,8 @@ impl LineHost {
         cancel: &CancellationToken,
     ) -> Result<LineOutcome> {
         let there = Self {
-            executor: place.executor,
+            // The host made it for the folder, and does not know what holds this session.
+            executor: Arc::new(Offline::new(place.executor, Arc::clone(&self.offline))),
             ..self.clone()
         };
         let checkout = checkout_of(&place.dir, &place.dir);

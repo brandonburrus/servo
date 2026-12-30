@@ -22,7 +22,7 @@ use crate::broker::server::{
 use crate::broker::upstream::{Resolver, dial_candidates, relay_tunnel, resolved_denial_reason};
 use crate::denials::REFUSALS_DROPPED;
 use crate::grant::{PROXY_DENIED, PROXY_REFUSAL};
-use crate::layout::{git_write_patterns, project_file_pattern};
+use crate::layout::{any_case, git_write_patterns, project_file_pattern};
 use crate::profile::{MACH_SERVICES, TRUST_SERVICES};
 
 fn policy(mode: NetworkMode, allow: &[&str], deny: &[&str]) -> NetworkPolicy {
@@ -1224,6 +1224,25 @@ async fn a_command_refused_only_the_terminal_reports_no_refusal() {
 
     assert!(!status.success(), "the terminal was written");
     assert_eq!(denials, Vec::new());
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_reads_no_terminal() {
+    let root = home_scratch("terminals");
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("dir");
+    let executor = executor_in(root.path(), &workspace);
+
+    // Opening one without the sandbox waits, or says that nothing is configured there.
+    let read = "for tty in /dev/ttyp0 /dev/ttys000; do \
+                if [ -e \"$tty\" ]; then head -c 1 \"$tty\"; fi; done 2>&1";
+    let (_, output) = shell(&executor, &workspace, read).await;
+    for line in output.lines() {
+        assert!(line.contains("Operation not permitted"), "{output}");
+    }
+    let (ok, output) = shell(&executor, &workspace, "ls -l /dev/null /dev/tty").await;
+    assert!(ok, "{output}");
 }
 
 #[cfg(target_os = "macos")]
@@ -3863,11 +3882,12 @@ fn layout_protects_absent_paths_history_config_and_git_metadata() {
         "(.*/)?[^/]*\\.git/modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$",
         "modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$",
     ] {
+        let expected = any_case(expected);
         assert!(
             layout
                 .write_denied_patterns
                 .iter()
-                .any(|pattern| pattern.ends_with(expected)),
+                .any(|pattern| pattern.ends_with(&expected)),
             "missing git metadata pattern ending with {expected}: {:?}",
             layout.write_denied_patterns
         );
@@ -5480,6 +5500,7 @@ async fn assert_project_file_protected(executor: &Arc<dyn Executor>, cwd: &Path)
 
     let create = [
         "echo '{}' > .servo.json",
+        "echo '{}' > .Servo.JSON",
         "ln other.json .servo.json",
         "ln -s other.json .servo.json",
         "mv other.json .servo.json",
@@ -5706,6 +5727,11 @@ async fn sandbox_exec_protects_the_project_file_outside_a_repository() {
     assert_directories_cannot_be_moved(&executor, &workspace, &[&workspace]).await;
 }
 
+/// The project files under any case of their letters.
+const ANY_PROJECT_FILE: &str = "\\.[Ss][Ee][Rr][Vv][Oo]\\.[Jj][Ss][Oo][Nn]|\
+     \\.[Mm][Cc][Pp]\\.[Jj][Ss][Oo][Nn]|\
+     \\.[Zz][Ee][Dd]/[Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss]\\.[Jj][Ss][Oo][Nn]";
+
 #[test]
 fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
     let (_dir, workspace) = canonical_scratch();
@@ -5715,8 +5741,7 @@ fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
 
     // The scratch directory's name starts with a dot, which the pattern escapes.
     let escaped = workspace.to_str().expect("path").replace('.', "\\.");
-    let pattern =
-        format!("^{escaped}/(.*/)?(\\.servo\\.json|\\.mcp\\.json|\\.zed/settings\\.json)$");
+    let pattern = format!("^{escaped}/(.*/)?({ANY_PROJECT_FILE})$");
     assert!(
         layout.write_denied_patterns.contains(&pattern),
         "missing {pattern} in {:?}",
@@ -5733,10 +5758,7 @@ fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
 fn the_project_file_pattern_escapes_regex_metacharacters_in_the_workspace() {
     assert_eq!(
         project_file_pattern(Path::new("/work/pkg.v1+x/")),
-        Some(
-            "^/work/pkg\\.v1\\+x/(.*/)?(\\.servo\\.json|\\.mcp\\.json|\\.zed/settings\\.json)$"
-                .to_owned()
-        )
+        Some(format!("^/work/pkg\\.v1\\+x/(.*/)?({ANY_PROJECT_FILE})$"))
     );
 }
 

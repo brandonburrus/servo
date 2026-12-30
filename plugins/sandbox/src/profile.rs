@@ -10,6 +10,9 @@ use crate::layout::{
     Layout, Only, git_write_patterns, is_shared_temp, project_file_pattern, ssh_patterns,
 };
 
+/// The devices of terminals.
+const TERMINALS: &str = "^/dev/(tty|pty|cu\\.)";
+
 /// What every spawn's seatbelt profile of one executor is rendered from.
 #[derive(Debug)]
 pub(crate) struct Profile {
@@ -140,6 +143,11 @@ impl Profile {
             out.push_str(&format!("  (global-name {})\n", quote(service)));
         }
         out.push_str(")\n(allow file-read*)\n");
+        // What is typed in a terminal is not the command's to read, in this one or another.
+        out.push_str(&format!(
+            "(deny file-read-data (regex {}) {tagged})\n",
+            quote(TERMINALS)
+        ));
         let own_cache = self.layout.caches.own.as_deref();
         for path in &self.layout.writable {
             // It comes later, past what closes Servo's home.

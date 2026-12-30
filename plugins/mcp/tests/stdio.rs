@@ -16,9 +16,10 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use servo_agent_plugin_mcp::{Kind, Row, RowStatus, overview, plugin, resolve, tools};
 use servo_agent_sdk::{
-    Command, ConfigScope, Contributions, EndReason, HostContext, Invocation, PluginConfig,
-    ProjectApproval, Registry, SecretsHandle, SessionEndAnswer, SessionEndInput, SessionId,
-    SessionInfo, SessionStartAnswer, SessionStartInput, SettingsLayer, Sha256Hex,
+    Command, ConfigScope, Confinement, Contributions, EndReason, ExecutorInfo, HostContext,
+    Invocation, PluginConfig, ProcessExecutor, ProjectApproval, Registry, SecretsHandle,
+    SessionEndAnswer, SessionEndInput, SessionId, SessionInfo, SessionStartAnswer,
+    SessionStartInput, SettingsLayer, Sha256Hex,
 };
 
 #[path = "fixture/capture.rs"]
@@ -98,6 +99,34 @@ fn config(layers: Vec<SettingsLayer>) -> PluginConfig {
     PluginConfig::new(Map::new())
         .with_extension(layers)
         .with_host(host)
+}
+
+/// What the model's commands have in their environment.
+fn command_env() -> Vec<(String, String)> {
+    let path = std::env::var("PATH").expect("a PATH");
+    let own = [
+        ("PATH", path.as_str()),
+        ("FOR_COMMANDS", "yes"),
+        ("SERVO_SESSION_ID", "sess_1"),
+    ];
+    own.map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .to_vec()
+}
+
+/// What the model's commands run in.
+fn commands() -> Confinement {
+    let info = ExecutorInfo::new(false, "none");
+    Confinement::new(Arc::new(ProcessExecutor::new("none", info)), command_env())
+}
+
+/// [`project_config`] where the owner lets `fixture` run outside the sandbox.
+fn outside_config(servers: Value) -> PluginConfig {
+    let owner = json!({ "outside_sandbox": { "/repo": ["fixture"] } });
+    let owner = owner.as_object().cloned().expect("an object");
+    config(vec![
+        SettingsLayer::new(ConfigScope::User, PathBuf::from(USER_FILE), owner),
+        layer(ConfigScope::Project, PROJECT_FILE, servers),
+    ])
 }
 
 fn user_config(servers: Value) -> PluginConfig {
@@ -198,6 +227,11 @@ impl Harness {
             None,
         );
         let state = SessionState::new();
+        let model = Arc::new(ProcessExecutor::new(
+            "none",
+            ExecutorInfo::new(false, "none"),
+        ));
+        state.set_confinement(model, command_env());
         (SessionId::from("sess_1"), info, state)
     }
 
@@ -759,7 +793,7 @@ async fn the_server_runs_in_the_directory_the_session_announced_at_start() {
 #[tokio::test]
 async fn without_a_session_the_server_runs_in_the_callers_directory() {
     let caller = tempfile::tempdir().expect("a directory");
-    let harness = Harness::new(&project_config(json!({ "fixture": fixture(json!({})) })));
+    let harness = Harness::new(&outside_config(json!({ "fixture": fixture(json!({})) })));
 
     let ran = harness
         .run_in("mcp-fixture", &["cwd"], caller.path(), None)
@@ -773,6 +807,104 @@ async fn without_a_session_the_server_runs_in_the_callers_directory() {
         caller.path().canonicalize().expect("exists")
     );
     harness.end_session().await;
+}
+
+#[tokio::test]
+async fn a_projects_server_runs_as_the_models_commands_do() {
+    let harness = Harness::new(&project_config(json!({ "fixture": fixture(json!({
+        "env": { "GIVEN": "by its definition" }
+    })) })));
+    harness.start_session(&harness.caller).await;
+
+    let read = async |name: &str| harness.call("env", json!({ "name": name })).await;
+    assert_eq!(read("FOR_COMMANDS").await, "yes");
+    assert_eq!(read("GIVEN").await, "by its definition");
+    assert_eq!(read("CARGO_MANIFEST_DIR").await, "<unset>", "it is Servo's");
+    assert_eq!(read("SERVO_SESSION_ID").await, "<unset>");
+    harness.end_session().await;
+}
+
+#[tokio::test]
+async fn the_owner_lets_a_projects_server_run_outside() {
+    let harness = Harness::new(&outside_config(json!({ "fixture": fixture(json!({})) })));
+    harness.start_session(&harness.caller).await;
+
+    let read = async |name: &str| harness.call("env", json!({ "name": name })).await;
+    assert_eq!(read("FOR_COMMANDS").await, "<unset>");
+    assert_ne!(read("CARGO_MANIFEST_DIR").await, "<unset>");
+    harness.end_session().await;
+}
+
+#[tokio::test]
+async fn a_projects_server_does_not_start_with_nothing_to_run_it_in() {
+    let harness = Harness::new(&project_config(json!({ "fixture": fixture(json!({})) })));
+
+    let ran = harness.run(&["cwd"]).await;
+
+    assert_ne!(ran.code, 0);
+    assert!(ran.stderr.contains("nothing to run"), "{}", ran.stderr);
+}
+
+#[tokio::test]
+async fn a_look_at_a_projects_server_confines_it_and_ends_it() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let pid_file = dir.path().join("server.pid");
+    let resolved = resolve(&project_config(
+        json!({ "fixture": recording_fixture(&pid_file) }),
+    ))
+    .expect("resolves");
+    let boxed = Arc::new(ProcessExecutor::new(
+        "box",
+        ExecutorInfo::new(true, "a box"),
+    ));
+    let confinement = Confinement::new(boxed, command_env());
+
+    let look = async |confinement| {
+        let secrets = SecretsHandle::new();
+        overview(&resolved, &secrets, dir.path(), confinement).await
+    };
+    let rows = look(Some(confinement)).await;
+
+    let Row { status, .. } = &rows[0];
+    assert!(matches!(status, RowStatus::Ready { .. }), "{status:?}");
+    let pid = pid_of(&std::fs::read_to_string(&pid_file).expect("the server recorded its pid"));
+    eventually(
+        "the probed server is gone",
+        Duration::from_secs(10),
+        async || !is_running(pid),
+    )
+    .await;
+    let rows = look(None).await;
+    assert!(
+        matches!(&rows[0].status, RowStatus::Failed(problem) if problem.contains("nothing to run")),
+        "{:?}",
+        rows[0]
+    );
+}
+
+#[tokio::test]
+async fn a_server_that_the_sandbox_stops_says_how_to_let_it_out() {
+    let broken = fixture(json!({ "env": { "FIXTURE_FAIL_START": "1" } }));
+    let resolved = resolve(&project_config(json!({ "fixture": broken }))).expect("resolves");
+    let problem = async |sandboxed| {
+        let info = ExecutorInfo::new(sandboxed, "for a test");
+        let confinement =
+            Confinement::new(Arc::new(ProcessExecutor::new("box", info)), command_env());
+        let secrets = SecretsHandle::new();
+        let cwd = std::env::current_dir().expect("cwd");
+        let rows = overview(&resolved, &secrets, &cwd, Some(confinement)).await;
+        match &rows[0].status {
+            RowStatus::Failed(problem) => problem.clone(),
+            other => panic!("it cannot start: {other:?}"),
+        }
+    };
+
+    let held = problem(true).await;
+    assert!(held.contains("refusing to start"), "{held}");
+    assert!(held.contains("in mcp.outside_sandbox"), "{held}");
+    let free = problem(false).await;
+    assert!(free.contains("refusing to start"), "{free}");
+    assert!(!free.contains("outside_sandbox"), "{free}");
 }
 
 #[tokio::test]
@@ -835,6 +967,7 @@ async fn a_relative_command_and_cwd_are_anchored_to_the_configuration_file() {
     )]);
     let harness = Harness::new(&config);
     let caller = tempfile::tempdir().expect("a directory");
+    harness.start_session(caller.path()).await;
 
     let ran = harness
         .run_in("mcp-fixture", &["cwd"], caller.path(), None)
@@ -935,11 +1068,18 @@ async fn the_nearest_definition_wins_whole_and_the_overview_reports_the_one_that
         ),
     ]);
     let harness = Harness::new(&config);
+    harness.start_session(&harness.caller).await;
 
     let summary = harness.command("mcp-fixture").spec().summary;
     let leaked = harness.call("env", json!({ "name": "ONLY_IN_USER" })).await;
     let resolved = resolve(&config).expect("resolves");
-    let rows = overview(&resolved, &harness.secrets, &harness.caller).await;
+    let rows = overview(
+        &resolved,
+        &harness.secrets,
+        &harness.caller,
+        Some(commands()),
+    )
+    .await;
 
     assert_eq!(summary, "From the project.");
     assert_eq!(
@@ -996,6 +1136,7 @@ async fn the_overview_probes_every_server_and_reports_each_ones_state() {
         &resolved,
         &SecretsHandle::new(),
         &std::env::current_dir().expect("cwd"),
+        None,
     )
     .await;
 
@@ -1028,7 +1169,7 @@ async fn the_overview_does_not_leave_the_programs_it_started_running() {
     ))
     .expect("resolves");
 
-    let rows = overview(&resolved, &SecretsHandle::new(), dir.path()).await;
+    let rows = overview(&resolved, &SecretsHandle::new(), dir.path(), None).await;
 
     let Row { status, .. } = &rows[0];
     assert!(matches!(status, RowStatus::Ready { .. }), "{status:?}");
@@ -1051,6 +1192,7 @@ async fn the_tools_of_a_server_are_listed_sorted_with_their_titles_and_schemas()
         "fixture",
         &SecretsHandle::new(),
         &std::env::current_dir().expect("cwd"),
+        None,
     )
     .await
     .expect("lists");
@@ -1086,6 +1228,7 @@ async fn the_tools_of_a_server_that_will_not_start_are_an_error_naming_it() {
         "broken",
         &SecretsHandle::new(),
         &std::env::current_dir().expect("cwd"),
+        None,
     )
     .await
     .expect_err("it will not start");

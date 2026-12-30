@@ -115,6 +115,8 @@ mod offers;
 #[cfg(feature = "plugin")]
 mod opening_text;
 #[cfg(feature = "plugin")]
+mod outside;
+#[cfg(feature = "plugin")]
 pub mod packages;
 #[cfg(feature = "plugin")]
 mod page_actions;
@@ -170,6 +172,8 @@ pub mod testing;
 mod theme;
 #[cfg(feature = "plugin")]
 mod tokens;
+#[cfg(all(unix, feature = "files"))]
+mod unlinked;
 #[cfg(feature = "plugin")]
 mod update;
 #[cfg(feature = "plugin")]
@@ -295,15 +299,16 @@ pub use home::{home_dir, shown_path, tilde, tilde_said};
 pub use hooks::SessionState;
 #[cfg(feature = "plugin")]
 pub use hooks::{
-    BashCall, BashOutput, ConfiguredHook, ElicitationOutcome, ElicitationRequest, EndReason,
-    FaultPolicy, HandlerCtx, HookOutcome, HookPayload, HookPhase, HookRunner, ModelRequestAnswer,
-    ModelRequestHook, ModelRequestInput, ModelRequestPatch, ModelResponseAnswer, ModelResponseHook,
-    ModelResponseInput, NoticeFn, RecordFn, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer,
-    SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
-    StorageFn, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
-    ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput,
-    TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
-    UserMessageInput, UserMessagePatch, WarnFn,
+    BashCall, BashOutput, ConfiguredHook, Confinement, ElicitationOutcome, ElicitationRequest,
+    EndReason, FaultPolicy, HandlerCtx, HookOutcome, HookPayload, HookPhase, HookRunner,
+    ModelRequestAnswer, ModelRequestHook, ModelRequestInput, ModelRequestPatch,
+    ModelResponseAnswer, ModelResponseHook, ModelResponseInput, NoticeFn, RecordFn, RedactFn,
+    RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
+    SessionStartAnswer, SessionStartHook, SessionStartInput, StorageFn, ToolAfterAnswer,
+    ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer, ToolBeforeHook,
+    ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput, TurnStartAnswer,
+    TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput,
+    UserMessagePatch, WarnFn,
 };
 #[cfg(feature = "plugin")]
 pub use hosted::{HostedJob, HostedWork, JobNews, JobPost, JobSpent, JobStop};
@@ -348,6 +353,8 @@ pub use offers::{
 };
 #[cfg(feature = "plugin")]
 pub use opening_text::OpeningText;
+#[cfg(feature = "plugin")]
+pub use outside::OutsideSandbox;
 #[cfg(feature = "plugin")]
 pub use page_actions::{
     FormField, FormItem, FormLevel, FormSwitch, OpenPage, PageAct, PageAction, PageAnswer,
@@ -474,6 +481,8 @@ pub use telling::{
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};
 #[cfg(feature = "plugin")]
 pub use tokens::{calibration, estimate_tokens, scaled};
+#[cfg(all(unix, feature = "files"))]
+pub use unlinked::read_unlinked;
 #[cfg(feature = "plugin")]
 pub use update::{AutoUpdates, UpdateAdmin, UpdateCheck};
 #[cfg(feature = "plugin")]

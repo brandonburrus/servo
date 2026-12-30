@@ -659,6 +659,9 @@ impl Desk {
             note,
             ..
         } = waiting;
+        // A stranger can have started it, or have written what it is about.
+        let hears_one = item.as_ref().is_some_and(|item| item.by_stranger)
+            || automation.checks.iter().any(Check::hears_strangers);
         let begun = self.store.change(|state| {
             state.turn_to(now.date());
             let entry = state.automations.get(name);
@@ -689,7 +692,13 @@ impl Desk {
             let entry = state.automations.get(name);
             let tries = |fix: &Fix| entry?.tries.get(&fix.key).map(|tries| tries.runs + 1);
             let nth = fix.as_ref().and_then(tries);
-            let last_answer = entry.and_then(|entry| entry.answer.clone());
+            // Nor does one get the network that goes on where a stranger was heard.
+            let by_stranger =
+                hears_one || into.is_some_and(|session| state.strange.contains(session));
+            // What a stranger had a say in is for no run that has the network.
+            let last_answer = entry
+                .filter(|entry| by_stranger || !entry.answer_by_stranger)
+                .and_then(|entry| entry.answer.clone());
             state.begin(
                 name,
                 Run {
@@ -697,6 +706,7 @@ impl Desk {
                     item: item.clone(),
                     started,
                     session: None,
+                    by_stranger,
                     turn: None,
                     base,
                     fix: fix.clone(),
@@ -710,10 +720,10 @@ impl Desk {
                 &automation.cwd,
                 automation.worktree,
             );
-            Ok(last_answer)
+            Ok((last_answer, by_stranger))
         })?;
-        let last_answer = match begun {
-            Ok(last_answer) => last_answer,
+        let (last_answer, by_stranger) = match begun {
+            Ok(begun) => begun,
             Err(Kept::Changed(what)) => {
                 self.turn_off(name, what, true).await?;
                 return Ok(Err(Kept::Changed(what)));
@@ -723,11 +733,8 @@ impl Desk {
         let of = AutomationRun::new(name.as_str())
             .with_item(item.as_ref().map(|item| item.id.clone()))
             .with_trigger(trigger);
-        // A stranger can have started it, or have written what it is about.
-        let strangers = item.as_ref().is_some_and(|item| item.by_stranger)
-            || automation.checks.iter().any(Check::hears_strangers);
         let terms = terms(automation)
-            .with_offline(strangers)
+            .with_offline(by_stranger)
             .with_limits(limits)
             .with_automation(Some(of.clone()));
         let title = match &item {
@@ -765,6 +772,11 @@ impl Desk {
         self.store.change(|state| {
             if is_held(&session) {
                 return state.undo(name, started);
+            }
+            if let Ok((session, _)) = &session
+                && by_stranger
+            {
+                state.heard_a_stranger(session);
             }
             let Some(entry) = state.automations.get_mut(name) else {
                 return;
@@ -925,6 +937,7 @@ impl Desk {
                 self.store.change(|state| {
                     if let Some(entry) = state.automations.get_mut(name) {
                         entry.answer = answer.map(|answer| start_of(&answer, ANSWER_MAX));
+                        entry.answer_by_stranger = run.by_stranger;
                     }
                 })?;
                 End {

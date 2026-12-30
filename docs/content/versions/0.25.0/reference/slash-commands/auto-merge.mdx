@@ -1,0 +1,90 @@
+---
+title: /auto-merge
+description: "Take the session's pull requests to a merge: have the model look after them, then merge after a question, by itself, or not at all."
+order: 35
+---
+
+`/auto-merge` follows a pull request of the session on GitHub, wakes the model for what you allow, and
+merges it once everything is ready. The model fixes, pushes, and answers comments.
+
+```text
+/auto-merge [PR#...] [conflicts] [ci] [comments] [resolve] [reply] [all] [merge=none|ask|auto]
+/auto-merge status [PR#]
+/auto-merge stop [PR#...]
+/auto-merge configure
+```
+
+## Forms
+
+| Command | What it does |
+|---|---|
+| `/auto-merge` | Starts with your defaults. When it is on for something already, it shows the status. |
+| `/auto-merge 312` | The same for one pull request. You can name several, with or without `#`. |
+| `/auto-merge ci` | Does only what you name, this time. Everything else is off, merging included. |
+| `/auto-merge 312 merge=auto` | Both together. For one that it is on for already, this changes the settings. |
+| `/auto-merge status` | Lists the session's pull requests. With only one, it opens that one's page. |
+| `/auto-merge stop` | Turns it off for the ones you name, or for all, and interrupts a turn that Servo started for it. |
+| `/auto-merge configure` | Changes your defaults. Pull requests that are followed keep their settings. |
+
+## Words
+
+| Word | What it turns on |
+|---|---|
+| `ci` | Waking the model for failed checks |
+| `comments` | Waking it for review comments |
+| `conflicts` | Waking it for merge conflicts and an outdated branch |
+| `resolve` | Letting it resolve comments. Turns `comments` on. |
+| `reply` | Letting it reply to comments. Turns `comments` on. |
+| `all` | All of the above |
+| `merge=none` | Never merges |
+| `merge=ask` | Asks you, then merges |
+| `merge=auto` | Merges without asking, except in [these cases](/reference/built-in-plugins/auto-merge/#when-auto-asks) |
+
+`Tab` completes the words and the numbers.
+
+## The first time
+
+Until you have defaults, `/auto-merge` opens a form with the settings, with the words you typed already
+ticked. `Enter` saves them in your user config and starts. `Esc` changes nothing.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Move between the settings. |
+| `Space` | Turn one on or off. |
+| `Left` / `Right` | Choose whether to merge. |
+| `Enter` | Save. |
+| `Esc` | Leave without saving. |
+
+When the session has several open pull requests, the form lists them first, with the current branch's
+ticked. `Right` goes to the settings, which then hold for this start only.
+
+## The status page
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Move through the page. |
+| `Enter` | Open a pull request from the list, or the details of a row. |
+| `s` | Turn Auto-Merge on for this one. |
+| `e` | Change the settings of this one. |
+| `m` | Merge it now, when it is ready. |
+| `c` | Continue after a pause. |
+| `h` | Hand a comment to the model that Servo keeps from it, because its author can't write to the repository. |
+| `x` | Turn Auto-Merge off for this one. |
+
+## When it can't start
+
+| It says | What to do |
+|---|---|
+| `There is no pull request, and nothing to open one with` | Make a change first. |
+| `#7 is not an open pull request of this session` | Name one from the list, or check its branch out in this session. |
+| `Auto-Merge works in the session that you started, not in an agent's` | Use it in the main session. |
+
+A pull request belongs to the session when its branch was checked out by the session or one of its
+agents while they worked. One from a fork can't be followed, and only one session at a time follows a
+pull request.
+
+## Related
+
+- [Auto-Merge](/docs/use/auto-merge/)
+- [The `auto_merge` plugin](/reference/built-in-plugins/auto-merge/)
+- [Slash commands](/reference/slash-commands/)

@@ -8,7 +8,7 @@ use servo_agent_sdk::protocol::rpc::{
     McpArgument, McpCheckState, McpChecked, McpPrompt, McpResource, McpServerInfo, McpServerState,
     McpServers, McpTool,
 };
-use servo_agent_sdk::{SecretsHandle, Warning};
+use servo_agent_sdk::{Confinement, SecretsHandle, Warning};
 use tokio::sync::oneshot;
 
 use crate::admin::{PROBE_TIMEOUT, in_use, login_by, page};
@@ -96,16 +96,18 @@ pub async fn checked(
     def: Option<ServerDef>,
     secrets: &SecretsHandle,
     cwd: &Path,
+    confinement: Option<Confinement>,
 ) -> Result<McpChecked, McpError> {
-    check_over(resolved, name, def, secrets, cwd, Arc::new(Transports)).await
+    let starter = Arc::new(Transports);
+    check_over(resolved, (name, def), secrets, cwd, confinement, starter).await
 }
 
 async fn check_over(
     resolved: &Resolved,
-    name: &str,
-    def: Option<ServerDef>,
+    (name, def): (&str, Option<ServerDef>),
     secrets: &SecretsHandle,
     cwd: &Path,
+    confinement: Option<Confinement>,
     starter: Arc<dyn Starter>,
 ) -> Result<McpChecked, McpError> {
     let mut alone = Resolved {
@@ -127,6 +129,8 @@ async fn check_over(
             approved: true,
             given: None,
             fixed: false,
+            // Another definition of a project's server is tried as that one runs.
+            outside: resolved.servers.get(name).is_none_or(|it| it.outside),
         },
         None => {
             in_use(resolved, name)?;
@@ -140,6 +144,7 @@ async fn check_over(
     }
     alone.servers.insert(name.to_owned(), entry);
     let connections = Connections::new(alone, secrets, starter);
+    connections.confine(move || confinement.clone());
     let server = connections.get(name).expect("it was just put there");
     let asked = tokio::time::timeout(PROBE_TIMEOUT, async {
         let tools = server.tools(cwd).await?;

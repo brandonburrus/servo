@@ -86,6 +86,10 @@ when it is the file `PATH` would find for that name, or when the glob writes the
 Otherwise a script at `./x/cargo` would pass as `cargo`. A line that changes `PATH` is a limit
 [ADR-0054](../adr/0054-command-permissions.md) accepts.
 
+**So do options in front of a subcommand.** `ask` and `deny` also read the command without the options right after its name, so
+`git push` covers `git -C api push`. Servo does not know which option takes a value, so it tries both readings and may ask once too
+often. An `allow` or an answer covers only the words as they stand.
+
 For a file, only rows 1 to 4 apply, with file rules and file answers. A file no rule matches
 raises no question of its own.
 
@@ -593,8 +597,8 @@ Each is additive. The new events are separate from the approval events for that 
 - **Without a sandbox, a determined model can get around all of it.** It can write a script
   that edits its own session log or the user config. `none` is the default off macOS.
   `/permissions` says which case applies.
-- **File rules do not cover programs outside the sandbox**: MCP servers, hooks, and plugin
-  commands run on the host. A file that is in git history can also be read from there.
+- **File rules do not cover programs outside the sandbox**: the owner's MCP servers and hooks, and plugin
+  commands. A file that is in git history can also be read from there.
 - **A question can mislead.** The box shows the exact line, and never the model's own
   description of it as fact. Characters that cannot be seen, or that turn the direction of the
   text, are spelled out, and no glob the owner gives can hold one.

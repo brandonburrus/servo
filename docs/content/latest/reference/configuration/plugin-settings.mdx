@@ -58,7 +58,8 @@ may add a declared cap where you left none, lower a cap you set, or leave a
 default-on safeguard on, and a layer that raises a cap, erases one, or turns a
 safeguard off is refused naming the file and key. `-c` overrides are exempt.
 
-`mcp` owns one setting, `servers`, and `hooks` owns one, `handlers`. Each
+`mcp` owns the settings `servers` and `outside_sandbox`, and `hooks` owns `handlers` and
+`outside_sandbox`. Each
 has a section on this page.
 
 Commands that edit configuration write user config. One writer may also write a
@@ -253,17 +254,14 @@ to the next. Both are user-only.
 
 ## `search`
 
-Settings of the [`search`](/reference/built-in-plugins/search/) plugin, which searches the web and reads pages. They work only under
-`experimental`, except `disabled`, and are user-only. The [first search](/docs/use/web-search/) writes `strategy` and
+Settings of the [`search`](/reference/built-in-plugins/search/) plugin, which searches the web and reads pages. They are user-only. The [first search](/docs/use/web-search/) writes `strategy` and
 `searxng.url` for you.
 
 ```jsonc title="~/.servo/config.json"
 {
-  "experimental": {
-    "search": {
-      "strategy": "tavily",
-      "tavily": { "api_key_env": "TAVILY_API_KEY" }
-    }
+  "search": {
+    "strategy": "tavily",
+    "tavily": { "api_key_env": "TAVILY_API_KEY" }
   }
 }
 ```
@@ -274,7 +272,7 @@ Settings of the [`search`](/reference/built-in-plugins/search/) plugin, which se
 | `tavily`, `firecrawl`, `exa` | object | `{}` | Where the key of the service is: `api_key_env` for an environment variable, or `api_key_secret` for a [stored secret](/reference/commands/secret/). Setting both is an error. With neither, it is the secret `search/<service>`. |
 | `searxng.url` | string | none | The `https` or `http` address of your server, without a user name, a password, a `?`, or a `#`. |
 | `page_service` | boolean | `true` | Whether `fetch` may read a page that needs a browser through your service, which then gets its address. |
-| `disabled` | boolean | `false` | Turns the plugin off. Goes at the root of the file. |
+| `disabled` | boolean | `false` | Turns the plugin off. |
 
 ## `github`
 
@@ -345,8 +343,11 @@ is a list of command or HTTP handlers at lifecycle events; each entry names an
 `matcher` regex, and `timeout_s` from 1 through 600. Unknown keys and invalid
 entries are refused naming the file and key. A project `.servo.json` may set
 `handlers` only when the project root is trusted, and an untrusted project's
-whole `hooks` block is skipped. `hooks.disabled` and `hooks.hook_timeout_s` are
-user-only.
+whole `hooks` block is skipped. `hooks.disabled`, `hooks.hook_timeout_s`, and
+`hooks.outside_sandbox` are user-only.
+
+A project's command handlers run in the sandbox. `outside_sandbox` names the ones that
+do not, as an object of lists of program paths by project folder.
 
 ```jsonc
 {
@@ -405,6 +406,7 @@ project root is trusted.
 | Key | User-only | Type | Default | Meaning |
 |---|---|---|---|---|
 | `servers` | No | object keyed by server name | `{}` | The MCP servers to connect to. Each entry is a `stdio`, `http`, or `sse` server; the [plugin reference](/reference/built-in-plugins/mcp/#settings) lists every entry key. Secret references cannot start `mcp/`. Project entries start only after `servo mcp approve <name>` approves their exact effective definition. |
+| `outside_sandbox` | Yes | object of lists of server names, keyed by project folder | `{}` | Which of a project's stdio servers run with your rights. The others run in the sandbox. |
 
 ```jsonc title="~/.servo/config.json"
 {

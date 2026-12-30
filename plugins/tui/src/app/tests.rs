@@ -291,19 +291,18 @@ fn a_line_asked_about_before_it_runs_says_why_and_offers_no_narrow_grant() {
 }
 
 #[test]
-fn an_approval_command_is_drawn_whole_and_without_escapes() {
+fn an_approval_command_is_drawn_whole_and_with_its_escapes_spelled_out() {
     let mut app = app();
     app.apply(started_with("\u{1b}[31mecho ok\u{1b}[0m\nline two\ttail"));
     app.apply(asked(narrow()));
     let screen = drawn(&mut app, 80, 24);
-    assert!(screen.contains("Command: echo ok"), "{screen}");
     assert!(screen.contains("line two    tail"), "{screen}");
     assert!(!screen.contains("\u{1b}"), "no sequence reaches the screen");
     let opening = screen.find('╭').expect("the box opens");
     let closing = screen.find('╰').expect("the box closes");
     let approval_box = &screen[opening..closing];
     assert!(
-        approval_box.contains("Command: echo ok") && !approval_box.contains("[31m"),
+        approval_box.contains(r"Command: \u{1b}[31mecho ok\u{1b}[0m"),
         "the box draws the command as text:\n{approval_box}"
     );
 }
@@ -475,7 +474,7 @@ fn a_crafted_or_long_list_of_refusals_cannot_redraw_or_crowd_out_the_choices() {
 
     let question = &app.approval.as_ref().expect("a box").question;
     assert!(
-        question.detail.contains("/opt/out/a"),
+        question.detail.contains(r"/opt/\u{1b}[2J\u{1b}[31mout\r/a"),
         "{:?}",
         question.detail
     );
@@ -485,7 +484,10 @@ fn a_crafted_or_long_list_of_refusals_cannot_redraw_or_crowd_out_the_choices() {
         question.detail
     );
     assert!(!question.detail.contains(char::is_control));
-    assert_eq!(question.choices[1], "Allow once: write /opt/x y");
+    assert_eq!(
+        question.choices[1],
+        r"Allow once: write /opt/\u{1b}]0;title\u{7}x\ty"
+    );
 }
 
 #[test]
@@ -11197,4 +11199,25 @@ impl servo_agent_sdk::BrowserSource for Nothing {
     fn find(&self, _text: &str) -> Vec<usize> {
         Vec::new()
     }
+}
+
+#[test]
+fn a_question_about_a_rerun_shows_what_a_reader_could_not_see() {
+    let command = "echo a\u{1b}]0;x\nrm b\u{7}\n\techo c\n";
+    let mut app = app();
+    app.apply(started_with(command));
+    app.apply(event(CommittedPayload::ApprovalRequested {
+        approval_id: ApprovalId::from("apr_1"),
+        call_id: call("call_1"),
+        detail: Escalation::new(
+            Some(1),
+            vec![Denial::new("file-write-create", "/opt/a\u{202e}b")],
+            None,
+        ),
+    }));
+    let asked = app.approval.as_ref().expect("a box");
+    let shown = asked.command().expect("the command");
+    assert_eq!(shown, "echo a\\u{1b}]0;x\nrm b\\u{7}\n    echo c");
+    let detail = &asked.question.detail;
+    assert!(detail.contains("/opt/a\\u{202e}b"), "{detail}");
 }

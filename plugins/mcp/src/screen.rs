@@ -21,8 +21,8 @@ use crate::escape::{escape, escape_line};
 use crate::oauth::credential_name;
 use crate::plugin::{Hub, Setup};
 use crate::resources;
-pub(crate) use listing::place;
 use listing::{Group, Listing, Shown, State, Thing, Viewed, act};
+pub(crate) use listing::{definition, place};
 
 mod adding;
 mod listing;

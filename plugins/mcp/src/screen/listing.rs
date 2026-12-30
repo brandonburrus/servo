@@ -17,7 +17,6 @@ use crate::escape::{escape, escape_line};
 use crate::offers::{Offers, PromptInfo, ResourceInfo};
 use crate::prompts;
 use crate::render::size_text;
-use crate::resources::nameable;
 
 /// The title of the page, which every path on it starts with.
 pub(super) const TITLE: &str = "MCP servers";
@@ -228,7 +227,6 @@ impl Listing {
         let server = self.server(thing)?;
         match thing {
             Thing::Prompt(_, n) => spelled(server.name(), &server.offers.prompts[n]),
-            Thing::Resource(_, n) => address(server.name(), &server.offers.resources[n]),
             _ => None,
         }
     }
@@ -405,11 +403,9 @@ impl BrowserSource for Listing {
             Thing::Server(_) => server.details(),
             Thing::Tool(_, n) => tool_details(&server.tools()[n]),
             Thing::Prompt(_, n) => prompt_details(server.name(), &server.offers.prompts[n]),
-            Thing::Resource(_, n) => resource_details(
-                server.name(),
-                &server.offers.resources[n],
-                self.shows(*thing),
-            ),
+            Thing::Resource(_, n) => {
+                resource_details(&server.offers.resources[n], self.shows(*thing))
+            }
         }
     }
 
@@ -543,37 +539,21 @@ impl Shown {
 
     /// What it means to let it run.
     pub(super) fn risk(&self) -> &'static str {
-        match self.is_remote() {
-            true => "It gets what the model sends it.",
-            false => "It runs on your computer with your rights, outside the sandbox.",
+        match (self.is_remote(), self.entry.outside) {
+            (true, _) => "It gets what the model sends it.",
+            (_, false) => "It runs on your computer, with the limits of the model's commands.",
+            (_, true) => "It runs on your computer with your rights, outside the sandbox.",
         }
     }
 
     /// What it is, for somebody who decides whether to use it.
     pub(super) fn facts(&self) -> Vec<PagePart> {
-        let mut parts = Vec::new();
-        match &self.entry.def.transport {
-            Transport::Stdio {
-                command,
-                args,
-                env,
-                cwd,
-            } => {
-                let words = std::iter::once(command)
-                    .chain(args)
-                    .map(|word| quoted(word));
-                let line = words.collect::<Vec<_>>().join(" ");
-                parts.push(field("Program", line, Role::Prose));
-                if let Some(cwd) = cwd {
-                    parts.push(field("Starts in", place(cwd), Role::Prose));
-                }
-                parts.extend(sources("Sets", env, |name| !says_secret(name)));
-            }
-            Transport::Http { url, headers, .. } | Transport::Sse { url, headers, .. } => {
-                parts.push(field("Address", url.as_str(), Role::Prose));
-                parts.extend(sources("Sends", headers, |_| false));
-            }
-        }
+        // Whoever approves it has to see every value, since each can change what it does.
+        let defined = definition(&self.entry.def.transport, !self.entry.approved);
+        let mut parts: Vec<PagePart> = defined
+            .into_iter()
+            .map(|(name, value)| field(name, value, Role::Prose))
+            .collect();
         let variables = self.entry.def.variables();
         if !variables.is_empty() {
             let said = format!("{} from Servo's environment", joined(&variables));
@@ -604,13 +584,41 @@ fn field(name: &str, value: impl Into<String>, tone: Role) -> PagePart {
     }
 }
 
+/// What a server runs or where it is, and what it is given, each by its name. A value that can
+/// be a secret is written out only when `whole` is set.
+pub(crate) fn definition(transport: &Transport, whole: bool) -> Vec<(&'static str, String)> {
+    let mut parts = Vec::new();
+    match transport {
+        Transport::Stdio {
+            command,
+            args,
+            env,
+            cwd,
+        } => {
+            let words = std::iter::once(command)
+                .chain(args)
+                .map(|word| quoted(word));
+            parts.push(("Program", words.collect::<Vec<_>>().join(" ")));
+            if let Some(cwd) = cwd {
+                parts.push(("Starts in", place(cwd)));
+            }
+            parts.extend(sources("Sets", env, |name| whole || !says_secret(name)));
+        }
+        Transport::Http { url, headers, .. } | Transport::Sse { url, headers, .. } => {
+            parts.push(("Address", url.as_str().to_owned()));
+            parts.extend(sources("Sends", headers, |_| whole));
+        }
+    }
+    parts
+}
+
 /// What a server is given, each by its name. A value is shown only where `open` says that it
 /// is not one to hide.
 fn sources(
-    name: &str,
+    name: &'static str,
     sources: &BTreeMap<String, ValueSource>,
     open: impl Fn(&str) -> bool,
-) -> Vec<PagePart> {
+) -> Vec<(&'static str, String)> {
     let said = sources.iter().enumerate().map(|(at, (key, source))| {
         let value = match source {
             ValueSource::Secret(secret) => format!("stored key {secret}"),
@@ -618,7 +626,7 @@ fn sources(
             ValueSource::Plain(_) => "written in the file".to_owned(),
         };
         let name = if at == 0 { name } else { "" };
-        field(name, escape_line(&format!("{key}  {value}")), Role::Prose)
+        (name, escape_line(&format!("{key}  {value}")))
     });
     said.collect()
 }
@@ -797,21 +805,6 @@ fn spelled(server: &str, prompt: &PromptInfo) -> Option<String> {
     CommandSpec::is_valid_sourced_spelling(&name).then(|| format!("/{name} "))
 }
 
-/// What names a resource in a message, or for a template the part before what is typed.
-fn address(server: &str, resource: &ResourceInfo) -> Option<String> {
-    let uri = resource.fixed_part();
-    if !resource.template && !nameable(uri) {
-        return None;
-    }
-    Some(
-        match (resource.template, uri.contains(char::is_whitespace)) {
-            (true, _) => format!("@{server}:{uri}"),
-            (false, true) => format!("@\"{server}:{uri}\" "),
-            (false, false) => format!("@{server}:{uri} "),
-        },
-    )
-}
-
 fn prompt_details(server: &str, prompt: &PromptInfo) -> Vec<PagePart> {
     let about = match prompt.description.trim() {
         "" => prompt.title.as_deref().unwrap_or_default(),
@@ -843,17 +836,9 @@ fn prompt_details(server: &str, prompt: &PromptInfo) -> Vec<PagePart> {
     parts
 }
 
-fn resource_details(server: &str, resource: &ResourceInfo, text: Option<&str>) -> Vec<PagePart> {
+fn resource_details(resource: &ResourceInfo, text: Option<&str>) -> Vec<PagePart> {
     let mut parts = described(&resource.description);
-    if let Some(line) = address(server, resource) {
-        let rest = resource.uri.strip_prefix(resource.fixed_part());
-        let places = match resource.template {
-            true => rest.unwrap_or_default().replace('{', "<").replace('}', ">"),
-            false => String::new(),
-        };
-        let line = escape_line(&format!("{line}{places}"));
-        parts.push(field("You type", line, Role::Accent));
-    }
+    parts.push(field("Address", escape_line(&resource.uri), Role::Prose));
     let kind = resource.mime_type.as_deref().map(escape_line);
     let size = resource.size.map(|size| size_text(size as usize));
     let kind: Vec<String> = kind.into_iter().chain(size).collect();
@@ -863,7 +848,7 @@ fn resource_details(server: &str, resource: &ResourceInfo, text: Option<&str>) -
     if resource.template {
         parts.push(PagePart::text(""));
         parts.push(PagePart::note(
-            "It stands for many. The server may suggest names as you type.",
+            "It stands for many: the model fills in the parts in braces.",
         ));
     }
     if let Some(text) = text {

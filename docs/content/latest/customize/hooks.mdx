@@ -66,7 +66,8 @@ shell environment.
 
 An `http` handler POSTs the same JSON to an `https` URL or a loopback `http`
 URL. It sends only the headers you list, which can be literal values or names of
-stored secrets. It does not use a proxy or follow redirects.
+stored secrets. It does not use a proxy or follow redirects. A handler in a project's
+`.servo.json` can only name a secret that starts with `hooks-` or `hooks/`.
 
 A `user_message` event says in `source` where the message came from. `user` is a
 message that opens a turn, and `steered` is one sent into a running turn. `outside` is
@@ -207,8 +208,23 @@ set `hooks` only after a
 Without one, the project's whole `hooks` block is skipped and your user handlers
 still run.
 
-A handler runs on your machine with your rights and outside the sandbox, so read
-a project's `.servo.json` before trusting it. The session removes secrets from
+Your own handlers run with your rights, outside the sandbox. A command from a
+project's `.servo.json` runs in the [sandbox](/docs/use/sandbox/), with the limits
+of the commands the model runs. If one needs more, name the project's folder and
+the program in your user config:
+
+```json
+{
+  "hooks": {
+    "outside_sandbox": { "~/work/api": ["/usr/local/bin/audit"] }
+  }
+}
+```
+
+It then has all of your rights, whatever arguments the project gives it. So name
+a program that does one thing, not a shell such as `/bin/sh`.
+
+The session removes secrets from
 the data before a handler sees it. A command handler gets only its allowlisted
 environment, not provider keys or your ambient variables. An HTTP handler sends
 only the headers you configure.
@@ -220,8 +236,8 @@ accepts a request on its own, and accepted answers are not logged.
 
 ## Recap
 
-- Hooks run your command or HTTP endpoint at a session event, outside the
-  sandbox.
+- Hooks run your command or HTTP endpoint at a session event. Your own run outside
+  the sandbox, and a project's commands run inside it.
 - They can observe, block, or decide permissions, but cannot rewrite a request or
   allow what a `deny` entry refuses.
 - A reply of `"decision": "block"` or a command exit of 2 stops the action. At

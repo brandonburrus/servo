@@ -151,7 +151,7 @@ fn a_tool_says_what_it_changes_and_takes() {
 }
 
 #[test]
-fn a_prompt_and_a_resource_say_what_to_type() {
+fn a_prompt_says_what_to_type_and_a_resource_where_it_is() {
     let listing = listing(vec![github()]);
     let prompt = behind(&listing, "prompt github review");
     assert!(
@@ -164,21 +164,15 @@ fn a_prompt_and_a_resource_say_what_to_type() {
     );
     assert!(prompt.contains("focus: optional"), "{prompt}");
     let page = behind(&listing, "resource github api://{name}");
-    assert!(page.contains("You type: @github:api://<name>"), "{page}");
+    assert!(page.contains("Address: api://{name}"), "{page}");
+    assert!(!page.contains("You type"), "{page}");
 
     let typed = |id: &str| listing.typed(listing.thing(id).expect("a row"));
     assert_eq!(
         typed("prompt github review").as_deref(),
         Some("/github:review ")
     );
-    assert_eq!(
-        typed("resource github guide://two words").as_deref(),
-        Some("@\"github:guide://two words\" ")
-    );
-    assert_eq!(
-        typed("resource github api://{name}").as_deref(),
-        Some("@github:api://")
-    );
+    assert_eq!(typed("resource github guide://two words"), None);
     assert_eq!(typed("tool github search_issues"), None);
 }
 
@@ -232,6 +226,10 @@ fn values_that_can_be_secret_are_not_shown() {
          File: /repo/.servo.json\n\
          Also in: ~/.servo/config.json, not used in this project"
     );
+    // Whoever approves it sees every value.
+    server.entry.approved = false;
+    let shown = text_of(&server.facts());
+    assert!(shown.contains("Sets: API_TOKEN s3cret"), "{shown}");
 }
 
 #[test]
@@ -285,7 +283,10 @@ fn a_server_of_the_projects_file_names_what_it_reads_and_cannot_be_changed_here(
     let mut resolved = crate::config::resolve(&config).unwrap();
     let state = State::Ready(Arc::default());
     let server = Shown {
-        entry: resolved.servers.remove("a").unwrap(),
+        entry: Entry {
+            approved: true,
+            ..resolved.servers.remove("a").unwrap()
+        },
         ..shown("a", state)
     };
     let labels: Vec<String> = server.actions().into_iter().map(|it| it.label).collect();

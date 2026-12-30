@@ -21,7 +21,7 @@ setting `mcp.disabled: true` in user config removes its commands, hooks, and
   and a `session_end` hook that stops live connections. Lazy servers, the
   default, connect on first use.
 - The [`/mcp`](/reference/slash-commands/mcp/) slash command.
-- One slash command per prompt of a server, and the server's resources after `@`.
+- One slash command per prompt of a server.
 - Form and URL MCP elicitation: the client advertises both, logs
   `mcp.elicitation.requested` and `mcp.elicitation.resolved`, and answers
   through the owner, the `mcp_elicitation` hooks, or the no-owner decline
@@ -352,21 +352,7 @@ that a command name cannot have is typed as `_`.
 - What the server answers is sent as one message, at most 256 KiB, and shown whole.
   A model that reviews commands in `auto` does not take it for your own words.
 
-**Resources** are named in a message as `@<server>:<address>`. The list that opens
-after `@` finds them by title, name, or address. For an address with a part to fill
-in, the list shows what the server suggests. Servo reads the resource when the
-turn starts and puts it after your words:
-
-```text
-<resource server="docs" uri="guide://money" title="Money and rounding">
-Prices are whole cents.
-</resource>
-```
-
-Data that is not text is named with its type and size, and not sent. If a resource
-cannot be read, the message goes as you typed it, with a warning.
-
-The model reads resources with `mcp-<server> --resources` and
+**Resources** are for the model, which reads them with `mcp-<server> --resources` and
 `mcp-<server> --read <address>`. The tool list says how many there are.
 
 Servo keeps the names, titles, descriptions, and addresses under `cache/mcp/` in its home,
@@ -573,7 +559,11 @@ name, attempting both even if one fails and reporting the failure.
 
 MCP servers run on the host, outside the session's executor and its sandbox:
 
-- A stdio server is an ordinary program with your user's rights. It inherits
+- A project's stdio server runs with the limits and the environment of the commands
+  the model runs, plus `env`. With no sandbox to run it in, it does not start. The
+  user-only `outside_sandbox` lets one out: an object of lists of server names by
+  project folder. A linked git worktree counts as its main checkout.
+- Any other stdio server is an ordinary program with your user's rights. It inherits
   Servo's own environment, plus `env`, in full. That includes variables the
   `bash` tool strips from commands it runs, such as the key named by a
   provider's `api_key_env`.
@@ -584,7 +574,7 @@ MCP servers run on the host, outside the session's executor and its sandbox:
 
 The boundary is the configuration that names a server. User config is yours.
 Project config needs a trust grant for its current content and an exact-definition
-approval per server before that program runs on your machine. Under a bash tool call
+approval per server before that program runs. Under a bash tool call
 (`SERVO_BASH`), `servo mcp add`, `add-json`, `rm`, `login`, `logout`, and `approve` are
 refused, because adding or approving a server can run code outside the sandbox and
 login is interactive. Config
@@ -592,8 +582,8 @@ secret references cannot use the reserved `mcp/` login namespace.
 
 On macOS, the `macos` executor also write-protects every `.servo.json` and `.mcp.json`
 under the working directory and from the project root down to it, so a sandboxed command
-cannot ordinarily plant a server in a trusted project and have it run
-unsandboxed after the next reload.
+cannot ordinarily plant a server in a trusted project and have it run after the
+next reload.
 
 The protection has a known limit: Seatbelt checks the path being created, so a
 command that builds a directory tree outside the workspace and renames it in can
@@ -631,14 +621,13 @@ write, or a fork cancels a pending request.
 
 ## Known limits
 
-- A server's work is not sandboxed. Trust a server the way you would trust a
-  program you run from a shell.
+- Only a project's stdio servers are sandboxed. Trust any other server the way you
+  would trust a program you run from a shell.
 - TLS trusts the root certificates compiled into Servo and does not consult the
   system certificate store, so a certificate authority installed only there is
   not trusted.
-- The plugin exposes a server's tools and elicitation. Its prompts and resources
-  are not reachable, and the client declares no sampling capability, so a server
-  cannot ask Servo for sampling. A tool call that asks for input other than an
+- The client declares no sampling capability, so a server cannot ask Servo for
+  sampling. A tool call that asks for input other than an
   elicitation fails, and Servo does not poll tasks, so a task may still be
   running.
 - A tool call that fails because the connection closed is never repeated

@@ -425,12 +425,16 @@ fn what_a_check_finds_starts_a_run_and_what_a_run_did_does_not() {
     });
     let log = place.log();
     assert!(log.iter().all(|line| line["by"] == "check"), "{log:?}");
-    assert_eq!(log[0]["item"]["title"], "New commit on main: Fix the door");
+    // The words of a commit are whoever wrote it to choose, so its hash names it.
+    let title = log[0]["item"]["title"].as_str().expect("a title");
+    let hash = title.strip_prefix("New commit on main: ");
+    let hash = hash.expect("it says what is new");
+    assert!(
+        hash.chars().all(|digit| digit.is_ascii_hexdigit()),
+        "{title}"
+    );
     let requests = place.mock.requests();
-    for (request, found) in [
-        (1, "New commit on main: Fix the door"),
-        (2, "A session ended"),
-    ] {
+    for (request, found) in [(1, title), (2, "A session ended")] {
         let said = messages(&requests[request]);
         let said: Vec<_> = said.iter().map(text).collect();
         assert!(said.iter().any(|said| said.contains(found)), "{said:?}");

@@ -1271,8 +1271,11 @@ fn cut(text: String, most: usize) -> String {
     format!("{head}\u{2026}{tail}")
 }
 
+/// A path or a host that a question is about, with what a reader could not see spelled out.
 fn path(text: &str) -> String {
-    elided(text, PATH_CELLS)
+    let mut text = text.to_owned();
+    permission::spell::spell(&mut text);
+    elided(&text, PATH_CELLS)
 }
 
 /// An approval request waiting in the prompt slot.
@@ -1287,7 +1290,7 @@ pub(crate) struct Approval {
     /// How many choices the last draw showed. Until one has, only the first,
     /// which refuses: a choice nobody could read is not one to take.
     pub(crate) shown: std::cell::Cell<usize>,
-    /// The whole command, with nothing in it a terminal would act on.
+    /// The whole command, with what a reader could not see spelled out.
     command: Option<String>,
     scroll: std::cell::Cell<usize>,
     viewport: std::cell::Cell<usize>,
@@ -1305,10 +1308,10 @@ impl Approval {
     /// are named so that the choices stay on screen.
     fn new(id: ApprovalId, detail: &Escalation, command: Option<&str>) -> Self {
         let command = command.map(|command| {
-            display_safe(command)
-                .replace('\t', "    ")
-                .trim_end_matches('\n')
-                .to_owned()
+            let mut command = command.replace('\t', "    ");
+            command.truncate(command.trim_end_matches('\n').len());
+            permission::spell::spell_lines(&mut command);
+            command
         });
         let mut denied: Vec<String> = detail
             .denials

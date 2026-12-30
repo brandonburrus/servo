@@ -30,14 +30,19 @@ pub(crate) fn configured(scripts: &[&str]) -> BareHooks {
         .collect();
     let settings = json!({ "handlers": handlers });
     let config = servo_agent_sdk::PluginConfig::new(settings.as_object().expect("a map").clone());
+    hooks_of(&config, Box::new(|_| Ok(Bare::unconfined())))
+}
+
+fn hooks_of(config: &servo_agent_sdk::PluginConfig, confines: Confines) -> BareHooks {
     let mut registry = servo_agent_sdk::Registry::new("hooks");
-    block_on(servo_agent_plugin_hooks::plugin().register(&mut registry, &config))
+    block_on(servo_agent_plugin_hooks::plugin().register(&mut registry, config))
         .expect("registers");
     BareHooks {
         hooks: registry.into_contributions().hooks().to_vec(),
         timeouts: BTreeMap::new(),
         redaction: RedactionBoundary::new(Some(Arc::new(Stars)), None)
             .with_seeds(["hunter22-hunter22"]),
+        confines,
     }
 }
 
@@ -71,4 +76,44 @@ fn a_hook_that_fails_is_named_and_the_others_are_asked() {
         matches!(&faults[..], [one] if one.contains("worktree_remove hook command#0 failed")),
         "{faults:?}"
     );
+}
+
+#[test]
+fn a_projects_hook_is_asked_only_in_what_confines_it() {
+    use servo_agent_sdk::{ConfigScope, HostContext, PluginConfig, SettingsLayer};
+
+    let dir = tempfile::tempdir().expect("a folder");
+    let handler = json!({"handlers": [{
+        "event": "worktree_remove", "type": "command", "command": "/bin/sh",
+        "args": ["-c", "touch ran; echo in use >&2; exit 2"]
+    }]});
+    let layer = SettingsLayer::new(
+        ConfigScope::Project,
+        "/repo/.servo.json",
+        handler.as_object().expect("a map").clone(),
+    );
+    let config = PluginConfig::new(serde_json::Map::new())
+        .with_extension(vec![layer])
+        .with_host(HostContext::new().with_project("/repo", true));
+    let ask = |confines| {
+        let removal = Removal {
+            path: Path::new("/trees/fix"),
+            branch: None,
+            root: None,
+            cwd: dir.path(),
+        };
+        let mut faults = Vec::new();
+        let said = hooks_of(&config, confines).may_remove(removal, &mut faults);
+        (said, faults)
+    };
+
+    let (said, faults) = ask(Box::new(|_| Err(Fail::new("no sandbox here", "none"))));
+    assert_eq!(said, Said::Go);
+    assert_eq!(faults.len(), 2, "{faults:?}");
+    assert_eq!(faults[0], "no sandbox here");
+    assert!(faults[1].contains("nothing to run"), "{faults:?}");
+    assert!(!dir.path().join("ran").exists());
+
+    let (said, faults) = ask(Box::new(|_| Ok(Bare::unconfined())));
+    assert_eq!((said, faults), (Said::Blocked("in use".to_owned()), vec![]));
 }
