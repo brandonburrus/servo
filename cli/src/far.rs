@@ -159,6 +159,18 @@ pub(crate) async fn list(
 ) -> Result<u8, Fail> {
     let (link, _) = ssh::connect(machine).await?;
     let limit = limit.unwrap_or(usize::MAX);
+    let rows = rows(&link, only_running, archived, limit).await?;
+    link.says_goodbye();
+    crate::sessions::print_there(&rows, json)
+}
+
+/// The newest sessions there, `limit` at most.
+async fn rows(
+    link: &Link,
+    only_running: bool,
+    archived: bool,
+    limit: usize,
+) -> Result<Vec<SessionRow>, Fail> {
     let mut rows: Vec<SessionRow> = Vec::new();
     loop {
         let after = rows.last().map(|row| row.meta.id.clone());
@@ -180,10 +192,9 @@ pub(crate) async fn list(
             break;
         }
     }
-    link.says_goodbye();
     rows.retain(|row| !only_running || row.running.is_some());
     rows.truncate(limit);
-    crate::sessions::print_there(&rows, json)
+    Ok(rows)
 }
 
 /// The newest session there, of the checkout around `folder` if one is named. No agent's session
