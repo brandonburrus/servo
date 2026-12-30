@@ -11,8 +11,8 @@
 @font-face{font-family:"JetBrains Mono";font-weight:600;font-style:italic;src:url(/fonts/JetBrainsMono-SemiBoldItalic.ttf)}
 
 /* Corners have one center: the outer radius is the inner one and the gap between them. macOS rounds a window
-   without a toolbar by 16. The panels are 8 inside it, and what fills them another 8. */
-:root{--win:16px;--corner:calc(var(--win) - 8px);--inner:max(4px,calc(var(--corner) - 8px))}
+   with a toolbar by 26, and the shell gives it an empty one. The panels are 8 inside it, and what fills them another 8. */
+:root{--win:26px;--corner:calc(var(--win) - 8px);--inner:max(4px,calc(var(--corner) - 8px))}
 
 /* What the canvas leaves open. Both are read by the page, so they change in one place. */
 :root{--row:30px;--think:16px;--think-line:26px}
