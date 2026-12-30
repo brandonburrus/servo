@@ -1,5 +1,7 @@
 //! What the models read, as JSON, so that no text in a session can pass for another part.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use servo_agent_sdk::{PastPart, PastText, PastWhat, PastWords, estimate_tokens};
 
@@ -61,6 +63,13 @@ pub(crate) fn has(text: &str, quote: &str) -> bool {
     quote.chars().any(char::is_alphanumeric) && plain(text).contains(&quote)
 }
 
+/// The words of `text` that can tell what it is about.
+pub(crate) fn words(text: &str) -> BTreeSet<String> {
+    let words = text.split(|c: char| !c.is_alphanumeric());
+    let words = words.filter(|word| word.chars().count() > 2);
+    words.map(str::to_lowercase).collect()
+}
+
 /// A session as the first call reads it.
 pub(crate) struct Text {
     parts: Vec<PastPart>,
@@ -107,6 +116,15 @@ impl Text {
     pub(crate) fn part(&self, n: u64) -> Option<&PastWhat> {
         let part = self.parts.iter().find(|part| part.seq == n);
         part.map(|part| &part.what)
+    }
+
+    /// What the owner sent, and the commands that ran.
+    pub(crate) fn owners_and_commands(&self) -> String {
+        let said = self.parts.iter().filter_map(|part| match &part.what {
+            PastWhat::Command(command) => Some(command.line.as_str()),
+            what => owners(what).map(|words| words.text.as_str()),
+        });
+        said.collect::<Vec<_>>().join("\n")
     }
 
     /// What the owner typed after the part `n`, one text for each message.

@@ -5,14 +5,15 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    Memories, MemoryEdit, MemoryHandle, MemoryMade, MemoryProblem, MemoryStore, ModelRef,
-    OwnChoice, OwnModel, OwnRequest, PastSession, ReplyEnd, SessionId, SessionOps,
+    Memories, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore,
+    ModelRef, OwnChoice, OwnModel, OwnRequest, PastSession, ReplyEnd, SessionId, SessionMemory,
+    SessionOps,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::kept::{Did, Kept, Outcome, Pass, now};
-use crate::observe;
+use crate::kept::{About, Did, Kept, Outcome, Pass, now};
+use crate::observe::{self, Lesson};
 use crate::settings::Settings;
 use crate::text::Text;
 use crate::write::{self, Kind};
@@ -192,8 +193,8 @@ fn room(model: &dyn OwnModel) -> u64 {
     }
 }
 
-fn observing(text: &Text, memories: &Memories) -> OwnRequest {
-    let input = observe::input(text, memories);
+fn observing(text: &Text, memories: &Memories, start: &[SessionMemory]) -> OwnRequest {
+    let input = observe::input(text, memories, start);
     OwnRequest::new(PURPOSE, observe::INSTRUCTIONS, input)
         .with_schema(Some(observe::schema()))
         .with_max_output_tokens(ANSWER)
@@ -241,7 +242,7 @@ impl Reflection {
         if about.seen != past.updated_at {
             (about.seen, about.tries) = (past.updated_at.clone(), 0);
         }
-        let done = self.pass(store, session, past, about.until).await;
+        let done = self.pass(store, session, past, &about).await;
         let was_asked = done != Err(NotRead::Nothing);
         match done {
             Ok((pass, until)) => {
@@ -269,19 +270,22 @@ impl Reflection {
         store: &dyn MemoryStore,
         session: &dyn SessionOps,
         past: &PastSession,
-        since: u64,
+        about: &About,
     ) -> Result<(Pass, u64), NotRead> {
+        // One for each session, however often it is read.
+        let may_mark = about.passes.iter().all(|pass| pass.marked.is_none());
         let model = self.model(session, past)?;
         let model = model.as_ref();
         let sessions = session.past_sessions().map_err(failed)?;
         let text = sessions.read(&past.id).await.map_err(failed)?;
         let until = text.until;
-        let text = Text::new(text, room(model), since);
+        let text = Text::new(text, room(model), about.until);
         if !text.is_worth_it() {
             return Err(NotRead::Nothing);
         }
         let memories = store.read().await.map_err(failed)?;
-        let first = observing(&text, &memories);
+        let start = store.at_start(&past.id).await.map_err(failed)?;
+        let first = observing(&text, &memories, &start);
         let most = most(model, &first).ok_or_else(|| NotRead::NoPrice(named(&model.model())))?;
         if most > self.left() {
             return Err(NotRead::Limit);
@@ -297,7 +301,17 @@ impl Reflection {
         let said = ask(first).await?;
         let checked = observe::check(&said, &text).ok_or(NotRead::NoUse)?;
         let mut dropped = checked.dropped;
-        let lessons = checked.lessons;
+        let needed = Needed::of(checked.lessons, &checked.used, &memories, &start);
+        dropped.extend(needed.known.iter().map(|_| write::KNOWN));
+        let Needed {
+            lessons,
+            needs,
+            costly,
+            ..
+        } = needed;
+        if !needs.is_empty() {
+            store.needed(&past.id, needs).await.map_err(failed)?;
+        }
         shows.doing("checks and words them");
 
         let mut taken: BTreeSet<String> = memories
@@ -336,11 +350,22 @@ impl Reflection {
                 Err(problem) => dropped.push(why_not(&problem)),
             }
         }
+        let made = outcomes
+            .iter()
+            .filter(|it| it.costly && it.did == Did::Made);
+        let made = made.filter(|it| !it.removed).map(|it| it.name.clone());
+        let mut marked = None;
+        for name in costly.into_iter().chain(made) {
+            if may_mark && marked.is_none() && store.mark(&name).await == Ok(true) {
+                marked = Some(name);
+            }
+        }
         let pass = Pass {
             at: now(),
             model: named(&model.model()),
             cost_micros: cost,
             outcomes,
+            marked,
             dropped: counted(&dropped),
         };
         Ok((pass, until))
@@ -399,6 +424,54 @@ impl Reflection {
                 return;
             }
         }
+    }
+}
+
+/// Which notes a session needed, and the lessons that no note says yet.
+#[derive(Debug, Default)]
+struct Needed {
+    lessons: Vec<Lesson>,
+    /// The names of the notes that say the others.
+    known: Vec<String>,
+    needs: Vec<(String, bool, MemoryNeed)>,
+    /// Those of `known` that the owner said are costly to forget.
+    costly: Vec<String>,
+}
+
+impl Needed {
+    fn of(
+        lessons: Vec<Lesson>,
+        used: &[String],
+        memories: &Memories,
+        start: &[SessionMemory],
+    ) -> Self {
+        let mut all = Self::default();
+        let find = |name: &str| memories.notes.iter().find(|note| note.name == name);
+        for lesson in lessons {
+            // One that is about a wrong note is not known, whatever else it says.
+            let known = lesson.known.as_deref().filter(|_| lesson.memory.is_none());
+            let Some(note) = known.and_then(find) else {
+                all.lessons.push(lesson);
+                continue;
+            };
+            let started = observe::started(note, start);
+            // One that was listed did not help, and no better place would have.
+            if started.is_some_and(|started| !started.listed) {
+                let missed = (note.name.clone(), note.everywhere, MemoryNeed::Missed);
+                all.needs.push(missed);
+            }
+            if lesson.costly && !note.everywhere {
+                all.costly.push(note.name.clone());
+            }
+            all.known.push(note.name.clone());
+        }
+        for note in used.iter().filter_map(|name| find(name)) {
+            if observe::started(note, start).is_some() {
+                let used = (note.name.clone(), note.everywhere, MemoryNeed::Used);
+                all.needs.push(used);
+            }
+        }
+        all
     }
 }
 

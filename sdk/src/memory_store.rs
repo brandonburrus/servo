@@ -193,6 +193,47 @@ impl fmt::Display for MemoryProblem {
 
 impl std::error::Error for MemoryProblem {}
 
+/// A note that a session could have started with, and whether it did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SessionMemory {
+    pub name: String,
+    pub everywhere: bool,
+    /// Whether the session was told of it when it started.
+    pub listed: bool,
+    /// Whether the model read it in the session.
+    pub opened: bool,
+}
+
+impl SessionMemory {
+    /// One of the project that was neither listed nor opened.
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            everywhere: false,
+            listed: false,
+            opened: false,
+        }
+    }
+
+    with_fields!(
+        with_everywhere => everywhere: bool,
+        with_listed => listed: bool,
+        with_opened => opened: bool,
+    );
+}
+
+/// How a session needed a note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MemoryNeed {
+    /// The model went by it.
+    Used,
+    /// It would have prevented a mistake, or something the owner had to say again.
+    Missed,
+}
+
 /// The notes of the project that is open.
 #[async_trait]
 pub trait MemoryStore: Send + Sync + 'static {
@@ -205,6 +246,22 @@ pub trait MemoryStore: Send + Sync + 'static {
     /// Take back the last change to the note `name` of the project for the owner, when that
     /// was reflection's.
     async fn undo(&self, name: &str) -> Result<(), MemoryProblem>;
+
+    /// The notes that were there when `session` started and still say the same. None of a
+    /// session that kept no record of it.
+    async fn at_start(&self, session: &SessionId) -> Result<Vec<SessionMemory>, MemoryProblem>;
+
+    /// Note how `session` needed notes, by name and whether each is for every project. The
+    /// order of later lists hangs on it, and only what the session had can move a note.
+    async fn needed(
+        &self,
+        session: &SessionId,
+        needs: Vec<(String, bool, MemoryNeed)>,
+    ) -> Result<(), MemoryProblem>;
+
+    /// Mark the note `name` of the project as important. `false` when the owner wrote it, or
+    /// somebody already said whether it is.
+    async fn mark(&self, name: &str) -> Result<bool, MemoryProblem>;
 }
 
 /// Where a plugin finds the [`MemoryStore`] once every plugin has registered.
