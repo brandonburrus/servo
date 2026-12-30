@@ -117,6 +117,13 @@ impl HostPort {
             .ok()
     }
 
+    /// Whether this names the site at `host` and `port`. Without a port it is the one that a
+    /// browser goes to for the name alone.
+    #[must_use]
+    pub fn is_site(&self, host: &str, port: u16) -> bool {
+        self.matches(host, port) && (self.port.is_some() || matches!(port, 80 | 443))
+    }
+
     /// Whether this rule matches a destination.
     #[must_use]
     pub fn matches(&self, host: &str, port: u16) -> bool {

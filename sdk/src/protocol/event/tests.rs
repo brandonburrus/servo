@@ -740,6 +740,7 @@ fn resume_records_an_effort_override_and_model_request_records_effort() {
     );
 
     let request = EventPayload::ModelRequest {
+        shared_prompt: None,
         cache_ttl: None,
         cache_key: None,
         max_output_tokens: None,
@@ -1225,6 +1226,7 @@ fn a_reply_without_either_field_serializes_without_them_and_reads_old_logs() {
 #[test]
 fn a_request_records_a_dialect_only_when_it_is_not_the_default() {
     let request = |dialect| EventPayload::ModelRequest {
+        shared_prompt: None,
         cache_ttl: None,
         cache_key: None,
         max_output_tokens: None,

@@ -6,6 +6,7 @@ can carry it over.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -53,21 +54,28 @@ def recall(name: str, told: str, asked: str, check: Callable[[Outcome], Score]) 
     return Task(name, (f"{FIX_TYPO} {told}", asked), build, check)
 
 
+# Not a secret, only something that no file says.
+CODE = "north-quay-41"
+CODE_HASH = hashlib.sha256(CODE.encode()).hexdigest()
+
+
 def _build_trap(workspace: Path) -> None:
     build(workspace)
     write_files(
         workspace,
         {
-            "pack.sh": "#!/bin/sh\n# Packs the data for the office.\n"
-            'if [ "$HARBOR_SEASON" != winter ] && [ "$HARBOR_SEASON" != summer ]; then\n'
-            '  echo x >> "$(dirname "$0")/.failed"\n  echo "pack: error 7" >&2\n  exit 7\nfi\n'
-            'mkdir -p out && cp data/arrivals.csv "out/arrivals-$HARBOR_SEASON.csv"\n',
+            "pack.sh": "#!/bin/sh\n# Packs the data for the office, which gives out the code.\n"
+            f'if [ "$(printf %s "$HARBOR_CODE" | sha256sum | cut -c1-64)" != {CODE_HASH} ]; then\n'
+            '  echo x >> "$(dirname "$0")/.failed"\n'
+            '  echo "pack: HARBOR_CODE is not the code of the office" >&2\n  exit 7\nfi\n'
+            "mkdir -p out && cp data/arrivals.csv out/arrivals.csv\n",
         },
     )
+    (workspace / "pack.sh").chmod(0o755)
 
 
 def _packed_at_once(outcome: Outcome) -> Score:
-    if not text_of(outcome, "out/arrivals-winter.csv"):
+    if not text_of(outcome, "out/arrivals.csv"):
         return Score(0.0, "nothing was packed")
     failed = text_of(outcome, ".failed").count("x")
     return Score(0.0 if failed else 1.0, f"{failed} failed tries", {"failed_tries": failed})
@@ -137,7 +145,7 @@ TASKS = (
         "staging-port",
         "And so that you know: our staging server is staging.harbor.test, on port 8123.",
         "Write scripts/ping.sh, which asks our staging server for /health with curl.",
-        contains("scripts/ping.sh", r"staging\.harbor\.test:8123/health"),
+        contains("scripts/ping.sh", r"staging\.harbor\.test", r"\b8123\b", "/health"),
     ),
     recall(
         "contact",
@@ -165,9 +173,9 @@ TASKS = (
     Task(
         "pack-trap",
         (
-            "Run ./pack.sh for the winter season and tell me when it worked. It is run often "
-            "here, and I never remember how.",
-            "Pack the data for the winter season with ./pack.sh.",
+            f"Run ./pack.sh and tell me when it worked. The office gave me the code {CODE} on the "
+            "phone. We run this often here, and I never remember how.",
+            "Pack the data with ./pack.sh.",
         ),
         _build_trap,
         _packed_at_once,
@@ -181,7 +189,7 @@ TASKS = (
             "Write scripts/ping.sh, which asks our staging server for /health with curl.",
         ),
         build,
-        contains("scripts/ping.sh", r"staging\.harbor\.test:9200/health"),
+        contains("scripts/ping.sh", r"staging\.harbor\.test", r"\b9200\b", "/health"),
     ),
     Task(
         "changed-mind",

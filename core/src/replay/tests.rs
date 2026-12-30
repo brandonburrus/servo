@@ -295,6 +295,7 @@ impl Seeded {
         body: &[u8],
     ) {
         self.emitter.commit(CommittedPayload::ModelRequest {
+            shared_prompt: None,
             cache_ttl: None,
             cache_key: None,
             max_output_tokens: None,

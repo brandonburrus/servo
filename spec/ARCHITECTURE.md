@@ -131,7 +131,7 @@ flowchart LR
 | `plugins/github` | `servo-agent-plugin-github` | FSL | yes | Issues and pull requests that a prompt names with `#`, read through the owner's `gh` ([GitHub](tech/github.md)) | servo-agent-sdk |
 | `plugins/memory` | `servo-agent-plugin-memory` | FSL | yes | Notes that outlast a session: the `memory` command, the list a new session starts with, `/memory`, and what `servo memory` prints ([F131](ROADMAP.md), [memory](tech/memory.md), [ADR-0123](adr/0123-memory-is-the-owners-and-the-model-keeps-it.md)) | sdk |
 | `plugins/search` | `servo-agent-plugin-search` | FSL | yes | `search`: web pages that match a query, through Exa's free trial or a service of the owner's, and the boxes that set one up ([F56](ROADMAP.md), [web search](tech/web-search.md), [ADR-0129](adr/0129-search-starts-as-a-trial-and-halts-at-its-limit.md)) | sdk |
-| `plugins/reflection` | `servo-agent-plugin-reflection` | FSL | yes | Empty placeholder that holds the name for the planned [reflection](tech/reflection.md) plugin ([F194](ROADMAP.md)) | — |
+| `plugins/reflection` | `servo-agent-plugin-reflection` | FSL | yes | Reads finished sessions in the background, and keeps what a later one should know as memories; `/reflect` and `/reflect setup`. Off by default ([F194](ROADMAP.md), [reflection](tech/reflection.md), [ADR-0124](adr/0124-reflection-edits-memory-and-proposes-the-rest.md)) | sdk |
 | `plugins/web` | `servo-agent-plugin-web` | FSL | yes | Empty placeholder that holds the name for the planned [web](tech/web.md) plugin ([F71](ROADMAP.md)) | — |
 | `plugins/workflows` | `servo-agent-plugin-workflows` | FSL | yes | [Workflows](tech/workflows.md): reads and checks a `WORKFLOW.md`, runs its agents and commands, and adds the `workflow` command, `/workflows`, and one slash command per workflow ([F58](ROADMAP.md)) | sdk |
 | `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command and slash command. Linked only by the unpublished E2E `servo-fixture` binary, so no published crate depends on it | sdk |
@@ -202,6 +202,6 @@ session connection has a loopback suite in one process and an end-to-end one acr
 
 ## Technical open questions
 
-- **Canvas interfaces:** designed and not built ([canvases](tech/canvases.md), [browser canvas](tech/browser.md)). The contract for a plugin's own panel is tried on built-in plugins before external ones get it.
+- **Canvas interfaces:** designed and not built ([canvases](tech/canvases.md)), but for the [browser](tech/browser.md) of the Mac app. The contract for a plugin's own panel is tried on built-in plugins before external ones get it.
 - **Linux sandbox backend** (Landlock + seccomp vs bubblewrap): decide based on kernel support on the owner's machines.
 - **WASM plugins:** deferred (PRD). Revisit only if subprocess plugins, themselves deferred, prove too slow or hard to distribute.

@@ -1,0 +1,262 @@
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from "@codemirror/commands";
+import { indentUnit } from "@codemirror/language";
+import { EditorSelection, EditorState, type Extension, Prec, RangeSet, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import {
+  Decoration, type DecorationSet, EditorView, GutterMarker, ViewPlugin, type ViewUpdate, drawSelection, gutter, highlightActiveLine, highlightSpecialChars, keymap, lineNumbers,
+} from "@codemirror/view";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Edit } from "../model/edits";
+import { HIDDEN_ONES, spelled } from "../model/seen";
+import { Beside } from "./PickedBar";
+
+/** The colors are read again when nothing was typed for this long. */
+const REST = 60;
+/** What can be done with a selection made by keys stands there when no more come. */
+const SETTLED = 350;
+
+const inks = new Map<string, Decoration>();
+const ink = (color: string) => {
+  let it = inks.get(color);
+  if (!it) inks.set(color, (it = Decoration.mark({ attributes: { style: `color:var(${color})` } })));
+  return it;
+};
+const again = StateEffect.define<null>();
+
+/** The app's own colors, for the lines near the view. While the owner types, they go along with the text. */
+const inColors = (edit: Edit) => ViewPlugin.fromClass(class {
+  decorations: DecorationSet;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private readonly view: EditorView) {
+    this.decorations = this.read(view);
+  }
+  update(update: ViewUpdate) {
+    if (update.docChanged) {
+      this.decorations = this.decorations.map(update.changes);
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => {
+        this.timer = undefined;
+        this.view.dispatch({ effects: again.of(null) });
+      }, REST);
+    } else if (update.transactions.some((it) => it.effects.some((one) => one.is(again))) || (update.viewportChanged && !this.timer)) this.decorations = this.read(update.view);
+  }
+  destroy() {
+    clearTimeout(this.timer);
+  }
+  private read({ state: { doc }, viewport }: EditorView): DecorationSet {
+    const made = new RangeSetBuilder<Decoration>();
+    for (const { from, parts } of edit.colors(doc, doc.lineAt(viewport.from).number, doc.lineAt(viewport.to).number)) {
+      let at = from;
+      for (const { text, color } of parts) {
+        const end = at + text.length;
+        if (color && end > viewport.from && at < viewport.to) made.add(at, end, ink(color));
+        at = end;
+      }
+    }
+    return made.finish();
+  }
+}, { decorations: (it) => it.decorations });
+
+const isNew = new (class extends GutterMarker {
+  override elementClass = "m";
+})();
+const newLines = StateEffect.define<ReadonlySet<number>>();
+/** The lines that are others than before the session. */
+const news = StateField.define<RangeSet<GutterMarker>>({
+  create: () => RangeSet.empty,
+  update(marks, { changes, effects, state }) {
+    marks = marks.map(changes);
+    for (const it of effects) {
+      if (!it.is(newLines)) continue;
+      const numbers = [...it.value].filter((n) => n >= 1 && n <= state.doc.lines).sort((a, b) => a - b);
+      marks = RangeSet.of(numbers.map((n) => isNew.range(state.doc.line(n).from)));
+    }
+    return marks;
+  },
+});
+
+/** The lines around `number` up to an empty one, for a double click on it. */
+function blockOf({ doc }: EditorState, number: number): [number, number] {
+  const goes = (n: number) => n >= 1 && n <= doc.lines && doc.line(n).text.trim() !== "";
+  let [a, b] = [number, number];
+  while (goes(a - 1)) a -= 1;
+  while (goes(b + 1)) b += 1;
+  return [a, b];
+}
+
+/** The numbers pick whole lines: one with a click, and several by dragging or with `⇧`. */
+function pickLines(view: EditorView, at: number, event: MouseEvent): boolean {
+  if (event.button !== 0) return false;
+  event.preventDefault();
+  view.focus();
+  const { state } = view;
+  const number = state.doc.lineAt(at).number;
+  const pick = (from: number, to: number) => {
+    const { doc } = view.state;
+    const [first, last] = [doc.line(Math.min(from, to)).from, doc.line(Math.max(from, to))];
+    const end = Math.min(last.to + 1, doc.length);
+    view.dispatch({ selection: from <= to ? EditorSelection.range(first, end) : EditorSelection.range(end, first), userEvent: "select.pointer" });
+  };
+  if (event.detail > 1) {
+    pick(...blockOf(state, number));
+    return true;
+  }
+  const { main } = state.selection;
+  const from = event.shiftKey ? state.doc.lineAt(main.anchor > main.head ? Math.max(main.anchor - 1, main.from) : main.anchor).number : number;
+  // A click on the only line that is picked lets go of it.
+  const line = state.doc.line(number);
+  if (!event.shiftKey && !main.empty && main.from === line.from && main.to === Math.min(line.to + 1, state.doc.length)) {
+    view.dispatch({ selection: { anchor: line.from } });
+    return true;
+  }
+  pick(from, number);
+  let y = event.clientY;
+  let scroller: HTMLElement | null = view.dom.closest(".cme");
+  const reach = () => pick(from, view.state.doc.lineAt(view.lineBlockAtHeight(y - view.documentTop).from).number);
+  const move = (next: MouseEvent) => {
+    y = next.clientY;
+    reach();
+  };
+  // Past an edge the lines go on, faster the farther the pointer is.
+  let frame = requestAnimationFrame(function step() {
+    const box = scroller?.getBoundingClientRect();
+    const past = !box ? 0 : y < box.top ? y - box.top : y > box.bottom ? y - box.bottom : 0;
+    if (past) {
+      scroller!.scrollTop += past / 4;
+      reach();
+    }
+    frame = requestAnimationFrame(step);
+  });
+  const end = () => {
+    scroller = null;
+    cancelAnimationFrame(frame);
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", end);
+  };
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", end);
+  return true;
+}
+
+/** What one step in is in this file. */
+function unitOf(state: EditorState): string {
+  let least = Infinity;
+  for (let n = 1; n <= Math.min(state.doc.lines, 400); n += 1) {
+    const space = /^(\t| {2,})(?=\S)/.exec(state.doc.line(n).text)?.[0];
+    if (space === "\t") return "\t";
+    if (space) least = Math.min(least, space.length);
+  }
+  return least === Infinity ? "    " : " ".repeat(Math.min(least, 8));
+}
+
+const tab = {
+  key: "Tab",
+  run: (view: EditorView) => {
+    const { state } = view;
+    if (state.selection.ranges.some((it) => !it.empty)) return indentMore(view);
+    const unit = state.facet(indentUnit);
+    view.dispatch(state.changeByRange((it) => {
+      const before = state.doc.lineAt(it.head).text.slice(0, it.head - state.doc.lineAt(it.head).from);
+      const insert = unit === "\t" ? unit : " ".repeat(unit.length - (before.length % unit.length));
+      return { changes: { from: it.head, insert }, range: EditorSelection.cursor(it.head + insert.length) };
+    }), { scrollIntoView: true, userEvent: "input" });
+    return true;
+  },
+  shift: indentLess,
+};
+
+const extensions = (edit: Edit, label: string, unit: string): Extension => [
+  edit.separator === null ? [] : EditorState.lineSeparator.of(edit.separator),
+  history(), drawSelection(), highlightActiveLine(), news,
+  lineNumbers({ domEventHandlers: { mousedown: (view, line, event) => pickLines(view, line.from, event as MouseEvent) } }),
+  gutter({ class: "cm-news", markers: (view) => view.state.field(news) }),
+  highlightSpecialChars({
+    specialChars: HIDDEN_ONES,
+    render: (code) => Object.assign(document.createElement("span"), { className: "cm-hid", textContent: spelled(String.fromCodePoint(code)) }),
+  }),
+  EditorState.tabSize.of(4), indentUnit.of(unit),
+  EditorView.contentAttributes.of({ "aria-label": label }),
+  Prec.high(keymap.of([tab, { key: "Mod-s", run: () => (void edit.save(), true) }])), keymap.of([...historyKeymap, ...defaultKeymap]),
+  inColors(edit),
+  EditorView.domEventHandlers({ blur: () => void edit.save() }),
+  EditorView.updateListener.of((it) => edit.hears?.(it)),
+];
+
+/** The text of a file, to read, to select from, and to type in. `bar` stands beside what is selected. */
+export function Editor({ edit, label, marked, bar }: {
+  edit: Edit; label: string;
+  /** The numbers of lines that are others than before, in the file on the disk, once they are known. */
+  marked: ReadonlySet<number> | undefined;
+  bar: (from: number, to: number, clear: () => void) => ReactNode;
+}) {
+  const own = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView>(null);
+  const [picked, setPicked] = useState<{ from: number; to: number; top: number; bottom: number } | null>(null);
+  useLayoutEffect(() => {
+    let state = edit.state;
+    if (!state) {
+      const bare = EditorState.create({ doc: edit.doc });
+      state = EditorState.create({ doc: edit.doc, extensions: extensions(edit, label, unitOf(bare)) });
+    }
+    const it = new EditorView({ state, parent: own.current! });
+    view.current = it;
+    edit.state = state;
+    edit.dispatch = (spec) => it.dispatch(spec);
+    edit.focus = () => it.focus();
+    if (edit.wantsFocus) edit.toText();
+    let isDown = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settle = () => {
+      const { main } = it.state.selection;
+      if (main.empty) return setPicked(null);
+      const { top } = it.documentPadding;
+      const last = it.lineBlockAt(Math.max(main.to - 1, main.from));
+      setPicked({ from: main.from, to: main.to, top: top + it.lineBlockAt(main.from).top, bottom: top + last.bottom });
+    };
+    edit.hears = (update) => {
+      edit.saw(update.state);
+      if (!update.docChanged && !update.selectionSet) return;
+      clearTimeout(timer);
+      setPicked(null);
+      if (!isDown && !update.state.selection.main.empty) timer = setTimeout(settle, SETTLED);
+    };
+    const down = () => {
+      isDown = true;
+    };
+    const up = () => {
+      if (!isDown) return;
+      isDown = false;
+      clearTimeout(timer);
+      // The editor takes the click first.
+      timer = setTimeout(settle);
+    };
+    it.dom.addEventListener("mousedown", down, true);
+    window.addEventListener("mouseup", up);
+    settle();
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("mouseup", up);
+      edit.state = it.state;
+      edit.dispatch = edit.focus = null;
+      edit.hears = null;
+      it.destroy();
+      void edit.save();
+    };
+  }, [edit]);
+  // Unsaved text has other numbers. The marks go along with what is typed until it is saved and they are read again.
+  useEffect(() => {
+    if (marked && !edit.isUnsaved) view.current!.dispatch({ effects: newLines.of(marked) });
+  }, [edit, marked]);
+  const clear = () => {
+    const it = view.current!;
+    it.dispatch({ selection: { anchor: it.state.selection.main.head } });
+  };
+  return (
+    <div className="paper scroll cme">
+      <div>
+        <div ref={own} style={{ display: "contents" }} />
+        {picked && <Beside top={picked.top} bottom={picked.bottom}>{bar(picked.from, picked.to, clear)}</Beside>}
+      </div>
+    </div>
+  );
+}

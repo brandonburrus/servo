@@ -162,6 +162,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     plugins.push(servo_agent_plugin_memory::plugin());
     plugins.push(servo_agent_plugin_reflection::plugin());
     plugins.push(servo_agent_plugin_search::plugin());
+    plugins.push(servo_agent_plugin_canvas::plugin());
     plugins.push(servo_agent_plugin_github::plugin());
     plugins.push(servo_agent_plugin_auto_merge::plugin());
     plugins.push(servo_agent_plugin_goals::plugin());

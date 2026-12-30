@@ -807,6 +807,24 @@
       ],
       "type": "object"
     },
+    "AskForBrowser": {
+      "description": "Whether a run may do what it wants. The person is asked when nothing settles it.",
+      "properties": {
+        "run": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "wants": {
+          "$ref": "#/$defs/GrantRequest"
+        }
+      },
+      "required": [
+        "run",
+        "wants"
+      ],
+      "type": "object"
+    },
     "AskOnPage": {
       "description": "Ask something on a page that is [`ShowPage::open`].",
       "properties": {
@@ -1723,6 +1741,33 @@
       ],
       "type": "object"
     },
+    "BrowserAllowed": {
+      "description": "The answer to an [`AskForBrowser`].",
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/GrantDecision",
+          "description": "`once` is for this run alone."
+        },
+        "files": {
+          "description": "The files to give, each where it really is. They are the ones that were checked, so a\npage is given these and not the paths that were asked about.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "description": "Why not, for the model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "decision"
+      ],
+      "type": "object"
+    },
     "BrowserCell": {
       "description": "A few words in one colour.",
       "properties": {
@@ -1767,6 +1812,41 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "BrowserDone": {
+      "description": "What a `browser` command came to.",
+      "properties": {
+        "exit": {
+          "description": "0 when it did what it was asked, 1 when it could not, and 2 for a usage error.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stderr": {
+          "type": "string"
+        },
+        "stdout": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "exit"
+      ],
+      "type": "object"
+    },
+    "BrowserOffered": {
+      "description": "The answer to an [`OfferBrowser`].",
+      "properties": {
+        "waits_for_reload": {
+          "description": "The session was started without one, so the model has the command only once the session\nloads its settings again.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "waits_for_reload"
       ],
       "type": "object"
     },
@@ -1982,6 +2062,20 @@
     "CallId": {
       "description": "Identifies a tool call, and names its saved output file.",
       "type": "string"
+    },
+    "CancelBrowser": {
+      "description": "Nobody waits for this run any more: stop it.",
+      "properties": {
+        "run": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "type": "object"
     },
     "CancelSlash": {
       "description": "Cancel the slash command this client is running. One that does not allow it is\nrefused and goes on.",
@@ -3961,7 +4055,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 13,
+              "default": 14,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -4403,6 +4497,13 @@
               },
               "type": "array"
             },
+            "beside": {
+              "description": "What came with it and is not its sender's, redacted. Each is an\n`outside.message` once the message is read.",
+              "items": {
+                "$ref": "#/$defs/OutsideText"
+              },
+              "type": "array"
+            },
             "excerpts": {
               "description": "Lines of files that the person selected, redacted.",
               "items": {
@@ -4829,6 +4930,15 @@
             },
             "req_id": {
               "$ref": "#/$defs/ReqId"
+            },
+            "shared_prompt": {
+              "description": "How many bytes of the system prompt were marked to be cached on their\nown, since sessions in other folders send them too. Recorded only with\n`cache_markers`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "system_prompt_sha256": {
               "$ref": "#/$defs/Sha256Hex"
@@ -6335,12 +6445,18 @@
         {
           "properties": {
             "port": {
-              "description": "Absent when every session grant was taken back.",
+              "description": "Absent, as `site` is then, when every session grant was taken back.",
               "format": "uint16",
               "maximum": 65535,
               "minimum": 0,
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "site": {
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -7021,8 +7137,12 @@
           "description": "Whether a change removed them, so that the file does not have them.",
           "type": "boolean"
         },
+        "part": {
+          "description": "Whether `text` is only a part of those lines, in the words that the person saw. A\nformatted file shows them without its marks.",
+          "type": "boolean"
+        },
         "path": {
-          "description": "The file, inside the folder the session works in.",
+          "description": "The file, inside the folder the session works in. Absolute for a text from outside of it\nthat the person gave whole.",
           "type": "string"
         },
         "text": {
@@ -7212,7 +7332,7 @@
       "type": "string"
     },
     "ForAgent": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "after": {
           "description": "The [`Moment::position`] or last `seq` of a client that was here before: it\ngets the committed events since, instead of a page. Where those are more than\none message holds it gets the newest, and asks for the others with [`History`].",
@@ -7242,8 +7362,70 @@
       ],
       "type": "object"
     },
+    "ForAgent10": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
+      "oneOf": [
+        {
+          "description": "A committed or transient event, in the order the session wrote it.",
+          "properties": {
+            "event": {
+              "$ref": "#/$defs/Event",
+              "description": "The event itself. Boxed because an event is mostly payload: a stream\ncarries hundreds of them and they are read one at a time."
+            },
+            "queued_at_unix_us": {
+              "description": "When the session handed this to the stream, in microseconds since the\nUnix epoch, or `None` for one read back out of the log.\n\nA surface measures arrival to render from this, so an event that\nwaited in a queue is timed with the wait in it. An event replayed from\nthe log never waited anywhere, and a surface that timed one as if it\nhad would report a number about the replay rather than the session.\nThe wall clock can step backwards, so a reader treats a wait that\ncomes out negative as zero.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "event",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The reader fell behind and this many transient events were dropped.\n\nOnly events that are not in the log can be dropped: a committed event a\nsubscriber missed is replayed from the log rather than skipped, so a\nfrontend that reconnects with [`subscribe`](SessionHandle::subscribe) and\na `since` loses nothing it could have recorded.",
+          "properties": {
+            "dropped": {
+              "description": "How many events never reached the reader.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "lagged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "dropped"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
     "ForAgent2": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -7265,7 +7447,7 @@
       "type": "object"
     },
     "ForAgent3": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "after": {
           "anyOf": [
@@ -7318,7 +7500,7 @@
       "type": "object"
     },
     "ForAgent4": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -7331,7 +7513,7 @@
       "type": "object"
     },
     "ForAgent5": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -7359,7 +7541,7 @@
       "type": "object"
     },
     "ForAgent6": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -7451,7 +7633,7 @@
       "type": "object"
     },
     "ForAgent7": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -7461,6 +7643,13 @@
           "description": "As for [`SendInput::attachments`].",
           "items": {
             "$ref": "#/$defs/AttachmentId"
+          },
+          "type": "array"
+        },
+        "beside": {
+          "description": "As for [`SendInput::beside`].",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
           },
           "type": "array"
         },
@@ -7521,7 +7710,7 @@
       "type": "object"
     },
     "ForAgent8": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -7539,64 +7728,38 @@
       "type": "object"
     },
     "ForAgent9": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
-      "oneOf": [
-        {
-          "description": "A committed or transient event, in the order the session wrote it.",
-          "properties": {
-            "event": {
-              "$ref": "#/$defs/Event",
-              "description": "The event itself. Boxed because an event is mostly payload: a stream\ncarries hundreds of them and they are read one at a time."
-            },
-            "queued_at_unix_us": {
-              "description": "When the session handed this to the stream, in microseconds since the\nUnix epoch, or `None` for one read back out of the log.\n\nA surface measures arrival to render from this, so an event that\nwaited in a queue is timed with the wait in it. An event replayed from\nthe log never waited anywhere, and a surface that timed one as if it\nhad would report a number about the replay rather than the session.\nThe wall clock can step backwards, so a reader treats a wait that\ncomes out negative as zero.",
-              "format": "uint64",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "type": {
-              "const": "event",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "The reader fell behind and this many transient events were dropped.\n\nOnly events that are not in the log can be dropped: a committed event a\nsubscriber missed is replayed from the log rather than skipped, so a\nfrontend that reconnects with [`subscribe`](SessionHandle::subscribe) and\na `since` loses nothing it could have recorded.",
-          "properties": {
-            "dropped": {
-              "description": "How many events never reached the reader.",
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": {
-              "const": "lagged",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "dropped"
-          ],
-          "type": "object"
-        }
-      ],
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
           "type": "string"
+        },
+        "limit": {
+          "description": "The most bytes to read. There is a default and a most of 256 KiB.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "Where to start, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seq": {
+          "description": "The event that the command ended with:\n[`CommandOutput::saved`](super::view::CommandOutput::saved).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
-        "agent"
+        "agent",
+        "seq"
       ],
       "type": "object"
     },
@@ -7719,6 +7882,17 @@
     "ForkedFrom": {
       "description": "Where a fork was cut from: the session it copied and the turn it ends on.\n\nThe fork holds its own copy of everything before the cut, so this is lineage\nto show a person, not a reference a resume follows: a fork whose source is\ngone still resumes.",
       "properties": {
+        "first": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session the whole line of forks began with, when the source is a fork too."
+        },
         "seq": {
           "description": "The `seq` of the last record copied from the source.",
           "format": "uint64",
@@ -8302,6 +8476,74 @@
             "command"
           ],
           "type": "object"
+        },
+        {
+          "description": "The model may read, click, and type on this site in the browser of an app.",
+          "properties": {
+            "address": {
+              "description": "Where the model wants to go there.",
+              "type": "string"
+            },
+            "site": {
+              "description": "The host, with its port when that is not the usual one.",
+              "type": "string"
+            },
+            "type": {
+              "const": "site",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "address"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The model may run this script in a page of this site.",
+          "properties": {
+            "script": {
+              "type": "string"
+            },
+            "site": {
+              "type": "string"
+            },
+            "type": {
+              "const": "script",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "script"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The model may give these files to a page of this site.",
+          "properties": {
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "site": {
+              "type": "string"
+            },
+            "type": {
+              "const": "upload",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "files"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -8758,6 +9000,134 @@
       "description": "Identifies one plugin command invocation. It is minted per invocation, so\ntwo calls of the same command stay apart in the log.",
       "type": "string"
     },
+    "JobInfo": {
+      "description": "One background job. Its texts are redacted.",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "ended_at_ms": {
+          "description": "In milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "exit_code": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "description": "What it was called when it was started.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "Why Servo ended it, or why it is not known how it stands.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signal": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "started_at_ms": {
+          "description": "In milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/JobState"
+        }
+      },
+      "required": [
+        "id",
+        "command",
+        "state",
+        "started_at_ms"
+      ],
+      "type": "object"
+    },
+    "JobList": {
+      "description": "The background jobs of a session, ended ones too.",
+      "properties": {
+        "jobs": {
+          "description": "Those that run come first, and the newest first among each.",
+          "items": {
+            "$ref": "#/$defs/JobInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "jobs"
+      ],
+      "type": "object"
+    },
+    "JobLog": {
+      "description": "The end of what a background job printed.",
+      "properties": {
+        "more": {
+          "description": "Whether it printed more before this.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "Redacted, and without the codes that color a terminal.",
+          "type": "string"
+        },
+        "truncated": {
+          "description": "Whether the log reached its size limit, so that what came later was not kept.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "JobState": {
+      "description": "How a background job stands.",
+      "oneOf": [
+        {
+          "enum": [
+            "running",
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "finished",
+          "description": "It ended by itself, without a problem.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "Somebody stopped it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "It was started before Servo was opened again, and whether it still runs could not be found out.",
+          "type": "string"
+        }
+      ]
+    },
     "KeyNames": {
       "description": "How the terminal names the keys it teaches.",
       "oneOf": [
@@ -8828,6 +9198,10 @@
         },
         "old": {
           "description": "Whether a change removed them.",
+          "type": "boolean"
+        },
+        "part": {
+          "description": "Whether the message carried only a part of them.",
           "type": "boolean"
         }
       },
@@ -9518,6 +9892,10 @@
           "type": "string"
         }
       ]
+    },
+    "OfferBrowser": {
+      "description": "This client has a browser that the session's commands can use, for as long as it is\nconnected.",
+      "type": "object"
     },
     "OfferedModel": {
       "description": "One model a session could ask.",
@@ -10703,6 +11081,17 @@
             "diff": {
               "$ref": "#/$defs/FileDiff"
             },
+            "file": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ChangedFile"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What `changes.file` takes, in a set of its own, for a surface that shows more of\nthe unchanged lines. Absent where the session cannot compare the file again."
+            },
             "path": {
               "description": "The file, whose name says which language to colour it as.",
               "type": "string"
@@ -11472,6 +11861,10 @@
             }
           ],
           "description": "The model that reviews commands in `auto`, whichever mode the session is in."
+        },
+        "sites": {
+          "$ref": "#/$defs/SiteGrants",
+          "description": "The sites that a browser may open for the model, and those that it may not."
         }
       },
       "required": [
@@ -12978,6 +13371,15 @@
     "ReadFileChanges": {
       "description": "Read how one file differs, as it was when the set it is from was made.",
       "properties": {
+        "around": {
+          "description": "How many unchanged lines to have before and after each change, 3 when absent. A\nnumber larger than any file gives all of its lines.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "set": {
           "$ref": "#/$defs/ChangeSet",
           "description": "What [`ReadChanges`] answered, with no other file in it."
@@ -12986,6 +13388,31 @@
       "required": [
         "set"
       ],
+      "type": "object"
+    },
+    "ReadJobLog": {
+      "description": "Read the end of what a background job printed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "lines": {
+          "description": "How many of the last lines, or 2,000, which is also the most.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ReadJobs": {
+      "description": "Read the background jobs of the session. The ids of those that run are in its state, so a\nsurface asks again when these change.",
       "type": "object"
     },
     "ReadModels": {
@@ -13590,6 +14017,34 @@
       ],
       "type": "object"
     },
+    "RunBrowser": {
+      "description": "Run one `browser` command in the browser of this client.",
+      "properties": {
+        "args": {
+          "description": "The arguments after `browser`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cwd": {
+          "description": "The folder the command was run in.",
+          "type": "string"
+        },
+        "run": {
+          "description": "What the client names it by when it [asks](AskForBrowser) something for it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "run",
+        "args",
+        "cwd"
+      ],
+      "type": "object"
+    },
     "RunShell": {
       "description": "Run a command for the person, outside any turn.",
       "properties": {
@@ -14124,6 +14579,32 @@
       },
       "type": "object"
     },
+    "ServedPort": {
+      "description": "A local port that a running job of the session may listen on.",
+      "properties": {
+        "job": {
+          "type": "string"
+        },
+        "pid": {
+          "description": "The process that the job began with. What listens on the port belongs to it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "port",
+        "job",
+        "pid"
+      ],
+      "type": "object"
+    },
     "ServerOutcome": {
       "description": "What came of one [`GivenServer`].",
       "properties": {
@@ -14589,6 +15070,50 @@
       },
       "required": [
         "cells"
+      ],
+      "type": "object"
+    },
+    "SiteGrants": {
+      "description": "The sites that the owner settled for the browser of an app.",
+      "properties": {
+        "config": {
+          "description": "What the config allows and denies.",
+          "items": {
+            "$ref": "#/$defs/SiteRule"
+          },
+          "type": "array"
+        },
+        "project": {
+          "description": "Allowed for this project, from `grants.json`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "session": {
+          "description": "Allowed for this session, in the order they were given.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "SiteRule": {
+      "description": "What the config says of a site.",
+      "properties": {
+        "is_allowed": {
+          "type": "boolean"
+        },
+        "site": {
+          "description": "Such as `example.com`, `*.example.com`, or `localhost:3000`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "site",
+        "is_allowed"
       ],
       "type": "object"
     },
@@ -15273,6 +15798,16 @@
           ],
           "description": "What decides the session's commands. Absent for a host that cannot say."
         },
+        "ports": {
+          "description": "The local ports that those jobs may listen on.",
+          "items": {
+            "$ref": "#/$defs/ServedPort"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "prompt": {
           "anyOf": [
             {
@@ -15312,6 +15847,13 @@
           "description": "As for [`SendInput::attachments`].",
           "items": {
             "$ref": "#/$defs/AttachmentId"
+          },
+          "type": "array"
+        },
+        "beside": {
+          "description": "As for [`SendInput::beside`].",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
           },
           "type": "array"
         },
@@ -15403,6 +15945,18 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "StopJob": {
+      "description": "Stop a background job. It is answered once the job has ended.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
       "type": "object"
     },
     "StopKind": {
@@ -15708,6 +16262,13 @@
           "description": "Its files, held for this client so that sending it again uploads nothing.",
           "items": {
             "$ref": "#/$defs/StagedFile"
+          },
+          "type": "array"
+        },
+        "beside": {
+          "description": "The words that went with it and are not its sender's.",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
           },
           "type": "array"
         },
@@ -16765,6 +17326,39 @@
         "$ref": "#/$defs/BlobPart"
       }
     },
+    "browser.ask": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/AskForBrowser"
+      },
+      "reply": {
+        "$ref": "#/$defs/BrowserAllowed"
+      }
+    },
+    "browser.cancel": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/CancelBrowser"
+      }
+    },
+    "browser.offer": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/OfferBrowser"
+      },
+      "reply": {
+        "$ref": "#/$defs/BrowserOffered"
+      }
+    },
+    "browser.run": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/RunBrowser"
+      },
+      "reply": {
+        "$ref": "#/$defs/BrowserDone"
+      }
+    },
     "budget.set": {
       "from": "client",
       "params": {
@@ -16831,7 +17425,7 @@
     "event": {
       "for_agent": {
         "params": {
-          "$ref": "#/$defs/ForAgent9"
+          "$ref": "#/$defs/ForAgent10"
         }
       },
       "from": "host",
@@ -16882,6 +17476,33 @@
         "$ref": "#/$defs/EmptyResult"
       }
     },
+    "jobs.list": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadJobs"
+      },
+      "reply": {
+        "$ref": "#/$defs/JobList"
+      }
+    },
+    "jobs.log": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadJobLog"
+      },
+      "reply": {
+        "$ref": "#/$defs/JobLog"
+      }
+    },
+    "jobs.stop": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/StopJob"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
     "leave": {
       "from": "client",
       "params": {
@@ -16909,6 +17530,14 @@
       }
     },
     "output.read": {
+      "for_agent": {
+        "params": {
+          "$ref": "#/$defs/ForAgent9"
+        },
+        "reply": {
+          "$ref": "#/$defs/OutputPart"
+        }
+      },
       "from": "client",
       "params": {
         "$ref": "#/$defs/ReadOutput"

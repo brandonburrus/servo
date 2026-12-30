@@ -1424,7 +1424,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     let (id, dir) = leftover(&store);
     append(
             &dir,
-            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":14,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":99,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
         );
 
     let check = |error: &StoreError| {
@@ -1432,7 +1432,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
             matches!(
                 error,
                 StoreError::NewerLog {
-                    schema_version: 14,
+                    schema_version: 99,
                     written_by: Some(by),
                 } if by == "9.9.9"
             ),
@@ -1441,7 +1441,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
         let text = error.to_string();
         assert!(text.contains("newer Servo"), "{text}");
         assert!(text.contains("9.9.9"), "{text}");
-        assert!(text.contains("version 13"), "{text}");
+        assert!(text.contains("version 14"), "{text}");
     };
     check(&store.committed(&id).expect_err("committed refuses newer"));
     check(&store.open(&id).expect_err("open refuses newer"));
@@ -1461,7 +1461,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     write_meta(&cached_dir, &cached_meta).expect("seed cached meta");
     fs::write(
             cached_dir.join(EVENTS_FILE),
-            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":14,\"servo_version\":\"9.9.9\"}\n",
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":99,\"servo_version\":\"9.9.9\"}\n",
         )
         .expect("newer cached log");
     let listed = store.list(None).expect("list with cache");
@@ -4337,6 +4337,7 @@ fn a_session_that_holds_only_a_waiting_message_is_listed_and_opens_with_it() {
         attachments: Vec::new(),
         expand: Vec::new(),
         excerpts: Vec::new(),
+        beside: Vec::new(),
         steering: false,
         front: false,
         from: None,
@@ -4653,6 +4654,21 @@ fn a_fork_is_refused_when_a_persons_command_lost_its_saved_output() {
             ..
         })
     ));
+}
+
+/// However often a conversation is forked, each copy can say where it began.
+#[test]
+fn a_fork_of_a_fork_names_the_session_that_the_conversation_began_in() {
+    let (_home, store) = store();
+    let (source, _) = forkable(&store);
+    let fork = store.fork(&source, None).expect("a fork");
+    let second = store.fork(&fork.id, None).expect("a fork of it");
+    let third = store.fork(&second.id, None).expect("a fork of that");
+    assert_eq!(fork.from.first, None);
+    for of in [&fork, &second, &third] {
+        assert_eq!(of.from.began_in(), &source);
+    }
+    assert_eq!(third.from.session_id, second.id);
 }
 
 #[test]

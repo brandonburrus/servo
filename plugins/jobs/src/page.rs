@@ -24,7 +24,7 @@ const LAST_LINES: usize = 6;
 
 /// The lines of an open log. A log can be 50 MB, and all of what is open is laid out and
 /// sent to a surface in another process.
-const OPEN_LINES: usize = 2_000;
+pub(crate) const OPEN_LINES: usize = 2_000;
 
 /// How often the jobs are looked at while the page is up. Nothing says that a job printed
 /// something, so its log is asked.
@@ -85,7 +85,7 @@ pub(crate) fn in_order(mut jobs: Vec<Listed>) -> Vec<Listed> {
 }
 
 /// The words of a job's command line.
-fn command(record: &Record, redact: &Redact) -> String {
+pub(crate) fn command(record: &Record, redact: &Redact) -> String {
     cell(&record.argv.join(" "), redact)
 }
 

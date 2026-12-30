@@ -120,7 +120,7 @@ Figures include estimates and look the same. A note under the table says how muc
 
 ## One-hour cache writes
 
-`caching.ttl` can be `1h` on the `messages` API. Anthropic
+`caching.ttl` can be `1h` on the `messages` API, and a session [can choose it](provider-apis.md#messages). Anthropic
 [charges](https://docs.anthropic.com/en/docs/about-claude/pricing) twice the input price for such a write, and 1.25 times for five minutes. The models.dev
 catalog has only the second.
 
@@ -157,7 +157,7 @@ One line for each session in `<servo home>/usage/kept.jsonl`, mode `0600`, which
 - **Every try has its own entry**, because a price can depend on the size of one request, and prices are applied
   [when a report is made](config.md).
 - **What a fork copied is left out**, as in every report. The session it was copied from has it.
-- **A probe has a line without `session`, `folder`, and `root`**, and its requests the purpose `probe`. It
+- **What belongs to no session has a line without `session`, `folder`, and `root`**: the requests of [reflection](reflection.md), with the purpose `reflection`, and a probe, with the purpose `probe`. A probe
   hangs up after the first words, so they are estimates.
 
 ### When it is written

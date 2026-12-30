@@ -1,19 +1,35 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { Conversation, Tab } from "../model/conversation";
 import type { Desk } from "../model/desk";
+import { type Looks, rootOf } from "../model/look";
 import type { Place } from "../model/place";
-import { Problem } from "../model/server";
+import { SILENT } from "../model/server";
+import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
-import { Icon, SpaceIcon, Ui } from "./icons";
+import { BranchButton } from "./Branch";
+import { lastInView } from "./FindInTalk";
+import { Hall } from "./Hall";
+import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
+import { Diamond } from "./Agents";
+import { JobList, JobsButton } from "./JobList";
 import { Loading } from "./Loading";
+import { ManageSheet } from "./ManageSheet";
+import { isNaming, NameField } from "./NameField";
+import { NewMenu } from "./NewMenu";
+import { ProjectSheet } from "./ProjectSheet";
+import { Palette } from "./Palette";
 import { Panel } from "./Panel";
 import { flash } from "./Parts";
 import { OpenLink } from "./Rich";
 import { Session } from "./Session";
 import { Lights, Sidebar } from "./Sidebar";
+import { useZoomKey } from "./zoom";
+import { StartPage } from "./Start";
 import { places, slip } from "./slip";
+import { UndoDialog } from "./UndoDialog";
 
 const light = matchMedia("(prefers-color-scheme:light)");
-const useLight = () =>
+export const useLight = () =>
   useSyncExternalStore((heard) => {
     light.addEventListener("change", heard);
     return () => light.removeEventListener("change", heard);
@@ -22,138 +38,213 @@ const useLight = () =>
 /** What the app opens with again. */
 const LAST = "session";
 
-export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; shellAnswered: () => boolean }) {
+export function App({ desk, place, looks, shellAnswered }: {
+  desk: Desk; place: Place; looks: Looks; shellAnswered: () => boolean;
+}) {
   useStore(desk);
+  const look = useStore(looks).now;
   const server = useStore(desk.server);
   const isLight = useLight();
-  const [lights, setLights] = useState(() => localStorage.getItem("lights") ?? "monotone");
   const [quits, setQuits] = useState<{ id: string; name: string }[] | null>(null);
   const [isShut, setShut] = useState(false);
+  const [isFinding, setFinding] = useState(false);
+  const menu = useRef<Record<string, () => void>>({});
   const before = useRef<ReturnType<typeof places> | null>(null);
   const shut = (next: (is: boolean) => boolean) => {
     before.current = places();
     setShut(next);
   };
-  const [hasPanel, setPanel] = useState(false);
-  const flipPanel = () => {
-    before.current = places();
-    setPanel((it) => !it);
+  // The panel belongs to a conversation. It can open by itself, so what it moves is measured before it is drawn.
+  const at = useSyncExternalStore(place.subscribe, () => place.conversation);
+  const project = useSyncExternalStore(place.subscribe, () => place.project);
+  const hasPanel = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at?.isPanelOpen);
+  const hasQuestion = useSyncExternalStore(at ? at.slash.subscribe : nobody, () => !!at?.slash.isSideOpen);
+  const isBeside = hasPanel || hasQuestion;
+  const [isWide, setWide] = useState(false);
+  const drawn = useRef({ at, isBeside });
+  if (drawn.current.at === at && drawn.current.isBeside !== isBeside) before.current ??= places();
+  drawn.current = { at, isBeside };
+  const panelIs = (is: boolean, tab: Tab | null = null) => {
+    place.conversation?.showPanel(is, tab);
+    if (!is) setWide(false);
   };
+  const isOver = hasPanel && isWide;
   useLayoutEffect(() => {
     if (before.current) slip(before.current);
     before.current = null;
-  }, [isShut, hasPanel]);
+  }, [isShut, isBeside]);
   const hasBegun = useRef(false);
 
   useEffect(() => {
-    if (!desk.isListed || hasBegun.current) return;
+    if (!desk.isListed || desk.first || hasBegun.current) return;
     hasBegun.current = true;
     const last = localStorage.getItem(LAST);
-    const lists = [...desk.lists.waiting, ...desk.lists.groups.flatMap((it) => it.items)];
     const root = desk.lists.groups[0]?.root;
-    if (last && lists.some((it) => it.id === last)) place.open(last);
-    else if (root) place.new(root);
+    // The first start leads to a session by itself.
+    const isThere = place.conversation !== null;
+    const isLast = looks.now.opens !== "new" && desk.items().some((it) => it.id === last);
+    if (!isThere && last && isLast) place.open(last);
+    else if (!isThere && root) place.new(root);
     if (!shellAnswered())
-      place.conversation?.say(
-        new Problem("Your login shell didn't answer", "Keys and tools that its startup files set are missing. Open the app again.", "warning"),
-      );
+      place.conversation?.say(SILENT);
   });
 
-  const [isGlass, setGlass] = useState(false);
   useEffect(() => {
     const leave = () => void desk.leave().finally(() => desk.host.quit());
     const acts: Record<string, () => void> = {
-      new: () => place.newHere(), folder: () => void place.chooseFolder(), back: () => place.move(-1),
+      new: () => place.newHere(), project: () => place.projects(true), folder: () => void place.chooseFolder(), back: () => place.move(-1),
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
-      stop: () => place.conversation?.stop(), sidebar: () => shut((it) => !it), panel: flipPanel,
-      terminal: () => desk.toggleTerminal(), active: () => desk.readSettings(),
+      stop: () => place.view?.stop(), sidebar: () => shut((it) => !it), panel: () => panelIs(!place.conversation?.isPanelOpen),
+      changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
+      annotate: () => {
+        const browser = place.conversation?.browser;
+        if (!browser?.canMark) return;
+        browser.marksWith(browser.tool ? null : "element");
+        if (browser.tool) panelIs(true, "Browser");
+      },
+      search: () => setFinding((it) => !it), sessions: () => place.openAll(),
+      settings: () => desk.takeSettings(),
+      find: () => findText(place.view), "find-next": () => place.view?.find.go(1), "find-previous": () => place.view?.find.go(-1),
+      active: () => {
+        desk.readSettings();
+        place.conversation?.changes.touch();
+        place.conversation?.files.touch();
+      },
       quit: () => {
         const { working } = desk;
         if (working.length) setQuits(working);
         else leave();
       },
     };
+    place.quits = acts.quit!;
+    desk.notices.opens = (session) => place.open(session);
+    place.finds = (at, seq, text) => at.find.openAt(seq, text);
+    menu.current = acts;
     desk.host.picks((name) => {
-      if (name.startsWith("lights-")) {
-        const now = name.slice(7);
-        localStorage.setItem("lights", now);
-        setLights(now);
-      } else if (name.startsWith("glass-")) setGlass(name === "glass-on");
-      else if (name === "undo" || name === "redo") {
+      if (name === "undo" || name === "redo") {
         // The menu takes the key, and the message field keeps its own steps.
         const at = document.activeElement;
-        if (at?.matches(".mdin")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
+        if (at?.matches(".mdin,.cm-content")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
         else document.execCommand(name);
-      } else acts[name]?.();
+      } else if (!looks.zoom(name)) acts[name]?.();
     });
-  }, [desk, place]);
+  }, [desk, place, looks]);
+  useZoomKey(looks);
 
   useEffect(() => {
     // Before the message field, where Escape stops the turn.
     const close = (it: KeyboardEvent) => {
-      const veil = it.key === "Escape" && [...document.querySelectorAll<HTMLElement>(".veil")].at(-1);
-      if (!veil) return;
+      if (it.key !== "Escape") return;
+      const target = it.target as Element;
+      // A dialog and a name that is being changed close themselves.
+      if (document.querySelector("dialog[open]") || target.closest?.(".renm")) return;
+      const veil = [...document.querySelectorAll<HTMLElement>(".veil")].at(-1);
+      const { hall } = place;
+      if (!veil && hall && !target.closest?.("nav")) {
+        if (!hall.back()) place.move(-1);
+        it.preventDefault();
+        it.stopPropagation();
+        return;
+      }
+      const next = veil || inPanel();
+      if (!next) return;
       it.preventDefault();
       it.stopPropagation();
-      veil.click();
+      next.click();
     };
     window.addEventListener("keydown", close, true);
     return () => window.removeEventListener("keydown", close, true);
   }, []);
 
-  const isLoading = !desk.isListed && server.state.is !== "failed" && !desk.problem;
-  const isEmpty = desk.isListed && !desk.lists.groups.length && !desk.lists.waiting.length;
-  const hasSide = !isEmpty && !isShut;
-  const root = [
-    "sv", "k-twins", isLight ? "light" : "", lights === "none" ? "lt-none" : lights === "rainbow" ? "lt-rain" : "",
-  ].join(" ");
+  const isStarting = !!desk.first && server.state.is !== "failed";
+  const isLoading = !isStarting && server.state.is !== "failed" && !(desk.isRead && (desk.isListed || desk.problem));
+  const hasSide = !isShut;
+  const root = rootOf(look, isLight);
   return (
     <OpenLink.Provider value={(url) => desk.host.openLink(url)}>
-      <div
-        className={root} onClick={flash}
-        style={{ "--ba": isGlass ? 0.45 : 0.8, "--ui": "Geist,system-ui,sans-serif", "--code": '"JetBrains Mono",ui-monospace,monospace', "--tz": 1, "--cz": 1 } as React.CSSProperties}
-      >
+      <PlainSpaces.Provider value={look.icons === false}>
+      <div className={root.className} onClick={flash} style={root.style as React.CSSProperties}>
         <div className="win" style={{ position: "absolute", inset: 0 }}>
           <div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} />
-          {isLoading ? <Loading /> : (
+          {isStarting ? (
+            <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}><StartPage start={desk.first!} server={server} isShellSilent={!shellAnswered()} /></div>
+          ) : isLoading ? <Loading /> : (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
-              {!isEmpty && (
-                <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
-                  <Sidebar desk={desk} place={place} hide={() => shut(() => true)} />
-                </div>
+              <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
+                <Sidebar desk={desk} place={place} hide={() => shut(() => true)} search={() => setFinding(true)} />
+              </div>
+              <Main
+                desk={desk} place={place} hasSide={hasSide} isGone={isOver} show={() => shut(() => false)}
+                {...(at && !hasPanel ? { showPanel: () => panelIs(true) } : {})}
+              />
+              {at && (
+                <Panel
+                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} isCovered={hasQuestion} isWide={isOver} hasSide={hasSide} opensFormatted={look.markdown !== "source"}
+                  flipWide={() => setWide(!isWide)} hide={() => panelIs(false)}
+                />
               )}
-              <Main desk={desk} place={place} hasSide={hasSide} canShow={!isEmpty} show={() => shut(() => false)} {...(hasPanel ? {} : { showPanel: flipPanel })} />
-              <Panel isOpen={hasPanel} hide={flipPanel} />
             </div>
           )}
         </div>
+        {isFinding && !isStarting && !isLoading && <Palette place={place} acts={menu.current} close={() => setFinding(false)} />}
+        <ManageSheet desk={desk} />
+        {project && <ProjectSheet project={project} close={() => place.projects(false)} />}
+        {at && <UndoDialog key={keyOf(at)} at={at} />}
         {quits && <Quit working={quits} desk={desk} close={() => setQuits(null)} />}
       </div>
+      </PlainSpaces.Provider>
     </OpenLink.Provider>
   );
 }
 
-function Main({ desk, place, hasSide, canShow, show, showPanel }: {
-  desk: Desk; place: Place; hasSide: boolean; canShow: boolean; show: () => void; showPanel?: () => void;
+const nobody = () => () => {};
+
+/** Open the search of what is in view: of a dialog that has one, or else of the conversation. */
+function findText(at: Conversation | null) {
+  if (document.querySelector(".pal")) return;
+  const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
+  if (dialog) {
+    const field = dialog.querySelector<HTMLInputElement>("[data-find]");
+    field?.focus();
+    field?.select();
+    return;
+  }
+  if (!at || at.isBlank || document.querySelector(".slot.panel.wide")) return;
+  const picked = getSelection()?.toString().trim() ?? "";
+  at.find.open(lastInView(), picked.length < 200 && !picked.includes("\n") ? picked : "");
+}
+
+/** What Escape closes beside the conversation, before it gets to the message field: a side question, the picked lines, then the whole window. */
+function inPanel(): HTMLElement | null {
+  const panel = document.querySelector<HTMLElement>(".slot.panel:not(.shut)");
+  const focus = document.activeElement;
+  const question = document.querySelector<HTMLElement>(".aside.on");
+  // A dialog over it and the list of the message field close first.
+  if (question && !document.querySelector("dialog[open],.lst.open")) return question.querySelector<HTMLElement>("[data-hide]");
+  const isWide = !!panel?.matches(".wide");
+  // The field of a comment closes itself first.
+  if (!panel || focus?.matches(".selbar input") || !(isWide || panel.contains(focus))) return null;
+  return panel.querySelector<HTMLElement>("[data-clear]") ?? (isWide ? panel.querySelector<HTMLElement>("[data-wide]") : null);
+}
+
+function Main({ desk, place, hasSide, isGone, show, showPanel }: {
+  desk: Desk; place: Place; hasSide: boolean; isGone: boolean; show: () => void; showPanel?: () => void;
 }) {
   useStore(place);
   const at = place.conversation;
+  const { hall, view } = place;
   const { state } = desk.server;
   useEffect(() => {
-    if (at?.session) localStorage.setItem(LAST, at.session);
+    if (at?.session && !at.isBlank) localStorage.setItem(LAST, at.session);
   });
   return (
-    <main style={{ flex: 1, minWidth: 0, position: "relative" }}>
+    <main className={isGone ? "gone" : ""} style={{ flex: 1, minWidth: 0, position: "relative" }}>
       {state.is === "failed" ? (
         <Page title={state.problem.message} text={state.problem.hint} act="Try again" press={() => void desk.server.start()} />
-      ) : at ? <Session key={keyOf(at)} at={at} desk={desk} place={place} />
-      : desk.isListed && (
-        <Page
-          title="Choose a folder to work in" act="Choose a folder…" press={() => void place.chooseFolder()}
-          text="Servo reads and changes files there, and asks before it does what you didn't allow."
-        />
-      )}
-      <Header {...{ desk, place, hasSide, canShow, show, ...(showPanel ? { showPanel } : {}) }} />
+      ) : hall ? <Hall key={keyOf(hall)} hall={hall} desk={desk} place={place} />
+      : view && <Session key={keyOf(view)} at={view} desk={desk} place={place} />}
+      <Header {...{ desk, place, hasSide, show, ...(showPanel ? { showPanel } : {}) }} />
+      {at && <JobList key={`jobs ${keyOf(at)}`} at={at} place={place} />}
     </main>
   );
 }
@@ -166,40 +257,41 @@ const keyOf = (it: object) => {
   return keys.get(it)!;
 };
 
-function Header({ desk, place, hasSide, canShow, show, showPanel }: {
-  desk: Desk; place: Place; hasSide: boolean; canShow: boolean; show: () => void; showPanel?: () => void;
+function Header({ desk, place, hasSide, show, showPanel }: {
+  desk: Desk; place: Place; hasSide: boolean; show: () => void; showPanel?: () => void;
 }) {
   const at = place.conversation;
+  const { hall } = place;
+  const [isNewOpen, setNew] = useState(false);
   return (
     <header
-      data-tauri-drag-region
-      style={{ position: "absolute", top: 0, left: 0, right: 0, height: 60, boxSizing: "border-box", padding: "0 14px", display: "flex", alignItems: "center", gap: 8 }}
+      className="strip" data-tauri-drag-region
+      style={{ position: "absolute", top: 0, left: 0, right: 0, height: "var(--strip)", boxSizing: "border-box", padding: "0 14px", display: "flex", alignItems: "center", gap: 8 }}
     >
-      <span className={hasSide ? "narrow" : ""} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <span className={hasSide ? "strip narrow" : "strip"} style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ marginLeft: 12, display: "flex" }}><Lights margin={6} /></span>
-        {canShow && (
-          <span className="glass cap hist">
-            <button type="button" className="ib" aria-label="Show the sidebar" title="Show the sidebar" onClick={show}><Icon of="SIDE" /></button>
-            <button type="button" className="ib" aria-label="New session" title="New session  ⌘N" onClick={() => place.newHere()}><Icon of="PLUS" /></button>
-          </span>
-        )}
+        <span className="glass cap hist">
+          <button type="button" className="ib" aria-label="Show the sidebar" title="Show the sidebar" onClick={show}><Icon of="SIDE" /></button>
+          <button type="button" className="ib" aria-label="New" title="New session or project" aria-haspopup="menu" aria-expanded={isNewOpen} onClick={() => setNew(!isNewOpen)}><Icon of="PLUS" /></button>
+        </span>
+        {isNewOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setNew(false)} />}
+        <NewMenu place={place} isOpen={isNewOpen} close={() => setNew(false)} className="tl2" style={{ top: "calc(var(--strip) - 6px)", left: 82 }} />
       </span>
-      {at && (
+      {(at || hall) && (
         <>
           <span className="glass cap hist">
             <button type="button" className="ib" aria-label="Back" title="Back  ⌘[" disabled={!place.canGoBack} onClick={() => place.move(-1)}><Icon of="BACK" /></button>
             <button type="button" className="ib" aria-label="Forward" title="Forward  ⌘]" disabled={!place.canGoForward} onClick={() => place.move(1)}><Icon of="NEXT" /></button>
           </span>
-          <Trail desk={desk} at={at} place={place} />
+          {hall ? <HallTrail desk={desk} hall={hall} /> : at && <Trail desk={desk} at={at} place={place} />}
         </>
       )}
+      <span style={{ flex: 1 }} data-tauri-drag-region />
+      {at && <JobsButton at={at} place={place} />}
       {showPanel && (
-        <>
-          <span style={{ flex: 1 }} data-tauri-drag-region />
-          <span className="glass cap topanel">
-            <button type="button" className="ib" aria-label="Show the side panel" title="Show the side panel" onClick={showPanel}><Icon of="PANEL" /></button>
-          </span>
-        </>
+        <span className="glass cap topanel">
+          <button type="button" className="ib" aria-label="Show the side panel" title="Show the side panel" onClick={showPanel}><Icon of="PANEL" /></button>
+        </span>
       )}
     </header>
   );
@@ -207,24 +299,100 @@ function Header({ desk, place, hasSide, canShow, show, showPanel }: {
 
 function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["conversation"]>; place: Place }) {
   useStore(at);
-  const space = desk.lists.groups.find((it) => it.root === at.root);
-  const name = at.title ?? "New session";
+  const [upAt, setUpAt] = useState<number | null>(null);
+  const manage = useStore(desk.manage);
+  // The name of an agent is not the owner's to give.
+  const id = at.isBlank || place.agent ? null : at.session;
+  const renames = id !== null && manage.renames?.id === id && manage.renames.at === "title";
+  const space = desk.space(at.root);
+  const session = at.title ?? "New session";
+  const { agent } = place;
+  const name = agent ? spelled(agent.title ?? "Agent") : session;
+  // Where it is in: the session, and the agents above the one that is shown.
+  const over = agent ? [{ id: null, name: session }, ...agent.above.map((it) => ({ id: it.id, name: spelled(it.label) }))] : [];
+  const middle = over.length > 1 ? "hide-m" : "";
+  const branch = agent?.branch ?? at.branch;
   return (
     <>
       <nav aria-label="Breadcrumb" data-tauri-drag-region style={{ marginLeft: 4, display: "flex", alignItems: "center", gap: 7, minWidth: 0, fontSize: 14, lineHeight: "20px" }}>
-        <SpaceIcon icon={space?.icon ?? null} color={space?.color ?? null} stroke={1.6} />
-        <button type="button" className="crumb hide-s" title={`New session in ${desk.nameOf(at.root)}`} style={{ whiteSpace: "nowrap" }} onClick={() => place.new(at.root)}>
+        <SpaceIcon icon={space.icon ?? null} color={space.color ?? null} stroke={1.6} />
+        <button type="button" className="crumb hide-s" title={`All sessions of ${space.name}`} style={{ whiteSpace: "nowrap" }} onClick={() => place.openAll(at.root)}>
           {desk.nameOf(at.root)}
         </button>
-        <span className="hide-s" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
-        <h1 className="cut" title={name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{name}</h1>
+        <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
+        {over.map((it) => (
+          <Fragment key={it.id}>
+            <button type="button" className={`crumb cut ${middle}`} title={it.name} onClick={() => place.enter(it.id)}>{it.id && <Diamond />}{it.name}</button>
+            <span className={middle} style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
+          </Fragment>
+        ))}
+        {over.length > 1 && (
+          <>
+            <button
+              type="button" className="crumb show-m" aria-label="Where this is" title="Where this is" aria-expanded={upAt !== null}
+              onClick={(event) => setUpAt(upAt === null ? event.currentTarget.offsetLeft : null)}
+            ><Icon of="MORE" /></button>
+            <span className="show-m" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
+          </>
+        )}
+        {agent && <Diamond />}
+        {renames ? (
+          <span style={{ position: "relative", display: "flex", width: 280, minWidth: 0 }}>
+            <NameField name={name} label="Name of the session" done={(next) => {
+              const isByKey = isNaming();
+              void manage.renamed(id!, next);
+              // Return and Escape go back to the message. A click went where it wanted.
+              if (isByKey) requestAnimationFrame(() => place.toField());
+            }} />
+          </span>
+        ) : (
+          <h1
+            className="cut" title={id ? `${name}\nDouble-click to rename` : name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}
+            {...(id ? { onDoubleClick: () => manage.rename(id, "title") } : {})}
+          >
+            {name}
+          </h1>
+        )}
       </nav>
-      {at.branch && (
-        <span className="glass br" title={`The branch it works on: ${at.branch}`} aria-label={`Branch ${at.branch}`}>
-          <Ui of="git-branch" size={15} /><span className="cut">{at.branch}</span>
+      {!agent ? <BranchButton key={keyOf(at)} at={at} place={place} /> : branch && (
+        <span className="glass br in" title={`The branch it works on: ${branch}`} aria-label={`Branch ${branch}`}>
+          <Ui of="git-branch" size={15} /><span className="cut">{branch}</span>
         </span>
       )}
+      {upAt !== null && over.length > 1 && (
+        <>
+          <button type="button" className="veil" aria-label="Close" onClick={() => setUpAt(null)} />
+          <div className="glass pop tl2 on" role="group" aria-label="Where this is" style={{ position: "absolute", top: 54, left: upAt, minWidth: 180, borderRadius: 16, padding: 6, zIndex: 4 }}>
+            {over.map((it, n) => (
+              <button
+                key={it.id} type="button" className="opt" style={{ paddingLeft: 10 + n * 14 }}
+                onClick={() => {
+                  setUpAt(null);
+                  place.enter(it.id);
+                }}
+              >{it.id && <Diamond />}<span className="cut">{it.name}</span></button>
+            ))}
+          </div>
+        </>
+      )}
     </>
+  );
+}
+
+function HallTrail({ desk, hall }: { desk: Desk; hall: NonNullable<Place["hall"]> }) {
+  const { root } = useStore(hall);
+  const all = "All sessions";
+  return (
+    <nav aria-label="Breadcrumb" data-tauri-drag-region style={{ marginLeft: 4, display: "flex", alignItems: "center", gap: 7, minWidth: 0, fontSize: 14, lineHeight: "20px" }}>
+      <Ui of="layout-grid" color="var(--dim)" />
+      {root && (
+        <>
+          <button type="button" className="crumb hide-s" title="Show every workspace" style={{ whiteSpace: "nowrap" }} onClick={() => hall.set({ root: null })}>{all}</button>
+          <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
+        </>
+      )}
+      <h1 className="cut" style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{root ? desk.space(root).name : all}</h1>
+    </nav>
   );
 }
 

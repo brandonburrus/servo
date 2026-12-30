@@ -4,8 +4,10 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use servo_agent_core::connection::blob_part;
 use servo_agent_core::{SessionStore, StoredConversation};
-use servo_agent_sdk::protocol::rpc::ReadSession;
+use servo_agent_sdk::protocol::connection::BlobPart;
+use servo_agent_sdk::protocol::rpc::{ReadSession, ReadSessionBlob};
 use servo_agent_sdk::view::{BlockPage, VIEW_LIMIT};
 use servo_agent_sdk::{Result, SessionId};
 
@@ -45,6 +47,17 @@ impl Reading {
         let limit = asked.blocks.limit.unwrap_or(VIEW_LIMIT);
         let (store, kept) = (self.store.clone(), Arc::clone(&self.kept));
         beside(move || Ok(conversation(&store, &kept, asked.id)?.page(from, limit))).await
+    }
+
+    /// The part that `asked` is for of a file sent in a session.
+    pub(super) async fn blob(&self, asked: ReadSessionBlob) -> Result<BlobPart> {
+        let store = self.store.clone();
+        beside(move || {
+            let bytes = store.sent_file(&asked.id, &asked.part.blob);
+            let bytes = bytes.map_err(|error| failed(sessions::fail(error)))?;
+            Ok(blob_part(&bytes, asked.part.offset))
+        })
+        .await
     }
 }
 

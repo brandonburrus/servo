@@ -98,10 +98,13 @@ pub(super) fn narrow_project_permissions(
     }
     let commands = project.commands(true)?.into_iter();
     let files = project.files()?.into_iter();
+    let sites = project.sites()?.into_iter();
+    let is_allow = |verdict| verdict == PermissionVerdict::Allow;
     let allowed = commands
-        .map(|(key, rule)| (key, rule.verdict))
-        .chain(files.map(|(key, file)| (key, file.rule.verdict)))
-        .find(|(_, verdict)| *verdict == PermissionVerdict::Allow);
+        .map(|(key, rule)| (key, is_allow(rule.verdict)))
+        .chain(files.map(|(key, file)| (key, is_allow(file.rule.verdict))))
+        .chain(sites.map(|(key, site)| (key, site.is_allowed)))
+        .find(|(_, is_allowed)| *is_allowed);
     if let Some((key, _)) = allowed {
         let key = keys::display(&key);
         return Err(ConfigError::file(

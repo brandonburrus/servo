@@ -134,7 +134,7 @@ pub use config::{
     locate_key as locate_config_key, parse_key as parse_config_key,
     parse_value as parse_config_value, read_user_config, remove_provider, replace_user_config_if,
     resolved_value as resolved_config_value, save_plugin_settings, set_default_model,
-    set_user_key_if as set_user_config_key_if, settings as config_settings,
+    set_provider_key, set_user_key_if as set_user_config_key_if, settings as config_settings,
     unset_user_key_if as unset_user_config_key_if, user_file_setting,
     written_key as written_config_key,
 };
@@ -164,9 +164,9 @@ pub use plugins::{
     PluginSettings, RedactionBoundary, SUMMARY_MAX_WORDS, diagnose_plugins, plugin_config,
 };
 pub use prompt::{
-    BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, HostBlock, INDEX_ORDER, IndexEntry, Prompt,
-    SYSTEM_PROMPT_WARN_HINT, SYSTEM_PROMPT_WARN_LIMIT, Said, Size, estimate_tokens, render,
-    render_with, render_with_blocks,
+    BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_ENVIRONMENT, CORE_INDEX, HostBlock, INDEX_ORDER,
+    IndexEntry, Prompt, SYSTEM_PROMPT_WARN_HINT, SYSTEM_PROMPT_WARN_LIMIT, Said, Size,
+    estimate_tokens, render, render_with, render_with_blocks,
 };
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, GenerateContentFactory,

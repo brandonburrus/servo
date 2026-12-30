@@ -36,7 +36,8 @@ fn behind_nat64(address: Ipv6Addr) -> Option<Ipv4Addr> {
 
 /// Loopback, link-local, private, shared, unspecified, multicast, and
 /// broadcast destinations are local unless a rule names them outright.
-fn reserved_address(address: IpAddr) -> bool {
+#[must_use]
+pub fn reserved_address(address: IpAddr) -> bool {
     match canonical_ip(address) {
         IpAddr::V4(address) => reserved_ipv4(address),
         IpAddr::V6(address) => reserved_ipv6(address),

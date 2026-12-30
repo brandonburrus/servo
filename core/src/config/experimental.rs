@@ -33,6 +33,8 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["reflection", "every_minutes"],
     &["reflection", "idle_hours"],
     &["reflection", "model"],
+    &["browser", "sites"],
+    &["browser"],
 ];
 
 /// Whether the plugins of a build take the settings that core read from a config.

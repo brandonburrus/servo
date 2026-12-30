@@ -21,11 +21,11 @@ use servo_agent_sdk::{
     Allowance, AllowedBy, AssistantBlock, AutomationRun, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
     CommittedPayload, ContentPart, DefaultTimeout, EventPayload, FinishReason, HookPoint, Message,
     ModelDelta, ModelReply, ModelRequest, MsgId, NameSource, OpeningText, OutputAnnotation,
-    PERMISSIONS_ID, PluginRef, PromptPart, PromptReport, PromptSize, ProviderOpaque, QueueId,
-    ReapOutcome, ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo,
-    SessionSource, Sha256Hex, ShellRecord, StopKind, StoppedBy, ToolCall, ToolCallDelta,
-    ToolDefinition, Transcript, TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage,
-    WakeTrigger, Warning, Withdrawal,
+    OutsideText, PERMISSIONS_ID, PluginRef, PromptPart, PromptReport, PromptSize, ProviderOpaque,
+    QueueId, ReapOutcome, ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId,
+    SessionInfo, SessionSource, Sha256Hex, ShellRecord, StopKind, StoppedBy, ToolCall,
+    ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry, TransientPayload, TurnId,
+    TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
 };
 use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
@@ -38,6 +38,7 @@ use servo_agent_sdk::{
 use tokio_util::sync::CancellationToken;
 
 mod backup;
+mod cache_lifetime;
 mod elicit;
 mod escalation;
 mod lines;
@@ -56,6 +57,7 @@ pub(crate) mod thinking;
 mod turn_state;
 
 use backup::Cause;
+use cache_lifetime::LastRequest;
 pub(crate) use escalation::Approvals;
 use escalation::Watch;
 pub(crate) use lines::LineHost;
@@ -76,7 +78,7 @@ use reasoning::ReasoningMemory;
 pub(crate) use review::Reviews;
 pub use run::{AnswerCheck, HeldRun};
 pub(crate) use run::{RunAtWork, RunTime};
-use standing_prompt::{Reopened, StandingPrompt};
+use standing_prompt::{MARKERS_CHANGED, PROMPT_CHANGED, Reopened, StandingPrompt};
 use thinking::{Recipient, Switch, ThinkingMemory};
 pub use turn_state::LastReply;
 use turn_state::{Ending, TurnState};
@@ -89,6 +91,7 @@ use crate::attention::Moment;
 use crate::background::{Background, BackgroundReconciliation};
 use crate::changes::ChangeSources;
 use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
+use crate::clock::now_ms;
 use crate::config::{
     CacheMode, PARTS_CAPABILITIES_HINT, Part, REASONING_CAPABILITIES_HINT, ReasoningProfile,
     ResolvedModel,
@@ -1104,6 +1107,8 @@ pub struct Session {
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
     last_usage: Option<servo_agent_sdk::Usage>,
+    /// What decides how long the provider's cache is asked to keep the next request.
+    last_request: Mutex<LastRequest>,
     /// How many context edits the request behind `last_usage` carried.
     measured_edits: usize,
     /// Whether the endpoint's last answer refused a request for being longer
@@ -1301,6 +1306,7 @@ impl Session {
             change_sources: ChangeSources::default(),
             spending_sources: SpendingSources::default(),
             last_usage: None,
+            last_request: Mutex::default(),
             measured_edits: 0,
             rejected_for_length: false,
             tools_disabled: false,
@@ -1369,6 +1375,7 @@ impl Session {
         let Reopened {
             prompt,
             layout,
+            cold,
             standing,
         } = StandingPrompt::reopen(
             prompt,
@@ -1421,16 +1428,8 @@ impl Session {
                 .and_then(|info| info.reasoning_effort.as_ref()),
         );
         let cache_note = (settings.reasoning.caching != CacheMode::None)
-            .then(|| {
-                resume_cache_causes(
-                    &log.events,
-                    recorded.as_ref(),
-                    &prompt_sha256,
-                    &settings.api,
-                    provider.known_encoder_version(),
-                )
-            })
-            .and_then(|causes| cache_reset_note(&causes));
+            .then(|| cache_reset_note(&cold))
+            .flatten();
         emitter.commit(CommittedPayload::SessionResumed {
             schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: recovery.last_seq + recovery.repair.len() as u64,
@@ -1477,6 +1476,7 @@ impl Session {
         session.thinking = Arc::new(Mutex::new(ThinkingMemory::from_events(&log.events)));
         session.ids = Ids::starting(recovery.last_counter + 1);
         session.last_usage = measured.map(|(usage, _)| usage);
+        session.last_request = Mutex::new(LastRequest::of(&log.events));
         session.measured_edits = measured.map_or(0, |(_, edits)| edits);
         session.transcript = transcript;
         // A fork's log starts as a copy, so it goes on in the cache it was cut from.
@@ -3104,7 +3104,7 @@ impl Session {
         }
         // After the commands, because the tool's text depends on them.
         if self.identity.written() && tools != self.request_tools() {
-            cache_causes.push("the definition of the bash tool changed".to_owned());
+            cache_causes.push("the definition of the bash tool changed");
         }
         if !cache_causes.is_empty() {
             self.standing.renew_next();
@@ -3193,15 +3193,15 @@ impl Session {
         &self,
         prompt_sha256: &Sha256Hex,
         reasoning: &ReasoningProfile,
-    ) -> Vec<String> {
+    ) -> Vec<&'static str> {
         let mut causes = Vec::new();
         if self.prompt_sha256 != *prompt_sha256 {
-            causes.push("the system prompt changed".to_owned());
+            causes.push(PROMPT_CHANGED);
         }
         if (self.settings.reasoning.caching == CacheMode::Markers)
             != (reasoning.caching == CacheMode::Markers)
         {
-            causes.push("the cache markers were turned on or off".to_owned());
+            causes.push(MARKERS_CHANGED);
         }
         causes
     }
@@ -3224,7 +3224,7 @@ impl Session {
         report: &mut ReloadReport,
         cleared: Option<ReasoningEffort>,
         confinement: Vec<Warning>,
-        cache_causes: &[String],
+        cache_causes: &[&str],
     ) {
         if let Some(dispatcher) = &self.settings.dispatcher {
             report.warnings.extend(dispatcher.warnings());
@@ -3543,6 +3543,20 @@ impl Session {
             identity: self.identity.clone(),
             emitter: self.emitter.clone(),
         }
+    }
+
+    /// How long the provider's cache is asked to keep the next request: as the config says,
+    /// else for as long as the session's pauses make it worth. An agent is not kept waiting
+    /// by anybody, so it stays with what the provider does by itself.
+    fn cache_ttl(&self) -> Option<servo_agent_sdk::CacheTtl> {
+        let profile = &self.settings.reasoning;
+        profile.cache_ttl.or_else(|| {
+            if !profile.adapts_cache_ttl || self.settings.depth > 0 {
+                return None;
+            }
+            let last = *self.last_request.lock().expect("no holder of it panics");
+            last.next(now_ms(), self.last_usage.map(|usage| usage.input_tokens))
+        })
     }
 
     /// The key this session's requests name their prompt cache by.
@@ -4586,6 +4600,9 @@ impl Session {
                 queue_id,
                 input.from,
             );
+            for OutsideText { from, text, .. } in input.beside {
+                self.record_user_message(text, Vec::new(), None, true, None, None, Some(from));
+            }
             self.note_names(notes, manuals, true);
             self.tell_of_hosted_work(true);
             self.tell_after(said, true);
@@ -5709,15 +5726,27 @@ impl Session {
         if self.tools_disabled || self.tools_refused {
             Err("tools are disabled in this session; reply in text".to_owned())
         } else if call.name != BASH_TOOL_NAME {
-            Err(format!(
-                "unknown tool {}; only {BASH_TOOL_NAME} is available",
-                call.name
-            ))
+            Err(self.not_a_tool(&call.name))
         } else {
             serde_json::from_str::<BashArgs>(&call.arguments_raw)
                 .map_err(|error| format!("invalid arguments: {error}"))
                 .and_then(described)
                 .and_then(|args| named_well(&args).map(|()| args))
+        }
+    }
+
+    /// What the model is told of a call to a tool it was not offered. A model that is
+    /// told only that there is no such tool takes the command of that name for missing
+    /// too, and goes on without it.
+    fn not_a_tool(&self, name: &str) -> String {
+        let dispatcher = self.settings.dispatcher.as_ref();
+        if dispatcher.is_some_and(|dispatcher| dispatcher.hosts(name)) {
+            format!(
+                "Not run: `{name}` is a command, not a tool. Call the `{BASH_TOOL_NAME}` tool with \
+                 `{name} <arguments>` as its `command`. `{name} --help` lists the arguments."
+            )
+        } else {
+            format!("unknown tool {name}; only {BASH_TOOL_NAME} is available")
         }
     }
 
@@ -6085,15 +6114,16 @@ pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
     BlobRef::new(format!("sha256:{hash}"))
 }
 
+/// What to say beside [`cache_reset_note`]: nobody has to do anything.
+const CACHE_RESET_HINT: &str =
+    "this costs more once, and the requests after it use the prompt cache again";
+
 /// The sentence that says a provider's prompt cache starts cold, from the causes
 /// found, or nothing when there are none.
-const CACHE_RESET_HINT: &str = "keep the system prompt, model, and cache mode unchanged between requests to avoid a cache reset";
-
-fn cache_reset_note(causes: &[String]) -> Option<String> {
+fn cache_reset_note(causes: &[&str]) -> Option<String> {
     (!causes.is_empty()).then(|| {
         format!(
-            "{}, so the provider's prompt cache is invalidated in full and the next request \
-             is a cache miss",
+            "{}, so the next request cannot use the provider's prompt cache",
             causes.join(" and ")
         )
     })
@@ -6149,49 +6179,6 @@ fn recorded_cache_key(events: &[servo_agent_sdk::Event]) -> Option<String> {
         EventPayload::ModelRequest { cache_key, .. } => cache_key.clone(),
         _ => None,
     })
-}
-
-/// Why a resumed session's first request cannot read the cache its last one wrote.
-///
-/// Both are compared with what the log says the last request was built from: the
-/// prompt hash the session last recorded (not the request's own, which a hook may
-/// have rewritten), and the encoder version of the last `model.request` for the
-/// same api. A log with no request has cached nothing, so it has nothing to lose.
-fn resume_cache_causes(
-    events: &[servo_agent_sdk::Event],
-    recorded: Option<&servo_agent_sdk::SessionInfo>,
-    prompt_sha256: &Sha256Hex,
-    api: &str,
-    encoder_version: Option<u32>,
-) -> Vec<String> {
-    let last_request = events.iter().rev().find_map(|event| match &event.payload {
-        EventPayload::ModelRequest {
-            api,
-            encoder_version,
-            ..
-        } => Some((api.as_str(), *encoder_version)),
-        _ => None,
-    });
-    let Some((last_api, last_version)) = last_request else {
-        return Vec::new();
-    };
-    let mut causes = Vec::new();
-    if recorded.is_some_and(|info| &info.system_prompt_sha256 != prompt_sha256) {
-        causes.push(
-            "the system prompt differs from the one the last request sent, as a plugin or a \
-             config change makes it"
-                .to_owned(),
-        );
-    }
-    if let (Some(encoder_version), true) = (encoder_version, last_api == api)
-        && last_version != encoder_version
-    {
-        causes.push(format!(
-            "the encoder is version {encoder_version}, not the {last_version} that wrote the \
-             last request"
-        ));
-    }
-    causes
 }
 
 /// What `session.created` says about a session.

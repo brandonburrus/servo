@@ -12,7 +12,8 @@ use servo_agent_sdk::protocol::connection::{ForAgent, Running};
 use servo_agent_sdk::redaction::PatternRedactor;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, AgentSent, AgentState, AssistantBlock, ChildSpec, CommandGlob,
-    PermissionAnswer, PermissionMode, PermissionPattern, PermissionVerdict, SessionId, SessionOps,
+    CommittedPayload, ExecOutcome, PermissionAnswer, PermissionMode, PermissionPattern,
+    PermissionVerdict, SessionId, SessionOps,
 };
 
 use super::*;
@@ -170,6 +171,11 @@ impl ChildHost for Team {
         let read = SessionStore::at(sessions).conversation(session);
         read.map_err(|error| Error::Other(error.to_string()))
     }
+
+    /// The test puts it where it says that it is.
+    fn saved_output(&self, _: &SessionId, path: &str) -> Result<std::fs::File> {
+        std::fs::File::open(path).map_err(|error| Error::Other(error.to_string()))
+    }
 }
 
 /// A host whose session can start agents.
@@ -230,6 +236,7 @@ impl Tree {
             adornments: Vec::new(),
             statuses: Vec::new(),
             auto_merge: None,
+            known_jobs: None,
         });
         let mut frontend = FrontendHost::new(Arc::clone(&owner) as Arc<dyn Sessions>);
         if let Some(config) = config {
@@ -444,6 +451,49 @@ async fn an_agents_conversation_is_blocks_while_it_works_and_after_it() {
     let nobody = serde_json::json!({"agent": "9"});
     let nobody = raw.call(9, "view.open", nobody).await;
     assert_eq!(nobody["error"]["data"]["code"], "invalid", "{nobody}");
+}
+
+#[tokio::test]
+async fn what_an_agents_command_printed_is_read_while_it_works_and_after_it() {
+    let tree = Tree::new();
+    let agent = tree.agent("look around", 0).await;
+    agent.model.reply(0).await;
+    let mut raw = Raw::over(tree.host.accept());
+    raw.greet().await;
+    let read = |whose: &str, seq: u64, offset: u64| {
+        let asked = serde_json::json!({"seq": seq, "offset": offset, "limit": 1024});
+        let mut asked = asked.as_object().unwrap().clone();
+        if !whose.is_empty() {
+            asked.insert("agent".to_owned(), whose.into());
+        }
+        serde_json::Value::Object(asked)
+    };
+
+    // The agent's log says where, and that of the session has nothing under this number.
+    let saved = tree.host.cwd.join("printed.txt");
+    let lines = "a line of twenty four\n".repeat(60);
+    std::fs::write(&saved, &lines).unwrap();
+    let outcome = ExecOutcome::new(1, "a line").with_output_path(saved.to_str().map(str::to_owned));
+    let seq = agent.logged().last().unwrap() + 1;
+    let ended = CommittedPayload::ShellFinished {
+        shell_id: "shell_1".into(),
+        msg_id: "msg_1".into(),
+        command: "count".to_owned(),
+        outcome,
+    };
+    let ended = Event::committed(seq, "2026-01-01T00:00:00Z", ended);
+    agent.fanout.write(ended).unwrap();
+
+    let first = raw.call(2, "output.read", read("1", seq, 0)).await;
+    let first = &first["result"];
+    let next = first["next"].as_u64().expect("there is more");
+    let rest = raw.call(3, "output.read", read("1", seq, next)).await;
+    let all = [first, &rest["result"]].map(|part| part["text"].as_str().unwrap());
+    assert_eq!(all.concat(), lines);
+    for (id, whose, seq) in [(4, "", seq), (5, "1", 1), (6, "9", seq)] {
+        let none = raw.call(id, "output.read", read(whose, seq, 0)).await;
+        assert_eq!(none["error"]["data"]["code"], "invalid", "{whose}: {none}");
+    }
 }
 
 #[tokio::test]

@@ -244,3 +244,123 @@ fn a_change_is_seen_in_the_stamp() {
     assert_ne!(browse.stamp("a"), file);
     assert_ne!(browse.stamp("in"), folder);
 }
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nand more";
+
+#[test]
+fn a_message_takes_a_file_from_wherever_its_owner_has_it() {
+    let project = Project::with(&[("in/src/a.rs", "one\ntwo\n")]);
+    project.write("in/shot.png", PNG);
+    project.write("out/shot.png", PNG);
+    project.write("out/paper.pdf", b"%PDF-1.7\n");
+    symlink("src/a.rs", project.path("in/link")).unwrap();
+    let browse = Browse::new(&project.path("in"), Vec::new()).unwrap();
+
+    let text = browse.attach("src/a.rs", None).unwrap();
+    assert_eq!((&*text.name, &*text.path), ("a.rs", "src/a.rs"));
+    assert_eq!(text.content.kind, ContentKind::Text);
+    assert_eq!(text.content.text.as_deref(), Some("one\ntwo\n"));
+    let link = browse.attach("link", None).unwrap();
+    assert_eq!(link.path, "src/a.rs", "it is named as what it leads to");
+    let whole = project.path("in/shot.png");
+    let inside = browse.attach(whole.to_str().unwrap(), None).unwrap();
+    assert_eq!(inside.path, "shot.png");
+
+    project.write("out/notes.txt", b"mine");
+    let outside = project.path("out/shot.png").canonicalize().unwrap();
+    let picture = browse.attach(outside.to_str().unwrap(), None).unwrap();
+    assert_eq!(picture.path, outside.to_str().unwrap());
+    assert_eq!(picture.content.kind, ContentKind::Picture);
+    assert_eq!(picture.content.media_type.as_deref(), Some("image/png"));
+    let at_home = browse.attach("~/shot.png", Some(&project.path("out")));
+    assert_eq!(at_home.unwrap(), picture);
+    let notes = browse.attach("~/notes.txt", Some(&project.path("out")));
+    let notes = notes.unwrap();
+    let whole = project.path("out/notes.txt").canonicalize().unwrap();
+    assert_eq!(notes.path, whole.to_str().unwrap());
+    assert_eq!(notes.content.text.as_deref(), Some("mine"));
+    let paper = browse
+        .attach("~/paper.pdf", Some(&project.path("out")))
+        .unwrap();
+    assert_eq!(paper.content.kind, ContentKind::Other);
+    assert_eq!(paper.content.media_type.as_deref(), Some("application/pdf"));
+    assert!(paper.content.data_b64.is_some());
+}
+
+#[test]
+fn what_no_message_carries_is_refused_with_the_reason() {
+    let project = Project::with(&[("in/a", ""), ("out/a", ""), ("in/key", "s")]);
+    project.write("in/tool", b"\x7fELF\0\0");
+    project.write("in/long.txt", "a".repeat(256 * 1024 + 1));
+    let huge = fs::File::create(project.path("in/huge.png")).unwrap();
+    std::io::Write::write_all(&mut &huge, PNG).unwrap();
+    huge.set_len(PICTURE_MOST + 1).unwrap();
+    symlink(project.path("in/key"), project.path("out/way")).unwrap();
+    let browse = Browse::new(&project.path("in"), vec![project.path("in/key")]).unwrap();
+    let said = |path: &str| {
+        let refused = browse.attach(path, Some(&project.path("out")));
+        let refused = RpcError::from(refused.expect_err(path));
+        let hint = refused.data.and_then(|data| data.hint);
+        assert!(hint.is_some_and(|hint| !hint.is_empty()), "{path}");
+        refused.message
+    };
+    assert!(said(".").contains("is a folder"));
+    assert!(said("tool").contains("tool is neither text"));
+    assert!(said("long.txt").contains("long.txt is 257 KiB, and a message takes at most 256 KiB"));
+    assert!(said("huge.png").contains("huge.png"));
+    for kept in ["key", "~/way"] {
+        let refused = browse.attach(kept, Some(&project.path("out"))).unwrap_err();
+        assert!(matches!(refused, BrowseError::Denied(_)), "{refused}");
+    }
+    let gone = browse.attach("gone", None).unwrap_err();
+    assert!(matches!(gone, BrowseError::Missing(_)));
+    let homeless = browse.attach("~/notes.txt", None).unwrap_err();
+    assert!(matches!(homeless, BrowseError::Missing(_)));
+}
+
+#[test]
+fn a_text_is_saved_while_the_file_is_as_it_was_read() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let project = Project::with(&[("bin/run.sh", "one\n"), ("key.pem", "s3cret")]);
+    let script = project.path("bin/run.sh");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(&script, project.path("link")).unwrap();
+    symlink("nowhere", project.path("loose")).unwrap();
+    let browse = project.without(&["key.pem", "later.pem"]);
+    let hash = |path: &str| browse.read(path).unwrap().sha256.unwrap();
+    let first = hash("bin/run.sh");
+    let second = browse.write("bin/run.sh", "two\n", Some(&first)).unwrap();
+    assert_eq!(second, hash("bin/run.sh"));
+    assert_eq!(fs::read_to_string(&script).unwrap(), "two\n");
+    let mode = fs::metadata(&script).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o755);
+
+    // It is another one than the one that was edited, or there is one after all.
+    for was in [Some(first.as_str()), None] {
+        let refused = browse.write("bin/run.sh", "three\n", was);
+        assert!(matches!(refused, Err(BrowseError::Changed(_))));
+    }
+    browse.write("bin/new", "new", None).unwrap();
+    let gone = browse.write("bin/gone", "x", Some(&first));
+    assert!(matches!(gone, Err(BrowseError::Changed(_))));
+
+    for path in ["key.pem", "later.pem"] {
+        let refused = browse.write(path, "x", None);
+        assert!(matches!(refused, Err(BrowseError::Denied(_))), "{path}");
+    }
+    for path in ["link", "loose", "bin", "", "../out", "bin/../out"] {
+        browse.write(path, "x", None).expect_err(path);
+    }
+    browse
+        .write("nothing/here", "x", None)
+        .expect_err("no folder");
+    browse.write("bin/zero", "a\0b", None).expect_err("no text");
+    assert_eq!(fs::read_to_string(&script).unwrap(), "two\n");
+    assert_eq!(
+        fs::read_to_string(project.path("key.pem")).unwrap(),
+        "s3cret"
+    );
+    // Nothing is left of what was refused.
+    let (left, _) = browse.list("bin", None).unwrap();
+    assert_eq!(names(&left), ["new", "run.sh"]);
+}

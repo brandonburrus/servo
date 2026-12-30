@@ -115,6 +115,7 @@
   "reviewer": { "disabled": false },
   "jobs": { "max_log_bytes": 1048576 },
   "btw": {},
+  "canvas": {},
   "github": {},
   "auto_merge": {},
   "goals": {},

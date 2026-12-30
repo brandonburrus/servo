@@ -61,7 +61,7 @@ def build_run_command(
     return (
         f"mkdir -p -m 700 {home} || exit 1; "
         f"printf '%s' {shlex.quote(json.dumps(config))} > {home}/config.json; "
-        f"SERVO_HOME={home} {shlex.quote(REMOTE_SERVO_PATH)} run --json --no-stream --trust "
+        f"SERVO_HOME={home} {shlex.quote(REMOTE_SERVO_PATH)} run --json --trust "
         f"--permissions all --max-cost {limit_usd:.4f} --max-time {seconds}s - "
         f"< {shlex.quote(instruction_path.as_posix())} "
         f"> {log(SERVO_JSONL)} 2> {log(SERVO_STDERR)}; "

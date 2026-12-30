@@ -1,0 +1,557 @@
+import type * as Servo from "servo-protocol";
+import { type Look, type LookChange, OWN_FONT, POINTS, SYSTEM_FONTS, faceOf, solidOf } from "./look";
+import { type Listing, choicesOf, usable } from "./listing";
+import { type Rule, type RuleKind, Settings } from "./settings";
+import { MODES, cost, effortName } from "./words";
+
+export interface Choice extends Listing {
+  provider?: string;
+  face?: string;
+}
+export interface Listed {
+  is: "segments" | "menu";
+  at: string;
+  choices: Choice[];
+  set: (id: string) => void;
+}
+export type Control =
+  | { is: "switch"; on: boolean; set: (on: boolean) => void }
+  | Listed
+  | Numbered
+  | { is: "range"; at: number; from: number; to: number; set: (value: number) => void };
+/** A number that is typed. */
+export interface Numbered {
+  is: "number";
+  at: number | null;
+  /** What stands before or after it. */
+  unit?: "$" | "pt";
+  /** What an empty field means. Without it there is always a number. */
+  none?: string;
+  from: number;
+  to?: number;
+  /** What the arrow keys and the buttons add. */
+  step: number;
+  set: (value: number | null) => void;
+}
+export interface Row {
+  id: string;
+  label: string;
+  help?: string | undefined;
+  /** Why the last change was refused, or what is wrong. */
+  bad?: string | undefined;
+  provider?: string;
+  isCode?: boolean;
+  text?: string | undefined;
+  isTextBad?: boolean;
+  control?: Control;
+  /** It is decided elsewhere, so it shows its value and can't be changed. */
+  isFixed?: boolean;
+  /** What its button does: lead to a page, or something of its own. */
+  act?: { name: string; go: string } | { name: string; run: () => void };
+  remove?: () => void;
+}
+/** A line that adds one more to a list. */
+export interface Adding {
+  id: string;
+  label: string;
+  kinds: { id: string; name: string; hint: string }[];
+  add: (kind: string, text: string) => void;
+}
+export interface Group {
+  name: string;
+  rows: Row[];
+  /** It shows how the fonts look. */
+  isSample?: boolean;
+  adding?: Adding;
+}
+export interface Page {
+  id: PageId;
+  name: string;
+  icon: "settings" | "palette" | "bell" | "brain-cog" | "graph-star" | "shield" | "wallet";
+  groups: Group[];
+}
+export type PageId = "general" | "look" | "notices" | "models" | "providers" | "permissions" | "budgets";
+/** What a page is asked for with, and the page it is. One provider's own page is `provider/<name>`. */
+export const PAGES: readonly PageId[] = ["general", "look", "notices", "models", "providers", "permissions", "budgets"];
+
+const RULES: Choice[] = [
+  { id: "allow", name: "Allow" }, { id: "ask", name: "Ask" }, { id: "deny", name: "Deny" },
+];
+const RULE_KINDS: { id: RuleKind; name: string; hint: string }[] = [
+  { id: "commands", name: "Command", hint: "git push" },
+  { id: "write", name: "Change a file", hint: "migrations/**" },
+  { id: "read", name: "Read a file", hint: "~/.ssh/**" },
+];
+const ABOUT: Record<RuleKind, string | undefined> = {
+  commands: undefined, read: "Reading files", write: "Changing files",
+};
+const NONE = "none";
+const RANGES = { size: { from: 11, to: 24 }, codeSize: { from: 9, to: 20 } } as const;
+
+const choices = (names: Record<string, string>): Choice[] =>
+  Object.entries(names).map(([id, name]) => ({ id, name }));
+
+/** A number as the menus of limits say it. */
+export function amount(value: number): string {
+  if (value >= 1e6) return `${Number((value / 1e6).toFixed(2))} million`;
+  return value.toLocaleString("en-US");
+}
+
+/** The number that `text` writes, such as `$25`, `1,500` or `2.5m`, or `null` for none. */
+export function numberIn(text: string): number | null {
+  const bare = text.toLowerCase().replace(/[$,\s_]|pt$|px$/g, "");
+  const [, digits, by] = /^(\d+\.?\d*|\.\d+)(k|m|million)?$/.exec(bare) ?? [];
+  if (!digits) return null;
+  return Number((Number(digits) * (by === "k" ? 1e3 : by ? 1e6 : 1)).toFixed(4));
+}
+
+/** What was spent from `from` on, a day as `YYYY-MM-DD`, in the units of `cost`, and whether a price is missing. */
+export function spent(rows: Servo.UsageRow[], from: string): { cost: number; isPartial: boolean } {
+  const counted = rows.filter((it) => it.day >= from);
+  return {
+    cost: counted.reduce((sum, it) => sum + (it.cost ?? 0), 0),
+    isPartial: counted.some((it) => it.cost == null),
+  };
+}
+/** The first days of today, this week, and this month. Servo counts by days of UTC. */
+export function since(now: Date): { day: string; week: string; month: string } {
+  const day = now.toISOString().slice(0, 10);
+  const monday = new Date(`${day}T00:00:00Z`);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  return { day, week: monday.toISOString().slice(0, 10), month: `${day.slice(0, 7)}-01` };
+}
+
+/** Every page with what it shows now. */
+export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) => void, now = new Date()): Page[] {
+  /** What every row of a setting in Servo's config has. */
+  const kept = (key: string, label: string, help?: string) => {
+    const by = it.decidedBy(key);
+    const refusal = it.refusal(key);
+    const parts = [help, by ? `Decided by ${by}, so it can’t be changed here` : it.isForNew(key) ? "In new sessions" : undefined];
+    return {
+      id: key, label, help: parts.filter(Boolean).join(". ") || undefined,
+      bad: refusal && [refusal.message, refusal.hint].filter(Boolean).join(". "),
+      ...(by ? { isFixed: true } : {}),
+    };
+  };
+  const pick = (is: "segments" | "menu", key: string, names: Choice[], or = ""): Control => ({
+    is, at: String(it.value(key) ?? or), choices: names, set: (id) => it.set(key, id),
+  });
+  const flip = (key: string, or: boolean): Control => ({
+    is: "switch", on: (it.value(key) ?? or) === true, set: (on) => it.set(key, on),
+  });
+
+  const known = it.offers?.providers ?? [];
+  const nameOf = (model: string) => {
+    const [provider, ...id] = model.split("/");
+    const found = known.find((one) => one.name === provider)?.models.find((one) => one.id === id.join("/"));
+    return found?.display_name ?? (id.join("/") || model);
+  };
+  const models = (at: string, first?: Choice): Choice[] => {
+    const all = choicesOf(known, at, (one) => it.called(one.name));
+    // One that no provider lists is still what is set.
+    const other = at && at !== first?.id && !all.some((one) => one.id === at)
+      ? [{ id: at, name: nameOf(at), provider: at.split("/")[0]!, group: it.called(at.split("/")[0]!) }] : [];
+    return [...(first ? [first] : []), ...other, ...all];
+  };
+  const role = (key: string, label: string, none: string, help?: string): Row => {
+    const at = String(it.value(key) ?? NONE);
+    return {
+      ...kept(key, label, help),
+      control: {
+        is: "menu", at, choices: models(at, { id: NONE, name: none }),
+        set: (id) => it.set(key, id === NONE ? null : id),
+      },
+    };
+  };
+
+  /** Who checks commands in `Auto`: only some models can, and Servo has one that it takes by itself. */
+  const reviewer = (): Row => {
+    const own = role("model.permissions", "Checked by", "Chosen by Servo");
+    const at = it.value("model.permissions");
+    const now = it.reviewers.find((one) => (at ? one.model === at : one.fallback));
+    // What Servo says of its own choice is what the model is for, such as "The small model beside yours".
+    const titleOf = (one: Servo.ReviewerChoice) => (one.fallback ? nameOf(one.model) : one.title);
+    const sees = "the command, your messages and the rules";
+    const help = [
+      !at && now && `Now ${titleOf(now)}`,
+      now?.decides ? `It sees ${sees}, and gives no reason` : `It sees ${sees}, and gives its reason`,
+      now?.receives?.length && `They are sent to ${now.receives.join(" and ")}`,
+    ].filter(Boolean).join(". ");
+    const row = { ...own, ...kept("model.permissions", "Checked by", help) };
+    if (!it.reviewers.length || own.control?.is !== "menu") return row;
+    const names = it.reviewers.map((one): Choice => ({
+      id: one.model, name: titleOf(one), provider: one.model.split("/")[0]!,
+      group: one.provider,
+    }));
+    const other = at && !now ? [{ id: String(at), name: nameOf(String(at)), provider: String(at).split("/")[0]!, group: it.called(String(at).split("/")[0]!) }] : [];
+    return { ...row, control: { ...own.control, choices: [own.control.choices[0]!, ...other, ...names] } };
+  };
+
+  // General
+
+  const app = it.app;
+  const general: Group[] = [
+    {
+      name: "Starting", rows: [{
+        id: "opens", label: "When Servo opens",
+        control: {
+          is: "segments", at: look.opens ?? "last", choices: choices({ last: "Last session", new: "New session" }),
+          set: (id) => prefer({ opens: id === "new" ? "new" : null }),
+        },
+      }],
+    },
+    {
+      name: "Sessions", rows: [{
+        id: "terminal", label: "Show terminal sessions", help: "Those started in a terminal, in the workspaces you opened here",
+        control: { is: "switch", on: !!look.terminal, set: (on) => prefer({ terminal: on || null }) },
+      }],
+    },
+    {
+      name: "Messages", rows: [{
+        ...kept("tui.submit_while_running", "Return while a turn runs", "⌘Return does the other one"),
+        control: pick("segments", "tui.submit_while_running", choices({ queue: "Queues", steer: "Steers" }), "steer"),
+      }],
+    },
+    {
+      name: "Conversation", rows: !app ? [] : [
+        {
+          ...kept("app.transcript_verbosity", "Finished work", "Thoughts and commands next to each other become one line"),
+          control: {
+            is: "segments", at: app.transcript_verbosity, choices: choices({ condensed: "Folded", full: "Full" }),
+            set: (id) => it.setApp("transcript_verbosity", id as Servo.TranscriptVerbosity),
+          },
+        },
+        {
+          ...kept("app.bash_verbosity", "Commands", "What shows of one without a click"),
+          control: {
+            is: "segments", at: app.bash_verbosity,
+            choices: choices({ description: "Description", command: "Command", output: "Output" }),
+            set: (id) => it.setApp("bash_verbosity", id as Servo.CommandLevel),
+          },
+        },
+      ],
+    },
+    {
+      name: "This app",
+      rows: it.server.state.is === "ready"
+        ? [{ id: "version", label: "Servo", text: `Version ${it.server.state.welcome.version}` }] : [],
+    },
+  ];
+
+  // Appearance
+
+  const font = (kind: "text" | "code", name: "font" | "mono", label: string, help?: string): Row => {
+    const own = OWN_FONT[kind];
+    const all = [...new Set([...SYSTEM_FONTS[kind], ...it.fonts[kind]])]
+      .filter((one) => one !== own).sort((a, b) => a.localeCompare(b));
+    const at = look[name] ?? own;
+    // One that was removed from the Mac is still what is set.
+    if (at !== own && !all.includes(at)) all.unshift(at);
+    return {
+      id: name, label, help,
+      control: {
+        is: "menu", at, set: (id) => prefer({ [name]: id === own ? null : id }),
+        choices: [
+          { id: own, name: own, group: "Comes with Servo", face: faceOf(own, kind) },
+          ...all.map((one) => ({ id: one, name: one, group: "On this Mac", face: faceOf(one, kind) })),
+        ],
+      },
+    };
+  };
+  const size = (name: "size" | "codeSize", label: string, help?: string): Row => ({
+    id: name, label, help,
+    control: {
+      is: "number", unit: "pt", ...RANGES[name], step: 1, at: Number(((look[name] ?? 1) * POINTS[name]).toFixed(1)),
+      set: (points) => prefer({ [name]: points === null || points === POINTS[name] ? null : points / POINTS[name] }),
+    },
+  });
+  const appearance: Group[] = [
+    {
+      name: "Fonts", isSample: true, rows: [
+        font("text", "font", "Text"), size("size", "Text size"),
+        font("code", "mono", "Code", "Lists fixed-width fonts only"), size("codeSize", "Code size", "In files, changes and commands"),
+      ],
+    },
+    {
+      name: "Window", rows: [{
+        id: "solid", label: "Background", help: "How solid the windows are. At 0 the desktop shows through",
+        control: { is: "range", at: solidOf(look), from: 0, to: 100, set: (solid) => prefer({ solid }) },
+      }],
+    },
+    {
+      name: "Message field", rows: [{
+        id: "lights", label: "Lights on its edge", help: "They move while there is text, and faster while Servo works",
+        control: {
+          is: "segments", at: look.lights, choices: choices({ none: "None", monotone: "Monotone", rainbow: "Rainbow" }),
+          set: (id) => prefer({ lights: id as Look["lights"] }),
+        },
+      }],
+    },
+    {
+      name: "Files", rows: [{
+        id: "markdown", label: "Markdown files", help: "How a file opens. You can always switch",
+        control: {
+          is: "segments", at: look.markdown ?? "formatted", choices: choices({ formatted: "Formatted", source: "Source" }),
+          set: (id) => prefer({ markdown: id === "source" ? "source" : null }),
+        },
+      }],
+    },
+    {
+      name: "Layout", rows: [{
+        id: "icons", label: "Workspace icons and colors",
+        control: { is: "switch", on: look.icons !== false, set: (on) => prefer({ icons: on ? null : false }) },
+      }],
+    },
+  ];
+
+  // Notifications
+
+  const EVENTS = ["needs_you", "error", "finished"];
+  const told = (it.value("tui.notifications.on") ?? EVENTS) as string[];
+  const event = (name: string, label: string): Row => ({
+    ...kept("tui.notifications.on", label), id: `tell-${name}`,
+    control: {
+      is: "switch", on: told.includes(name),
+      set: (on) => it.set("tui.notifications.on", EVENTS.filter((one) => (one === name ? on : told.includes(one)))),
+    },
+  });
+  const notices: Group[] = [
+    ...(it.notices === "off" || it.notices === "unasked" ? [{
+      name: "", rows: [{
+        id: "notices", label: it.notices === "off" ? "Notifications are off for Servo" : "Notifications are not on yet",
+        help: it.notices === "off" ? "macOS decides that, in its own settings" : "macOS asks you once",
+        act: it.notices === "off" ? { name: "Open System Settings", run: () => it.host.noticeSettings() } : { name: "Turn on", run: () => void it.allowNotices() },
+      }],
+    }] : []),
+    {
+      name: "Tell me when", rows: [
+        event("needs_you", "A session needs an answer"), event("finished", "A session finishes"), event("error", "A session fails"),
+      ],
+    },
+    ...(it.notices ? [{
+      name: "In the notification", rows: [{
+        id: "previews", label: "Show the question or command", help: "Off, it shows only the session’s name",
+        control: { is: "switch", on: look.previews !== false, set: (on) => prefer({ previews: on ? null : false }) },
+      } satisfies Row],
+    }] : []),
+  ];
+
+  // Models
+
+  const chosen = String((it.decidedBy("model.default") ? it.value("model.default") : it.offers?.default) ?? "");
+  const model = known.flatMap((one) => one.models.map((each) => ({ name: `${one.name}/${each.id}`, each })))
+    .find((one) => one.name === chosen)?.each;
+  const backups = (it.value("model.backup") ?? []) as string[];
+  const backup = backups[0] ?? NONE;
+  const modelRows: Group[] = [
+    {
+      name: "Used for", rows: [
+        {
+          ...kept("model.default", "New sessions"), help: it.decidedBy("model.default") && kept("model.default", "").help,
+          control: { is: "menu", at: chosen, choices: models(chosen), set: (id) => it.setModel(id) },
+        },
+        ...(model?.efforts?.length ? [{
+          id: "effort", label: "Effort",
+          control: {
+            is: "menu" as const, at: model.effort ?? "", choices: model.efforts.map((one) => ({ id: one, name: effortName(one) })),
+            set: (id: string) => it.setModel(chosen, id),
+          },
+        }] : []),
+        {
+          ...kept("model.backup", "When it doesn’t answer", backups.length > 1 ? `Then ${backups.slice(1).map(nameOf).join(", ")}` : undefined),
+          control: {
+            is: "menu", at: backup, choices: models(backup, { id: NONE, name: "No backup" }),
+            set: (id) => it.set("model.backup", id === NONE ? null : [id]),
+          },
+        },
+        role("model.summarizer", "Titles and summaries", "Same model"),
+      ],
+    },
+    {
+      name: "Context", rows: [{
+        ...kept("compaction.auto", "Compact by itself when nearly full"), control: flip("compaction.auto", false),
+      }],
+    },
+  ];
+
+  // Providers
+
+  const refused = it.refusal("providers");
+  const providers: Group[] = [{
+    name: "", rows: [
+      ...(it.providers ?? []).map((one): Row => {
+        const offers = known.find((each) => each.name === one.name);
+        const state = stateOf(one, offers);
+        const count = offers ? usable(offers).length : 0;
+        // The address says something only where it is not the provider's own.
+        const at = one.preset && !/localhost|127\.0\.0\.1/.test(one.base_url ?? "") ? undefined : hostOf(one.base_url);
+        return {
+          id: `provider/${one.name}`, label: it.called(one.name), provider: one.preset ?? one.name,
+          help: state.why ?? [at, count ? `${amount(count)} ${count === 1 ? "model" : "models"}` : undefined].filter(Boolean).join(", "),
+          text: state.text, isTextBad: state.isBad, act: { name: state.isKey ? "Fix" : "Edit", go: `provider/${one.name}` },
+        };
+      }),
+      {
+        id: "provider/", label: it.providers?.length ? "Another provider" : "A provider", act: { name: "Add", go: "provider/" },
+        bad: refused && [refused.message, refused.hint].filter(Boolean).join(". "),
+      },
+    ],
+  }];
+
+  // Permissions
+
+  const mode = String(it.value("permissions.mode") ?? "auto");
+  // While no mode is set, hosts that are listed limit the network, whatever the default says.
+  const hasHosts = ["allow", "deny"].some((list) => (it.value(`sandbox.network.${list}`) as string[] | undefined)?.length);
+  const hasMode = it.own("sandbox.network.mode") !== undefined || it.decidedBy("sandbox.network.mode") !== undefined;
+  const network = String(hasMode ? it.value("sandbox.network.mode") : hasHosts ? "allowlist" : "open");
+  const isConfined = it.value("sandbox.mode") !== NONE;
+  const permissions: Group[] = [
+    {
+      name: "Commands that no rule covers", rows: [{
+        ...kept("permissions.mode", "Mode", MODES.find(([id]) => id === mode)?.[3].replace(/\.$/, "")),
+        control: pick("segments", "permissions.mode", MODES.map(([id, name]) => ({ id, name })), "auto"),
+      }],
+    },
+    {
+      name: "Auto", rows: [
+        reviewer(),
+        {
+          ...kept("permissions.read_only_commands", "Skip the check for commands that only read", "Manual doesn’t ask about them either"),
+          control: flip("permissions.read_only_commands", true),
+        },
+      ],
+    },
+    {
+      name: "Rules",
+      rows: [
+        ...it.rules.map(({ kind, glob, rule }): Row => ({
+          id: `${kind} ${glob}`, label: glob, isCode: true, help: ABOUT[kind],
+          control: { is: "segments", at: rule, choices: RULES, set: (id) => it.setRule(kind, glob, id as Rule) },
+          remove: () => it.setRule(kind, glob, null),
+        })),
+        ...(["permissions.commands", "permissions.files"] as const).filter((key) => it.refusal(key))
+          .map((key) => ({ ...kept(key, "The last rule wasn’t saved") })),
+      ],
+      adding: {
+        id: "rule", label: it.rules.length ? "Another command or file" : "A command or file", kinds: RULE_KINDS,
+        add: (kind, glob) => it.setRule(kind as RuleKind, glob, "ask"),
+      },
+    },
+    {
+      name: "Sandbox", rows: [
+        {
+          ...kept("sandbox.mode", "Run commands in the sandbox", "They can write only to the workspace and package caches"),
+          control: { is: "switch", on: isConfined, set: (on) => it.set("sandbox.mode", on ? null : NONE) },
+        },
+        ...(isConfined ? [{
+          ...kept("sandbox.network.mode", "Network"),
+          control: {
+            is: "segments" as const, at: network === "deny" ? "off" : network,
+            choices: choices({ off: "None", allowlist: "Some hosts", open: "Open" }),
+            set: (id: string) => it.set("sandbox.network.mode", id),
+          },
+        }] : []),
+      ],
+    },
+    ...(isConfined && network === "allowlist" ? [{
+      name: "Hosts that commands can reach",
+      rows: [
+        ...it.hosts.map((host): Row => ({
+          id: `host ${host}`, label: host, isCode: true, remove: () => it.setHosts(it.hosts.filter((one) => one !== host)),
+        })),
+        ...(it.refusal("sandbox.network.allow") ? [kept("sandbox.network.allow", "The last host wasn’t saved")] : []),
+      ],
+      adding: {
+        id: "host", label: it.hosts.length ? "Another host" : "A host",
+        kinds: [{ id: "host", name: "Host", hint: "*.example.com" }],
+        add: (_: string, host: string) => it.setHosts([...it.hosts, host]),
+      },
+    }] : []),
+  ];
+
+  // Budgets
+
+  const days = since(now);
+  const sum = (id: string, label: string, from: string): Row => {
+    const all = it.usage && spent(it.usage.rows ?? [], from);
+    return {
+      id, label, text: all ? cost(all.cost) : "…",
+      help: all?.isPartial ? "Without models whose price isn’t known" : undefined,
+    };
+  };
+  const limit = (key: string, label: string, step: number, help?: string): Row => ({
+    ...kept(key, label, help),
+    control: {
+      is: "number", at: (it.value(key) as number | undefined) ?? null, none: "No limit", from: 0, step,
+      ...(key.endsWith(".cost") ? { unit: "$" as const } : {}), set: (value) => it.set(key, value),
+    },
+  });
+  const budgets: Group[] = [
+    {
+      name: "Spent", rows: [
+        sum("today", "Today", days.day), sum("week", "This week", days.week), sum("month", "This month", days.month),
+      ],
+    },
+    {
+      name: "Stop a session at", rows: [
+        limit("budgeting.limits.cost", "Cost", 5, "Its agents count too"),
+        limit("budgeting.limits.tokens", "Tokens", 1e6),
+        limit("budgeting.limits.requests", "Requests to the model", 50),
+        limit("budgeting.limits.turns", "Turns", 10),
+      ],
+    },
+    {
+      name: "", rows: [{
+        ...kept("budgeting.predictive_stopping", "Stop before a request that would go over", "Off, it stops after the limit is reached"),
+        control: flip("budgeting.predictive_stopping", true),
+      }],
+    },
+  ];
+
+  return [
+    { id: "general", name: "General", icon: "settings", groups: general },
+    { id: "look", name: "Appearance", icon: "palette", groups: appearance },
+    { id: "notices", name: "Notifications", icon: "bell", groups: notices },
+    { id: "models", name: "Models", icon: "brain-cog", groups: modelRows },
+    { id: "providers", name: "Providers", icon: "graph-star", groups: providers },
+    { id: "permissions", name: "Permissions", icon: "shield", groups: permissions },
+    { id: "budgets", name: "Budgets", icon: "wallet", groups: budgets },
+  ];
+}
+
+const hostOf = (url: string | undefined) => {
+  try {
+    return url && new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+
+/** Whether a provider can be used, and what the owner can do about it when not. */
+function stateOf(it: Servo.ConfiguredProvider, offers: Servo.ProviderOffers | undefined): {
+  text?: string; why?: string; isBad: boolean; isKey?: boolean;
+} {
+  const state = offers?.state.is;
+  if (it.key_missing || state === "key_missing") return { text: "Needs a key", why: "Its key wasn’t found", isBad: true, isKey: true };
+  switch (state) {
+    case undefined: return { isBad: false };
+    case "key_refused": return { text: "Needs a key", why: "The key was refused", isBad: true, isKey: true };
+    case "not_running": return { text: "Not running", isBad: true };
+    case "unreachable": return { text: "Not reachable", why: (offers!.state as Servo.OffersStateUnreachable).why, isBad: true };
+    case "listed": return { text: "Connected", isBad: false };
+    // It lists no models, so nothing was asked with its key yet.
+    default: return { text: "Set up", isBad: false };
+  }
+}
+
+/** The groups in which something matches, of every page, each with its page's name. */
+export function found(pages: Page[], text: string): Group[] {
+  const wanted = text.trim().toLowerCase();
+  return pages.flatMap((page) =>
+    page.groups.map((group) => ({
+      name: group.name ? `${page.name}: ${group.name.toLowerCase()}` : page.name,
+      rows: group.rows.filter((row) => `${row.label} ${row.help ?? ""} ${group.name}`.toLowerCase().includes(wanted)),
+    })).filter((group) => group.rows.length));
+}

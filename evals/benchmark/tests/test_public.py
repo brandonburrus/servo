@@ -134,7 +134,7 @@ storage_mb = 10240
 
 
 @pytest.mark.skipif(not (SERVO and OPENCODE), reason="needs Docker and both agents")
-def test_harbor_runs_both_agents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_harbor_runs_both_agents_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STANDIN_KEY", "a-key-of-the-stand-in")
     write_files(tmp_path / "tasks/note", TASK)
 
@@ -165,6 +165,8 @@ def test_harbor_runs_both_agents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         tmp_path / "run",
         lambda trial, folder: public.run_public(trial, setup, folder),
         Allowance(5),
+        # As a real run does it, so both want the image of the task at the same time.
+        at_once=2,
     )
     model.close()
     assert stopped is None

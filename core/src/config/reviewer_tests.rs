@@ -340,7 +340,10 @@ fn the_model_beside_a_session_is_of_its_provider_or_the_owners() {
     let named = auto(json!({"summarizer": "main/short", "default": "main/big"}));
     assert_eq!(beside(&named, "mine/claude-opus-5-6", None), "main/short");
     let mut started = auto(json!({"default": "main/big"}));
-    started["providers"] = json!({"mine": {"preset": "anthropic", "api_key_env": "K"}});
+    started["providers"] = json!({
+        "main": {"base_url": "https://main.test/v1", "api_key_env": "K"},
+        "mine": {"preset": "anthropic", "api_key_env": "K"},
+    });
     let opus = "mine/claude-opus-5-6";
     assert_eq!(beside(&started, opus, None), "mine/claude-haiku-5-5");
     assert_eq!(beside(&started, "main/big", None), "main/big");

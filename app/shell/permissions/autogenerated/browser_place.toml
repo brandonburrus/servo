@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-place"
+description = "Enables the browser_place command without any pre-configured scope."
+commands.allow = ["browser_place"]
+
+[[permission]]
+identifier = "deny-browser-place"
+description = "Denies the browser_place command without any pre-configured scope."
+commands.deny = ["browser_place"]

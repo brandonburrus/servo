@@ -1476,6 +1476,42 @@ impl Providers for ConfiguredProviders {
     }
 }
 
+/// Write the marked text of the system prompt, the only one in `parts`, as two: what
+/// sessions in other folders send as well, with a marker of its own, and the rest.
+///
+/// A request that says nothing of it is written as it always was, so this needed no
+/// new encoder version, which would have cost every session its cache once.
+pub(crate) fn mark_shared_prompt(
+    parts: Option<&mut serde_json::Value>,
+    request: &servo_agent_sdk::protocol::ModelRequest,
+) {
+    use serde_json::Value;
+
+    let shared = request
+        .shared_prompt
+        .and_then(|bytes| usize::try_from(bytes).ok());
+    let (Some(at), Some(Value::Array(parts))) = (shared, parts) else {
+        return;
+    };
+    let [part] = parts.as_mut_slice() else {
+        return;
+    };
+    let Some((shared, own)) = part["text"]
+        .as_str()
+        .and_then(|text| text.split_at_checked(at))
+    else {
+        return;
+    };
+    if shared.is_empty() || own.is_empty() || part.get("cache_control").is_none() {
+        return;
+    }
+    let (shared, own) = (Value::from(shared), Value::from(own));
+    let mut first = part.clone();
+    first["text"] = shared;
+    part["text"] = own;
+    parts.insert(0, first);
+}
+
 /// `content` with each run of texts in it made one.
 pub(crate) fn run_together(content: &[ContentPart]) -> Vec<ContentPart> {
     let mut parts: Vec<ContentPart> = Vec::new();

@@ -616,7 +616,7 @@ impl SessionDriver for FakeTree {
         }
     }
 
-    async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {
+    async fn file_changes(&self, set: &ChangeSet, file: usize, _around: u32) -> Result<FileDiff> {
         let path = &set.files[file].path;
         lock(&self.heard).push(format!("file {path}"));
         // It is the file of that name in the set that was given, not in the newest one.

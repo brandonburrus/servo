@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -37,7 +38,7 @@ use crate::events::{Emitter, Fanout};
 use crate::metering::Meter;
 use crate::own_model::Own;
 use crate::past::Past;
-use crate::permissions::{Permissions, Surroundings};
+use crate::permissions::{Permissions, Surroundings, files_to_give};
 use crate::plugins::RedactionBoundary;
 use crate::session::{Identity, LineHost, Session};
 use crate::side_request::{Summarizer, ask_summarizer};
@@ -254,6 +255,13 @@ pub trait ChildHost: Send + Sync {
     /// The conversation of a session in the store, as blocks.
     fn conversation(&self, session: &SessionId) -> Result<StoredConversation> {
         Err(Error::Other(format!("the log of {session} cannot be read")))
+    }
+
+    /// The saved output of a session in the store that a result says is at `path`.
+    fn saved_output(&self, session: &SessionId, _path: &str) -> Result<File> {
+        Err(Error::Other(format!(
+            "the saved output of {session} cannot be read"
+        )))
     }
 }
 
@@ -1597,6 +1605,33 @@ impl SessionOps for CurrentSession {
             .await
     }
 
+    async fn ask_browser(
+        &self,
+        wants: servo_agent_sdk::GrantRequest,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<servo_agent_sdk::BrowserAllowed> {
+        let hosting = &self.lineage.hosting;
+        let agent = hosting.place().agent.clone();
+        let files = match &wants {
+            servo_agent_sdk::GrantRequest::Upload { files, .. } => {
+                let cwd = servo_agent_sdk::SessionRef::cwd(self);
+                files_to_give(files, cwd.as_deref(), hosting.read_denied().as_deref())?
+            }
+            _ => Vec::new(),
+        };
+        let wants = match wants {
+            servo_agent_sdk::GrantRequest::Upload { site, .. } => {
+                servo_agent_sdk::GrantRequest::upload(site, files.clone())
+            }
+            other => other,
+        };
+        let asked = hosting
+            .permissions
+            .ask_browser(wants, call_id, agent.as_ref(), cancel);
+        Ok(asked.await?.with_files(files))
+    }
+
     // Reading and editing the context are not driving the session: a command
     // reads what the session published and commits an edit to the log, and the
     // next request is the one that carries it. Neither waits for the turn.
@@ -2011,6 +2046,33 @@ impl SessionOps for ChildSession {
                 cancel,
             )
             .await
+    }
+
+    async fn ask_browser(
+        &self,
+        wants: servo_agent_sdk::GrantRequest,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<servo_agent_sdk::BrowserAllowed> {
+        let hosting = &self.lineage.hosting;
+        let agent = hosting.place().agent.clone();
+        let files = match &wants {
+            servo_agent_sdk::GrantRequest::Upload { files, .. } => {
+                let cwd = servo_agent_sdk::SessionRef::cwd(self);
+                files_to_give(files, cwd.as_deref(), hosting.read_denied().as_deref())?
+            }
+            _ => Vec::new(),
+        };
+        let wants = match wants {
+            servo_agent_sdk::GrantRequest::Upload { site, .. } => {
+                servo_agent_sdk::GrantRequest::upload(site, files.clone())
+            }
+            other => other,
+        };
+        let asked = hosting
+            .permissions
+            .ask_browser(wants, call_id, agent.as_ref(), cancel);
+        Ok(asked.await?.with_files(files))
     }
 }
 

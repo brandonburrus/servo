@@ -23,6 +23,10 @@ pub const MOST_BYTES: u64 = 1024 * 1024;
 /// The most changed lines of one file that are shown.
 pub const MOST_LINES: u64 = 20_000;
 
+/// How many unchanged lines come before and after each change when nobody asks for another
+/// number.
+pub const AROUND: u32 = 3;
+
 /// Two states of the files that can be compared.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -345,7 +349,8 @@ pub trait ChangeSource: Send + Sync {
     /// The view cannot be given. The error says why, for the person to read.
     async fn files(&self, session: &dyn SessionOps, view: &ChangeView) -> Result<ChangeSet>;
 
-    /// How the file at index `file` of `set` differs, as it was when the set was made.
+    /// How the file at index `file` of `set` differs, as it was when the set was made, with
+    /// up to `around` unchanged lines before and after each change.
     ///
     /// The set may come back from another process with [that file alone](ChangeSet::only)
     /// in it, so what it says is checked before it is used.
@@ -358,6 +363,7 @@ pub trait ChangeSource: Send + Sync {
         session: &dyn SessionOps,
         set: &ChangeSet,
         file: usize,
+        around: u32,
     ) -> Result<FileDiff>;
 
     /// What changed each of `paths` during the session, for a source that records it.

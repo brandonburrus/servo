@@ -1854,7 +1854,7 @@ fn ended(block: &mut Block, it: &mut CommandBlock, outcome: &ExecOutcome, seq: u
     // One that never ran printed nothing: what stands there says why.
     let said = outcome.output_inline.trim();
     if !said.is_empty() {
-        let hint = "fix the call's arguments, then run it again".to_owned();
+        let hint = "nothing to do: the model was told, and can correct its call".to_owned();
         let hint = Some(hint).filter(|_| !outcome.interrupted);
         it.problem = Some(Problem::new(safe(said), hint));
     }

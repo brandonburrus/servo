@@ -178,14 +178,19 @@ fn a_read_only_session_stays_read_only_and_its_agents_and_nested_runs_are_too() 
         .count();
     assert_eq!(records, 1);
 
-    // A copy starts without the limit.
+    // A copy starts without the limit. It keeps the prompt, for the provider's cache, and
+    // its model is told.
     ends(holding(
         &work,
         &mock,
         &["run", "-r", "--fork", "write again"],
     ));
-    let prompt = told(&mock.requests_to("write again")[0]);
-    assert!(!prompt.contains(READ_ONLY), "{prompt}");
+    let request = &mock.requests_to("write again")[0];
+    assert_eq!(told(request), told(&mock.requests_to("look again")[0]));
+    let gone =
+        format!("No longer applies: the part of the system prompt that begins \"{READ_ONLY}");
+    let news: Vec<String> = messages(request).iter().map(text).collect();
+    assert!(news.iter().any(|it| it.contains(&gone)), "{news:?}");
 }
 
 #[test]

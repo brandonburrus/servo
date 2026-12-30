@@ -26,12 +26,12 @@ use servo_agent_sdk::protocol::connection::{OUTPUT_PART_MOST, OutputPart};
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, Attachment, BackgroundProcesses,
     BackgroundWakeEvent, BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
-    ConfigApplied, ContentPart, Delivery, EndReason, Error, EventPayload, EventStream, FileDiff,
-    HistoryPage, HostedJob, HostedWork, Input, JobPost, LineOutcome, ModelInfo, PluginLine,
-    Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, RunTerms,
-    SessionDriver, SessionError, SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport,
-    Standing, StartRequest, TurnOutcome, Viewed, WakeTrigger, WatchFrom, Watched, Withdrawal,
-    display_safe,
+    ConfigApplied, ContentPart, Delivery, EndReason, Error, Event, EventPayload, EventStream,
+    FileDiff, HistoryPage, HostedJob, HostedWork, Input, JobPost, LineOutcome, ModelInfo,
+    PluginLine, Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result,
+    RunTerms, SessionDriver, SessionError, SessionHandle, SessionOps, SessionRef, Spawned,
+    SpendingReport, Standing, StartRequest, TurnOutcome, Viewed, WakeTrigger, WatchFrom, Watched,
+    Withdrawal, display_safe,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -863,6 +863,32 @@ fn part_of(mut file: File, offset: u64, limit: usize) -> io::Result<OutputPart> 
     ))
 }
 
+fn none_saved(seq: u64) -> Error {
+    Error::Invalid(format!("no output was saved with event {seq}"))
+}
+
+/// What the command that ended with the event `seq`, one of `events`, printed: from byte
+/// `offset` on, out of the file that `open` finds at the path the event names.
+pub(crate) fn printed(
+    events: &[Event],
+    open: impl FnOnce(&str) -> Result<File>,
+    seq: u64,
+    offset: u64,
+    limit: Option<usize>,
+) -> Result<OutputPart> {
+    let ended = events.iter().find(|event| event.seq() == Some(seq));
+    let path = ended.and_then(|event| match &event.payload {
+        EventPayload::ToolFinished { outcome, .. }
+        | EventPayload::ShellFinished { outcome, .. } => outcome.output_path.as_deref(),
+        _ => None,
+    });
+    let path = path.ok_or_else(|| none_saved(seq))?;
+    let limit = limit.unwrap_or(OUTPUT_PART_MOST);
+    let limit = limit.clamp(OUTPUT_PART_LEAST, OUTPUT_PART_MOST);
+    part_of(open(path)?, offset, limit)
+        .map_err(|error| Error::Other(format!("{path} could not be read: {error}")))
+}
+
 /// How much of `part` is left without a character that it ends in the middle of.
 fn whole_characters(part: &[u8]) -> usize {
     let last = part.len().saturating_sub(4);
@@ -926,25 +952,23 @@ fn check_terms(input: &Input, terms: &RunTerms) -> Result<()> {
 
 impl Driven {
     /// Read `limit` bytes of a saved output, for [`SessionDriver::read_output`].
-    async fn saved_output(&self, seq: u64, offset: u64, limit: usize) -> Result<OutputPart> {
+    async fn saved_output(
+        &self,
+        seq: u64,
+        offset: u64,
+        limit: Option<usize>,
+    ) -> Result<OutputPart> {
         let fanout = self.fanout.clone();
         let fanout =
             fanout.ok_or_else(|| Error::Invalid("this session has no event stream".to_owned()))?;
         let (_, blobs) = keeps(&self.aside, &self.hosted.id())?;
         blocking(move || {
             let page = fanout.history(seq.saturating_add(1), 1);
-            let ended = page.events.iter().find(|event| event.seq() == Some(seq));
-            let path = ended.and_then(|event| match &event.payload {
-                EventPayload::ToolFinished { outcome, .. }
-                | EventPayload::ShellFinished { outcome, .. } => outcome.output_path.as_deref(),
-                _ => None,
-            });
-            let (Some(path), Some(blobs)) = (path, blobs) else {
-                let problem = format!("no output was saved with event {seq}");
-                return Err(Error::Invalid(problem));
+            let open = |path: &str| match &blobs {
+                Some(blobs) => blobs.output(path),
+                None => Err(none_saved(seq)),
             };
-            part_of(blobs.output(path)?, offset, limit)
-                .map_err(|error| Error::Other(format!("{path} could not be read: {error}")))
+            printed(&page.events, open, seq, offset, limit)
         })
         .await
     }
@@ -1300,13 +1324,7 @@ impl SessionDriver for Driven {
     }
 
     async fn read_output(&self, seq: u64, offset: u64, limit: Option<usize>) -> Result<OutputPart> {
-        let limit = limit.unwrap_or(OUTPUT_PART_MOST);
-        self.saved_output(
-            seq,
-            offset,
-            limit.clamp(OUTPUT_PART_LEAST, OUTPUT_PART_MOST),
-        )
-        .await
+        self.saved_output(seq, offset, limit).await
     }
 
     async fn read_blob(&self, blob: &BlobRef) -> Result<Vec<u8>> {
@@ -1316,8 +1334,8 @@ impl SessionDriver for Driven {
         blocking(move || stored_attachment(blobs.as_ref(), &blob)).await
     }
 
-    async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {
-        self.changes.hunks(self, set, file).await
+    async fn file_changes(&self, set: &ChangeSet, file: usize, around: u32) -> Result<FileDiff> {
+        self.changes.hunks(self, set, file, around).await
     }
 
     async fn resolve_approval(

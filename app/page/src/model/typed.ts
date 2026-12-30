@@ -2,7 +2,7 @@
 export interface Typed {
   from: number;
   to: number;
-  kind: "mark" | "strong" | "emphasized" | "struck" | "code" | "heading" | "quote" | "item";
+  kind: "mark" | "strong" | "emphasized" | "struck" | "code" | "heading" | "quote" | "item" | "command" | "bang" | "shell";
   /** Of a heading, 1 to 6. */
   level?: number;
 }
@@ -11,6 +11,11 @@ export interface Typed {
 const MOST = 20_000;
 
 const W = "[\\p{L}\\p{N}_]";
+/** The name of a command at the start of a message. The path of a file has another slash or a dot. */
+export const COMMAND = /^\/\p{L}[\p{L}\p{N}\-_:]*(?=\s|$)/u;
+/** Whether it is a command line for the shell. */
+export const isShell = (text: string) => text.startsWith("!");
+
 const HEADING = /^ {0,3}(#{1,6}) +\S.*$/;
 const QUOTE = /^ {0,3}(>+).*$/;
 const ITEM = /^ *([-*+]|\d{1,9}[.)]) +/;
@@ -24,9 +29,16 @@ const SPANS: [RegExp, Typed["kind"]][] = [
   [/(?<!~)(~~)(?=[^\s~]).+?(?<=\S)\1(?!~)/gu, "struck"],
 ];
 
-export function partsOf(text: string): Typed[] {
+/**
+ * The parts of `text`. Code that is typed at the end of its line looks like code before its last mark is there,
+ * so that nothing moves when the mark comes. `caret` says where that is.
+ */
+export function partsOf(text: string, caret?: number): Typed[] {
   if (text.length > MOST) return [];
+  if (isShell(text)) return [{ from: 0, to: 1, kind: "bang" }, { from: 1, to: text.length, kind: "shell" }];
   const parts: Typed[] = [];
+  const command = text === "/" ? text : COMMAND.exec(text)?.[0];
+  if (command) parts.push({ from: 0, to: command.length, kind: "command" });
   let fence: string | null = null;
   let at = 0;
   for (const line of text.split(/(?<=\n)/)) {
@@ -41,7 +53,7 @@ export function partsOf(text: string): Typed[] {
       fence = words.slice(0, 3);
       parts.push({ from, to: at, kind: "mark" });
     } else {
-      parts.push(...startOf(line.replace(/\n$/, ""), from), ...spansOf(line, from));
+      parts.push(...startOf(line.replace(/\n$/, ""), from), ...spansOf(line, from, caret));
     }
   }
   return parts;
@@ -61,8 +73,12 @@ function startOf(line: string, from: number): Typed[] {
   return [];
 }
 
-function spansOf(line: string, from: number): Typed[] {
+/** Code without its last mark. */
+const OPEN = /(?<!`)(`+)(?!`)(?:(?!(?<!`)\1(?!`)).)+$/u;
+
+function spansOf(line: string, from: number, caret?: number): Typed[] {
   const parts: Typed[] = [];
+  const words = line.replace(/\n$/, "");
   for (const [pattern, kind] of SPANS) {
     for (const found of line.matchAll(pattern)) {
       const start = from + found.index;
@@ -75,6 +91,21 @@ function spansOf(line: string, from: number): Typed[] {
         { from: end - mark, to: end, kind: "mark" },
       );
     }
+    const open = kind === "code" && caret === from + words.length ? OPEN.exec(words) : null;
+    const start = from + (open?.index ?? 0);
+    // In code that ends there, the mark is its last one.
+    if (open && !parts.some((it) => it.from <= start && it.to > start))
+      parts.push({ from: start, to: caret!, kind }, { from: start, to: start + open[1]!.length, kind: "mark" });
   }
   return parts;
+}
+
+/** What is left of `was`, where the field reads `now` after some of it was deleted. Deleting adds nothing, so a break more is one that the browser put there. */
+export function leftOf(was: string, now: string): string {
+  if (!now.endsWith("\n")) return now;
+  let from = 0;
+  while (from < now.length && now[from] === was[from]) from += 1;
+  let to = 0;
+  while (to < now.length - from && now.at(-1 - to) === was.at(-1 - to)) to += 1;
+  return from + to < now.length || now.length > was.length ? now.slice(0, -1) : now;
 }

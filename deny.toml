@@ -50,6 +50,8 @@ exceptions = [
   # MIT without the attribution clause. Comes with `boon`, the JSON Schema checker
   # behind `servo run --output-schema`.
   { allow = ["MIT-0"], crate = "borrow-or-share" },
+  # bzip2's own license, which is BSD's. The Mac app's build unpacks Chromium with it.
+  { allow = ["bzip2-1.0.6"], crate = "libbz2-rs-sys" },
 ]
 confidence-threshold = 0.9
 

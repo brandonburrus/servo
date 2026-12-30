@@ -405,15 +405,17 @@ impl Ground {
         if let Some(path) = tree.path() {
             return Ok((path.to_path_buf(), false));
         }
-        self.make(&tree, held).map(|(path, _)| (path, true))
+        self.make(&tree, held, None).map(|(path, _)| (path, true))
     }
 
     /// Make the worktree `tree` found no files of, and say why it is not trusted when its
-    /// source is.
+    /// source is. What its source had not committed since `loose` is not committed there
+    /// either, when that is given.
     fn make(
         &self,
         tree: &agent::Tree<'_>,
         held: &AgentWorktree,
+        loose: Option<&str>,
     ) -> Result<(PathBuf, Option<String>), Fail> {
         let refs = self.refs(Path::new(&held.source))?;
         let path = tree.attach(&|line| refs.run(line)).map_err(refused)?;
@@ -429,6 +431,9 @@ impl Ground {
             .and_then(|confined| {
                 let run = |line: &str| confined.run(line);
                 tree.fill(&path, &run).map_err(refused)?;
+                if let Some(head) = loose {
+                    tree.loosen(&path, head, &run).map_err(refused)?;
+                }
                 let unread = self.unread(&path)?;
                 let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
                 tree.steady(&path, &unread, &run).map_err(refused)
@@ -460,11 +465,40 @@ impl Ground {
         let made = agent::Tree::of_fork(&held, Some(&root), session.as_str())
             .map_err(refused)
             .and_then(|tree| tree.ok_or_else(|| gone(&held.source)))
-            .and_then(|tree| self.make(&tree, &held));
+            .and_then(|tree| self.make(&tree, &held, None));
         match made {
             Ok((path, why)) => Ok((held, path, why)),
             Err(fail) => {
                 self.unfork(&held, session);
+                Err(fail)
+            }
+        }
+    }
+
+    /// Make a worktree that a session which works in `cwd` goes on in, with its files as they
+    /// are now. Unlike in a fork, what was not committed there is not committed here. `key`
+    /// is what [`unfork`](Self::unfork) takes it back by, and no session's id.
+    pub(crate) fn relocate(
+        &self,
+        cwd: &Path,
+        key: &SessionId,
+    ) -> Result<(AgentWorktree, PathBuf, Option<String>), Fail> {
+        let root = self.worktrees.root()?;
+        let owner = agent::Owner::Fork(self.worktrees.prefix(), None);
+        let held = self.begin(cwd, cwd, owner, key)?.worktree;
+        let made = agent::Tree::of_fork(&held, Some(&root), key.as_str())
+            .map_err(refused)
+            .and_then(|tree| tree.ok_or_else(|| gone(&held.source)))
+            .and_then(|tree| {
+                let made = self.make(&tree, &held, held.base.as_deref())?;
+                let refs = self.refs(Path::new(&held.source));
+                tree.let_start_go(&|line| ran(&refs, line));
+                Ok(made)
+            });
+        match made {
+            Ok((path, why)) => Ok((held, path, why)),
+            Err(fail) => {
+                self.unfork(&held, key);
                 Err(fail)
             }
         }
@@ -563,7 +597,7 @@ impl Ground {
             .map_err(refused)?
             .ok_or_else(|| gone(&held.source))?
             .at(place);
-        self.make(&tree, held).map(drop)
+        self.make(&tree, held, None).map(drop)
     }
 
     /// Remove the worktree of the fork `session` and its branch if nothing was done in it.

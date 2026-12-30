@@ -639,7 +639,7 @@ impl Host {
             Some(automation) => notify::told_of(tui.notifications, automation.tells),
             None => tui.notifications,
         };
-        let telling = Telling::new(by, of);
+        let telling = Telling::new(by, of, &self.home);
         match self.has_workflow {
             true => telling.with_workflow(),
             false => telling,

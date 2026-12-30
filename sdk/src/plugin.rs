@@ -22,6 +22,7 @@ use crate::hooks::{
     ConfiguredHook, ModelRequestHook, ModelResponseHook, RegisteredHook, SessionEndHook,
     SessionStartHook, ToolAfterHook, ToolBeforeHook, TurnStartHook, UserMessageHook,
 };
+use crate::jobs::SessionJobs;
 use crate::manifest::Manifest;
 use crate::memory_store::{MemoryHandle, MemoryStore};
 use crate::name_source::NameSource;
@@ -1029,6 +1030,16 @@ impl Registry {
         ));
     }
 
+    /// Show the session's background jobs to a surface that is not a terminal, and stop them for
+    /// it. The first one that a plugin registered is asked.
+    pub fn jobs(&mut self, known_by: Arc<dyn SessionJobs>) {
+        self.contributions.jobs.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            known_by,
+        ));
+    }
+
     /// Answer other plugins' questions about the project's repository on GitHub.
     ///
     /// They reach it through [`HostContext::github`]. The first one that a plugin
@@ -1132,6 +1143,7 @@ pub struct Contributions {
     statuses: Vec<RegisteredStatus>,
     dictations: Vec<RegisteredDictation>,
     auto_merges: Vec<Registered<dyn AutoMerge>>,
+    jobs: Vec<Registered<dyn SessionJobs>>,
     github_readers: Vec<Registered<dyn GitHubReader>>,
     memory_stores: Vec<Registered<dyn MemoryStore>>,
     change_sources: Vec<RegisteredChangeSource>,
@@ -1168,6 +1180,7 @@ impl Contributions {
             statuses,
             dictations,
             auto_merges,
+            jobs,
             github_readers,
             memory_stores,
             change_sources,
@@ -1199,6 +1212,7 @@ impl Contributions {
         self.statuses.extend(statuses);
         self.dictations.extend(dictations);
         self.auto_merges.extend(auto_merges);
+        self.jobs.extend(jobs);
         self.github_readers.extend(github_readers);
         self.memory_stores.extend(memory_stores);
         self.change_sources.extend(change_sources);
@@ -1314,6 +1328,12 @@ impl Contributions {
     #[must_use]
     pub fn auto_merge(&self) -> Option<Arc<dyn AutoMerge>> {
         self.auto_merges.first().map(Registered::item_arc)
+    }
+
+    /// What knows the session's background jobs: the first that a plugin registered.
+    #[must_use]
+    pub fn jobs(&self) -> Option<Arc<dyn SessionJobs>> {
+        self.jobs.first().map(Registered::item_arc)
     }
 
     /// What answers for the project's repository on GitHub: the first that a plugin

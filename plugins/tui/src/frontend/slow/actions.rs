@@ -224,7 +224,7 @@ async fn a_permission_does_not_hold_the_surface() {
     desk.stays_up_during(Call::Permission).await;
 
     desk.gates.let_go(Call::Permission);
-    desk.does_once(&["send fix it", "perm_1 Deny { reason: None }"])
+    desk.does_once(&["send fix it", "perm_1 Deny { reason: None, keyed: [] }"])
         .await;
 }
 

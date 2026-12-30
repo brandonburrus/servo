@@ -91,7 +91,7 @@ The first record of a log.
 | `reasoning_effort?` | The stored [effort override](#reasoningchanged), not the configured default. |
 | `source?` | What started it: `app`, `terminal`, `run`, or `automation`. Absent when an older Servo made the session. |
 | `chat?` | `true` for a chat, which an app started in no project. Its folder is `app/chats/<session id>` of the Servo home. Once a `session.moved` follows, it is an ordinary session. |
-| `forked_from?` | `{session_id, turn, seq, workspace?}`. `workspace` is `{source, worktree?, branch?, start?, files}` and says [where the fork works](/reference/session-files/#forks). |
+| `forked_from?` | `{session_id, turn, seq, first?, workspace?}`. `first` is the session that a fork of a fork began in. `workspace` is `{source, worktree?, branch?, start?, files}` and says [where the fork works](/reference/session-files/#forks). |
 
 #### `session.resumed`
 
@@ -135,7 +135,8 @@ the provider's cache, as after a compaction.
 
 Each part is `{block, kind?, name, hash?}`. `kind` is what the part is, such as `skill`, and is
 absent for a whole block. `hash` is the first 16 hex digits of its text's SHA-256, or `entries`
-for a block that is compared by its entries.
+for a block that is compared by its entries. In the `prompt_changes` of a message, the kind
+`working folder` names the folder the session now works in, and the one it left without a `hash`.
 
 #### `session.renamed`
 
@@ -263,7 +264,8 @@ unless it came from another process.
 | `typed?` | The line the person typed, when a command such as a skill's made `text` differ from it. |
 | `keyed?` | As in [`user.message`](#usermessage). |
 | `from?` | Where the text came from, when it is not the sender's own. It then becomes an `outside.message`. |
-| `excerpts?` | A list of `{path, first, last, text, old?}`: lines of files that go with it, as the person saw them. `old` marks lines that a change had removed. |
+| `excerpts?` | A list of `{path, first, last, text, old?, part?}`: lines of files that go with it, as the person saw them. `old` marks lines that a change had removed, and `part` a text that is only some of the words of its lines. |
+| `beside?` | A list of `{from, text}`: text that goes with it and is not the person's own. Each becomes an `outside.message` after the `user.message`. |
 
 Servo reads the files and skills in `expand` when the message's turn starts, so their
 content is in the `user.message` and not here.
@@ -410,7 +412,8 @@ One attempt to ask the model.
 | `encoder_version` | The [encoder](#encoder-versions) that wrote it. |
 | `reasoning_effort?` | The effort it asked for after hooks ran, which can be the model's configured default. |
 | `cache_markers?` | `true` when it was marked for the provider's prompt cache (`caching.mode` is `markers`). |
-| `cache_ttl?` | `5m` or `1h`, when `caching.ttl` is set. |
+| `cache_ttl?` | `5m` or `1h`, when `caching.ttl` is set or [Servo chose an hour](/reference/configuration/models/#prompt-caching). |
+| `shared_prompt?` | How many bytes of the system prompt were marked apart, because sessions in other folders send them too. Only with `cache_markers`. |
 | `cache_key?` | The [ID of the conversation's cache](#prompt-caching). |
 | `max_output_tokens?` | The model's output limit, for the `messages` API, which requires one. |
 | `thinking_digest?` | A SHA-256 over what the request sent, for the `messages` API. See [Thinking](#thinking-in-later-requests). |
@@ -1249,7 +1252,7 @@ warning without one is shown as a plain message.
 | `hook_continue_limit` | `pre_turn_end` hooks had kept a turn going five times, and one of them still was not satisfied. |
 | `mention_unread` | Files named with `@` could not be read. Right after the `user.message`, with each name and reason. |
 | `plugin`, `telemetry.export`, `logging.file` | A child session's startup warnings, in the child's log. The last two also when telemetry or the log file fails later. |
-| `prompt_cache` | A resume starts the provider's prompt cache cold. Or the endpoint's `system_fingerprint` changed between two replies, in a session whose caching mode is not `none`. |
+| `prompt_cache` | The first request after a resume cannot use the provider's prompt cache. The message says why. Or the endpoint's `system_fingerprint` changed between two replies, in a session whose caching mode is not `none`. |
 | `reasoning_effort` | A level is sent that no source lists for the model, once per model. Or the endpoint rejected one, and the session went back to the level before it. |
 | `refusal` | The reply ended as a refusal. |
 | `review_kept` | What a [permission review](#permissionreviewed) was asked could not be saved. |

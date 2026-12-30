@@ -26,8 +26,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use servo_agent_sdk::view::NamedFile;
 use servo_agent_sdk::{
     Attachment, BlobRef, CommittedPayload, ContentPart, Error, Event, EventPayload, Excerpt, Input,
-    LineRange, QueueId, QueuedFile, QueuedInput, Result, TransientPayload, TurnId, UnsentInput,
-    Withdrawal,
+    LineRange, OutsideText, QueueId, QueuedFile, QueuedInput, Result, TransientPayload, TurnId,
+    UnsentInput, Withdrawal,
 };
 
 use crate::events::Emitter;
@@ -177,10 +177,17 @@ impl Board {
             excerpt.text = without_notices(&redacted(&excerpt.text));
             excerpt
         });
+        let beside = message.input.beside.iter().map(|outside| {
+            let mut outside = outside.clone();
+            outside.from = without_notices(&redacted(&outside.from));
+            outside.text = without_notices(&redacted(&outside.text));
+            outside
+        });
         Described {
             id,
             expand: names::moved(&message.input.text, &text, &message.input.expand),
             excerpts: excerpts.collect(),
+            beside: beside.collect(),
             text,
             files: message.files.clone(),
             sizes: message
@@ -215,6 +222,7 @@ impl Board {
             expand: message.expand.clone(),
             keyed: message.keyed.clone(),
             excerpts: message.excerpts.clone(),
+            beside: message.beside.clone(),
             steering,
             front: message.front && !steering,
             from: message.from.clone(),
@@ -378,6 +386,7 @@ impl Left {
                     expand,
                     keyed,
                     excerpts,
+                    beside,
                     steering,
                     front,
                     from,
@@ -407,6 +416,7 @@ impl Left {
                         expand: names::held(text, expand.clone()),
                         keyed: keyed::held(typed.as_deref().unwrap_or(text), keyed),
                         excerpts: excerpts.clone(),
+                        beside: beside.clone(),
                         files: attachments.clone(),
                         sizes: Vec::new(),
                         front: *front,
@@ -459,6 +469,8 @@ pub(crate) struct Described {
     /// What of `typed`, or else of `text`, came from the keyboard.
     keyed: Vec<Range<usize>>,
     excerpts: Vec<Excerpt>,
+    /// What goes with it and is not its owner's.
+    beside: Vec<OutsideText>,
     files: Vec<ContentPart>,
     /// How large each of `files` is.
     sizes: Vec<u64>,
@@ -487,7 +499,8 @@ impl Described {
             .with_expand(self.expand.clone())
             .with_keyed(self.keyed.clone())
             .with_excerpts(self.excerpts.clone())
-            .with_from(self.from.clone());
+            .with_from(self.from.clone())
+            .with_beside(self.beside.clone());
         input.typed.clone_from(&self.typed);
         if self.files.is_empty() {
             return Ok(input);

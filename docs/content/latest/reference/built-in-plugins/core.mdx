@@ -101,6 +101,7 @@ for the settings that behave differently on it.
 |---|---|---|
 | `core.base` | `0` | Base operating instructions and tool usage guidance |
 | `core.index` | `100` | Command index assembled from the commands registered by enabled plugins |
+| `core.environment` | Last | The operating system and the working folder. Everything before it is the same in every worktree of a project, so they share the provider's prompt cache |
 
 A block's budget attribution in `servo session inspect --system-prompt` uses
 `<plugin id>.<block id>`, which is why these appear as `core.base` and

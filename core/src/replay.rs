@@ -451,6 +451,7 @@ struct Recipe<'a> {
     cache_markers: bool,
     max_output_tokens: Option<u64>,
     cache_ttl: Option<CacheTtl>,
+    shared_prompt: Option<u64>,
     cache_key: Option<&'a String>,
     dialect: Dialect,
     system_prompt_sha256: &'a Sha256Hex,
@@ -480,6 +481,7 @@ impl<'a> Recipe<'a> {
             cache_markers,
             max_output_tokens,
             cache_ttl,
+            shared_prompt,
             cache_key,
             dialect,
             system_prompt_sha256,
@@ -513,6 +515,7 @@ impl<'a> Recipe<'a> {
             cache_markers: *cache_markers,
             max_output_tokens: *max_output_tokens,
             cache_ttl: *cache_ttl,
+            shared_prompt: *shared_prompt,
             cache_key: cache_key.as_ref(),
             dialect: *dialect,
             system_prompt_sha256,
@@ -641,6 +644,7 @@ impl<'a> Recipe<'a> {
         request.dialect = self.dialect;
         request.max_output_tokens = self.max_output_tokens;
         request.cache_ttl = self.cache_ttl;
+        request.shared_prompt = self.shared_prompt;
         request.cache_key = self.cache_key.cloned();
         Ok(request)
     }

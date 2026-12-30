@@ -340,6 +340,24 @@ impl SessionStore {
         crate::inspect::inspect_stored(self, id)
     }
 
+    /// A file that was sent in a session, checked against the hash it is named by: something
+    /// else may have changed the copy on disk.
+    pub fn sent_file(&self, id: &SessionId, blob: &BlobRef) -> Result<Vec<u8>, StoreError> {
+        let dir = self.dir(id)?;
+        let bytes = read_blob_in(&dir, blob)?;
+        if blobs::blob_name(blob)? == sha256_hex(&bytes).as_str() {
+            return Ok(bytes);
+        }
+        let changed = io::Error::new(io::ErrorKind::InvalidData, "the stored copy was changed");
+        Err(StoreError::io(&blobs::blob_path_in(&dir, blob)?, changed))
+    }
+
+    /// Open the saved output of a session that a result says is at `path`, which only counts for
+    /// its name.
+    pub fn saved_output(&self, id: &SessionId, path: &str) -> Result<fs::File, StoreError> {
+        super::open::output_in(&self.dir(id)?, id, path)
+    }
+
     /// How long the log of a session is, in bytes.
     pub fn log_bytes(&self, id: &SessionId) -> Result<u64, StoreError> {
         let path = self.dir(id)?.join(EVENTS_FILE);

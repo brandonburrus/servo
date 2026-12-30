@@ -231,6 +231,18 @@ async fn a_message_that_waits_says_what_of_it_was_typed_by_hand() {
     assert_eq!(again.keyed, kept, "and one that does not fit is dropped");
 }
 
+#[tokio::test]
+async fn a_message_that_was_not_sent_still_has_what_is_beside_it() {
+    let mut log = log(&["queue_1: make it blue"]);
+    let EventPayload::MessageQueued { beside, .. } = &mut log[0].payload else {
+        panic!("a message was queued");
+    };
+    beside.push(OutsideText::new("page", "a button"));
+    let left = Left::by(&log).messages.remove(0);
+    let input = left.reread(None).await.expect("it has no files");
+    assert_eq!(input.beside, [OutsideText::new("page", "a button")]);
+}
+
 /// A log is a file, so what it says of a text is not taken for granted.
 #[test]
 fn a_range_in_a_log_that_holds_no_name_is_dropped() {
@@ -269,6 +281,7 @@ fn log(records: &[&str]) -> Vec<Event> {
             attachments: Vec::new(),
             expand: Vec::new(),
             excerpts: Vec::new(),
+            beside: Vec::new(),
             steering: text.starts_with('>'),
             front: text.starts_with('^'),
             from: None,

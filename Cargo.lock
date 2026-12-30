@@ -3913,6 +3913,7 @@ dependencies = [
  "crossterm",
  "flate2",
  "futures",
+ "getrandom 0.4.4",
  "insta",
  "jiff 1.1.1",
  "lexopt",
@@ -3927,6 +3928,7 @@ dependencies = [
  "servo-agent-plugin-automations",
  "servo-agent-plugin-btw",
  "servo-agent-plugin-budgeting",
+ "servo-agent-plugin-canvas",
  "servo-agent-plugin-checkpoints",
  "servo-agent-plugin-commands",
  "servo-agent-plugin-compaction",
@@ -4114,6 +4116,12 @@ dependencies = [
 [[package]]
 name = "servo-agent-plugin-canvas"
 version = "0.26.1"
+dependencies = [
+ "async-trait",
+ "serde_json",
+ "servo-agent-sdk",
+ "tokio",
+]
 
 [[package]]
 name = "servo-agent-plugin-checkpoints"

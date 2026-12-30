@@ -283,6 +283,7 @@ impl BrowserSource for Files {
             Some(diff) => PagePart::Diff {
                 path: file.path.clone(),
                 diff: diff.clone(),
+                file: None,
             },
         };
         vec![head, lines]

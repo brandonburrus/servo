@@ -312,6 +312,7 @@ fn the_table_says_which_column_is_empty() {
             "EXECUTORS",
             "POLICIES",
             "EXTERNAL",
+            "READS",
             "DESCRIPTION"
         ]
     );

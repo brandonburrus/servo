@@ -86,6 +86,35 @@ export interface AddProvider {
   reviewer?: string | null;
 }
 
+/**
+ * Let a profile of the browser through the proxy, or change what it may reach.
+ *
+ * Without a server it is the profile of a project, whose pages load what they like from the
+ * internet. With one it is that of a server of `session`, whose pages reach only what is in
+ * `allow`.
+ */
+export interface AdmitBrowser {
+  /**
+   * Where an earlier `servo rpc` had the proxy. Chromium keeps the one that it was started
+   * with, so the proxy starts there again.
+   */
+  address?: string | null;
+  /**
+   * The sites that it may reach, such as `fonts.example.com`, `*.example.com`, or
+   * `localhost:3000`. For a project only those on this computer or in the local network count.
+   */
+  allow?: string[];
+  /** The sites that it may not reach, whatever else says so. */
+  deny?: string[];
+  /** The ports of the session's jobs, which it reaches while that job listens there. */
+  ports?: JobPort[];
+  /** The root of the project. */
+  project: string;
+  /** A server of the session, such as `localhost:5173`. */
+  server?: string | null;
+  session?: SessionId | null;
+}
+
 /** One drawn `PromptAdornment`. */
 export interface Adornment {
   id: string;
@@ -369,6 +398,8 @@ export interface App {
 export interface AppSettings {
   /** How much of a command shows by itself. */
   bash_verbosity: CommandLevel;
+  /** The mode that a new session in the folder starts in, when its config can be read. */
+  permission_mode?: PermissionMode | null;
   /** Whether finished work folds. */
   transcript_verbosity: TranscriptVerbosity;
 }
@@ -465,6 +496,12 @@ export interface Aside {
   title: string;
 }
 
+/** Whether a run may do what it wants. The person is asked when nothing settles it. */
+export interface AskForBrowser {
+  run: number;
+  wants: GrantRequest;
+}
+
 /** Ask something on a page that is `ShowPage::open`. */
 export interface AskOnPage {
   page_id: number;
@@ -539,6 +576,17 @@ export interface Attach {
   /** Base64 of the file. */
   data_b64: string;
   name: string;
+}
+
+/**
+ * Read a file that the owner attaches to a message, from wherever they have it. What Servo
+ * keeps from being read is refused, and so is what no message can carry.
+ */
+export interface AttachFile {
+  /** The folder that the session works in, or that a new one would. */
+  folder: string;
+  /** The file: absolute, from `~/` on, or from `folder` on. */
+  path: string;
 }
 
 /** A file that was sent with a message. */
@@ -831,6 +879,37 @@ export interface BranchPulls {
   why?: NoPulls | null;
 }
 
+/** One branch that a checkout could switch to. */
+export interface BranchRow {
+  /** How long ago its last commit was made, in git's words. */
+  age: string;
+  name: string;
+  /** Whether only `origin` has it. */
+  remote?: boolean;
+}
+
+/** Where a folder stands in its repository. */
+export interface Branches {
+  /** The others, the newest commit first, without those that another worktree is on. */
+  branches?: BranchRow[];
+  /**
+   * How many files are not as the last commit has them, when that was asked. Nothing for
+   * a project that is not trusted, where git could run what the project says.
+   */
+  changed?: number | null;
+  /** The branch it is on. Nothing when it is on a commit that no branch was chosen for. */
+  current?: string | null;
+  /** Whether the checkout is a worktree beside the main one. */
+  linked?: boolean;
+  /** Whether it is in a git repository at all. Without one there is nothing else here. */
+  repository?: boolean;
+  /**
+   * The top of the checkout, which the calls about files take as their `root`. It is the
+   * folder itself outside of a repository, or when only that folder may be read.
+   */
+  root: string;
+}
+
 /**
  * What a `PageContent::Browser` lists.
  *
@@ -870,6 +949,29 @@ export interface Browser {
   workflow?: string | null;
 }
 
+/** How Chromium gets through the proxy with a profile. */
+export interface BrowserAdmitted {
+  /** Where the proxy is, which is the same for every profile. */
+  address: string;
+  /** By which the proxy knows the profile. */
+  password: string;
+  /** The name of the profile, which stays the same. */
+  profile: string;
+}
+
+/** The answer to an `AskForBrowser`. */
+export interface BrowserAllowed {
+  /** `once` is for this run alone. */
+  decision: GrantDecision;
+  /**
+   * The files to give, each where it really is. They are the ones that were checked, so a
+   * page is given these and not the paths that were asked about.
+   */
+  files?: string[];
+  /** Why not, for the model. */
+  reason?: string | null;
+}
+
 /** A few words in one colour. */
 export interface BrowserCell {
   text?: string;
@@ -889,6 +991,47 @@ export interface BrowserColumn {
    * there is none.
    */
   sorted?: string | null;
+}
+
+/** What a `browser` command came to. */
+export interface BrowserDone {
+  /** 0 when it did what it was asked, 1 when it could not, and 2 for a usage error. */
+  exit: number;
+  stderr?: string;
+  stdout?: string;
+}
+
+/** The answer to an `OfferBrowser`. */
+export interface BrowserOffered {
+  /**
+   * The session was started without one, so the model has the command only once the session
+   * loads its settings again.
+   */
+  waits_for_reload: boolean;
+}
+
+export type BrowserRefusal =
+  /** It is not on the list of the profile. */
+  | "not_allowed"
+  /** The owner's config denies it. */
+  | "denied"
+  /** It is on this computer or in the local network. */
+  | "nearby"
+  /** What listens there is not the job of the session. */
+  | "not_the_job"
+  /** It is a service that Chromium asks by itself. */
+  | "chromium"
+  | NewerWord;
+
+/**
+ * The proxy let a page of a profile not reach a site. It is said once for each site, until what
+ * the profile may reach changes.
+ */
+export interface BrowserRefused {
+  profile: string;
+  /** The host with its port. */
+  site: string;
+  why: BrowserRefusal;
 }
 
 /** One row. */
@@ -1006,6 +1149,11 @@ export type CacheTtl =
 
 /** Identifies a tool call, and names its saved output file. */
 export type CallId = string;
+
+/** Nobody waits for this run any more: stop it. */
+export interface CancelBrowser {
+  run: number;
+}
 
 /** Wait for the code no longer, if one was given. */
 export interface CancelGitHubSignIn {
@@ -2495,6 +2643,11 @@ export interface EventMessageQueued {
   type: "message.queued";
   /** The files that came with it. */
   attachments?: ContentPart[];
+  /**
+   * What came with it and is not its sender's, redacted. Each is an
+   * `outside.message` once the message is read.
+   */
+  beside?: OutsideText[];
   /** Lines of files that the person selected, redacted. */
   excerpts?: Excerpt[];
   /**
@@ -2682,6 +2835,12 @@ export interface EventModelRequest {
   /** The effort the request asked for, when one was in force. */
   reasoning_effort?: ReasoningEffort | null;
   req_id: ReqId;
+  /**
+   * How many bytes of the system prompt were marked to be cached on their
+   * own, since sessions in other folders send them too. Recorded only with
+   * `cache_markers`.
+   */
+  shared_prompt?: number | null;
   system_prompt_sha256: Sha256Hex;
   /**
    * A digest of the conversation as sent: the system prompt, the tools,
@@ -3173,8 +3332,9 @@ export interface EventGrantResolved {
 
 export interface EventGrantForgotten {
   type: "grant.forgotten";
-  /** Absent when every session grant was taken back. */
+  /** Absent, as `site` is then, when every session grant was taken back. */
   port?: number | null;
+  site?: string | null;
 }
 
 /** What a surface shows of a question beside its words. */
@@ -3512,7 +3672,15 @@ export interface Excerpt {
   last: number;
   /** Whether a change removed them, so that the file does not have them. */
   old?: boolean;
-  /** The file, inside the folder the session works in. */
+  /**
+   * Whether `text` is only a part of those lines, in the words that the person saw. A
+   * formatted file shows them without its marks.
+   */
+  part?: boolean;
+  /**
+   * The file, inside the folder the session works in. Absolute for a text from outside of it
+   * that the person gave whole.
+   */
   path: string;
   /**
    * The lines as the person saw them. The session opens the file only to tell the model
@@ -3564,12 +3732,12 @@ export interface FailureBlock {
 /** What is in a file, when an app can show it. */
 export interface FileContent {
   bytes: number;
-  /** Base64 of a `ContentKind::Picture`. */
+  /** Base64 of a `ContentKind::Picture` and every file to upload. */
   data_b64?: string | null;
   kind: ContentKind;
   /** How many lines the text has. */
   lines?: number | null;
-  /** Such as `image/png`, for a `ContentKind::Picture`. */
+  /** Such as `image/png`, for a `ContentKind::Picture` and every file to upload. */
   media_type?: string | null;
   /** The hash of its bytes in lower-case hex, for a text or a picture. */
   sha256?: string | null;
@@ -3621,6 +3789,18 @@ export interface FileList {
   entries: FileEntry[];
   /** Whether others come after these. */
   more?: boolean;
+}
+
+/** A file that a message can carry. */
+export interface FileToAttach {
+  /**
+   * A text, which a message names with an `@`. All others, a PDF and a recording among them,
+   * have their `media_type` and `data_b64`, to upload.
+   */
+  content: FileContent;
+  name: string;
+  /** Where it is: from the folder on, or absolute for one outside of it. */
+  path: string;
 }
 
 /** These of the watched files and folders changed. */
@@ -3693,6 +3873,18 @@ export interface FindRecords {
 }
 
 /**
+ * Find the issues and pull requests that finish a number, as `complete` does in a session, for
+ * a message that starts one. It answers at once with what is known: an app asks again while
+ * `reading` says that more is on its way.
+ */
+export interface FindReferences {
+  /** As `Workspace::root` has it, or a worktree of one. */
+  root: string;
+  /** The digits typed after the `#`. */
+  typed: string;
+}
+
+/**
  * Why the model stopped. Providers report reasons servo does not enumerate, so
  * this is an open string rather than an enum that would reject them.
  */
@@ -3709,6 +3901,12 @@ export interface FolderList {
 export interface FolderRoot {
   /** The folder as it really is, with every link followed. */
   root: string;
+}
+
+/** What came of `TrustFolder`. */
+export interface FolderTrust {
+  /** What the owner has to be asked. Without it a session can be opened there. */
+  needs?: TrustNeed | null;
 }
 
 export interface ForkAnswerMade extends NewFork {
@@ -3862,6 +4060,8 @@ export type ForkedFiles =
  * gone still resumes.
  */
 export interface ForkedFrom {
+  /** The session the whole line of forks began with, when the source is a fork too. */
+  first?: SessionId | null;
   /** The `seq` of the last record copied from the source. */
   seq: number;
   /** The session the fork was copied from. */
@@ -4201,9 +4401,35 @@ export interface GrantRequestListen {
   ports: number[];
 }
 
+/** The model may read, click, and type on this site in the browser of an app. */
+export interface GrantRequestSite {
+  type: "site";
+  /** Where the model wants to go there. */
+  address: string;
+  /** The host, with its port when that is not the usual one. */
+  site: string;
+}
+
+/** The model may run this script in a page of this site. */
+export interface GrantRequestScript {
+  type: "script";
+  script: string;
+  site: string;
+}
+
+/** The model may give these files to a page of this site. */
+export interface GrantRequestUpload {
+  type: "upload";
+  files: string[];
+  site: string;
+}
+
 /** What the owner is asked to grant. */
 export type GrantRequest =
-  | GrantRequestListen;
+  | GrantRequestListen
+  | GrantRequestSite
+  | GrantRequestScript
+  | GrantRequestUpload;
 
 /** What confines the session's commands, and who approves an exception. */
 export interface GuardState {
@@ -4412,6 +4638,58 @@ export interface Interrupt {
  */
 export type InvocationId = string;
 
+/** One background job. Its texts are redacted. */
+export interface JobInfo {
+  command: string;
+  /** In milliseconds since the Unix epoch. */
+  ended_at_ms?: number | null;
+  exit_code?: number | null;
+  id: string;
+  /** What it was called when it was started. */
+  name?: string | null;
+  /** Why Servo ended it, or why it is not known how it stands. */
+  reason?: string | null;
+  signal?: number | null;
+  /** In milliseconds since the Unix epoch. */
+  started_at_ms: number;
+  state: JobState;
+}
+
+/** The background jobs of a session, ended ones too. */
+export interface JobList {
+  /** Those that run come first, and the newest first among each. */
+  jobs: JobInfo[];
+}
+
+/** The end of what a background job printed. */
+export interface JobLog {
+  /** Whether it printed more before this. */
+  more?: boolean;
+  /** Redacted, and without the codes that color a terminal. */
+  text: string;
+  /** Whether the log reached its size limit, so that what came later was not kept. */
+  truncated?: boolean;
+}
+
+/** A port of this computer that a job of the session was allowed to listen on. */
+export interface JobPort {
+  /** The process of the job. What listens there has to belong to it. */
+  pid: number;
+  port: number;
+}
+
+/** How a background job stands. */
+export type JobState =
+  | "running"
+  | "failed"
+  /** It ended by itself, without a problem. */
+  | "finished"
+  /** Somebody stopped it. */
+  | "stopped"
+  /** It was started before Servo was opened again, and whether it still runs could not be found out. */
+  | "unknown"
+  | NewerWord;
+
 /** Keep the files of a session and its agents from every cleanup, or stop that. */
 export interface KeepSession {
   id: SessionId;
@@ -4469,6 +4747,8 @@ export interface LineRange {
   last: number;
   /** Whether a change removed them. */
   old?: boolean;
+  /** Whether the message carried only a part of them. */
+  part?: boolean;
 }
 
 /** Which side of a comparison a line is on. */
@@ -4485,6 +4765,18 @@ export type LineSide =
 export interface ListAgents {
   /** The folder that the session would be in. Left out, only the owner's are listed. */
   cwd?: string | null;
+}
+
+/**
+ * List the branches that the checkout around `folder` could switch to.
+ *
+ * `folder` is in a project of `Workspaces` or in a worktree of one, or it
+ * was opened with `OpenFolder`.
+ */
+export interface ListBranches {
+  /** Whether to count the changed files as well, which takes longer in a large project. */
+  changes?: boolean;
+  folder: string;
 }
 
 /**
@@ -4555,6 +4847,19 @@ export interface ListProviders {
 export interface ListPulls {
   /** As `Workspace::root` has it, or a worktree of one. */
   root: string;
+}
+
+/**
+ * List the models that could review commands in the permission mode `auto`. It writes
+ * nothing.
+ */
+export interface ListReviewers {
+  /**
+   * The first provider, which is not added yet, with the model that new sessions will
+   * start on. The answer then has no choices when there is nothing to choose: the config
+   * says already how commands are allowed, or nothing can review them.
+   */
+  setup?: ProviderSetup | null;
 }
 
 /** The stored sessions, newest first. An agent's is found through the session that started it. */
@@ -4908,6 +5213,17 @@ export interface Moment {
 }
 
 /**
+ * Have a session go on in a new worktree of its project, with the files as they are now.
+ *
+ * What was not committed comes along and still is not committed, and the folder the session
+ * leaves stays as it is. A session that is open hears of it as
+ * `SessionMoved`.
+ */
+export interface MoveToWorktree {
+  id: SessionId;
+}
+
+/**
  * The session that took the place of another. Its host is running, and is found as the one
  * of any session is.
  */
@@ -4917,6 +5233,17 @@ export interface Moved {
   session_id: SessionId;
   /** What there is to say of how it was opened. */
   warnings?: Warning[];
+}
+
+/** Where a session went on. */
+export interface MovedToWorktree {
+  branch: string;
+  /** The folder in it that the session works in. */
+  cwd: string;
+  /** What the owner should hear, such as that the worktree is not trusted. */
+  notes?: string[];
+  /** The top of the new worktree. */
+  root: string;
 }
 
 /** Identifies a message in the transcript. */
@@ -5111,6 +5438,13 @@ export interface Now {
   surfaces: number;
 }
 
+/**
+ * This client has a browser that the session's commands can use, for as long as it is
+ * connected.
+ */
+export interface OfferBrowser {
+}
+
 /** One model a session could ask. */
 export interface OfferedModel {
   /** The most tokens a conversation may hold. */
@@ -5303,6 +5637,11 @@ export interface OpenSessionCommon {
   answers?: Answers;
   /** How much it counts that this app has it open. */
   as?: Shown;
+  /**
+   * Whether this app has a browser for the model, for a host that starts for this. The app
+   * offers it to each host too, with `OfferBrowser`.
+   */
+  browser?: boolean;
   /**
    * MCP servers of the app, for a host that starts for this. To replace those of one that
    * runs, and to hear what came of them, the app gives them again with
@@ -5928,6 +6267,11 @@ export interface PagePartFile {
 export interface PagePartDiff {
   type: "diff";
   diff: FileDiff;
+  /**
+   * What `changes.file` takes, in a set of its own, for a surface that shows more of
+   * the unchanged lines. Absent where the session cannot compare the file again.
+   */
+  file?: ChangedFile | null;
   /** The file, whose name says which language to colour it as. */
   path: string;
 }
@@ -6266,6 +6610,8 @@ export interface PermissionReport {
   read_only_commands?: string[];
   /** The model that reviews commands in `auto`, whichever mode the session is in. */
   reviewer?: ReviewerReport | null;
+  /** The sites that a browser may open for the model, and those that it may not. */
+  sites?: SiteGrants;
 }
 
 /**
@@ -6778,6 +7124,26 @@ export interface ProviderRemoved {
   secret?: string | null;
 }
 
+/** A provider to check, and then to add. */
+export interface ProviderSetup {
+  /** The API, for one that is not built in. */
+  api?: string | null;
+  /** Where it is, when that is not what its preset says. */
+  base_url?: string | null;
+  /** The effort that model is asked for, when it is not left to the model. */
+  default_effort?: string | null;
+  /** The model that new sessions start on from now on. */
+  default_model?: string | null;
+  key?: SetupKey;
+  /** What the config calls it. */
+  name: string;
+  /** The permission mode that new sessions start in from now on. */
+  permissions?: PermissionMode | null;
+  preset?: string | null;
+  /** The model of it that reviews commands from now on. */
+  reviewer?: string | null;
+}
+
 /** A provider that answered. */
 export interface ProviderTested {
   /** What it answered, and what is known of the models that the config names, in Markdown. */
@@ -7170,6 +7536,8 @@ export interface ReadAgent {
 
 /** Read how much of a conversation the owner wants apps to show. */
 export interface ReadAppSettings {
+  /** The folder of a session that has not begun, to be told the mode it would start in. */
+  cwd?: string | null;
 }
 
 /**
@@ -7277,6 +7645,11 @@ export interface ReadFile {
 
 /** Read how one file differs, as it was when the set it is from was made. */
 export interface ReadFileChanges {
+  /**
+   * How many unchanged lines to have before and after each change, 3 when absent. A
+   * number larger than any file gives all of its lines.
+   */
+  around?: number | null;
   /** What `ReadChanges` answered, with no other file in it. */
   set: ChangeSet;
 }
@@ -7297,6 +7670,20 @@ export interface ReadForkFile {
 
 /** Ask whose login Servo reads GitHub with. */
 export interface ReadGitHub {
+}
+
+/** Read the end of what a background job printed. */
+export interface ReadJobLog {
+  id: string;
+  /** How many of the last lines, or 2,000, which is also the most. */
+  lines?: number | null;
+}
+
+/**
+ * Read the background jobs of the session. The ids of those that run are in its state, so a
+ * surface asks again when these change.
+ */
+export interface ReadJobs {
 }
 
 /**
@@ -7355,6 +7742,17 @@ export interface ReadSession {
   id: SessionId;
   /** About how many, or `VIEW_LIMIT`. */
   limit?: number | null;
+}
+
+/**
+ * Read a file that was sent with a message of a session, without opening it, a part of at most
+ * 2 MiB at a time.
+ */
+export interface ReadSessionBlob {
+  blob: BlobRef;
+  id: SessionId;
+  /** Where to start, in bytes. */
+  offset?: number;
 }
 
 /** Read what the session and everything below it spent. */
@@ -7661,6 +8059,44 @@ export interface ReviewedLine {
   suggested?: string | null;
 }
 
+/** A model that could review commands, and who is sent them when it does. */
+export interface ReviewerChoice {
+  /** It is made for decisions: it answers with probabilities and writes no reasons. */
+  decides?: boolean;
+  /** It is the one that reviews while the config names no reviewer. */
+  fallback?: boolean;
+  /**
+   * The probability from which a decision model's answer counts as a yes, written as a
+   * number.
+   */
+  flag_above?: string | null;
+  /** As `provider/model`. */
+  model: string;
+  /** Those of them who are sent none today. */
+  new_to?: string[];
+  price?: OfferedPrice | null;
+  /** What its provider calls itself. */
+  provider: string;
+  /**
+   * Who is sent the commands, in the order they go through. Nobody when it runs on this
+   * machine.
+   */
+  receives?: string[];
+  /** The provider to add before it can be asked. */
+  setup?: ProviderChoice | null;
+  /** What to call it. */
+  title: string;
+}
+
+/** The models that could review commands. */
+export interface ReviewerChoices {
+  choices: ReviewerChoice[];
+  /** The same as `ProviderChoices::keeps_keys`. */
+  keeps_keys: boolean;
+  /** Whether a sandbox confines commands here, without which edits are reviewed too. */
+  sandboxed: boolean;
+}
+
 /** The model that reviews commands, and what it goes by. */
 export interface ReviewerReport {
   allow?: PolicyEntry[];
@@ -7756,6 +8192,16 @@ export interface RpcError {
   data?: ErrorEnvelope | null;
   /** One line for the shim's stderr. */
   message: string;
+}
+
+/** Run one `browser` command in the browser of this client. */
+export interface RunBrowser {
+  /** The arguments after `browser`. */
+  args: string[];
+  /** The folder the command was run in. */
+  cwd: string;
+  /** What the client names it by when it [asks](AskForBrowser) something for it. */
+  run: number;
 }
 
 /** Check the install, the config, the credentials, and what else Servo needs. */
@@ -8081,6 +8527,14 @@ export interface ServedBy {
   system_fingerprint?: string | null;
 }
 
+/** A local port that a running job of the session may listen on. */
+export interface ServedPort {
+  job: string;
+  /** The process that the job began with. What listens on the port belongs to it. */
+  pid: number;
+  port: number;
+}
+
 /** What came of one `GivenServer`. */
 export interface ServerOutcome {
   /** The command it is, or nothing for one that is left out. */
@@ -8154,8 +8608,8 @@ export interface SessionList {
 
 /**
  * An open session goes on in another folder: a new one that got a worktree for its first
- * message, as another session, or a chat that was made a project, under the same `id`. The
- * handle is now that one's, and the app joins it anew.
+ * message, as another session, or a chat that was made a project or one that was moved to a
+ * worktree, under the same `id`. The handle is now that one's, and the app joins it anew.
  */
 export interface SessionMoved {
   /** Nothing for a folder whose name is not UTF-8. */
@@ -8325,6 +8779,16 @@ export interface SetDefaultModel {
   effort?: string | null;
   /** As `provider/model`. */
   model: string;
+}
+
+/**
+ * Give a configured provider another key, once the provider has taken it. Nothing is written
+ * when it refuses the key or does not answer.
+ */
+export interface SetProviderKey {
+  key: SetupKey;
+  /** What the config calls the provider. */
+  name: string;
 }
 
 /**
@@ -8505,6 +8969,23 @@ export interface SignOutOfGitHub {
 export interface SignOutOfMcp {
   cwd?: string | null;
   name: string;
+}
+
+/** The sites that the owner settled for the browser of an app. */
+export interface SiteGrants {
+  /** What the config allows and denies. */
+  config?: SiteRule[];
+  /** Allowed for this project, from `grants.json`. */
+  project?: string[];
+  /** Allowed for this session, in the order they were given. */
+  session?: string[];
+}
+
+/** What the config says of a site. */
+export interface SiteRule {
+  is_allowed: boolean;
+  /** Such as `example.com`, `*.example.com`, or `localhost:3000`. */
+  site: string;
 }
 
 export interface SkillBlock {
@@ -8782,6 +9263,11 @@ export interface StartAutoMerge {
 
 /** A session that is to be made. */
 export interface StartSession {
+  /**
+   * The branch or commit that a new worktree starts from, which is where the folder's
+   * checkout is when nothing is said.
+   */
+  base?: string | null;
   /** Whether it is a chat, which belongs to no project and takes no `cwd` and no worktree. */
   chat?: boolean;
   /** The folder it works in. A chat has one of its own. */
@@ -8815,6 +9301,8 @@ export interface State {
   model?: ModelState | null;
   /** What decides the session's commands. Absent for a host that cannot say. */
   permissions?: PermissionReport | null;
+  /** The local ports that those jobs may listen on. */
+  ports?: ServedPort[] | null;
   prompt?: PromptState | null;
   session?: SessionState | null;
   /** How many clients are a person's screen, this one included if it is. */
@@ -8836,6 +9324,8 @@ export interface Stays {
 export interface SteerInput {
   /** As for `SendInput::attachments`. */
   attachments?: AttachmentId[];
+  /** As for `SendInput::beside`. */
+  beside?: OutsideText[];
   /** As for `SendInput::excerpts`. */
   excerpts?: Excerpt[];
   /** As for `SendInput::expand`. */
@@ -8861,6 +9351,11 @@ export interface Steered {
 export interface StopAutoMerge {
   /** Which pull request. Without it that is all of them, and one that the model opens. */
   number?: number | null;
+}
+
+/** Stop a background job. It is answered once the job has ended. */
+export interface StopJob {
+  id: string;
 }
 
 /**
@@ -9038,6 +9533,22 @@ export interface SurfaceEnv {
   XAUTHORITY?: string | null;
 }
 
+/**
+ * Switch the checkout around `folder` to another branch, where it is.
+ *
+ * It is refused while a session works in that checkout, while files that git knows have
+ * changes, and in a project that is not trusted, since its hooks run.
+ */
+export interface SwitchBranch {
+  branch: string;
+  folder: string;
+  /**
+   * Whether to make it, from the commit that the checkout is on. One of that name is then
+   * refused, and otherwise one that is not there is.
+   */
+  new?: boolean;
+}
+
 /** A session that is already stored. */
 export interface SwitchToStored extends StoredSession {
   type: "stored";
@@ -9089,6 +9600,8 @@ export interface TakeQueued {
 export interface Taken {
   /** Its files, held for this client so that sending it again uploads nothing. */
   attachments?: StagedFile[];
+  /** The words that went with it and are not its sender's. */
+  beside?: OutsideText[];
   /** The lines of files that went with it. */
   excerpts?: Excerpt[];
   /** Where in `text` its names are, as they were sent. */
@@ -9096,6 +9609,14 @@ export interface Taken {
   /** What of it came from the keyboard, as it was sent. */
   keyed?: Range_of_uint[];
   text: string;
+}
+
+/**
+ * Say whether this app tells the owner what the sessions want of them while they look elsewhere.
+ * While any app does, no session shows a notification of the system.
+ */
+export interface TellOwner {
+  on: boolean;
 }
 
 /** Ask a configured provider for its models, for free. */
@@ -9236,11 +9757,21 @@ export interface TrustAnswer {
   digest: string;
 }
 
+/** Settle whether the project of a folder is trusted, before any session is opened there. */
+export interface TrustFolder {
+  /** What the owner said to the `FolderTrust::needs` of the call before. */
+  answer?: TrustAnswer | null;
+  path: string;
+}
+
 /** The project that the owner is asked to trust. */
 export interface TrustNeed {
   /** What names all of it as it is now. */
   digest: string;
-  /** The files that trust covers, from the root. */
+  /**
+   * The files that trust covers, from the root, and the `.mcp.json` of the folder, whose
+   * servers wait for trust and then for an approval each.
+   */
   files: string[];
   /** The keys of its config that need trust. */
   keys: string[];
@@ -9653,6 +10184,8 @@ export interface Welcome {
   /** The folder of Servo's files on the machine it runs on. */
   home: string;
   protocol: number;
+  /** The home folder of whoever it runs for, which `~` stands for, when it is known. */
+  user_home?: string | null;
   /** The Servo version. */
   version: string;
 }
@@ -9779,24 +10312,49 @@ export interface WriteAgent {
   worktree?: boolean;
 }
 
+/** Save a text that the owner edited in an app. */
+export interface WriteFile {
+  /** As `ListFiles::path`. */
+  path: string;
+  /** As `ListFiles::root`. */
+  root: string;
+  /**
+   * The `FileContent::sha256` of what the owner edited. A file that is another one by now is
+   * left as it is. Without it there may be no file yet.
+   */
+  sha256?: string | null;
+  /** All of the text, at most 4 MiB. */
+  text: string;
+}
+
+/** A file that was saved. */
+export interface WrittenFile {
+  /** As `FileContent::sha256`, for the next time that it is saved. */
+  sha256: string;
+}
+
 /** What an app asks `servo rpc`. */
 export interface AppCalls {
   "agents.delete": { params: DeleteAgent; reply: EmptyResult };
   "agents.list": { params: ListAgents; reply: DefinedAgents };
   "agents.read": { params: ReadAgent; reply: AgentText };
   "agents.write": { params: WriteAgent; reply: AgentWritten };
+  "browser.proxy": { params: AdmitBrowser; reply: BrowserAdmitted };
   "changelog": { params: ReadChangelog; reply: Changelog };
   "config.app": { params: ReadAppSettings; reply: AppSettings };
   "config.list": { params: ListSettings; reply: Settings };
   "config.set": { params: SetSetting; reply: ConfigChange };
   "config.unset": { params: UnsetSetting; reply: ConfigChange };
   "doctor": { params: RunDoctor; reply: DoctorReport };
+  "files.attach": { params: AttachFile; reply: FileToAttach };
   "files.find": { params: FindFiles; reply: FoundFiles };
   "files.list": { params: ListFiles; reply: FileList };
   "files.read": { params: ReadFile; reply: FileContent };
   "files.watch": { params: WatchFiles; reply: EmptyResult };
+  "files.write": { params: WriteFile; reply: WrittenFile };
   "folders.list": { params: ListFolders; reply: FolderList };
   "folders.open": { params: OpenFolder; reply: FolderRoot };
+  "folders.trust": { params: TrustFolder; reply: FolderTrust };
   "github.cancel": { params: CancelGitHubSignIn; reply: EmptyResult };
   "github.sign_in": { params: SignInToGitHub; reply: GitHubCode };
   "github.sign_out": { params: SignOutOfGitHub; reply: EmptyResult };
@@ -9828,10 +10386,13 @@ export interface AppCalls {
   "providers.list": { params: ListProviders; reply: ProviderList };
   "providers.presets": { params: ListChoices; reply: ProviderChoices };
   "providers.remove": { params: RemoveProvider; reply: ProviderRemoved };
+  "providers.reviewers": { params: ListReviewers; reply: ReviewerChoices };
+  "providers.set_key": { params: SetProviderKey; reply: ProviderChecked };
   "providers.test": { params: TestProvider; reply: ProviderTested };
   "pulls.list": { params: ListOpenPulls; reply: OpenPulls };
   "pulls.read": { params: ReadPull; reply: PullAnswer };
   "sessions.archive": { params: ArchiveSession; reply: EmptyResult };
+  "sessions.blob": { params: ReadSessionBlob; reply: BlobPart };
   "sessions.card": { params: ReadCard; reply: SessionCard };
   "sessions.close": { params: CloseSession; reply: EmptyResult };
   "sessions.delete": { params: DeleteSession; reply: Deleted };
@@ -9843,6 +10404,7 @@ export interface AppCalls {
   "sessions.keep": { params: KeepSession; reply: EmptyResult };
   "sessions.list": { params: ListSessions; reply: SessionList };
   "sessions.make_project": { params: MakeProject; reply: EmptyResult };
+  "sessions.move_to_worktree": { params: MoveToWorktree; reply: MovedToWorktree };
   "sessions.open": { params: OpenSession; reply: Opening };
   "sessions.pin": { params: PinSession; reply: EmptyResult };
   "sessions.present": { params: PresentSession; reply: EmptyResult };
@@ -9852,6 +10414,7 @@ export interface AppCalls {
   "sessions.seen": { params: SeeSession; reply: EmptyResult };
   "sessions.stop": { params: StopSession; reply: EmptyResult };
   "sessions.take": { params: TakeFork; reply: ForkTaken };
+  "sessions.tell": { params: TellOwner; reply: EmptyResult };
   "sessions.untake": { params: UntakeFork; reply: ForkTaken };
   "sessions.watch": { params: WatchSessions; reply: RunningSessions };
   "storage": { params: ReadStorage; reply: StorageReport };
@@ -9863,10 +10426,13 @@ export interface AppCalls {
   "voice.start": { params: StartVoice; reply: EmptyResult };
   "voice.status": { params: ReadVoice; reply: VoiceState };
   "voice.stop": { params: StopVoice; reply: EmptyResult };
+  "workspaces.branches": { params: ListBranches; reply: Branches };
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
   "workspaces.pulls": { params: ListPulls; reply: BranchPulls };
+  "workspaces.references": { params: FindReferences; reply: Completions };
   "workspaces.set": { params: SetWorkspace; reply: EmptyResult };
+  "workspaces.switch": { params: SwitchBranch; reply: Branches };
 }
 
 /** What an app tells `servo rpc`. */
@@ -9877,6 +10443,7 @@ export interface AppNotifications {
 
 /** What `servo rpc` tells an app. */
 export interface ServoNotifications {
+  "browser.refused": BrowserRefused;
   "files.changed": FilesChanged;
   "github.signed_in": GitHubSignedIn;
   "mcp.signed_in": McpSignedIn;
@@ -9906,6 +10473,8 @@ export interface SessionCalls {
   "auto_merge.status": { params: ReadAutoMerge; reply: AutoMergeStatus };
   "auto_merge.stop": { params: StopAutoMerge; reply: EmptyResult };
   "blob.read": { params: ReadBlob; reply: BlobPart };
+  "browser.ask": { params: AskForBrowser; reply: BrowserAllowed };
+  "browser.offer": { params: OfferBrowser; reply: BrowserOffered };
   "budget.set": { params: SetBudget; reply: EmptyResult };
   "changes": { params: ReadChanges; reply: ChangeSet };
   "changes.file": { params: ReadFileChanges; reply: FileDiff };
@@ -9915,6 +10484,9 @@ export interface SessionCalls {
   "data": { params: ReadData; reply: Data };
   "history": { params: History; reply: HistoryPage };
   "interrupt": { params: Interrupt; reply: EmptyResult };
+  "jobs.list": { params: ReadJobs; reply: JobList };
+  "jobs.log": { params: ReadJobLog; reply: JobLog };
+  "jobs.stop": { params: StopJob; reply: EmptyResult };
   "open": { params: Open; reply: Moment };
   "output.read": { params: ReadOutput; reply: OutputPart };
   "page.act": { params: ActOnPage; reply: EmptyResult };
@@ -9951,6 +10523,7 @@ export interface AgentCalls {
   "history": { params: ForAgent<History>; reply: HistoryPage };
   "interrupt": { params: ForAgent<Interrupt>; reply: AgentInfo };
   "open": { params: ForAgent<Open>; reply: Moment };
+  "output.read": { params: ForAgent<ReadOutput>; reply: OutputPart };
   "send": { params: ForAgent<SendInput>; reply: AgentTold };
   "steer": { params: ForAgent<SteerInput>; reply: AgentTold };
   "view.close": { params: ForAgent<ViewClose>; reply: EmptyResult };
@@ -9962,6 +10535,7 @@ export interface AgentCalls {
 export interface SessionNotifications {
   "agent.closed": AgentClosed;
   "auto_merge.changed": AutoMergeStatus;
+  "browser.cancel": CancelBrowser;
   "event": StreamItem;
   "state": State;
   "ui.aside": Aside;
@@ -9986,6 +10560,7 @@ export interface AgentNotifications {
 
 /** What a session asks an app. Sent as `session.<method>` with {@link InSession}. */
 export interface SessionQuestions {
+  "browser.run": { params: RunBrowser; reply: BrowserDone };
   "ui.agent": { params: ShowAgent; reply: EmptyResult };
   "ui.ask": { params: AskParams; reply: AskResult };
   "ui.form": { params: FillIn; reply: FilledInputs };
