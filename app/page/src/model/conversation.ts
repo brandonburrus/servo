@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import { Browser } from "./browser/browser";
 import { type Attached, Attachments, type Given } from "./attach";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
 import { Changes } from "./changes";
@@ -91,6 +92,10 @@ export class Conversation extends Store {
     ask: async (method, params) => this.server.askIn(await this.open(), method, params),
   };
   readonly changes = new Changes(this.inSession);
+  /** What the model and the owner browse beside it, in an app that can. */
+  readonly browser: Browser | null;
+  /** Which part of the side panel is shown. */
+  tab: "Changes" | "Browser" = "Changes";
   agents: Servo.AgentInfo[] = [];
   /** What can be run here, once Servo said so. */
   commands: Servo.SlashState[] | null = null;
@@ -155,6 +160,7 @@ export class Conversation extends Store {
   private constructor(private readonly desk: Desk, public cwd: string, public root: string) {
     super();
     this.draft = "";
+    this.browser = desk.views && new Browser(around(this, (isUrgent) => this.showsBrowser(isUrgent)), desk.views, () => this.server);
   }
 
   static fresh(root: string, desk: Desk): Conversation {
@@ -335,7 +341,7 @@ export class Conversation extends Store {
     this.stands({ is: "opening" });
     try {
       const what: Servo.OpenSession = {
-        ...(answers ? { answers } : {}),
+        ...(answers ? { answers } : {}), ...(this.browser ? { browser: true } : {}),
         ...(this.session
           ? { id: this.session }
           : {
@@ -367,6 +373,7 @@ export class Conversation extends Store {
       if (wasNew || this.transcript.isEmpty) await this.place(handle);
       await this.view(handle);
       this.stands({ is: "open" });
+      this.browser?.offer(handle);
       return handle;
     } catch (error) {
       if (this.stage.is !== "needs") {
@@ -475,6 +482,7 @@ export class Conversation extends Store {
 
   /** `servo rpc` is gone, and the host goes on. */
   wasLost() {
+    this.browser?.wasLost();
     this.close();
     if (this.stage.is === "open" || this.stage.is === "opening")
       this.stage = { is: this.session ? "stored" : "new" };
@@ -488,6 +496,7 @@ export class Conversation extends Store {
     this.asks = [];
     this.queue = [];
     this.slash.drop();
+    this.browser?.isLeft();
     this.keepUnsent();
   }
 
@@ -506,6 +515,7 @@ export class Conversation extends Store {
     if (this.viewers || this.stage.is !== "open" || !handle || this.isWorking) return;
     // Servo stores no session without a message, so this one would be gone.
     if (this.isBlank) return;
+    if (this.browser?.leaves.length) return;
     if (this.asks.length || this.outbox.length || this.queue.length || this.undo || !this.slash.isIdle) return;
     this.close();
     this.stands({ is: "stored" });
@@ -515,6 +525,10 @@ export class Conversation extends Store {
   // Hearing
 
   asked(method: string, params: unknown, answer: Answering): boolean {
+    if (method === "browser.run" && this.browser) {
+      void this.browser.run(params as Servo.RunBrowser).then(answer);
+      return true;
+    }
     return this.undoing.some((it) => it.undo.asked(method, params, answer)) || this.slash.asked(method, params, answer);
   }
 
@@ -541,6 +555,7 @@ export class Conversation extends Store {
         this.shown(this.queue.map((it) => it.id));
         return this.changed();
       }
+      case "browser.cancel": return this.browser?.cancel((params as Servo.CancelBrowser).run);
       case "state": return this.standsAs(params as Servo.State);
       case "ui.warn": {
         const it = params as { message: string; hint?: string };
@@ -551,6 +566,7 @@ export class Conversation extends Store {
   }
 
   private standsAs(state: Servo.State) {
+    this.browser?.knows(state);
     if (state.session) {
       const title = state.session.title ?? this.title;
       const isNamed = title !== this.title;
@@ -613,6 +629,18 @@ export class Conversation extends Store {
     this.panel = is;
     this.changed();
   }
+  showTab(tab: Conversation["tab"]) {
+    this.tab = tab;
+    this.changed();
+  }
+  /** The model opened a page. A panel that the owner closed stays closed, unless it needs them. */
+  private showsBrowser(isUrgent: boolean) {
+    if (isUrgent || this.panel !== false) this.panel = true;
+    if (isUrgent || !this.hasShownBrowser) this.tab = "Browser";
+    this.hasShownBrowser = true;
+    this.changed();
+  }
+  private hasShownBrowser = false;
 
   /** Something ran that can have changed files. */
   filesChanged() {
@@ -787,6 +815,7 @@ export class Conversation extends Store {
     }
     this.attachments = this.noneYet();
     this.wrote("");
+    this.browser?.giveAllBack();
     if (isShell(text)) return void this.shell(text.slice(1).trim());
     const command = COMMAND.exec(text)?.[0];
     if (command) {
@@ -1079,6 +1108,14 @@ export class Conversation extends Store {
     this.wrote(this.draft);
   }
 }
+
+/** What its browser needs to know of `at`, as it is at that time. */
+const around = (at: Conversation, shows: (isUrgent: boolean) => void) => ({
+  shows,
+  get session() { return at.session; },
+  get root() { return at.root; },
+  get handle() { return at.handle; },
+});
 
 /** What costs something, or fills the context. */
 const ASKS_AFTER = new Set(["reply", "command", "turn_end", "agent", "note"]);

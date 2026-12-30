@@ -4,13 +4,14 @@ import type { Host } from "../model/host";
 import { useStore } from "../model/store";
 import { Changes } from "./Changes";
 import { Icon, Line, Ui } from "./icons";
+import { Web } from "./Web";
 
 const WIDTH = { usual: 620, least: 400, most: 860 };
 const WIDE = "M10 2h4v4M14 2l-4.67 4.67M2 14l4.67 -4.67M6 14h-4v-4";
 const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33h4v4";
 
 /** What it can show. Each part of the app that needs a place beside the conversation adds its own here. */
-const TABS = [{ name: "Changes", icon: "file-diff" }] as const;
+const TABS = [{ name: "Changes", icon: "file-diff" }, { name: "Browser", icon: "globe" }] as const;
 
 /** The side panel, which can also take the whole window. The conversation keeps its place under it. */
 export function Panel({ at, host, isOpen, isWide, hasSide, flipWide, hide }: {
@@ -18,7 +19,8 @@ export function Panel({ at, host, isOpen, isWide, hasSide, flipWide, hide }: {
 }) {
   const own = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("panel")) || WIDTH.usual);
-  const [tab, setTab] = useState<(typeof TABS)[number]["name"]>("Changes");
+  const { tab, browser } = useStore(at);
+  const tabs = TABS.filter((it) => it.name !== "Browser" || browser);
   // Once it was open, it stays drawn, so that it is still there while it slides away.
   const wasOpen = useRef(isOpen);
   if (isOpen) wasOpen.current = true;
@@ -38,7 +40,7 @@ export function Panel({ at, host, isOpen, isWide, hasSide, flipWide, hide }: {
       localStorage.setItem("panel", String(next));
     }, { once: true });
   };
-  const wideName = isWide ? "Back to the conversation" : "Review in the whole window";
+  const wideName = isWide ? "Back to the conversation" : tab === "Browser" ? "Browse in the whole window" : "Review in the whole window";
   return (
     <div
       ref={own} className={`slot panel ${isOpen ? "" : "shut"} ${isWide ? "wide" : ""}`}
@@ -56,8 +58,8 @@ export function Panel({ at, host, isOpen, isWide, hasSide, flipWide, hide }: {
             <div style={{ containerType: "inline-size", containerName: "ptop" }}>
               <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, padding: `6px 9px 8px ${isWide && !hasSide ? 82 : 12}px` }}>
                 <div className="well segs" role="group" aria-label="Show">
-                  {TABS.map((it) => (
-                    <button key={it.name} type="button" className={`sg ${tab === it.name ? "on" : ""}`} aria-pressed={tab === it.name} onClick={() => setTab(it.name)}>
+                  {tabs.map((it) => (
+                    <button key={it.name} type="button" className={`sg ${tab === it.name ? "on" : ""}`} aria-pressed={tab === it.name} onClick={() => at.showTab(it.name)}>
                       <span style={{ display: "flex", marginRight: 5 }}><Ui of={it.icon} size={14} /></span><span className="nm">{it.name}</span>
                     </button>
                   ))}
@@ -70,7 +72,8 @@ export function Panel({ at, host, isOpen, isWide, hasSide, flipWide, hide }: {
                 <button type="button" className="ib" aria-label="Hide the side panel" title="Hide the side panel  ⌥⌘B" aria-pressed onClick={hide}><Icon of="PANEL" /></button>
               </div>
             </div>
-            <Changes at={at} host={host} isWide={isWide} isOpen={isOpen} />
+            {tab === "Changes" && <Changes at={at} host={host} isWide={isWide} isOpen={isOpen} />}
+            {tab === "Browser" && browser && <Web at={at} browser={browser} host={host} isInView={isOpen} />}
           </>
         )}
       </aside>

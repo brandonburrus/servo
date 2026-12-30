@@ -1,0 +1,260 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Browser, Leaf } from "../model/browser/browser";
+import type { Conversation } from "../model/conversation";
+import type { Host } from "../model/host";
+import { spelled } from "../model/seen";
+import { useStore } from "../model/store";
+import type icons from "../design/ui.json";
+import { Icon, Ui } from "./icons";
+import { MenuItem, useMenuKeys } from "./RowMenu";
+
+/** So long after something happened the place of the page can still move, as when the panel slides. */
+const MOVES_FOR = 500;
+/** What covers the page waits at most so long for a picture of it. */
+const PICTURE_WITHIN = 150;
+
+/** The browser in the side panel. */
+export function Web({ at, browser, host, isInView }: { at: Conversation; browser: Browser; host: Host; isInView: boolean }) {
+  useStore(at);
+  useStore(browser);
+  const { shown } = browser;
+  const [hasMenu, setMenu] = useState(false);
+  const { ways, isLoading, sized } = shown?.tab ?? { ways: { back: false, forward: false }, isLoading: false, sized: null };
+  const { address = "" } = shown ?? {};
+  useEffect(() => setMenu(false), [shown, isInView]);
+  return (
+    <div className="web">
+      {browser.leaves.length > 0 && (
+        <div className="tbs scroll" role="group" aria-label="Pages">
+          {browser.leaves.map((it) => (
+            <span key={it.id} className={`tmt ${it === shown ? "on" : ""}`}>
+              <button type="button" className="tbn" aria-pressed={it === shown} onClick={() => browser.pick(it)}>
+                <Ui of="globe" size={13} color="var(--dim)" /><span className="cut">{spelled(it.name)}</span>
+              </button>
+              <button type="button" className="tbx" aria-label={`Close ${spelled(it.name)}`} onClick={() => browser.close(it)}><Icon of="X" /></button>
+            </span>
+          ))}
+          <button type="button" className="ib sm" aria-label="New tab" title="New tab" onClick={() => browser.plus()}><Icon of="PLUS" /></button>
+        </div>
+      )}
+      <div className="wad">
+        <button type="button" className="ib sm" aria-label="Back" title="Back" disabled={!ways.back} onClick={() => void browser.steps("back")}><Icon of="BACK" /></button>
+        <button type="button" className="ib sm" aria-label="Forward" title="Forward" disabled={!ways.forward} onClick={() => void browser.steps("forward")}><Icon of="NEXT" /></button>
+        <button type="button" className="ib sm" aria-label="Reload" title="Reload" disabled={!address} onClick={() => void browser.steps("reload")}>
+          {isLoading ? <Icon of="SPIN" /> : <Ui of="refresh-cw" size={15} />}
+        </button>
+        <Address key={shown?.id ?? ""} address={address} icon={!address ? "globe" : browser.sites.own(address) ? "server" : address.startsWith("https:") ? "lock-keyhole" : "globe"} go={(it) => void browser.goes(it)} />
+        <button type="button" className={`ib sm ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} disabled={!shown?.tab} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
+      </div>
+      <div className="wview">
+        <Page browser={browser} leaf={shown} isInView={isInView} />
+        <Bar at={at} browser={browser} leaf={shown} />
+      </div>
+      {hasMenu && shown?.tab && (
+        <More close={() => setMenu(false)} items={[
+          ["phone", sized ? "Full width" : "Phone width", () => void browser.flipPhone(shown)],
+          ["external-link", "Open in your browser", () => host.openLink(address)],
+          ["cookie", "Clear cookies and sign-ins", () => void browser.clears(shown)],
+        ]} />
+      )}
+    </div>
+  );
+}
+
+/** Without what goes without saying. A page of another computer that isn't encrypted says so. */
+const short = (address: string, isOwn = /^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(address)) =>
+  address.replace(isOwn ? "http://" : "https://", "").replace(/^([^/]+)\/$/, "$1");
+
+function Address({ address, icon, go }: { address: string; icon: keyof typeof icons; go: (typed: string) => void }) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const own = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!address) own.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <label className="well wurl">
+      <Ui of={icon} size={14} color="var(--dim)" />
+      <input
+        ref={own} type="text" aria-label="Address" placeholder="Type an address" spellCheck={false} autoCapitalize="off" autoCorrect="off"
+        value={typed ?? spelled(short(address))} onFocus={(it) => it.target.select()} onChange={(it) => setTyped(it.target.value)} onBlur={() => setTyped(null)}
+        onKeyDown={(it) => {
+          if (it.key === "Escape" && typed !== null) {
+            it.stopPropagation();
+            setTyped(null);
+          }
+          if (it.key !== "Enter" || it.nativeEvent.isComposing) return;
+          go(typed ?? address);
+          it.currentTarget.blur();
+        }}
+      />
+    </label>
+  );
+}
+
+function More({ items, close }: { items: [keyof typeof icons, string, () => void][]; close: () => void }) {
+  const keys = useMenuKeys<HTMLDivElement>(true);
+  return (
+    <>
+      <div className="veil" style={{ position: "fixed", inset: 0, zIndex: 4 }} onClick={close} />
+      <div
+        {...keys} className="glass pop tr on" role="menu" aria-label="More"
+        style={{ position: "absolute", top: 72, right: 8, width: 236, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
+      >
+        {items.map(([icon, name, does]) => <MenuItem key={name} icon={icon} name={name} pick={() => { close(); does(); }} />)}
+      </div>
+    </>
+  );
+}
+
+/** What is said under the page, and what can be done about it. The first that holds counts. */
+function Bar({ at, browser, leaf }: { at: Conversation; browser: Browser; leaf: Leaf | null }) {
+  const it = barOf(at, browser, leaf);
+  if (!it) return null;
+  return (
+    <div className={`wbar ${it.isNeed ? "need" : ""}`} role="status">
+      {it.icon === "spin" ? <Icon of="SPIN" /> : it.icon && <Ui of={it.icon} size={15} color="var(--need)" />}
+      <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{it.says}</span>
+      {it.acts.map(([name, does]) => <button key={name} type="button" className="ch sml" onClick={does}>{name}</button>)}
+    </div>
+  );
+}
+
+interface Said {
+  icon?: keyof typeof icons | "spin";
+  says: string;
+  isNeed?: boolean;
+  acts: [string, () => void][];
+}
+
+function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | null {
+  const { tab } = leaf ?? {};
+  if (leaf?.wish) {
+    return { icon: "hand", says: spelled(leaf.wish), isNeed: true, acts: [["No", () => browser.refuse(leaf)], ["Take over", () => browser.take(leaf)]] };
+  }
+  if (leaf && tab && !leaf.isShared) return { says: "Only you see this tab", acts: [["Share with Servo", () => browser.share(leaf)]] };
+  if (leaf && tab?.holder === "owner") {
+    return { icon: "hand", says: "You have it. Servo waits, and doesn’t see the page", isNeed: true, acts: [["Give back", () => browser.giveBack(leaf)]] };
+  }
+  if (tab?.asksOwner) return { icon: "clock", says: "Servo waits for your answer", acts: [] };
+  if (leaf?.blocked.length) return { says: `This page may not load from ${spelled(leaf.blocked[0]!)}, and could send there what it shows`, acts: [["Allow", () => void browser.lets(leaf)]] };
+  if (leaf && tab?.did) {
+    return { ...(at.isWorking ? { icon: "spin" as const } : {}), says: `Servo ${spelled(tab.did).replace(/^\w/, (it) => it.toLowerCase()).replace(/"([^"]*)"/g, "“$1”")}`, acts: [["Take over", () => browser.take(leaf)]] };
+  }
+  if (browser.waitsForReload) return { says: "Servo can use the browser here once the session has read its settings again", acts: [["Reload", () => at.run("reload")]] };
+  return null;
+}
+
+/** The place of the page. Its view lies over the app, so it goes away while something else is to be seen there. */
+function Page({ browser, leaf, isInView }: { browser: Browser; leaf: Leaf | null; isInView: boolean }) {
+  const own = useRef<HTMLDivElement>(null);
+  const [picture, setPicture] = useState<string | null>(null);
+  const hasPage = !!leaf?.view && !!leaf.address && !leaf.hasCrashed && !leaf.problem;
+  const view = leaf?.view ?? null;
+
+  useLayoutEffect(() => {
+    if (!leaf || !view) return;
+    const div = own.current!;
+    let last = "";
+    let isCovered = false;
+    // A view that is hidden can't be drawn, so it goes away only once its picture is there.
+    let isHeld = false;
+    let hold = 0;
+    const lets = () => {
+      window.clearTimeout(hold);
+      isHeld = false;
+      look();
+    };
+    const look = () => {
+      const { left: x, top: y, width, height } = div.getBoundingClientRect();
+      const covers = isInView && hasPage && isUnder(div, x, y, width, height);
+      if (covers && !isCovered && leaf.tab) {
+        isHeld = true;
+        hold = window.setTimeout(lets, PICTURE_WITHIN);
+        void leaf.tab.picture().then((it) => isCovered && setPicture(it), () => {}).then(() => isHeld && lets());
+      }
+      if (!covers && isCovered) setPicture(null);
+      isCovered = covers;
+      const place = { x, y, width, height, is_shown: isInView && hasPage && (!covers || isHeld) && width > 0 && height > 0 };
+      const now = JSON.stringify(place);
+      if (now !== last) browser.place(leaf, place);
+      last = now;
+    };
+    let until = 0;
+    let frame = 0;
+    const follows = () => {
+      look();
+      frame = performance.now() < until ? requestAnimationFrame(follows) : 0;
+    };
+    const stirs = () => {
+      until = performance.now() + MOVES_FOR;
+      if (!frame) frame = requestAnimationFrame(follows);
+    };
+    stirs();
+    const sizes = new ResizeObserver(stirs);
+    sizes.observe(div);
+    // What opens over it, such as a menu or a dialog, is added to the page or changes a class.
+    const changes = new MutationObserver(stirs);
+    changes.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "open", "style"] });
+    window.addEventListener("resize", stirs);
+    return () => {
+      isCovered = isHeld = false;
+      window.clearTimeout(hold);
+      cancelAnimationFrame(frame);
+      sizes.disconnect();
+      changes.disconnect();
+      window.removeEventListener("resize", stirs);
+      browser.place(leaf, { x: 0, y: 0, width: 800, height: 600, is_shown: false });
+      setPicture(null);
+    };
+  }, [browser, leaf, view, hasPage, isInView]);
+
+  return (
+    <div ref={own} className="scroll wscr">
+      {hasPage ? picture && <img src={picture} alt="" />
+      : leaf?.hasCrashed ? <Says text="This page crashed" act="Load it again" press={() => void browser.steps("reload")} />
+      : leaf?.problem ? <Says text={spelled(leaf.problem)} {...(leaf.address ? { act: "Try again", press: () => void browser.goes(leaf.address) } : {})} />
+      : leaf?.was ? <Says text={`${spelled(leaf.was)} was closed when Servo started again`} act="Open it again" press={() => void browser.steps("reload")} />
+      : <Start browser={browser} />}
+    </div>
+  );
+}
+
+/** Whether something else is in front of any of five spots in it. */
+function isUnder(div: HTMLElement, x: number, y: number, width: number, height: number): boolean {
+  const spots = [[0.5, 0.5], [0.04, 0.04], [0.96, 0.04], [0.04, 0.96], [0.96, 0.96]] as const;
+  return spots.some(([right, down]) => {
+    const top = document.elementFromPoint(x + width * right, y + height * down);
+    return !!top && !div.contains(top);
+  });
+}
+
+const Says = ({ text, act, press }: { text: string; act?: string; press?: () => void }) => (
+  <div className="wsays">
+    <p>{text}</p>
+    {act && <button type="button" className="ch sml" onClick={press}>{act}</button>}
+  </div>
+);
+
+/** What there is to open. */
+function Start({ browser }: { browser: Browser }) {
+  const { ports, known } = browser.sites;
+  const lists: [string, { icon: keyof typeof icons; name: string; note: string }[]][] = [
+    ["Running in this session", ports.map((it) => ({ icon: "server", name: `localhost:${it.port}`, note: spelled(it.job) }))],
+    ["Allowed in this project", known.map((it) => ({ icon: "globe", name: it, note: "" }))],
+  ];
+  return (
+    <div className="wnew">
+      {lists.map(([head, rows]) => rows.length > 0 && (
+        <div key={head}>
+          <h3 className="mh">{head}</h3>
+          {rows.map(({ icon, name, note }) => (
+            <button key={name} type="button" className="lrow" onClick={() => void browser.goes(name)}>
+              <Ui of={icon} size={16} color={icon === "server" ? "var(--c7)" : "var(--dim)"} />
+              <span className="lnm">{name}</span><span className="cut lds">{note}</span>
+            </button>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}

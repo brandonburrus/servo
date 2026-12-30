@@ -15,6 +15,9 @@ export interface Scene {
   queue?: Servo.QueuedInput[];
   cost?: number;
   full?: number;
+  ports?: Servo.ServedPort[];
+  sites?: Servo.SiteGrants;
+  waitsForReload?: boolean;
 }
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -272,6 +275,19 @@ export const SCENES: Record<string, Scene> = {
       }),
       reply("Each key now gets 100 requests a minute. A call over the limit is answered with `429` and says in `Retry-After` how long to wait."),
       end(64_000),
+    ],
+  },
+  /** For the browser, with a page that whoever draws it serves. */
+  page: {
+    session: "deps", cost: 0.62e12, full: 18,
+    ports: [{ port: 5173, job: "npm run dev", pid: 7 }],
+    sites: { project: ["staging.northwind.example", "docs.northwind.example"] },
+    blocks: [
+      user("Make the billing page easier to read, and open it so I can look."),
+      thought(5200, "What is due comes first."),
+      block("agent", { agent: "x", markdown: "" }, { folds: true, counts: { commands: 6, jobs: 1 }, text: "Ran 6 commands" }),
+      reply("It’s open beside us. What is due comes first now, then every invoice in one table. I clicked through it and found no errors."),
+      end(101_000),
     ],
   },
   thinking: {

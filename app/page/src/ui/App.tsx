@@ -82,7 +82,10 @@ export function App({ desk, place, looks, shellAnswered }: {
       new: () => place.newHere(), folder: () => void place.chooseFolder(), back: () => place.move(-1),
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
       stop: () => place.conversation?.stop(), sidebar: () => shut((it) => !it), panel: () => panelIs(!place.conversation?.isPanelOpen),
-      changes: () => panelIs(true),
+      changes: () => {
+        place.conversation?.showTab("Changes");
+        panelIs(true);
+      },
       search: () => setFinding((it) => !it), sessions: () => place.openAll(),
       settings: () => desk.takeSettings(),
       terminal: () => desk.toggleTerminal(), active: () => {

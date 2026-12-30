@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import { Views } from "./browser/views";
 import { Conversation } from "./conversation";
 import type { Host, StoreFile } from "./host";
 import type { Detail } from "./rows";
@@ -40,6 +41,8 @@ export class Desk extends Store implements Listener {
   readonly server: Server;
   /** What the owner does with sessions beside working in them. */
   readonly manage: Manage;
+  /** The browser of the app, where it has one. */
+  readonly views: Views | null;
   lists: Lists = { waiting: [], pinned: [], groups: [], sections: [] };
   /** Whether what the app kept is read. */
   isRead = false;
@@ -72,6 +75,7 @@ export class Desk extends Store implements Listener {
     this.server = new Server(host);
     this.server.listener = this;
     this.manage = new Manage(this);
+    this.views = host.chromium ? new Views(host.chromium, () => this.server) : null;
   }
 
   async start() {
@@ -361,6 +365,7 @@ export class Desk extends Store implements Listener {
   drops(id: string) {
     this.rows.delete(id);
     const it = this.conversations.get(id);
+    it?.browser?.end();
     this.conversations.delete(id);
     this.recent = this.recent.filter((one) => one !== it);
     this.keepDraft(id, "");
@@ -519,7 +524,7 @@ export class Desk extends Store implements Listener {
     this.sees(it);
     it.closeIfIdle();
     const left = this.recent.filter(
-      (one) => one.viewers === 0 && one.stage.is !== "open" && one.stage.is !== "opening" && !one.holdsFiles,
+      (one) => one.viewers === 0 && one.stage.is !== "open" && one.stage.is !== "opening" && !one.holdsFiles && !one.browser?.leaves.length,
     );
     for (const old of left.slice(0, -MOST_KEPT)) {
       this.recent = this.recent.filter((one) => one !== old);
@@ -588,6 +593,9 @@ export class Desk extends Store implements Listener {
           this.workspaces = it.workspaces;
           this.regroup();
         });
+      case "browser.refused":
+        for (const it of this.conversations.values()) it.browser?.wasRefused(params as Servo.BrowserRefused);
+        return;
       // The app asks for none of the others yet.
       default:
     }

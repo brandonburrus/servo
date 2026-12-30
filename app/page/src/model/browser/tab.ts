@@ -10,7 +10,7 @@ export type Question =
   | { kind: "eval"; address: string; script: string }
   | { kind: "upload"; address: string; files: string[] };
 /** What came of it. `once` holds for this tab until it leaves the site. */
-export type Answer = { allow: true; once?: boolean } | { allow: false; reason: string };
+export type Answer = { allow: true; once?: boolean; files?: string[] } | { allow: false; reason: string };
 
 /** What this session's browser may do. The session's host knows it, and the owner decides it. */
 export interface Rules {
@@ -18,6 +18,10 @@ export interface Rules {
   isOwn(address: string): boolean;
   isAllowed(address: string): boolean;
   ask(question: Question): Promise<Answer>;
+  /** Whether the pages of `address` are kept apart from what this tab shows. */
+  isElsewhere?(address: string): boolean;
+  /** A way to a new view, when they are. The old view is gone then. */
+  elsewhere?(address: string): Promise<Wire | null>;
 }
 
 /** The step was not done, with what the model is told. */
@@ -61,7 +65,7 @@ const cut = (text: string, most: number) => (text.length > most ? `${text.slice(
 
 /** One tab of the browser, which the model drives and the owner sees. */
 export class Tab {
-  readonly cdp: Cdp;
+  cdp: Cdp;
   address = "";
   title = "";
   isLoading = false;
@@ -91,6 +95,40 @@ export class Tab {
 
   constructor(wire: Wire, private readonly rules: Rules, private readonly changed: () => void = () => {}) {
     this.cdp = new Cdp(wire);
+  }
+
+  /** Go on in another view, with nothing of the old one but what was recorded. */
+  private async moveTo(wire: Wire) {
+    this.cdp.end();
+    this.cdp = new Cdp(wire);
+    this.dialog = null;
+    this.frames.clear();
+    this.worlds.clear();
+    this.refs.clear();
+    this.named.clear();
+    this.pending.clear();
+    await this.start();
+  }
+
+  /** Go to `address`, in another view when it needs one. It answers what went wrong. */
+  private async goes(address: string): Promise<string | undefined> {
+    const before = this.moving;
+    const wire = await this.rules.elsewhere?.(address);
+    if (wire) await this.moveTo(wire);
+    const wrong = await this.cdp.send("Page.navigate", { url: address }).then((it) => it.errorText as string | undefined, (error) => {
+      if (this.moving === before) throw error;
+      return undefined;
+    });
+    // It was sent on to a page that is in another view.
+    return this.moving !== before && this.moving ? this.moving : wrong;
+  }
+  /** A page leads to one that needs another view, and that is being opened. */
+  private moving: Promise<string | undefined> | null = null;
+
+  /** The owner sends it somewhere. */
+  async visit(address: string): Promise<string | undefined> {
+    this.take();
+    return this.goes(address);
   }
 
   async start() {
@@ -144,10 +182,12 @@ export class Tab {
   private loads(it: boolean) {
     this.isLoading = it;
     this.changed();
+    if (!it) void this.looksAround().catch(() => {});
   }
 
-  private moved({ id, url, urlFragment = "", isWithin }: Told) {
-    const address = url + urlFragment;
+  private moved({ id, url, urlFragment = "", unreachableUrl, isWithin }: Told) {
+    // What Chromium shows for a page that did not open has an address of its own.
+    const address = unreachableUrl || url + urlFragment;
     this.frames.set(id, { id, address });
     if (id !== this.main) return;
     if (this.once && siteOf(address) !== this.once) this.once = "";
@@ -203,12 +243,21 @@ export class Tab {
 
   /** The tab is about to go somewhere. The owner goes anywhere, and the model where it may. */
   private async leaves({ requestId, request, frameId }: Told) {
-    const go = () => this.cdp.send("Fetch.continueRequest", { requestId });
-    if (frameId !== this.main || this.holder === "owner") return go();
-    const refused = await this.asks(request.url);
-    if (refused === null) return go();
-    this.refusal = refused;
-    await this.cdp.send("Fetch.failRequest", { requestId, errorReason: "Aborted" });
+    const { cdp } = this;
+    const go = () => cdp.send("Fetch.continueRequest", { requestId });
+    if (frameId !== this.main) return go();
+    const refused = this.holder === "owner" ? null : await this.asks(request.url);
+    if (refused !== null) {
+      this.refusal = refused;
+      this.say(`Stayed here, and not at ${siteOf(request.url) || "another page"}`);
+    } else if (!this.rules.isElsewhere?.(request.url)) return go();
+    const stops = cdp.send("Fetch.failRequest", { requestId, errorReason: "Aborted" });
+    if (refused !== null) return stops;
+    const mine = stops.then(() => this.goes(request.url)).finally(() => {
+      if (this.moving === mine) this.moving = null;
+    });
+    this.moving = mine;
+    await mine;
   }
   private refusal = "";
 
@@ -311,7 +360,7 @@ export class Tab {
     const until = Date.now() + PATIENCE;
     for (;;) {
       this.refusal = "";
-      const { errorText } = await this.cdp.send("Page.navigate", { url: address }).catch((error) => {
+      const errorText = await this.goes(address).catch((error) => {
         throw new Failed(error.message);
       });
       if (this.refusal) throw new Failed(this.refusal);
@@ -348,6 +397,38 @@ export class Tab {
       await this.cdp.send("Page.navigateToHistoryEntry", { entryId: entry.id });
       await started;
     }, isStopped);
+  }
+
+  /** The owner's own way back, forward, or to the same page again. */
+  async walk(to: "back" | "forward" | "reload") {
+    if (to === "reload") return void (await this.cdp.send("Page.reload"));
+    const { currentIndex, entries } = await this.cdp.send("Page.getNavigationHistory");
+    const entry = entries[currentIndex + (to === "back" ? -1 : 1)];
+    if (!entry || !siteOf(entry.url)) return;
+    this.take();
+    await this.cdp.send("Page.navigateToHistoryEntry", { entryId: entry.id });
+  }
+  /** Where the owner can go from here. */
+  ways = { back: false, forward: false };
+  private async looksAround() {
+    const { currentIndex, entries } = await this.cdp.send("Page.getNavigationHistory");
+    this.title = entries[currentIndex]?.title ?? "";
+    this.ways = { back: !!siteOf(entries[currentIndex - 1]?.url ?? ""), forward: currentIndex < entries.length - 1 };
+    this.changed();
+  }
+
+  /** Forget the cookies, sign-ins, and all else that sites left in the profile of this tab. */
+  async forget() {
+    await this.cdp.send("Network.clearBrowserCookies");
+    await this.cdp.send("Network.clearBrowserCache");
+    const origins = [...new Set([...this.frames.values()].map((it) => it.address).filter(siteOf).map((it) => new URL(it).origin))];
+    await Promise.all(origins.map((origin) => this.cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" }).catch(() => {})));
+  }
+
+  /** The page as it looks now, as the address of a picture. */
+  async picture(): Promise<string> {
+    const { data } = await this.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 80 });
+    return `data:image/jpeg;base64,${data}`;
   }
 
   /** The page moves, or it turns out that it does not. */
@@ -389,16 +470,14 @@ export class Tab {
     return parts.filter(Boolean).join("\n");
   }
 
-  private say(did: string) {
+  say(did: string) {
     this.did = did;
     this.changed();
   }
 
   /** The title as it is now. What tells of a change comes late. */
-  private async titled() {
-    const { currentIndex, entries } = await this.cdp.send("Page.getNavigationHistory");
-    this.title = entries[currentIndex]?.title ?? "";
-    this.changed();
+  private titled() {
+    return this.looksAround();
   }
 
   /** Wait until the page has done what follows from a step: loading, asking its server, and drawing it. */
@@ -406,7 +485,7 @@ export class Tab {
     const until = Date.now() + PATIENCE;
     await sleep(QUIET / 2);
     while (Date.now() < until && !isStopped()) {
-      const waits = this.isAsking > 0 || (this.isLoading && !wasLoading) || [...this.pending].some((it) => !own.has(it));
+      const waits = this.isAsking > 0 || !!this.moving || (this.isLoading && !wasLoading) || [...this.pending].some((it) => !own.has(it));
       if (this.dialog || (this.holder as string) === "owner") return;
       if (!waits) {
         const quiet = await Promise.race([this.inside<number>(this.main, "quiet").catch(() => 0), sleep(1000).then(() => QUIET)]);
@@ -577,7 +656,7 @@ export class Tab {
     if (!(await this.inside<boolean>("", "isFileField", own))) throw new Failed(`${nameOf(row)} takes no files.`);
     const answer = await this.rules.ask({ kind: "upload", address: this.address, files });
     if (!answer.allow) throw new Failed(answer.reason);
-    await this.cdp.send("DOM.setFileInputFiles", { backendNodeId: row.node, files });
+    await this.cdp.send("DOM.setFileInputFiles", { backendNodeId: row.node, files: answer.files ?? files });
   }
 
   private async eval(script: string): Promise<string> {
@@ -605,7 +684,7 @@ export class Tab {
     }, () => false);
   }
 
-  private async size(size: [number, number] | null): Promise<string> {
+  async size(size: [number, number] | null): Promise<string> {
     if (!size) await this.cdp.send("Emulation.clearDeviceMetricsOverride");
     else {
       const [width, height] = size;

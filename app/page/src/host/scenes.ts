@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import type { Host, StoreFile } from "../model/host";
+import type { Chromium } from "../model/browser/views";
 import type { Look, LookChange } from "../model/look";
 import { changes } from "./scene-changes";
 import { files } from "./scene-files";
@@ -22,6 +23,9 @@ export class SceneHost implements Host {
   private heard: (lines: string[]) => void = () => {};
   private readonly at = new URLSearchParams(location.search);
   private readonly scene: Scene;
+
+  /** Whoever draws the scene can lend a browser. */
+  readonly chromium = (window as { chromium?: Chromium }).chromium!;
 
   constructor() {
     // A test can say anything that `servo rpc` could.
@@ -84,6 +88,8 @@ export class SceneHost implements Host {
         return { models: MODELS.providers.find((it) => it.name === params.name)?.models ?? [] } satisfies Servo.ProviderChecked;
       case "providers.set_key": return { models: [] } satisfies Servo.ProviderChecked;
       case "providers.reviewers": return REVIEWERS;
+      case "browser.proxy": return { address: "127.0.0.1:9", password: "p", profile: "scene" } satisfies Servo.BrowserAdmitted;
+      case "session.browser.offer": return { waits_for_reload: !!this.scene.waitsForReload } satisfies Servo.BrowserOffered;
       case "session.permission.covers": return { covers: true };
       default: {
         const name = method.replace(/^session\./, "");
@@ -112,7 +118,8 @@ export class SceneHost implements Host {
         name: "anthropic/claude-opus-5-6",
         reasoning: { effort: "high", supported: ["low", "medium", "high", "xhigh", "max"] },
       },
-      permissions: { files_enforced: false, mode: "auto", mode_source: "default" },
+      permissions: { files_enforced: false, mode: "auto", mode_source: "default", ...(scene.sites ? { sites: scene.sites } : {}) },
+      ...(scene.ports ? { ports: scene.ports } : {}),
       session: { id: scene.session, branch: row?.branch ?? null },
     } satisfies Servo.State);
     const { later } = scene;
