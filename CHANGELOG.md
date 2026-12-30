@@ -24,7 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Suggestions for your project.** With reflection on, a lesson that everybody in the project needs
   becomes a suggested line for its instructions, such as `AGENTS.md`. "Never push to main" becomes a
   suggested rule that denies the command. In `/reflect`, you accept, edit, or decline each one.
-  Nothing in the project changes before you accept.
+  Nothing in the project changes before you accept. The setting `reflection.changes` limits what it
+  suggests.
 
 ### Changed
 
