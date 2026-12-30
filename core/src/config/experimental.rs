@@ -30,7 +30,6 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["app"],
     &["browser", "sites"],
     &["browser"],
-    &["memory", "remind"],
     &["reflection", "changes"],
 ];
 

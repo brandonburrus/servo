@@ -127,7 +127,7 @@ LONG_USD = 0.2
 
 # The reminder comes after eight requests, which only the long ones get to.
 SHORT = frozenset({"off", "on"})
-GUARD = frozenset({"on", "reminded"})
+GUARD = frozenset({"on", "unreminded"})
 
 
 def _notes(outcome: Outcome) -> int:
@@ -345,7 +345,7 @@ SUITE = Suite(
     (
         Arm("off", {"memory": {"disabled": True}}),
         Arm("on"),
-        Arm("reminded", {"experimental": {"memory": {"remind": True}}}),
+        Arm("unreminded", {"memory": {"remind": False}}),
     ),
     repeats=5,
 )

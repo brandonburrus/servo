@@ -53,8 +53,9 @@ The [permission modes](/docs/use/permissions/) don't ask about `memory`. To be a
 
 ## What a session starts with
 
-A new session gets one line for each note before your first message, in the words of nobody it has to obey. The
-text says that notes may be out of date, are not a request, and allow nothing. A resumed session is
+A new session gets one line for each note before your first message. The model is told to follow a note that bears on
+the task, unless you or the project now say otherwise. It also reads that a note may be out of date, is not a
+request, and can't permit anything. A resumed session is
 not given it twice, and one whose conversation was compacted gets the current list again.
 
 The list has room for 8 KiB. When there is more, Servo fills it in this order:
@@ -66,6 +67,18 @@ The list has room for 8 KiB. When there is more, Servo fills it in this order:
 
 About 800 bytes go to notes that would be left out otherwise: those saved in the last 14 days, then those that were
 listed longest ago. The last line says how many are missing, and `memory search` finds them.
+
+## The reminder to save
+
+What you say in passing is easy to miss while the model works on something else. So Servo asks it to look back at the
+session, and to save what is worth keeping:
+
+- The reminder comes with your next message once the model has been asked 8 times without saving anything.
+- It comes at most twice in a session.
+- You don't see it in the conversation, only what is saved because of it.
+- Agents, automations, and sessions with `--no-session` get none.
+
+Set `memory.remind` to `false` to turn it off.
 
 ## In the conversation
 
@@ -111,6 +124,7 @@ included, and change nothing there. Without a sandbox, a command can change thes
 | Key | Type | Default | Set in | Meaning |
 |---|---|---|---|---|
 | `memory.approve` | string | `none` | Your config only | Whose changes wait until you approve them in `/memory`: `none`, `model`, `reflection` for those learned from a [finished session](/reference/built-in-plugins/reflection/), or `both`. |
+| `memory.remind` | boolean | `true` | Your config only | [Remind the model to save](#the-reminder-to-save) in a long session. |
 | `memory.disabled` | boolean | `false` | Your config only | Turn the plugin off. The files stay. |
 
 ## Related

@@ -46,7 +46,10 @@ pub use shell::{Listed, Memories};
 pub const ID: &str = "memory";
 
 /// What only the owner decides: a project could otherwise turn approval off.
-const NARROW: &[NarrowRule] = &[NarrowRule::user_only("approve")];
+const NARROW: &[NarrowRule] = &[
+    NarrowRule::user_only("approve"),
+    NarrowRule::user_only("remind"),
+];
 
 /// The plugin handle for the composition root.
 #[must_use]

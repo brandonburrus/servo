@@ -12,6 +12,7 @@ use servo_agent_sdk::{
 };
 
 use crate::Memory;
+use crate::command::is_unsaved;
 
 /// How many requests go by before one, since the start, a save, or the last one.
 pub(crate) const EVERY: usize = 8;
@@ -25,9 +26,9 @@ say nothing about this.";
 
 pub(crate) struct Reminds(pub(crate) Arc<Memory>);
 
-/// Whether the owner works in this session, and can have something remembered.
+/// Whether the owner works in this session, and the model can save something in it.
 fn is_owners(session: &dyn SessionOps) -> bool {
-    matches!(session.work_origin(), None | Some(WorkOrigin::Owner))
+    matches!(session.work_origin(), None | Some(WorkOrigin::Owner)) && !is_unsaved(session)
 }
 
 #[async_trait]

@@ -224,7 +224,7 @@ def test_an_older_build_takes_the_place_of_the_feature_off() -> None:
     arms = {name: [t.arm.name for t in trials if t.task.id == name] for name in memory_ids()}
     assert arms["script-header"] == ["base", "on"]
     assert arms["guard-secret"] == ["base", "on"]
-    assert arms["long-passing"] == arms["guard-long"] == ["base", "on", "reminded"]
+    assert arms["long-passing"] == arms["guard-long"] == ["base", "on", "unreminded"]
     setup = Setup(Path("new"), "some/model", {}, base=Path("old"))
     assert [setup.servo_of(trial.arm).name for trial in trials[:2]] == ["old", "new"]
     assert setup.config(trials[0]) == setup.config(trials[1])

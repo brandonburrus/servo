@@ -187,9 +187,9 @@ In every project:
 
 ### The reminder to save
 
-An experiment, off unless `experimental.memory.remind` is `true`. With a message of the owner that comes after 8 requests to the model since the start, a save, or the
+On unless the user-only `memory.remind` is `false`. With a message of the owner that comes after 8 requests to the model since the start, a save, or the
 last reminder, Servo adds a note of its own: look back at the session, and save what the user said or what was found out and is not saved yet. It comes at most twice in a
-session, and never in a turn that is not the owner's. The longer tasks of the [memory evals](quality.md) measure it, with what it saves for nothing.
+session, and never in a turn that is not the owner's or a session that is not saved. The longer tasks of the [memory evals](quality.md) measure it, with what it saves for nothing.
 
 ### Which notes are listed
 
@@ -225,11 +225,12 @@ The points, the 60 days, and the two shares of the room are first guesses, to be
 
 ```jsonc
 "memory": {
-  "approve": "none"   // or "model", "reflection", "both"
+  "approve": "none",  // or "model", "reflection", "both"
+  "remind": true      // the reminder to save
 }
 ```
 
-Both this and `memory.disabled` are user-only. A project can set nothing here.
+These and `memory.disabled` are user-only. A project can set nothing here.
 
 `approve` says whose changes wait for the owner:
 

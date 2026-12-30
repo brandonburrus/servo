@@ -29,7 +29,7 @@ impl Approve {
 }
 
 /// The settings as written.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Raw {
@@ -38,8 +38,17 @@ pub(crate) struct Raw {
     /// session, or `both`. Some of reflection's always wait. Only your own config can set it.
     pub(crate) approve: Approve,
     /// Whether the model is reminded to save, at most twice in a session, when it has worked
-    /// for a while and saved nothing.
+    /// for a while and saved nothing. Only your own config can set it.
     pub(crate) remind: bool,
+}
+
+impl Default for Raw {
+    fn default() -> Self {
+        Self {
+            approve: Approve::default(),
+            remind: true,
+        }
+    }
 }
 
 impl Raw {

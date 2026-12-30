@@ -136,7 +136,6 @@ fn a_long_session_is_reminded_twice() {
     work.configure(&json!({
         "sandbox": {"mode": "none"},
         "session": {"auto_title": false},
-        "experimental": {"memory": {"remind": true}},
     }));
     let reminder = "Look back at this session";
     let eight = || {
@@ -155,4 +154,14 @@ fn a_long_session_is_reminded_twice() {
         told_of.push(model.requests()[0].to_string().matches(reminder).count());
     }
     assert_eq!(told_of, [0, 1, 2, 2]);
+
+    // What is not saved leaves nothing behind, so there is nothing to remind of.
+    let model = eight();
+    work.succeeds(&model, &["run", "--no-session", "work"]);
+    assert!(
+        model
+            .requests()
+            .iter()
+            .all(|request| !request.to_string().contains(reminder))
+    );
 }

@@ -1213,6 +1213,11 @@
           "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
           "minimum": 0,
           "type": "integer"
+        },
+        "remind": {
+          "default": true,
+          "description": "Whether the model is reminded to save, at most twice in a session, when it has worked for a while and saved nothing. Only your own config can set it.",
+          "type": "boolean"
         }
       },
       "type": "object"
