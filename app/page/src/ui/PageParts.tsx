@@ -1,10 +1,11 @@
 import type * as Servo from "servo-protocol";
 import { Fragment, type ReactNode, createContext, useContext, useMemo, useState } from "react";
 import { colored } from "../model/colors";
-import { Diff } from "../model/diff";
+import { Diff, languageOf } from "../model/diff";
 import { destination } from "../model/rich";
 import { output, spelled } from "../model/seen";
 import { Icon } from "./icons";
+import { Lines } from "./Lines";
 import { Grow } from "./Parts";
 import { OpenLink, Rich } from "./Rich";
 
@@ -51,18 +52,10 @@ function Code({ text, language, line, isNumbered = false }: { text: string; lang
 }
 
 function Changed({ part }: { part: Servo.PagePartDiff }) {
-  const { diff } = part;
-  const rows = useMemo(() => (diff.kind === "hunks" ? new Diff(diff.hunks, part.path.split(".").at(-1) ?? null).rows(1) : []), [diff, part.path]);
-  if (diff.kind !== "hunks")
-    return <p className="pnote">{diff.kind === "binary" ? "It isn't text, so there are no lines to show." : "Its lines can't be shown here."}</p>;
-  return (
-    <div className="pcode scroll" tabIndex={0}>
-      {rows.map((it, at) =>
-        it.kind === "line" ? (
-          <div key={at} className={it.line.side}><i>{it.line.n}</i><span>{spelled(it.line.text)}{"\n"}</span></div>
-        ) : it.kind === "gap" ? <div key={at} className="gap"><i>…</i><span>{spelled(it.name)}{"\n"}</span></div> : null)}
-    </div>
-  );
+  const { diff, path } = part;
+  const lines = useMemo(() => (diff.kind === "hunks" ? new Diff(diff.hunks, languageOf(path)) : null), [diff, path]);
+  if (!lines) return <p className="pnote">{diff.kind === "binary" ? "It isn't text, so there are no lines to show." : "Its lines can't be shown here."}</p>;
+  return <Lines diff={lines} columns={1} most={360} label={`The lines of ${path}`} />;
 }
 
 export const Counts = ({ counts }: { counts: Servo.LineCounts | null | undefined }) =>
