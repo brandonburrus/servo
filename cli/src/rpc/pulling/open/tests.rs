@@ -261,7 +261,7 @@ async fn why_there_is_none_is_said() {
     let pulling = Pulling::default();
     let said = pulling.open(&slow, &hide(), false).await;
     assert_eq!(said.why, Some(NoPulls::Failed));
-    assert_eq!(said.reason.as_deref(), Some("timed out"));
+    assert_eq!(said.reason.as_deref(), Some("GitHub didn't answer in time"));
     let odd = Said::new(json!({"repository": {"pullRequests": 3}}));
     let said = Pulling::default().open(&odd, &hide(), false).await;
     assert_eq!(said.why, Some(NoPulls::Failed));

@@ -129,7 +129,7 @@ async fn a_failure_is_told_by_its_kind() {
             Problem::RateLimit,
         ),
         ((429, none(), none()), Problem::RateLimit),
-        ((502, none(), none()), Problem::Unreachable),
+        ((502, none(), none()), Problem::Status(502)),
     ] {
         let shown = format!("{says:?}");
         let server = Server::start(move |_| says.clone()).await;
@@ -147,7 +147,14 @@ async fn graphql_says_in_a_good_answer_what_went_wrong() {
         ("NOT_FOUND", Problem::NoSuch),
         ("FORBIDDEN", Problem::NoSuch),
         ("RATE_LIMITED", Problem::RateLimit),
-        ("OTHER", Problem::Unreachable),
+        (
+            "RESOURCE_LIMITS_EXCEEDED",
+            Problem::Failed("RESOURCE_LIMITS_EXCEEDED".to_owned()),
+        ),
+        (
+            "ghu_1: said somebody",
+            Problem::Failed("without a name".to_owned()),
+        ),
     ] {
         let says = json!({"data": null, "errors": [{"type": kind}]}).to_string();
         let server = Server::start(move |_| json_of(&says)).await;
@@ -173,7 +180,7 @@ async fn the_token_goes_to_no_other_server() {
     assert!(!got[0].headers.contains("authorization"), "{got:?}");
 
     let said = api.ask("ghu_a", Asked::Get("user"), SOON).await;
-    assert_eq!(said, Err(Problem::Unreachable));
+    assert_eq!(said, Err(Problem::Status(302)));
     assert_eq!(other.got().len(), 1);
 }
 

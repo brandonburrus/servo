@@ -24,6 +24,15 @@ const PROBLEM_MAX: u64 = 64 * 1024;
 /// What `gh` exits with when it has no login for a host.
 const NOT_SIGNED_IN: i32 = 4;
 
+/// What `gh` says when nothing came back.
+const CUT_OFF: [&str; 5] = [
+    "error connecting to",
+    "dial tcp",
+    "no such host",
+    "connection re",
+    "timeout",
+];
+
 /// The `gh` program.
 #[derive(Clone, Debug)]
 pub(crate) struct Gh {
@@ -190,7 +199,7 @@ impl Gh {
         let asked = async {
             let mut child = command.spawn().map_err(|error| match error.kind() {
                 std::io::ErrorKind::NotFound => Problem::NotInstalled,
-                _ => Problem::Unreachable,
+                _ => Problem::GhFailed,
             })?;
             let out = child.stdout.take();
             let said = async {
@@ -200,11 +209,12 @@ impl Gh {
                 }
             };
             let (said, problem) = tokio::join!(said, bounded(child.stderr.take(), PROBLEM_MAX));
-            let ended = child.wait().await.map_err(|_| Problem::Unreachable)?;
+            let ended = child.wait().await.map_err(|_| Problem::GhFailed)?;
             match (ended.success(), said) {
                 (true, Some(said)) => Ok(said),
-                (true, None) => Err(Problem::Unreachable),
-                (false, _) => {
+                // It ends badly too when nobody reads on.
+                (_, None) => Err(Problem::Unreadable),
+                (false, Some(_)) => {
                     let problem = problem.unwrap_or_default();
                     let problem = String::from_utf8_lossy(&problem);
                     Err(kind_of(&problem, ended.code(), host))
@@ -296,7 +306,10 @@ fn kind_of(said: &str, code: Option<i32>, host: &str) -> Problem {
     match status {
         // Issues can be turned off, deleted, or behind a sign-in of an organization.
         Some(403 | 404 | 410 | 451) => Problem::NoSuch,
-        _ => Problem::Unreachable,
+        Some(status) => Problem::Status(status),
+        None if said.contains("certificate") => Problem::NotGitHub,
+        None if CUT_OFF.iter().any(|it| said.contains(it)) => Problem::Unreachable,
+        None => Problem::GhFailed,
     }
 }
 

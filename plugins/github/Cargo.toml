@@ -27,7 +27,7 @@ tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "s
 # Tests construct registries and session state with the host-side SDK APIs.
 servo-agent-sdk = { workspace = true, features = ["host"] }
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 
 [lints]
 workspace = true

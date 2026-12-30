@@ -1,5 +1,8 @@
 //! `servo github`: the owner's sign-in to GitHub, from a shell.
 
+use std::io::{self, IsTerminal as _};
+use std::time::Duration;
+
 use servo_agent_core::ConfigOverride;
 use servo_agent_plugin_github::{Account, SignInProblem, Via};
 use servo_agent_sdk::{Role, SecretsSlot};
@@ -29,6 +32,10 @@ pub(crate) fn run(args: GitHubArgs, verb: &Verb, overrides: &[ConfigOverride]) -
                 .map_err(|why| fail(&why))?;
             let copied = runtime.block_on(copied(&entering.code));
             out.text(the_code(&entering.code, entering.url, copied, &ink))?;
+            // Only where somebody sits, and after the code, which the browser may cover.
+            let attended = io::stdin().is_terminal() && io::stdout().is_terminal();
+            let opened = attended && runtime.block_on(opened(entering.url));
+            out.line(waiting(opened, entering.lasts, &ink))?;
             let login = runtime
                 .block_on(account.finish(entering))
                 .map_err(|why| fail(&why))?;
@@ -64,6 +71,30 @@ async fn copied(code: &str) -> bool {
 #[cfg(not(feature = "tui"))]
 async fn copied(_: &str) -> bool {
     false
+}
+
+/// Whether the browser of whoever sits here was opened at `url`.
+#[cfg(feature = "tui")]
+async fn opened(url: &str) -> bool {
+    servo_agent_tui::open_in_browser(url).await.is_ok()
+}
+
+#[cfg(not(feature = "tui"))]
+async fn opened(_: &str) -> bool {
+    false
+}
+
+/// What goes on after the code, which can take as long as the owner likes.
+fn waiting(opened: bool, lasts: Duration, ink: &Ink) -> String {
+    let opened = match opened {
+        true => "Your browser opens the page.\n",
+        false => "",
+    };
+    let minutes = (lasts.as_secs() / 60).max(1);
+    let unit = if minutes == 1 { "minute" } else { "minutes" };
+    let says =
+        format!("{opened}Waiting for GitHub… The code works for {minutes} {unit}. Ctrl+C stops.");
+    ink.paint(Role::Dim, &says)
 }
 
 fn fail(problem: &SignInProblem) -> Fail {
@@ -136,6 +167,21 @@ mod tests {
         );
         let shown = the_code("WDJB-MJHT", "https://github.com/login/device", false, &ink);
         assert!(shown.contains("    WDJB-MJHT\n"), "{shown}");
+    }
+
+    #[test]
+    fn the_command_says_that_it_waits() {
+        let says =
+            |opened, seconds| waiting(opened, Duration::from_secs(seconds), &Ink::plain_text());
+        assert_eq!(
+            says(true, 899),
+            "Your browser opens the page.\nWaiting for GitHub… The code works for 14 minutes. \
+             Ctrl+C stops."
+        );
+        assert_eq!(
+            says(false, 30),
+            "Waiting for GitHub… The code works for 1 minute. Ctrl+C stops."
+        );
     }
 
     #[test]
