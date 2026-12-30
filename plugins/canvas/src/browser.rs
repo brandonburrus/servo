@@ -65,6 +65,10 @@ impl Command for BrowserCommand {
         Audience::Coordinator
     }
 
+    fn available(&self) -> bool {
+        self.0.is_offered()
+    }
+
     /// It changes nothing of the project.
     fn honors_read_only(&self) -> bool {
         true

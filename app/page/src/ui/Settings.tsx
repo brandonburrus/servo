@@ -1,5 +1,5 @@
 import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type Looks, rootOf } from "../model/look";
+import { type Looks, SETTINGS_SOLID, rootOf } from "../model/look";
 import { type Adding, type Choice, type Control, type Group, type Listed, type Numbered, PAGES, numberIn, type PageId, type Row, found, pagesOf } from "../model/pages";
 import { linesOf, wantsSearch } from "../model/listing";
 import type { Settings } from "../model/settings";
@@ -56,8 +56,10 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
   const provider = at.startsWith("provider/") ? at.slice("provider/".length) : null;
   const root = at.startsWith(WORKSPACE) ? at.slice(WORKSPACE.length) : null;
   const page = root === null ? pages.find((it) => it.id === (provider === null ? at : "providers"))! : null;
-  const looked = rootOf(look, isLight);
+  const looked = rootOf({ ...look, solid: SETTINGS_SOLID }, isLight);
   const problem = server.state.is === "failed" ? server.state.problem : settings.problem;
+  // How the app looks is known before anything is drawn.
+  const isWaiting = !settings.isRead && !problem && (isSearch || page?.id !== "look");
 
   const keys = (event: KeyboardEvent) => {
     if (event.key === "Escape" && text) setText("");
@@ -126,7 +128,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
                 <button type="button" className="tx" onClick={() => void (server.state.is === "failed" ? server.start() : settings.read())}>Try again</button>
               </div>
             )}
-            {isSearch ? (
+            {isWaiting ? <Skeleton /> : isSearch ? (
               <>
                 {hasTheme && <Themes at={look.theme} set={(theme) => looks.set({ theme })} />}
                 <Groups groups={found(pages, text)} go={go} {...(hasTheme ? {} : { none: "No setting matches." })} />
@@ -143,6 +145,22 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The shape of a page until Servo has said what is set. It only comes when that takes a moment. */
+function Skeleton() {
+  return (
+    <div className="skel" role="status" aria-label="Loading">
+      {[[150], [190, 130], [120, 170, 140]].map((rows, n) => (
+        <section key={n} aria-hidden>
+          <h3><i style={{ width: 84 }} /></h3>
+          <div className="card2">
+            {rows.map((width) => <div key={width} className="srow"><i style={{ width }} /><i style={{ width: 96, marginLeft: "auto" }} /></div>)}
+          </div>
+        </section>
+      ))}
     </div>
   );
 }

@@ -95,6 +95,32 @@ fn a_project_is_named_hidden_and_shown_again() {
 }
 
 #[test]
+fn a_folder_that_was_opened_can_be_changed_before_a_session_works_in_it() {
+    at_home(
+        "rpc::tests::workspaces::a_folder_that_was_opened_can_be_changed_before_a_session_works_in_it",
+        |root| async move {
+            let root = root.canonicalize().expect("it is there");
+            let project = root.join("added");
+            fs::create_dir(&project).expect("made");
+            let mut other = Other::greeting(&app(&root)).await;
+            let teal = json!({"root": project, "color": "teal"});
+            let refused = other.call("workspaces.set", teal.clone()).await;
+            assert_eq!(code(&refused), "not_found", "{refused}");
+
+            other.call("folders.open", json!({"path": project})).await;
+            let set = other.call("workspaces.set", teal).await;
+            assert_eq!(set["result"], json!({}), "{set}");
+            let named = json!({"root": project, "name": "Mine", "icon": "cog"});
+            let set = other.call("workspaces.set", named).await;
+            assert_eq!(set["result"], json!({}), "{set}");
+            let listed = other.call("workspaces.list", json!({})).await;
+            let row = json!({"root": project, "name": "Mine", "icon": "cog", "color": "teal"});
+            assert_eq!(listed["result"]["workspaces"], json!([row]), "{listed}");
+        },
+    );
+}
+
+#[test]
 fn the_worktrees_of_a_repository_are_one_project() {
     at_home(
         "rpc::tests::workspaces::the_worktrees_of_a_repository_are_one_project",

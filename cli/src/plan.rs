@@ -207,8 +207,32 @@ impl Role {
     /// The commands of `offered` this role hosts. A session with no owner gets none that
     /// only an owner answers, one that no automation started none that are only for a run,
     /// and a read-only one only those that keep to that. One whose prompt was copied gets
-    /// the others as refusals, because its prompt lists them.
-    fn commands(&self, offered: Vec<RegisteredCommand>, read_only: bool) -> Vec<RegisteredCommand> {
+    /// the others as refusals, because its prompt lists them. Those that are not there yet
+    /// are its [`later_commands`](Self::later_commands).
+    fn commands(
+        &self,
+        mut offered: Vec<RegisteredCommand>,
+        read_only: bool,
+    ) -> Vec<RegisteredCommand> {
+        offered.retain(RegisteredCommand::available);
+        self.may_have(offered, read_only)
+    }
+
+    /// Those of `offered` that the session has once they are there. An agent does with what
+    /// it was started with.
+    fn later_commands(
+        &self,
+        offered: &[RegisteredCommand],
+        read_only: bool,
+    ) -> Vec<RegisteredCommand> {
+        if !matches!(self, Self::Top { .. }) {
+            return Vec::new();
+        }
+        let later = offered.iter().filter(|registered| !registered.available());
+        self.may_have(later.cloned().collect(), read_only)
+    }
+
+    fn may_have(&self, offered: Vec<RegisteredCommand>, read_only: bool) -> Vec<RegisteredCommand> {
         // `wake` goes with what it waits for, whatever a list of commands or an older
         // record of a grant says about it.
         let waits = servo_agent_core::has_something_to_wake_on(
@@ -522,6 +546,7 @@ impl SessionPlan {
             role.lists_owner_commands(),
         );
         let run_commands = role.run_commands(&offered, place.read_only);
+        let later_commands = role.later_commands(&offered, place.read_only);
         let commands = role.commands(offered, place.read_only);
         let hosted = names_of(&commands);
         let prompt = redaction.redact_prompt(&role.prompt(prepared, &workspace, &hosted));
@@ -577,6 +602,7 @@ impl SessionPlan {
         )?);
         if let Some(dispatcher) = &dispatcher {
             dispatcher.keep_for_runs(&run_commands);
+            dispatcher.keep_for_later(&later_commands);
         }
         let extra_env = dispatcher
             .as_ref()
@@ -781,6 +807,8 @@ pub(crate) struct Wired {
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) commands: Vec<RegisteredCommand>,
     pub(crate) run_commands: Vec<RegisteredCommand>,
+    /// Those that the session has once they are there.
+    pub(crate) later_commands: Vec<RegisteredCommand>,
     pub(crate) dispatcher: Option<Arc<Dispatcher>>,
     pub(crate) shell: Shell,
     pub(crate) reasoning: servo_agent_core::ReasoningProfile,
@@ -864,6 +892,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         role.lists_owner_commands(),
     );
     let run_commands = role.run_commands(&offered, read_only);
+    let later_commands = role.later_commands(&offered, read_only);
     let commands = role.commands(offered, read_only);
     let hosted = names_of(&commands);
     let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
@@ -886,6 +915,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             .map_err(|error| Error::Other(error.to_string()))?;
             link_program(&fresh).map_err(|fail| Error::Other(fail.message()))?;
             fresh.keep_for_runs(&run_commands);
+            fresh.keep_for_later(&later_commands);
             Some(Arc::new(fresh))
         }
     };
@@ -911,6 +941,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         provider,
         commands,
         run_commands,
+        later_commands,
         dispatcher,
         shell,
         reasoning: prepared.config.reasoning_profile(&prepared.config.model),

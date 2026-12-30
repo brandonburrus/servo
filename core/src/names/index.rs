@@ -15,7 +15,7 @@ use super::Folder;
 /// The most rows an answer has. A list shows a few and scrolls through the rest, and
 /// nobody scrolls through a thousand: a query that matches more is asking to be typed
 /// further.
-const ROWS: usize = 100;
+pub(crate) const ROWS: usize = 100;
 
 /// The most bytes the rows of an answer come to, whatever they say.
 const BYTES: usize = 64 * 1024;
@@ -24,7 +24,7 @@ const BYTES: usize = 64 * 1024;
 /// got before it stopped, which is a bounded cost and a list that is honest about
 /// being the top of a very large tree: a path that is not in it can still be typed
 /// in full.
-const SCAN_LIMIT: usize = 20_000;
+pub(crate) const SCAN_LIMIT: usize = 20_000;
 
 /// How long what was read of a workspace is offered before it is read again.
 const FRESH: Duration = Duration::from_secs(5);
@@ -145,9 +145,15 @@ impl Index {
     /// angle bracket or a line break in its name has no spelling a line could carry
     /// back.
     fn new(paths: impl IntoIterator<Item = (String, bool)>) -> Self {
+        let fits = |path: &str| !path.contains(['"', '<', '>', '\n', '\r']);
+        Self::of(paths.into_iter().filter(|(path, _)| fits(path)))
+    }
+
+    /// An index of `paths`, whatever they are called.
+    pub(crate) fn of(paths: impl IntoIterator<Item = (String, bool)>) -> Self {
         let mut entries: Vec<Entry> = paths
             .into_iter()
-            .filter(|(path, _)| !path.is_empty() && !path.contains(['"', '<', '>', '\n', '\r']))
+            .filter(|(path, _)| !path.is_empty())
             .map(|(path, dir)| {
                 let path = match dir && !path.ends_with('/') {
                     true => format!("{path}/"),
@@ -159,6 +165,33 @@ impl Index {
         entries.sort_by(|a, b| a.path.cmp(&b.path));
         entries.dedup_by(|a, b| a.path == b.path);
         Self { entries }
+    }
+
+    /// Every path, with a `/` after that of a directory.
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().map(|entry| entry.path.as_str())
+    }
+
+    /// The files that `typed` finds: those whose name begins with it, then those whose name
+    /// holds it, then those whose path does. Within each, the shorter name first.
+    pub(crate) fn named(&self, typed: &str) -> Vec<&str> {
+        let query = typed.to_ascii_lowercase();
+        let mut hits: Vec<(u8, usize, usize)> = Vec::new();
+        for (at, entry) in self.entries.iter().enumerate().filter(|(_, it)| !it.dir) {
+            let tier = match entry.name().find(&query) {
+                Some(0) => 0,
+                Some(_) => 1,
+                None if entry.lower.contains(&query) => 2,
+                None => continue,
+            };
+            hits.push((tier, entry.name().len(), at));
+        }
+        hits.sort_unstable();
+        hits.truncate(ROWS);
+        let paths = hits.into_iter();
+        paths
+            .map(|(_, _, at)| self.entries[at].path.as_str())
+            .collect()
     }
 
     /// The paths `typed` asks for, best first.
@@ -211,6 +244,12 @@ impl Index {
 /// something about it. The walk is sorted so that a workspace too large to be read
 /// whole is cut at the same place every time.
 pub(crate) fn scan(folder: &Folder) -> Index {
+    scan_with(folder, false)
+}
+
+/// What [`scan`] finds, and with `hidden` the hidden entries too, all but what git keeps for
+/// itself. Then only git's own rules leave something out.
+pub(crate) fn scan_with(folder: &Folder, hidden: bool) -> Index {
     // Compared as they really are, since either may have a link in it.
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let root = real(&folder.root);
@@ -218,8 +257,14 @@ pub(crate) fn scan(folder: &Folder) -> Index {
     let walk = ignore::WalkBuilder::new(&root)
         .require_git(false)
         .follow_links(false)
+        .hidden(!hidden)
+        .ignore(!hidden)
+        .parents(!hidden)
         .sort_by_file_name(Ord::cmp)
-        .filter_entry(move |entry| !protected.iter().any(|path| entry.path().starts_with(path)))
+        .filter_entry(move |entry| {
+            entry.file_name() != ".git"
+                && !protected.iter().any(|path| entry.path().starts_with(path))
+        })
         .build();
     let mut found = Vec::new();
     for entry in walk.flatten() {
@@ -240,7 +285,10 @@ pub(crate) fn scan(folder: &Folder) -> Index {
             break;
         }
     }
-    Index::new(found)
+    match hidden {
+        true => Index::of(found),
+        false => Index::new(found),
+    }
 }
 
 #[cfg(test)]

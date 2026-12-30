@@ -617,7 +617,8 @@ impl PluginSet {
     ///
     /// An owner-only command is absent when no person is attached to answer its
     /// questions: a surface without an owner can neither run it nor wait on it. One that is
-    /// only for a run of an `automation` is absent anywhere else.
+    /// only for a run of an `automation` is absent anywhere else, and one that cannot be
+    /// used now is absent too.
     #[must_use]
     pub fn index_for(&self, owner: bool, automation: bool) -> Vec<IndexEntry> {
         let mut entries: Vec<(i32, IndexEntry)> = self
@@ -626,7 +627,7 @@ impl PluginSet {
             .iter()
             .filter(|registered| owner || !registered.requires_owner())
             .filter(|registered| automation || !registered.automation_only())
-            .filter(|registered| !registered.spec().unlisted)
+            .filter(|registered| !registered.spec().unlisted && registered.available())
             .map(|registered| {
                 let spec = registered.spec();
                 let summary = spec.one_line_summary();

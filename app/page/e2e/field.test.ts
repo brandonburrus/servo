@@ -57,8 +57,8 @@ test("names a file from the list, by key and by click", () =>
     await app.page.press("Enter");
     await app.gone(".lst.open .lrow");
     expect((await app.field()).text).toMatch(/^Read @notes\.md\s?$/);
-    // The file is shown over the text once it is read, which moves the list up.
-    await app.box(".att");
+    // It turns into its icon and name once it is read.
+    await app.box(`${FIELD} .fm`);
     await app.page.type("and @main");
     await app.click(".lst.open .lrow", "main.ts");
     expect(await app.field()).toMatchObject({ text: expect.stringMatching(/^Read @notes\.md and @src\/main\.ts\s?$/), hasFocus: true });
@@ -98,7 +98,7 @@ test("moves no letter sideways while more is typed", () =>
     }, FIELD, size);
     const all = [
       "AVATAR To, fi ->  yes ", "use `code` now", "``a b`` c", "a **bold** one", "an *old* _one_", "***both*** ~~no~~", "# Title **b**", "## _x_ `d` e",
-      "1. one", "- two", "> three", "```rust", "a*b snake_case", "/help me", "see @notes.md ok",
+      "1. one", "- two", "> three", "```rust", "a*b snake_case", "/help me", "see @notes.md",
     ];
     for (const words of all) {
       await page.press("Control", "a");

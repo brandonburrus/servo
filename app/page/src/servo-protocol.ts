@@ -1001,15 +1001,6 @@ export interface BrowserDone {
   stdout?: string;
 }
 
-/** The answer to an `OfferBrowser`. */
-export interface BrowserOffered {
-  /**
-   * The session was started without one, so the model has the command only once the session
-   * loads its settings again.
-   */
-  waits_for_reload: boolean;
-}
-
 export type BrowserRefusal =
   /** It is not on the list of the profile. */
   | "not_allowed"
@@ -3835,6 +3826,13 @@ export interface FilledInputs {
 
 /** Find files and folders of a project by their names. */
 export interface FindFiles {
+  /**
+   * Find files alone, hidden ones too, first by their own names and then by those of
+   * their folders.
+   */
+  by_name?: boolean;
+  /** Also find what git ignores, after the rest. */
+  ignored?: boolean;
   /** As `ListFiles::root`. */
   root: string;
   text: string;
@@ -4182,9 +4180,11 @@ export interface FormSwitch {
 
 /** Paths, from the root of the project on, the best match first. */
 export interface FoundFiles {
+  /** Those of `paths` that git ignores. */
+  ignored?: string[];
   /**
-   * At most 100, each folder with a `/` at its end. What is hidden or ignored is not
-   * among them, and in a very large project not every file is looked at.
+   * At most 100, each folder with a `/` at its end. What is hidden or ignored is only
+   * among them when asked for, and in a very large project not every file is looked at.
    */
   paths: string[];
 }
@@ -10474,7 +10474,7 @@ export interface SessionCalls {
   "auto_merge.stop": { params: StopAutoMerge; reply: EmptyResult };
   "blob.read": { params: ReadBlob; reply: BlobPart };
   "browser.ask": { params: AskForBrowser; reply: BrowserAllowed };
-  "browser.offer": { params: OfferBrowser; reply: BrowserOffered };
+  "browser.offer": { params: OfferBrowser; reply: EmptyResult };
   "budget.set": { params: SetBudget; reply: EmptyResult };
   "changes": { params: ReadChanges; reply: ChangeSet };
   "changes.file": { params: ReadFileChanges; reply: FileDiff };

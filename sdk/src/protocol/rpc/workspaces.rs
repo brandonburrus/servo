@@ -500,6 +500,13 @@ pub struct FindFiles {
     /// As [`ListFiles::root`].
     pub root: PathBuf,
     pub text: String,
+    /// Find files alone, hidden ones too, first by their own names and then by those of
+    /// their folders.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_name: bool,
+    /// Also find what git ignores, after the rest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignored: bool,
 }
 
 impl FindFiles {
@@ -508,8 +515,12 @@ impl FindFiles {
         Self {
             root,
             text: text.into(),
+            by_name: false,
+            ignored: false,
         }
     }
+
+    with_fields!(with_by_name => by_name: bool, with_ignored => ignored: bool);
 }
 
 /// Paths, from the root of the project on, the best match first.
@@ -517,16 +528,24 @@ impl FindFiles {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct FoundFiles {
-    /// At most 100, each folder with a `/` at its end. What is hidden or ignored is not
-    /// among them, and in a very large project not every file is looked at.
+    /// At most 100, each folder with a `/` at its end. What is hidden or ignored is only
+    /// among them when asked for, and in a very large project not every file is looked at.
     pub paths: Vec<String>,
+    /// Those of `paths` that git ignores.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored: Vec<String>,
 }
 
 impl FoundFiles {
     #[must_use]
     pub fn new(paths: Vec<String>) -> Self {
-        Self { paths }
+        Self {
+            paths,
+            ignored: Vec::new(),
+        }
     }
+
+    with_fields!(with_ignored => ignored: Vec<String>);
 }
 
 /// Read a file of a project.

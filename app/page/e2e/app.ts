@@ -95,8 +95,18 @@ export class App {
     await this.host.gone;
     this.shell.close();
   }
-  /** Load the page anew, as when the app is opened again. `early` runs before the app shows anything. */
+  /** Quit the app and open it again. `early` runs before the app shows anything. */
   async again(early?: () => Promise<void>) {
+    // The app is quit first, as an owner does it: it writes what it keeps a moment after it changes, and all of it then.
+    const asked = this.shell.asked.length;
+    const hasQuit = () => this.shell.asked.slice(asked).includes("quit");
+    this.shell.menu("quit");
+    // With a session at work, the app asks first.
+    await expect.poll(async () => hasQuit() || await this.isThere("dialog.quit")).toBe(true);
+    if (!hasQuit()) {
+      await this.click("dialog.quit button", "Leave");
+      await expect.poll(hasQuit).toBe(true);
+    }
     await this.page.go("about:blank");
     await this.host.close();
     await this.host.gone;

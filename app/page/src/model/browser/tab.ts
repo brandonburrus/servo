@@ -56,6 +56,8 @@ const READ_MOST = 16_000;
 const CHANGE_MOST = 1_200;
 const SHOWN_MOST = 8_000;
 const PATIENCE = 10_000;
+/** An icon that is larger is not shown. */
+const ICON_MOST = 500_000;
 /** So long nothing may change before a step is over. */
 const QUIET = 80;
 /** What a page does so long after a step counts as what came of it. */
@@ -65,6 +67,7 @@ const ENDLESS = new Set(["EventSource", "WebSocket", "Media", "Ping", "Prefetch"
 const LEFT_OUT = /^(authorization|proxy-authorization|cookie|set-cookie)$/i;
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+const originOf = (address: string) => (URL.canParse(address) ? new URL(address).origin : "");
 const cut = (text: string, most: number) => (text.length > most ? `${text.slice(0, most)}…` : text);
 
 /** One tab of the browser, which the model drives and the owner sees. */
@@ -73,6 +76,11 @@ export class Tab {
   address = "";
   title = "";
   isLoading = false;
+  /** The icon of the site, once it is there. */
+  icon: Blob | null = null;
+  private iconAt = "";
+  /** What was loaded for the tab, and not because the page asked for it. */
+  private iconsAsked = new Set<string>();
   /** Who has it. The model waits while the owner does. */
   holder: "servo" | "owner" = "servo";
   /** What the model did last, for the line under the page. */
@@ -187,7 +195,10 @@ export class Tab {
   private loads(it: boolean) {
     this.isLoading = it;
     this.changed();
-    if (!it) void this.looksAround().catch(() => {});
+    if (!it) {
+      void this.looksAround().catch(() => {});
+      void this.findsIcon().catch(() => {});
+    }
     if (this.pinned.length) this.pins(this.pinned);
   }
 
@@ -197,9 +208,50 @@ export class Tab {
     this.frames.set(id, { id, address });
     if (id !== this.main) return;
     if (this.once && siteOf(address) !== this.once) this.once = "";
+    // Another site has another icon. That of the same site stays until the next page says which it has.
+    if (originOf(address) !== originOf(this.address)) {
+      this.icon = null;
+      this.iconAt = "";
+    }
     this.address = address;
     if (!isWithin) this.lines = [];
     this.changed();
+  }
+
+  private async findsIcon() {
+    const { address } = this;
+    if (!/^https?:/.test(address)) return;
+    for (const at of ((await this.peek<string[]>("icons")) ?? []).slice(0, 4)) {
+      if (at === this.iconAt) return;
+      const icon = await this.loadsIcon(at).catch(() => null);
+      // Another page came meanwhile, which looks for its own.
+      if (originOf(this.address) !== originOf(address)) return;
+      if (!icon) continue;
+      this.icon = icon;
+      this.iconAt = at;
+      return this.changed();
+    }
+    this.icon = null;
+    this.iconAt = "";
+    this.changed();
+  }
+
+  /** It is loaded as a picture of the page, where the page's own rules and the proxy hold for it, as in any browser. */
+  private async loadsIcon(url: string): Promise<Blob | null> {
+    if (url.startsWith("data:")) {
+      const [, type, data] = /^data:(image\/[\w.+-]+)[^,]*;base64,(.*)$/s.exec(url) ?? [];
+      if (data) return new Blob([bytesOf(data)], { type: type! });
+      const [, kind, text] = /^data:(image\/[\w.+-]+)[^,]*,(.*)$/s.exec(url) ?? [];
+      return kind ? new Blob([decodeURIComponent(text!)], { type: kind }) : null;
+    }
+    if (!/^https?:/.test(url)) return null;
+    this.iconsAsked.add(url);
+    if (!(await this.peek<boolean>("loads", url))) return null;
+    const { content, base64Encoded } = await this.cdp.send("Page.getResourceContent", { frameId: this.main, url });
+    if (!content || content.length > ICON_MOST) return null;
+    const bytes = base64Encoded ? bytesOf(content) : new TextEncoder().encode(content);
+    // Every other kind is known by how it begins.
+    return new Blob([bytes], { type: /^[\uFEFF\s]*</.test(new TextDecoder().decode(bytes.slice(0, 80))) ? "image/svg+xml" : "image/x-icon" });
   }
 
   /** Keep what the page says and asks for, but not while the owner has it. */
@@ -216,10 +268,12 @@ export class Tab {
       const where = it.url ? ` (${it.url}:${it.lineNumber + 1})` : "";
       say("error", (it.exception?.description ?? it.text).split("\n").slice(0, 4).join("\n") + where);
     });
-    cdp.on("Log.entryAdded", ({ entry }) => say(entry.level, `${entry.text}${entry.url ? ` (${entry.url})` : ""}`));
+    const icons = new Set<string>();
+    cdp.on("Log.entryAdded", ({ entry }) => !icons.has(entry.networkRequestId) && say(entry.level, `${entry.text}${entry.url ? ` (${entry.url})` : ""}`));
     cdp.on("Network.requestWillBeSent", ({ requestId, request, type, timestamp, redirectResponse }) => {
       const before = this.requests.get(requestId);
       if (before && redirectResponse) before.status = redirectResponse.status;
+      if (type === "Image" && this.iconsAsked.delete(request.url)) return void icons.add(requestId);
       if (!ENDLESS.has(type)) this.pending.add(requestId);
       if (this.holder === "owner") return;
       if (before) this.requests.set(`${requestId}-${before.n}`, before);
@@ -440,9 +494,21 @@ export class Tab {
     await Promise.all(origins.map((origin) => this.cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" }).catch(() => {})));
   }
 
+  /**
+   * Take one picture after the other. For one of a part Chromium gives the page another size, and a second picture
+   * that begins meanwhile would have that size, and leave the page with it.
+   */
+  private shoot(how: object): Promise<{ data: string }> {
+    const { cdp } = this;
+    const next = this.shooting.then(() => cdp.send("Page.captureScreenshot", how)) as Promise<{ data: string }>;
+    this.shooting = next.catch(() => {});
+    return next;
+  }
+  private shooting: Promise<unknown> = Promise.resolve();
+
   /** The page as it looks now. */
   async picture(): Promise<Blob> {
-    const got = await this.orDialog(this.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 80 }));
+    const got = await this.orDialog(this.shoot({ format: "jpeg", quality: 80 }));
     if (!got) throw new Failed("A dialog of the page is open.");
     return new Blob([bytesOf(got.data)], { type: "image/jpeg" });
   }
@@ -475,12 +541,11 @@ export class Tab {
 
   /** A picture of a part of the page as it is, and where the fields in it are that only the owner may see. */
   async cutOut(box: Box): Promise<{ data: string; covers: Box[] }> {
-    const { cdp } = this;
     await this.peek("pinsShown", false);
     try {
       for (let tries = 0; tries < 3; tries += 1) {
         const before = await this.secretPlaces();
-        const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 1 }, captureBeyondViewport: true });
+        const { data } = await this.shoot({ format: "png", clip: { ...box, scale: 1 }, captureBeyondViewport: true });
         const covers = await this.secretPlaces();
         if (JSON.stringify(before) === JSON.stringify(covers)) return { data, covers: covers.map((it) => ({ ...it, x: it.x - box.x, y: it.y - box.y })) };
       }
@@ -592,7 +657,7 @@ export class Tab {
         executionContextId: this.worlds.get(frame), functionDeclaration: `(...args) => globalThis.servo[${JSON.stringify(name)}](...args)`,
         arguments: args.map((value) => ({ value })),
       };
-    const { result, exceptionDetails } = await this.cdp.send("Runtime.callFunctionOn", { ...call, returnByValue: true });
+    const { result, exceptionDetails } = await this.cdp.send("Runtime.callFunctionOn", { ...call, returnByValue: true, awaitPromise: true });
     if (exceptionDetails) throw new Failed(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   }
