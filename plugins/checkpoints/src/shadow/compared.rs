@@ -9,7 +9,7 @@ use std::fs;
 use servo_agent_sdk::changes::git::{self as compare, Problem};
 use servo_agent_sdk::{ChangeCause, ChangedFile, FileDiff, TurnId};
 
-use super::{Kind, Row, Shadow, Synced, io_refusal, unix_now};
+use super::{Kind, Row, Shadow, Synced, checkout_line, io_refusal, unix_now};
 use crate::git::Refusal;
 
 /// The files before the session's first turn.
@@ -75,7 +75,9 @@ impl Shadow {
         let _ = self.asked(prompt);
         let Synced { found, too_large } = self.sync()?;
         let tree = self.capture(found)?;
-        let commit = self.commit(&tree, None, &format!("turn {turn}\n"), unix_now())?;
+        let checkout = checkout_line(self.checkout().as_deref());
+        let message = format!("turn {turn}\n\n{checkout}");
+        let commit = self.commit(&tree, None, &message, unix_now())?;
         let mut commands = format!("update {TURN_START_REF} {commit}\n");
         let kept = [TURN_START_REF, TURN_END_REF].map(|name| self.kept(name));
         if let [Some((start, _)), Some((end, _))] =
@@ -150,7 +152,8 @@ impl Shadow {
         }
         let Synced { found, too_large } = self.sync()?;
         let tree = self.capture(found)?;
-        let commit = self.commit(&tree, None, "turn\n", unix_now())?;
+        let checkout = checkout_line(self.checkout().as_deref());
+        let commit = self.commit(&tree, None, &format!("turn\n\n{checkout}"), unix_now())?;
         self.update_refs(&format!("update {TURN_END_REF} {commit}\n"))?;
         Ok(too_large)
     }
@@ -199,10 +202,11 @@ impl Shadow {
             None => None,
         };
         let ended = end.is_some();
-        // A rule that ignores a file since then did not change the file.
-        let start = self.without_ignored(&start)?;
+        // Neither did a pull change a file, nor a rule that ignores one since then.
+        let at = end.as_ref().and_then(|end| self.checkout_of(end));
+        let start = self.without_ignored(&self.brought_to(&start, at.as_deref())?)?;
         let end = match end {
-            Some(end) => self.without_ignored(&end)?,
+            Some(end) => self.without_ignored(&end.tree)?,
             None => self.capture(found)?,
         };
         let files = compare::files(
@@ -231,7 +235,7 @@ impl Shadow {
         let found = self.sync()?.found;
         let tree = self.capture(found)?;
         let unkept = match self.head()? {
-            Some(head) => self.changes(&head.tree, &tree)?.len(),
+            Some(head) => self.changes(&self.brought_to(&head, None)?, &tree)?.len(),
             None => 0,
         };
         Ok(Now { tree, unkept })
@@ -241,7 +245,7 @@ impl Shadow {
     /// from how it is to how it would be. It changes nothing.
     pub(crate) fn restore(&self, now: &Now, row: &Row) -> Result<Vec<ChangedFile>, Refusal> {
         let _guard = self.guard();
-        let target = self.restorable_tree(&row.before)?;
+        let target = self.restorable_tree(row)?;
         let files = compare::files(
             |args, stdin| {
                 // A file with another name is one that goes and one that comes back.
@@ -312,7 +316,7 @@ impl Shadow {
         if let Some(head) = self.head()? {
             let now = self.capture(synced)?;
             let at_ms = u64::try_from(unix_now()).unwrap_or_default() * 1000;
-            for change in self.changes(&head.tree, &now)? {
+            for change in self.changes(&self.brought_to(&head, None)?, &now)? {
                 if busy {
                     unsaid.insert(change.path);
                     continue;
@@ -369,15 +373,5 @@ impl Shadow {
             }
         }
         Ok(changed)
-    }
-
-    /// The tree of the state that `name` refers to.
-    fn state(&self, name: &str) -> Result<Option<String>, Refusal> {
-        let tree = self
-            .repo
-            .run(&["for-each-ref", "--format=%(tree)", name])?
-            .trim()
-            .to_owned();
-        Ok((!tree.is_empty()).then_some(tree))
     }
 }
