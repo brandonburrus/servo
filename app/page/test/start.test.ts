@@ -207,4 +207,26 @@ describe.skipIf(!SERVO)("the first start", { timeout: 30_000 }, () => {
       desk.setUp(it);
       expect(desk.first).not.toBe(null);
     }));
+
+  test("a session that waits for trust still shows what it starts with", () =>
+    World.with([{ text: "Hello." }], "manual", async (world) => {
+      writeFileSync(join(world.project, ".mcp.json"), JSON.stringify({ mcpServers: { one: { command: "true" } } }));
+      const { desk } = await world.opens();
+      const it = desk.newConversation(world.project);
+      desk.shows(it);
+      it.readUsual();
+      await until("the mode is known", () => it.now.mode === "manual");
+      await it.set({ model: "mock/other" });
+      it.write("Hello?");
+      it.send();
+      const seen = new Set<string>();
+      it.subscribe(() => seen.add(`${it.now.model} ${it.now.mode}`));
+      await until("it asks about trust", () => it.stage.is === "needs");
+      const { need } = it.stage as { need: Servo.Need };
+      if (need.kind !== "trust") throw new Error(need.kind);
+      expect(broughtBy(need).map((one) => one.name)).toEqual([".mcp.json"]);
+      it.again({ trust: { accept: true, digest: need.digest } });
+      await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
+      expect([...seen]).toEqual(["mock/other manual"]);
+    }));
 });
