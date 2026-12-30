@@ -110,10 +110,17 @@ export function reviewOf(parts: Servo.PagePart[]): { model: string; notes: strin
     const rest = own.filter((it) => it.type !== "field" && it.type !== "note");
     const line = { size: "", isNew: false, parts: rest };
     if (head.text === "What it was shown") sent.push({ role: "Shown", tone: "--ok", head: "The command, and what it could see", isOpen: true, ...line });
-    else if (head.text === "What it was asked") sent.push({ role: "Asked", tone: "--accent", head: `${rest.length} questions`, isOpen: true, ...line });
+    else if (head.text === "What it was asked") sent.push({ role: "Asked", tone: "--accent", head: `${rest.length} questions`, isOpen: true, ...line, parts: rest.map(unnumbered) });
     else sent.push({ role: "System", tone: "--blue", head: head.text, isOpen: false, ...line });
   }
   return { model, notes, sent };
+}
+
+/** A question without its id, which repeats its name. The raw request has it. */
+function unnumbered(it: Servo.PagePart): Servo.PagePart {
+  if (it.type !== "fold") return it;
+  const { size: _, ...rest } = it;
+  return rest;
 }
 
 /** What came of a review, from the details of its command. */
