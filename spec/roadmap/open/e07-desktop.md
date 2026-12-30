@@ -65,6 +65,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S744** — Open a session's own servers freely and ask about every other site, held by the app and by a proxy, with passwords, files, and scripts left to the owner.
   - [x] **S745** — Give the model [pictures from a command](../../tech/browser.md#pictures-for-the-model), over every provider API, and with them `browser picture`.
   - [ ] **S746** — Ship Chromium inside the app and say when it is old. The daily look for a new stable CEF, with a pull request for it, is there ([spec](../../tech/browser.md#delivering-chromium)).
+- [ ] **F225 — Computer use (proposed)** (M17) (P4) (after `F164`) ([ADR-0169](../../adr/0169-the-model-uses-the-apps-that-a-session-builds.md), [spec](../../tech/computer-use.md))
+  - [ ] **S1071** — Show in a prototype on macOS 27.3 [whether it works](../../tech/computer-use.md#what-a-prototype-has-to-show): an app that runs contained and shows a window, clicks in the background, permission for chosen apps, and the Simulator. The owner then settles what is open.
+  - [ ] **S1072** — Start an app that was built below the project, contained, or outside the sandbox after the owner's answer for one build, and refuse every other app.
+  - [ ] **S1073** — Hold the macOS permissions in a helper that obeys only the Servo app and uses only the process it was given.
+  - [ ] **S1074** — Read, click, type, choose from the menu, and take a picture with `computer`, in the background, with small pictures unless `--full` is given, and passwords, file panels, and the questions of macOS left to the owner.
+  - [ ] **S1075** — Turn it on for a session with `/computer-use`, show which app is in use, stop at once when the owner presses `Esc` twice in any app, and let the owner take over, after an approved mock.
+  - [ ] **S1076** — Do the same for an app in the iOS Simulator.
 - [ ] **F165 — Panels** (M17) (P3) (after `F68`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md#panels))
   - [ ] **S747** — Show the pages of MCP servers (MCP Apps), with their calls decided by the permission rules.
   - [ ] **S748** — Let a plugin add a panel through the SDK that calls the plugin, follows the session, and keeps data.
