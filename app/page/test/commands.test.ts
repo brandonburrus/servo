@@ -6,7 +6,7 @@ const found = (text: string, by: RegExp) => [...new Set([...text.matchAll(by)].m
 
 /** The shell refuses a command without a permission, and the page doesn't hear of it where it waits for no answer. */
 test("the page may use each command that the shell has", () => {
-  const handled = found(read("shell/src/main.rs"), /(?:commands|notices|browser)::(\w+),/g);
+  const handled = found(read("shell/src/main.rs"), /(?:commands|notices|browser|quick)::(\w+),/g);
   const named = found(read("shell/build.rs"), /^\s+"(\w+)",$/gm);
   const allowed = found(read("shell/capabilities/main.json").replaceAll("-", "_"), /"allow_(\w+)"/g);
   const used = found(read("page/src/host/tauri.ts"), /(?:invoke(?:<[^(]*>)?|drives)\(\s*"(\w+)"/g);

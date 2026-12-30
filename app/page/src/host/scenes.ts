@@ -3,6 +3,7 @@ import type * as Servo from "servo-protocol";
 import type { Chromium } from "../model/browser/views";
 import type { Host, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
+import type { Asked as Said, KeyRefusal, Known, PanelHost, Shows, Told } from "../model/quick";
 import { agents } from "./scene-agents";
 import { changes } from "./scene-changes";
 import { files } from "./scene-files";
@@ -182,6 +183,7 @@ export class SceneHost implements Host {
   }
   async look(heard: (look: Look) => void) {
     let look: Look = { glass: false, lights: "monotone", theme: "system", ...(JSON.parse(localStorage.getItem("look") ?? "{}") as Partial<Look>) };
+    this.looked = heard;
     addEventListener("storage", (it) => it.key === "look" && heard(JSON.parse(it.newValue!) as Look));
     this.prefer = async (change) => {
       look = Object.fromEntries(Object.entries({ ...look, ...change }).filter(([, it]) => it != null)) as unknown as Look;
@@ -189,6 +191,7 @@ export class SceneHost implements Host {
     };
     return look;
   }
+  private looked: (look: Look) => void = () => {};
   async prefer(_: LookChange) {}
   async fonts() {
     return { text: ["Avenir Next", "Charter", "Helvetica Neue", "Verdana"], code: ["Fira Code", "Menlo", "Monaco"] };
@@ -213,4 +216,52 @@ export class SceneHost implements Host {
   settingsChanged() {}
   drawn() {}
   quit() {}
+
+  /** `?quick=quick` and `?quick=menu` open the panel. `trust` refuses what is sent, and `calm` has no session. */
+  readonly panel: PanelHost = {
+    tell: (said) => {
+      const it = said as Said;
+      const says = (told: Told) => setTimeout(() => this.toPanel(told), 0);
+      if (it.is === "asks") says({ is: "known", known: this.at.has("calm") ? { ...QUICK, needs: [], works: [] } : QUICK });
+      if (it.is !== "send") return;
+      if (this.at.has("trust")) says({ is: "refused", n: it.n, why: { text: "Servo doesn’t trust Dotfiles yet. Your text stays here.", act: "Look at it", goes: true } });
+      else says({ is: "sent", n: it.n });
+    },
+    told: (heard) => void (this.toPanel = heard),
+    bar: () => {},
+    opens: async (heard) => {
+      const what = this.at.get("quick") as Shows | null;
+      if (what) setTimeout(() => heard(what), 0);
+      Object.assign(window, { panel: heard });
+    },
+    ground: () => {},
+    open: () => (window as never as { panel: (what: Shows) => void }).panel("quick"),
+    hide: () => {},
+    records: () => {},
+    takeKey: async (key) => {
+      if (key === "Cmd+Space") return "system" satisfies KeyRefusal;
+      await this.prefer({ quick: key });
+      this.looked(JSON.parse(localStorage.getItem("look")!) as Look);
+      return null;
+    },
+  };
+  private toPanel: (told: Told) => void = () => {};
 }
+
+const place = (root: string, name: string, icon: string, color: string) => ({ root, name, icon, color, session: null });
+const [API, BILLING, WEB, DOTS] = [
+  place("/api", "Public API", "zap", "teal"), place("/billing", "Billing", "credit-card", "amber"),
+  place("/web", "Website", "folder", "blue"), place("/dots", "Dotfiles", "folder", "gray"),
+] as const;
+const MINUTE = 60_000;
+const QUICK: Known = {
+  needs: [
+    { ...BILLING, session: "bill", name: "Export invoices as CSV", state: "needsYou", line: "Push to main?", since: Date.now() - 4.5 * MINUTE },
+    { ...API, session: "rate", name: "Rate limiter", state: "needsYou", line: "Which limit should admins get?", since: Date.now() - 12.5 * MINUTE },
+  ],
+  works: [
+    { ...WEB, session: "deps", name: "Dependency update", state: "working", line: null, since: Date.now() - 1.5 * MINUTE },
+    { ...API, session: "imp", name: "Nightly import", state: "working", line: null, since: Date.now() - 26.5 * MINUTE },
+  ],
+  fresh: [API, BILLING, WEB, DOTS],
+};

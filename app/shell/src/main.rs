@@ -3,19 +3,31 @@
 
 mod browser;
 mod commands;
+mod keys;
 mod look;
 mod menu;
 mod notices;
+mod quick;
 mod servo;
 mod shell_env;
 
 use tauri::{Manager, RunEvent, WindowEvent};
+use tauri_plugin_global_shortcut::ShortcutState;
 
 fn main() {
     browser::set_up();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_liquid_glass::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        quick::pressed(app);
+                    }
+                })
+                .build(),
+        )
         .manage(servo::Servo::default())
         .invoke_handler(tauri::generate_handler![
             commands::start,
@@ -43,6 +55,13 @@ fn main() {
             notices::allow_notices,
             notices::notify,
             notices::withdraw,
+            quick::pass_on,
+            quick::menu_bar,
+            quick::quick_ground,
+            quick::quick_open,
+            quick::quick_hide,
+            quick::quick_records,
+            quick::quick_key,
             commands::quit,
             browser::browser_start,
             browser::browser_open,
@@ -59,7 +78,11 @@ fn main() {
             look.scale(&window);
             look.show(&window)?;
             look.color(app.handle());
-            app.manage(std::sync::Mutex::new(look));
+            app.manage(std::sync::Mutex::new(look.clone()));
+            // The app is whole without it.
+            if let Err(error) = quick::set_up(app.handle(), &look) {
+                eprintln!("There is no item in the menu bar: {error}");
+            }
             Ok(())
         })
         .on_window_event(|window, event| {

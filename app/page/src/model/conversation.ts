@@ -600,6 +600,14 @@ export class Conversation extends Store {
     this.giveBack();
   }
 
+  /** Leave the question alone, with all that waited to be sent. It is still where it was written. */
+  forget() {
+    if (this.stage.is !== "needs") return;
+    this.outbox = [];
+    this.sending = [];
+    this.stands({ is: this.session ? "stored" : "new" });
+  }
+
   moves(id: string, cwd: string | null) {
     if (id === this.session) {
       if (cwd) this.worksIn(cwd);

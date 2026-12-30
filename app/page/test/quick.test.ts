@@ -1,0 +1,107 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import type { Desk } from "../src/model/desk";
+import { Place } from "../src/model/place";
+import { type Asked, type PanelHost, Quick, type Refusal, type Target, type Told, WAITS, drawnKey, keyOf, knownOf, whyNot } from "../src/model/quick";
+import { type NodeHost, type Reply, SERVO, World, linesOf, until } from "./world";
+
+const pressed = (code: string, ...held: ("ctrlKey" | "altKey" | "shiftKey" | "metaKey")[]) =>
+  ({ code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...Object.fromEntries(held.map((it) => [it, true])) });
+
+test("a shortcut is read from the keys, and drawn with the symbols of Apple in their order", () => {
+  expect(keyOf(pressed("MetaLeft", "metaKey"))).toBeNull();
+  expect(keyOf(pressed("KeyS", "metaKey", "altKey"))).toBe("Alt+Cmd+KeyS");
+  expect(["Alt+Cmd+KeyS", "Ctrl+Alt+Shift+Cmd+Digit4", "Ctrl+Space", "Cmd+ArrowUp", "F5"].map(drawnKey)).toEqual(["⌥⌘S", "⌃⌥⇧⌘4", "⌃Space", "⌘↑", "F5"]);
+  expect(whyNot("system", "Cmd+Space")).toBe("macOS already uses ⌘Space. Try another.");
+});
+
+/** The panel, as the page of the window sees it. */
+class Panel implements PanelHost {
+  readonly items: string[] = [];
+  readonly answers: Told[] = [];
+  private heard: (said: unknown) => void = () => {};
+  private n = 0;
+  tell(said: Asked | Told) { this.answers.push(said as Told); }
+  told(heard: (said: unknown) => void) { this.heard = heard; }
+  bar(needs: number, isWorking: boolean) { this.items.push(`${needs}${isWorking ? " working" : ""}`); }
+  async opens() {}
+  ground() {}
+  open() {}
+  hide() {}
+  records() {}
+  async takeKey() { return null; }
+  asks(it: Asked) { this.heard(it); }
+  /** Send `text`, and give what is said to that: nothing, or why it did not go. */
+  async send(text: string, to: Target, opens = false): Promise<Refusal | null> {
+    const n = (this.n += 1);
+    this.asks({ is: "send", n, text, to, opens });
+    let answer: Told | undefined;
+    await until("it is answered", () => !!(answer = this.answers.find((it) => it.is !== "known" && it.n === n)));
+    return answer!.is === "refused" ? answer!.why : null;
+  }
+  get last() { return this.n; }
+}
+
+interface Opened { world: World; desk: Desk; host: NodeHost; place: Place; panel: Panel; fresh: Target }
+const opened = (replies: Reply[], run: (it: Opened) => Promise<void>, mode = "all") =>
+  World.with(replies, mode, async (world) => {
+    const { desk, host } = await world.opens();
+    await desk.add(world.project);
+    // The question of the first start is over.
+    desk.hasSetUp(null, null);
+    const place = new Place(desk);
+    const panel = new Panel();
+    new Quick(desk, place, panel).start();
+    await run({ world, desk, host, place, panel, fresh: knownOf(desk).fresh[0]! });
+  });
+
+describe.skipIf(!SERVO)("the quick window", { timeout: 30_000 }, () => {
+  test("starts a session behind the window, and leaves what is typed there alone", () =>
+    opened([{ text: "Made.", pause: 0.3 }, { text: "More." }], async ({ desk, host, place, panel, fresh }) => {
+      const before = place.conversation;
+      before?.write("Half a thought");
+      expect(await panel.send("Make a thing", fresh)).toBeNull();
+      expect([place.conversation, before?.draft ?? "Half a thought", host.shown]).toEqual([before, "Half a thought", 0]);
+      await until("the item shows that it works", () => panel.items.includes("0 working"));
+      await until("it is done", () => panel.items.at(-1) === "0");
+      const [row] = desk.items();
+      const to = { ...fresh, session: row!.id };
+      expect(await panel.send("And more", to, true)).toBeNull();
+      expect([place.conversation?.session, host.shown]).toEqual([row!.id, 1]);
+      await until("it answers", () => linesOf(place.conversation!).includes("reply: More."));
+      expect(linesOf(place.conversation!).filter((it) => it.startsWith("user"))).toEqual(["user: Make a thing", "user: And more"]);
+    }));
+
+  test("shows a session that asks, and doesn't send past the question", () =>
+    opened([{ run: ["touch hi.txt"] }, { text: "Done." }], async ({ desk, host, place, panel, fresh }) => {
+      expect(await panel.send("Say hi", fresh)).toBeNull();
+      await until("it asks", () => panel.items.at(-1) === "1");
+      const [row] = knownOf(desk).needs;
+      expect(row!.line).toBeTruthy();
+      expect(await panel.send("Go on", row!)).toEqual(WAITS);
+      panel.asks({ is: "open", session: row!.session });
+      expect([place.conversation?.session, host.shown]).toEqual([row!.session, 1]);
+    }, "manual"));
+
+  test("a folder that is not trusted keeps the message until the owner answers in the window", () =>
+    opened([{ text: "Made." }], async ({ world, desk, place, panel }) => {
+      const other = join(world.home, "other");
+      mkdirSync(other);
+      writeFileSync(join(other, ".mcp.json"), JSON.stringify({ mcpServers: { one: { command: "true" } } }));
+      await desk.add(other);
+      const to = knownOf(desk).fresh.find((it) => it.root.endsWith("/other"))!;
+      const why = await panel.send("Make it", to);
+      expect(why).toMatchObject({ act: "Look at it", goes: true });
+      expect(place.conversation?.root).not.toBe(to.root);
+      panel.asks({ is: "open", n: panel.last });
+      expect(place.conversation?.stage).toMatchObject({ is: "needs", need: { kind: "trust" } });
+      expect(desk.items()).toEqual([]);
+    }));
+
+  test("commands are for the window of a session", () =>
+    opened([], async ({ panel, fresh, desk }) => {
+      for (const text of ["/compact", "! ls"]) expect((await panel.send(text, fresh))?.text).toBe("Commands run in the window of a session.");
+      expect(desk.items()).toEqual([]);
+    }));
+});

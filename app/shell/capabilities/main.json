@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "windows": ["main", "settings"],
+  "windows": ["main", "settings", "quick"],
   "permissions": [
     "core:event:allow-listen", "core:event:allow-unlisten",
     "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize",
@@ -10,6 +10,7 @@
     "allow-prefer", "allow-fonts", "allow-open-settings", "allow-settings-changed",
     "allow-show", "allow-drawn", "allow-notice-settings",
     "allow-notifying", "allow-allow-notices", "allow-notify", "allow-withdraw",
+    "allow-pass-on", "allow-menu-bar", "allow-quick-ground", "allow-quick-open", "allow-quick-hide", "allow-quick-records", "allow-quick-key",
     "allow-browser-start", "allow-browser-open", "allow-browser-send", "allow-browser-place", "allow-browser-close"
   ]
 }

@@ -39,7 +39,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S881** — Show what a session cost and the budget it has, side questions, and the backup model at work. Fork with a choice of files, bring a fork's changes over, and show what storage takes and what is new.
   - [ ] **S879** — Draw GitHub's Markdown with `mermaid` diagrams in replies and in files, which open formatted or as source.
   - [ ] **S724** — Notify the owner with actions, where a command that is shown whole and stays in the sandbox can be approved once.
-  - [ ] **S725** — Show who needs the owner in the menu bar, and start or steer a session from a small window with a shortcut.
+  - [x] **S725** — Show who needs the owner in the menu bar, and start or steer a session from a small window with a shortcut ([how it works](../../tech/mac-app.md#the-menu-bar-and-the-quick-window)).
   - [ ] **S726** — Release the app signed and notarized with each version, signed in CI after the owner approves, and update it.
   - [ ] **S948** — Draw every shortcut in menus, hints, settings, and the quick window with Apple's symbols in Apple's order (`⌘K`, `⇧⌘Z`, `⌥⌘Esc`), never `Cmd+K`.
 - [ ] **F158 — Mac integrations** (M14) (P3) (after `F66`, `F67`) ([spec](../../tech/mac-app.md#the-release-after-the-first))

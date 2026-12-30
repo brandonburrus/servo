@@ -18,6 +18,7 @@ export type Control =
   | { is: "switch"; on: boolean; set: (on: boolean) => void }
   | Listed
   | Numbered
+  | { is: "key"; at: string | undefined }
   | { is: "range"; at: number; from: number; to: number; set: (value: number) => void };
 /** A number that is typed. */
 export interface Numbered {
@@ -199,6 +200,9 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
           is: "segments", at: look.opens ?? "last", choices: choices({ last: "Last session", new: "New session" }),
           set: (id) => prefer({ opens: id === "new" ? "new" : null }),
         },
+      }, {
+        id: "bar", label: "Keep in the menu bar", help: "Sessions go on when the last window closes either way",
+        control: { is: "switch", on: look.bar !== false, set: (on) => prefer({ bar: on ? null : false }) },
       }],
     },
     {
@@ -231,6 +235,12 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
           },
         },
       ],
+    },
+    {
+      name: "Quick window", rows: [{
+        id: "quick", label: "Shortcut that works in every app", help: "Opens a small window to start or message a session",
+        control: { is: "key", at: look.quick },
+      }],
     },
     {
       name: "This app",

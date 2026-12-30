@@ -6,12 +6,15 @@ import "./design/sheets.css";
 import "./design/manage.css";
 import "./design/reading.css";
 import "./design/web.css";
+import "./design/quick.css";
 import { Desk } from "./model/desk";
 import type { Host } from "./model/host";
 import { Looks } from "./model/look";
 import { Place } from "./model/place";
+import { Quick } from "./model/quick";
 import { Settings } from "./model/settings";
 import { App } from "./ui/App";
+import { QuickPanel } from "./ui/Quick";
 import { SettingsWindow } from "./ui/Settings";
 
 /** The Tauri shell, or in development a host that plays the scenes of the design. */
@@ -26,15 +29,19 @@ host.fills((isFull) => document.documentElement.classList.toggle("full", isFull)
 const looks = new Looks(host);
 await looks.start();
 const root = createRoot(document.getElementById("root")!);
-// The window of the settings is the same page, asked for them.
-const page = new URLSearchParams(location.search).get("settings");
+// The windows of the settings and of the panel are the same page, asked for them.
+const asked = new URLSearchParams(location.search);
+const page = asked.get("settings");
 if (page !== null) {
   const settings = new Settings(host);
   root.render(<SettingsWindow settings={settings} looks={looks} first={page} />);
   void settings.start();
+} else if (asked.has("quick") && host.panel) {
+  root.render(<QuickPanel panel={host.panel} host={host} looks={looks} />);
 } else {
   const desk = new Desk(host);
   const place = new Place(desk);
   root.render(<App desk={desk} place={place} looks={looks} shellAnswered={() => host.shellAnswered ?? true} />);
+  if (host.panel) new Quick(desk, place, host.panel).start();
   void desk.start();
 }

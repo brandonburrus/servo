@@ -3,6 +3,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Chromium, Told } from "../model/browser/views";
 import type { Host, Notice, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
+import type { KeyRefusal, PanelHost, Shows } from "../model/quick";
 import { Problem } from "../model/server";
 
 type Said = { lines: string[] } | { over: string };
@@ -153,6 +154,17 @@ export class TauriHost implements Host {
   private drives(name: string, given: Record<string, unknown>) {
     this.driving = this.driving.then(() => invoke(name, given)).catch(() => {});
   }
+  readonly panel: PanelHost = {
+    tell: (said) => void invoke("pass_on", { said }),
+    told: (heard) => void getCurrentWebviewWindow().listen("told", (it) => heard(it.payload)),
+    bar: (needs, isWorking) => void invoke("menu_bar", { needs, isWorking }),
+    opens: async (heard) => void (await getCurrentWebviewWindow().listen<Shows | null>("opens", (it) => heard(it.payload))),
+    ground: (part) => void invoke("quick_ground", { part }),
+    open: () => void invoke("quick_open"),
+    hide: () => void invoke("quick_hide"),
+    records: (isOn) => void invoke("quick_records", { isOn }),
+    takeKey: (key) => invoke<KeyRefusal | null>("quick_key", { key }),
+  };
   quit() {
     void invoke("quit");
   }

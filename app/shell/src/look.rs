@@ -19,6 +19,7 @@ use std::{
 use tauri::{
     AppHandle, Emitter, LogicalPosition, Manager, Theme, TitleBarStyle, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
+    utils::config::BackgroundThrottlingPolicy,
     window::{Effect, EffectState, EffectsBuilder},
 };
 use tauri_plugin_liquid_glass::{LiquidGlassConfig, LiquidGlassExt};
@@ -123,7 +124,7 @@ impl Look {
     }
 
     /// How large everything in a window is, beside what it is by itself.
-    fn zoom(&self) -> f64 {
+    pub fn zoom(&self) -> f64 {
         let zoom = self.page.get("zoom").and_then(Value::as_f64);
         zoom.unwrap_or(1.0).clamp(ZOOM.0, ZOOM.1)
     }
@@ -250,6 +251,7 @@ pub fn change(app: &AppHandle, change: Map<String, Value>) -> Result<(), String>
         new.color(app);
     }
     app.state::<Marks>().set(&new);
+    crate::quick::follow(app, &new);
     new.save(app);
     app.emit("look", new).map_err(|error| error.to_string())
 }
@@ -268,6 +270,9 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .traffic_light_position(BUTTONS)
         .transparent(true)
         .visible(false)
+        // Notifications and the menu bar come from this page, also while its window is closed. macOS would
+        // stop its timers some minutes after that.
+        .background_throttling(BackgroundThrottlingPolicy::Disabled)
         // The page is its own and never leaves for another one.
         .on_navigation(|url| url.scheme() == "tauri")
         .build()?;

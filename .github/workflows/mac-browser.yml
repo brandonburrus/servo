@@ -9,6 +9,8 @@ on:
       - app/page/src/ui/Annotate.tsx
       - app/page/src/ui/Panel.tsx
       - app/page/src/host/tauri.ts
+      - app/page/src/model/quick.ts
+      - app/page/src/ui/Quick.tsx
       - scripts/app-chromium.py
       - .github/workflows/mac-browser.yml
   schedule:
@@ -92,3 +94,6 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install --quiet pyobjc-framework-Quartz==13.1 pyobjc-framework-ApplicationServices==13.1 pillow==13.0.0
           "$RUNNER_TEMP/python/bin/python" app/shell/test/app.py app/shell/target/release/bundle/macos/Servo.app
+      - name: Use its quick window and its item in the menu bar
+        if: ${{ !cancelled() }}
+        run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/quick.py app/shell/target/release/bundle/macos/Servo.app'
