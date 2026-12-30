@@ -3202,6 +3202,35 @@ async fn a_session_that_goes_on_is_left_and_the_exit_code_says_how_it_went() {
     }
 }
 
+/// A quick `/quit` can come before the session that a command opened is on screen. That one
+/// ends too, unless something goes on in it or somebody else shows it.
+#[tokio::test(start_paused = true)]
+async fn quitting_ends_a_session_that_was_opened_and_not_shown_yet_when_it_is_at_rest() {
+    for (surfaces, empty, quit, ends) in [
+        (1, true, true, true),
+        (1, false, true, false),
+        (2, true, true, false),
+        // The terminal was lost, so nobody asked for an end.
+        (1, true, false, false),
+    ] {
+        let shown = FakeTree::of([]);
+        shown.in_its_own_process(1, true);
+        let mut session: Arc<dyn SessionHandle> = shown;
+        let opened = FakeTree::of([]);
+        opened.in_its_own_process(surfaces, empty);
+        let manager = Arc::new(Where::default());
+        let shared = surface(&manager, None);
+        shared.keep_unshown(opened);
+        let attended = attended_on(shared, &manager, &mut session, Signals::none());
+        attended.shared.app().quit = quit;
+        within(attended.leave(None)).await.expect("it leaves");
+        let case = format!("{surfaces} surfaces, empty: {empty}, quit: {quit}");
+        let closed = usize::from(quit) + usize::from(ends);
+        assert_eq!(manager.closed().len(), closed, "{case}");
+        assert_eq!(manager.left().len(), 2 - closed, "{case}");
+    }
+}
+
 /// An agent waiting for a slot is work a person asked for as much as one that has it.
 #[tokio::test(start_paused = true)]
 async fn a_queued_agent_is_something_to_ask_about() {

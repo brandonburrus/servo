@@ -314,7 +314,7 @@ run. Without it each exits `2` and changes nothing.
 |---|---|---|
 | Checking, unpacking, and replacing, without the download | p95 at most 2 seconds | End-to-end test with a local server |
 | Added to the first frame by the daily check | 0 ms | The TUI bench |
-| An archive | At most 30 MiB | The release workflow |
+| An archive | At most 35 MiB | The release workflow |
 
 ## Testing
 
@@ -345,7 +345,7 @@ never through a setting.
 | The daily check is on by default | The owner's choice. One request a day, and one key turns it off |
 | Automatic updates are off by default | The owner's choice ([ADR-0133](../adr/0133-the-owner-can-have-updates-installed.md)) |
 | `update.check` and `update.auto` are user-only | A project must not decide whether the owner's machine makes a request, or what is installed on it |
-| An archive of up to 30 MiB, not 20 | The owner's choice, when Servo had grown past 20. Packing with `xz` would ask Linux users to have it installed |
+| An archive of up to 35 MiB, not 30 | The owner's choice, when 0.25.0 for Intel Macs was 74 KiB over 30. Packing with `xz` would ask Linux users to have it installed |
 | 15 minutes for a release build job | The owner's choice, over splitting each Mac build into two jobs that pass a gigabyte between them |
 | `7` for an available update | A script can tell it from an error (`1`) and from today's codes |
 | Release binaries are built for size, without LTO | Version 0.18.1 did not finish on a hosted Mac in 10 minutes otherwise. Thin LTO took half as long again for an archive of the same size. Full LTO took 2.6 times as long as thin for an archive 2.7 MiB smaller |

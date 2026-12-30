@@ -208,7 +208,12 @@ automations and turn one on. Prefer `permissions: manual`, and read what `servo 
 </Callout>
 
 Text that strangers write, such as a web page, can try to instruct the model that reads
-it. Give such a run a small task and few allowed commands.
+it. On a Mac a run's commands can read most of your files, and have the network unless you
+[limit it](/docs/use/sandbox/#limit-network-access). Give such a run a small task and few allowed commands.
+
+A run has no network when a stranger could have a say in it: with `by: anyone`, when somebody
+who cannot write to the repository wrote what it is about, or after a script with `hosts`. Its
+commands then cannot push, install, or call `gh`, unless you allow one to run outside the sandbox.
 
 ## Keep the cost in bounds
 

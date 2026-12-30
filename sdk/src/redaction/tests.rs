@@ -165,3 +165,23 @@ fn many_separators_that_match_nothing_are_not_read_again() {
         }
     }
 }
+
+/// A value can become known after the text that holds it was found clean.
+#[test]
+fn a_text_that_was_clean_is_redacted_once_its_secret_is_known() {
+    let redactor = PatternRedactor::new();
+    let text = format!("{} plainwordsecret", "some words ".repeat(50));
+    for _ in 0..2 {
+        assert_eq!(redactor.redact(&text, &[]).count, 0);
+    }
+    let known = ["plainwordsecret".to_owned()];
+    for _ in 0..2 {
+        let redacted = redactor.redact(&text, &known);
+        assert_eq!(redacted.count, 1);
+        assert!(!redacted.text.contains("plainwordsecret"));
+    }
+    let with_url = format!("{text} https://example.com/path");
+    assert_eq!(redactor.redact(&with_url, &[]).count, 0);
+    let urls = PatternRedactor::with_redacted_urls();
+    assert_eq!(urls.redact(&with_url, &[]).count, 1);
+}

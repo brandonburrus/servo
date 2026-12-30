@@ -21,6 +21,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents::{AgentInfo, AgentLoad, AgentSent};
 use crate::attention::Standing;
+use crate::auto_merge::{
+    AutoMergeStarted, AutoMergeStatus, ContinueAutoMerge, MergePull, ReadAutoMerge, SetAutoMerge,
+    StartAutoMerge, StopAutoMerge,
+};
 use crate::browser::{Browser, Sheet};
 use crate::changes::{ChangeSet, ChangeView, FileDiff};
 use crate::diagram::Diagram;
@@ -46,7 +50,9 @@ use crate::session::{
     StreamItem, TurnOutcome,
 };
 use crate::spending::{SpendingReport, SpendingTotals};
-use crate::view::{Block, BlockPage, ReadBlocks, ViewMoment, ViewQueue, ViewRemoved, ViewText};
+use crate::view::{
+    Block, BlockPage, ReadBlocks, ViewChange, ViewMoment, ViewQueue, ViewRemoved, ViewText,
+};
 use crate::warning::Warning;
 
 mod surface_env;
@@ -167,6 +173,7 @@ methods! {
         History => "history" -> HistoryPage,
         ViewOpen => "view.open" -> ViewMoment,
         ReadBlocks => "view.history" -> BlockPage,
+        ViewClose => "view.close" -> EmptyResult,
         Place => "place" -> Settled,
         SendInput => "send" -> Sent,
         SteerInput => "steer" -> Steered,
@@ -203,6 +210,12 @@ methods! {
         ReadSpending => "spending" -> Spent,
         ReadSpendingTotals => "spending.totals" -> SpentTotals,
         ReadModels => "session.models" -> ModelOffers,
+        ReadAutoMerge => "auto_merge.status" -> AutoMergeStatus,
+        StartAutoMerge => "auto_merge.start" -> AutoMergeStarted,
+        SetAutoMerge => "auto_merge.set" -> EmptyResult,
+        StopAutoMerge => "auto_merge.stop" -> EmptyResult,
+        ContinueAutoMerge => "auto_merge.continue" -> EmptyResult,
+        MergePull => "auto_merge.merge" -> EmptyResult,
         ReadOutput => "output.read" -> OutputPart,
         ReadBlob => "blob.read" -> BlobPart,
         Present => "present" -> EmptyResult,
@@ -226,6 +239,7 @@ methods! {
         ViewText => "view.text",
         ViewRemoved => "view.removed",
         ViewQueue => "view.queue",
+        AgentViewed => "view.agent",
         Print => "ui.print",
         Progress => "ui.progress",
         WarnParams => "ui.warn",
@@ -235,11 +249,15 @@ methods! {
         ChangePage => "ui.page.show",
         SayOnPage => "ui.page.say",
         AgentClosed => "agent.closed",
+        AutoMergeStatus => "auto_merge.changed",
         Piece => "piece",
     }
     agents {
         calls {
             Open => "open" -> Moment,
+            ViewOpen => "view.open" -> ViewMoment,
+            ReadBlocks => "view.history" -> BlockPage,
+            ViewClose => "view.close" -> EmptyResult,
             History => "history" -> HistoryPage,
             SendInput => "send" -> AgentTold,
             SteerInput => "steer" -> AgentTold,
@@ -256,7 +274,9 @@ methods! {
 ///
 /// [`Open`] watches the agent's session, beside this session and any other agent the
 /// client has open, until [`AgentClosed`]. [`History`] reads it whether or not it is
-/// open. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the
+/// open. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its
+/// changes come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until
+/// [`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the
 /// message before its next model request, and one that has ended goes on with it. They
 /// carry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its
 /// jobs and everything it started, and is answered when it has.
@@ -295,8 +315,8 @@ impl AgentTold {
     }
 }
 
-/// The session of an agent this client has open closed, and no more of its events
-/// follow. An agent that is put back to work is opened again.
+/// The session of an agent this client has open closed, and no more of its events or of the
+/// changes to its blocks follow. An agent that is put back to work is opened again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
@@ -487,6 +507,35 @@ pub struct ViewOpen {
 
 impl ViewOpen {
     with_fields!(with_limit => limit: Option<usize>);
+}
+
+/// Stop the changes that follow [`ViewOpen`], and forget its blocks. Nothing happens when it is
+/// not open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ViewClose {}
+
+/// A change to the blocks of an agent that this client has [open](ViewOpen).
+///
+/// It is not [`ForAgent`]: a block can say something of another agent itself.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AgentViewed {
+    /// As the session names it, which is [`AgentInfo::id`].
+    pub agent: String,
+    pub change: ViewChange,
+}
+
+impl AgentViewed {
+    #[must_use]
+    pub fn new(agent: impl Into<String>, change: ViewChange) -> Self {
+        Self {
+            agent: agent.into(),
+            change,
+        }
+    }
 }
 
 /// Settle where the session goes on, which a surface asks right before the first message

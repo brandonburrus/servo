@@ -100,8 +100,8 @@ It moved from 8080 when the proxy was replaced.
 ```
 
 A file without `by` is yours. All worktrees of a repository use the folder of its main checkout. The
-[sandbox](/docs/use/sandbox/) on macOS keeps commands out of `~/.servo/plugins`, for reading too. Without a sandbox, a
-command can read and change these files as you can.
+[sandbox](/docs/use/sandbox/) on macOS lets commands read `~/.servo/plugins`, the memory of your other projects
+included, and change nothing there. Without a sandbox, a command can change these files as you can.
 
 [Storage limits](/reference/commands/storage/) never remove a memory.
 

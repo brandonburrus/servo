@@ -189,7 +189,7 @@ impl BranchPull {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -199,6 +199,7 @@ pub enum PullState {
     Merged,
     Closed,
     /// One that this build does not know.
+    #[default]
     #[serde(other)]
     Other,
 }

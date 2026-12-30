@@ -82,10 +82,12 @@ The model can also go on as soon as the server is ready, without waiting for it 
 A wait for all your jobs leaves a server out when the model started it as one that runs
 until it is stopped.
 
-On macOS the sandbox does not let an ordinary command open a network port. Ask for a job
-with a port, `job start --port 5173 -- npm run dev`: the first time, Servo asks whether this
-job may listen there. A port in `sandbox.network.listen`, in your own config, needs no
-question. Servo ends a job at once if its server listens somewhere other than loopback,
+If you [limited the network](/docs/use/sandbox/#limit-network-access) on macOS, an ordinary
+command cannot open a network port. Ask for a job with a port,
+`job start --port 5173 -- npm run dev`: the first time, Servo asks whether this job may
+listen there. A port in `sandbox.network.listen`, in your own config, needs no question.
+
+Servo ends a job at once if its server listens somewhere other than loopback,
 because other computers on your network could reach it. [Sandbox](/docs/use/sandbox/#local-servers)
 explains the rules.
 

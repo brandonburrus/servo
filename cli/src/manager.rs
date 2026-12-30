@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
-use std::thread;
 
 use async_trait::async_trait;
 use servo_agent_core::{
@@ -419,13 +418,9 @@ impl Manager {
     }
 
     /// Search the project for what startup did not look for, now that a session is ready.
-    ///
-    /// On a thread of its own, because leaving servo waits for the ones of the runtime. A
-    /// search that is cut short has the next start make it.
     fn finish_search(&self) {
         if let Some(search) = self.search().take() {
-            let thread = thread::Builder::new().name("servo-trust-search".to_owned());
-            let _ = thread.spawn(move || search.finish());
+            trust::finish_apart(search);
         }
     }
 
@@ -619,16 +614,31 @@ impl Manager {
             .unwrap_or_else(|poison| poison.into_inner())
             .take();
         if let Some(startup) = &startup {
-            self.saw(walk_of(&startup.config));
+            self.saw(trust::walk_of(&startup.config));
         }
         startup
+    }
+
+    /// Whether startup settled on a model, until a session is opened or the config changes.
+    pub(crate) fn started_with_model(&self) -> bool {
+        self.inner
+            .startup_load
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .as_ref()
+            .is_some_and(|startup| {
+                let setup = startup.config.prompt_setup();
+                setup.runtime.default_model().is_some()
+            })
     }
 
     /// What startup found in the project, once, for a process that opens the first session in
     /// place of this one.
     pub(crate) fn startup_walk(&self) -> ProjectWalk {
         self.take_startup()
-            .map_or_else(ProjectWalk::default, |startup| walk_of(&startup.config))
+            .map_or_else(ProjectWalk::default, |startup| {
+                trust::walk_of(&startup.config)
+            })
     }
 
     /// Where startup, or else the last search, found the files of a project. Whoever is given
@@ -641,7 +651,7 @@ impl Manager {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .as_ref()
-            .map(|startup| walk_of(&startup.config));
+            .map(|startup| trust::walk_of(&startup.config));
         if let Some(walk) = startup {
             return walk;
         }
@@ -949,18 +959,6 @@ pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<SessionMeta> {
     let opening = assemble::opening(Some(&request), Some(&here)).ok()?;
     let opened = opening.locked?.into_session().ok()?;
     Some(opened.meta())
-}
-
-/// What the review that `config` was read under found in the project.
-///
-/// Nothing when a plugin is told which of the project's directories to look in: a start
-/// opens files there too, and is told of one that is new only by a walk of its own.
-fn walk_of(config: &LoadedConfig) -> ProjectWalk {
-    let plugins = config.sandbox_setup().plugins;
-    if plugins.values().any(|own| own.contains_key("project_dirs")) {
-        return ProjectWalk::default();
-    }
-    config.sources().walk()
 }
 
 pub(crate) fn workspace(path: &Path) -> Result<String> {
@@ -2080,6 +2078,22 @@ impl SessionSurfaces for Manager {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         Some(installed.statuses.clone())
+    }
+
+    fn auto_merge(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn servo_agent_sdk::AutoMerge>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        installed.auto_merge.clone()
     }
 
     fn dictations(
