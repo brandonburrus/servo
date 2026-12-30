@@ -10,6 +10,7 @@ import { Hall } from "./Hall";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Loading } from "./Loading";
 import { ManageSheet } from "./ManageSheet";
+import { isNaming, NameField } from "./NameField";
 import { NewMenu } from "./NewMenu";
 import { ProjectSheet } from "./ProjectSheet";
 import { Palette } from "./Palette";
@@ -18,6 +19,7 @@ import { flash } from "./Parts";
 import { OpenLink } from "./Rich";
 import { Session } from "./Session";
 import { Lights, Sidebar } from "./Sidebar";
+import { useZoomKey } from "./zoom";
 import { StartPage } from "./Start";
 import { places, slip } from "./slip";
 import { UndoDialog } from "./UndoDialog";
@@ -109,9 +111,10 @@ export function App({ desk, place, looks, shellAnswered }: {
         const at = document.activeElement;
         if (at?.matches(".mdin")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
         else document.execCommand(name);
-      } else acts[name]?.();
+      } else if (!looks.zoom(name)) acts[name]?.();
     });
-  }, [desk, place]);
+  }, [desk, place, looks]);
+  useZoomKey(looks);
 
   useEffect(() => {
     // Before the message field, where Escape stops the turn.
@@ -229,7 +232,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
   return (
     <header
       data-tauri-drag-region
-      style={{ position: "absolute", top: 0, left: 0, right: 0, height: 60, boxSizing: "border-box", padding: "0 14px", display: "flex", alignItems: "center", gap: 8 }}
+      style={{ position: "absolute", top: 0, left: 0, right: 0, height: "var(--strip)", boxSizing: "border-box", padding: "0 14px", display: "flex", alignItems: "center", gap: 8 }}
     >
       <span className={hasSide ? "narrow" : ""} style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ marginLeft: 12, display: "flex" }}><Lights margin={6} /></span>
@@ -263,6 +266,9 @@ function Header({ desk, place, hasSide, show, showPanel }: {
 
 function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["conversation"]>; place: Place }) {
   useStore(at);
+  const manage = useStore(desk.manage);
+  const id = at.isBlank ? null : at.session;
+  const renames = id !== null && manage.renames?.id === id && manage.renames.at === "title";
   const space = desk.space(at.root);
   const name = at.title ?? "New session";
   return (
@@ -272,8 +278,24 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
         <button type="button" className="crumb hide-s" title={`All sessions of ${space.name}`} style={{ whiteSpace: "nowrap" }} onClick={() => place.openAll(at.root)}>
           {desk.nameOf(at.root)}
         </button>
-        <span className="hide-s" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
-        <h1 className="cut" title={name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{name}</h1>
+        <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
+        {renames ? (
+          <span style={{ position: "relative", display: "flex", width: 280, minWidth: 0 }}>
+            <NameField name={name} label="Name of the session" done={(next) => {
+              const isByKey = isNaming();
+              void manage.renamed(id!, next);
+              // Return and Escape go back to the message. A click went where it wanted.
+              if (isByKey) requestAnimationFrame(() => place.toField());
+            }} />
+          </span>
+        ) : (
+          <h1
+            className="cut" title={id ? `${name}\nDouble-click to rename` : name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}
+            {...(id ? { onDoubleClick: () => manage.rename(id, "title") } : {})}
+          >
+            {name}
+          </h1>
+        )}
       </nav>
       <BranchButton key={keyOf(at)} at={at} place={place} />
     </>
@@ -289,7 +311,7 @@ function HallTrail({ desk, hall }: { desk: Desk; hall: NonNullable<Place["hall"]
       {root && (
         <>
           <button type="button" className="crumb hide-s" title="Show every workspace" style={{ whiteSpace: "nowrap" }} onClick={() => hall.set({ root: null })}>{all}</button>
-          <span className="hide-s" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
+          <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
         </>
       )}
       <h1 className="cut" style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{root ? desk.space(root).name : all}</h1>

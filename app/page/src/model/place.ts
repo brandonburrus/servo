@@ -98,6 +98,9 @@ export class Place extends Store {
 
   private go(spot: Spot) {
     this.settle();
+    const { renames } = this.desk.manage;
+    // The title that it was typed in may go away.
+    if (renames?.at === "title") void this.desk.manage.renamed(renames.id, null);
     const next = same(spot, this.spot) ? null : this.find(spot);
     if (next) {
       this.past = [...this.past.slice(0, this.at + 1), spot];

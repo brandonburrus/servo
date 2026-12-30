@@ -54,6 +54,8 @@ mod permissions;
 mod providers;
 #[path = "tui/references.rs"]
 mod references;
+#[path = "tui/search.rs"]
+mod search;
 #[path = "tui/teaching.rs"]
 mod teaching;
 #[path = "tui/usage.rs"]

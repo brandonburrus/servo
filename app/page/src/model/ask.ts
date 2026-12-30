@@ -78,9 +78,11 @@ function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
   const choices = it.choices ?? [];
   ask.question = {
     id: it.question_id, choices, takesSeveral: !!it.multiple && !it.page,
-    takesWords: !it.page && !it.only_choices && (!choices.length || !!it.own_words),
+    takesWords: !it.page && !it.only_choices && !it.secret && (!choices.length || !!it.own_words),
     allowsBlank: !!it.allow_blank,
   };
+  // The field shows what is typed in it, and a secret is not to be shown.
+  if (it.secret) ask.reasons.push("This app cannot hide what you type. Answer it in a terminal");
   if (it.page) {
     const page = written(it.page);
     if (page) {

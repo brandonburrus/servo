@@ -6325,6 +6325,13 @@
               },
               "type": "array"
             },
+            "decline": {
+              "description": "What the key that refuses does, such as `Back`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "first": {
               "description": "The choice that is selected first, counted from 0.",
               "format": "uint",
@@ -6333,6 +6340,10 @@
             },
             "multiple": {
               "default": false,
+              "type": "boolean"
+            },
+            "one_line": {
+              "description": "Whether a free-form answer is one line.",
               "type": "boolean"
             },
             "only_choices": {
@@ -6358,6 +6369,21 @@
             },
             "question_id": {
               "$ref": "#/$defs/QuestionId"
+            },
+            "refused": {
+              "description": "Whether the warning says what was wrong with the answer before.",
+              "type": "boolean"
+            },
+            "secret": {
+              "description": "Whether the answer is a secret, so that the field shows only how much was typed. A\nsurface that cannot hide it does not show the question.",
+              "type": "boolean"
+            },
+            "submit": {
+              "description": "What the key that answers does, in a word or two, such as `Check`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "title": {
               "type": [
@@ -12245,6 +12271,13 @@
           },
           "type": "array"
         },
+        "decline": {
+          "description": "What the key that refuses does, such as `Back`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "first": {
           "description": "The choice that is selected first, counted from 0.",
           "format": "uint",
@@ -12252,6 +12285,10 @@
           "type": "integer"
         },
         "multiple": {
+          "type": "boolean"
+        },
+        "one_line": {
+          "description": "Whether a free-form answer is one line.",
           "type": "boolean"
         },
         "only_choices": {
@@ -12289,6 +12326,21 @@
         },
         "question_id": {
           "$ref": "#/$defs/QuestionId"
+        },
+        "refused": {
+          "description": "Whether the warning says what was wrong with the answer before.",
+          "type": "boolean"
+        },
+        "secret": {
+          "description": "Whether the answer is a secret, so that the field shows only how much was typed. A\nsurface that cannot hide it does not show the question.",
+          "type": "boolean"
+        },
+        "submit": {
+          "description": "What the key that answers does, in a word or two, such as `Check`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "title": {
           "type": [
@@ -12531,6 +12583,19 @@
           },
           "required": [
             "answered_choices"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What the owner typed in the masked field of a question that asks for a\n[`secret`](QuestionLook::secret). No other question takes it, and that one takes no\nother answer.",
+          "properties": {
+            "secret": {
+              "$ref": "#/$defs/SecretAnswer"
+            }
+          },
+          "required": [
+            "secret"
           ],
           "type": "object"
         },
@@ -13824,6 +13889,10 @@
         "text"
       ],
       "type": "object"
+    },
+    "SecretAnswer": {
+      "description": "A secret on its way from the owner to the command that asked for it.\n\nIt is written out only where it is sent, between a surface and the session. `Debug` does\nnot show it.",
+      "type": "string"
     },
     "SendInput": {
       "description": "Send a message as a turn of its own.",
@@ -17143,5 +17212,5 @@
       }
     }
   },
-  "protocol": 3
+  "protocol": 4
 }

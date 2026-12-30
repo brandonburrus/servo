@@ -46,7 +46,7 @@ A command that fails is a small thing in a transcript. The model goes on, and ma
 - Search needs no setup, and most people who use it will meet the halt early.
 - A turn can wait for the owner in the middle of research, as it does for a permission.
 - The default depends on one company's free offer, which can end. The other strategies do not depend on it.
-- Exa's terms do not settle whether a program may use the free address by default, so its permission is needed before a release.
+- Exa's terms do not settle whether a program may use the free address by default. The owner decided on 2026-12-30 to use it without asking, since Servo offers it as a trial next to Exa with a key.
 
 ## Related
 

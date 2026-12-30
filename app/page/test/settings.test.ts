@@ -38,6 +38,20 @@ describe("how the app looks", () => {
   });
 });
 
+describe("the zoom", () => {
+  test("goes one step at a time, stops at its ends, and is forgotten at its own size", async () => {
+    const looks = new Looks({ look: async () => LOOK, prefer: async () => {} } as never);
+    await looks.start();
+    const after = (...names: string[]) => (names.forEach((it) => looks.zoom(it)), looks.now.zoom);
+    expect([after("zoom-in"), after("zoom-in"), after("zoom-out", "zoom-out")]).toEqual([1.1, 1.25, undefined]);
+    expect(after(...Array<string>(20).fill("zoom-out"))).toBe(0.75);
+    expect(after(...Array<string>(20).fill("zoom-in"))).toBe(2);
+    expect(rootOf(looks.now, false).style["--zoom"]).toBe(2);
+    expect(after("zoom-none")).toBeUndefined();
+    expect([looks.zoom("back"), looks.now]).toEqual([false, LOOK]);
+  });
+});
+
 describe("a slider", () => {
   test("doesn't jump back when its older values return from the shell", async () => {
     let heard: (look: Look) => void = () => {};
