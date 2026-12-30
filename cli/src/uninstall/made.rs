@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::{
     AUTOMATIONS_DIR, CACHE_DIR, CONFIG_FILE, DELETED_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_SUFFIX,
-    LOCKS_DIR, LOGS_DIR, NETWORK_DENIALS_FILE, RUN_DIR, SESSIONS_DIR, TRUST_FILE, TRUST_FILES_FILE,
-    USAGE_DIR, WORKTREES_DIR,
+    LOCKS_DIR, LOGS_DIR, NETWORK_DENIALS_FILE, PACKAGE_CACHE_DIR, RUN_DIR, SESSIONS_DIR,
+    TRUST_FILE, TRUST_FILES_FILE, USAGE_DIR, WORKTREES_DIR,
 };
 
 use crate::automation::service::LOG_FILE;
@@ -53,6 +53,12 @@ const FOLDERS: &[Folder] = &[
             })
     }),
     (USAGE_DIR, |name| name == KEPT_FILE),
+    (PACKAGE_CACHE_DIR, |name| {
+        matches!(
+            name,
+            "npm" | "pip" | "uv" | "go" | "go-build" | "bun" | "deno"
+        )
+    }),
     (CACHE_DIR, |name| {
         let files = [
             "storage.json",

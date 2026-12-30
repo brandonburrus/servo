@@ -30,6 +30,7 @@ impl Home {
         let admin = Admin {
             sources: Arc::new(move || Ok(sources.clone())),
             given: Given::default(),
+            has_model: Arc::new(|| false),
             added: Arc::new(move || {
                 told.fetch_add(1, Ordering::SeqCst);
             }),

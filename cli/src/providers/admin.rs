@@ -33,13 +33,15 @@ pub(crate) struct Admin {
     sources: Arc<dyn Fn() -> std::result::Result<Sources, Fail> + Send + Sync>,
     /// What the command line says of every config read.
     given: Given,
+    /// Whether startup read a config with a model to start with, and nothing changed it since.
+    has_model: Arc<dyn Fn() -> bool + Send + Sync>,
     /// Told of a provider that was added.
     added: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Admin {
     pub(crate) fn of(manager: &Arc<Manager>) -> Self {
-        let (reads, opens) = (Arc::clone(manager), Arc::clone(manager));
+        let [reads, holds, opens] = std::array::from_fn(|_| Arc::clone(manager));
         Self {
             sources: Arc::new(move || {
                 let dir = reads.surface_dir();
@@ -47,6 +49,7 @@ impl Admin {
                     .map(|sources| sources.with_walk(reads.seen()))
             }),
             given: manager.given().clone(),
+            has_model: Arc::new(move || holds.started_with_model()),
             // What was read of the config before the first session does not have it.
             added: Arc::new(move || {
                 opens.take_startup();
@@ -66,6 +69,7 @@ impl Admin {
                 app::sources_at(dir.as_deref(), policy, read.given())
             }),
             given: projects.given().clone(),
+            has_model: Arc::new(|| false),
             added: Arc::new(|| ()),
         }
     }
@@ -79,6 +83,7 @@ impl Admin {
                 move || app::sources_at(None, ProjectConfigPolicy::UserOnly, &given)
             }),
             given,
+            has_model: Arc::new(|| false),
             added: Arc::new(|| ()),
         }
     }
@@ -89,6 +94,7 @@ impl Admin {
         Self {
             sources: Arc::new(move || Ok(sources.clone())),
             given: Given::default(),
+            has_model: Arc::new(|| false),
             added: Arc::new(|| ()),
         }
     }
@@ -385,6 +391,9 @@ impl ProviderAdmin for Admin {
     }
 
     async fn needs_setup(&self) -> Result<bool> {
+        if (self.has_model)() {
+            return Ok(false);
+        }
         self.loaded("the look at the config", |sources, setup, _| {
             if setup.runtime.default_model().is_some() {
                 return Ok(false);

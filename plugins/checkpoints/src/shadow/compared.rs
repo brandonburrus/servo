@@ -9,7 +9,7 @@ use std::fs;
 use servo_agent_sdk::changes::git::{self as compare, Problem};
 use servo_agent_sdk::{ChangeCause, ChangedFile, FileDiff, TurnId};
 
-use super::{Kind, Row, Shadow, io_refusal, unix_now};
+use super::{Kind, Row, Shadow, Synced, io_refusal, unix_now};
 use crate::git::Refusal;
 
 /// The files before the session's first turn.
@@ -73,8 +73,8 @@ impl Shadow {
         let _guard = self.guard();
         // One line about a comparison, which reads without it.
         let _ = self.asked(prompt);
-        let too_large = self.sync()?;
-        let tree = self.capture()?;
+        let Synced { found, too_large } = self.sync()?;
+        let tree = self.capture(found)?;
         let commit = self.commit(&tree, None, &format!("turn {turn}\n"), unix_now())?;
         let mut commands = format!("update {TURN_START_REF} {commit}\n");
         let kept = [TURN_START_REF, TURN_END_REF].map(|name| self.kept(name));
@@ -148,8 +148,8 @@ impl Shadow {
         if self.state(TURN_START_REF)?.is_none() {
             return Ok(Vec::new());
         }
-        let too_large = self.sync()?;
-        let tree = self.capture()?;
+        let Synced { found, too_large } = self.sync()?;
+        let tree = self.capture(found)?;
         let commit = self.commit(&tree, None, "turn\n", unix_now())?;
         self.update_refs(&format!("update {TURN_END_REF} {commit}\n"))?;
         Ok(too_large)
@@ -175,7 +175,7 @@ impl Shadow {
     /// The files that differ since then. `None` when there was no such moment yet.
     pub(crate) fn compare(&self, since: Since) -> Result<Option<Compared>, Refusal> {
         let _guard = self.guard();
-        self.sync()?;
+        let found = self.sync()?.found;
         let (start, end) = match since {
             Since::Turn => (TURN_START_REF, Some(TURN_END_REF)),
             Since::OneTurn(turn) => {
@@ -203,7 +203,7 @@ impl Shadow {
         let start = self.without_ignored(&start)?;
         let end = match end {
             Some(end) => self.without_ignored(&end)?,
-            None => self.capture()?,
+            None => self.capture(found)?,
         };
         let files = compare::files(
             |args, stdin| self.repo.output(args, stdin)?.bytes(),
@@ -223,8 +223,8 @@ impl Shadow {
     /// The files as they are now, for [`restore`](Self::restore) to compare with.
     pub(crate) fn now(&self) -> Result<Now, Refusal> {
         let _guard = self.guard();
-        self.sync()?;
-        let tree = self.capture()?;
+        let found = self.sync()?.found;
+        let tree = self.capture(found)?;
         let unkept = match self.head()? {
             Some(head) => self.changes(&head.tree, &tree)?.len(),
             None => 0,
@@ -303,9 +303,9 @@ impl Shadow {
         }
         let mut unsaid = HashSet::new();
         // What was edited since the last command has no row until the next one.
-        self.sync()?;
+        let synced = self.sync()?.found;
         if let Some(head) = self.head()? {
-            let now = self.capture()?;
+            let now = self.capture(synced)?;
             let at_ms = u64::try_from(unix_now()).unwrap_or_default() * 1000;
             for change in self.changes(&head.tree, &now)? {
                 if busy {

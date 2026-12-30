@@ -109,8 +109,8 @@ export interface AgentBlock {
 }
 
 /**
- * The session of an agent this client has open closed, and no more of its events
- * follow. An agent that is put back to work is opened again.
+ * The session of an agent this client has open closed, and no more of its events or of the
+ * changes to its blocks follow. An agent that is put back to work is opened again.
  */
 export interface AgentClosed {
   agent: string;
@@ -216,6 +216,17 @@ export interface AgentText {
 /** What a message to an agent did. */
 export interface AgentTold {
   delivery: AgentSent;
+}
+
+/**
+ * A change to the blocks of an agent that this client has [open](ViewOpen).
+ *
+ * It is not `ForAgent`: a block can say something of another agent itself.
+ */
+export interface AgentViewed {
+  /** As the session names it, which is `AgentInfo::id`. */
+  agent: string;
+  change: ViewChange;
 }
 
 /** The git worktree an agent works in. */
@@ -3232,6 +3243,11 @@ export interface EventRunStarted {
   max_active_ms?: number | null;
   /** How long the run may take, counted from when it began. */
   max_time_ms?: number | null;
+  /**
+   * Whether its commands get no network, whatever the config allows. A sandbox has to be
+   * there to hold them to it.
+   */
+  offline?: boolean;
   /** What becomes of a question. Absent when whoever started the run did not say. */
   on_ask?: OnAsk | null;
   /** The JSON Schema the answer has to fit. */
@@ -7802,6 +7818,11 @@ export interface RunTerms {
   max_active_ms?: number | null;
   /** How long the run may take, counted from when it began. */
   max_time_ms?: number | null;
+  /**
+   * Whether its commands get no network, whatever the config allows. A sandbox has to be
+   * there to hold them to it.
+   */
+  offline?: boolean;
   /** What becomes of a question. Absent when whoever started the run did not say. */
   on_ask?: OnAsk | null;
   /** The JSON Schema the answer has to fit. */
@@ -9387,6 +9408,38 @@ export interface UserBlock {
   steered?: boolean;
 }
 
+/** This block is new, or takes the place of the one with its ID. */
+export interface ViewChangeBlock {
+  block: Block;
+}
+
+export interface ViewChangeText {
+  text: ViewText;
+}
+
+export interface ViewChangeRemoved {
+  removed: ViewRemoved;
+}
+
+/** The messages that wait are these now. */
+export interface ViewChangeQueue {
+  queue: ViewQueue;
+}
+
+/** What changes in a conversation. */
+export type ViewChange =
+  | ViewChangeBlock
+  | ViewChangeText
+  | ViewChangeRemoved
+  | ViewChangeQueue;
+
+/**
+ * Stop the changes that follow `ViewOpen`, and forget its blocks. Nothing happens when it is
+ * not open.
+ */
+export interface ViewClose {
+}
+
 /** The conversation at one moment. */
 export interface ViewMoment {
   blocks: Block[];
@@ -9862,6 +9915,7 @@ export interface SessionCalls {
   "spending.totals": { params: ReadSpendingTotals; reply: SpentTotals };
   "steer": { params: SteerInput; reply: Steered };
   "turn.retry": { params: RetryTurn; reply: Sent };
+  "view.close": { params: ViewClose; reply: EmptyResult };
   "view.history": { params: ReadBlocks; reply: BlockPage };
   "view.open": { params: ViewOpen; reply: ViewMoment };
 }
@@ -9873,6 +9927,9 @@ export interface AgentCalls {
   "open": { params: ForAgent<Open>; reply: Moment };
   "send": { params: ForAgent<SendInput>; reply: AgentTold };
   "steer": { params: ForAgent<SteerInput>; reply: AgentTold };
+  "view.close": { params: ForAgent<ViewClose>; reply: EmptyResult };
+  "view.history": { params: ForAgent<ReadBlocks>; reply: BlockPage };
+  "view.open": { params: ForAgent<ViewOpen>; reply: ViewMoment };
 }
 
 /** What a session tells an app. Sent as `session.<method>` with {@link InSession}. */
@@ -9889,6 +9946,7 @@ export interface SessionNotifications {
   "ui.progress": Progress;
   "ui.submit": SubmitParams;
   "ui.warn": WarnParams;
+  "view.agent": AgentViewed;
   "view.block": Block;
   "view.queue": ViewQueue;
   "view.removed": ViewRemoved;
