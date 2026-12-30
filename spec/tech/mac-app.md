@@ -411,7 +411,9 @@ How these pages work:
 - **Files are attached** by dropping or pasting them, or with a button. An attachment is [a mention in the text](surfaces.md), in its color and where the
   owner put it, such as `@limit.rs:22-26` or `@latency.png`, with a small picture of the code or the image over the field. Removing either removes the
   other, and a typed mention of a file that exists gets its picture too. Two files of one name are told apart by their folder. The limits and the paths that are never read are those of [terminal
-  attachments](terminal-attachments.md). A name stands for a file only where it was typed or attached, so a pasted text that has one stays a text. An answer to a question
+  attachments](terminal-attachments.md). A name stands for a file only where it was typed or attached, so a pasted text that has one stays a text.
+  Any file can be dropped, pasted, or chosen, also from outside the project. One that no message can carry, such as an archive, is named by its path in the text. Two files with the same
+  bytes both go, because the text names both. While files are over the window, `Drop to attach` is over the field. Why a file was refused is said until others are attached or the message is sent. An answer to a question
   and a line for the shell carry no files.
 - **A file has the icon of its kind**, from the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) under the MIT license, and a folder the open or closed one of the app's own icons.
 - **A sent message shows its pictures** over its words, each in a box of one size so that nothing moves when it arrives. A click shows one large.
@@ -923,7 +925,7 @@ and act only by opening the app.
 | A terminal's shell cannot start, or ends by itself | Says so in its tab, with the exit code and a button that starts it again |
 | The folder of a terminal is gone | It goes on, as in Terminal. A new one says which folder is missing |
 | The microphone was refused, or another Servo uses it | Says which, and opens the place in System Settings |
-| A dropped file cannot be attached | It is not added, and the reason of [terminal attachments](terminal-attachments.md#failure-modes) is shown at the field |
+| A dropped file cannot be attached | When it is missing or may not be read, it is not added, and the reason of [terminal attachments](terminal-attachments.md#failure-modes) is shown at the field |
 | A session's host crashes | Says so in the conversation, and opens it again on a click |
 | No model is configured | Opens the guided setup of [provider setup](provider-setup.md) as a window |
 | A project is not trusted | Shows the question with the files it is about, before anything of the project loads |

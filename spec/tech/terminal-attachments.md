@@ -112,6 +112,8 @@ The [Mac app](mac-app.md) is to be the first. The terminal cannot select any, an
   [readable](#which-paths-may-be-read), and without quotes, angle brackets, or line breaks. `<file` in the
   text is escaped as in a mentioned file. Nothing in it is read as a mention, and it is redacted like the
   rest of the message.
+- **A text from outside the workspace** that the owner dropped on a surface goes the same way, as all of its lines under its
+  absolute path. The host does not open the file, so it is never marked as changed. The path may not lead through a link or be protected.
 - **What reads the blocks back learns the attributes** (`mention_block`, `split_mentions`). An older Servo
   shows them as part of the file's name.
 - **The limits are those of text mentions**: 256 KiB for each and 1 MiB for a message, mentions included.

@@ -266,6 +266,7 @@ fn a_message_takes_a_file_from_wherever_its_owner_has_it() {
     let inside = browse.attach(whole.to_str().unwrap(), None).unwrap();
     assert_eq!(inside.path, "shot.png");
 
+    project.write("out/notes.txt", b"mine");
     let outside = project.path("out/shot.png").canonicalize().unwrap();
     let picture = browse.attach(outside.to_str().unwrap(), None).unwrap();
     assert_eq!(picture.path, outside.to_str().unwrap());
@@ -273,6 +274,11 @@ fn a_message_takes_a_file_from_wherever_its_owner_has_it() {
     assert_eq!(picture.content.media_type.as_deref(), Some("image/png"));
     let at_home = browse.attach("~/shot.png", Some(&project.path("out")));
     assert_eq!(at_home.unwrap(), picture);
+    let notes = browse.attach("~/notes.txt", Some(&project.path("out")));
+    let notes = notes.unwrap();
+    let whole = project.path("out/notes.txt").canonicalize().unwrap();
+    assert_eq!(notes.path, whole.to_str().unwrap());
+    assert_eq!(notes.content.text.as_deref(), Some("mine"));
     let paper = browse
         .attach("~/paper.pdf", Some(&project.path("out")))
         .unwrap();
@@ -283,7 +289,7 @@ fn a_message_takes_a_file_from_wherever_its_owner_has_it() {
 
 #[test]
 fn what_no_message_carries_is_refused_with_the_reason() {
-    let project = Project::with(&[("in/a", ""), ("out/notes.txt", "mine"), ("in/key", "s")]);
+    let project = Project::with(&[("in/a", ""), ("out/a", ""), ("in/key", "s")]);
     project.write("in/tool", b"\x7fELF\0\0");
     project.write("in/long.txt", "a".repeat(256 * 1024 + 1));
     let huge = fs::File::create(project.path("in/huge.png")).unwrap();
@@ -299,7 +305,6 @@ fn what_no_message_carries_is_refused_with_the_reason() {
         refused.message
     };
     assert!(said(".").contains("is a folder"));
-    assert!(said("~/notes.txt").contains("notes.txt is outside of the project"));
     assert!(said("tool").contains("tool is neither text"));
     assert!(said("long.txt").contains("long.txt is 257 KiB, and a message takes at most 256 KiB"));
     assert!(said("huge.png").contains("huge.png"));

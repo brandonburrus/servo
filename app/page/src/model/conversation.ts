@@ -644,7 +644,7 @@ export class Conversation extends Store {
   }
   /** Whether it has something that is nowhere else. */
   get holdsFiles() {
-    return this.isAttaching || this.attached.some((it) => it.path === null || it.is === "lines");
+    return this.isAttaching || this.attached.some((it) => it.path === null || !!it.excerpt);
   }
   get attachedCount() {
     return this.attached.length;
@@ -656,12 +656,19 @@ export class Conversation extends Store {
     return this.attachments.isReading;
   }
 
+  /** Whether files can go with what is in the field. */
+  get takesFiles() {
+    return !this.answering && !isShell(this.draft);
+  }
+
   /** Attach what the owner dropped, pasted, or chose. */
   attach(given: Given[]) {
     if (!given.length) return;
-    if (this.answering) return this.say(new Problem("An answer can't carry files", "Answer first, then send them in a message.", "warning"));
-    if (isShell(this.draft)) return this.say(new Problem("A shell command can't carry files", "Run it first, then send them in a message.", "warning"));
+    if (this.answering) return this.refuse(new Problem("An answer can't carry files", "Answer first, then send them in a message.", "warning"));
+    if (isShell(this.draft)) return this.refuse(new Problem("A shell command can't carry files", "Run it first, then send them in a message.", "warning"));
     const mine = this.attachments;
+    // What was refused while these are read is still to be seen.
+    const before = this.refused;
     mine.add(given, () => this.draft, (names) => {
       // The message can be gone by now, and then they go with the next one.
       if (mine !== this.attachments) for (const it of mine.of(names)) this.attachments.addAgain(it);
@@ -669,16 +676,27 @@ export class Conversation extends Store {
       else this.write(`${this.draft}${/\S$/u.test(this.draft) ? " " : ""}${names}`);
     }).then(
       () => {
+        if (before === this.refused) this.settles();
         const way = this.sendsThen;
         this.sendsThen = null;
         if (way) this.send(way);
       },
       (error: unknown) => {
         this.sendsThen = null;
-        this.say(Problem.of(error));
+        this.refuse(Problem.of(error));
       },
     );
     this.changed();
+  }
+  /** Why files did not go with the message. It is said until others do or the message is sent. */
+  private refused: Problem | null = null;
+  private refuse(problem: Problem) {
+    this.refused = problem;
+    this.say(problem);
+  }
+  private settles() {
+    if (this.refused && this.notice === this.refused) this.say(null);
+    this.refused = null;
   }
   /** The owner sent it while a file was still being read. */
   private sendsThen: Way | null = null;
@@ -762,8 +780,9 @@ export class Conversation extends Store {
     try {
       own.loadOf(text);
     } catch (error) {
-      return this.say(Problem.of(error));
+      return this.refuse(Problem.of(error));
     }
+    this.settles();
     this.attachments = this.noneYet();
     this.wrote("");
     if (isShell(text)) return void this.shell(text.slice(1).trim());
@@ -962,8 +981,9 @@ export class Conversation extends Store {
   replyWith(question: Question, text: string) {
     if (!this.handle) return;
     if (this.attached.length) {
-      return this.say(new Problem("An answer can't carry files", "Take them out, and send them in a message after the answer.", "warning"));
+      return this.refuse(new Problem("An answer can't carry files", "Take them out, and send them in a message after the answer.", "warning"));
     }
+    this.settles();
     this.write("");
     const reply: Servo.QuestionReply = question.choices.length
       ? { answered_choices: { choices: [], context: text } }
