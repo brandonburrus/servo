@@ -12,3 +12,7 @@
 .sv .fds button{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 8px;border-radius:9px;font-size:14px}.fds button:hover{background:var(--hov)}
 .flr{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--dim)}
 .sv .codef.pass{font-family:var(--ui);letter-spacing:normal;text-transform:none}
+/* The settings, as large over the page as their window is in the app. */
+.oset{position:fixed;inset:0;width:min(940px,calc(100% - 48px));height:min(780px,calc(100% - 48px));max-width:none;max-height:none;margin:auto;padding:0;border:0;border-radius:22px;overflow:hidden;background:none;outline:none;box-shadow:0 0 0 .5px rgba(0,0,0,.5),0 40px 100px -10px rgba(0,0,0,.7)}.oset::backdrop{background:rgba(0,0,0,.18)}
+/* It is as high as the dialog, not as the window. The page under it doesn't shine through, and there are no buttons of a window to leave room for. */
+.oset .sv{height:100%;background:var(--sheet)}.oset nav>div:first-child{display:none!important}

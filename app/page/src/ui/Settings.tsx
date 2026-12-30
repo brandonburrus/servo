@@ -18,8 +18,8 @@ const WORKSPACE = "workspace/";
 /** A page that can be asked for, or the first. */
 const known = (name: string) => (isPage(name) || name.startsWith("provider/") || name.startsWith(WORKSPACE) ? name : "general");
 
-/** The window for the settings: its pages at the left, and the one that is chosen beside them. */
-export function SettingsWindow({ settings, looks, first }: { settings: Settings; looks: Looks; first: string }) {
+/** The window for the settings: its pages at the left, and the one that is chosen beside them. `close` is for where it has no buttons. */
+export function SettingsWindow({ settings, looks, first, close }: { settings: Settings; looks: Looks; first: string; close?: () => void }) {
   useStore(settings);
   const server = useStore(settings.server);
   const look = useStore(looks).now;
@@ -120,6 +120,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
             <h2 data-tauri-drag-region style={{ margin: 0, fontSize: 18, fontWeight: 650 }}>
               {isSearch ? "Results" : page === null ? settings.spaces.find((it) => it.root === root)?.name ?? "Workspace" : provider === null ? page.name : titleOf(settings, provider)}
             </h2>
+            {close && <button type="button" className="ib" aria-label="Close" title="Close  esc" style={{ margin: "0 -8px 0 auto" }} onClick={close}><Icon of="X" /></button>}
           </header>
           <div ref={body} className="sets scroll">
             {problem && (

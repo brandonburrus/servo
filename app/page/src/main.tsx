@@ -13,7 +13,6 @@ import { Desk } from "./model/desk";
 import type { Host } from "./model/host";
 import { Looks } from "./model/look";
 import { Place } from "./model/place";
-import type { Server } from "./model/server";
 import { Settings } from "./model/settings";
 import { App } from "./ui/App";
 import { SettingsWindow } from "./ui/Settings";
@@ -32,27 +31,25 @@ await looks.start();
 const root = createRoot(document.getElementById("root")!);
 const web = host.isAway ? await import("./web") : null;
 await web?.enters(host as WebHost, looks, root);
-/** What a browser needs beside the page, once there is somebody to ask. */
-const beside = (server: Server) => web?.beside(host as WebHost, looks, server);
 
 /** A window appears with what is in it, and not before. */
 function Drawn({ children }: { children: ReactNode }) {
   useLayoutEffect(() => host.drawn(), []);
   return children;
 }
-// The window of the settings is the same page, asked for them.
+// The app's window of the settings is the same page, asked for them. A browser has them over the page.
 const page = new URLSearchParams(location.search).get("settings");
-if (page !== null) {
+if (page !== null && !web) {
   const settings = new Settings(host);
-  beside(settings.server);
   root.render(<Drawn><SettingsWindow settings={settings} looks={looks} first={page} /></Drawn>);
   void settings.start();
 } else {
   const desk = new Desk(host);
   const place = new Place(desk);
-  beside(desk.server);
+  web?.beside(host as WebHost, looks, desk.server);
   web?.follows(place);
   web?.shares(host as WebHost, desk);
+  web?.settles(host as WebHost, looks);
   root.render(<Drawn><App desk={desk} place={place} looks={looks} shellAnswered={() => host.shellAnswered ?? true} /></Drawn>);
   void desk.start();
 }

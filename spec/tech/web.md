@@ -335,8 +335,12 @@ On a phone the list and the conversation are two screens:
   card appears only if nothing is being typed.
 - **A new session** needs a folder. The recent projects are offered, then `folders.list`, or a path
   that is typed.
-- **`Settings` opens in a tab of its own.** It has the signed-in browsers and a link for another, notifications, model providers,
-  and light, dark, or the system's choice. Every other setting is reached with `/config`.
+- **It stays in one page.** What is a window of its own in the Mac app lies over the page here, and
+  only a link to another website opens a tab.
+- **`Settings` lie over the page**, which goes on under them. They have the pages of the app's window
+  and `Browsers`, with the signed-in browsers and a link for another. `Esc`, the button, a click
+  beside them, and the browser's Back close them. They are in the address, as `?settings=<page>`, so a
+  reload keeps them.
 - **The first start** goes through the same [steps](mac-app.md#the-window): a folder, trust, and a
   model provider.
 - **On a home screen or in the Dock** it opens without the browser's frame.

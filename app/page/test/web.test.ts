@@ -288,6 +288,24 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
         const own = await tab();
         await own.go(web.link);
         await own.shows("Where is your code?");
+        // They open over the page, which goes on under them, and Back closes them.
+        const layer = "document.querySelector('dialog[aria-label=Settings]')";
+        const settings = `(() => {
+          const mac = navigator.userAgent.includes("Mac");
+          dispatchEvent(new KeyboardEvent("keydown", { key: ",", code: "Comma", metaKey: mac, ctrlKey: !mac }));
+        })()`;
+        await own.run("window.stays = true");
+        await own.run(settings);
+        await own.shows("When Servo opens");
+        expect(await own.run("location.search")).toBe("?settings=");
+        await own.run("history.back()");
+        await until("the settings are closed", () => own.run(`!${layer}`));
+        await own.run(settings);
+        await own.press("Browsers");
+        await own.shows("This browser");
+        await own.run(`${layer}.querySelector('[aria-label=Close]').click()`);
+        await until("the settings are closed again", () => own.run(`!${layer} && !location.search`));
+        expect(await own.run("window.stays")).toBe(true);
         await own.go(`${web.address}/?settings=browsers`);
         await own.shows("This browser");
         await own.press("Show link");

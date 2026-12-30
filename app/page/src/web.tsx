@@ -1,11 +1,13 @@
 import { createRoot, type Root } from "react-dom/client";
-import { Out, type WebHost } from "./host/web";
+import { Out, settingsPage, type WebHost } from "./host/web";
 import type { Desk, Own } from "./model/desk";
 import { Folders } from "./model/folders";
 import type { Looks } from "./model/look";
 import type { Place } from "./model/place";
 import type { Server } from "./model/server";
+import { Settings } from "./model/settings";
 import { FolderLayer } from "./ui/FolderSheet";
+import { SettingsLayer } from "./ui/SettingsLayer";
 import { Password, SignIn, Stopped } from "./ui/SignIn";
 
 /** What a browser does beside the page that it shares with the Mac app. */
@@ -79,6 +81,40 @@ export function beside(host: WebHost, looks: Looks, server: Server) {
   createRoot(at).render(<FolderLayer folders={host.folders} looks={looks} />);
 }
 
+/**
+ * Show the settings over the page that is open, which goes on under them. They are in the address, so that
+ * the browser's Back closes them and a reload keeps them.
+ */
+export function settles(host: WebHost, looks: Looks) {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  let now: Settings | null = null;
+  const hide = () => {
+    root.render(null);
+    void now?.server.leave();
+    now = null;
+  };
+  const close = () => {
+    if (!now) return;
+    hide();
+    if ((history.state as { settings?: boolean } | null)?.settings) history.back();
+    else history.replaceState(null, "", location.pathname);
+  };
+  const show = () => {
+    const page = settingsPage();
+    if (page === null) return hide();
+    if (now) return;
+    now = new Settings(host.forSettings());
+    root.render(<SettingsLayer settings={now} looks={looks} first={page} close={close} />);
+    void now.start();
+  };
+  host.settles = (page) => {
+    history.pushState({ settings: true }, "", `${location.pathname}?settings=${encodeURIComponent(page)}`);
+    show();
+  };
+  addEventListener("popstate", show);
+  show();
+}
+
 /** Several tabs keep the same workspaces and sessions, and any of them can be closed at any time. */
 export function shares(host: WebHost, desk: Desk) {
   const OWN = "servo.workspaces";
@@ -106,8 +142,10 @@ export function follows(place: Place) {
   const show = () => {
     const at = place.conversation;
     const path = at?.session && !at.isBlank ? `/s/${at.session}` : "/";
-    if (isOpen && location.pathname !== path) history.replaceState(null, "", path);
+    if (isOpen && location.pathname !== path) history.replaceState(history.state, "", path + location.search);
   };
+  // The address from before the settings can be that of another session.
+  addEventListener("popstate", show);
   let stops = () => {};
   let last = place.conversation;
   place.subscribe(() => {

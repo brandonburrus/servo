@@ -40,6 +40,8 @@ export class WebHost implements Host {
 
   /** Asks the owner for the access password. Without it, a page that needs one starts over. */
   asks: ((it: Asks, isNew: boolean) => Promise<string>) | null = null;
+  /** Shows the settings over the page. */
+  settles: ((page: string) => void) | null = null;
 
   private readonly address = location.origin;
   private known: Kept | undefined;
@@ -50,6 +52,18 @@ export class WebHost implements Host {
   private socket: WebSocket | null = null;
   readonly shared = new Shared(localStorage);
   private readonly told = new BroadcastChannel("servo");
+  /** Ends what listens to the window, as the settings close while the page goes on. */
+  private readonly stops = new AbortController();
+
+  constructor(private readonly isSettings = false) {}
+
+  /** The settings have a `servo rpc` of their own, so also a connection. */
+  forSettings() {
+    const it = new WebHost(true);
+    it.known = this.known;
+    it.folders = this.folders;
+    return it;
+  }
 
   /**
    * Take what this browser is known by, or use the code of the link. It answers whether it is in, and
@@ -220,6 +234,8 @@ export class WebHost implements Host {
     for (let at = 0; at < bytes.length; at += PART) this.socket.send(bytes.subarray(at, at + PART));
   }
   async close() {
+    this.stops.abort();
+    this.told.close();
     // What was sent goes first by itself.
     this.socket?.close();
   }
@@ -302,28 +318,31 @@ export class WebHost implements Host {
   }
   picks(heard: (name: string) => void) {
     const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
-    // The settings have no menu but the browser's.
-    const isSettings = new URLSearchParams(location.search).has("settings");
-    window.addEventListener("keydown", (it) => {
-      const name = isSettings ? undefined : pickOf(it, isMac);
-      if (!name) return;
-      it.preventDefault();
-      it.stopPropagation();
-      heard(name);
-    }, true);
-    window.addEventListener("focus", () => heard("active"));
-    this.told.onmessage = () => heard("active");
+    const { signal } = this.stops;
+    if (!this.isSettings)
+      window.addEventListener("keydown", (it) => {
+        const name = pickOf(it, isMac);
+        // The page under the settings has none of the keys, and the browser's own settings stay closed.
+        if (!name || (hasSettings() && name !== "settings")) return;
+        it.preventDefault();
+        it.stopPropagation();
+        if (name === "settings") this.openSettings();
+        else heard(name);
+      }, { capture: true, signal });
+    window.addEventListener("focus", () => heard("active"), { signal });
+    // For the page this is what the app's shell says after a change, and the settings only read again.
+    this.told.onmessage = () => heard(this.isSettings ? "active" : "settings");
   }
   settingsChanged() {
     this.told.postMessage("settings");
   }
   openSettings(page = "") {
-    // One tab for all of them, as the app has one window.
-    window.open(`/?settings=${encodeURIComponent(page)}`, "servo-settings");
+    if (!hasSettings()) this.settles?.(page);
   }
   fronts(heard: (isFront: boolean) => void) {
-    window.addEventListener("focus", () => heard(true));
-    window.addEventListener("blur", () => heard(false));
+    const { signal } = this.stops;
+    window.addEventListener("focus", () => heard(true), { signal });
+    window.addEventListener("blur", () => heard(false), { signal });
     heard(document.hasFocus());
   }
   async fonts() {
@@ -351,6 +370,10 @@ export class WebHost implements Host {
   }
   quit() {}
 }
+
+/** The page of the settings that the address names, or `null` when they are not open. */
+export const settingsPage = () => new URLSearchParams(location.search).get("settings");
+const hasSettings = () => settingsPage() !== null;
 
 const codeIn = (hash: string) => {
   const code = hash.slice(1);

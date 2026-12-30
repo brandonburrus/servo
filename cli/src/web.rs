@@ -30,14 +30,15 @@ mod serving {
     use servo_agent_plugin_web::{
         Control, Link, Listeners, PAGE, Password, Reply, Request, Seen, Web, listen, tell,
     };
-    use servo_agent_sdk::WEB_DIR;
     use servo_agent_sdk::signals::SignalWatcher;
+    use servo_agent_sdk::{Role, WEB_DIR};
     use tokio_util::task::TaskTracker;
 
     use super::{ConfigOverride, Fail, PORT, WebArgs};
     use crate::out::Out;
+    use crate::style::{self, Ink};
     use crate::table::{self, Gives, column, printable_json};
-    use crate::{driving_runtime, rpc, secrets, sessions, style};
+    use crate::{driving_runtime, rpc, secrets, sessions};
 
     /// How long the pages that are open have to leave their sessions, at the end.
     const LETS_GO: Duration = Duration::from_secs(6);
@@ -141,7 +142,7 @@ mod serving {
             code: web.code().map_err(|error| no_code(&error))?,
         };
         let mut out = Out::stdout();
-        out.text(shown(&link))?;
+        out.text(shown(&link, &style::stdout_ink()))?;
         out.line("Ctrl+C ends it. Your sessions go on.")?;
         let served = served(&web, on, &control, &link.address, stopped).await;
         apps.close();
@@ -181,7 +182,7 @@ mod serving {
                 "leave out --port for a link to it, or end it first",
             ));
         }
-        Out::stdout().text(shown(&link))
+        Out::stdout().text(shown(&link, &style::stdout_ink()))
     }
 
     /// Have the web interface do what `request` says, whether one runs or not.
@@ -274,14 +275,24 @@ mod serving {
             let status = json!({ "address": address, "password": has_password, "browsers": all });
             out.line(printable_json(status.to_string()))?;
         } else {
-            out.text(described(address.as_deref(), has_password, &browsers))?;
+            out.text(described(
+                address.as_deref(),
+                has_password,
+                &browsers,
+                &style::stdout_ink(),
+            ))?;
         }
         Ok(u8::from(address.is_none()))
     }
 
-    fn described(address: Option<&str>, has_password: bool, browsers: &[Seen]) -> String {
+    fn described(
+        address: Option<&str>,
+        has_password: bool,
+        browsers: &[Seen],
+        ink: &Ink,
+    ) -> String {
         let runs = match address {
-            Some(address) => format!("Servo is at {address}"),
+            Some(address) => format!("Servo is at {}", ink.paint(Role::Accent, address)),
             None => "The web interface is not running. servo web starts it.".to_owned(),
         };
         let password = match has_password {
@@ -366,11 +377,13 @@ mod serving {
         }
     }
 
-    pub(super) fn shown(link: &Link) -> String {
+    pub(super) fn shown(link: &Link, ink: &Ink) -> String {
         let Link { address, code } = link;
+        let sign_in = ink.paint(Role::Accent, &format!("{address}/#{code}"));
+        let address = ink.paint(Role::Accent, address);
         format!(
             "Servo is at {address}\n\
-             Sign in:    {address}/#{code}\n            \
+             Sign in:    {sign_in}\n            \
              Works once, for 5 minutes. Run servo web again for another.\n"
         )
     }
@@ -415,6 +428,8 @@ mod serving {
 
     #[cfg(test)]
     mod tests {
+        use servo_agent_sdk::palette::{Palette, Theme};
+
         use super::*;
 
         #[test]
@@ -424,11 +439,27 @@ mod serving {
                 code: "7K3M-Q9TX-4HBC".into(),
             };
             assert_eq!(
-                shown(&link),
+                shown(&link, &Ink::plain_text()),
                 "Servo is at http://localhost:5470\n\
                  Sign in:    http://localhost:5470/#7K3M-Q9TX-4HBC\n            \
                  Works once, for 5 minutes. Run servo web again for another.\n"
             );
+        }
+
+        #[test]
+        fn links_have_servos_accent() {
+            let ink = Ink::of(Palette::new(Theme::dark(), false, false));
+            let cyan = |text: &str| ink.paint(Role::Accent, text);
+            let link = Link {
+                address: "http://localhost:5470".into(),
+                code: "7K3M-Q9TX-4HBC".into(),
+            };
+            let said = shown(&link, &ink);
+            assert!(said.contains(&cyan("http://localhost:5470/#7K3M-Q9TX-4HBC")));
+            assert!(said.contains(&cyan("http://localhost:5470")));
+            assert_ne!(cyan("a"), "a");
+            let status = described(Some("http://localhost:5470"), false, &[], &ink);
+            assert!(status.contains(&cyan("http://localhost:5470")));
         }
 
         #[tokio::test]
@@ -480,7 +511,7 @@ mod serving {
 
         #[test]
         fn the_status_says_who_is_there() {
-            let none = described(None, false, &[]);
+            let none = described(None, false, &[], &Ink::plain_text());
             assert_eq!(
                 none,
                 "The web interface is not running. servo web starts it.\n\
@@ -490,6 +521,7 @@ mod serving {
                 Some("http://localhost:5470"),
                 true,
                 &[browser("a", "Safari")],
+                &Ink::plain_text(),
             );
             assert!(
                 one.starts_with("Servo is at http://localhost:5470\nAn access password is set.")
