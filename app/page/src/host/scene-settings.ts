@@ -13,7 +13,7 @@ const used = (before: number, dollars: number): Servo.UsageRow => ({
 
 /** What the settings show in a browser, by the call that asks for it. */
 export const SETTINGS: Record<string, unknown> = {
-  "config.app": { bash_verbosity: "command", transcript_verbosity: "condensed" } satisfies Servo.AppSettings,
+  "config.app": { bash_verbosity: "command", transcript_verbosity: "condensed", permission_mode: "auto" } satisfies Servo.AppSettings,
   "config.list": {
     settings: [
       setting("tui.submit_while_running", { default: "steer", apply: "next_session" }),

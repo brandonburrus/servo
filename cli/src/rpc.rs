@@ -464,7 +464,8 @@ impl App {
         *self.greeting.lock().unwrap_or_else(PoisonError::into_inner) = greeting;
         #[cfg(feature = "voice")]
         self.voicing.greet(hello.local_voice);
-        Ok(Welcome::new(SERVO_VERSION, self.home.clone()))
+        let user = std::env::home_dir().filter(|home| home.is_absolute());
+        Ok(Welcome::new(SERVO_VERSION, self.home.clone()).with_user_home(user))
     }
 
     /// Read what a call is given, and have `work` answer it in a task of its own.
@@ -573,7 +574,7 @@ fn refusal(error: Error) -> RpcError {
 
 /// `fail` with its hint, which an [`Error`] would lose.
 fn failure(fail: &Fail) -> RpcError {
-    RpcError::of(ErrorCode::Other, fail.message(), fail.hint())
+    RpcError::of(ErrorCode::Other, fail.problem(), fail.hint())
 }
 
 #[cfg(test)]

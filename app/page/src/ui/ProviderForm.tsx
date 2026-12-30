@@ -6,7 +6,7 @@ import { APIS, type Chosen, Key, Setup, fits, freeName, hostOf, isReady, offered
 import { useStore } from "../model/store";
 import { price, room } from "./ModelCard";
 import { Told } from "./Rows";
-import { Icon, Logo } from "./icons";
+import { Icon, Logo, NoLogo } from "./icons";
 import { Grow } from "./Parts";
 
 /** What is wrong, under the field or list that it is about. */
@@ -80,7 +80,7 @@ export function Providers({ setup, picked = () => {} }: { setup: Setup; picked?:
           return (
             <button key={it.name} type="button" className="pick1" onClick={() => pick(it)}>
               <span style={{ width: 20, display: "flex", flex: "none", justifyContent: "center" }}>
-                {!it.untested && <Logo provider={it.title} size={20} />}
+                {it.untested ? <NoLogo size={20} /> : <Logo provider={it.title} size={20} />}
               </span>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span className="p1 cut">{spelled(it.title)}</span>

@@ -90,7 +90,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   inspector, [all sessions](#all-sessions), and the page for a new session. A session that was deleted is passed over. Like the choice of a session, they stop nothing.
 - **Model, effort, and permission mode** are under the message field, at its left. Cost and how full
   the context is are at its right. Each opens its choices.
-- **A model is named without its provider**, whose logo stands beside it. Once a session has messages, the menu
+- **A model is named without its provider**, whose logo stands beside it, or a plain server for one without a logo. Once a session has messages, the menu
   says for each other model what reading the conversation again costs, once. A provider's name is beside the model
   only when two usable models read the same.
 - **These menus are Servo's own**, with an icon that is on the line of each name and says something, such as the bars of an effort. The arrows, `Return`, and `Esc`
@@ -324,7 +324,8 @@ has no button on `Return`. While the app reads the shell's environment, below, i
 How these pages work:
 
 - **`Folder`, `Trust`, `Provider`, `Model`, and `Permissions`** stand at the top as breadcrumbs, and each one behind the owner can be
-  opened again. A step that is not needed is left out, such as the provider when one is configured.
+  opened again. A step that is not needed is left out, such as the provider when one is configured. `Provider` stands until its key
+  is answered, and `Model` after that.
 - **The first page also has `New project…` and `Just chat`**, which need no trust question.
 - **The trust page lists what the folder brings**: its `.servo.json` and what that changes, MCP servers, skills, and agents.
 - **Providers whose key is in the shell, or that answer on this Mac, come first** and say so. A key can also be pasted. The app
@@ -940,7 +941,7 @@ and act only by opening the app.
 | The microphone was refused, or another Servo uses it | Says which, and opens the place in System Settings |
 | A dropped file cannot be attached | When it is missing or may not be read, it is not added, and the reason of [terminal attachments](terminal-attachments.md#failure-modes) is shown at the field |
 | A session's host crashes | Says so in the conversation, and opens it again on a click |
-| No model is configured | Opens the guided setup of [provider setup](provider-setup.md) as a window |
+| No model is configured | Opens the guided setup of [provider setup](provider-setup.md) in place of the window, also when there are workspaces already. The owner can leave it, and `Choose a model` under the field opens it again |
 | A project is not trusted | Shows the question with the files it is about, before anything of the project loads |
 | Servo's home belongs to a newer Servo | Says which version is needed, and offers the update |
 | The shell does not answer | Goes on with macOS's own environment, and says which tools may be missing |
