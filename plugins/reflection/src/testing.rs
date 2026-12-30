@@ -14,12 +14,13 @@ use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     ChildSpec, CommandDoc, ConfigAdmin, ConfigApplied, ConfigApply, ConfigChange, ConfigEntry,
     Error, EventStream, FrontendServices, Input, KeptMemory, Memories, MemoryBy, MemoryEdit,
-    MemoryHandle, MemoryMade, MemoryProblem, MemoryStore, ModelInfo, ModelOffers, ModelPick,
-    ModelRef, NoticeKind, OpenPage, OwnChoice, OwnModel, OwnReply, OwnRequest, Page, PageAct,
-    PageAnswer, PageContent, PagePart, PageQuestion, PastCommand, PastPart, PastSession,
+    MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelInfo, ModelOffers,
+    ModelPick, ModelRef, NoticeKind, OpenPage, OwnChoice, OwnModel, OwnReply, OwnRequest, Page,
+    PageAct, PageAnswer, PageContent, PagePart, PageQuestion, PastCommand, PastPart, PastSession,
     PastSessions, PastText, PastWhat, PastWords, PickItem, ReplyEnd, Result, SessionCtx,
-    SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, Sessions,
-    Spawned, SwitchTo, Switched, Theme, ThemeAdmin, ThemeList, TurnId, TurnOutcome, WorkOrigin,
+    SessionDriver, SessionHandle, SessionId, SessionMemory, SessionOps, SessionRef,
+    SessionSnapshot, Sessions, Spawned, SwitchTo, Switched, Theme, ThemeAdmin, ThemeList, TurnId,
+    TurnOutcome, WorkOrigin,
 };
 
 use crate::kept::{Kept, now};
@@ -36,6 +37,10 @@ pub(crate) struct Notes {
     /// What becomes of the next edits. Without one an edit is made, or waits when it says why.
     pub(crate) next: Mutex<VecDeque<std::result::Result<MemoryMade, MemoryProblem>>>,
     pub(crate) undone: Mutex<Vec<String>>,
+    /// The notes that a session started with, whichever it is.
+    pub(crate) start: Mutex<Vec<SessionMemory>>,
+    pub(crate) needs: Mutex<Vec<(String, bool, MemoryNeed)>>,
+    pub(crate) marks: Mutex<Vec<String>>,
     pub(crate) broken: AtomicBool,
 }
 
@@ -67,6 +72,27 @@ impl MemoryStore for Notes {
         }
         self.undone.lock().unwrap().push(name.to_owned());
         Ok(())
+    }
+
+    async fn at_start(
+        &self,
+        _: &SessionId,
+    ) -> std::result::Result<Vec<SessionMemory>, MemoryProblem> {
+        Ok(self.start.lock().unwrap().clone())
+    }
+
+    async fn needed(
+        &self,
+        _: &SessionId,
+        needs: Vec<(String, bool, MemoryNeed)>,
+    ) -> std::result::Result<(), MemoryProblem> {
+        self.needs.lock().unwrap().extend(needs);
+        Ok(())
+    }
+
+    async fn mark(&self, name: &str) -> std::result::Result<bool, MemoryProblem> {
+        self.marks.lock().unwrap().push(name.to_owned());
+        Ok(true)
     }
 }
 

@@ -104,8 +104,8 @@ fn what_was_corrected_once_is_there_in_a_later_session() {
 
     let seen = json!({"lessons": [{
         "kind": "said", "quotes": [{"n": message, "text": CORRECTION}],
-        "failed": null, "passed": null, "memory": null,
-    }]});
+        "failed": null, "passed": null, "memory": null, "known": null, "costly": null,
+    }], "used": []});
     let written = json!({"notes": [{
         "id": 0, "keep": true, "name": "use-pnpm", "about": LESSON, "details": "",
         "all_said": true, "changes": "new",
