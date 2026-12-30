@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "windows": ["main", "settings", "quick"],
+  "windows": ["main", "settings"],
   "permissions": [
     "core:event:allow-listen", "core:event:allow-unlisten",
     "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize",
@@ -10,7 +10,8 @@
     "allow-prefer", "allow-fonts", "allow-open-settings", "allow-settings-changed",
     "allow-show", "allow-notice-settings",
     "allow-notifying", "allow-allow-notices", "allow-notify", "allow-withdraw",
-    "allow-pass-on", "allow-menu-bar", "allow-quick-ground", "allow-quick-open", "allow-quick-hide", "allow-quick-records", "allow-quick-key",
-    "allow-browser-start", "allow-browser-open", "allow-browser-send", "allow-browser-place", "allow-browser-close"
+    "allow-pass-on", "allow-menu-bar", "allow-quick-open", "allow-quick-records", "allow-quick-key",
+    "allow-browser-start", "allow-browser-open", "allow-browser-send", "allow-browser-place", "allow-browser-close",
+    "allow-terminal-shell", "allow-terminal-open", "allow-terminal-write", "allow-terminal-taken", "allow-terminal-resize", "allow-terminal-close"
   ]
 }

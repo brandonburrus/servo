@@ -119,12 +119,32 @@ test("the menu of the item in the menu bar, and the quick window", async () => {
   await isLevel("the shortcut in the settings");
 });
 
+test("the terminals: one, two of them, what is pointed at, what is selected, and the question before one closes", async () => {
+  await open("scene=files");
+  await click('button[aria-label="Show the side panel"]');
+  await click("aside .segs .sg", "Terminal");
+  await isLevel("a terminal");
+  const area = await page.run(() => {
+    const { left: x, top: y } = document.querySelector(".tscr")!.getBoundingClientRect();
+    return { x, y };
+  });
+  await page.move({ x: area.x + 80, y: area.y + 100 });
+  await isLevel("the output under the pointer", true);
+  await page.drag({ x: area.x + 10, y: area.y + 80 }, { x: area.x + 200, y: area.y + 130 });
+  await isLevel("selected lines", true);
+  await click('button[aria-label="New terminal"]');
+  await isLevel("two terminals");
+  await click('aside [aria-label="Terminals"] .tbn', null, 2);
+  await isLevel("a terminal's name", true);
+  await page.press("Escape");
+});
+
 test("each part of the side panel", async () => {
   for (const scene of ["files", "agents"]) {
     await open(`scene=${scene}`);
     if (scene === "files") await click('button[aria-label="Show the side panel"]');
     else if (await page.run(look, 'button[aria-label="Show the side panel"]', null, false)) await click('button[aria-label="Show the side panel"]');
-    for (const n of [1, 2, 3]) {
+    for (const n of [1, 2, 3, 4, 5]) {
       await click(`aside .segs .sg:nth-of-type(${n})`);
       await isLevel(`part ${n} of the panel in ${scene}`);
     }
@@ -277,6 +297,37 @@ test("the tabs of open files, and the list of all", async () => {
   await isLevel("a file under the pointer");
   await click('button[aria-label="All open files"]');
   await isLevel("the list of all files", true);
+});
+
+test("the inspector, in each view, form and width", async () => {
+  await open("scene=thought");
+  await click('[aria-label="Message"]');
+  await page.type("/inspect");
+  await wait(200);
+  await page.press("Enter");
+  for (const form of ["Details", "Sent to the model", "Raw request", "Reviewer", "Log records"]) {
+    await click(".iph .sg", form);
+    await isLevel(form);
+  }
+  await click(".iph .sg", "Details");
+  for (const view of ["Commands", "Problems", "Permissions", "Cost and time", "Everything"]) {
+    await click(".itb .sg", view);
+    await isLevel(view);
+  }
+  for (const row of ["Whole session", "Compacted", "Restart the staging"]) {
+    await click(".ilist .cut", row);
+    await isLevel(row);
+  }
+  await click(".ilist .cut", "Review", 2);
+  await isLevel("an agent");
+  for (const width of [1100, 860, 780]) {
+    await page.size(width, 900);
+    await isLevel(`the list at ${width}`);
+    await click(".ilist .cut", "Read src/limit.rs");
+    await isLevel(`a step at ${width}`);
+    await click(".ibk");
+  }
+  await page.size(1440, 900);
 });
 
 test("each page of the settings", async () => {

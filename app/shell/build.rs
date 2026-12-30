@@ -39,6 +39,12 @@ fn main() {
             "browser_send",
             "browser_place",
             "browser_close",
+            "terminal_shell",
+            "terminal_open",
+            "terminal_write",
+            "terminal_taken",
+            "terminal_resize",
+            "terminal_close",
         ]),
     ))
     .expect("the app can be built");

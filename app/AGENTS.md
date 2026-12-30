@@ -6,7 +6,7 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 - `page/`: TypeScript and React. `src/model` holds what the app knows and never draws, `src/ui` draws it, and `src/host` is
   the only place that reaches outside of the page. The web interface is meant to use the same page with another `Host`.
 - `shell/`: Rust. The windows, the menu bar, and a `servo rpc` process for each window. A Cargo workspace of its own. `src/browser` puts Chromium into the window, and `page/src/model/browser` has all that the
-  [browser](../spec/tech/browser.md) decides.
+  [browser](../spec/tech/browser.md) decides. `terminals/` is a crate of its own that runs the owner's shells and needs no Mac to be tested.
 
 ## Constraints
 
@@ -16,7 +16,9 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 - **A reply is untrusted text.** `page/src/model/html.ts` lists the HTML tags that are drawn, and only the attributes in
   `Tag` go on. Never set HTML from a string.
   The SVG of a diagram goes through `page/src/model/drawing.ts`, which lists the elements, attributes, and styles that are drawn.
-- **A command that the page may call is named in `shell/build.rs` and in `shell/capabilities/main.json`.**
+- **What a terminal shows is untrusted too.** `page/src/ui/screen.ts` is the only file that knows `ghostty-web`. A new version needs a look at the internals
+  that it reaches into (`hidesAnchors` and `sharpens`), and a run of `page/e2e/terminal.test.ts`.
+- **A command that the page may call is named in `shell/build.rs` and in `shell/capabilities/main.json`, or in `quick.json` for the panel over other apps.**
 - **Nothing may flicker or jump.** A row keeps its identity while it changes, what is above the view keeps its place, and
   sending a message does not scroll.
 - **The panel over other apps has no `servo rpc`.** It holds the quick window and the menu of the item in the menu bar (`ui/Quick.tsx`, `shell/src/quick.rs`). The main window's page

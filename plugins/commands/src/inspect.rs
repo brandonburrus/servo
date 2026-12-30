@@ -35,7 +35,9 @@ pub fn records(
     names: ModelNames,
 ) -> (Browser, BrowserSheets) {
     // What the parts of the prompt are called, only the session itself knows.
-    let book = Book::new(inspection, prices, None).with_names(names);
+    let book = Book::new(inspection, prices, None)
+        .with_names(names)
+        .with_who();
     (book.browser(), BrowserSheets::new(book))
 }
 

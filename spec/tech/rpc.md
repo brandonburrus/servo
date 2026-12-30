@@ -266,7 +266,8 @@ It starts no host.
 | `inspect.find` | `inspect`, `text` | `rows` |
 | `inspect.close` | `inspect` | `{}` |
 
-It shows what was committed when it was opened. A process has at most 8 open, and closing a session
+It shows what was committed when it was opened. The view `Permissions` has each command that was let run, with who did: `You`, `Reviewer`, `Rule`, `Read only`,
+`Project edit`, or `Mode`. The terminal's lists only those that somebody was asked about. A process has at most 8 open, and closing a session
 closes none.
 
 ### Voice

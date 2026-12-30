@@ -476,7 +476,7 @@ function AgentDialog({ it, at, close }: { it: SheetOf<"agent">; at: Conversation
       <div className="scroll sbody" style={{ gap: 22 }}>
         {transcript.hasOlder && <button type="button" className="tx" style={{ alignSelf: "center" }} onClick={() => agent.loadOlder()}>Show older</button>}
         {agent.notice && <Told isError text={agent.notice.message} hint={agent.notice.hint} />}
-        {wholes(transcript.rows).map((one) => <RowView key={one.row.id} canUndo={false} next={null} whole={one} at={agent} cost={null} remedies={NONE} level={transcript.detail.commands} reply={() => ""} />)}
+        {wholes(transcript.rows).map((one) => <RowView key={one.row.id} beside={null} canUndo={false} next={null} whole={one} at={agent} cost={null} remedies={NONE} level={transcript.detail.commands} reply={() => ""} />)}
       </div>
     </Dialog>
   );

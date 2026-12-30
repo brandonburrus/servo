@@ -1,7 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Attached } from "../model/attach";
+import { type Attached, isTerminal } from "../model/attach";
 import type { Conversation } from "../model/conversation";
 import { type Remedy, remedyName } from "../model/failed";
 import { type Mention, type Said, saidIn } from "../model/mention";
@@ -228,7 +228,7 @@ function Live({ row, at }: { row: Blocked; at: Conversation }) {
 
 /** What the owner said. `sent` is on its way, and `block` is what Servo has of it. */
 export function Message({ text: whole, sent = [], block, order, pictures, undo, nameOf, open }: {
-  text: string; open: (it: Mention) => void; nameOf?: ((tag: string) => string | undefined) | undefined; order?: number; sent?: Attached[]; block?: Servo.UserBlock; pictures?: Pictures; undo?: (() => void) | undefined;
+  text: string; open: (it: Mention) => void; nameOf?: ((tag: string) => string | undefined) | undefined; order?: number; sent?: Attached[]; block?: Servo.UserBlock & { beside?: ReadonlyMap<string, string> }; pictures?: Pictures; undo?: (() => void) | undefined;
 }) {
   const { text, notes } = useMemo(() => split(whole), [whole]);
   const files = block?.attachments ?? [];
@@ -318,7 +318,9 @@ function Ran({ it, at, order, isLive, since }: { it: Servo.CommandBlock; at: Con
 }
 
 export const RowView = memo(
-  function RowView({ whole, at, cost, remedies, next, reply, canUndo }: {
+  function RowView({ whole, at, beside, cost, remedies, next, reply, canUndo }: {
+    /** What a terminal showed that went with this message, by its name there. */
+    beside: ReadonlyMap<string, string> | null;
     /** Whether something ran after this message that can have changed files. */
     canUndo: boolean; whole: Whole; at: Conversation; cost: string | null; remedies: Remedy[]; next: Remedy | null; reply: () => string; level: string;
   }): ReactNode {
@@ -327,7 +329,7 @@ export const RowView = memo(
     const { block } = row;
     const isLive = block.state === "live";
     switch (block.kind) {
-      case "user": return <Message text={typedIn(block.message)} open={(it) => at.opens(it)} nameOf={(tag) => at.markedAs(tag, row.order)} block={block} order={block.order} pictures={at.pictures} undo={canUndo ? () => at.openUndo(block.message) : undefined} />;
+      case "user": return <Message text={typedIn(block.message)} open={(it) => at.opens(it)} nameOf={(tag) => at.markedAs(tag, row.order)} block={beside ? { ...block, beside } : block} order={block.order} pictures={at.pictures} undo={canUndo ? () => at.openUndo(block.message) : undefined} />;
       case "reply":
         return (
           <>
@@ -357,8 +359,8 @@ export const RowView = memo(
       case "skill":
       case "question":
       case "outside": {
-        // What a page says about the annotations of the message before it, which that names already.
-        if (block.kind === "outside" && block.from === FROM && at.isBeside(row.order) && readBeside(block.message)) return null;
+        // What a terminal showed, or a page says about its annotations, which the message before it names already.
+        if (block.kind === "outside" && at.isBeside(row.order) && (isTerminal(block.from) || (block.from === FROM && readBeside(block.message)))) return null;
         if (isLive && !(block.kind === "command" && block.ran === "job")) return <Live row={row} at={at} />;
         const can = opens(block);
         const line = firstLine(block);
@@ -378,7 +380,7 @@ export const RowView = memo(
     }
   },
   (one, other) =>
-    one.canUndo === other.canUndo && one.cost === other.cost && one.level === other.level && one.at === other.at &&
+    one.canUndo === other.canUndo && one.beside?.size === other.beside?.size && one.cost === other.cost && one.level === other.level && one.at === other.at &&
     one.remedies.join() === other.remedies.join() && one.next === other.next && one.whole.row === other.whole.row &&
     ("inside" in one.whole ? one.whole.inside : []).every((it, n) => it === ("inside" in other.whole ? other.whole.inside[n] : null)) &&
     ("inside" in one.whole ? one.whole.inside.length : 0) === ("inside" in other.whole ? other.whole.inside.length : 0),

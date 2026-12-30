@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Conversation, type Tab, TABS } from "../model/conversation";
 import type { Host } from "../model/host";
 import type { Place } from "../model/place";
@@ -9,6 +9,7 @@ import { Changes } from "./Changes";
 import { Files } from "./Files";
 import { dragEdge } from "./grip";
 import { Icon, Line, Ui } from "./icons";
+import { Runs, TerminalPane } from "./Terminal";
 import { Web } from "./Web";
 import { Segments } from "./Segments";
 import { SidePane } from "./Side";
@@ -23,10 +24,12 @@ const WIDE = "M10 2h4v4M14 2l-4.67 4.67M2 14l4.67 -4.67M6 14h-4v-4";
 const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33h4v4";
 
 /** The icon of each part. One that needs a place beside the conversation adds its name to `TABS`. */
-const ICONS = { Files: "files", Changes: "file-diff", Agents: "diamond", Browser: "globe" } as const satisfies Record<Tab, string>;
+const ICONS = { Files: "files", Changes: "file-diff", Terminal: "terminal", Agents: "diamond", Browser: "globe" } as const satisfies Record<Tab, string>;
 
 /** The side panel, which can also take the whole window. The conversation keeps its place under it. */
-export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSide, opensFormatted, showsIgnored, showIgnored, flipWide, hide }: {
+export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSide, look, opensFormatted, showsIgnored, showIgnored, flipWide, hide }: {
+  /** What the colors and the fonts are now. */
+  look: string;
   showsIgnored: boolean; showIgnored: (is: boolean) => void;
   /** Where a side question is, while one is open. */
   question: Room | null;
@@ -36,8 +39,9 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
 }) {
   const own = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("panel")) || null);
-  const { panelTab: tab, browser } = useStore(at);
-  const tabs = TABS.filter((it) => it !== "Browser" || browser);
+  const { panelTab: tab, browser, terminals } = useStore(at);
+  const tabs = TABS.filter((it) => (it !== "Browser" || browser) && (it !== "Terminal" || terminals));
+  const isRunning = useSyncExternalStore(terminals ? terminals.subscribe : nobody, () => !!terminals?.running.length);
   const count = liveCount(at);
   // Once it was open, it stays drawn, so that it is still there while it slides away.
   const wasOpen = useRef(isOpen);
@@ -87,7 +91,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                 <Segments label="Show">
                   {tabs.map((it) => (
                     <button key={it} type="button" className={`sg ${tab === it ? "on" : ""}`} aria-pressed={tab === it} onClick={() => at.showPanel(true, it)}>
-                      <span style={{ display: "flex", marginRight: 5 }}><Ui of={ICONS[it]} size={14} /></span><span className="nm">{it}</span>
+                      <span style={{ display: "flex", marginRight: 5 }}>{it === "Terminal" && isRunning ? <Runs name="Something runs in it" /> : <Ui of={ICONS[it]} size={14} />}</span><span className="nm">{it}</span>
                       {it === "Agents" && count > 0 && <span className="cnt" style={{ marginLeft: 6 }}>{count}</span>}
                     </button>
                   ))}
@@ -102,6 +106,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
             </div>
             {tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} {...{ opensFormatted, showsIgnored, showIgnored }} />
             : tab === "Agents" ? <Agents at={at} place={place} isOpen={isOpen} leaveWide={() => isWide && flipWide()} />
+            : tab === "Terminal" && terminals ? <TerminalPane at={at} terminals={terminals} look={look} />
             : tab === "Browser" && browser ? <Web at={at} browser={browser} host={host} isInView={isOpen && !isCovered && isClear} isWide={isWide} flipWide={flipWide} />
             : <Changes at={at} host={host} isWide={isWide} isOpen={isOpen} />}
           </>
@@ -122,6 +127,8 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
     </>
   );
 }
+
+const nobody = () => () => {};
 
 /** How much waits in the message, which the whole window hides. */
 function Attached({ at, press }: { at: Conversation; press: () => void }) {

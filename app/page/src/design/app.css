@@ -247,3 +247,10 @@ header .glass:is(.cap,.br){background:var(--msg);box-shadow:none}header button.b
 .fbox:has(.plus .pop.on){z-index:4}
 /* WebKit starts an icon on a whole point, half a point under the words beside it, unless it is turned. */
 svg[aria-hidden]{rotate:0deg}
+.tpane{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;padding:0 8px 8px}.tpane>.fkb{margin:0 -8px -8px}
+.tpane>.term{position:relative;overflow:hidden;display:flex;flex-direction:column}.tarea{position:relative;flex:1;min-height:0}/* The library keeps 15 points for a scrollbar, which it draws over the letters. */
+.tscr{position:absolute;inset:0 -15px 0 0;outline:none;caret-color:transparent}
+.tcover{position:absolute;left:-6px;right:-6px;border-radius:7px;background:var(--hov);pointer-events:none}.tcover .tcl{opacity:1;pointer-events:auto;right:6px}
+.tpick{position:absolute;inset:0;overflow:auto;font:13px/20px var(--ui);pointer-events:none;scrollbar-width:none}
+.tbad{display:flex;align-items:center;gap:9px;flex:none;margin:8px 0 0;font:13px/20px var(--ui);color:var(--ink)}
+.tmt .renm{width:120px;height:22px!important;margin:0}

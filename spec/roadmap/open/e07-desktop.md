@@ -11,8 +11,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e07-desktop.md](../delivered/e07-desktop.md)
 
-- [ ] **F67 — Visual session inspector** (M14) (P3) (after `F22`, `F157`) ([spec](../../tech/mac-app.md#the-inspector))
-  - [ ] **S184** — Show each step with its records, the prompt and context, and the exact request with whether it matches its hash.
 - [ ] **F66 — Mac app** (M14) (P3) (after `F157`, `F139`, `F125`, `F75`, `F95`) ([ADR-0082](../../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0150](../../adr/0150-the-mac-app-is-a-tauri-app.md), [spec](../../tech/mac-app.md))
   - [x] **S967** — Show every session by workspace, start or open one, and hold a conversation in it: steering, queueing, stopping, permissions, sandbox reruns, and questions, over `servo rpc` alone and through its end ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [ ] **S182** — Drive Servo from a Mac app through `servo rpc`, linking no crate of Servo's, carrying a `servo` of its own version, and leading from a folder to a first session on the first start.
@@ -32,7 +30,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S873** — Dictate into the message field with the voice plugin.
   - [ ] **S874** — Change every setting of Servo and of the app in a settings window, with one page for each workspace that holds all about it: its look, what its `.servo.json` sets, and the project's own agents, skills, and MCP servers.
   - [ ] **S883** — Offer signing in to GitHub as a step of the first start that can be left out, show the pull requests of each branch with it, and hide them without it.
-  - [ ] **S976** — Open several terminals for each session in the panel, which go on while others are in view, and attach their output, with nothing of them seen by Servo otherwise ([ADR-0136](../../adr/0136-terminals-in-the-mac-app-are-the-owners.md)).
+  - [x] **S976** — Open several terminals for each session in the panel, which go on while others are in view, and attach their output, with nothing of them seen by Servo otherwise ([ADR-0136](../../adr/0136-terminals-in-the-mac-app-are-the-owners.md)).
   - [ ] **S978** — Show the repository's pull requests in the panel, and one with its checks, reviews, comments, and files. Hand a failed check or a comment to the session, and start a session from one.
   - [x] **S979** — Show all sessions, or those of one workspace, on a page with a search, filters, and groups, and act on several at once. Hide the terminal's sessions until the owner asks for them.
   - [ ] **S980** — Add, look at, update, and remove Agent Plugins and MCP servers in the settings, with everything that config has for a server.

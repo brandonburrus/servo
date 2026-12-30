@@ -1,6 +1,7 @@
 import type { Chromium } from "./browser/views";
 import type { Look, LookChange } from "./look";
 import type { PanelHost } from "./quick";
+import type { Shells } from "./terminals";
 
 /**
  * What the page needs from whatever it runs in. The Tauri shell is one, and a page in a browser that
@@ -63,6 +64,8 @@ export interface Host {
   readonly chromium?: Chromium;
   /** The menu bar and the panel over other apps, where there are some. */
   readonly panel?: PanelHost;
+  /** The shells of the owner, where the app runs on their computer. */
+  readonly shells?: Shells;
   /** The page is ready to leave. */
   quit(): void;
 }

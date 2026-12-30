@@ -132,6 +132,7 @@ export class Palette extends Store {
       does("folder", "Open folder…", "Adds a workspace", "⌘O"),
       ...(own ? [
         does("changes", "Show changes", "", "⌘1"),
+        ...(own.terminals ? [does("terminal", "Show the terminal", "Your own shell, in this session’s folder", "⌃`")] : []),
         does("undo-files", "Undo changes to files…", "Shows what would change first", "", () => own.openUndo()),
         does("cost", "See what this session cost", "By agent, message or model", "", () => desk.runs(own, "cost", "")),
         does("side", "Ask a side question", "Not part of the conversation", "", () => own.slash.showSide()),
