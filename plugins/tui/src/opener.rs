@@ -9,9 +9,13 @@ use crate::clipboard::{Surroundings, on_path};
 /// the browser, or waits for it.
 const FAILS_WITHIN: Duration = Duration::from_secs(2);
 
-/// Open `url`, which has to be an `https` address.
+/// Open `url`, which has to be an `https` address, in the browser of whoever sits here.
+///
+/// # Errors
+///
+/// When there is none, such as over `ssh`, or it does not start.
 #[cfg_attr(test, allow(dead_code))]
-pub(crate) async fn open(url: &str) -> Result<(), String> {
+pub async fn open(url: &str) -> Result<(), String> {
     let program = program(url, &Surroundings::read(&on_path))?;
     start(program, url).await
 }
