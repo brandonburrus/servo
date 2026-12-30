@@ -12,6 +12,7 @@
 mod claude;
 mod compare;
 mod contents;
+mod copilot;
 mod fetching;
 mod files;
 mod frontmatter;

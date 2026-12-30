@@ -391,3 +391,38 @@ fn a_program_starts_only_in_the_plugin_or_its_data() {
         assert_eq!(server.is_ok(), starts, "{cwd}: {server:?}");
     }
 }
+
+#[test]
+fn a_package_for_copilot_finds_its_folders_by_each_name() {
+    let servers = json!({ "s": {
+        "command": "${COPILOT_PLUGIN_ROOT}/run",
+        "args": ["${PLUGIN_ROOT}", "${CLAUDE_PLUGIN_DATA}", "${COPILOT_PLUGIN_DATA}"],
+    } });
+    let world = World::new(&[
+        (".github/plugin/plugin.json", r#"{"name":"demo"}"#),
+        (".mcp.json", &servers.to_string()),
+        (
+            "agents/a.agent.md",
+            "---\ndescription: d\nmodel: GPT-5\n---\nx",
+        ),
+    ]);
+    assert!(world.load().list[0].agents[0].for_copilot);
+    let Ok(PackageTransport::Stdio {
+        program, args, env, ..
+    }) = server(&world, "s")
+    else {
+        panic!("it starts");
+    };
+    let root = world.copy().display().to_string();
+    let data = world
+        .home()
+        .join("packages-data/demo")
+        .display()
+        .to_string();
+    assert_eq!(program.to_string(), format!("{root}/run"));
+    let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+    assert_eq!(args, [root, data.clone(), data]);
+    for name in ["PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT", "COPILOT_PLUGIN_DATA"] {
+        assert!(env.iter().any(|(it, _)| it == name), "{name}");
+    }
+}

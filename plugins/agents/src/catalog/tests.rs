@@ -263,3 +263,16 @@ fn a_package_brings_definitions_under_its_own_name() {
     assert_eq!(text, format!("See {}/x.", tree.path("p").display()));
     assert_eq!(catalog.skipped[0].path, broken);
 }
+
+#[test]
+fn a_definition_for_copilot_does_not_choose_the_model() {
+    let tree = Tree::new();
+    let text = "---\ndescription: d\nmodel: [GPT-5, GPT-4.1]\n---\nx\n";
+    let mut agent = PackageAgent::new("demo:x", tree.write("p/agents/x.agent.md", text));
+    agent.for_copilot = true;
+    let mut package = Package::new("demo", tree.path("p"), tree.path("data"));
+    package.agents = vec![agent];
+    let host = HostContext::new().with_extension(Packages::new(vec![package], Vec::new()));
+    let catalog = discover(&Settings::read(&config(json!({}), host)).unwrap().dirs);
+    assert_eq!(catalog.find("demo:x").unwrap().model, None);
+}
