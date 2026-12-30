@@ -98,6 +98,13 @@ fn hello(protocol: u32) -> Value {
     json!({"protocol": protocol, "client": {"name": "test", "version": "0"}})
 }
 
+/// Serve whoever is at the other end of `stream`, with the home that is in `root`.
+pub(crate) fn serve(root: &std::path::Path, stream: DuplexStream) {
+    let (input, output) = split(stream);
+    let app = app(root);
+    tokio::spawn(async move { app.serve(input, output).await });
+}
+
 fn app(root: &std::path::Path) -> Arc<App> {
     let home = root.join("home/.servo");
     let hosts = Hosts::new(home.clone(), program(root));

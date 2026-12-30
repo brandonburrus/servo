@@ -235,3 +235,48 @@ async fn what_opening_needs_is_passed_on() {
     };
     assert!(refused.to_string().contains("no such folder"), "{refused}");
 }
+
+#[tokio::test]
+async fn what_the_terminal_says_otherwise_is_passed_on_or_refused() {
+    let (link, mut mini) = There::greeted("").await;
+    let mut terminal = opened(&link, &mut mini).await;
+    let told = json!({"jsonrpc": "2.0", "method": "typed", "params": {"at": 1}});
+    terminal.says(told).await;
+    let passed = mini.hears("session.typed").await;
+    assert_eq!(
+        passed["params"],
+        json!({"handle": "s1", "params": {"at": 1}})
+    );
+
+    // Without an ID there is nobody to answer.
+    terminal.says(json!({"jsonrpc": "2.0"})).await;
+    terminal.says(json!({"jsonrpc": "2.0", "id": 7})).await;
+    let refused = terminal.hears().await.expect("an answer");
+    assert_eq!(refused["id"], 7);
+    assert_eq!(refused["error"]["code"], INVALID_REQUEST);
+}
+
+#[tokio::test]
+async fn an_answer_that_makes_no_sense_is_an_error() {
+    let (link, mut mini) = There::greeted("").await;
+    let asked = a_new_one();
+    let answers = async {
+        let asked = mini.hears("sessions.open").await;
+        mini.answers(&asked, json!({"opened": 3})).await;
+        let asked = mini.hears("sessions.list").await;
+        mini.answers(&asked, json!([])).await;
+    };
+    let asks = async {
+        let opened = link.open(&asked).await;
+        (
+            opened.err(),
+            link.call(&ListSessions::default()).await.err(),
+        )
+    };
+    let ((opened, listed), ()) = tokio::join!(asks, answers);
+    for (error, method) in [(opened, "sessions.open"), (listed, "sessions.list")] {
+        let error = error.expect("it is an error").to_string();
+        let problem = format!("the answer to {method} could not be read");
+        assert!(error.contains(&problem), "{error}");
+    }
+}
