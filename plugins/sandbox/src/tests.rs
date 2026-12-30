@@ -1232,7 +1232,7 @@ async fn a_command_reads_no_terminal() {
 
     // Opening one without the sandbox waits, or says that nothing is configured there.
     let read = "for tty in /dev/ttyp0 /dev/ttys000; do \
-                if [ -e \"$tty\" ]; then head -c 0 \"$tty\"; fi; done 2>&1";
+                if [ -e \"$tty\" ]; then head -c 1 \"$tty\"; fi; done 2>&1";
     let (_, output) = shell(&executor, &workspace, read).await;
     for line in output.lines() {
         assert!(line.contains("Operation not permitted"), "{output}");
