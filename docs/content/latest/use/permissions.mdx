@@ -54,6 +54,7 @@ already open.
 A rule names a command, and anything may follow it. `git push` covers
 `git push origin main` but not `git pushy`.
 
+- With `ask` and `deny`, options may come first: `git push` covers `git -C api push` too.
 - `*` matches any characters, spaces included. `npm*` covers `npm` and
   `npmrc-tool`.
 - Words match in the order you write them. `git push --force` misses

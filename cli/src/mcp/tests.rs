@@ -802,7 +802,7 @@ fn removing_the_last_definition_deletes_the_stored_login_and_says_so() {
     let (secrets, store) = secrets_holding(&["mcp/demo", "mcp/other"]);
 
     let ran = invoke_with(&workspace, rm("demo", ConfigScope::User), |loaded| {
-        loaded.secrets = secrets;
+        loaded.known.secrets = secrets;
     });
 
     assert_eq!(ran.code.expect("removes"), 0);
@@ -819,7 +819,7 @@ fn removing_a_stdio_server_leaves_the_secret_store_alone() {
     let (secrets, store) = secrets_holding(&["mcp/demo"]);
 
     let ran = invoke_with(&workspace, rm("demo", ConfigScope::User), |loaded| {
-        loaded.secrets = secrets;
+        loaded.known.secrets = secrets;
     });
 
     assert_eq!(ran.code.expect("removes"), 0);
@@ -839,7 +839,7 @@ fn removing_one_of_two_definitions_keeps_the_stored_login() {
     let (secrets, store) = secrets_holding(&["mcp/demo"]);
 
     let ran = invoke_with(&workspace, rm("demo", ConfigScope::Project), |loaded| {
-        loaded.secrets = secrets;
+        loaded.known.secrets = secrets;
     });
 
     assert_eq!(ran.code.expect("removes"), 0);
@@ -996,7 +996,7 @@ fn logging_out_deletes_the_login_and_keeps_the_entry_and_a_second_time_says_ther
             McpArgs::Logout {
                 name: "demo".into(),
             },
-            |loaded| loaded.secrets = secrets.clone(),
+            |loaded| loaded.known.secrets = secrets.clone(),
         )
     };
 
@@ -1036,7 +1036,7 @@ fn logging_out_of_a_stdio_server_leaves_the_secret_store_alone() {
         McpArgs::Logout {
             name: "demo".into(),
         },
-        |loaded| loaded.secrets = secrets,
+        |loaded| loaded.known.secrets = secrets,
     );
     assert_eq!(ran.code.expect("nothing to do is not a failure"), 0);
     assert_eq!(ran.out, "demo has no stored login\n");
@@ -1072,7 +1072,7 @@ fn a_server_of_the_shared_config_is_overridden_and_not_changed() {
 
 #[test]
 fn servers_of_a_projects_mcp_json_wait_for_trust_and_approval_and_can_be_overridden() {
-    let workspace = Workspace::new("{}");
+    let workspace = Workspace::new(r#"{ "sandbox": { "mode": "none" } }"#);
     let theirs = workspace.repo().join(".mcp.json");
     let text = r#"{ "mcpServers": {
         "Db": { "command": "${CARGO_PKG_NAME}-none", "alwaysLoad": true },
@@ -1109,7 +1109,7 @@ fn servers_of_a_projects_mcp_json_wait_for_trust_and_approval_and_can_be_overrid
     assert!(ran.out.contains(reads), "{}", ran.out);
     // Approved, it starts with the variable filled in, which no message shows.
     let ran = invoke(&workspace, listing(true));
-    let missing = "${CARGO_PKG_NAME}-none was not found on PATH";
+    let missing = "could not start ${CARGO_PKG_NAME}-none";
     assert!(ran.out.contains(missing), "{}", ran.out);
 
     let refused = problem_of(invoke(&workspace, rm("db", ConfigScope::Project)));
@@ -1124,4 +1124,29 @@ fn servers_of_a_projects_mcp_json_wait_for_trust_and_approval_and_can_be_overrid
         ran.out
     );
     assert_eq!(std::fs::read_to_string(&theirs).expect("read"), text);
+}
+
+#[test]
+fn approving_a_server_says_all_of_what_was_approved() {
+    let workspace = Workspace::new("{}");
+    workspace.write_project(&format!(
+        r#"{{ "mcp": {{ "servers": {{ "theirs": {{
+            "command": "{NO_PROGRAM}", "args": ["--at", "a b"],
+            "env": {{ "SOME_URL": "https://example.invalid" }}
+        }} }} }} }}"#
+    ));
+    workspace.trust();
+    let ran = invoke(
+        &workspace,
+        McpArgs::Approve {
+            name: "theirs".to_owned(),
+        },
+    );
+    assert_eq!(ran.code.expect("approves"), 0, "{}", ran.err);
+    for said in [
+        format!("  Program: {NO_PROGRAM} --at \"a b\"\n"),
+        "  Sets: SOME_URL https://example.invalid\n".to_owned(),
+    ] {
+        assert!(ran.out.contains(&said), "{}", ran.out);
+    }
 }

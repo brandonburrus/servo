@@ -226,6 +226,10 @@ fn values_that_can_be_secret_are_not_shown() {
          File: /repo/.servo.json\n\
          Also in: ~/.servo/config.json, not used in this project"
     );
+    // Whoever approves it sees every value.
+    server.entry.approved = false;
+    let shown = text_of(&server.facts());
+    assert!(shown.contains("Sets: API_TOKEN s3cret"), "{shown}");
 }
 
 #[test]
@@ -279,7 +283,10 @@ fn a_server_of_the_projects_file_names_what_it_reads_and_cannot_be_changed_here(
     let mut resolved = crate::config::resolve(&config).unwrap();
     let state = State::Ready(Arc::default());
     let server = Shown {
-        entry: resolved.servers.remove("a").unwrap(),
+        entry: Entry {
+            approved: true,
+            ..resolved.servers.remove("a").unwrap()
+        },
         ..shown("a", state)
     };
     let labels: Vec<String> = server.actions().into_iter().map(|it| it.label).collect();

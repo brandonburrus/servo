@@ -14,13 +14,14 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use servo_agent_core::{
-    ConfigOverride, LoadedConfig, PluginSet, ProjectContent, ProjectTrustGate, Sources, TrustError,
-    TrustStore, edit_plugin_setting, plugin_config,
+    ConfigOverride, LoadedConfig, PluginSet, ProjectContent, ProjectTrustGate, SandboxConfig,
+    Sources, TrustError, TrustStore, edit_plugin_setting, plugin_config,
 };
 use servo_agent_plugin_mcp::{
-    self as mcp_plugin, Kind, McpError, Resolved, Row, RowStatus, ServerDef, ToolInfo, add_edit,
-    escape_json, forget_removed_login, login_report, logout, logout_report, named_for_editor,
-    overridden, remove_edit, resolve, server_from_json, status_text, toggle_edit, tool_listing,
+    self as mcp_plugin, Entry, Kind, McpError, Resolved, Row, RowStatus, ServerDef, ToolInfo,
+    add_edit, definition_text, escape_json, forget_removed_login, login_report, logout,
+    logout_report, named_for_editor, overridden, remove_edit, resolve, server_from_json,
+    status_text, toggle_edit, tool_listing,
 };
 use servo_agent_sdk::host::SecretsSlot;
 use servo_agent_sdk::{ConfigScope, SecretsHandle, joined};
@@ -28,6 +29,7 @@ use servo_agent_sdk::{ConfigScope, SecretsHandle, joined};
 use crate::app;
 use crate::args::{Fail, McpArgs};
 use crate::out::{self, Out};
+use crate::sandbox::{Bare, SandboxPaths};
 use crate::table::{Gives, column};
 use crate::verbs::{Load, Needs, Verb};
 use crate::waits::Waits;
@@ -59,12 +61,16 @@ pub(crate) fn run(args: McpArgs, verb: &Verb, overrides: &[ConfigOverride]) -> R
 /// The config an invocation works from.
 struct Loaded {
     needs: Needs,
-    sources: Sources,
-    resolved: Resolved,
-    secrets: SecretsHandle,
-    /// Project config that was left out because the project is not trusted.
-    skipped: Vec<ProjectTrustGate>,
+    known: Known,
     _waits: Waits,
+}
+
+impl std::ops::Deref for Loaded {
+    type Target = Known;
+
+    fn deref(&self) -> &Known {
+        &self.known
+    }
 }
 
 /// Read the servers the way the plugin will, and find the secret store they use.
@@ -77,11 +83,8 @@ fn load(verb: &Verb, sources: &Sources) -> Result<Loaded, Fail> {
     let known = known(sources, verb.needs.plugin_set()?)?;
     Ok(Loaded {
         needs: verb.needs,
-        sources: known.sources,
-        resolved: known.resolved,
-        secrets: known.secrets,
-        skipped: known.skipped,
         _waits: Waits::say(plugins::statuses(&known.plugins)),
+        known,
     })
 }
 
@@ -93,6 +96,25 @@ pub(crate) struct Known {
     /// Project config that was left out because the project is not trusted.
     pub(crate) skipped: Vec<ProjectTrustGate>,
     pub(crate) plugins: PluginSet,
+    sandbox: SandboxConfig,
+    sensitive: Vec<String>,
+}
+
+impl Known {
+    /// What the servers of a project run in, for a look at them from `cwd`. `None` when
+    /// each of them runs outside.
+    pub(crate) fn confines(&self, cwd: &Path) -> Result<Option<Bare>, Fail> {
+        let inside = |it: &Entry| !it.outside;
+        if !self.resolved.servers.values().any(inside) {
+            return Ok(None);
+        }
+        let paths = SandboxPaths {
+            cwd: cwd.to_path_buf(),
+            ..SandboxPaths::of(&self.sources)?
+        };
+        let env = &self.sources.env;
+        Bare::new(&self.plugins, &self.sandbox, &paths, env, &self.sensitive).map(Some)
+    }
 }
 
 pub(crate) fn known(mut sources: Sources, load: Load) -> Result<Known, Fail> {
@@ -112,6 +134,8 @@ pub(crate) fn known(mut sources: Sources, load: Load) -> Result<Known, Fail> {
         secrets,
         skipped: read.skipped().to_vec(),
         plugins: set,
+        sandbox: read.sandbox_setup().sandbox,
+        sensitive: setup.sensitive_values,
     })
 }
 
@@ -157,10 +181,12 @@ fn run_loaded(
 }
 
 fn ls(loaded: &Loaded, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8, Fail> {
+    let bare = loaded.confines(&loaded.sources.cwd)?;
     let rows = crate::runtime(loaded.needs)?.block_on(mcp_plugin::overview(
         &loaded.resolved,
         &loaded.secrets,
         &loaded.sources.cwd,
+        bare.as_ref().map(|bare| bare.confinement.clone()),
     ));
     if json {
         write_json(out, &rows_json(&rows))?;
@@ -222,11 +248,13 @@ fn tools(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<u8, Fail> {
+    let bare = loaded.confines(&loaded.sources.cwd)?;
     let listed = crate::runtime(loaded.needs)?.block_on(mcp_plugin::tools(
         &loaded.resolved,
         name,
         &loaded.secrets,
         &loaded.sources.cwd,
+        bare.as_ref().map(|bare| bare.confinement.clone()),
     ));
     let tools = match listed {
         Ok(tools) => tools,
@@ -420,15 +448,16 @@ fn approve(loaded: &Loaded, name: &str, out: &mut dyn Write) -> Result<u8, Fail>
     let reads = match variables.is_empty() {
         true => String::new(),
         false => format!(
-            "\nIt reads {} from Servo's environment.",
+            "It reads {} from Servo's environment.\n",
             joined(&variables)
         ),
     };
+    let defined = definition_text(&entry.def);
     writeln!(
         out,
         "{}",
         style::stdout(format_args!(
-            "Approved MCP server {name} for project {}{reads}\nIt starts with the next session, or after /reload in a running one.",
+            "Approved MCP server {name} for project {}\n{defined}{reads}It starts with the next session, or after /reload in a running one.",
             content.root()
         ))
     )

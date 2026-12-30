@@ -36,7 +36,9 @@ one of them. The `copilot` plugin serves it through the Copilot CLI that the use
 ### Signing in
 
 The program uses the sign-in that `copilot login` left. An `api_key_env` or `api_key_secret` on the
-entry is handed to it instead, in an environment variable and never on its command line. The
+entry is handed to it instead, in an environment variable and never on its command line. Of the
+owner's environment the program gets only what it needs to run and to reach GitHub: the usual
+variables of a login, the proxy and certificate ones, and those that start with `COPILOT_` or `XDG_`. The
 sign-in is checked before the first message is recorded, and a program that is not signed in is
 not kept, so signing in works without a restart. The preset has `signs_in`, so setup asks for no
 key and the row says **Uses its own sign-in**.

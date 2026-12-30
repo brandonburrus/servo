@@ -14,6 +14,7 @@ const RUN: Spent = Spent {
 
 fn run() -> Run {
     Run {
+        by_stranger: false,
         due: None,
         item: None,
         started: Timestamp::UNIX_EPOCH,

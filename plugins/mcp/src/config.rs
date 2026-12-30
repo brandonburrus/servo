@@ -13,8 +13,8 @@ use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::packages::PackageWarning;
 use servo_agent_sdk::protocol::connection::GivenServer;
 use servo_agent_sdk::{
-    CACHE_DIR, CommandSpec, ConfigScope, GivenServers, HostContext, LOCKS_DIR, PluginConfig,
-    SettingsLayer, Sha256Hex,
+    CACHE_DIR, CommandSpec, ConfigScope, GivenServers, HostContext, LOCKS_DIR, OutsideSandbox,
+    PluginConfig, SettingsLayer, Sha256Hex,
 };
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -383,6 +383,35 @@ pub(crate) struct BlockKeys {
     #[serde(deserialize_with = "written")]
     #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, ServerShape>"))]
     servers: Option<Value>,
+    /// Which servers of a project run outside the sandbox: their names, by the folder of the
+    /// project. User config only.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, Vec<String>>"))]
+    outside_sandbox: Option<Value>,
+}
+
+/// The setting that names what of a project runs outside the sandbox.
+pub(crate) const OUTSIDE: &str = "outside_sandbox";
+
+fn parse_outside(value: &Value, file: &str) -> Result<OutsideSandbox, McpError> {
+    let wrong = |problem: &str| {
+        let place = match file {
+            "" => String::new(),
+            file => format!("{file}: "),
+        };
+        McpError::config(
+            format!("{place}mcp.{OUTSIDE} {problem}"),
+            "write \"outside_sandbox\": { \"~/work/api\": [\"db\"] }",
+        )
+    };
+    let outside = OutsideSandbox::deserialize(value)
+        .map_err(|_| wrong("must be an object of lists of server names, by project folder"))?;
+    match outside.unusable() {
+        None => Ok(outside),
+        Some(folder) => Err(wrong(&format!(
+            "names {folder}, which is neither an absolute path nor starts with ~/"
+        ))),
+    }
 }
 
 // The keys of one `mcp.servers` entry and of its `oauth` block, as written. A value
@@ -1064,6 +1093,9 @@ pub struct Entry {
     pub given: Option<GivenServer>,
     /// Whether the file is one that Servo reads and never writes.
     pub fixed: bool,
+    /// Whether its program may do what any program of the owner's may. One of a project runs
+    /// as the model's commands do, unless the owner's config says otherwise.
+    pub outside: bool,
 }
 
 /// A definition that lost to a nearer file's definition of the same name.
@@ -1151,10 +1183,11 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
     };
     // The lowest source, so whatever a layer defines takes its place below.
     let mut skipped = project_file::add(&mut resolved, host);
+    let mut outside = OutsideSandbox::default();
     for layer in layers {
         let file = layer.file.display().to_string();
         for key in layer.settings.keys() {
-            if key != "servers" {
+            if key != "servers" && key != OUTSIDE {
                 return Err(McpError::config(
                     format!(
                         "{}mcp.{key} is not a key the mcp plugin takes",
@@ -1170,6 +1203,11 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
         }
         let block = BlockKeys::deserialize(Value::Object(layer.settings.clone()))
             .map_err(|error| McpError::config(format!("mcp: {error}"), "report this as a bug"))?;
+        if let Some(value) = &block.outside_sandbox
+            && layer.scope != ConfigScope::Project
+        {
+            outside = parse_outside(value, &file)?;
+        }
         let Some(servers) = block.servers else {
             continue;
         };
@@ -1202,6 +1240,7 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
                 approved,
                 given: None,
                 fixed: layer.shared,
+                outside: false,
             };
             if let Some(lost) = resolved.servers.insert(name.clone(), entry) {
                 resolved.shadowed.push(Shadowed {
@@ -1226,6 +1265,9 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
         .extend(project_file::warnings(&skipped));
     packaged::add(&mut resolved, host);
     given::add(&mut resolved, host);
+    for (name, entry) in &mut resolved.servers {
+        entry.outside = entry.scope != ConfigScope::Project || outside.has(host, name);
+    }
     Ok(resolved)
 }
 

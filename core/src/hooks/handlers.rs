@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use servo_agent_sdk::{
-    ConfiguredHook, HandlerCtx, HookOutcome, HookPayload, HookPoint, RegisteredHook,
+    ConfiguredHook, Confinement, HandlerCtx, HookOutcome, HookPayload, HookPoint, RegisteredHook,
 };
 
 use super::text::HookText;
@@ -40,17 +40,20 @@ pub struct HandlerFault {
 /// configuration order, until one of them ends the point.
 ///
 /// `timeouts` holds the `hook_timeout_s` of each plugin, which caps its handlers. Dropping
-/// the future ends the handler that runs.
+/// the future ends the handler that runs. `confinement` is what the programs of a project
+/// run in, and without it they do not run.
 pub async fn run_handlers(
     registered: &[RegisteredHook],
     timeouts: &BTreeMap<String, Duration>,
     mut payload: HookPayload,
     cwd: &Path,
     redaction: &RedactionBoundary,
+    confinement: Option<Confinement>,
 ) -> HandlersRun {
     let boundary = redaction.clone();
-    let ctx =
-        HandlerCtx::new(cwd).with_redactor(Arc::new(move |text: &str| boundary.redact_text(text)));
+    let ctx = HandlerCtx::new(cwd)
+        .with_redactor(Arc::new(move |text: &str| boundary.redact_text(text)))
+        .with_confinement(confinement);
     if payload.cwd.is_none() {
         payload.cwd = Some(cwd.to_string_lossy().into_owned());
     }
