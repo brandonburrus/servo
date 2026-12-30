@@ -210,6 +210,39 @@ fn a_message_that_waits_says_where_its_names_are() {
     assert_eq!(unsent, listed, "a restart finds them there");
 }
 
+/// What was typed by hand goes with the message, moved as the redaction moved it.
+#[tokio::test]
+async fn a_message_that_waits_says_what_of_it_was_typed_by_hand() {
+    let (board, heard) = board();
+    let input = Input::new("hunter2 is pasted, use pnpm").with_keyed(one(19..27));
+    let described = board.describe(&Accepted::plain(input));
+    board
+        .record(&described, false, &turn(1))
+        .expect("it is written");
+    let mut log = heard.1.lock().unwrap().clone();
+    let EventPayload::MessageQueued { text, keyed, .. } = &mut log[0].payload else {
+        panic!("a message was queued");
+    };
+    assert_eq!(&text[keyed[0].clone()], "use pnpm");
+    let kept = keyed.clone();
+    keyed.push(0..900);
+    let left = Left::by(&log).messages.remove(0);
+    let again = left.reread(None).await.expect("it can be sent");
+    assert_eq!(again.keyed, kept, "and one that does not fit is dropped");
+}
+
+#[tokio::test]
+async fn a_message_that_was_not_sent_still_has_what_is_beside_it() {
+    let mut log = log(&["queue_1: make it blue"]);
+    let EventPayload::MessageQueued { beside, .. } = &mut log[0].payload else {
+        panic!("a message was queued");
+    };
+    beside.push(OutsideText::new("page", "a button"));
+    let left = Left::by(&log).messages.remove(0);
+    let input = left.reread(None).await.expect("it has no files");
+    assert_eq!(input.beside, [OutsideText::new("page", "a button")]);
+}
+
 /// A log is a file, so what it says of a text is not taken for granted.
 #[test]
 fn a_range_in_a_log_that_holds_no_name_is_dropped() {
@@ -240,6 +273,7 @@ fn log(records: &[&str]) -> Vec<Event> {
             };
         };
         CommittedPayload::MessageQueued {
+            keyed: Vec::new(),
             reader: None,
             typed: None,
             queue_id: QueueId::new(id),
@@ -247,6 +281,7 @@ fn log(records: &[&str]) -> Vec<Event> {
             attachments: Vec::new(),
             expand: Vec::new(),
             excerpts: Vec::new(),
+            beside: Vec::new(),
             steering: text.starts_with('>'),
             front: text.starts_with('^'),
             from: None,

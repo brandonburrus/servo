@@ -43,13 +43,13 @@ Press `/` to [search](#search-your-sessions).
 | `/` | Search. What you type goes to the search until you press `Esc`. |
 | `Ctrl+N` | [Start a session](#start-a-session). |
 | `Tab` | List the saved sessions of every project, or only of this one. In a search, look in every project or only in this one. |
+| `x` | [Delete](#delete-a-session) the session, after a confirmation. |
 | `Ctrl+X` | Stop a running session, after a confirmation. |
 | `Ctrl+K` | List the other actions: stop, mark as seen, rename, keep its files, export, archive, delete, and show all projects. |
 | `Esc` / `Ctrl+C` | End the search. Without one, go back to the session you came from. |
 
 The [keybinds reference](/reference/configuration/keybinds/#sessions) says how to change
-these. Keeping files, exporting, archiving, and deleting have no key of their own until you give them
-one there.
+these. Keeping files, exporting, and archiving have no key of their own until you give them one there.
 
 What you wrote and did not send stays with its session. It is in the prompt again when you
 come back to that session in the same terminal.
@@ -214,19 +214,24 @@ for the largest ones.
 
 ## Delete a session
 
-Select a session in the list, press `Ctrl+K`, and choose `Delete`, or name it from the prompt:
+Select a session in the list and press `x`. Servo says how much goes with it. Press `Enter` to delete
+it, or `Esc` to keep it. The next session is then selected, so you can clear out several in a row. In a
+search `x` is text, so press `Ctrl+K` there and choose `Delete`.
+
+You can also name a session from the prompt:
 
 <Prompt>
   /sessions rm docs search
 </Prompt>
 
-Servo says what goes and asks, with `No` selected. The session, its agents, and its prompts in the
+The session, its agents, and its prompts in the
 history go, and nothing brings them back. Its cost
 [stays in `servo usage`](/reference/commands/usage/#deleted-sessions). `remove` and `delete` work in
 place of `rm`.
 
-A worktree or a branch with work in it stays, and the question names it. It also says so when you keep
-the session, or when the only copy of changes you never committed may go with it.
+Servo asks in a box, with `No` selected, when there is more to know. A worktree or a branch with work
+in it stays, and the box names it. It also says so when you keep the session, or when the only copy of
+changes you never committed may go with it. `/sessions rm` always asks in the box.
 [`servo session rm`](/reference/commands/session/#servo-session-rm-id---yes) lists what goes and what
 stays.
 

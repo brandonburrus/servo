@@ -1,3 +1,4 @@
+import type { Chromium } from "./browser/views";
 import type { Look, LookChange } from "./look";
 
 /**
@@ -38,10 +39,47 @@ export interface Host {
   fonts(): Promise<{ text: string[]; code: string[] }>;
   /** Open the settings, on `page` if there is one. */
   openSettings(page?: string): void;
+  /** Whether macOS lets the app show notices. `null` when the app can't show any. */
+  notifying(): Promise<Standing | null>;
+  /** Have macOS ask the owner for that. It does so once, and later only its settings change it. */
+  allowNotices(): Promise<Standing | null>;
+  /** Open the place where macOS keeps that. */
+  noticeSettings(): void;
+  /** Show a notice, outside of the window. */
+  notify(notice: Notice): void;
+  withdraw(id: string): void;
+  /** Hear what the owner does with one. `act` is null for a click on the notice itself. */
+  acted(heard: (id: string, act: string | null, text?: string) => void): void;
+  /** Hear whether the window is in front, now and whenever that changes. */
+  fronts(heard: (isFront: boolean) => void): void;
+  /** The page has something to show, so its window appears. */
+  drawn(): void;
+  /** Bring the window to the front. */
+  show(): void;
   /** Servo's settings are not what they were, so what shows sessions reads them again. */
   settingsChanged(): void;
+  /** The Chromium of the app, where it has one. */
+  readonly chromium?: Chromium;
   /** The page is ready to leave. */
   quit(): void;
 }
 
-export type StoreFile = "drafts" | "edits" | "workspaces";
+/** `off` when the owner said no, or turned it off later. */
+export type Standing = "unasked" | "on" | "off";
+
+export interface NoticeAct {
+  id: string;
+  name: string;
+  /** What stands in the field that it opens, and on the button beside that. */
+  hint?: string;
+  send?: string;
+}
+export interface Notice {
+  id: string;
+  title: string;
+  body: string;
+  isLoud: boolean;
+  acts: NoticeAct[];
+}
+
+export type StoreFile = "drafts" | "edits" | "tabs" | "workspaces";

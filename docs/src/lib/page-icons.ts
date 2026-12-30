@@ -37,6 +37,7 @@ export const pageIcons: Record<string, IconName> = {
   'customize/hooks': 'square-arrow-right-exit',
   'customize/plugins': 'cpu',
   'customize/agent-plugins': 'toy-brick',
+  'customize/github': 'brand-github',
   'customize/secrets': 'key-round',
   'customize/themes': 'palette',
   'customize/keybinds': 'command',
@@ -113,6 +114,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/built-in-plugins/budgeting': 'gauge',
   'reference/built-in-plugins/github': 'brand-github',
   'reference/built-in-plugins/memory': 'brain',
+  'reference/built-in-plugins/reflection': 'history',
   'reference/built-in-plugins/search': 'search',
   'reference/built-in-plugins/auto-merge': 'git-merge',
   'reference/built-in-plugins/goals': 'goal',
@@ -128,6 +130,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/plugin-sdk/frontends': 'laptop-minimal-check',
   'reference/plugin-sdk/providers': 'route-arrow-right',
   'reference/plugin-sdk/spending': 'gauge',
+  'reference/plugin-sdk/sessions': 'history',
   'reference/plugin-sdk/command-review': 'scan-box',
   'reference/plugin-sdk/errors': 'alert-triangle',
 };

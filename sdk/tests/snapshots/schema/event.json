@@ -204,7 +204,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 13,
+          "default": 14,
           "minimum": 0
         },
         "servo_version": {
@@ -546,6 +546,13 @@
             "$ref": "#/$defs/ContentPart"
           }
         },
+        "keyed": {
+          "description": "Which bytes of `typed`, or of the text when that is absent, came from the owner's\nkeyboard or from Servo's own voice input. Absent for a message of a program and in\na log from before this was kept, and then nothing says that the words are theirs.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
+        },
         "msg_id": {
           "$ref": "#/$defs/MsgId"
         },
@@ -636,6 +643,13 @@
             "$ref": "#/$defs/ContentPart"
           }
         },
+        "beside": {
+          "description": "What came with it and is not its sender's, redacted. Each is an\n`outside.message` once the message is read.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
+          }
+        },
         "excerpts": {
           "description": "Lines of files that the person selected, redacted.",
           "type": "array",
@@ -660,6 +674,13 @@
         "front": {
           "description": "It went ahead of the turns that waited, rather than behind them.",
           "type": "boolean"
+        },
+        "keyed": {
+          "description": "What came from the keyboard, as in `user.message`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
         },
         "queue_id": {
           "$ref": "#/$defs/QueueId"
@@ -1055,6 +1076,15 @@
         },
         "req_id": {
           "$ref": "#/$defs/ReqId"
+        },
+        "shared_prompt": {
+          "description": "How many bytes of the system prompt were marked to be cached on their\nown, since sessions in other folders send them too. Recorded only with\n`cache_markers`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         },
         "system_prompt_sha256": {
           "$ref": "#/$defs/Sha256Hex"
@@ -2355,6 +2385,13 @@
         "by": {
           "$ref": "#/$defs/ApprovalBy"
         },
+        "keyed": {
+          "description": "Which bytes of `reason` came from the owner's keyboard, as in `user.message`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
+        },
         "permission_id": {
           "$ref": "#/$defs/PermissionId"
         },
@@ -2554,7 +2591,7 @@
       "type": "object",
       "properties": {
         "port": {
-          "description": "Absent when every session grant was taken back.",
+          "description": "Absent, as `site` is then, when every session grant was taken back.",
           "type": [
             "integer",
             "null"
@@ -2562,6 +2599,12 @@
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0
+        },
+        "site": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "type": {
           "type": "string",
@@ -2608,6 +2651,10 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0
+        },
+        "is_beside": {
+          "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
+          "type": "boolean"
         },
         "multiple": {
           "type": "boolean",
@@ -3270,6 +3317,10 @@
         "branch": {
           "description": "The branch it is on. Servo removes a branch by this name and never by its\nshape, so one the owner made is left alone.",
           "type": "string"
+        },
+        "shared": {
+          "description": "Whether it belongs to a run of a plugin, whose agents and commands share it. None of\nthem removes it when it ends.",
+          "type": "boolean"
         },
         "source": {
           "description": "The checkout it was made from, as an absolute path to its root.",
@@ -4143,6 +4194,17 @@
       "description": "Where a fork was cut from: the session it copied and the turn it ends on.\n\nThe fork holds its own copy of everything before the cut, so this is lineage\nto show a person, not a reference a resume follows: a fork whose source is\ngone still resumes.",
       "type": "object",
       "properties": {
+        "first": {
+          "description": "The session the whole line of forks began with, when the source is a fork too.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "seq": {
           "description": "The `seq` of the last record copied from the source.",
           "type": "integer",
@@ -4268,6 +4330,74 @@
             "type",
             "ports",
             "command"
+          ]
+        },
+        {
+          "description": "The model may read, click, and type on this site in the browser of an app.",
+          "type": "object",
+          "properties": {
+            "address": {
+              "description": "Where the model wants to go there.",
+              "type": "string"
+            },
+            "site": {
+              "description": "The host, with its port when that is not the usual one.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "site"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "address"
+          ]
+        },
+        {
+          "description": "The model may run this script in a page of this site.",
+          "type": "object",
+          "properties": {
+            "script": {
+              "type": "string"
+            },
+            "site": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "script"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "script"
+          ]
+        },
+        {
+          "description": "The model may give these files to a page of this site.",
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "site": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "upload"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "files"
           ]
         }
       ]
@@ -4602,6 +4732,23 @@
         "data"
       ]
     },
+    "OutsideText": {
+      "description": "Text that goes along with a message and is not its sender's: an issue, say, or what a\ncheck found.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "description": "Where it came from, as in [`Input::from`](crate::Input::from).",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "text"
+      ]
+    },
     "PermissionAccess": {
       "description": "What would be done to a file.",
       "type": "string",
@@ -4696,6 +4843,17 @@
             "type": {
               "type": "string",
               "const": "start"
+            },
+            "workflow": {
+              "description": "The same in parts, when it is a workflow.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkflowStart"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -5913,6 +6071,81 @@
           "type": "string",
           "const": "interrupted"
         }
+      ]
+    },
+    "WorkflowGiven": {
+      "description": "An input of a [`WorkflowStart`].",
+      "type": "object",
+      "properties": {
+        "is_file": {
+          "description": "Whether the value names files, each as `@path`.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ]
+    },
+    "WorkflowStart": {
+      "description": "A workflow that would begin, in the parts that a surface lays out for its owner.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "diagram": {
+          "description": "The same steps as a Mermaid flowchart.",
+          "type": "string"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WorkflowGiven"
+          }
+        },
+        "limits": {
+          "description": "What it may use, as a sentence without its full stop.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "Its steps, a line each, with those of a group below it and two spaces further in.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "updates": {
+          "description": "When the session looks in on it, when it does.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warning": {
+          "description": "What the owner has to know before a yes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflow": {
+          "description": "Its name, as its file has it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workflow",
+        "description",
+        "steps",
+        "diagram",
+        "limits"
       ]
     }
   }

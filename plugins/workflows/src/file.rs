@@ -3,26 +3,35 @@
 //! Everything wrong with a file is found in one reading, so that nobody corrects one mistake
 //! at a time.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{Map, Value as Json};
 use servo_agent_sdk::{ReasoningEffort, SpendLimits};
 
 use crate::condition::Condition;
-use crate::template::Template;
+use crate::template::{Piece, Template};
 use crate::value::{Field, Type, Value, named};
 use crate::words::{HEADING_MAX, is_heading, is_name, listed, nearest};
 
 /// The longest name of a workflow, which is typed after a `/`.
 const NAME_MAX: usize = 32;
 
-/// The settings that a heading can have, and those that only a later version reads.
-const SETTINGS: [&str; 16] = [
+/// The settings that a heading can have.
+const SETTINGS: [&str; 24] = [
+    "ask",
+    "workflow",
+    "with",
+    "next",
+    "at most",
+    "inputs",
     "agent",
     "model",
     "effort",
     "skills",
     "read only",
+    "keep agent",
+    "worktree",
     "outputs",
     "run",
     "steps",
@@ -35,17 +44,15 @@ const SETTINGS: [&str; 16] = [
     "retry",
     "time limit",
 ];
-const LATER: [&str; 7] = [
-    "ask",
-    "workflow",
-    "with",
-    "next",
+const FIELDS: [&str; 7] = [
+    "name",
+    "description",
     "inputs",
-    "worktree",
-    "keep agent",
+    "uses",
+    "setup",
+    "limits",
+    "progress",
 ];
-const FIELDS: [&str; 5] = ["name", "description", "inputs", "uses", "limits"];
-const LATER_FIELDS: [&str; 2] = ["setup", "progress"];
 
 /// Something wrong with a file.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -56,6 +63,9 @@ pub struct Problem {
     pub step: Option<String>,
     /// What is wrong.
     pub text: String,
+    /// The workflow whose file it is, when that is not the one that was looked at but one that
+    /// it uses.
+    pub of: Option<String>,
 }
 
 /// A workflow as its file has it.
@@ -71,8 +81,14 @@ pub struct Workflow {
     pub agents: Vec<String>,
     /// Skills from outside the folder.
     pub skills: Vec<String>,
+    /// Workflows from outside the folder.
+    pub workflows: Vec<String>,
+    /// What prepares its folder, with the line that this is on.
+    pub setup: Option<(String, u32)>,
     /// What a run may use.
     pub limits: Limits,
+    /// After how many steps the coordinator looks in on a run that goes well.
+    pub progress: Option<u32>,
     /// The steps at the top, in order.
     pub steps: Vec<Step>,
 }
@@ -112,6 +128,8 @@ pub struct Step {
     pub kind: Kind,
     /// What it hands back, by name.
     pub outputs: Vec<Field>,
+    /// What the script of the group that it is in gives it.
+    pub takes: Vec<Field>,
     /// The entries that it runs for.
     pub each: Option<Each>,
     /// How often it runs.
@@ -128,6 +146,8 @@ pub struct Step {
     pub retry: Option<Retry>,
     /// How long it may take.
     pub time_limit: Option<Duration>,
+    /// Whether it works in a git worktree, which the steps of a group share.
+    pub worktree: bool,
 }
 
 /// What a step does.
@@ -149,19 +169,74 @@ pub enum Kind {
         skills: Vec<String>,
         /// Whether it can only read.
         read_only: bool,
+        /// Whether one agent does every round of the loop that it is in.
+        keep: bool,
     },
     /// A command runs.
     Command {
         /// The command line, with names in it.
         line: String,
     },
+    /// The owner is asked something.
+    Ask {
+        /// The question, with names in it.
+        question: String,
+        /// The line that the question begins on.
+        question_line: u32,
+        /// What they can choose.
+        choices: Vec<String>,
+    },
     /// The steps below it run.
     Group {
         /// Whether they start together.
         parallel: Parallel,
+        /// The script that starts them, in place of their order.
+        next: Option<Next>,
         /// The steps.
         steps: Vec<Step>,
     },
+    /// Another workflow runs.
+    Uses {
+        /// Its name.
+        name: String,
+        /// What it is given.
+        with: Vec<(String, With)>,
+        /// The workflow itself, once it was looked for.
+        flow: Option<Box<Flow>>,
+    },
+}
+
+/// What decides which steps of a group run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Next {
+    /// The command line that is asked.
+    pub line: String,
+    /// How many steps it can start.
+    pub most: Count,
+}
+
+/// What an input of another workflow is given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum With {
+    /// A value that is written out.
+    Written(String),
+    /// An input or an entry.
+    Name(String),
+    /// A result of a step, or of every round of it so far.
+    Result(crate::condition::Reference, bool),
+}
+
+/// A workflow that a step of another one runs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flow {
+    /// Its folder.
+    pub folder: PathBuf,
+    /// The folder of the workflow that has it in its own, if one does.
+    pub holder: Option<PathBuf>,
+    /// What its folder is called in a message.
+    pub shown: String,
+    /// What is in its file.
+    pub workflow: Workflow,
 }
 
 /// Whether the steps of a group start together.
@@ -285,6 +360,7 @@ impl Reader {
             line,
             step: step.map(str::to_owned),
             text: text.into(),
+            of: None,
         });
     }
 
@@ -305,6 +381,7 @@ impl Reader {
         };
         let front = self.front(&lines[1..=end])?;
         let steps = self.steps(&lines, end + 2);
+        self.takers(&steps);
         if steps.is_empty() && self.problems.is_empty() {
             self.wrong(
                 number(end + 1),
@@ -313,6 +390,15 @@ impl Reader {
             );
         }
         Some(Workflow { steps, ..front })
+    }
+
+    /// `steps` are in no group that a script decides about, so none of them can have `inputs`.
+    fn takers(&mut self, steps: &[Step]) {
+        for step in steps.iter().filter(|step| !step.takes.is_empty()) {
+            let text =
+                "`inputs` is for a step right below one with `next`, whose script gives them";
+            self.wrong(step.line, Some(&step.name), text);
+        }
     }
 
     // The part between the `---` lines.
@@ -336,13 +422,7 @@ impl Reader {
             lines.iter().position(begins).map_or(1, |at| number(at + 1))
         };
         for key in front.keys() {
-            if LATER_FIELDS.contains(&key.as_str()) {
-                self.wrong(
-                    at(key),
-                    None,
-                    format!("`{key}` does not work in this version"),
-                );
-            } else if !FIELDS.contains(&key.as_str()) {
+            if !FIELDS.contains(&key.as_str()) {
                 self.wrong(at(key), None, unknown("field", key, &FIELDS));
             }
         }
@@ -377,15 +457,41 @@ impl Reader {
                 "`inputs` needs one line for each, as in `topic (text): What it is about`",
             ),
         }
-        let (agents, skills) = self.uses(front.get("uses"), at("uses"));
+        let [agents, skills, workflows] = self.uses(front.get("uses"), at("uses"));
+        let setup = front.get("setup").and_then(|given| {
+            let line = plain(given).filter(|line| !line.trim().is_empty());
+            if line.is_none() {
+                self.wrong(
+                    at("setup"),
+                    None,
+                    "`setup` needs a command, as in `build.py`",
+                );
+            }
+            if line.as_ref().is_some_and(|line| line.contains("{{")) {
+                let text = "`setup` cannot have a value in it, because it runs once for every run";
+                self.wrong(at("setup"), None, text);
+            }
+            Some((line?.trim().to_owned(), at("setup")))
+        });
         let limits = self.limits(front.get("limits"), at("limits"));
+        let progress = front.get("progress").and_then(|given| {
+            let read = plain(given).and_then(|given| step_count(&given));
+            if read.is_none() {
+                let text = "`progress` needs a number of steps, as in `10 steps`";
+                self.wrong(at("progress"), None, text);
+            }
+            read
+        });
         Some(Workflow {
             name,
             description,
             inputs,
             agents,
             skills,
+            workflows,
+            setup,
             limits,
+            progress,
             steps: Vec::new(),
         })
     }
@@ -399,46 +505,29 @@ impl Reader {
         text
     }
 
-    fn uses(&mut self, uses: Option<&Json>, line: u32) -> (Vec<String>, Vec<String>) {
-        let (mut agents, mut skills) = (Vec::new(), Vec::new());
+    /// The names under `uses`: of agents, of skills, and of workflows.
+    fn uses(&mut self, uses: Option<&Json>, line: u32) -> [Vec<String>; 3] {
+        const PARTS: [&str; 3] = ["agents", "skills", "workflows"];
+        let mut found = [const { Vec::new() }; 3];
         let uses = match uses {
-            None | Some(Json::Null) => return (agents, skills),
+            None | Some(Json::Null) => return found,
             Some(Json::Object(uses)) => uses,
             Some(_) => {
-                self.wrong(
-                    line,
-                    None,
-                    "`uses` needs `agents` or `skills` with a list of names",
-                );
-                return (agents, skills);
+                let text = "`uses` needs `agents`, `skills`, or `workflows` with a list of names";
+                self.wrong(line, None, text);
+                return found;
             }
         };
         for (key, names) in uses {
-            let into = match key.as_str() {
-                "agents" => &mut agents,
-                "skills" => &mut skills,
-                "workflows" => {
-                    self.wrong(
-                        line,
-                        None,
-                        "`uses: workflows` does not work in this version",
-                    );
-                    continue;
-                }
-                _ => {
-                    self.wrong(
-                        line,
-                        None,
-                        unknown("part of `uses`", key, &["agents", "skills"]),
-                    );
-                    continue;
-                }
+            let Some(part) = PARTS.iter().position(|part| part == key) else {
+                self.wrong(line, None, unknown("part of `uses`", key, &PARTS));
+                continue;
             };
             let read = names
                 .as_array()
                 .map(|names| names.iter().map(plain).collect());
             match read {
-                Some(Some(names)) => *into = names,
+                Some(Some(names)) => found[part] = names,
                 _ => self.wrong(
                     line,
                     None,
@@ -446,7 +535,7 @@ impl Reader {
                 ),
             }
         }
-        (agents, skills)
+        found
     }
 
     fn limits(&mut self, given: Option<&Json>, line: u32) -> Limits {
@@ -589,40 +678,98 @@ impl Reader {
         let has_text = !written.text.is_empty();
         let group = !inside.is_empty();
         let command = found.run.is_some();
+        let ask = found.ask.is_some();
+        let uses = found.workflow.is_some();
+        let grows = group && found.next.is_some();
+        if !grows {
+            self.takers(&inside);
+        }
 
-        let refused: &[&str] = match (group, command) {
-            (true, _) => &[
-                "agent",
-                "model",
-                "effort",
-                "skills",
-                "read only",
-                "outputs",
+        // What each kind cannot have. Every kind has the settings that are in no list.
+        const AGENTS: [&str; 6] = [
+            "agent",
+            "model",
+            "effort",
+            "skills",
+            "read only",
+            "keep agent",
+        ];
+        let (what, refused): (&str, &[&str]) = if grows {
+            let refused = &["ask", "run", "workflow", "with", "steps", "time limit"];
+            ("a step with `next`", refused)
+        } else if group {
+            let refused = &[
+                "ask",
                 "run",
+                "workflow",
+                "with",
+                "at most",
+                "outputs",
                 "time limit",
-            ],
-            (false, true) => &["agent", "model", "effort", "skills", "read only", "steps"],
-            (false, false) => &["steps"],
+            ];
+            ("a step with headings below it", refused)
+        } else if ask {
+            let refused = &[
+                "run",
+                "workflow",
+                "with",
+                "next",
+                "at most",
+                "worktree",
+                "outputs",
+                "steps",
+                "for each",
+                "repeat",
+                "at once",
+                "keep if",
+                "stop when",
+                "retry",
+                "time limit",
+            ];
+            ("a question to the user", refused)
+        } else if command {
+            let refused = &["workflow", "with", "next", "at most", "worktree", "steps"];
+            ("a command", refused)
+        } else if uses {
+            let refused = &[
+                "next",
+                "at most",
+                "worktree",
+                "outputs",
+                "steps",
+                "time limit",
+            ];
+            ("a step that runs another workflow", refused)
+        } else {
+            let refused = &["with", "next", "at most", "steps"];
+            ("a step without headings below it", refused)
         };
-        let what = match (group, command) {
-            (true, _) => "a step with headings below it",
-            (false, true) => "a command",
-            (false, false) => "a step without headings below it",
+        let agents: &[&str] = match group || ask || command || uses {
+            true => &AGENTS,
+            false => &[],
         };
-        for key in refused.iter().filter(has) {
+        for key in agents.iter().chain(refused).filter(has) {
             self.wrong(
                 line_of(key),
                 Some(name),
                 format!("{what} cannot have `{key}`"),
             );
         }
-        if has_text && (group || command) {
+        if has_text && (group || ((command || uses) && !ask)) {
             let text = format!("no agent is told this text, because `{name}` is {what}");
             self.wrong(written.text_line, Some(name), text);
         }
-        if !has_text && !group && !command {
+        if !has_text && !group && ask {
+            let text = "this step has no text below its settings, which is what the user is asked";
+            self.wrong(section.line, Some(name), text);
+        }
+        if !has_text && !group && !command && !ask && !uses {
             let text = "this step has no text that says what to do, and no `run`";
             self.wrong(section.line, Some(name), text);
+        }
+        if grows && found.most.is_none() {
+            let text = "`next` needs `at most` beside it, as in `at most: 40 steps`";
+            self.wrong(line_of("next"), Some(name), text);
         }
         if !group && matches!(found.repeat, Some(Repeat::Until { .. })) {
             let text = "only a step with headings below it can repeat until something holds";
@@ -632,6 +779,10 @@ impl Reader {
             let text =
                 "a step can have `for each` or `repeat`; put one of them on a group around it";
             self.wrong(line_of("repeat"), Some(name), text);
+        }
+        if found.worktree && found.read_only {
+            let text = "a step that is `read only` changes nothing, so it needs no `worktree`";
+            self.wrong(line_of("worktree"), Some(name), text);
         }
         let many = found.each.is_some()
             || matches!(
@@ -653,17 +804,31 @@ impl Reader {
             self.wrong(line_of("stop when"), Some(name), text);
         }
 
-        let kind = match (group, found.run) {
-            (true, _) => Kind::Group {
+        let kind = match (group, found.ask, found.run) {
+            (false, None, None) if uses => Kind::Uses {
+                name: found.workflow.unwrap_or_default(),
+                with: found.with,
+                flow: None,
+            },
+            (true, ..) => Kind::Group {
                 parallel: if found.parallel {
                     Parallel::Yes
                 } else {
                     Parallel::No
                 },
+                next: found.next.map(|line| Next {
+                    line,
+                    most: found.most.unwrap_or(Count::Fixed(1)),
+                }),
                 steps: inside,
             },
-            (false, Some(line)) => Kind::Command { line },
-            (false, None) => Kind::Agent {
+            (false, Some(choices), _) => Kind::Ask {
+                question: written.text,
+                question_line: written.text_line,
+                choices,
+            },
+            (false, None, Some(line)) => Kind::Command { line },
+            (false, None, None) => Kind::Agent {
                 task: written.text,
                 task_line: written.text_line,
                 agent: found.agent,
@@ -671,6 +836,7 @@ impl Reader {
                 effort: found.effort,
                 skills: found.skills,
                 read_only: found.read_only,
+                keep: found.keep_agent,
             },
         };
         Step {
@@ -678,6 +844,7 @@ impl Reader {
             line: section.line,
             kind,
             outputs: found.outputs,
+            takes: found.takes,
             each: found.each,
             repeat: found.repeat,
             at_once: found.at_once,
@@ -686,6 +853,7 @@ impl Reader {
             stop_when: found.stop_when,
             retry: found.retry,
             time_limit: found.time_limit,
+            worktree: found.worktree,
         }
     }
 
@@ -727,13 +895,21 @@ impl Reader {
 /// The settings of one heading.
 #[derive(Default)]
 struct Found {
+    ask: Option<Vec<String>>,
     agent: Option<String>,
     model: Option<String>,
     effort: Option<ReasoningEffort>,
     skills: Vec<String>,
     read_only: bool,
+    keep_agent: bool,
+    worktree: bool,
     outputs: Vec<Field>,
+    takes: Vec<Field>,
     run: Option<String>,
+    next: Option<String>,
+    most: Option<Count>,
+    workflow: Option<String>,
+    with: Vec<(String, With)>,
     parallel: bool,
     each: Option<Each>,
     repeat: Option<Repeat>,
@@ -748,17 +924,29 @@ struct Found {
 impl Found {
     fn read(&mut self, key: &str, value: &str) -> Result<(), String> {
         let about = |why: String| format!("`{key}`: {why}");
-        if key == "read only" {
+        let alone = match key {
+            "read only" => Some(&mut self.read_only),
+            "keep agent" => Some(&mut self.keep_agent),
+            "worktree" => Some(&mut self.worktree),
+            _ => None,
+        };
+        if let Some(alone) = alone {
             if !value.is_empty() {
-                return Err("`read only` stands alone, without a value".to_owned());
+                return Err(format!("`{key}` stands alone, without a value"));
             }
-            self.read_only = true;
+            *alone = true;
             return Ok(());
         }
         if SETTINGS.contains(&key) && value.is_empty() {
             return Err(format!("`{key}` needs a value"));
         }
         match key {
+            // The rules are those of a fixed choice, and only the name differs.
+            "ask" => match Type::read(&format!("one of {value}")) {
+                Ok(Type::OneOf(choices)) => self.ask = Some(choices),
+                Ok(_) => return Err(about("write it as `go ahead, change it`".to_owned())),
+                Err(why) => return Err(why.replace("`one of`", "`ask`")),
+            },
             "agent" => self.agent = Some(value.to_owned()),
             "model" => self.model = Some(value.to_owned()),
             "effort" => {
@@ -775,7 +963,19 @@ impl Found {
                 }
             }
             "outputs" => self.outputs = named(value).map_err(about)?,
+            "inputs" => self.takes = named(value).map_err(about)?,
             "run" => self.run = Some(value.to_owned()),
+            "next" => self.next = Some(value.to_owned()),
+            "at most" => {
+                let words = value.trim_end_matches('s').strip_suffix("step");
+                let most = words.ok_or_else(|| about("write it as `40 steps`".to_owned()))?;
+                self.most = Some(count(most).map_err(about)?);
+            }
+            "workflow" if !is_workflow_name(value) => {
+                return Err(about(format!("`{value}` cannot be the name of a workflow")));
+            }
+            "workflow" => self.workflow = Some(value.to_owned()),
+            "with" => self.with = with(value).map_err(about)?,
             "steps" if value == "in parallel" => self.parallel = true,
             "steps" => return Err(about("the only value is `in parallel`".to_owned())),
             "for each" => self.each = Some(each(value).map_err(about)?),
@@ -790,9 +990,6 @@ impl Found {
                 self.time_limit = Some(
                     read.ok_or_else(|| about("write it as `90s` or `10 minutes`".to_owned()))?,
                 );
-            }
-            _ if LATER.contains(&key) => {
-                return Err(format!("`{key}` does not work in this version"));
             }
             _ => {
                 let hint = "; if this list is part of the task, put a line of text above it";
@@ -818,7 +1015,15 @@ fn opened(line: &str) -> Option<&str> {
     (count >= 3).then(|| &line[..count])
 }
 
-fn is_workflow_name(name: &str) -> bool {
+/// The number in `10 steps`, from 1.
+pub(crate) fn step_count(text: &str) -> Option<u32> {
+    let mut words = text.split_whitespace();
+    let count: u32 = words.next()?.parse().ok()?;
+    let is_right = matches!(words.next(), None | Some("step" | "steps")) && words.next().is_none();
+    Some(count).filter(|count| is_right && *count > 0)
+}
+
+pub(crate) fn is_workflow_name(name: &str) -> bool {
     name.len() <= NAME_MAX
         && name.starts_with(|c: char| c.is_ascii_lowercase())
         && name
@@ -867,6 +1072,54 @@ fn input(key: &str, about: Option<&str>, line: u32) -> Result<Input, String> {
         default,
         line,
     })
+}
+
+/// What another workflow is given: `topic = {{topic}}, count = 3`. A comma that no `name =`
+/// follows is part of the value before it.
+fn with(value: &str) -> Result<Vec<(String, With)>, String> {
+    let example = "write it as `topic = {{topic}}, count = 3`";
+    let begins = |part: &str| {
+        let (name, _) = part.split_once('=')?;
+        is_name(name.trim()).then(|| name.trim().to_owned())
+    };
+    let mut parts: Vec<(String, String)> = Vec::new();
+    for part in value.split(',') {
+        if let Some(name) = begins(part) {
+            if parts.iter().any(|(other, _)| *other == name) {
+                return Err(format!("`{name}` is there twice"));
+            }
+            let (_, value) = part.split_once('=').unwrap_or_default();
+            parts.push((name, value.to_owned()));
+        } else if let Some((_, value)) = parts.last_mut() {
+            value.push(',');
+            value.push_str(part);
+        } else {
+            return Err(example.to_owned());
+        }
+    }
+    let read = |(name, value): (String, String)| {
+        let value = value.trim();
+        if value.is_empty() {
+            return Err(format!("`{name}` has no value"));
+        }
+        let template = Template::read(value).map_err(|wrong| {
+            let mut wrong = wrong.into_iter().map(|(_, why)| why);
+            wrong.next().unwrap_or_default()
+        })?;
+        let with = match template.pieces.as_slice() {
+            [Piece::Name(name)] => With::Name(name.clone()),
+            [Piece::Result { reference, all }] => With::Result(reference.clone(), *all),
+            [Piece::Text(text)] => With::Written(text.clone()),
+            _ => {
+                return Err(format!(
+                    "`{name}` takes one value, which is written out or one name such as \
+                     `{{{{Plan.tasks}}}}`"
+                ));
+            }
+        };
+        Ok((name, with))
+    };
+    parts.into_iter().map(read).collect()
 }
 
 fn each(value: &str) -> Result<Each, String> {
@@ -1022,8 +1275,21 @@ impl Step {
     pub fn steps(&self) -> &[Self] {
         match &self.kind {
             Kind::Group { steps, .. } => steps,
+            Kind::Uses {
+                flow: Some(flow), ..
+            } => &flow.workflow.steps,
             _ => &[],
         }
+    }
+
+    /// Everything that says how often it or something in it runs.
+    pub(crate) fn counts(&self) -> impl Iterator<Item = &Count> {
+        let repeat = self.repeat.as_ref().map(|repeat| match repeat {
+            Repeat::Times { count, .. } => count,
+            Repeat::Until { most, .. } => most,
+        });
+        let most = self.next().map(|next| &next.most);
+        [self.at_once.as_ref(), repeat, most].into_iter().flatten()
     }
 
     /// The text that values are inserted into, and the line that it begins on.
@@ -1032,8 +1298,26 @@ impl Step {
             Kind::Agent {
                 task, task_line, ..
             } => Some((Template::read(task), *task_line)),
+            Kind::Ask {
+                question,
+                question_line,
+                ..
+            } => Some((Template::read(question), *question_line)),
             Kind::Command { line } => Some((Template::read(line), self.line)),
-            Kind::Group { .. } => None,
+            Kind::Group { .. } | Kind::Uses { .. } => None,
+        }
+    }
+
+    /// The heading as its own file has it, without the steps that run that file.
+    pub(crate) fn heading(&self) -> &str {
+        self.name.rsplit('/').next().unwrap_or(&self.name)
+    }
+
+    /// The script that decides which of the steps below it run.
+    pub(crate) fn next(&self) -> Option<&Next> {
+        match &self.kind {
+            Kind::Group { next, .. } => next.as_ref(),
+            _ => None,
         }
     }
 }

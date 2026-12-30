@@ -55,7 +55,9 @@ pub const KEPT_FILE: &str = "kept.jsonl";
 pub const LOGS_DIR: &str = "logs";
 /// Host-wide sandbox network denial audit log under [`LOGS_DIR`].
 pub const NETWORK_DENIALS_FILE: &str = "network-denials.jsonl";
-/// Caches under the servo home.
+/// Caches under the servo home. A plugin keeps what it makes for every session in a folder of
+/// its own there, called by its id. Each folder in that one can be opened to one process of the
+/// plugin, as those of its state in a session can.
 pub const CACHE_DIR: &str = "cache";
 /// What package managers keep of what they fetched for sandboxed commands, under the servo home.
 pub const PACKAGE_CACHE_DIR: &str = "package-cache";
@@ -96,6 +98,9 @@ pub const PLUGIN_STATE_DIR: &str = "plugins";
 /// Per-session temporary directory.
 pub const SESSION_TMP_DIR: &str = "tmp";
 
+/// What the browser of the Mac app keeps, such as sign-ins.
+pub const BROWSER_DIR: &str = "browser";
+
 /// Session index file.
 pub const META_FILE: &str = "meta.json";
 /// Session event log.
@@ -133,6 +138,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     "automations/log",
     AUTOMATIONS_CHECKS,
     PACKAGES_DATA_DIR,
+    BROWSER_DIR,
 ];
 
 /// Entries under the servo home that a sandboxed command can read and never write, whatever it
@@ -210,6 +216,7 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
     "~/.config/doctl",
     "~/.config/gcloud",
     "~/.config/gh",
+    "~/.config/git/credentials",
     "~/.config/github-copilot",
     "~/.config/glab-cli",
     "~/.config/heroku",
@@ -238,6 +245,7 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
     "~/.vault-token",
     "~/.bash_history",
     "~/.zsh_history",
+    "~/.zsh_sessions",
     "~/.sh_history",
     "~/.local/share/fish/fish_history",
     "~/.irb_history",
@@ -252,6 +260,9 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
     "~/Library/Application Support/Chromium",
     "~/Library/Application Support/Firefox",
     "~/Library/Application Support/Google/Chrome",
+    "~/Library/Application Support/Google/Chrome Beta",
+    "~/Library/Application Support/Google/Chrome Canary",
+    "~/Library/Application Support/Google/Chrome Dev",
     "~/Library/Application Support/Microsoft Edge",
     "~/Library/Application Support/Vivaldi",
     "~/Library/Application Support/com.operasoftware.Opera",

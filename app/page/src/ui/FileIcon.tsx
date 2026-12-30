@@ -11,11 +11,14 @@ const urls = new Map(
 
 const urlOf = (name: string) => urls.get(name) ?? urls.get("file")!;
 
-/** Where the page finds the icon of a file, for a picture that is drawn elsewhere. */
-export function iconUrlOf(path: string): string {
+/** Where the page finds the icon of a file in a dark and a light window. */
+export function iconUrlsOf(path: string): { dark: string; light: string } {
   const { dark, light } = iconOf(path);
-  return urlOf(light && document.querySelector(".sv.light") ? light : dark);
+  return { dark: urlOf(dark), light: urlOf(light ?? dark) };
 }
+
+/** The one for the window as it is now, for a picture that is drawn elsewhere. */
+export const iconUrlOf = (path: string) => iconUrlsOf(path)[document.querySelector(".sv.light") ? "light" : "dark"];
 
 /** The icon of a file, by its path or name alone. Folders have Lucide's. */
 export const FileIcon = memo(function FileIcon({ path, size = 18 }: { path: string; size?: number }) {

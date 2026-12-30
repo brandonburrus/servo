@@ -216,6 +216,9 @@ impl BrowserSource for Plugins {
                 parts.push(PagePart::field("For the model", commands.join(", ")));
             }
         }
+        if plugin.reads_sessions {
+            parts.push(PagePart::field("Reads", "this project's other sessions"));
+        }
         let settings = self.settings(plugin);
         if !settings.is_empty() {
             parts.push(PagePart::field("Settings", settings.join("\n")));

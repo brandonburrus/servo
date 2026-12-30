@@ -115,6 +115,7 @@
   "reviewer": { "disabled": false },
   "jobs": { "max_log_bytes": 1048576 },
   "btw": {},
+  "canvas": {},
   "github": {},
   "auto_merge": {},
   "goals": {},
@@ -168,6 +169,7 @@
   "copilot": { "disabled": false },
   "workflows": { "disabled": false },
   "memory": { "disabled": false },
+  "reflection": {},
   "search": { "disabled": false },
   "automations": { "disabled": false },
   "budgeting": {

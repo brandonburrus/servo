@@ -1,15 +1,18 @@
 //! The windows around the page. It runs `servo rpc`, keeps a few small files, and shows the menus. What
 //! the page may ask of it is all in `commands`.
 
+mod browser;
 mod commands;
 mod look;
 mod menu;
+mod notices;
 mod servo;
 mod shell_env;
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
 fn main() {
+    browser::set_up();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_liquid_glass::init())
@@ -33,9 +36,22 @@ fn main() {
             commands::fonts,
             commands::open_settings,
             commands::settings_changed,
+            commands::show,
+            commands::drawn,
+            commands::notice_settings,
+            notices::notifying,
+            notices::allow_notices,
+            notices::notify,
+            notices::withdraw,
             commands::quit,
+            browser::browser_start,
+            browser::browser_open,
+            browser::browser_send,
+            browser::browser_place,
+            browser::browser_close,
         ])
         .setup(|app| {
+            std::thread::spawn(notices::clear);
             let look = look::Look::load(app.handle());
             menu::set(app.handle(), &look)?;
             let window = look::window(app.handle())?;
@@ -56,6 +72,12 @@ fn main() {
                 // Full screen begins and ends with one.
                 WindowEvent::Resized(_) => {
                     let _ = look::corners(window.app_handle());
+                    if window.label() == look::MAIN {
+                        let _ = look::remember(window.app_handle());
+                    }
+                }
+                WindowEvent::Moved(_) if window.label() == look::MAIN => {
+                    let _ = look::remember(window.app_handle());
                 }
                 WindowEvent::Destroyed => {
                     let (app, label) = (window.app_handle().clone(), window.label().to_owned());
@@ -66,12 +88,11 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("the app starts")
-        .run(|app, event| {
-            if let RunEvent::Reopen { .. } = event
-                && let Some(window) = app.get_webview_window(look::MAIN)
-            {
-                let _ = window.show();
-                let _ = window.set_focus();
+        .run(|app, event| match event {
+            RunEvent::Reopen { .. } => {
+                look::front(app);
             }
+            RunEvent::Exit => browser::stop(),
+            _ => {}
         });
 }

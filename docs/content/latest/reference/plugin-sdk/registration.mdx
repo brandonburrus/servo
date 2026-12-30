@@ -314,6 +314,7 @@ impl Registry {
     pub fn spending_source(&mut self, source: Arc<dyn SpendingSource>);
     pub fn github_reader(&mut self, reader: Arc<dyn GitHubReader>);
     pub fn auto_merge(&mut self, looks_after: Arc<dyn AutoMerge>);
+    pub fn jobs(&mut self, jobs: Arc<dyn SessionJobs>);
     pub fn executor(&mut self, executor: Arc<dyn ExecutorFactory>);
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>);
     pub fn decision_provider(&mut self, factory: Arc<dyn DecisionFactory>);
@@ -343,7 +344,9 @@ These methods are described on pages of their own:
 | `change_source` | A source of changed files. | [Changed files](/reference/plugin-sdk/changes/) |
 | `spending_source` | A count of what sessions spend. | [Spending](/reference/plugin-sdk/spending/) |
 | `github_reader` | What answers questions about the project's repository on GitHub. | [Reading GitHub](#reading-github) |
+| `memory_store` | What keeps the notes that outlast a session. | [Other sessions and memories](/reference/plugin-sdk/sessions/#change-memories) |
 | `auto_merge` | What looks after a session's pull requests for an app that `servo rpc` serves. | [Below](#auto-merge-for-an-app) |
+| `jobs` | What knows a session's background jobs for an app that `servo rpc` serves. | [Below](#background-jobs-for-an-app) |
 
 ### Text at the start of a conversation
 
@@ -670,6 +673,22 @@ pub trait AutoMerge: Send + Sync + 'static {
 ```
 
 `known` is read again and again, so it must not ask GitHub. `look` asks it first.
+
+## Background jobs for an app
+
+The [`jobs`](/reference/built-in-plugins/jobs/) plugin registers a `SessionJobs`, which answers the
+`jobs` calls of [`servo rpc`](/reference/commands/rpc/). The first one registered is asked:
+
+```rust
+#[async_trait]
+pub trait SessionJobs: Send + Sync + 'static {
+    async fn list(&self, session: Arc<dyn SessionHandle>) -> Result<JobList, RpcError>;
+    async fn log(&self, session: Arc<dyn SessionHandle>, asked: ReadJobLog) -> Result<JobLog, RpcError>;
+    async fn stop(&self, session: Arc<dyn SessionHandle>, asked: StopJob) -> Result<(), RpcError>;
+}
+```
+
+`stop` returns once the job has ended.
 
 ## Related
 

@@ -11,8 +11,8 @@ use servo_agent_sdk::protocol::rpc::{
     PresentSession, Shown, StartSession, TrustAnswer, TrustFolder, TrustNeed, Which,
 };
 use servo_agent_sdk::{
-    EmptyResult, Error, ErrorCode, GivenServers, ProviderAdmin as _, RpcError, SessionId,
-    SessionLibrary as _, SessionSource, Warning, WorktreeChoice,
+    BrowserLink, EmptyResult, Error, ErrorCode, GivenServers, ProviderAdmin as _, RpcError,
+    SessionId, SessionLibrary as _, SessionSource, Warning, WorktreeChoice,
 };
 
 use super::passing::{Raw, Stance};
@@ -98,6 +98,7 @@ impl App {
             };
             // For a host that starts. One that runs is given them by the app.
             start.given.servers = GivenServers::from(servers.clone());
+            start.given.browser = BrowserLink::from(asked.browser);
             let reached = match hosts.open_as::<Raw>(&start, false).await {
                 Ok(reached) if reached.session.0.is_compatible() => {
                     break (reached, warning, search);

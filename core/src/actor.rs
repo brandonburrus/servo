@@ -24,13 +24,14 @@ use servo_agent_sdk::BackgroundEntryState;
 use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::protocol::connection::{OUTPUT_PART_MOST, OutputPart};
 use servo_agent_sdk::{
-    Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent,
-    BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, ConfigApplied, ContentPart,
-    Delivery, EndReason, Error, EventPayload, EventStream, FileDiff, HistoryPage, HostedJob,
-    HostedWork, Input, JobPost, LineOutcome, ModelInfo, PluginLine, Provider, QuestionId,
-    QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, RunTerms, SessionDriver, SessionError,
-    SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing, StartRequest,
-    TurnOutcome, Viewed, WakeTrigger, WatchFrom, Watched, Withdrawal, display_safe,
+    Activity, AgentInfo, AgentLoad, AnswerResult, Attachment, BackgroundProcesses,
+    BackgroundWakeEvent, BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
+    ConfigApplied, ContentPart, Delivery, EndReason, Error, Event, EventPayload, EventStream,
+    FileDiff, HistoryPage, HostedJob, HostedWork, Input, JobPost, LineOutcome, ModelInfo,
+    PluginLine, Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result,
+    RunTerms, SessionDriver, SessionError, SessionHandle, SessionOps, SessionRef, Spawned,
+    SpendingReport, Standing, StartRequest, TurnOutcome, Viewed, WakeTrigger, WatchFrom, Watched,
+    Withdrawal, display_safe,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -385,16 +386,21 @@ impl Started {
         self.driver.ask_detailed(task).await
     }
 
-    /// Give the session `text`, in the turn that is running or as one of its own.
-    /// `false` when it has ended and will read nothing more, which is decided under
+    /// Give the session `text`, in the turn that is running or as one of its own, with those
+    /// of `attachments` that its model takes. `false` when it has ended and will read nothing more, which is decided under
     /// the lock [`end_if_quiet`](Self::end_if_quiet) ends it under.
-    pub(crate) async fn tell(&self, text: &str) -> Result<bool> {
-        let idle = &self.driver.idle;
+    pub(crate) async fn tell(&self, text: &str, attachments: Vec<Attachment>) -> Result<bool> {
+        let driver = &self.driver;
+        let input = Input::new(text).with_attachments(attachments);
+        let input = that_fit(&driver.aside, &driver.hosted.id(), input)?;
+        let files = kept_files(&driver.aside, &driver.hosted.id(), &input).await?;
+        let idle = &driver.idle;
         if !idle.begin_if_open() {
             return Ok(false);
         }
         let (reply, answer) = oneshot::channel();
-        let message = Accepted::plain(Input::new(text));
+        let mut message = Accepted::plain(input);
+        message.files = files;
         if self
             .driver
             .calls
@@ -857,6 +863,32 @@ fn part_of(mut file: File, offset: u64, limit: usize) -> io::Result<OutputPart> 
     ))
 }
 
+fn none_saved(seq: u64) -> Error {
+    Error::Invalid(format!("no output was saved with event {seq}"))
+}
+
+/// What the command that ended with the event `seq`, one of `events`, printed: from byte
+/// `offset` on, out of the file that `open` finds at the path the event names.
+pub(crate) fn printed(
+    events: &[Event],
+    open: impl FnOnce(&str) -> Result<File>,
+    seq: u64,
+    offset: u64,
+    limit: Option<usize>,
+) -> Result<OutputPart> {
+    let ended = events.iter().find(|event| event.seq() == Some(seq));
+    let path = ended.and_then(|event| match &event.payload {
+        EventPayload::ToolFinished { outcome, .. }
+        | EventPayload::ShellFinished { outcome, .. } => outcome.output_path.as_deref(),
+        _ => None,
+    });
+    let path = path.ok_or_else(|| none_saved(seq))?;
+    let limit = limit.unwrap_or(OUTPUT_PART_MOST);
+    let limit = limit.clamp(OUTPUT_PART_LEAST, OUTPUT_PART_MOST);
+    part_of(open(path)?, offset, limit)
+        .map_err(|error| Error::Other(format!("{path} could not be read: {error}")))
+}
+
 /// How much of `part` is left without a character that it ends in the middle of.
 fn whole_characters(part: &[u8]) -> usize {
     let last = part.len().saturating_sub(4);
@@ -920,25 +952,23 @@ fn check_terms(input: &Input, terms: &RunTerms) -> Result<()> {
 
 impl Driven {
     /// Read `limit` bytes of a saved output, for [`SessionDriver::read_output`].
-    async fn saved_output(&self, seq: u64, offset: u64, limit: usize) -> Result<OutputPart> {
+    async fn saved_output(
+        &self,
+        seq: u64,
+        offset: u64,
+        limit: Option<usize>,
+    ) -> Result<OutputPart> {
         let fanout = self.fanout.clone();
         let fanout =
             fanout.ok_or_else(|| Error::Invalid("this session has no event stream".to_owned()))?;
         let (_, blobs) = keeps(&self.aside, &self.hosted.id())?;
         blocking(move || {
             let page = fanout.history(seq.saturating_add(1), 1);
-            let ended = page.events.iter().find(|event| event.seq() == Some(seq));
-            let path = ended.and_then(|event| match &event.payload {
-                EventPayload::ToolFinished { outcome, .. }
-                | EventPayload::ShellFinished { outcome, .. } => outcome.output_path.as_deref(),
-                _ => None,
-            });
-            let (Some(path), Some(blobs)) = (path, blobs) else {
-                let problem = format!("no output was saved with event {seq}");
-                return Err(Error::Invalid(problem));
+            let open = |path: &str| match &blobs {
+                Some(blobs) => blobs.output(path),
+                None => Err(none_saved(seq)),
             };
-            part_of(blobs.output(path)?, offset, limit)
-                .map_err(|error| Error::Other(format!("{path} could not be read: {error}")))
+            printed(&page.events, open, seq, offset, limit)
         })
         .await
     }
@@ -1091,12 +1121,23 @@ impl SessionOps for Driven {
         self.hosted.apply_config_later()
     }
 
+    fn own_model(
+        &self,
+        choice: &servo_agent_sdk::OwnChoice,
+    ) -> Result<Arc<dyn servo_agent_sdk::OwnModel>> {
+        self.hosted.own_model(choice)
+    }
+
+    fn past_sessions(&self) -> Result<Arc<dyn servo_agent_sdk::PastSessions>> {
+        self.hosted.past_sessions()
+    }
+
     fn log_event(&self, plugin: &str, kind: &str, data: serde_json::Value) -> Result<()> {
         self.hosted.log_event(plugin, kind, data)
     }
 
-    async fn stop_job(&self, id: &str) -> Result<bool> {
-        self.hosted.stop_job(id).await
+    async fn stop_job(&self, id: &str, by_owner: bool) -> Result<bool> {
+        self.hosted.stop_job(id, by_owner).await
     }
 
     fn leave_note(&self, line: &str) -> Result<()> {
@@ -1109,6 +1150,17 @@ impl SessionOps for Driven {
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<LineOutcome> {
         self.hosted.run_line(line, cancel).await
+    }
+
+    async fn start_worktree(&self, label: &str) -> Result<servo_agent_sdk::SharedWorktree> {
+        self.hosted.start_worktree(label).await
+    }
+
+    async fn end_worktree(
+        &self,
+        worktree: &servo_agent_sdk::protocol::AgentWorktree,
+    ) -> servo_agent_sdk::WorktreeLeft {
+        self.hosted.end_worktree(worktree).await
     }
 
     async fn allow_start(
@@ -1272,13 +1324,7 @@ impl SessionDriver for Driven {
     }
 
     async fn read_output(&self, seq: u64, offset: u64, limit: Option<usize>) -> Result<OutputPart> {
-        let limit = limit.unwrap_or(OUTPUT_PART_MOST);
-        self.saved_output(
-            seq,
-            offset,
-            limit.clamp(OUTPUT_PART_LEAST, OUTPUT_PART_MOST),
-        )
-        .await
+        self.saved_output(seq, offset, limit).await
     }
 
     async fn read_blob(&self, blob: &BlobRef) -> Result<Vec<u8>> {
@@ -1639,6 +1685,19 @@ fn keeps(
         .blobs
         .map(|store| store.upgrade().ok_or_else(|| gone(id)));
     Ok((seed.settings, blobs.transpose()?))
+}
+
+/// `input` with only the files that the model of that session takes.
+fn that_fit(seed: &AsideSeed, id: &SessionId, mut input: Input) -> Result<Input> {
+    if !input.attachments.is_empty() {
+        let (settings, _) = keeps(seed, id)?;
+        let fits = |file: &Attachment| {
+            let kind = file.kind();
+            kind.is_ok_and(|kind| settings.reasoning.accepts(crate::attachment::part(kind)))
+        };
+        input.attachments.retain(fits);
+    }
+    Ok(input)
 }
 
 /// Check the files of `input` and store them in that session.

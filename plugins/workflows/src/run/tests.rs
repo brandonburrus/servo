@@ -1,10 +1,18 @@
 use super::*;
 use crate::{check, parse};
 
+mod change;
+mod grow;
+mod keep;
+mod tree;
+mod uses;
+
 /// A run, with what it asked to be done and has not been told about.
 struct Held {
     run: Run,
     stopped: Vec<String>,
+    /// The worktrees that are looked at.
+    closing: Vec<usize>,
 }
 
 const FRONT: &str = "---\nname: sample\ndescription: A sample\ninputs:\n  files (list, optional): a\n  \
@@ -25,6 +33,7 @@ fn with(body: &str, files: &[&str]) -> Held {
     let mut held = Held {
         run: Run::new(workflow, inputs),
         stopped: Vec::new(),
+        closing: Vec::new(),
     };
     let actions = held.run.advance();
     held.take(&actions);
@@ -34,8 +43,10 @@ fn with(body: &str, files: &[&str]) -> Held {
 impl Held {
     fn take(&mut self, actions: &[Action]) {
         for action in actions {
-            if let Action::Stop(work) = action {
-                self.stopped.push(self.run.name(*work));
+            match action {
+                Action::Stop(work) => self.stopped.push(self.run.name(*work)),
+                Action::Close(tree) => self.closing.push(*tree),
+                Action::Prepare | Action::Start(_) | Action::Decide(_) => {}
             }
         }
     }
@@ -478,6 +489,43 @@ fn a_run_that_was_stopped_starts_nothing_more() {
     assert!(run.run.ended(work, late).is_empty());
     assert!(run.run.advance().is_empty() && run.run.stop("again").is_empty());
     assert_eq!(run.run.reason(), Some("the owner stopped it"));
+}
+
+#[test]
+fn a_run_that_was_cut_off_starts_the_same_steps_again() {
+    let body = "# Look\nLook.\n# Each\n- for each: f in files\n## One\nDo {{f}}.\n\
+                ## Two\nDo more.\n# End\nTell.\n";
+    let mut held = with(body, &["a", "b"]);
+    held.done("Look", "answer=x").done("One#1", "answer=x");
+    held.works(&["One#2", "Two#1"]);
+    let stopped = held.run.pause(State::Limited, "it has reached its limit");
+    held.take(&stopped);
+    assert_eq!(held.stopped, ["One#2", "Two#1"]);
+    held.is(State::Limited).works(&[]);
+    // What ends late does not count, and nothing can be repaired.
+    assert!(
+        held.run
+            .ended(2, Ended::Failed("late".to_owned()))
+            .is_empty()
+    );
+    assert!(held.run.skip("One").unwrap_err().contains("resume"));
+
+    let again = held.run.resume().unwrap();
+    assert_eq!(again.len(), 2, "{again:?}");
+    held.is(State::Running).works(&["One#2", "Two#1"]);
+    assert!(held.run.resume().is_err());
+    held.done("One#2", "answer=x").done("Two#1", "answer=x");
+    held.done("Two#2", "answer=x").done("End", "answer=x");
+    held.is(State::Finished);
+}
+
+#[test]
+fn a_run_that_was_cut_off_can_be_stopped() {
+    let mut held = start("# A\nLook.\n");
+    held.run.pause(State::Interrupted, "Servo exited");
+    assert_eq!(held.run.stop("it was stopped"), []);
+    held.is(State::Stopped);
+    assert_eq!(held.run.record.works[0].state, Progress::LeftOut);
 }
 
 #[test]

@@ -50,6 +50,9 @@ pub(crate) struct Draft {
     /// Byte ranges of `text` that came back from the history, the editor, or the session, in
     /// order. They count as typed.
     pub(crate) recalled: Vec<Range<usize>>,
+    /// Byte ranges of `text` that keys or a recording wrote here, in order. What is in none
+    /// of the three was put there by Servo, such as a completion, or came in a burst.
+    pub(crate) keyed: Vec<Range<usize>>,
     /// The files the line carries, in order, each where its label is in `text`.
     pub(crate) placed: Vec<Placed>,
     /// The files that go with it and have no label in `text`: those of a message that came
@@ -91,6 +94,7 @@ impl Draft {
     /// This line, where nobody is known to have typed what was not pasted.
     pub(crate) fn not_typed_here(mut self) -> Self {
         self.recalled.clear();
+        self.keyed.clear();
         let mut at = 0;
         for pasted in self
             .pasted
@@ -120,6 +124,7 @@ impl Draft {
             text: lead.text + &line.text,
             pasted: lead.pasted,
             recalled: Vec::new(),
+            keyed: Vec::new(),
             placed: lead.placed,
             files: Vec::new(),
         }
@@ -132,6 +137,7 @@ impl Draft {
         self.files.extend(next.files);
         self.pasted.extend(next.pasted.into_iter().map(moved));
         self.recalled.extend(next.recalled.into_iter().map(moved));
+        self.keyed.extend(next.keyed.into_iter().map(moved));
         self.placed
             .extend(next.placed.into_iter().map(|placed| Placed {
                 range: moved(placed.range),
@@ -172,6 +178,7 @@ impl Draft {
             let moved = |range: &mut Range<usize>| *range = end(range.start)..end(range.end);
             self.pasted.iter_mut().for_each(moved);
             self.recalled.iter_mut().for_each(moved);
+            self.keyed.iter_mut().for_each(moved);
             self.placed
                 .iter_mut()
                 .for_each(|placed| moved(&mut placed.range));
@@ -210,6 +217,14 @@ impl Draft {
             at - before.map(|cut| cut.end.min(at) - cut.start).sum::<usize>()
         };
         moved(range.start)..moved(range.end)
+    }
+
+    /// What of [`Draft::words`] keys or a recording wrote.
+    pub(crate) fn keyed_words(&self) -> Vec<Range<usize>> {
+        self.keyed
+            .iter()
+            .map(|range| self.in_words(range))
+            .collect()
     }
 
     /// What of the line is not in its words: the label of each file and one space after it.
@@ -279,6 +294,19 @@ impl Behind {
             Self::Clipboard => &[],
         }
     }
+}
+
+/// `ranges` of a text after `cut` of it gave way to `added` bytes, which are in none of them.
+fn without(ranges: Vec<Range<usize>>, cut: Range<usize>, added: usize) -> Vec<Range<usize>> {
+    let moved = |at: usize| at - cut.len() + added;
+    let parts = ranges.into_iter().flat_map(|range| {
+        let before = range.start..range.end.min(cut.start);
+        let after = range.start.max(cut.end)..range.end;
+        let after = (after.start < after.end).then(|| moved(after.start)..moved(after.end));
+        let before = (before.start < before.end).then_some(before);
+        before.into_iter().chain(after)
+    });
+    parts.collect()
 }
 
 /// The marks of `draft`: its pastes written out, but for the files.
@@ -427,6 +455,12 @@ pub(crate) struct Input {
     cursor: usize,
     /// The pasted stretches of `text`, in order and never overlapping.
     pastes: Vec<Paste>,
+    /// The stretches of `text` that keys or a recording wrote, in order and apart. Every
+    /// other edit leaves its text out, since only this is known to be the person's words.
+    keyed: Vec<Range<usize>>,
+    /// Whether the keys come in a burst, as a terminal hands over a paste that it does not
+    /// mark.
+    bursts: bool,
     /// The files of what came back to the field from the session, which have no label. They
     /// stay in it whatever becomes of the words, until a message is sent or the field is
     /// cleared.
@@ -477,6 +511,7 @@ impl Input {
     pub(crate) fn replace(&mut self, text: impl Into<String>) {
         let draft = Draft::recalled(text.into());
         self.pastes = pastes_of(&draft);
+        self.keyed.clear();
         self.text = draft.text;
         self.cursor = self.text.len();
         self.labels.clear();
@@ -494,6 +529,7 @@ impl Input {
     pub(crate) fn restore(&mut self, draft: Draft) {
         self.pastes = pastes_of(&draft);
         self.labels = draft.placed_labels();
+        self.keyed.clone_from(&draft.keyed);
         self.text = draft.text;
         self.dictated = None;
         self.cursor = self.text.len();
@@ -514,6 +550,7 @@ impl Input {
                 self.labels.extend(draft.placed_labels());
                 self.prepend(&format!("{}\n", draft.text));
                 self.pastes.splice(0..0, pastes_of(&draft));
+                self.keyed.splice(0..0, draft.keyed);
             }
         }
         self.start_over();
@@ -537,6 +574,9 @@ impl Input {
         };
         let at = self.cursor;
         self.put(at..at, &clip);
+        let keyed = draft.keyed.iter();
+        self.keyed
+            .extend(keyed.map(|range| at + range.start..at + range.end));
         self.cursor = self.text.len();
         self.settle();
     }
@@ -559,6 +599,7 @@ impl Input {
         }
         files.sort_by_key(|file| file.range.start);
         self.pastes.clear();
+        self.keyed.clear();
         let mut at = 0;
         for file in files {
             self.mark_recalled(at..file.range.start);
@@ -598,7 +639,20 @@ impl Input {
             ..Draft::default()
         };
         let mut at = 0;
+        // What was typed is between the pastes, and a held one is longer than its label.
+        let keyed = |gap: Range<usize>, from: usize| {
+            let start = gap.start;
+            let parts = self
+                .keyed
+                .iter()
+                .map(move |range| range.start.max(gap.start)..range.end.min(gap.end));
+            let parts = parts.filter(|part| part.start < part.end);
+            parts.map(move |part| part.start - start + from..part.end - start + from)
+        };
         for paste in &self.pastes {
+            draft
+                .keyed
+                .extend(keyed(at..paste.range.start, draft.text.len()));
             draft.text.push_str(&self.text[at..paste.range.start]);
             at = paste.range.end;
             let from = draft.text.len();
@@ -621,6 +675,9 @@ impl Input {
                 });
             }
         }
+        draft
+            .keyed
+            .extend(keyed(at..self.text.len(), draft.text.len()));
         draft.text.push_str(&self.text[at..]);
         draft
     }
@@ -637,6 +694,7 @@ impl Input {
             text: self.text.clone(),
             pasted: ranges(false),
             recalled: ranges(true),
+            keyed: self.keyed.clone(),
             ..Draft::default()
         }
     }
@@ -646,6 +704,7 @@ impl Input {
         self.cursor = 0;
         self.text.clear();
         self.pastes.clear();
+        self.keyed.clear();
         self.files.clear();
         self.labels.clear();
         self.dictated = None;
@@ -667,8 +726,52 @@ impl Input {
         if let KeyCode::Char(ch) = key.code
             && !key.modifiers.contains(KeyModifiers::CONTROL)
         {
-            self.insert(&ch.to_string());
+            self.write_key(&ch.to_string());
         }
+    }
+
+    /// Break the line with a key.
+    pub(crate) fn break_line(&mut self) {
+        self.write_key("\n");
+    }
+
+    fn write_key(&mut self, text: &str) {
+        let at = self.cursor;
+        self.insert(text);
+        if !self.bursts {
+            self.mark_keyed(at..self.cursor);
+        }
+    }
+
+    /// The next key comes in a burst or does not. In the first one that is known to, the
+    /// `before` keys ahead of it came in it too.
+    pub(crate) fn paced(&mut self, bursts: bool, before: usize) {
+        self.bursts = bursts;
+        if bursts && before > 0 {
+            let written = self.text[..self.cursor].char_indices().rev();
+            let from = written
+                .take(before)
+                .last()
+                .map_or(self.cursor, |(at, _)| at);
+            let keyed = std::mem::take(&mut self.keyed);
+            self.keyed = without(keyed, from..self.cursor, self.cursor - from);
+        }
+    }
+
+    /// Say that keys or a recording wrote `range`, which was just put there.
+    fn mark_keyed(&mut self, range: Range<usize>) {
+        if range.is_empty() {
+            return;
+        }
+        let at = self.keyed.partition_point(|keyed| keyed.end <= range.start);
+        self.keyed.insert(at, range);
+        self.keyed.dedup_by(|next, last| {
+            let touch = last.end == next.start;
+            if touch {
+                last.end = next.end;
+            }
+            touch
+        });
     }
 
     /// Edit a field that has one line with a key of the prompt.
@@ -904,6 +1007,7 @@ impl Input {
     fn splice(&mut self, start: usize, end: usize, new: &str) {
         self.move_dictated(start, end, new.len());
         self.track(start..end, new.len());
+        self.keyed = without(std::mem::take(&mut self.keyed), start..end, new.len());
         self.text.replace_range(start..end, new);
         self.edits = self.edits.wrapping_add(1);
         let removed = end - start;
@@ -1063,6 +1167,7 @@ impl Input {
         let new = format!("{lead}{words}");
         self.splice(start, end, &new);
         let after = start + new.len();
+        self.mark_keyed(start..after);
         if self.cursor >= end {
             self.cursor = self.cursor - end + after;
         } else if self.cursor > start {

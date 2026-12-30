@@ -30,6 +30,7 @@ use crate::warning::Warning;
 
 mod agents;
 mod branches;
+mod browser;
 mod github;
 mod inspecting;
 mod library;
@@ -47,6 +48,7 @@ pub use agents::{
 pub use branches::{
     BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch,
 };
+pub use browser::{AdmitBrowser, BrowserAdmitted, BrowserRefusal, BrowserRefused, JobPort};
 pub use github::{
     CancelGitHubSignIn, GitHubCode, GitHubSignInProblem, GitHubSignedIn, GitHubStanding, GitHubVia,
     ReadGitHub, SignInToGitHub, SignOutOfGitHub,
@@ -164,6 +166,7 @@ methods! {
         ReadSessionBlob => "sessions.blob" -> BlobPart,
         OpenSession => "sessions.open" -> Opening,
         PresentSession => "sessions.present" -> EmptyResult,
+        TellOwner => "sessions.tell" -> EmptyResult,
         CloseSession => "sessions.close" -> EmptyResult,
         StopSession => "sessions.stop" -> EmptyResult,
         SearchSessions => "sessions.search" -> FoundSessions,
@@ -236,6 +239,7 @@ methods! {
         StartVoice => "voice.start" -> EmptyResult,
         StopVoice => "voice.stop" -> EmptyResult,
         CancelVoice => "voice.cancel" -> EmptyResult,
+        AdmitBrowser => "browser.proxy" -> BrowserAdmitted,
         ListAgents => "agents.list" -> DefinedAgents,
         ReadAgent => "agents.read" -> AgentText,
         WriteAgent => "agents.write" -> AgentWritten,
@@ -265,6 +269,7 @@ methods! {
         FilesChanged => "files.changed",
         GitHubSignedIn => "github.signed_in",
         McpSignedIn => "mcp.signed_in",
+        BrowserRefused => "browser.refused",
         VoiceProgress => "voice.progress",
         VoiceText => "voice.text",
         VoiceLevel => "voice.level",
@@ -676,6 +681,10 @@ pub struct OpenSession {
     /// [`GiveServers`](super::connection::GiveServers).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_servers: Option<Vec<GivenServer>>,
+    /// Whether this app has a browser for the model, for a host that starts for this. The app
+    /// offers it to each host too, with [`OfferBrowser`](super::connection::OfferBrowser).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub browser: bool,
 }
 
 impl OpenSession {
@@ -687,6 +696,7 @@ impl OpenSession {
             on_lost: None,
             answers: Answers::default(),
             mcp_servers: None,
+            browser: false,
         }
     }
 
@@ -695,6 +705,7 @@ impl OpenSession {
         with_on_lost => on_lost: Option<OnLost>,
         with_answers => answers: Answers,
         with_mcp_servers => mcp_servers: Option<Vec<GivenServer>>,
+        with_browser => browser: bool,
     );
 }
 
@@ -795,6 +806,22 @@ impl PresentSession {
             shown,
             in_view,
         }
+    }
+}
+
+/// Say whether this app tells the owner what the sessions want of them while they look elsewhere.
+/// While any app does, no session shows a notification of the system.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TellOwner {
+    pub on: bool,
+}
+
+impl TellOwner {
+    #[must_use]
+    pub fn new(on: bool) -> Self {
+        Self { on }
     }
 }
 

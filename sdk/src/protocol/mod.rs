@@ -126,8 +126,8 @@ pub use transcript::{
     tool_result_text,
 };
 pub use workflow::{
-    RunningWorkflow, WORKFLOW_STARTED, WorkflowAt, WorkflowInk, WorkflowNews, WorkflowRepair,
-    WorkflowState, time_taken, workflow_step, workflow_title,
+    RunningWorkflow, WORKFLOW_STARTED, WorkflowAt, WorkflowGiven, WorkflowInk, WorkflowNews,
+    WorkflowRepair, WorkflowStart, WorkflowState, time_taken, workflow_step, workflow_title,
 };
 
 /// Generates an opaque string id with a distinguishable type, so a tool call id

@@ -821,6 +821,7 @@ impl SessionDriver for RemoteSession {
         let sent = SendInput::new(input.text)
             .with_attachments(files)
             .with_expand(input.expand)
+            .with_keyed(input.keyed)
             .with_excerpts(input.excerpts)
             .with_front(input.front)
             .with_from(input.from)
@@ -840,10 +841,12 @@ impl SessionDriver for RemoteSession {
         let steered = SteerInput::new(input.text)
             .with_attachments(files)
             .with_expand(input.expand)
+            .with_keyed(input.keyed)
             .with_excerpts(input.excerpts)
             .with_from(input.from)
             .with_typed(input.typed)
-            .with_send_id(input.send_id);
+            .with_send_id(input.send_id)
+            .with_beside(input.beside);
         let steered = message
             .hand_over(first, steered, |steered| &steered.turn_id)
             .await?;
@@ -966,7 +969,9 @@ impl SessionDriver for RemoteSession {
         Ok(Input::new(taken.text)
             .with_attachments(files)
             .with_expand(taken.expand)
-            .with_excerpts(taken.excerpts))
+            .with_keyed(taken.keyed)
+            .with_excerpts(taken.excerpts)
+            .with_beside(taken.beside))
     }
 
     async fn drop_queued(&self, id: &QueueId) -> Result<()> {

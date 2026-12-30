@@ -20,6 +20,8 @@ mod listen;
 mod profile;
 
 pub use ahead::follow_ahead;
+pub use broker::upstream::reserved_address;
+pub use listen::listening;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -360,6 +362,10 @@ impl ExecChild for SandboxedChild {
 
     fn output(&mut self) -> Box<dyn tokio::io::AsyncRead + Send + Unpin> {
         self.inner.output()
+    }
+
+    fn errors(&mut self) -> Option<Box<dyn tokio::io::AsyncRead + Send + Unpin>> {
+        self.inner.errors()
     }
 
     fn process_id(&self) -> Option<u32> {

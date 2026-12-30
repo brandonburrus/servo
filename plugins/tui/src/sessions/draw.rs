@@ -106,7 +106,9 @@ pub(crate) fn draw(
             screen.clicks.add_row(area, at + 1, Zone::Row(row));
         }
     }
-    if let Some(Over::Delete(question)) = &screen.over {
+    if let Some(Over::Delete(question)) = &screen.over
+        && !question.is_short()
+    {
         let answers = question.draw(frame, area, screen.now_ms, palette, keymap);
         screen.clicks.take(answers);
     }
@@ -497,6 +499,15 @@ fn edge(screen: &Screen, shown: &[usize]) -> Option<String> {
 /// The lines under the list: a question about a session, or what was just done.
 fn notice(screen: &Screen, width: usize, palette: &Palette) -> Vec<Line<'static>> {
     let (text, role) = match (&screen.over, &screen.notice) {
+        (Some(Over::Reading { title, .. }), _) => {
+            (format!("Reading what goes with {title}"), Role::Dim)
+        }
+        (Some(Over::Delete(question)), notice) if question.is_short() => {
+            // What came of the one before can arrive while this one is asked about.
+            let said = notice.iter().map(|notice| format!("{}. ", notice.text));
+            let said: String = said.collect();
+            (said + &question.line(screen.now_ms), Role::Prose)
+        }
         (Some(Over::Confirm { title, .. }), _) => (format!("Stop {title}?"), Role::Prose),
         (Some(Over::Opening(title)), _) => (format!("Opening {title}"), Role::Dim),
         (_, Some(notice)) if notice.refused => (notice.text.clone(), Role::Warn),

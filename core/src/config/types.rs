@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::GivenServers;
+use servo_agent_sdk::{BrowserLink, GivenServers, SiteRule};
 
 use super::*;
 use crate::store::is_in_chats;
@@ -290,6 +290,9 @@ pub struct ReasoningProfile {
     pub caching: CacheMode,
     /// How long marked cache entries are kept, when the config says.
     pub cache_ttl: Option<CacheTtl>,
+    /// Whether a session may ask for an hour by itself once it is worth it: at Anthropic
+    /// itself, when the config says nothing. Who else takes that is not known.
+    pub adapts_cache_ttl: bool,
     /// Whether a request names the conversation its prompt cache belongs to, which
     /// some providers use to find the cache again.
     pub cache_key: bool,
@@ -1399,6 +1402,8 @@ pub struct PermissionsConfig {
     pub read_only_commands: bool,
     /// `permissions.auto`: what the reviewer is shown and told.
     pub auto: AutoConfig,
+    /// `browser.sites`, every layer's entries. A project's can only deny.
+    pub sites: Vec<SiteRule>,
 }
 
 /// How the permission mode `auto` reviews.
@@ -1455,6 +1460,7 @@ impl Default for PermissionsConfig {
             files: Vec::new(),
             read_only_commands: true,
             auto: AutoConfig::default(),
+            sites: Vec::new(),
         }
     }
 }
@@ -1535,6 +1541,8 @@ pub struct Config {
     /// Who reviews commands in the permission mode `auto`. `None` when only a project
     /// file names a model.
     pub reviewer: Option<ReviewerModel>,
+    /// The `model.summarizer` that the owner's own files name.
+    pub own_summarizer: Option<ResolvedModel>,
     /// The `extra_body` of each provider without what a project file adds, which is
     /// what a review sends.
     pub(crate) owner_extra_body: OwnerExtraBody,
@@ -1963,6 +1971,11 @@ impl Config {
             .and_then(|profile| profile.cache_ttl)
             .or(provider.cache_ttl)
             .filter(|_| api == MESSAGES_API);
+        let adapts_cache_ttl = cache_ttl.is_none()
+            && api == MESSAGES_API
+            && endpoint
+                .and_then(|endpoint| super::Preset::at(&endpoint.base_url))
+                .is_some_and(|preset| preset.name == "anthropic");
         let max_output_tokens = crate::provider::requires_output_limit(api).then(|| {
             facts
                 .max_output_tokens
@@ -2006,6 +2019,7 @@ impl Config {
             context_window_source: window.map(|(_, source)| source),
             caching,
             cache_ttl,
+            adapts_cache_ttl,
             cache_key: provider.takes_cache_key(api),
             max_output_tokens,
             parts,
@@ -2213,6 +2227,8 @@ pub struct Sources {
     pub run_trust: Option<RunTrust>,
     /// The MCP servers that clients gave the sessions these are read for, which are no config.
     pub given_servers: GivenServers,
+    /// The browser that a client offered them, which is no config either.
+    pub browser: BrowserLink,
     /// The trust review one operation shares (see [`Sources::review`]).
     pub(super) held: Option<Arc<Held>>,
     /// What the process that began this start found (see [`Sources::with_walk`]).
@@ -2304,6 +2320,7 @@ impl Sources {
             overrides: Vec::new(),
             run_trust: None,
             given_servers: GivenServers::default(),
+            browser: BrowserLink::default(),
             held: None,
             walk: ProjectWalk::default(),
             start: Start::default(),
@@ -2338,6 +2355,7 @@ impl Sources {
             overrides: Vec::new(),
             run_trust: None,
             given_servers: GivenServers::default(),
+            browser: BrowserLink::default(),
             held: None,
             walk: ProjectWalk::default(),
             start: Start::default(),
@@ -2478,6 +2496,12 @@ impl Sources {
     #[must_use]
     pub fn with_given_servers(mut self, given: GivenServers) -> Self {
         self.given_servers = given;
+        self
+    }
+
+    #[must_use]
+    pub fn with_browser(mut self, browser: BrowserLink) -> Self {
+        self.browser = browser;
         self
     }
 

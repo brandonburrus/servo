@@ -255,6 +255,8 @@ struct Launch<'a> {
 pub struct Dispatcher {
     socket: PathBuf,
     token: String,
+    /// What a process that belongs to no call presents.
+    no_call: String,
     bin: Option<PathBuf>,
     session_id: Option<SessionId>,
     active: Arc<Mutex<Option<Caller>>>,
@@ -272,6 +274,8 @@ pub struct Dispatcher {
     commands: Mutex<Vec<String>>,
     /// What it hosts besides while an automation's run is at work in the session.
     for_runs: Mutex<ForRuns>,
+    /// The commands that come and go. Those that are not there yet are not hosted.
+    changing: Mutex<CommandTable>,
     /// The name [`Dispatcher::link_program`] put beside the shims.
     program: OnceLock<String>,
     /// The live command table, replaceable on reload.
@@ -578,6 +582,7 @@ impl Dispatcher {
             table_names(&table)
         };
         let token = mint_token()?;
+        let no_call = mint_token()?;
 
         let listener = bind_private(&socket).map_err(|error| unbound(&socket, error))?;
 
@@ -617,6 +622,7 @@ impl Dispatcher {
             gate: Arc::clone(&gate),
             reloading: Arc::clone(&reloading),
             token: token.clone(),
+            no_call: no_call.clone(),
             active: Arc::clone(&active),
             callers: Arc::clone(&callers),
             checkpoint: checkpoint.clone(),
@@ -642,10 +648,12 @@ impl Dispatcher {
         Ok(Self {
             socket,
             token,
+            no_call,
             bin,
             session_id,
             commands: Mutex::new(commands),
             for_runs: Mutex::default(),
+            changing: Mutex::default(),
             program: OnceLock::new(),
             table,
             gate,
@@ -874,6 +882,47 @@ impl Dispatcher {
         }
     }
 
+    /// Set aside the commands that the session is to have once they are
+    /// [`available`](Command::available).
+    pub fn keep_for_later(&self, commands: &[RegisteredCommand]) {
+        *self.changing() = command_table(commands);
+    }
+
+    /// Host those of the commands that come and go which are there by now, and say of each
+    /// one whether it is. One that is gone stays hosted, to say so itself when it is run.
+    pub(crate) fn take_in(&self) -> Vec<(CommandSpec, bool)> {
+        let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut changing = self.changing();
+        let mut came = Vec::new();
+        {
+            let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+            for (name, command) in table.iter().filter(|(_, (_, it))| !it.available()) {
+                changing.insert(name.clone(), command.clone());
+            }
+            for (name, command) in changing.iter().filter(|(_, (_, it))| it.available()) {
+                if !table.contains_key(name) {
+                    table.insert(name.clone(), command.clone());
+                    came.push(name.clone());
+                }
+            }
+        }
+        if !came.is_empty() {
+            let mut hosted = self.commands();
+            hosted.append(&mut came);
+            hosted.sort();
+            self.shim(&hosted);
+            *self.commands.lock().unwrap_or_else(PoisonError::into_inner) = hosted;
+        }
+        let changing = changing.values();
+        changing
+            .map(|(spec, command)| (spec.clone(), command.available()))
+            .collect()
+    }
+
+    fn changing(&self) -> std::sync::MutexGuard<'_, CommandTable> {
+        self.changing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Host the commands that are for runs until [`end_loan`](Self::end_loan), and give back
     /// those that the session did not have already.
     pub(crate) fn lend(&self) -> Vec<CommandSpec> {
@@ -976,6 +1025,9 @@ impl Dispatcher {
 
     /// The environment the session's shell runs with, so a command is reachable
     /// by name and a shim knows where to connect.
+    ///
+    /// Its token belongs to no call. A call or a job puts its own in place of it, so
+    /// what is left with it is a process that a plugin runs.
     #[must_use]
     pub fn shell_env(&self) -> Vec<(String, String)> {
         let mut env = Vec::with_capacity(4);
@@ -983,7 +1035,11 @@ impl Dispatcher {
             let inherited = std::env::var_os("PATH");
             env.push(("PATH".to_owned(), path_with(bin, inherited.as_deref())));
         }
-        env.extend(wiring(&self.socket, &self.token, self.session_id.as_ref()));
+        env.extend(wiring(
+            &self.socket,
+            &self.no_call,
+            self.session_id.as_ref(),
+        ));
         env
     }
 }
@@ -1364,6 +1420,7 @@ struct Server {
     gate: Arc<Mutex<()>>,
     reloading: Arc<AtomicBool>,
     token: String,
+    no_call: String,
     active: Arc<Mutex<Option<Caller>>>,
     callers: Arc<Callers>,
     checkpoint: Sealed<Mutex<Option<Checkpoint>>>,
@@ -1800,7 +1857,7 @@ impl QuestionHost for ModelQuestionHost {
             .and_then(|clock| clock.pause());
         let release: Option<Box<dyn FnOnce() + Send>> =
             pause.map(|pause| Box::new(move || drop(pause)) as Box<dyn FnOnce() + Send>);
-        let (mut receiver, mut attempt) = self.wiring.owner.begin_question_with_choices(
+        let (mut receiver, attempt) = self.wiring.owner.begin_question_with_choices(
             question_id.clone(),
             self.call_id.clone(),
             &request,
@@ -1808,7 +1865,7 @@ impl QuestionHost for ModelQuestionHost {
             release,
         )?;
         let asked = request.question.clone();
-        self.emitter.commit(CommittedPayload::QuestionRequested {
+        let requested = attempt.request(CommittedPayload::QuestionRequested {
             question_id: question_id.clone(),
             call_id: self.call_id.clone(),
             question: request.question,
@@ -1820,12 +1877,11 @@ impl QuestionHost for ModelQuestionHost {
             look: request.look,
             page: request.page,
         });
-        if self.emitter.failure().is_some() {
+        if !requested {
             return Err(Error::Invalid(
                 "the session log cannot record a question".to_owned(),
             ));
         }
-        attempt.mark_requested();
 
         let request = Waiting::Question(&question_id);
         let reply = tokio::select! {
@@ -2226,12 +2282,15 @@ impl Server {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone()
-                    .unwrap_or_else(|| {
-                        let nobody = Caller::new(Origin::Model, None, CancellationToken::new());
-                        nobody.live.store(false, Ordering::SeqCst);
-                        nobody
+                    .map_or_else(Caller::nobody, |caller| Caller {
+                        // The host is not what the call started.
+                        root: Root::any(),
+                        ..caller
                     }),
             );
+        }
+        if self.no_call.as_bytes().ct_eq(token.as_bytes()).into() {
+            return Some(Caller::nobody());
         }
         self.callers.find(token)
     }

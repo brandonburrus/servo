@@ -10,7 +10,7 @@ use std::time::Duration;
 use copilot_sdk::{Client, ClientMode, ErrorKind, ProtocolErrorKind};
 use serde_json::{Value, json};
 use servo_agent_sdk::protocol::ReasoningEffort;
-use servo_agent_sdk::{Error, ListedModel, Result};
+use servo_agent_sdk::{BASE_ENV, Error, ListedModel, Result};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, BufReader};
 use tokio::process::{Child, ChildStderr, Command};
 
@@ -22,6 +22,33 @@ const PROGRAM_VARIABLE: &str = "COPILOT_CLI_PATH";
 
 /// Hands the program a token without writing it on a command line.
 const TOKEN_VARIABLE: &str = "COPILOT_SDK_AUTH_TOKEN";
+
+/// The variables of Servo's environment that the program gets beside [`BASE_ENV`]: how to
+/// sign in, how to reach the network, and where a desktop keeps its keys.
+const HANDED_ON: &[&str] = &[
+    "ALL_PROXY",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "GH_HOST",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "LOGNAME",
+    "NODE_EXTRA_CA_CERTS",
+    "NO_PROXY",
+    "SHELL",
+    "SSL_CERT_DIR",
+    "SSL_CERT_FILE",
+];
+
+/// Whether the program gets the variable `name`. Keys of other providers are among those
+/// that it does not get.
+fn is_handed_on(name: &str) -> bool {
+    BASE_ENV.contains(&name)
+        || HANDED_ON.contains(&name.to_ascii_uppercase().as_str())
+        || name.starts_with("COPILOT_")
+        || name.starts_with("XDG_")
+}
 
 /// How long a call that asks no model may take. The SDK waits without an end.
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -51,6 +78,8 @@ impl Runtime {
         let mut command = Command::new(&program);
         command
             .args(arguments(token.is_some()))
+            .env_clear()
+            .envs(std::env::vars_os().filter(|(name, _)| name.to_str().is_some_and(is_handed_on)))
             .env("COPILOT_TELEMETRY_DISABLED", "true")
             .env_remove(TOKEN_VARIABLE)
             .current_dir(folder.path())

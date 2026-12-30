@@ -1,0 +1,88 @@
+/* The search in a conversation, and in all that a command printed. */
+.findb{display:flex;align-items:center;gap:6px;height:34px;padding:0 6px 0 12px;font-size:13px}
+.findb input{flex:1;min-width:0;height:100%;padding:0;border:0;background:none;color:var(--ink);font:13px/20px var(--ui)}.findb input::placeholder{color:var(--dim)}
+.fcount{display:flex;align-items:center;gap:6px;color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
+.findt{position:absolute;top:58px;right:16px;width:min(360px,calc(100% - 32px));border-radius:17px;z-index:4}
+.findw{width:290px;border-radius:17px;flex:0 1 auto}
+::highlight(found),::highlight(file-found){background-color:color-mix(in srgb,var(--need) 28%,transparent)}
+::highlight(found-now),::highlight(file-found-now){background-color:#f4bb4f;color:#1b1408}
+.out>span{display:block}.out>span+span,.lout+span{margin-top:0}
+.lout{display:flex;align-items:center;gap:10px;width:100%;margin:7px 0;font:12px/20px var(--ui)!important;color:var(--dim)}.lout::before,.lout::after{content:"";flex:1;height:1px;background:var(--hair)}.lout:hover{color:var(--ink)!important}.lout>span{padding:0 2px}
+.shp>span{display:block}
+.oall{flex:1;min-height:0;height:100vh;overflow:auto;border-radius:12px;padding:12px 16px;font:12.5px/20px var(--code);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;user-select:text;-webkit-user-select:text;outline-offset:-2px}
+.opiece{content-visibility:auto}
+.sheet.whole{left:0}
+
+/* A diagram of mermaid. Its colors are the page's. */
+.cb pre[hidden]{display:none}
+.diap{overflow:auto;padding:6px 14px 14px}
+.dia{width:max-content;margin:0 auto;--under:#1b1820;--faint:color-mix(in srgb,var(--dim) 55%,var(--under));--s0:var(--blue);--s1:var(--ok);--s2:var(--need);--s3:var(--c3);--s4:var(--accent);--s5:var(--rust);--mermaid-fontFamily:Geist,var(--ui);--mermaid-background:transparent;--mermaid-textColor:var(--ink);--mermaid-primaryTextColor:var(--ink);--mermaid-nodeTextColor:var(--ink);--mermaid-titleColor:var(--ink);--mermaid-mainBkg:transparent;--mermaid-nodeBorder:var(--dim);--mermaid-lineColor:var(--dim);--mermaid-arrowheadColor:var(--dim);--mermaid-edgeLabelBackground:var(--under);--mermaid-flowchartEdgeLabelColor:var(--ink);--mermaid-erEdgeLabelColor:var(--ink);--mermaid-erMarkerFill:var(--under);--mermaid-clusterBkg:transparent;--mermaid-clusterBorder:var(--faint);--mermaid-noteBkgColor:var(--under);--mermaid-noteBorderColor:var(--faint);--mermaid-noteTextColor:var(--ink);--mermaid-gridColor:var(--hair);--mermaid-sectionBkgColor:transparent;--mermaid-altSectionBkgColor:transparent;--mermaid-doneTaskBkgColor:var(--faint);--mermaid-doneTaskBorderColor:transparent;--mermaid-activeTaskBkgColor:var(--accent);--mermaid-activeTaskBorderColor:transparent;--mermaid-critBkgColor:var(--bad);--mermaid-critBorderColor:transparent;--mermaid-taskBkgColor:var(--dim);--mermaid-taskBorderColor:transparent;--mermaid-taskTextColor:var(--under);--mermaid-taskTextDarkColor:var(--under);--mermaid-pieStrokeColor:var(--under);--mermaid-pieOuterStrokeColor:transparent;--mermaid-commitLabelColor:var(--dim);--mermaid-commitLabelBackground:var(--under)}
+.light .dia{--under:#fffefb;--s3:var(--kn);--s5:#c23c00}
+.dia>svg{display:block;max-width:none;user-select:text;-webkit-user-select:text}
+/* As in the terminal: boxes and lines are quiet, and what a node is shows in the color of its name. */
+.dia .t-step,.dia .t-info,.dia .t-s0{fill:var(--s0)}.dia .t-terminal,.dia .t-good,.dia .t-s1{fill:var(--s1)}.dia .t-decision,.dia .t-caution,.dia .t-s2{fill:var(--s2)}
+.dia .t-other,.dia .t-s3{fill:var(--s3)}.dia .t-store,.dia .t-s4{fill:var(--s4)}.dia .t-s5{fill:var(--s5)}.dia .t-bad{fill:var(--bad)}.dia .t-line{fill:var(--dim)}
+.dia .t-type{fill:var(--kt)}.dia .t-function{fill:var(--kf)}.dia .t-variable{fill:var(--kv)}.dia .t-constant{fill:var(--kn)}.dia .t-delimiter{fill:var(--ka)}
+.dia .m-cluster-label:not([class*="t-s"]),.dia .m-labelText,.dia .m-loopText,.dia .m-sectionTitle,.dia .m-section-label,.dia .m-branchLabel text{fill:var(--dim);font-weight:600}
+.dia .m-pieTitleText,.dia .m-titleText,.dia .m-journey-title,.dia .m-timeline-title,.dia .m-chart-title text,.dia .m-title text{fill:var(--ink);font-weight:600}
+.dia .m-edgeLabel rect{stroke:none;fill:var(--under)}
+/* The colors that a diagram brings along are for another page than this one. */
+.dia :where(svg:not(.m-mermaid-sankey)) .m-node>:is(rect,polygon,circle,path,ellipse){fill:var(--under);stroke:var(--dim)}.dia .m-node>path[fill=none],.dia .m-node>circle[fill=none]{fill:none}.dia .m-node>rect:not([rx],.m-outer-path){rx:9px}.dia .m-node.m-note>rect{stroke:var(--faint)}
+.dia .m-node .m-state-start,.dia .m-node .m-end-state-inner{fill:var(--s1);stroke:none}.dia .m-node .m-state-end{fill:none;stroke:var(--s1)}
+.dia .m-node [class*=m-row-rect]>rect{fill:none}
+.dia .m-edgePaths .m-edge>path:not(.m-marker){stroke:var(--dim)}.dia .m-flowchart-link>.m-marker{fill:var(--dim)}
+.dia .m-cluster>rect,.dia .m-statediagram-cluster>rect{fill:none;stroke:var(--faint);rx:12px}.dia .m-statediagram-cluster>.m-inner{stroke:none}
+.dia rect.m-actor{fill:none;stroke:var(--dim);rx:9px;ry:9px}.dia .m-actor-man>g{fill:none;stroke:var(--dim)}.dia .m-actor-line{stroke:var(--faint);stroke-dasharray:3 4}
+.dia .m-message>:is(line,path){stroke:var(--dim)}.dia .m-message>.m-arrowhead{fill:var(--dim);stroke:var(--dim)}.dia .m-messageText{fill:var(--ink)}
+.dia .m-sequenceNumberCircle{fill:var(--dim)}.dia .m-sequenceNumber{fill:var(--under)}
+.dia .m-activations rect{fill:var(--under);stroke:var(--dim)}.dia .m-loopLine{stroke:var(--faint)}.dia .m-labelBox{fill:var(--under);stroke:var(--faint)}.dia rect.m-note{rx:7px}
+.dia .m-doneText0,.dia .m-doneText1{fill:var(--ink)}
+.dia .m-pieCircle{opacity:1}.dia .m-slice{fill:var(--under);font-weight:600}
+.dia .m-branch{stroke:var(--faint)}.dia .m-branchLabelBkg{fill:none}.dia .m-commit-arrows .m-arrow{stroke:var(--dim);stroke-width:2.5px}.dia .m-commit{fill:var(--s1);stroke:var(--s1)}.dia .m-commit-merge.m-commit{fill:var(--under);stroke:var(--s1)}
+.dia .m-mindmap-edges .m-edge{stroke:var(--dim);stroke-width:1.4px}.dia .m-mindmap-node .m-node-bkg{fill:none}.dia .m-mindmap-node>line{stroke:none}
+.dia .m-section-root .m-node-bkg{stroke:var(--dim);stroke-width:1.4px}.dia .m-section-root text{fill:var(--s1)}
+.dia .m-section-0 .m-mindmap-node-label,.dia .m-section-6 .m-mindmap-node-label{fill:var(--s0)}.dia .m-section-1 .m-mindmap-node-label,.dia .m-section-7 .m-mindmap-node-label{fill:var(--s1)}.dia .m-section-2 .m-mindmap-node-label,.dia .m-section-8 .m-mindmap-node-label{fill:var(--s2)}
+.dia .m-section-3 .m-mindmap-node-label,.dia .m-section-9 .m-mindmap-node-label{fill:var(--s3)}.dia .m-section-4 .m-mindmap-node-label,.dia .m-section-10 .m-mindmap-node-label{fill:var(--s4)}.dia .m-section-5 .m-mindmap-node-label,.dia .m-section-11 .m-mindmap-node-label{fill:var(--s5)}
+.dia .m-timeline-node .m-node-bkg{fill:var(--under);stroke:var(--dim);stroke-width:1.4px}.dia .m-timeline-node>line{stroke:none}.dia .m-taskWrapper text{fill:var(--s0)}
+.dia .m-eventWrapper .m-node-bkg{stroke:var(--faint)}.dia .m-eventWrapper text{fill:var(--ink)}.dia .m-lineWrapper line{stroke:var(--faint)}.dia .m-lineWrapper path{fill:var(--dim)}
+.dia .m-journey-section rect,.dia g.m-task>rect{fill:var(--under);stroke:var(--faint)}.dia .m-task-line{stroke:var(--faint)}
+.dia g.m-task .m-face{fill:var(--under);stroke:currentColor}.dia g.m-task .m-eye,.dia g.m-task .m-mouth{stroke:currentColor}.dia g.m-task .m-eye,.dia g.m-task .m-mouth:not([fill=none]){fill:currentColor}
+.dia g.m-task.t-good{color:var(--s1)}.dia g.m-task.t-caution{color:var(--s2)}.dia g.m-task.t-bad{color:var(--bad)}.dia .m-activity-line{stroke:var(--dim)}.dia .m-activity .m-arrowhead{fill:var(--dim)}
+.dia .m-legend-entry circle,.dia .m-task circle[class*=m-actor]{stroke:none}
+.dia .m-actor-0{fill:var(--s0)}.dia .m-actor-1{fill:var(--s1)}.dia .m-actor-2{fill:var(--s2)}.dia .m-actor-3{fill:var(--s3)}.dia .m-actor-4{fill:var(--s4)}.dia .m-actor-5{fill:var(--s5)}
+.dia .m-bottom-axis path,.dia .m-left-axis path{stroke:var(--dim)}.dia .m-bottom-axis text,.dia .m-left-axis text{fill:var(--dim)}
+.dia .m-quadrant rect{fill:none}.dia .m-border line{stroke:var(--faint)}.dia .m-data-point circle{fill:var(--s3)}.dia .m-data-point text{fill:var(--ink)}.dia .m-labels text{fill:var(--dim)}
+.dia .m-radarGraticule{fill:none;stroke:var(--faint)}.dia .m-radarAxisLine{stroke:var(--faint)}
+.dia .m-radarCurve-0,.dia .m-radarLegendBox-0{fill:var(--s0);stroke:var(--s0)}.dia .m-radarCurve-1,.dia .m-radarLegendBox-1{fill:var(--s1);stroke:var(--s1)}.dia .m-radarCurve-2,.dia .m-radarLegendBox-2{fill:var(--s2);stroke:var(--s2)}.dia .m-radarCurve-3,.dia .m-radarLegendBox-3{fill:var(--s3);stroke:var(--s3)}.dia .m-radarCurve-4,.dia .m-radarLegendBox-4{fill:var(--s4);stroke:var(--s4)}.dia .m-radarCurve-5,.dia .m-radarLegendBox-5{fill:var(--s5);stroke:var(--s5)}.dia [class*=m-radarCurve]{fill-opacity:.12}
+.dia .m-packetBlock{fill:none;stroke:var(--faint)}.dia .m-packetByte{fill:var(--dim)}
+.dia .m-treemapSection>rect,.dia .m-treemapLeaf{fill:none;stroke:var(--faint);stroke-opacity:1}.dia .m-treemapSectionValue,.dia .m-treemapValue{fill:var(--dim)}.dia .m-treemapSectionLabel{font-weight:600}
+.dia .m-kanban-priority[stroke=red],.dia .m-kanban-priority[stroke=orange]{stroke:var(--bad)}.dia .m-kanban-priority[stroke=blue],.dia .m-kanban-priority[stroke=lightblue]{stroke:var(--s1)}
+.dia .m-c4-shape .m-label-container{fill:var(--under);stroke:var(--dim)}.dia .m-c4-shape .m-c4-type{fill:var(--dim)}.dia .m-c4-shape .m-c4-descr{fill:var(--ink)}.dia .m-c4-rel{stroke:var(--dim)}.dia .m-c4-relation>.m-marker{fill:var(--dim)}
+.diaw{flex:1;min-height:0;height:100vh;overflow:auto;border-radius:12px;padding:24px;display:flex;outline-offset:-2px}
+.diaw .dia{margin:auto}
+.findf{position:relative;z-index:4;height:0;margin-bottom:-6px;flex:none}
+.findf>div{position:absolute;top:8px;right:8px;width:min(300px,calc(100% - 16px));border-radius:17px}
+.fnr{position:relative;padding-top:44px}
+.doc.fnr{padding-top:62px!important}
+.fnr::after{content:"";position:absolute;top:100%;left:0;width:1px;height:44px;pointer-events:none}
+.cme .fnd{background:color-mix(in srgb,var(--need) 28%,transparent)}
+.cme .fnw,.cme .fnw *{background:#f4bb4f;color:#1b1408!important}
+.flc{flex:none;display:flex;flex-direction:column;gap:5px;min-height:0}
+.flc.beside{width:clamp(130px,32%,250px)}
+.flc.above{max-height:36%}
+.fl{flex:0 1 auto;min-height:0}
+.flc.beside>.fl{flex:1;padding-top:2px}
+.nd.note{color:var(--dim);cursor:default}
+.ffd{display:flex;align-items:center;gap:6px;height:28px;flex:none;box-sizing:border-box;padding:0 4px 0 9px;border-radius:14px;color:var(--dim)}
+.ffd input{flex:1;min-width:0;height:100%;padding:0;border:0;outline:none;background:none;color:var(--ink);font:12.5px/20px var(--ui)}
+.ffd input::placeholder{color:var(--dim)}
+.ffd svg{width:13px;height:13px;flex:none}
+.nd.ffr{height:auto;min-height:30px;padding:5px 8px 5px 6px!important;gap:7px;text-align:left}
+.fft{flex:1;min-width:0;display:flex;flex-direction:column;line-height:17px}
+.fft b{font-weight:700;color:var(--ink)}
+.ffp{font-size:11.5px;line-height:15px;color:var(--dim)}
+.ndw:has(>.ffr) .clp{top:calc(50% - 11px)}
+.nofi{margin:14px 6px 6px;color:var(--dim);font-size:12.5px;line-height:18px;text-align:center;overflow-wrap:anywhere}
+.ffi{display:block!important;margin:0 auto!important}
+.fmo{margin-left:auto}
+.tmore+.fmo{margin-left:0}

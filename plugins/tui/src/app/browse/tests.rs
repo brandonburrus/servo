@@ -352,6 +352,36 @@ fn a_click_opens_an_item_from_the_prompt_and_closes_it() {
     );
 }
 
+/// Only the thought over a reply opens, so its words take no click.
+#[test]
+fn a_click_opens_the_thought_of_a_reply_and_not_its_words() {
+    let mut log = Log::default();
+    log.turn("the question")
+        .reply(Some(3_000), "The answer.\n\nIts end.", &[])
+        .turn_ends("the question", TurnReason::Completed);
+    let mut reader = Reader::new(&log, 1, TranscriptVerbosity::Full);
+    assert!(!reader.click("The answer."));
+    assert!(!reader.click("Its end."));
+    assert!(!reader.screen().contains("weighing it"));
+
+    assert!(reader.click("Thought for"));
+    assert!(reader.screen().contains("weighing it"));
+    assert!(!reader.click("Its end."));
+    assert!(reader.screen().contains("weighing it"));
+    assert!(reader.click("weighing it"));
+    assert!(!reader.screen().contains("weighing it"));
+
+    reader.browses();
+    reader.keys(&[KeyCode::Up]);
+    assert!(reader.click("Its end."), "the cursor goes there");
+    let at = reader.at().join(" ");
+    assert!(
+        at.contains("Thought for") && at.contains("Its end."),
+        "the cursor is on all of it: {at}"
+    );
+    assert!(!reader.screen().contains("weighing it"));
+}
+
 #[test]
 fn a_click_on_the_first_row_goes_to_the_message_it_names() {
     let mut log = Log::default();

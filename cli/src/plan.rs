@@ -159,7 +159,7 @@ impl Role {
                 );
                 match agent.as_ref().and_then(|agent| agent.verbatim.as_ref()) {
                     // Already scrubbed by the session that sent it.
-                    Some(text) => prompt.with_text(text),
+                    Some((text, layout)) => prompt.copied(text, layout.as_ref()),
                     None => prompt,
                 }
             }
@@ -207,8 +207,32 @@ impl Role {
     /// The commands of `offered` this role hosts. A session with no owner gets none that
     /// only an owner answers, one that no automation started none that are only for a run,
     /// and a read-only one only those that keep to that. One whose prompt was copied gets
-    /// the others as refusals, because its prompt lists them.
-    fn commands(&self, offered: Vec<RegisteredCommand>, read_only: bool) -> Vec<RegisteredCommand> {
+    /// the others as refusals, because its prompt lists them. Those that are not there yet
+    /// are its [`later_commands`](Self::later_commands).
+    fn commands(
+        &self,
+        mut offered: Vec<RegisteredCommand>,
+        read_only: bool,
+    ) -> Vec<RegisteredCommand> {
+        offered.retain(RegisteredCommand::available);
+        self.may_have(offered, read_only)
+    }
+
+    /// Those of `offered` that the session has once they are there. An agent does with what
+    /// it was started with.
+    fn later_commands(
+        &self,
+        offered: &[RegisteredCommand],
+        read_only: bool,
+    ) -> Vec<RegisteredCommand> {
+        if !matches!(self, Self::Top { .. }) {
+            return Vec::new();
+        }
+        let later = offered.iter().filter(|registered| !registered.available());
+        self.may_have(later.cloned().collect(), read_only)
+    }
+
+    fn may_have(&self, offered: Vec<RegisteredCommand>, read_only: bool) -> Vec<RegisteredCommand> {
         // `wake` goes with what it waits for, whatever a list of commands or an older
         // record of a grant says about it.
         let waits = servo_agent_core::has_something_to_wake_on(
@@ -497,7 +521,9 @@ impl SessionPlan {
         // by the same role, so a child's prompt index names only what it can run.
         // Every provider built from this plan seeds the one boundary as it
         // resolves its key, so nothing reads a credential to set the session up.
-        let providers = prepared.providers().for_session(open.meta().id.as_str());
+        let providers = prepared
+            .providers()
+            .for_session(conversation(&open).as_str());
         let redaction = providers.redaction();
         if let Some(parent) = &parent_redaction {
             redaction.inherit_from(parent);
@@ -520,6 +546,7 @@ impl SessionPlan {
             role.lists_owner_commands(),
         );
         let run_commands = role.run_commands(&offered, place.read_only);
+        let later_commands = role.later_commands(&offered, place.read_only);
         let commands = role.commands(offered, place.read_only);
         let hosted = names_of(&commands);
         let prompt = redaction.redact_prompt(&role.prompt(prepared, &workspace, &hosted));
@@ -575,6 +602,7 @@ impl SessionPlan {
         )?);
         if let Some(dispatcher) = &dispatcher {
             dispatcher.keep_for_runs(&run_commands);
+            dispatcher.keep_for_later(&later_commands);
         }
         let extra_env = dispatcher
             .as_ref()
@@ -779,6 +807,8 @@ pub(crate) struct Wired {
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) commands: Vec<RegisteredCommand>,
     pub(crate) run_commands: Vec<RegisteredCommand>,
+    /// Those that the session has once they are there.
+    pub(crate) later_commands: Vec<RegisteredCommand>,
     pub(crate) dispatcher: Option<Arc<Dispatcher>>,
     pub(crate) shell: Shell,
     pub(crate) reasoning: servo_agent_core::ReasoningProfile,
@@ -803,6 +833,16 @@ pub(crate) struct WireInput<'a> {
     pub(crate) offline: Arc<AtomicBool>,
 }
 
+/// The session that a provider is told the requests of `open` belong to: for a copy, the
+/// one the conversation began in, since that is where its cache is.
+pub(crate) fn conversation(open: &OpenSession) -> SessionId {
+    let meta = open.meta();
+    match &meta.forked_from {
+        Some(from) => from.began_in().clone(),
+        None => meta.id,
+    }
+}
+
 /// Recompute what a session with `role` would be wired with from `prepared`.
 pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
     let WireInput {
@@ -820,7 +860,9 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         read_only,
         offline,
     } = input;
-    let providers = prepared.providers().for_session(open.meta().id.as_str());
+    let providers = prepared
+        .providers()
+        .for_session(conversation(open).as_str());
     let redaction = providers.redaction();
     let configured = &prepared.config.permissions;
     let file_rules = if permissions.own {
@@ -850,6 +892,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         role.lists_owner_commands(),
     );
     let run_commands = role.run_commands(&offered, read_only);
+    let later_commands = role.later_commands(&offered, read_only);
     let commands = role.commands(offered, read_only);
     let hosted = names_of(&commands);
     let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
@@ -872,6 +915,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             .map_err(|error| Error::Other(error.to_string()))?;
             link_program(&fresh).map_err(|fail| Error::Other(fail.message()))?;
             fresh.keep_for_runs(&run_commands);
+            fresh.keep_for_later(&later_commands);
             Some(Arc::new(fresh))
         }
     };
@@ -897,6 +941,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         provider,
         commands,
         run_commands,
+        later_commands,
         dispatcher,
         shell,
         reasoning: prepared.config.reasoning_profile(&prepared.config.model),

@@ -26,11 +26,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use servo_agent_sdk::view::NamedFile;
 use servo_agent_sdk::{
     Attachment, BlobRef, CommittedPayload, ContentPart, Error, Event, EventPayload, Excerpt, Input,
-    LineRange, QueueId, QueuedFile, QueuedInput, Result, TransientPayload, TurnId, UnsentInput,
-    Withdrawal,
+    LineRange, OutsideText, QueueId, QueuedFile, QueuedInput, Result, TransientPayload, TurnId,
+    UnsentInput, Withdrawal,
 };
 
 use crate::events::Emitter;
+use crate::keyed;
 use crate::names;
 use crate::plugins::without_notices;
 use crate::session::{BlobStore, blocking, store_error, stored_attachment};
@@ -164,6 +165,8 @@ impl Board {
             None => text.clone(),
         };
         let text = redacted(&message.input.text);
+        let typed = message.input.typed.as_ref().map(redacted);
+        let keyed = keyed::of(&message.input, typed.as_deref().unwrap_or(&text));
         let from = message.input.from.as_ref();
         let from = from.map(|from| without_notices(&redacted(from)));
         if let Some(from) = &from {
@@ -174,10 +177,17 @@ impl Board {
             excerpt.text = without_notices(&redacted(&excerpt.text));
             excerpt
         });
+        let beside = message.input.beside.iter().map(|outside| {
+            let mut outside = outside.clone();
+            outside.from = without_notices(&redacted(&outside.from));
+            outside.text = without_notices(&redacted(&outside.text));
+            outside
+        });
         Described {
             id,
             expand: names::moved(&message.input.text, &text, &message.input.expand),
             excerpts: excerpts.collect(),
+            beside: beside.collect(),
             text,
             files: message.files.clone(),
             sizes: message
@@ -187,7 +197,8 @@ impl Board {
                 .map(|file| file.bytes().len() as u64)
                 .collect(),
             front: message.input.front,
-            typed: message.input.typed.as_ref().map(redacted),
+            typed,
+            keyed,
             from,
         }
     }
@@ -209,7 +220,9 @@ impl Board {
             text: message.text.clone(),
             attachments: message.files.clone(),
             expand: message.expand.clone(),
+            keyed: message.keyed.clone(),
             excerpts: message.excerpts.clone(),
+            beside: message.beside.clone(),
             steering,
             front: message.front && !steering,
             from: message.from.clone(),
@@ -371,7 +384,9 @@ impl Left {
                     text,
                     attachments,
                     expand,
+                    keyed,
                     excerpts,
+                    beside,
                     steering,
                     front,
                     from,
@@ -399,7 +414,9 @@ impl Left {
                         text: text.clone(),
                         // A log can be edited, and these are cut out of the text.
                         expand: names::held(text, expand.clone()),
+                        keyed: keyed::held(typed.as_deref().unwrap_or(text), keyed),
                         excerpts: excerpts.clone(),
+                        beside: beside.clone(),
                         files: attachments.clone(),
                         sizes: Vec::new(),
                         front: *front,
@@ -449,7 +466,11 @@ pub(crate) struct Described {
     text: String,
     /// Where its names are in `text`.
     expand: Vec<Range<usize>>,
+    /// What of `typed`, or else of `text`, came from the keyboard.
+    keyed: Vec<Range<usize>>,
     excerpts: Vec<Excerpt>,
+    /// What goes with it and is not its owner's.
+    beside: Vec<OutsideText>,
     files: Vec<ContentPart>,
     /// How large each of `files` is.
     sizes: Vec<u64>,
@@ -476,8 +497,10 @@ impl Described {
     pub(crate) async fn reread(self, blobs: Option<Arc<dyn BlobStore>>) -> Result<Input> {
         let mut input = Input::new(self.text.clone())
             .with_expand(self.expand.clone())
+            .with_keyed(self.keyed.clone())
             .with_excerpts(self.excerpts.clone())
-            .with_from(self.from.clone());
+            .with_from(self.from.clone())
+            .with_beside(self.beside.clone());
         input.typed.clone_from(&self.typed);
         if self.files.is_empty() {
             return Ok(input);

@@ -337,7 +337,7 @@ which terminals read as a progress report. A semicolon in a title becomes a comm
 would end the title.
 
 With no terminal attached, [detached sessions](detached-sessions.md#while-nobody-is-attached) says
-how the owner is told. Otherwise, native macOS notifications wait for the desktop app. A
+how the owner is told, and the [Mac app](mac-app.md#notifications) has notifications of its own. A
 command-line program cannot send them under its own name.
 
 ## Headless runs

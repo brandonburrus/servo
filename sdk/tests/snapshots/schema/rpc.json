@@ -80,6 +80,64 @@
       ],
       "type": "object"
     },
+    "AdmitBrowser": {
+      "description": "Let a profile of the browser through the proxy, or change what it may reach.\n\nWithout a server it is the profile of a project, whose pages load what they like from the\ninternet. With one it is that of a server of `session`, whose pages reach only what is in\n`allow`.",
+      "properties": {
+        "address": {
+          "description": "Where an earlier `servo rpc` had the proxy. Chromium keeps the one that it was started\nwith, so the proxy starts there again.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allow": {
+          "description": "The sites that it may reach, such as `fonts.example.com`, `*.example.com`, or\n`localhost:3000`. For a project only those on this computer or in the local network count.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deny": {
+          "description": "The sites that it may not reach, whatever else says so.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ports": {
+          "description": "The ports of the session's jobs, which it reaches while that job listens there.",
+          "items": {
+            "$ref": "#/$defs/JobPort"
+          },
+          "type": "array"
+        },
+        "project": {
+          "description": "The root of the project.",
+          "type": "string"
+        },
+        "server": {
+          "description": "A server of the session, such as `localhost:5173`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
     "AgentBlock": {
       "description": "The answer of a [`BlockKind::Agent`].",
       "properties": {
@@ -1044,6 +1102,29 @@
       ],
       "type": "object"
     },
+    "BrowserAdmitted": {
+      "description": "How Chromium gets through the proxy with a profile.",
+      "properties": {
+        "address": {
+          "description": "Where the proxy is, which is the same for every profile.",
+          "type": "string"
+        },
+        "password": {
+          "description": "By which the proxy knows the profile.",
+          "type": "string"
+        },
+        "profile": {
+          "description": "The name of the profile, which stays the same.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile",
+        "address",
+        "password"
+      ],
+      "type": "object"
+    },
     "BrowserCell": {
       "description": "A few words in one colour.",
       "properties": {
@@ -1088,6 +1169,56 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "BrowserRefusal": {
+      "oneOf": [
+        {
+          "const": "not_allowed",
+          "description": "It is not on the list of the profile.",
+          "type": "string"
+        },
+        {
+          "const": "denied",
+          "description": "The owner's config denies it.",
+          "type": "string"
+        },
+        {
+          "const": "nearby",
+          "description": "It is on this computer or in the local network.",
+          "type": "string"
+        },
+        {
+          "const": "not_the_job",
+          "description": "What listens there is not the job of the session.",
+          "type": "string"
+        },
+        {
+          "const": "chromium",
+          "description": "It is a service that Chromium asks by itself.",
+          "type": "string"
+        }
+      ]
+    },
+    "BrowserRefused": {
+      "description": "The proxy let a page of a profile not reach a site. It is said once for each site, until what\nthe profile may reach changes.",
+      "properties": {
+        "profile": {
+          "type": "string"
+        },
+        "site": {
+          "description": "The host with its port.",
+          "type": "string"
+        },
+        "why": {
+          "$ref": "#/$defs/BrowserRefusal"
+        }
+      },
+      "required": [
+        "profile",
+        "site",
+        "why"
       ],
       "type": "object"
     },
@@ -2399,6 +2530,12 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "web_pages": {
+          "description": "Web pages that were read with `fetch`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"
@@ -3302,6 +3439,14 @@
     "FindFiles": {
       "description": "Find files and folders of a project by their names.",
       "properties": {
+        "by_name": {
+          "description": "Find files alone, hidden ones too, first by their own names and then by those of\ntheir folders.",
+          "type": "boolean"
+        },
+        "ignored": {
+          "description": "Also find what git ignores, after the rest.",
+          "type": "boolean"
+        },
         "root": {
           "description": "As [`ListFiles::root`].",
           "type": "string"
@@ -3715,6 +3860,17 @@
     "ForkedFrom": {
       "description": "Where a fork was cut from: the session it copied and the turn it ends on.\n\nThe fork holds its own copy of everything before the cut, so this is lineage\nto show a person, not a reference a resume follows: a fork whose source is\ngone still resumes.",
       "properties": {
+        "first": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session the whole line of forks began with, when the source is a fork too."
+        },
         "seq": {
           "description": "The `seq` of the last record copied from the source.",
           "format": "uint64",
@@ -3753,8 +3909,15 @@
     "FoundFiles": {
       "description": "Paths, from the root of the project on, the best match first.",
       "properties": {
+        "ignored": {
+          "description": "Those of `paths` that git ignores.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "paths": {
-          "description": "At most 100, each folder with a `/` at its end. What is hidden or ignored is not\namong them, and in a very large project not every file is looked at.",
+          "description": "At most 100, each folder with a `/` at its end. What is hidden or ignored is only\namong them when asked for, and in a very large project not every file is looked at.",
           "items": {
             "type": "string"
           },
@@ -4256,6 +4419,74 @@
             "command"
           ],
           "type": "object"
+        },
+        {
+          "description": "The model may read, click, and type on this site in the browser of an app.",
+          "properties": {
+            "address": {
+              "description": "Where the model wants to go there.",
+              "type": "string"
+            },
+            "site": {
+              "description": "The host, with its port when that is not the usual one.",
+              "type": "string"
+            },
+            "type": {
+              "const": "site",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "address"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The model may run this script in a page of this site.",
+          "properties": {
+            "script": {
+              "type": "string"
+            },
+            "site": {
+              "type": "string"
+            },
+            "type": {
+              "const": "script",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "script"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The model may give these files to a page of this site.",
+          "properties": {
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "site": {
+              "type": "string"
+            },
+            "type": {
+              "const": "upload",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "files"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -4498,6 +4729,28 @@
       },
       "required": [
         "packages"
+      ],
+      "type": "object"
+    },
+    "JobPort": {
+      "description": "A port of this computer that a job of the session was allowed to listen on.",
+      "properties": {
+        "pid": {
+          "description": "The process of the job. What listens there has to belong to it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "port",
+        "pid"
       ],
       "type": "object"
     },
@@ -6206,6 +6459,10 @@
           "default": "surface",
           "description": "How much it counts that this app has it open."
         },
+        "browser": {
+          "description": "Whether this app has a browser for the model, for a host that starts for this. The app\noffers it to each host too, with [`OfferBrowser`](super::connection::OfferBrowser).",
+          "type": "boolean"
+        },
         "mcp_servers": {
           "description": "MCP servers of the app, for a host that starts for this. To replace those of one that\nruns, and to hear what came of them, the app gives them again with\n[`GiveServers`](super::connection::GiveServers).",
           "items": {
@@ -7721,6 +7978,17 @@
             "type": {
               "const": "start",
               "type": "string"
+            },
+            "workflow": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkflowStart"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The same in parts, when it is a workflow."
             }
           },
           "required": [
@@ -8870,6 +9138,10 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "is_beside": {
+          "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
+          "type": "boolean"
         },
         "multiple": {
           "type": "boolean"
@@ -11196,6 +11468,18 @@
       ],
       "type": "object"
     },
+    "TellOwner": {
+      "description": "Say whether this app tells the owner what the sessions want of them while they look elsewhere.\nWhile any app does, no session shows a notification of the system.",
+      "properties": {
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "type": "object"
+    },
     "TestProvider": {
       "description": "Ask a configured provider for its models, for free.",
       "properties": {
@@ -12113,6 +12397,81 @@
       ],
       "type": "object"
     },
+    "WorkflowGiven": {
+      "description": "An input of a [`WorkflowStart`].",
+      "properties": {
+        "is_file": {
+          "description": "Whether the value names files, each as `@path`.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "WorkflowStart": {
+      "description": "A workflow that would begin, in the parts that a surface lays out for its owner.",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "diagram": {
+          "description": "The same steps as a Mermaid flowchart.",
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/WorkflowGiven"
+          },
+          "type": "array"
+        },
+        "limits": {
+          "description": "What it may use, as a sentence without its full stop.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "Its steps, a line each, with those of a group below it and two spaces further in.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "updates": {
+          "description": "When the session looks in on it, when it does.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warning": {
+          "description": "What the owner has to know before a yes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflow": {
+          "description": "Its name, as its file has it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workflow",
+        "description",
+        "steps",
+        "diagram",
+        "limits"
+      ],
+      "type": "object"
+    },
     "Workspace": {
       "description": "A repository or a folder with what its owner calls it.",
       "properties": {
@@ -12361,6 +12720,21 @@
       },
       "reply": {
         "$ref": "#/$defs/AgentWritten"
+      }
+    },
+    "browser.proxy": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/AdmitBrowser"
+      },
+      "reply": {
+        "$ref": "#/$defs/BrowserAdmitted"
+      }
+    },
+    "browser.refused": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/BrowserRefused"
       }
     },
     "bye": {
@@ -13081,6 +13455,15 @@
       },
       "reply": {
         "$ref": "#/$defs/ForkTaken"
+      }
+    },
+    "sessions.tell": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/TellOwner"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "sessions.untake": {

@@ -46,7 +46,8 @@ export interface Row {
   control?: Control;
   /** It is decided elsewhere, so it shows its value and can't be changed. */
   isFixed?: boolean;
-  act?: { name: string; go: string };
+  /** What its button does: lead to a page, or something of its own. */
+  act?: { name: string; go: string } | { name: string; run: () => void };
   remove?: () => void;
 }
 /** A line that adds one more to a list. */
@@ -66,12 +67,12 @@ export interface Group {
 export interface Page {
   id: PageId;
   name: string;
-  icon: "settings" | "palette" | "brain-cog" | "graph-star" | "shield" | "wallet";
+  icon: "settings" | "palette" | "bell" | "brain-cog" | "graph-star" | "shield" | "wallet";
   groups: Group[];
 }
-export type PageId = "general" | "look" | "models" | "providers" | "permissions" | "budgets";
+export type PageId = "general" | "look" | "notices" | "models" | "providers" | "permissions" | "budgets";
 /** What a page is asked for with, and the page it is. One provider's own page is `provider/<name>`. */
-export const PAGES: readonly PageId[] = ["general", "look", "models", "providers", "permissions", "budgets"];
+export const PAGES: readonly PageId[] = ["general", "look", "notices", "models", "providers", "permissions", "budgets"];
 
 const RULES: Choice[] = [
   { id: "allow", name: "Allow" }, { id: "ask", name: "Ask" }, { id: "deny", name: "Deny" },
@@ -201,6 +202,12 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
       }],
     },
     {
+      name: "Sessions", rows: [{
+        id: "terminal", label: "Show terminal sessions", help: "Those started in a terminal, in the workspaces you opened here",
+        control: { is: "switch", on: !!look.terminal, set: (on) => prefer({ terminal: on || null }) },
+      }],
+    },
+    {
       name: "Messages", rows: [{
         ...kept("tui.submit_while_running", "Return while a turn runs", "⌘Return does the other one"),
         control: pick("segments", "tui.submit_while_running", choices({ queue: "Queues", steer: "Steers" }), "steer"),
@@ -296,6 +303,38 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         control: { is: "switch", on: look.icons !== false, set: (on) => prefer({ icons: on ? null : false }) },
       }],
     },
+  ];
+
+  // Notifications
+
+  const EVENTS = ["needs_you", "error", "finished"];
+  const told = (it.value("tui.notifications.on") ?? EVENTS) as string[];
+  const event = (name: string, label: string): Row => ({
+    ...kept("tui.notifications.on", label), id: `tell-${name}`,
+    control: {
+      is: "switch", on: told.includes(name),
+      set: (on) => it.set("tui.notifications.on", EVENTS.filter((one) => (one === name ? on : told.includes(one)))),
+    },
+  });
+  const notices: Group[] = [
+    ...(it.notices === "off" || it.notices === "unasked" ? [{
+      name: "", rows: [{
+        id: "notices", label: it.notices === "off" ? "Notifications are off for Servo" : "Notifications are not on yet",
+        help: it.notices === "off" ? "macOS decides that, in its own settings" : "macOS asks you once",
+        act: it.notices === "off" ? { name: "Open System Settings", run: () => it.host.noticeSettings() } : { name: "Turn on", run: () => void it.allowNotices() },
+      }],
+    }] : []),
+    {
+      name: "Tell me when", rows: [
+        event("needs_you", "A session needs an answer"), event("finished", "A session finishes"), event("error", "A session fails"),
+      ],
+    },
+    ...(it.notices ? [{
+      name: "In the notification", rows: [{
+        id: "previews", label: "Show the question or command", help: "Off, it shows only the session’s name",
+        control: { is: "switch", on: look.previews !== false, set: (on) => prefer({ previews: on ? null : false }) },
+      } satisfies Row],
+    }] : []),
   ];
 
   // Models
@@ -474,6 +513,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
   return [
     { id: "general", name: "General", icon: "settings", groups: general },
     { id: "look", name: "Appearance", icon: "palette", groups: appearance },
+    { id: "notices", name: "Notifications", icon: "bell", groups: notices },
     { id: "models", name: "Models", icon: "brain-cog", groups: modelRows },
     { id: "providers", name: "Providers", icon: "graph-star", groups: providers },
     { id: "permissions", name: "Permissions", icon: "shield", groups: permissions },

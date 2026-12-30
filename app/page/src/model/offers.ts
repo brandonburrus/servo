@@ -117,8 +117,9 @@ export class Finder extends Store {
     }
     // Another list must not stand there while this one is looked for.
     if (was !== this.source) this.offers = null;
-    this.source.find(this.asked, (offers) => {
+    this.source.find(this.asked, (found) => {
       if (mine !== this.question) return;
+      const offers = { ...found, rows: inGroups(found.rows) };
       const on = this.hasMoved ? this.offers?.rows[this.at]?.id : undefined;
       const same = on === undefined ? -1 : offers.rows.findIndex((it) => it.id === on);
       const current = offers.rows.findIndex((it) => it.isCurrent);
@@ -184,6 +185,19 @@ export class Finder extends Store {
       default: return false;
     }
   }
+}
+
+/** Each row once, and each group in one piece where its first row is. Two rows with one ID would stay in the list and look chosen after they are gone. */
+export function inGroups(rows: Offer[]): Offer[] {
+  const groups = new Map<string | undefined, Map<string, Offer>>();
+  const known = new Set<string>();
+  for (const it of rows) {
+    if (known.has(it.id)) continue;
+    known.add(it.id);
+    const group = groups.get(it.group) ?? new Map<string, Offer>();
+    groups.set(it.group, group.set(it.id, it));
+  }
+  return [...groups.values()].flatMap((it) => [...it.values()]);
 }
 
 /** How well `name` fits what was typed: from its start, from one of its words, or anywhere. */

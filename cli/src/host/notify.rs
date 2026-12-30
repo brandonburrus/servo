@@ -1,13 +1,14 @@
 //! Telling the owner about a session that no terminal shows: in its host's file, where other
 //! terminals find it, and by a notification of the system.
 
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use servo_agent_core::host::{HostNews, NewsKind};
+use servo_agent_core::host::{HostNews, NewsKind, Teller};
 use servo_agent_sdk::{
     AttentionKind, EventPayload, Notifications, OwnerNotice, OwnerNotices, RunTells, SessionHandle,
     TransientPayload,
@@ -16,6 +17,7 @@ use tokio::process::Command;
 use tokio::task::JoinSet;
 
 use super::keep::now;
+use crate::workflows::Begun;
 
 /// How long a program may take to show a notification.
 pub(super) const PATIENCE: Duration = Duration::from_secs(10);
@@ -29,26 +31,42 @@ pub(super) struct Telling {
     /// Which ends of the run they want to be told of that began with a message, and whether it
     /// still goes on. It counts until somebody says something else.
     run: Option<(RunTells, bool)>,
+    /// What came of the workflow that this process began, when it began one.
+    begun: Option<Begun>,
     notices: OwnerNotices,
     news: Option<HostNews>,
     /// The notifications that are on their way.
     sending: JoinSet<()>,
+    /// Where an app says that it tells the owner in place of the host.
+    home: PathBuf,
 }
 
 impl Telling {
-    pub(super) fn new(by: Option<Arc<dyn Notify>>, of: Notifications) -> Self {
+    pub(super) fn new(by: Option<Arc<dyn Notify>>, of: Notifications, home: &Path) -> Self {
         Self {
             by,
             of,
             run: None,
+            begun: None,
             notices: OwnerNotices::default(),
             news: None,
             sending: JoinSet::new(),
+            home: home.to_path_buf(),
         }
+    }
+
+    /// The same for a session that begins with a workflow, which has failed when that did not
+    /// finish.
+    pub(super) fn with_workflow(mut self) -> Self {
+        self.begun = Some(Begun::known());
+        self
     }
 
     /// Take in what the log of the session has, with or without a surface that shows it.
     pub(super) fn follow(&mut self, event: &EventPayload) {
+        if let Some(begun) = &mut self.begun {
+            begun.follow(event);
+        }
         match event {
             EventPayload::RunStarted { terms } => self.run = terms.tells.map(|tells| (tells, true)),
             EventPayload::RunEnded { .. } => {
@@ -61,13 +79,20 @@ impl Telling {
         }
     }
 
-    /// Take in something that happened in `session` while no surface showed it.
-    pub(super) fn happened(&mut self, session: &dyn SessionHandle, what: &TransientPayload) {
+    /// Take in something that happened in `session` while its owner did not have it in view. A
+    /// surface that is `shown` tells them itself.
+    pub(super) fn happened(
+        &mut self,
+        session: &dyn SessionHandle,
+        what: &TransientPayload,
+        shown: bool,
+    ) {
         let of = match self.run {
             Some((tells, _)) => told_of(self.of, tells),
             None => self.of,
         };
-        let Some(notice) = of.notice(what) else {
+        let failed = self.failed(what);
+        let Some(notice) = of.notice(failed.as_ref().unwrap_or(what)) else {
             return;
         };
         let kind = match notice.kind {
@@ -81,15 +106,45 @@ impl Telling {
             kind,
             line: notice.line.clone(),
         });
-        let due = self.notices.take_in(notice, Instant::now());
-        self.send(session, due);
+        if !shown {
+            let due = self.notices.take_in(notice, Instant::now());
+            self.send(session, due);
+        }
     }
 
-    /// What the host's file has to say of it. A surface that shows `session` says it itself.
-    pub(super) fn news(&mut self, session: &dyn SessionHandle, shown: bool) -> Option<HostNews> {
+    /// `what` as an error, when it says that the work is over, and the workflow that it was for
+    /// did not finish.
+    fn failed(&self, what: &TransientPayload) -> Option<TransientPayload> {
+        let TransientPayload::Attention {
+            kind: AttentionKind::Finished,
+            ..
+        } = what
+        else {
+            return None;
+        };
+        // Why is in the log. It can hold what a command printed.
+        let name = self.begun.as_ref()?.unfinished()?;
+        Some(TransientPayload::Attention {
+            kind: AttentionKind::Error,
+            line: format!("The workflow {name} did not finish"),
+            work_ms: None,
+            agents: None,
+        })
+    }
+
+    /// What the host's file has to say of it, until the owner has `session` `in_view`. A
+    /// surface that is `shown` tells them itself.
+    pub(super) fn news(
+        &mut self,
+        session: &dyn SessionHandle,
+        shown: bool,
+        in_view: bool,
+    ) -> Option<HostNews> {
+        if in_view {
+            self.news = None;
+        }
         if shown {
             self.notices.seen();
-            self.news = None;
         } else {
             let due = self.notices.due(Instant::now());
             self.send(session, due);
@@ -110,8 +165,13 @@ impl Telling {
         };
         let title = session.title().map(|title| session.redact_text(&title));
         let (by, title) = (Arc::clone(by), OwnerNotice::heading(title.as_deref()));
-        self.sending
-            .spawn(async move { by.notify(&title, &notice.line).await });
+        let home = self.home.clone();
+        self.sending.spawn(async move {
+            let by_app = tokio::task::spawn_blocking(move || Teller::is_there(&home)).await;
+            if !by_app.unwrap_or(false) {
+                by.notify(&title, &notice.line).await;
+            }
+        });
     }
 }
 

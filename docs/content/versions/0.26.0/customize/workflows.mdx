@@ -1,0 +1,190 @@
+---
+title: Workflows
+description: "Write a plan of agents and commands that Servo runs from start to end, with loops, checks, and results handed from step to step."
+order: 25
+---
+
+A workflow is a plan you write once and run by name. It says which agents and commands
+run, in what order, and what each hands to the next. Servo follows the plan, so the order
+and the checks do not depend on what a model remembers to do.
+
+Use one when a job has several parts that need fresh eyes, when the same work has to happen
+for many files at once, or when something should repeat until a check passes. For a set of
+instructions that one model can follow in one conversation, write a
+[skill](/docs/customize/skills/).
+
+## Write your first workflow
+
+A workflow is a folder with a `WORKFLOW.md` in it. This one improves a file until a second
+agent is happy with it, then runs the tests.
+
+### 1. Make the folder
+
+Your own workflows go under your Servo home, and a project's go inside its repository:
+
+```sh
+# For every project you open
+mkdir -p ~/.servo/workflows/improve
+
+# For one project, committed with its code
+mkdir -p .servo/workflows/improve
+```
+
+The folder name is the workflow's name. It uses lowercase letters, digits, and hyphens, and
+is at most 32 characters.
+
+### 2. Write `WORKFLOW.md`
+
+```markdown title="improve/WORKFLOW.md"
+---
+name: improve
+description: Improve a file until it scores high enough
+inputs:
+  file (file): The file to improve
+  score (number, default 8): The score to reach, from 1 to 10
+limits: { cost: 10 }
+---
+
+# Improve
+- repeat: up to 5 times, until Evaluate.score >= {{score}}
+
+## Evaluate
+- read only
+- outputs: score (number), findings (list)
+
+Score {{file}} from 1 to 10 and list what to fix.
+
+## Optimize
+
+Fix these problems in {{file}}: {{Evaluate.findings}}
+
+# Test
+- run: npm test
+```
+
+Read it from the top:
+
+- Each heading is a step. A heading with other headings below it is a group.
+- The list right under a heading holds its settings. `repeat` makes the group a loop, and
+  `run` makes a step a command.
+- The text below the settings is what an agent is told. Every agent starts with an empty
+  conversation, so its text has to say all that it needs.
+- `outputs` names what a step hands back. `{{Evaluate.findings}}` puts a result into a later
+  step, and `{{file}}` puts in what you gave the workflow.
+
+### 3. Check it
+
+`servo workflow check` says everything that is wrong with the file, with the line it is on.
+It runs nothing.
+
+```sh
+servo workflow check improve
+```
+
+```text
+improve is right.
+```
+
+Misspell a result, such as `{{Evaluate.finding}}`, and the check names the step and the
+results that it does have.
+
+### 4. Run it
+
+Type its name as a slash command. A running session picks up a new workflow after `/reload`.
+
+<Prompt>
+  /improve file=src/cart.ts score=9
+</Prompt>
+
+Leave out an input that it needs, and Servo asks for it in a form. Servo also checks the
+workflow once more. When something would go wrong, such as a `read only` step while the
+sandbox is off, you can run it anyway, have Servo fix it, or cancel. The model can start a
+workflow too. It asks you first and shows the steps and the limits.
+
+Your session is free while the workflow runs. It hears by itself when a step needs help and
+when the run ends, and it answers you with the outcome. A session runs one workflow at a time.
+
+## Watch it and repair it
+
+`/workflows` shows the current run: each step, what it handed on, and the last lines of what
+it is doing. Press `v` for the run as a diagram, `d` for the files of the workflow, and `Enter`
+on an agent to read its conversation.
+
+When a step fails, the steps that need it wait and the others go on. You have three choices:
+
+- Press `r` to run the step again with a new agent.
+- Press `s` to go on without it.
+- Tell the session what to do. It can repair the step as you can, and it can write the
+  results by hand.
+
+To decide ahead of time, give the step `retry: 2` or `retry: 2 or skip`.
+
+## Run steps side by side
+
+`for each` starts a step once for every entry of a list, all at the same time. This workflow
+finds the files that still need work and gives each to an agent of its own:
+
+```markdown
+# Find
+- outputs: files (list)
+
+List the files in src/ that still use the old date library.
+
+# Convert
+- for each: file in Find.files
+- at once: 4
+
+Move {{file}} to the new date library.
+```
+
+`at once` keeps four agents working at a time. To run different steps side by side, put them
+in a group with `steps: in parallel`.
+
+All agents work in the same checkout. Give them different files to change, as here, so that
+they do not overwrite each other's work.
+
+## Ask Servo to write one
+
+Servo knows the format. Describe the plan, and it writes the workflow in a temporary folder,
+checks it, and asks you before it starts:
+
+<Prompt>
+  Write a workflow that reviews my branch for security, speed, and tests in parallel, then
+  has another agent check each finding. Run it.
+</Prompt>
+
+When you like the result, ask Servo to move the folder to `.servo/workflows/`.
+
+## Why project workflows need trust
+
+A project's workflow runs commands and agents, so Servo reads it only after you
+[trust the project](/docs/customize/configuration-and-trust/#trust-a-project). Your yes
+trusts each workflow by its name, and you can edit it afterwards without a new question. A
+workflow with a new name is trusted when you agree to its first start.
+
+A teammate's change to a trusted workflow arrives with your next pull. Review it as you review
+code.
+
+## If it does not work
+
+- `/improve` is unknown. Run `/reload`, then `/workflows list`. A workflow that cannot be read
+  is listed with its first problem.
+- A loop ends as failed. Its rounds ran out before `until` held. Raise the number, or have the
+  session accept the last round with `workflow finish`.
+- A step fails with "it ended without handing back its results". Its agent stopped before it
+  gave its `outputs`. Open the agent to see why, then run the step again.
+
+## Recap
+
+- A workflow is a folder with a `WORKFLOW.md`: headings are steps, lists are settings, text is
+  the task.
+- `outputs` names what a step hands on, and `{{Step.result}}` uses it.
+- `repeat`, `for each`, and `steps: in parallel` make loops and parallel work.
+- `servo workflow check` finds mistakes before anything runs.
+- `/workflows` shows a run and repairs it.
+
+## Next
+
+- [Workflow format](/reference/built-in-plugins/workflows/)
+- [`/workflows`](/reference/slash-commands/workflows/)
+- [Agents](/docs/customize/agents/)

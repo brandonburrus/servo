@@ -145,7 +145,7 @@ pub(crate) fn finish<'a>(workflow: &Workflow, text: &'a str) -> Typing<'a> {
             .collect()
         };
         return match &input.field.ty {
-            Type::File => {
+            Type::File | Type::Image => {
                 let value = value.trim_start_matches('"');
                 Typing::File {
                     before: &text[..text.len() - value.len()],
@@ -181,7 +181,7 @@ pub(crate) fn finish<'a>(workflow: &Workflow, text: &'a str) -> Typing<'a> {
 pub(crate) fn asked(input: &Input, values: Vec<String>, wrong: Option<String>) -> FormInput {
     let takes = match &input.field.ty {
         Type::Text => InputTakes::Text,
-        Type::File => InputTakes::File,
+        Type::File | Type::Image => InputTakes::File,
         Type::Number => InputTakes::Number,
         Type::YesNo => InputTakes::Choice {
             choices: vec!["yes".to_owned(), "no".to_owned()],

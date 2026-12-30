@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import ui from "../design/ui.json";
+import type { Mark } from "./browser/marks";
 import { tagOf } from "./names";
 import { type Asked, type Drawing, type Offer, type Offers, type Source, fitting } from "./offers";
 import { capital } from "./words";
@@ -13,7 +14,17 @@ export interface Named {
   isReading: boolean;
 }
 
+/** The files and agents of what Servo offers after an `@`. A file has a path and nothing else, and what has more, such as a resource of an MCP server, is for the model alone. */
+export function namedOf({ rows = [], reading }: Servo.Completions): Named {
+  return {
+    files: rows.filter((it) => !it.kind && !it.label && !it.detail).map((it) => it.value),
+    agents: rows.filter((it) => it.kind === "agent").map((it) => ({ name: it.value, note: it.detail ?? "" })),
+    isReading: !!reading,
+  };
+}
+
 const FILES_MOST = 7;
+const PAGE_MOST = 4;
 /** How long it waits before it asks again what is still being read. */
 const WAITS = [40, 80, 160, 320, 640, 1000, 1000, 2000, 2000, 4000, 4000];
 
@@ -81,14 +92,28 @@ const PULLS: Record<string, [path: string, color: string]> = {
 const ISSUES: Record<string, string> = { open: "var(--ok)", completed: "var(--c3)" };
 
 /** The list after a `#`. Servo finds numbers, and the words of a title are looked for here. */
-export function numbersSource(numbers: () => Promise<Servo.Completions>): Source {
+export function numbersSource(numbers: () => Promise<Servo.Completions>, onPage: (typed: string) => Promise<Mark[]> = async () => []): Source {
   let last = 0;
   return {
-    label: "Pull requests and issues",
+    label: "Things on the page, pull requests, and issues",
     nameWidth: 148,
     asks: (text, at) => wordAt(text, at, /(?<!\S)#([^\s#"]*)$/),
     find({ typed }, tell) {
       const mine = (last += 1);
+      const page = onPage(typed).catch(() => []).then((marks) => marks.slice(0, PAGE_MOST).map((it): Offer => ({
+        id: `mark:${it.tag}`, name: it.name, note: it.what, drawing: { path: ui["square-dashed-mouse-pointer"], color: "var(--accent)" }, group: "On this page",
+        tags: [{ text: `#${it.tag}` }], put: `#${it.tag} `,
+      })));
+      let here: Offer[] = [];
+      let there: Offers = { rows: [], none: "Asking GitHub" };
+      const tells = () => {
+        if (mine !== last) return;
+        tell({ ...there, rows: [...here, ...there.rows], isAbsent: !!there.isAbsent && !here.length });
+      };
+      void page.then((rows) => {
+        here = rows;
+        if (rows.length) tells();
+      });
       const show = (found: Servo.Completions, isLate: boolean) => {
         const all = (found.rows ?? []).map((it) => {
           const isPull = !!it.detail?.endsWith("PR");
@@ -107,13 +132,17 @@ export function numbersSource(numbers: () => Promise<Servo.Completions>): Source
         const offers: Offers = {
           rows, none: found.problem ?? (found.reading ? "Asking GitHub" : "No issue or pull request like that"),
         };
-        tell({ ...offers, isAbsent: !!found.absent });
+        there = { ...offers, isAbsent: !!found.absent };
+        tells();
       };
       follow(async () => {
         const found = await numbers();
         return { ...found, isReading: !!found.reading };
       }, () => mine === last, show)
-        .catch(() => mine === last && tell({ rows: [], none: "", isAbsent: true }));
+        .catch(() => {
+          there = { rows: [], none: "", isAbsent: true };
+          tells();
+        });
     },
   };
 }

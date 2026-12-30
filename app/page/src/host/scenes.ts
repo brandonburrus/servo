@@ -1,12 +1,14 @@
 import { Problem } from "../model/server";
 import type * as Servo from "servo-protocol";
-import type { Host, StoreFile } from "../model/host";
+import type { Chromium } from "../model/browser/views";
+import type { Host, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
+import { agents } from "./scene-agents";
 import { changes } from "./scene-changes";
 import { files } from "./scene-files";
 import { manage } from "./scene-manage";
 import { commands } from "./scene-commands";
-import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TRUST, type Scene } from "./scene-data";
+import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TESTED, TRUST, type Scene } from "./scene-data";
 import { tree } from "./scene-tree";
 import { SETTINGS } from "./scene-settings";
 
@@ -24,6 +26,9 @@ export class SceneHost implements Host {
   private heard: (lines: string[]) => void = () => {};
   private readonly at = new URLSearchParams(location.search);
   private readonly scene: Scene;
+
+  /** Whoever draws the scene can lend a browser. */
+  readonly chromium = (window as { chromium?: Chromium }).chromium!;
 
   constructor() {
     // A test can say anything that `servo rpc` could.
@@ -53,7 +58,7 @@ export class SceneHost implements Host {
       } catch (error) {
         this.say({ id, error: { code: -32000, message: (error as Error).message, data: { message: (error as Error).message, ...(error instanceof Problem ? { code: error.code } : {}) } } });
       }
-      if (method === "session.view.open") this.play();
+      if (method === "session.view.open" && !(params as { params: { agent?: string } }).params.agent) this.play();
     });
   }
 
@@ -61,6 +66,9 @@ export class SceneHost implements Host {
     const { scene } = this;
     // The scenes have other providers than the window for the settings.
     if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
+    const inSession = (params as { params?: { agent?: string } }).params ?? {};
+    const other = scene.hasOthers && this.others.answer(method.replace(/^session\./, ""), inSession);
+    if (other) return other;
     const managed = manage(method, params as Record<string, unknown>);
     if (managed) return managed;
     switch (method) {
@@ -87,7 +95,14 @@ export class SceneHost implements Host {
         return { models: MODELS.providers.find((it) => it.name === params.name)?.models ?? [] } satisfies Servo.ProviderChecked;
       case "providers.set_key": return { models: [] } satisfies Servo.ProviderChecked;
       case "providers.reviewers": return REVIEWERS;
+      case "browser.proxy": return { address: "127.0.0.1:9", password: "p", profile: "scene" } satisfies Servo.BrowserAdmitted;
+      case "session.browser.offer": return {};
       case "session.permission.covers": return { covers: true };
+      case "session.output.read": {
+        const { offset = 0 } = (params as { params?: { offset?: number } }).params ?? {};
+        const next = TESTED.indexOf("\n", offset + 20_000) + 1;
+        return { bytes: TESTED.length, text: TESTED.slice(offset, next || undefined), ...(next ? { next } : {}) } satisfies Servo.OutputPart;
+      }
       default: {
         const name = method.replace(/^session\./, "");
         const given = ((params as { params?: object }).params ?? params) as { name?: string; path?: string; branch?: string };
@@ -107,6 +122,7 @@ export class SceneHost implements Host {
     this.say({ id: this.asked, method: `session.${method}`, params: { handle: "h", params } });
   };
   private changes = changes(this.ask);
+  private others = agents((method, params) => this.tell(method, params));
   private commands = commands((method, params) => this.tell(method, params), this.ask);
 
   private play() {
@@ -119,8 +135,10 @@ export class SceneHost implements Host {
         name: "anthropic/claude-opus-5-6",
         reasoning: { effort: "high", supported: ["low", "medium", "high", "xhigh", "max"] },
       },
-      permissions: { files_enforced: false, mode: "auto", mode_source: "default" },
+      permissions: { files_enforced: false, mode: "auto", mode_source: "default", ...(scene.sites ? { sites: scene.sites } : {}) },
+      ...(scene.ports ? { ports: scene.ports } : {}),
       session: { id: scene.session, branch: row?.branch ?? null },
+      ...(scene.hasOthers ? this.others.state() : {}),
     } satisfies Servo.State);
     const { later } = scene;
     if (!later) return;
@@ -133,8 +151,8 @@ export class SceneHost implements Host {
   kill() {}
   async read(file: StoreFile) {
     if (file === "drafts") return JSON.stringify({ [this.scene.session]: this.at.get("text") ?? "" });
-    if (this.scene.isFirst || file === "edits") return null;
-    return JSON.stringify({ roots: ROOTS, sessions: ROWS.map((it) => it.id), showsTerminal: false, closed: [] });
+    if (this.scene.isFirst || file === "edits" || file === "tabs") return null;
+    return JSON.stringify({ roots: ROOTS, sessions: ROWS.map((it) => it.id), closed: [] });
   }
   async write() {}
   async chooseFolder() {
@@ -178,6 +196,21 @@ export class SceneHost implements Host {
   openSettings(page = "") {
     open(`?settings=${encodeURIComponent(page)}`, "settings", "width=940,height=780");
   }
+  async notifying() {
+    return (this.at.get("notices") ?? "on") as Standing;
+  }
+  async allowNotices() {
+    return "on" as const;
+  }
+  noticeSettings() {}
+  notify() {}
+  withdraw() {}
+  acted() {}
+  fronts(heard: (isFront: boolean) => void) {
+    heard(true);
+  }
+  show() {}
   settingsChanged() {}
+  drawn() {}
   quit() {}
 }

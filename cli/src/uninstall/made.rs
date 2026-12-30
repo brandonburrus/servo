@@ -9,9 +9,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::{
-    AUTOMATIONS_DIR, CACHE_DIR, CONFIG_FILE, DELETED_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_SUFFIX,
-    LOCKS_DIR, LOGS_DIR, NETWORK_DENIALS_FILE, PACKAGE_CACHE_DIR, RUN_DIR, SESSIONS_DIR,
-    TRUST_FILE, TRUST_FILES_FILE, USAGE_DIR, WORKTREES_DIR,
+    AUTOMATIONS_DIR, BROWSER_DIR, CACHE_DIR, CONFIG_FILE, DELETED_DIR, KEPT_FILE, KEYBINDS_FILE,
+    LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, NETWORK_DENIALS_FILE, PACKAGE_CACHE_DIR, RUN_DIR,
+    SESSIONS_DIR, TRUST_FILE, TRUST_FILES_FILE, USAGE_DIR, WORKTREES_DIR,
 };
 
 use crate::automation::service::LOG_FILE;
@@ -67,7 +67,7 @@ const FOLDERS: &[Folder] = &[
             "update.json",
             TOLD_FILE,
         ];
-        matches!(name, "models" | "mcp") || of_any(name, &files)
+        matches!(name, "models" | "mcp" | "workflows") || of_any(name, &files)
     }),
     (LOGS_DIR, |name| {
         name == ".servo.log.lock"
@@ -88,6 +88,7 @@ const FOLDERS: &[Folder] = &[
         name == "log" || name.ends_with(".md") || of_any(name, &["state.json"])
     }),
     ("app", |name| name == "chats"),
+    (BROWSER_DIR, |name| name == "chromium"),
     ("mcp", |name| name == "pids"),
     ("models", |name| name == "voice"),
 ];

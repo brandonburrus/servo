@@ -347,15 +347,105 @@ async fn a_message_that_an_edit_took_out_is_told_again() {
 }
 
 #[tokio::test]
-async fn a_session_in_another_directory_gets_a_prompt_that_names_it() {
+async fn a_session_in_another_directory_keeps_its_prompt_and_is_told_the_directory() {
+    let mut bench = Bench::new(prompt_in("/one", ONE));
+    let first = bench.send("hello").await;
+    bench.resume(prompt_in("/two", TWO));
+    let second = bench.send("go on").await;
+    assert!(goes_on(&first, &second));
+    let [text] = told(&second)[..] else {
+        panic!("one message: {second:?}");
+    };
+    assert!(
+        text.contains("You now work in /two.") && text.contains("no longer work in /one:"),
+        "{text}"
+    );
+    assert!(text.ends_with("New skill:\n- b: two"), "{text}");
+
+    // It is told once, and what was told is in the log.
+    bench.resume(prompt_in("/two", TWO));
+    let third = bench.send("and on").await;
+    assert!(goes_on(&second, &third));
+    assert_eq!(told(&third).len(), 1);
+
+    // Back where it was, which the prompt says and the last message does not.
+    bench.resume(prompt_in("/one", TWO));
+    let fourth = bench.send("back").await;
+    assert!(goes_on(&third, &fourth));
+    let [_, text] = told(&fourth)[..] else {
+        panic!("two messages: {fourth:?}");
+    };
+    assert!(
+        text.contains("You now work in /one.") && text.contains("no longer work in /two:"),
+        "{text}"
+    );
+    assert_eq!(
+        bench.count(|it| matches!(
+            it,
+            EventPayload::Warning { .. } | EventPayload::PromptRenewed { .. }
+        )),
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_compaction_in_another_directory_writes_a_prompt_that_names_it() {
     let mut bench = Bench::new(prompt_in("/one", ONE));
     bench.send("hello").await;
-    bench.reload(prompt_in("/one", TWO)).await;
+    bench.resume(prompt_in("/two", ONE));
     bench.send("go on").await;
-    bench.resume(prompt_in("/two", TWO));
+    bench.compact();
     let request = bench.send("and on").await;
-    assert_eq!(request.system_prompt, prompt_in("/two", TWO).text());
+    assert_eq!(request.system_prompt, prompt_in("/two", ONE).text());
     assert!(told(&request).is_empty(), "{:?}", told(&request));
+}
+
+/// A person can do nothing with a warning that names the wrong cause.
+#[tokio::test]
+async fn a_resume_that_cannot_keep_the_prompt_says_why() {
+    let warned = |bench: &Bench| {
+        let events = bench.events();
+        let said = events.iter().find_map(|event| match &event.payload {
+            EventPayload::Warning { code, message, .. } if code == "prompt_cache" => {
+                Some(message.clone())
+            }
+            _ => None,
+        });
+        said.expect("a warning")
+    };
+    let mut bench = Bench::new(prompt_with(ONE));
+    bench.send("hello").await;
+    bench.blobs = Arc::default();
+    bench.resume(prompt_with(TWO));
+    let said = warned(&bench);
+    assert!(said.starts_with("the stored system prompt"), "{said}");
+
+    let mut bench = Bench::new(prompt_with(ONE));
+    bench.send("hello").await;
+    let reopened = |caching, encoder| {
+        let mut set = settings(bench.cwd.path());
+        set.reasoning.caching = caching;
+        let events = bench.events();
+        let recorded = servo_agent_sdk::Transcript::from_events_ref(events.iter());
+        crate::session::StandingPrompt::reopen(
+            prompt_with(ONE),
+            &events,
+            recorded.session(),
+            &set,
+            encoder,
+        )
+        .cold
+    };
+    use crate::config::CacheMode::{Markers, Prefix};
+    assert_eq!(
+        reopened(Markers, None),
+        ["the cache markers were turned on or off"]
+    );
+    assert_eq!(
+        reopened(Prefix, Some(u32::MAX)),
+        ["this version of Servo writes requests in another way"]
+    );
+    assert!(reopened(Prefix, None).is_empty());
 }
 
 /// A log from before layouts were kept cannot say what its prompt was made of.
@@ -413,4 +503,100 @@ async fn turning_cache_markers_on_writes_the_prompt_anew() {
     let request = bench.send("go on").await;
     assert_eq!(request.system_prompt, prompt_with(TWO).text());
     assert_eq!(bench.count(renewed), 1);
+}
+
+/// A command that is there while an app is.
+struct Comes(Arc<std::sync::atomic::AtomicBool>);
+
+#[async_trait]
+impl servo_agent_sdk::Command for Comes {
+    fn spec(&self) -> servo_agent_sdk::CommandSpec {
+        servo_agent_sdk::CommandSpec::new("browser", "Use a web page", "browser")
+    }
+
+    fn available(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    async fn invoke(
+        &self,
+        _: servo_agent_sdk::Invocation,
+        _: servo_agent_sdk::CommandIo,
+    ) -> servo_agent_sdk::Result<i32> {
+        Ok(0)
+    }
+}
+
+/// `bench` with a command that is not there yet, and what makes it come and go.
+fn with_one_that_comes(bench: &mut Bench) -> Arc<std::sync::atomic::AtomicBool> {
+    let is_there = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let comes: Arc<dyn servo_agent_sdk::Command> = Arc::new(Comes(Arc::clone(&is_there)));
+    let spec = comes.spec();
+    let command = servo_agent_sdk::RegisteredCommand::from_command("test", 0, spec, comes);
+    let dispatcher = crate::dispatch::Dispatcher::start(
+        None,
+        Some(bench.cwd.path().join("bin")),
+        &[],
+        Emitter::new(Arc::new(DiscardEvents)),
+        None,
+    )
+    .expect("a dispatcher starts");
+    dispatcher.keep_for_later(&[command]);
+    bench.session.settings.dispatcher = Some(Arc::new(dispatcher));
+    is_there
+}
+
+#[tokio::test]
+async fn a_command_that_comes_is_told_after_the_message_and_needs_no_reload() {
+    let mut bench = Bench::new(prompt_with(ONE));
+    let is_there = with_one_that_comes(&mut bench);
+    let set = |there| is_there.store(there, std::sync::atomic::Ordering::SeqCst);
+    let shim = bench.cwd.path().join("bin/browser");
+    let first = bench.send("hello").await;
+    assert!(told(&first).is_empty() && !shim.is_symlink());
+
+    set(true);
+    let second = bench.send("look at the page").await;
+    assert!(goes_on(&first, &second), "the cache of the prompt stays");
+    let [.., Message::User { .. }, Message::Developer { content }] = &second.messages[..] else {
+        panic!("right after the message: {second:?}");
+    };
+    assert!(
+        content.ends_with("New command:\n- browser: Use a web page"),
+        "{content}"
+    );
+    assert!(shim.is_symlink(), "and the shell finds it");
+    let third = bench.send("and on").await;
+    assert_eq!(told(&third).len(), 1, "said once");
+
+    // It comes and goes between two messages, so there is nothing to say.
+    set(false);
+    set(true);
+    assert_eq!(told(&bench.send("still").await).len(), 1);
+    set(false);
+    let gone = bench.send("without it").await;
+    assert!(goes_on(&third, &gone));
+    let [_, content] = told(&gone)[..] else {
+        panic!("two messages: {gone:?}");
+    };
+    assert!(content.ends_with("command browser"), "{content}");
+    set(true);
+    assert_eq!(told(&bench.send("with it").await).len(), 3);
+}
+
+#[tokio::test]
+async fn a_command_that_came_is_in_the_prompt_that_a_compaction_writes() {
+    let mut bench = Bench::new(prompt_with(ONE));
+    let is_there = with_one_that_comes(&mut bench);
+    bench.send("hello").await;
+    is_there.store(true, std::sync::atomic::Ordering::SeqCst);
+    bench.send("go on").await;
+    bench.compact();
+    let request = bench.send("and on").await;
+    assert!(
+        request
+            .system_prompt
+            .contains("\n- browser: Use a web page")
+    );
+    assert!(told(&request).is_empty());
 }

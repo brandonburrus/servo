@@ -10,9 +10,11 @@
 //! and the definitions of agents in `agents.rs`.
 //! Agent Plugins are in `packing.rs`, and MCP servers in `mcp.rs`.
 //! The records behind a session are in `inspecting.rs`, and voice input is in `voicing.rs`.
+//! What holds the browser of an app to its sites is in `browsing.rs`.
 
 mod agents;
 mod branching;
+mod browsing;
 mod card;
 mod files;
 mod inspecting;
@@ -43,26 +45,27 @@ use serde_json::value::RawValue;
 use servo_agent_core::connection::{
     Incoming, Lane, Outbound, Reader, encode_refusal, encode_reply, encode_tell, pass_reply,
 };
+use servo_agent_core::host::Teller;
 use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
 use servo_agent_sdk::protocol::connection::{
     Call, INVALID_PARAMS, INVALID_REQUEST, NOT_GREETED, PARSE_ERROR, Tell, UNKNOWN_METHOD,
 };
 use servo_agent_sdk::protocol::rpc::{
-    AddPrompt, AddProvider, ApprovePackage, ArchiveSession, AttachFile, Bye, CancelGitHubSignIn,
-    CancelMcpSignIn, ChangePackage, CheckMcpServer, CheckProvider, CloseRecords, CloseSession,
-    CreateWorkspace, DeleteAgent, DeleteSession, ExportSession, FindFiles, FindPackage,
-    FindPackageUpdate, FindRecords, FindReferences, ForkSession, Hello, IN_SESSION, InSession,
-    KeepSession, ListAgents, ListBranches, ListChoices, ListFiles, ListFolders, ListMcpServers,
-    ListModels, ListOpenPulls, ListPackages, ListPrompts, ListProviders, ListPulls, ListReviewers,
-    ListSessions, ListSettings, ListWorkspaces, MakeProject, MoveToWorktree, OpenFolder,
-    OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession, ReadAgent, ReadAppSettings,
-    ReadCard, ReadChangelog, ReadDeletion, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub,
-    ReadPull, ReadRecords, ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice,
-    RemoveMcpServer, RemovePackage, RemoveProvider, RenameSession, RunDoctor, SaveMcpServer,
-    SearchSessions, SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWorkspace,
-    SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StopSession, SwitchBranch,
-    TakeFork, TestProvider, TrustFolder, UnsetSetting, UntakeFork, WatchFiles, WatchSessions,
-    Welcome, WriteAgent, WriteFile,
+    AddPrompt, AddProvider, AdmitBrowser, ApprovePackage, ArchiveSession, AttachFile, Bye,
+    CancelGitHubSignIn, CancelMcpSignIn, ChangePackage, CheckMcpServer, CheckProvider,
+    CloseRecords, CloseSession, CreateWorkspace, DeleteAgent, DeleteSession, ExportSession,
+    FindFiles, FindPackage, FindPackageUpdate, FindRecords, FindReferences, ForkSession, Hello,
+    IN_SESSION, InSession, KeepSession, ListAgents, ListBranches, ListChoices, ListFiles,
+    ListFolders, ListMcpServers, ListModels, ListOpenPulls, ListPackages, ListPrompts,
+    ListProviders, ListPulls, ListReviewers, ListSessions, ListSettings, ListWorkspaces,
+    MakeProject, MoveToWorktree, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
+    PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog, ReadDeletion, ReadFile,
+    ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadSession, ReadSessionBlob,
+    ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer, RemovePackage, RemoveProvider,
+    RenameSession, RunDoctor, SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel,
+    SetProviderKey, SetSetting, SetWorkspace, SignInToGitHub, SignInToMcp, SignOutOfGitHub,
+    SignOutOfMcp, StopSession, SwitchBranch, TakeFork, TellOwner, TestProvider, TrustFolder,
+    UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent, WriteFile,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -77,6 +80,7 @@ use crate::host::{self, Hosts, Library};
 use crate::projects::Projects;
 use crate::sessions::{self, stopping};
 use crate::version::VERSION as SERVO_VERSION;
+use browsing::Browsing;
 use files::Watching;
 use inspecting::Inspecting;
 use keeping::Searching;
@@ -177,6 +181,9 @@ struct App {
     reading: Reading,
     inspecting: Inspecting,
     searching: Searching,
+    /// Kept while the app tells the owner what the sessions want.
+    teller: Mutex<Option<Teller>>,
+    browsing: Browsing,
     #[cfg(feature = "voice")]
     voicing: voicing::Voicing,
     greeting: Mutex<Greeting>,
@@ -227,6 +234,8 @@ impl App {
             reading: Reading::new(&home),
             inspecting: Inspecting::default(),
             searching: Searching::default(),
+            teller: Mutex::default(),
+            browsing: Browsing::default(),
             #[cfg(feature = "voice")]
             voicing: voicing::Voicing::new(std::env::current_exe().ok()),
             home,
@@ -349,6 +358,7 @@ impl App {
                 }
             }
             PresentSession::METHOD => self.run(id, params, opening::present),
+            TellOwner::METHOD => self.run(id, params, keeping::tell),
             StopSession::METHOD => self.run(id, params, |_, asked: StopSession| async move {
                 let stopped = stopping::stop(&asked.id).await;
                 stopped.map_err(|fail| failure(&fail))?;
@@ -437,6 +447,7 @@ impl App {
                     Ok(servo_agent_sdk::protocol::rpc::VoiceState::Unsupported),
                 );
             }
+            AdmitBrowser::METHOD => self.run(id, params, browsing::admit),
             ListAgents::METHOD => self.run(id, params, agents::list),
             ReadAgent::METHOD => self.run(id, params, agents::read),
             WriteAgent::METHOD => self.run(id, params, agents::write),

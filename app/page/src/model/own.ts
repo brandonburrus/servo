@@ -34,7 +34,17 @@ export function runsHere(place: Place, at: Conversation, name: string, args: str
       place.toMenu("Effort");
       return true;
     case "diff":
-      at.showPanel(true, "Changes");
+      place.toTab("Changes");
+      return true;
+    case "agents":
+      place.toTab("Agents");
+      return true;
+    case "jobs":
+      // A session that is not open has not said what it has.
+      void (at.jobs.isEmpty ? at.jobs.read() : Promise.resolve()).then(() => {
+        if (at.jobs.isEmpty) at.slash.sayOf(name, "No background jobs in this session");
+        else if (place.conversation === at) place.toJobs();
+      });
       return true;
     case "branch":
     case "worktree":

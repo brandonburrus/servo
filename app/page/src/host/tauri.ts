@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import type { Host, StoreFile } from "../model/host";
+import type { Chromium, Told } from "../model/browser/views";
+import type { Host, Notice, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
 import { Problem } from "../model/server";
 
@@ -76,7 +77,8 @@ export class TauriHost implements Host {
   }
   picks(heard: (name: string) => void) {
     // Only what this window is told, and not what another one is.
-    void getCurrentWebviewWindow().listen<string>("picked", (it) => heard(it.payload));
+    const at = getCurrentWebviewWindow();
+    void at.listen<string>("picked", (it) => heard(it.payload));
     // The page can have the focus already when the window gets it, and then hears nothing itself.
     let last = 0;
     const active = () => {
@@ -84,7 +86,7 @@ export class TauriHost implements Host {
       last = Date.now();
     };
     window.addEventListener("focus", active);
-    void getCurrentWebviewWindow().listen("tauri://focus", active);
+    void at.listen("tauri://focus", active);
   }
   async look(heard: (look: Look) => void) {
     await getCurrentWebviewWindow().listen<Look>("look", (it) => heard(it.payload));
@@ -102,8 +104,54 @@ export class TauriHost implements Host {
   openSettings(page?: string) {
     void invoke("open_settings", { page });
   }
+  notifying() {
+    return invoke<Standing | null>("notifying");
+  }
+  allowNotices() {
+    return invoke<Standing | null>("allow_notices");
+  }
+  noticeSettings() {
+    void invoke("notice_settings");
+  }
+  notify(notice: Notice) {
+    void invoke("notify", { notice });
+  }
+  withdraw(id: string) {
+    void invoke("withdraw", { id });
+  }
+  acted(heard: (id: string, act: string | null, text?: string) => void) {
+    void getCurrentWebviewWindow().listen<{ id: string; act: string | null; text?: string }>("acted", ({ payload: it }) => heard(it.id, it.act, it.text));
+  }
+  fronts(heard: (isFront: boolean) => void) {
+    const at = getCurrentWebviewWindow();
+    void at.listen("tauri://focus", () => heard(true));
+    void at.listen("tauri://blur", () => heard(false));
+    heard(document.hasFocus());
+  }
+  show() {
+    void invoke("show");
+  }
+  drawn() {
+    void invoke("drawn");
+  }
   settingsChanged() {
     void invoke("settings_changed");
+  }
+  readonly chromium: Chromium = {
+    start: async (proxy, heard) => {
+      const channel = new Channel<Told>();
+      channel.onmessage = heard;
+      await invoke("browser_start", { proxy, heard: channel });
+    },
+    open: (open) => invoke<void>("browser_open", { open }),
+    send: (tab, messages) => void this.drives("browser_send", { tab, messages }),
+    place: (tab, place) => void this.drives("browser_place", { tab, place }),
+    close: (tab) => void this.drives("browser_close", { tab }),
+  };
+  /** One call after the other here too. */
+  private driving: Promise<unknown> = Promise.resolve();
+  private drives(name: string, given: Record<string, unknown>) {
+    this.driving = this.driving.then(() => invoke(name, given)).catch(() => {});
   }
   quit() {
     void invoke("quit");

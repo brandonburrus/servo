@@ -23,6 +23,7 @@ fn log(shape: &str) -> Vec<Event> {
         .map(|(index, kind)| {
             let payload = match kind {
                 'u' | 'w' => CommittedPayload::UserMessage {
+                    keyed: Vec::new(),
                     typed: None,
                     msg_id: MsgId::from(format!("msg_{index}")),
                     content: vec![ContentPart::Text {
@@ -32,6 +33,7 @@ fn log(shape: &str) -> Vec<Event> {
                     queue_id: (kind == 'w').then(|| waits(&shape[..index])),
                 },
                 'q' => CommittedPayload::MessageQueued {
+                    keyed: Vec::new(),
                     reader: None,
                     typed: None,
                     queue_id: waits(&shape[..=index]),
@@ -39,6 +41,7 @@ fn log(shape: &str) -> Vec<Event> {
                     attachments: Vec::new(),
                     expand: Vec::new(),
                     excerpts: Vec::new(),
+                    beside: Vec::new(),
                     steering: false,
                     front: false,
                     from: None,
@@ -305,6 +308,7 @@ fn blob(name: &str) -> BlobRef {
 
 fn user(content: Vec<ContentPart>) -> EventPayload {
     EventPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from("msg_1"),
         content,
@@ -371,6 +375,7 @@ fn a_message_from_elsewhere_cites_every_file_attached_to_it() {
 #[test]
 fn a_queued_message_cites_every_file_attached_to_it() {
     let queued = |attachments| EventPayload::MessageQueued {
+        keyed: Vec::new(),
         reader: None,
         typed: None,
         queue_id: "queue_1".into(),
@@ -378,6 +383,7 @@ fn a_queued_message_cites_every_file_attached_to_it() {
         attachments,
         expand: Vec::new(),
         excerpts: Vec::new(),
+        beside: Vec::new(),
         steering: false,
         front: false,
         from: None,
@@ -425,6 +431,7 @@ fn numbered(payloads: Vec<CommittedPayload>) -> Vec<Event> {
 
 fn asked() -> CommittedPayload {
     CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from("msg_1"),
         content: vec![ContentPart::Text {
@@ -437,6 +444,7 @@ fn asked() -> CommittedPayload {
 
 fn steered() -> CommittedPayload {
     CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from("msg_steered"),
         content: vec![ContentPart::Text {

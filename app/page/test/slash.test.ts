@@ -73,8 +73,8 @@ describe.skipIf(!SERVO)("a command with the real Servo", { timeout: 60_000 }, ()
       expect(it.slash.sheets.map((one) => one.is)).toEqual(["page"]);
       it.slash.close(top(it, "page")!);
       // The next one waits for it.
-      say(it, "/jobs");
-      expect((await sheet(it, "page")).title).toBe("Jobs");
+      say(it, "/mcp");
+      expect((await sheet(it, "page")).title).toContain("MCP");
       it.slash.close(top(it, "page")!);
       await over(it);
       expect(it.slash.isIdle).toBe(true);

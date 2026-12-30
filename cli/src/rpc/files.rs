@@ -70,7 +70,8 @@ pub(super) async fn find(app: Arc<App>, asked: FindFiles) -> Result<FoundFiles> 
     let places = Arc::clone(&app.places);
     beside(move || {
         let browse = places.browse(&asked.root)?;
-        Ok(FoundFiles::new(browse.find(&asked.text)))
+        let found = browse.find(&asked.text, asked.by_name, asked.ignored);
+        Ok(FoundFiles::new(found.paths).with_ignored(found.ignored))
     })
     .await
 }

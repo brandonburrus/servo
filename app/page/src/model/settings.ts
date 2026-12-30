@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { type Own, ownSpaces } from "./desk";
-import type { Host } from "./host";
+import type { Host, Standing } from "./host";
 import { type Listener, Problem, Server } from "./server";
 import { setHome } from "./seen";
 import { Store } from "./store";
@@ -27,6 +27,8 @@ export class Settings extends Store implements Listener {
   reviewers: Servo.ReviewerChoice[] = [];
   /** `null` until it was asked for and read, which can take seconds. */
   usage: Servo.UsageReport | null = null;
+  /** Whether macOS lets the app show notices. */
+  notices: Standing | null = null;
   fonts = { text: [] as string[], code: [] as string[] };
 
   private settings = new Map<string, Servo.ConfigSetting>();
@@ -49,6 +51,8 @@ export class Settings extends Store implements Listener {
       this.fonts = it;
       this.changed();
     }, () => {});
+    // The owner can change it in the settings of macOS, and comes back from there.
+    this.host.fronts((is) => is && void this.host.notifying().catch(() => null).then((it) => this.standsAs(it)));
     return this.server.start();
   }
 
@@ -126,13 +130,23 @@ export class Settings extends Store implements Listener {
     this.refusals.delete(key);
     if (change.name !== "") this.spaces = this.spaces.map((it) => (it.root === root ? { ...it, ...change } : it));
     this.changed();
-    this.server.call("workspaces.set", { root, ...change }, (it) => {
+    const set = () => this.server.call("workspaces.set", { root, ...change }, (it) => {
       if (it instanceof Problem) {
         this.refusals.set(key, it);
         this.changed();
       }
       void this.readSpaces();
     });
+    // This window has a Servo of its own, which only knows of a folder without sessions once it is told.
+    this.server.call("folders.open", { path: root }, set);
+  }
+
+  private standsAs(notices: Standing | null) {
+    this.notices = notices;
+    this.changed();
+  }
+  async allowNotices() {
+    this.standsAs(await this.host.allowNotices().catch(() => null));
   }
 
   /** Each is shown once it is there, since asking a provider for its models can take a while. */

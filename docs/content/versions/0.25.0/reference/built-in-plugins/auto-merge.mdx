@@ -1,0 +1,182 @@
+---
+title: Auto-Merge
+description: "The auto_merge built-in plugin: pull requests of a session, followed to a merge with your GitHub login."
+order: 22
+---
+
+`auto_merge` adds [`/auto-merge`](/reference/slash-commands/auto-merge/) and the line with the session's
+pull requests under the prompt. For the ones you choose, it watches GitHub, wakes the model when something
+is new, and merges as you allowed.
+
+The model fixes, commits, pushes, and deals with the comments. It does the last two with
+[a command](#what-the-model-can-do) that Servo carries out outside the sandbox. No command of the model's can turn
+Auto-Merge on, change its settings, or merge.
+
+## Requirements
+
+- The [`github` plugin](/reference/built-in-plugins/github/) is on, and you [signed in with Servo](/docs/customize/github/) or with `gh`.
+- You [trust](/docs/customize/configuration-and-trust/) the project, and it has a repository on GitHub.
+- `git push` works without a question, over SSH or with a credential helper.
+
+`servo run` and the sessions of agents have no `/auto-merge`.
+
+## Settings
+
+Only your user config can hold these. A project cannot make Servo change GitHub with your login.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `auto_merge.ci` | boolean | `true` | Wake the model for failed checks. |
+| `auto_merge.comments` | boolean | `true` | Wake it for review comments. |
+| `auto_merge.conflicts` | boolean | `true` | Wake it for merge conflicts and an outdated branch. |
+| `auto_merge.resolve` | boolean | `true` | Let it resolve comments. |
+| `auto_merge.reply` | boolean | `true` | Let it reply to comments, under your name. |
+| `auto_merge.merge` | string | `"ask"` | `"none"`, `"ask"`, or `"auto"`. |
+| `auto_merge.limits.fixes` | integer | `5` | How many pushes it makes in turns that Servo started, before Servo pauses. |
+| `auto_merge.limits.cost` | number | `10` | What those turns may cost together, in US dollars. |
+| `auto_merge.limits.same_check` | integer | `3` | How many times the model is woken for the same check. |
+
+```jsonc title="~/.servo/config.json"
+{
+  "auto_merge": {
+    "ci": true,
+    "comments": false,
+    "conflicts": true,
+    "merge": "ask",
+    "limits": { "fixes": 3, "cost": 5 }
+  }
+}
+```
+
+While none of the first six keys is set, the first `/auto-merge` asks you for them.
+
+`resolve` and `reply` hold for the turns that Servo starts. In your own turns the model answers and resolves
+what you ask it to.
+
+## What wakes the model
+
+| Cause | When | What the model gets |
+|---|---|---|
+| A failed check | At once, also while others run | Its name and the last 64 KiB of the log of each failed job. For a check outside GitHub Actions, its summary |
+| A review comment | After a minute in which nobody wrote | The file, the lines, and the thread |
+| A merge conflict | At once | The files in conflict, and the base branch's commit to merge |
+| Commits that are not pushed | Once all checks are done | How many there are |
+| An outdated branch | Once nothing else is in the way, and only if the repository requires it to be up to date | The base branch's commit to merge |
+
+The model hears of each thing once. A check that fails again after a push is new, and so is a thread in which
+somebody wrote again. A comment that the model leaves open holds up the merge, and the model tells you why.
+
+A wake waits for the turn that runs and for the messages you queued. What comes while a turn runs is one line
+under the output of the model's next command.
+
+If the base branch has new commits when the model can push, it merges them along with its fix, so that the checks run
+only once more.
+
+Text from GitHub reaches the model marked as text from outside, which can't approve a command or change its
+instructions. The model works under the session's own [permissions](/docs/use/permissions/) and
+[sandbox](/docs/use/sandbox/).
+
+## What the model can do
+
+These work in every turn while Auto-Merge is on, also in yours, and take effect at once:
+
+| Command | What it does |
+|---|---|
+| `auto-merge status` | Prints what is open, with the comments and logs |
+| `auto-merge push [NUMBER] [--now]` | Pushes the commits of the branch. While checks run it does nothing without `--now` |
+| `auto-merge reply ID TEXT` | Answers a comment, in at most 2,000 characters |
+| `auto-merge resolve ID [TEXT]` | Resolves a comment, with a reply if there is a text |
+| `auto-merge rerun CHECK` | Runs a failed GitHub Actions job again, once for each commit |
+| `auto-merge open --title TITLE --body-file FILE` | Opens a pull request after `/auto-merge`, when there is none. For another one it asks you |
+
+A reply ends with `Written by Servo`, and mentions nobody. Running a check again with your
+[sign-in with Servo](/docs/customize/github/) needs write access to Actions, which GitHub asks you to approve if you
+installed Servo's app before it needed that.
+
+## Whose comments count
+
+| Written by | What happens |
+|---|---|
+| Someone who can write to the repository, you included | It counts. |
+| An app, such as a review bot | It counts. |
+| Anyone else | The model does not see it. You are told once, and `h` on the status page hands it over. |
+
+An open review comment holds up the merge, whoever wrote it. A comment in the pull request's conversation
+goes to the model once and holds up nothing. One by an app there wakes nobody, and goes along with
+the next wake.
+
+## What Servo pushes
+
+- Only new commits on top of what GitHub has, only to the pull request's branch, and never with force.
+- Only when the model runs `auto-merge push`. It is woken for commits that were there before you turned Auto-Merge on.
+- Files you didn't commit stay where they are.
+
+It asks you before it pushes commits in which something looks like a secret. If you say no, Auto-Merge pauses.
+A change to a file in `.github/`, which decides what the checks do, is pushed like any other, and the question to
+merge names it. Commits that add Git LFS files are left for you to push. Your `pre-push` hook does not run.
+
+Servo pushes from a repository of its own in the session's folder, with your global Git settings. Settings
+in the project's `.git/config` do not apply, because the model's commands can write there.
+
+## When it is ready
+
+- Every check has passed, was skipped, or is neutral.
+- GitHub reports no conflict and nothing else that blocks a merge.
+- No review comment is open, no review asks for changes, and no requested review is missing.
+- It is not a draft.
+
+Servo merges with the method the repository allows, or with the one GitHub offers you first. It never bypasses
+a rule. With a merge queue it follows the pull request through the queue.
+
+A yes counts for the commit you were asked about, and for a merge of the base branch on top of it. If anything else is
+pushed before the merge, Servo asks again. The question also says when commits in your checkout are not pushed.
+
+### When auto asks
+
+With `"merge": "auto"`, Servo still asks when:
+
+- The model took care of a comment by a person. Review bots don't count.
+- A comment is open to you alone, because you turned comments off.
+- A push changed a file in `.github/`.
+- Something that looks like a secret reached GitHub without the question, or commits are not pushed yet.
+- Somebody else pushed to the branch.
+- There are no checks, or one that the commit before had is missing.
+- Other pull requests would be merged with it, as in a stack.
+
+## When it pauses
+
+| Reason | Setting |
+|---|---|
+| The model pushed that often in turns that Servo started, since you started or continued it | `limits.fixes` |
+| Those turns cost that much, agents included | `limits.cost` |
+| The same check still fails after that many tries | `limits.same_check` |
+| A turn that Servo started was interrupted or ended with an error | |
+| You said no to a push, nobody was there to be asked, or it has Git LFS files | |
+| GitHub could not be asked for 10 minutes | |
+| Servo was started again | |
+
+A model without a known price has no cost limit here. The other limits hold.
+
+You are [notified](/reference/configuration/terminal/#notifications) of a question, a pause, and a merge.
+A followed pull request keeps a [session you left](/docs/use/detach/) running.
+
+## Logins
+
+| For | Login |
+|---|---|
+| Reading GitHub, merging, replying, resolving, running a check again, opening | Your [sign-in with Servo](/docs/customize/github/), else `gh` |
+| Pushing and fetching | The same sign-in, else your own for Git |
+
+Servo changes a repository with its own sign-in only when you [chose it](/docs/customize/github/#choose-repositories) for Servo and can push to it
+yourself. The model never sees any of them. Without a sandbox its commands can read whatever you can, `gh` included, and
+Servo says so when you turn Auto-Merge on.
+
+## Turning it off
+
+Setting `auto_merge.disabled` to `true` in your config removes `/auto-merge` and the line under the prompt.
+
+## Related
+
+- [Auto-Merge](/docs/use/auto-merge/)
+- [`/auto-merge`](/reference/slash-commands/auto-merge/)
+- [GitHub](/reference/built-in-plugins/github/)

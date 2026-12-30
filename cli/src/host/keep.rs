@@ -44,8 +44,8 @@ pub(super) struct Beside {
 }
 
 /// Keep `file`, which says `record`, right until `session` is over, with what the host knows
-/// `beside` it. While there is no surface, the owner hears by `telling` of what wants their
-/// attention.
+/// `beside` it. While nobody has it in view, the file says what wants the owner's attention, and
+/// while there is no surface, they hear of it by `telling`.
 pub(super) async fn keep(
     file: Kept,
     mut record: HostRecord,
@@ -75,7 +75,9 @@ pub(super) async fn keep(
                     telling.follow(&event.payload);
                 }
                 match item {
-                    Some(item) if surfaces() == 0 => hear(&mut telling, &mut over, &*session, &item),
+                    Some(item) if !attended() => {
+                        hear(&mut telling, &mut over, &*session, &item, surfaces() > 0);
+                    }
                     Some(_) => {}
                     None => events = None,
                 }
@@ -93,18 +95,18 @@ pub(super) async fn keep(
             Err(_) => Vec::new(),
         };
         let activity = session.activity();
-        let (shown, need) = (surfaces(), needs());
+        let (shown, in_view, need) = (surfaces(), attended(), needs());
         let mut next = HostRecord {
             title: session.title().map(|title| session.redact_text(&title)),
             agents: u32::try_from(session.agent_load().running).unwrap_or(u32::MAX),
             surfaces: u32::try_from(shown).unwrap_or(u32::MAX),
-            attended: attended(),
+            attended: in_view,
             line: match waiting.first() {
                 Some(question) => asks(question),
                 None => need.and_then(wants).or_else(|| doing.line(&activity)),
             }
             .map(|line| session.redact_text(&line)),
-            news: telling.news(&*session, shown > 0),
+            news: telling.news(&*session, shown > 0, in_view),
             state: if activity.ended || closing() {
                 HostState::Ending
             } else if !waiting.is_empty() || need.is_some() {
@@ -144,8 +146,8 @@ pub(super) async fn keep(
                 if let StreamItem::Event { event, .. } = &item {
                     telling.follow(&event.payload);
                 }
-                if shown == 0 {
-                    hear(&mut telling, &mut over, &*session, &item);
+                if !in_view {
+                    hear(&mut telling, &mut over, &*session, &item, shown > 0);
                 }
             }
             if let Some((at, kind)) = over.take() {
@@ -165,22 +167,25 @@ async fn next_of(events: &mut Option<EventStream>) -> Option<StreamItem> {
     }
 }
 
-/// Take in `item` if it is something to tell the owner, or says that the work is `over`.
+/// Take in `item` if it is something to tell the owner, who does not have the session in view,
+/// or says that the work is `over`. A surface can have it open and be `shown` nowhere in front.
 fn hear(
     telling: &mut Telling,
     over: &mut Option<(String, AttentionKind)>,
     session: &dyn SessionHandle,
     item: &StreamItem,
+    shown: bool,
 ) {
     if let StreamItem::Event { event, .. } = item
         && let EventPayload::Transient(what) = &event.payload
     {
         if let TransientPayload::Attention { kind, .. } = what
+            && !shown
             && matches!(kind, AttentionKind::Finished | AttentionKind::Error)
         {
             *over = Some((now(), kind.clone()));
         }
-        telling.happened(session, what);
+        telling.happened(session, what, shown);
     }
 }
 

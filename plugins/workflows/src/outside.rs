@@ -6,6 +6,7 @@ use serde_json::{Value as Json, json};
 use servo_agent_sdk::{Error, HostContext, Result, WorkflowSupport};
 
 use crate::file::{Input, Kind, Step, Workflow};
+use crate::flows::file_of;
 use crate::folder::{Found, Listed, Shelves};
 use crate::show;
 use crate::start::{Workflows, limits, notes, outline, told};
@@ -82,7 +83,9 @@ pub async fn answer(
         }
         Ask::Check(name) => {
             let found = match name.contains('/') || name == "." {
-                true => Found::folder(Path::new(name)).map_err(Error::Invalid)?,
+                true => {
+                    Found::folder(Path::new(name), workflows.shelves()).map_err(Error::Invalid)?
+                }
                 false => workflows.find(name, None)?,
             };
             let problems = match &found.read {
@@ -96,6 +99,7 @@ pub async fn answer(
                     "name": found.name,
                     "path": found.at.path().to_string_lossy(),
                     "problems": problems.iter().map(|problem| json!({
+                        "file": file_of(&found.name, problem),
                         "line": problem.line,
                         "step": problem.step,
                         "text": problem.text,
@@ -275,8 +279,10 @@ fn step(it: &Step) -> Json {
         "line": it.line,
         "kind": match it.kind {
             Kind::Agent { .. } => "agent",
+            Kind::Ask { .. } => "ask",
             Kind::Command { .. } => "command",
             Kind::Group { .. } => "group",
+            Kind::Uses { .. } => "workflow",
         },
         "notes": notes(it),
     });

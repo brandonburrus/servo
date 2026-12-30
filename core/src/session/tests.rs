@@ -1493,6 +1493,131 @@ async fn a_model_declared_as_marked_is_asked_with_markers_and_the_record_says_so
     assert_eq!(recorded_markers(&keeps), [true]);
 }
 
+/// How much of the prompt sessions in other folders send too goes with a marked request
+/// and into its record, unless a hook wrote another prompt.
+#[tokio::test]
+async fn a_marked_request_says_how_much_of_the_prompt_is_shared() {
+    async fn asked(mode: crate::config::CacheMode, rewrite: bool) -> (ModelRequest, Option<u64>) {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = marked_by(mode);
+        if rewrite {
+            set.hooks = vec![pointed(
+                "rewriter",
+                servo_agent_sdk::HookPoint::ModelRequest,
+                |event: &mut TestEvent<'_>| {
+                    let TestEvent::ModelRequest { request } = event else {
+                        panic!("asked at another point");
+                    };
+                    request.system_prompt.insert_str(0, "Be brief. ");
+                    Ok(TestOutcome::Continue)
+                },
+            )];
+        }
+        let env = PromptEnv::new("linux", "x86_64", "/src/repo");
+        let mut core = servo_agent_sdk::Registry::new("core");
+        core.prompt(crate::prompt::base());
+        let mut contributions = servo_agent_sdk::Contributions::default();
+        contributions.add(core);
+        let prompt = crate::prompt::render(&env, &contributions, &[], 10_000).await;
+        let mut session = Session::start(
+            set,
+            prompt,
+            provider.clone(),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        let recorded =
+            committed_of(&keeps, on_request)
+                .into_iter()
+                .find_map(|payload| match payload {
+                    servo_agent_sdk::EventPayload::ModelRequest { shared_prompt, .. } => {
+                        shared_prompt
+                    }
+                    _ => None,
+                });
+        (provider.asked()[0].clone(), recorded)
+    }
+
+    let (request, recorded) = asked(crate::config::CacheMode::Markers, false).await;
+    let at = request.shared_prompt.expect("the folder comes last");
+    assert_eq!(recorded, Some(at));
+    let at = usize::try_from(at).expect("a short prompt");
+    assert!(request.system_prompt[at..].starts_with("Environment:"));
+
+    for (mode, rewrite) in [
+        (crate::config::CacheMode::Prefix, false),
+        (crate::config::CacheMode::Markers, true),
+    ] {
+        let (request, recorded) = asked(mode, rewrite).await;
+        assert_eq!((request.shared_prompt, recorded), (None, None), "{mode:?}");
+    }
+}
+
+/// A pause that outlasted Anthropic's five minutes has a large session kept for an hour
+/// from then on, unless the config says how long, or it is an agent's.
+#[tokio::test]
+async fn a_large_session_that_was_paused_in_asks_for_an_hour() {
+    use servo_agent_sdk::CacheTtl;
+
+    async fn asked(set: impl FnOnce(&mut SessionSettings)) -> Vec<Option<CacheTtl>> {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            saying("one", FinishReason::STOP),
+            saying("two", FinishReason::STOP),
+        ]);
+        let mut settings = marked_by(crate::config::CacheMode::Markers);
+        settings.reasoning.adapts_cache_ttl = true;
+        set(&mut settings);
+        let mut session = session_with_settings(&cwd, &keeps, settings, provider.clone());
+        for _ in 0..2 {
+            session.last_usage = Some(Usage::new(30_000, 10, None, None));
+            session
+                .send("hello", &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+            let six_minutes_ago = crate::clock::now_ms() - 6 * 60 * 1000;
+            let last = provider
+                .asked()
+                .last()
+                .and_then(|request| request.cache_ttl);
+            session.last_request = Mutex::new(super::cache_lifetime::LastRequest::sent(
+                six_minutes_ago,
+                last,
+            ));
+        }
+        let recorded = committed_of(&keeps, on_request).into_iter();
+        let recorded: Vec<_> = recorded
+            .map(|payload| match payload {
+                servo_agent_sdk::EventPayload::ModelRequest { cache_ttl, .. } => cache_ttl,
+                other => panic!("a request was expected: {other:?}"),
+            })
+            .collect();
+        let sent: Vec<_> = provider.asked().iter().map(|it| it.cache_ttl).collect();
+        assert_eq!(recorded, sent);
+        // A resume and a fork read the same from the log.
+        let logged = super::cache_lifetime::LastRequest::of(&keeps.events());
+        let soon = crate::clock::now_ms();
+        let config_says = session.settings.reasoning.cache_ttl.is_some();
+        let expected = sent.last().copied().flatten().filter(|_| !config_says);
+        assert_eq!(logged.next(soon, Some(30_000)), expected);
+        sent
+    }
+
+    assert_eq!(asked(|_| {}).await, [None, Some(CacheTtl::OneHour)]);
+    assert_eq!(asked(|set| set.depth = 1).await, [None, None]);
+    let elsewhere = asked(|set| set.reasoning.adapts_cache_ttl = false);
+    assert_eq!(elsewhere.await, [None, None]);
+    let five = Some(CacheTtl::FiveMinutes);
+    assert_eq!(asked(|set| set.reasoning.cache_ttl = five).await, [five; 2]);
+}
+
 #[tokio::test]
 async fn the_prefix_and_none_modes_ask_without_markers() {
     for mode in [
@@ -5982,6 +6107,70 @@ async fn a_call_naming_another_tool_is_refused_and_never_runs() {
     );
 }
 
+/// A model that calls a command as if it were a tool is told how to run it, because
+/// "unknown tool" makes it give up on a command that is there.
+#[tokio::test]
+async fn a_call_naming_a_command_says_how_to_run_it() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let keeps = Keeps::default();
+    let provider = Plays::new([
+        vec![
+            Ok(ModelDelta::ToolCall {
+                index: 0,
+                id: Some(CallId::from("call_1")),
+                name: Some("job".to_owned()),
+                arguments: Some(r#"{"action":"list"}"#.to_owned()),
+                opaque: None,
+            }),
+            finishing(FinishReason::TOOL_CALLS),
+        ],
+        saying("sorry", FinishReason::STOP),
+    ]);
+    let mut session = session_with(cwd.path(), &keeps, provider);
+    let job = servo_agent_sdk::RegisteredCommand::from_command(
+        "test",
+        0,
+        servo_agent_sdk::Command::spec(&Job),
+        Arc::new(Job),
+    );
+    let dispatcher = crate::dispatch::Dispatcher::start(
+        None,
+        Some(cwd.path().join("bin")),
+        &[job],
+        Emitter::new(Arc::new(DiscardEvents)),
+        None,
+    )
+    .expect("a dispatcher starts");
+    session.settings.dispatcher = Some(Arc::new(dispatcher));
+    session
+        .send("go", &CancellationToken::new())
+        .await
+        .expect("a call that never ran is not a failed turn");
+
+    let results = committed_of(&keeps, on_result);
+    let [
+        servo_agent_sdk::EventPayload::ToolFinished {
+            outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+            ..
+        },
+    ] = &results[..]
+    else {
+        panic!("one result: {results:?}");
+    };
+    assert_eq!(
+        output_inline,
+        "Not run: `job` is a command, not a tool. Call the `bash` tool with `job <arguments>` as \
+         its `command`. `job --help` lists the arguments."
+    );
+    assert!(
+        committed(&keeps).iter().all(|event| !matches!(
+            event.payload,
+            servo_agent_sdk::EventPayload::ToolStarted { .. }
+        )),
+        "a command called as a tool never ran"
+    );
+}
+
 /// A call that leaves `description` blank is a call with no label, and the
 /// label is the part of the call a person reads. The key is required, so an
 /// omitted one never parses; a blank one parses, and is refused here rather
@@ -8073,6 +8262,7 @@ fn a_session_below_with_nothing_to_repair_still_records_what_it_left_running() {
         1,
         "2026-12-09T10:00:00.000Z",
         CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
@@ -8320,9 +8510,8 @@ async fn a_resume_on_another_prompt_says_the_cache_starts_cold() {
         panic!("one warning: {said:?}");
     };
     assert!(
-        message.contains("system prompt differs")
-            && message.contains("invalidated in full")
-            && message.contains("cache miss"),
+        message.starts_with("the system prompt changed, so")
+            && message.contains("cannot use the provider's prompt cache"),
         "{message}"
     );
 }
@@ -8350,6 +8539,7 @@ fn a_new_encoder_version_is_a_cause_only_for_the_same_api() {
             1,
             "2026-12-09T10:00:00.000Z",
             CommittedPayload::ModelRequest {
+                shared_prompt: None,
                 cache_ttl: None,
                 cache_key: None,
                 max_output_tokens: None,
@@ -8378,27 +8568,27 @@ fn a_new_encoder_version_is_a_cause_only_for_the_same_api() {
             },
         )
     };
-    let prompt = crate::hash::sha256_hex(b"p");
-    let causes = |events: &[servo_agent_sdk::Event], api: &str, version: Option<u32>| {
-        super::resume_cache_causes(events, None, &prompt, api, version)
+    let encoded = |events: &[servo_agent_sdk::Event], api: &str, version: Option<u32>| {
+        let mut set = settings(std::path::Path::new("/w"));
+        set.api = api.to_owned();
+        let reopened =
+            super::StandingPrompt::reopen(reload_prompt("p"), events, None, &set, version);
+        !reopened
+            .cold
+            .contains(&super::standing_prompt::ENCODER_CHANGED)
     };
     let log = [request("chat_completions", 3)];
-    let moved = causes(&log, "chat_completions", Some(4));
-    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert!(!encoded(&log, "chat_completions", Some(4)));
+    assert!(encoded(&log, "chat_completions", Some(3)));
     assert!(
-        moved[0].contains("version 4") && moved[0].contains("not the 3"),
-        "{moved:?}"
-    );
-    assert!(causes(&log, "chat_completions", Some(3)).is_empty());
-    assert!(
-        causes(&log, "chat_completions", None).is_empty(),
+        encoded(&log, "chat_completions", None),
         "an unresolved provider has no encoder version to compare yet"
     );
     assert!(
-        causes(&log, "messages", Some(9)).is_empty(),
+        encoded(&log, "messages", Some(9)),
         "another dialect has no version to compare"
     );
-    assert!(causes(&[], "chat_completions", Some(4)).is_empty());
+    assert!(encoded(&[], "chat_completions", Some(4)));
     assert_eq!(super::cache_reset_note(&[]), None);
 }
 
@@ -8445,7 +8635,9 @@ async fn a_reload_that_changes_the_prompt_says_the_cache_is_invalidated_in_full(
     };
     assert!(
         note.message.starts_with("the system prompt changed, so")
-            && note.message.contains("invalidated in full")
+            && note
+                .message
+                .contains("cannot use the provider's prompt cache")
             && !note.hint.is_empty(),
         "{note:?}"
     );
@@ -10641,6 +10833,7 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         executor: "none".to_owned(),
         commands: Vec::new(),
         run_commands: Vec::new(),
+        later_commands: Vec::new(),
         dispatcher: None,
         slash_commands: Vec::new(),
         name_sources: Vec::new(),
@@ -13219,6 +13412,112 @@ impl servo_agent_sdk::UserMessageHook for WindowProbe {
         self.0.lock().unwrap().push(ctx.info().context_window);
         Ok(servo_agent_sdk::UserMessageAnswer::unchanged())
     }
+}
+
+/// Writes down what a message came to, and what of it was typed.
+struct TypedProbe(Arc<Mutex<Vec<servo_agent_sdk::UserMessageInput>>>);
+
+#[async_trait]
+impl servo_agent_sdk::UserMessageHook for TypedProbe {
+    async fn call(
+        &self,
+        input: servo_agent_sdk::UserMessageInput,
+        _: &servo_agent_sdk::SessionCtx,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::UserMessageAnswer> {
+        self.0.lock().unwrap().push(input);
+        Ok(servo_agent_sdk::UserMessageAnswer::unchanged())
+    }
+}
+
+/// A plugin may act on what the owner asked for, and a file that they mention holds the
+/// words of somebody else.
+#[tokio::test]
+async fn a_hook_is_told_what_was_typed_apart_from_what_a_message_names() {
+    let home = tempfile::tempdir().expect("a folder");
+    std::fs::write(home.path().join("notes.txt"), "of somebody else").expect("a file");
+    let keeps = Keeps::default();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut set = settings(home.path());
+    set.hooks = vec![servo_agent_sdk::RegisteredHook::user_message(
+        "probe",
+        Arc::new(TypedProbe(Arc::clone(&seen))),
+    )];
+    let provider = Plays::new([
+        saying("one", FinishReason::STOP),
+        saying("two", FinishReason::STOP),
+    ]);
+    let mut session = session_with_settings(home.path(), &keeps, set, provider);
+    let at = 4..14;
+    let named = servo_agent_sdk::Input::new("see @notes.txt").with_expand([at].to_vec());
+    let expanded = servo_agent_sdk::Input::new("the text of a skill").typed_as("/skill");
+    for (turn, input) in [("turn_1", named), ("turn_2", expanded)] {
+        let message = crate::steer::Accepted::plain(input);
+        session
+            .send_accepted(
+                servo_agent_sdk::TurnId::from(turn),
+                message,
+                None,
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("a turn");
+    }
+
+    let seen = seen.lock().unwrap();
+    assert!(seen[0].input.contains("of somebody else"), "{seen:?}");
+    assert_eq!(seen[0].typed.as_deref(), Some("see @notes.txt"));
+    assert_eq!(seen[1].input, "the text of a skill");
+    assert_eq!(seen[1].typed.as_deref(), Some("/skill"));
+}
+
+/// Whoever learns from a session has to tell the owner's words from what they handed on, in
+/// the text that the log keeps: with files read into it, and without secrets.
+#[tokio::test]
+async fn the_log_says_what_of_a_message_was_typed_by_hand() {
+    let home = tempfile::tempdir().expect("a folder");
+    std::fs::write(home.path().join("notes.txt"), "of somebody else").expect("a file");
+    let keeps = Keeps::default();
+    let provider = Plays::new([
+        saying("one", FinishReason::STOP),
+        saying("two", FinishReason::STOP),
+        saying("three", FinishReason::STOP),
+    ]);
+    let mut session = session_with_settings(home.path(), &keeps, settings(home.path()), provider);
+    let typed = |keyed: std::ops::Range<usize>| vec![keyed];
+    let plain = servo_agent_sdk::Input::new("pasted, use pnpm").with_keyed(typed(8..16));
+    let named = servo_agent_sdk::Input::new("see @notes.txt")
+        .with_expand(typed(4..14))
+        .with_keyed(typed(0..14));
+    let mut foreign = servo_agent_sdk::Input::new("use npm").with_keyed(typed(0..7));
+    foreign.from = Some("issue".to_owned());
+    for (turn, input) in [("turn_1", plain), ("turn_2", named), ("turn_3", foreign)] {
+        let message = crate::steer::Accepted::plain(input);
+        let turn = servo_agent_sdk::TurnId::from(turn);
+        session
+            .send_accepted(turn, message, None, &CancellationToken::new())
+            .await
+            .expect("a turn");
+    }
+    let messages = committed_of(&keeps, on_input);
+    let by_hand = messages.iter().map(|payload| {
+        let servo_agent_sdk::EventPayload::UserMessage {
+            content,
+            typed,
+            keyed,
+            ..
+        } = payload
+        else {
+            panic!("a message: {payload:?}");
+        };
+        let text = typed.clone().unwrap_or_else(|| match &content[0] {
+            servo_agent_sdk::ContentPart::Text { text } => text.clone(),
+            other => panic!("text: {other:?}"),
+        });
+        let words = keyed.iter().map(|range| text[range.clone()].to_owned());
+        words.collect::<Vec<_>>()
+    });
+    let by_hand: Vec<_> = by_hand.collect();
+    assert_eq!(by_hand, [["use pnpm"], ["see @notes.txt"]]);
 }
 
 /// Resolves any model to one with a window of 300 tokens, served by `Plays`.

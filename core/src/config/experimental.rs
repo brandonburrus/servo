@@ -28,11 +28,13 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["app", "bash_verbosity"],
     &["app", "transcript_verbosity"],
     &["app"],
-    &["search", "exa"],
-    &["search", "firecrawl"],
-    &["search", "searxng"],
-    &["search", "strategy"],
-    &["search", "tavily"],
+    &["reflection", "auto"],
+    &["reflection", "day_cost"],
+    &["reflection", "every_minutes"],
+    &["reflection", "idle_hours"],
+    &["reflection", "model"],
+    &["browser", "sites"],
+    &["browser"],
 ];
 
 /// Whether the plugins of a build take the settings that core read from a config.

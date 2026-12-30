@@ -81,11 +81,9 @@ impl Refused {
 }
 
 fn wanted(request: &GrantRequest) -> String {
-    let ports: Vec<String> = request.ports().iter().map(u16::to_string).collect();
-    let noun = if ports.len() == 1 { "port" } else { "ports" };
-    let what = format!("listening on {noun} {}", ports.join(", "));
+    let what = request.wanted();
     match request.detail() {
-        Some(command) => format!("{what}: {command}"),
+        Some(detail) => format!("{what}: {detail}"),
         None => what,
     }
 }
@@ -142,6 +140,7 @@ mod tests {
 
     fn answered(id: &str, answer: PermissionDecision, by: ApprovalBy) -> EventPayload {
         EventPayload::PermissionResolved {
+            keyed: Vec::new(),
             permission_id: PermissionId::from(id),
             answer,
             by,

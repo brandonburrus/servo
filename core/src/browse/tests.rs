@@ -133,7 +133,7 @@ fn what_is_kept_from_being_read_is_named_and_nothing_more() {
         Err(BrowseError::Denied(_))
     ));
     assert_eq!(browse.stamp("keys/id"), None);
-    assert_eq!(browse.find("s"), ["same"].map(str::to_owned));
+    assert_eq!(browse.find("s", true, true).paths, ["same"]);
 }
 
 /// One that is kept from being read as a whole is no project either.
@@ -363,4 +363,38 @@ fn a_text_is_saved_while_the_file_is_as_it_was_read() {
     // Nothing is left of what was refused.
     let (left, _) = browse.list("bin", None).unwrap();
     assert_eq!(names(&left), ["new", "run.sh"]);
+}
+
+#[test]
+fn files_are_found_by_name_also_hidden_and_ignored_ones() {
+    let project = Project::with(&[
+        (".gitignore", "/build/\n*.log\n.env.local\n"),
+        (".git/note", "ref"),
+        (".github/note.yml", ""),
+        (".env.local", ""),
+        ("notes/a.rs", ""),
+        ("src/a \"note\".rs", ""),
+        ("src/note.log", ""),
+        ("build/deep/note.o", ""),
+        ("keys/note", "s3cret"),
+    ]);
+    symlink("/etc", project.path("build/note-link")).unwrap();
+    let browse = project.without(&["keys"]);
+    assert_eq!(
+        browse.find("note", false, false).paths,
+        ["notes/", "notes/a.rs"]
+    );
+    let own = [".github/note.yml", "src/a \"note\".rs", "notes/a.rs"];
+    let found = browse.find("note", true, false);
+    assert_eq!(
+        (&found.paths[..], &found.ignored[..]),
+        (&own.map(str::to_owned)[..], &[][..])
+    );
+    let ignored = ["build/deep/note.o", "src/note.log"];
+    let found = browse.find("note", true, true);
+    assert_eq!(found.paths, [&own[..], &ignored[..]].concat());
+    assert_eq!(found.ignored, ignored);
+    // What was looked at with the ignored ones doesn't bring them back.
+    assert_eq!(browse.find("note.", true, false).ignored, [""; 0]);
+    assert_eq!(browse.find(".ENV", true, true).ignored, [".env.local"]);
 }

@@ -35,6 +35,9 @@ pub const SYSTEM_PROMPT_WARN_HINT: &str = "lower budgets.system_prompt_warn_limi
 /// The id the base contribution is attributed to.
 pub const CORE_BASE: &str = "core.base";
 
+/// The id of the block that says where a session works.
+pub const CORE_ENVIRONMENT: &str = "core.environment";
+
 /// The id the command index is attributed to.
 pub const CORE_INDEX: &str = "core.index";
 
@@ -58,8 +61,8 @@ asked and no more.";
 const SUMMARY: &str =
     " In your last message, say what changed and name anything you could not finish or check.";
 
-const INDEX_INTRODUCTION: &str = "The commands below are installed on PATH for this session. Run `<name> --help`\n\
-before first use.";
+const INDEX_INTRODUCTION: &str = "The commands below are installed on PATH for this session. Run them with the `bash` tool,\n\
+and run `<name> --help` before first use.";
 
 const CLOSING: &str = "Prefer plain language (ISO 24495-1:2023) in GFM markdown, with mermaid diagrams \
 where they help. Mermaid is rendered automatically.";
@@ -124,6 +127,8 @@ pub struct Prompt {
     text: String,
     sizes: Vec<Size>,
     sections: Vec<PromptSection>,
+    /// See [`shared`](Self::shared).
+    shared: Option<usize>,
     sources: Vec<InstructionSource>,
     /// The directory it names as the one to work in.
     cwd: String,
@@ -155,6 +160,22 @@ impl Prompt {
         &self.sources
     }
 
+    /// How many bytes of [`text`](Self::text) come before what is only so in its folder. A
+    /// provider that caches where it is told to is asked to cache them on their own.
+    pub fn shared(&self) -> Option<usize> {
+        self.shared
+    }
+
+    /// The prompt with the text and the [`shared`](Self::shared) part of the one that the
+    /// session `text` was copied from sent.
+    #[must_use]
+    pub fn copied(&self, text: impl Into<String>, layout: Option<&PromptLayout>) -> Self {
+        Self {
+            shared: layout.and_then(|layout| shared_bytes(&layout.sections)),
+            ..self.with_text(text)
+        }
+    }
+
     /// What it says part by part, where that is known.
     pub(crate) fn pieces(&self) -> Option<&[Piece]> {
         self.pieces.as_deref()
@@ -184,10 +205,61 @@ impl Prompt {
             text,
             sizes,
             sections: layout.sections.clone(),
+            shared: shared_bytes(&layout.sections),
             sources: Vec::new(),
             cwd: layout.cwd.clone(),
             pieces: None,
             system_prompt_warn_limit: self.system_prompt_warn_limit,
+        }
+    }
+
+    /// Name `command` in the index, last, or no longer. Nothing changes when it is as said.
+    pub(crate) fn lists(&mut self, command: &IndexEntry, is_there: bool) {
+        let Some(pieces) = &mut self.pieces else {
+            return;
+        };
+        let line = index_entry(command);
+        let is_it = |piece: &Piece| {
+            piece.block == CORE_INDEX && piece.kind.is_some() && piece.name == line.name
+        };
+        if pieces.iter().any(is_it) == is_there {
+            return;
+        }
+        let index = self.sections.iter().position(|it| it.id == CORE_INDEX);
+        let (start, end) = index.map_or((self.text.len(), self.text.len()), |at| {
+            (self.sections[at].start, self.sections[at].end)
+        });
+        let written = format!("\n{}", line.text);
+        let before = self.text.len();
+        if is_there {
+            self.text.insert_str(end, &written);
+            let piece = piece_of(CORE_INDEX, &line);
+            let last = pieces.iter().rposition(|it| it.block == CORE_INDEX);
+            pieces.insert(last.map_or(pieces.len(), |at| at + 1), piece);
+        } else {
+            pieces.retain(|piece| !is_it(piece));
+            let index = &self.text[start..end];
+            let at = index.match_indices(&written).find(|(at, _)| {
+                let rest = &index[at + written.len()..];
+                rest.is_empty() || rest.starts_with('\n')
+            });
+            if let Some((at, _)) = at {
+                let at = start + at;
+                self.text.replace_range(at..at + written.len(), "");
+            }
+        }
+        let after = self.text.len();
+        let moved = |place: usize| (place + after) - before;
+        if let Some(at) = index {
+            self.sections[at].end = moved(end);
+            for section in &mut self.sections[at + 1..] {
+                section.start = moved(section.start);
+                section.end = moved(section.end);
+            }
+        }
+        if let Some(size) = self.sizes.iter_mut().find(|size| size.id == CORE_INDEX) {
+            size.bytes = moved(size.bytes);
+            size.tokens = estimate_tokens(size.bytes);
         }
     }
 
@@ -204,6 +276,7 @@ impl Prompt {
             text: text.into(),
             sizes: self.sizes.clone(),
             sections: Vec::new(),
+            shared: None,
             sources: self.sources.clone(),
             cwd: self.cwd.clone(),
             pieces: None,
@@ -253,7 +326,16 @@ impl Prompt {
             }
             pieces
         });
+        // A copy of another session's prompt has no sections to go by.
+        let shared = match self.shared {
+            Some(at) if self.sections.is_empty() => {
+                let before = rewritten(&self.text[..at]);
+                text.starts_with(&before).then_some(before.len())
+            }
+            _ => shared_bytes(&sections),
+        };
         Self {
+            shared,
             sections,
             pieces,
             ..self.with_text(text)
@@ -312,6 +394,12 @@ impl Prompt {
     }
 }
 
+/// Where the block that says where a session works begins, unless nothing is before it.
+fn shared_bytes(sections: &[PromptSection]) -> Option<usize> {
+    let own = sections.iter().find(|it| it.id == CORE_ENVIRONMENT)?;
+    Some(own.start).filter(|start| *start > 0)
+}
+
 /// `after`, a rewrite of `before`, without the line the pattern redactor appends
 /// to a string it changed. The line comes last, so every range before it holds.
 fn unannounced<'a>(before: &str, after: &'a str) -> &'a str {
@@ -356,12 +444,21 @@ impl PromptContribution for Base {
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
         let summary = if env.step { "" } else { SUMMARY };
         Some(PromptBlock::new(format!(
-            "{INTRODUCTION}\n\n{HABITS}{summary}\n\nEnvironment:\n- os: {} ({})\n- cwd: {}",
-            env.os,
-            env.arch,
-            clip_cwd(&env.workspace_root)
+            "{INTRODUCTION}\n\n{HABITS}{summary}"
         )))
     }
+}
+
+/// Where the session works. Another checkout of the same project is told all the rest of
+/// the prompt in the same words, so this comes after it and a provider can go on with
+/// what it has cached.
+fn environment(env: &PromptEnv) -> String {
+    format!(
+        "Environment:\n- os: {} ({})\n- cwd: {}",
+        env.os,
+        env.arch,
+        clip_cwd(&env.workspace_root)
+    )
 }
 
 /// One rendered block, with everything needed to place it.
@@ -519,6 +616,16 @@ pub async fn render_with_blocks(
     }
     // Stable, so blocks that share an order and a priority keep registration order.
     blocks.sort_by_key(|block| (block.order, block.priority));
+    // A base a caller chose says itself what the model needs to know.
+    if base.is_none() && blocks.iter().any(|block| block.id == CORE_BASE) {
+        blocks.push(Block {
+            order: i32::MAX,
+            priority: i32::MAX,
+            id: CORE_ENVIRONMENT.to_owned(),
+            text: environment(env),
+            entries: None,
+        });
+    }
 
     let mut text = String::new();
     let mut sizes: Vec<Size> = Vec::new();
@@ -535,8 +642,8 @@ pub async fn render_with_blocks(
         if !block.text.is_empty() {
             sections.push(PromptSection::new(&block.id, start, text.len()));
             // The base is Servo's own words, or those an agent was started with, and a
-            // session goes on with the ones it has.
-            if block.id != CORE_BASE {
+            // session goes on with the ones it has. A new folder is told on its own.
+            if block.id != CORE_BASE && block.id != CORE_ENVIRONMENT {
                 pieces.extend(pieces_of(block));
             }
         }
@@ -566,6 +673,7 @@ pub async fn render_with_blocks(
     }
 
     Prompt {
+        shared: shared_bytes(&sections),
         text,
         sizes,
         sections,
@@ -579,15 +687,20 @@ pub async fn render_with_blocks(
 /// `block`, and each thing it names.
 fn pieces_of(block: &Block) -> impl Iterator<Item = Piece> {
     let whole = Piece::block(&block.id, &block.text, block.entries.is_some());
-    let entries = block.entries.iter().flatten().map(|entry| Piece {
-        block: block.id.clone(),
+    let entries = block.entries.iter().flatten();
+    std::iter::once(whole).chain(entries.map(|entry| piece_of(&block.id, entry)))
+}
+
+/// One thing that the block `id` names.
+fn piece_of(id: &str, entry: &PromptEntry) -> Piece {
+    Piece {
+        block: id.to_owned(),
         kind: Some(entry.kind.clone()),
         name: entry.name.clone(),
         text: entry.text.clone(),
         document: entry.document,
         listed: false,
-    });
-    std::iter::once(whole).chain(entries)
+    }
 }
 
 /// The line of one command in the index.

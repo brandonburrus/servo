@@ -582,6 +582,7 @@ fn finished_once(store: &SessionStore) -> SessionId {
     let emitter = servo_agent_core::Emitter::new(open.sink(Arc::new(DiscardEvents)));
     emitter.commit(opening);
     emitter.commit(servo_agent_sdk::CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: servo_agent_sdk::MsgId::from("msg_1"),
         content: Vec::new(),
@@ -595,6 +596,19 @@ fn finished_once(store: &SessionStore) -> SessionId {
         stopped_by: None,
     });
     id
+}
+
+/// A provider that caches by conversation is told of one for a session and its forks.
+#[test]
+fn a_fork_goes_on_in_the_conversation_of_its_source() {
+    let (_dir, store) = temp_store();
+    let root = finished_once(&store);
+    let fork = store.fork(&root, None).expect("a fork").id;
+    let again = store.fork(&fork, None).expect("a fork of the fork").id;
+    for id in [&root, &fork, &again] {
+        let open = store.open(id).expect("it opens");
+        assert_eq!(crate::plan::conversation(&open), root);
+    }
 }
 
 /// A fork copies the record that names its source's child, and the child is
@@ -1291,6 +1305,7 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
     use servo_agent_sdk::{BlobRef, CallId, CommittedPayload, FinishReason, MsgId, ReqId};
     vec![
         CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),

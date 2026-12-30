@@ -160,7 +160,9 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     // After the skills, which keep a name that both have.
     plugins.push(servo_agent_plugin_workflows::plugin());
     plugins.push(servo_agent_plugin_memory::plugin());
+    plugins.push(servo_agent_plugin_reflection::plugin());
     plugins.push(servo_agent_plugin_search::plugin());
+    plugins.push(servo_agent_plugin_canvas::plugin());
     plugins.push(servo_agent_plugin_github::plugin());
     plugins.push(servo_agent_plugin_auto_merge::plugin());
     plugins.push(servo_agent_plugin_goals::plugin());
@@ -357,6 +359,8 @@ struct Row {
     description: String,
     enabled: bool,
     required: bool,
+    /// Whether it reads the project's other sessions.
+    reads_sessions: bool,
     /// Command names, in registration order.
     commands: Vec<String>,
     /// Hook point and phase, in registration order.
@@ -400,6 +404,7 @@ impl From<PluginListing> for Row {
             description: plugin.description,
             enabled: plugin.enabled,
             required: plugin.required,
+            reads_sessions: plugin.reads_sessions,
             commands: contributions.commands,
             hooks: contributions
                 .hooks
@@ -755,6 +760,7 @@ fn render_table(rows: &[Row]) -> String {
         "EXECUTORS",
         "POLICIES",
         "EXTERNAL",
+        "READS",
         "DESCRIPTION",
     ]
     .map(|header| match header {
@@ -806,6 +812,11 @@ fn render_table(rows: &[Row]) -> String {
                 column(&row.executors),
                 column(&row.context_policies),
                 column(&row.external_commands),
+                column(if row.reads_sessions {
+                    &["sessions"]
+                } else {
+                    &[]
+                }),
                 row.description.clone(),
             ]
         })
@@ -879,6 +890,7 @@ impl Row {
             "providers": self.providers,
             "context_policies": self.context_policies,
             "external_commands": self.external_commands,
+            "reads_sessions": self.reads_sessions,
         }))
         .to_string()
     }

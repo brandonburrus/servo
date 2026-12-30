@@ -1,6 +1,9 @@
 import { useEffect } from "react";
 import type { Looks } from "../model/look";
 
+/** How large the window is zoomed where `it` is. A page over the window is not: its places are in the window's own points. */
+export const zoomAt = (it: Element) => Number(getComputedStyle(it).getPropertyValue("--zoom")) || 1;
+
 /** `⌘=` zooms in like `⌘+`, which is on the same key of many keyboards. The menu only knows the sign. */
 export function useZoomKey(looks: Looks) {
   useEffect(() => {

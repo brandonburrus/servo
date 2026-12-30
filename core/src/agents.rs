@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use async_trait::async_trait;
+use servo_agent_sdk::protocol::connection::OutputPart;
 use servo_agent_sdk::{
     AgentInfo, AgentOutcome, AgentSent, AgentState, AskingAgent, Assignment, BackgroundEntry,
     ChildHandle, ChildSpawnSpec, ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream,
@@ -35,7 +36,7 @@ pub(crate) use hosted::host;
 pub(crate) use mail::{Directed, Doorbell, Mail, Report, directions};
 use record::{Owed, Recorded};
 
-use crate::actor::{OwnWork, Settled, Started};
+use crate::actor::{OwnWork, Settled, Started, printed};
 use crate::attention::Moment;
 use crate::background::Background;
 use crate::child::{
@@ -197,19 +198,29 @@ impl Open {
             }
     }
 
-    /// Have the agent see to `files`, which it has not committed. `None` when there are none
-    /// or its session is over.
-    fn tell_uncommitted(&self, files: &[String]) -> Option<TurnId> {
+    /// Have the agent see to `files`, which are not committed in its worktree. It may not be
+    /// the only one that works there when it is `shared`. `None` when there are none or its
+    /// session is over.
+    fn tell_uncommitted(&self, files: &[String], shared: bool) -> Option<TurnId> {
         let count = match files.len() {
             0 => return None,
             1 => "1 file that is not committed".to_owned(),
             many => format!("{many} files that are not committed"),
         };
+        let rest = match shared {
+            true => {
+                "Commit what belongs to your work and discard what else you made, but leave what \
+                 is not yours: others work in this worktree too. Nobody commits for you, and what \
+                 you leave is there for who works in it next."
+            }
+            false => {
+                "Commit what belongs to your work and discard the rest: nobody does it for you. \
+                 What you leave stays in the worktree, and the session that started you is told."
+            }
+        };
         let text = format!(
-            "You are about to end, and your worktree has {count}. Commit what belongs to your \
-             work and discard the rest: nobody does it for you. What you leave stays in the \
-             worktree, and the session that started you is told. Then give your whole answer \
-             again, because only your last message reaches that session."
+            "You are about to end, and your worktree has {count}. {rest} Then give your whole \
+             answer again, because only your last message reaches the session that started you."
         );
         let hosting = &self.lineage.hosting;
         let turn = OwnTurn::new(WORKTREE, "files that are not committed", text)
@@ -408,14 +419,16 @@ impl AgentTable {
     }
 
     /// Stop hosted job `id`. `false` when there is none by that number.
-    pub(crate) async fn stop_job(&self, id: &str) -> bool {
+    pub(crate) async fn stop_job(&self, id: &str, by_owner: bool) -> bool {
         let hosted = id
             .parse()
             .ok()
             .and_then(|number: u64| self.hosted().get(&number).cloned());
         match hosted {
             Some(hosted) => {
-                hosted.stop(Stop::Owner).await;
+                hosted
+                    .stop(if by_owner { Stop::Owner } else { Stop::Parent })
+                    .await;
                 true
             }
             None => false,
@@ -769,7 +782,10 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
     place.agents.insert(agent.clone());
     drop(building);
     if lineage.by == By::Owner {
-        directed(lineage, &agent, true, &spec.task);
+        // The step of a workflow is told what its file says, not what the owner said.
+        if spec.job.is_none() {
+            directed(lineage, &agent, true, &spec.task);
+        }
         // Once there is an agent to wait for, so the work is not taken for over at once,
         // and before its first step, so the turn that reads its answer is part of it.
         place.tree.attention().owner_spoke(asked);
@@ -935,6 +951,7 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
                 facts,
                 words: words(reason, answer.as_deref(), &files, &uncommitted),
                 wakes: false,
+                is_look: false,
             }));
         }
     }
@@ -1000,18 +1017,19 @@ async fn work(lineage: &Lineage, agent: &Sealed<Agent>) -> Ending {
     };
     // Taken in one step with the session becoming reachable: a message sent now
     // either joins the task or reaches the session, and is not left in between.
-    let first = {
+    let (first, assignment) = {
         let mut cell = agent.cell();
         cell.open = Some(Arc::clone(&open));
         cell.state = AgentState::Running;
         let mut words = vec![cell.task.clone()];
         words.append(&mut cell.waiting);
-        words.join("\n\n")
+        (words.join("\n\n"), cell.assignment.clone())
     };
+    let files = assignment.map_or_else(Vec::new, |it| it.attachments());
     agent.seat.stands(AgentState::Running);
     agent.changed.send_replace(AgentState::Running);
 
-    let ending = match open.started.tell(&first).await {
+    let ending = match open.started.tell(&first, files).await {
         Ok(true) => follow(lineage, agent, &open, &stop).await,
         Ok(false) => ended_early(lineage, agent),
         Err(error) => Ending::new(AgentState::Failed, Some(error.to_string())),
@@ -1060,7 +1078,11 @@ async fn follow(
     open: &Arc<Open>,
     stop: &CancellationToken,
 ) -> Ending {
-    let own_worktree = agent.cell().spec.worktree.is_some();
+    let (own_worktree, shared) = {
+        let spec = &agent.cell().spec;
+        let shared = spec.worktree.as_ref().is_some_and(|held| held.shared);
+        (spec.worktree.is_some() && !spec.read_only, shared)
+    };
     let mut told: Option<Told> = None;
     // The turn after which its worktree was last looked at.
     let mut looked: Option<TurnId> = None;
@@ -1120,7 +1142,7 @@ async fn follow(
         };
         // It can have been given more to do meanwhile, and is asked after that.
         if open.is_quiet(judged, true) {
-            told = open.tell_uncommitted(&files).map(|turn| Told {
+            told = open.tell_uncommitted(&files, shared).map(|turn| Told {
                 turn,
                 before: ending,
             });
@@ -1345,6 +1367,7 @@ async fn finish(lineage: &Lineage, agent: &Sealed<Agent>, ending: Ending) {
             ),
             // The owner who stopped one is at the session already. An agent that is
             // waiting for this one has nobody else to tell it.
+            is_look: false,
             wakes: match stopped {
                 Some(Stop::Owner) => hosting.depth() > 0,
                 Some(Stop::ParentEnded | Stop::Exiting) => false,
@@ -1717,7 +1740,7 @@ impl ChildHandle for AgentHandle {
                     self.heard(asked);
                     break AgentSent::Queued;
                 }
-                Reached::Open(open) if open.started.tell(message).await? => {
+                Reached::Open(open) if open.started.tell(message, Vec::new()).await? => {
                     self.heard(asked);
                     break AgentSent::Delivered;
                 }
@@ -1731,6 +1754,16 @@ impl ChildHandle for AgentHandle {
         };
         self.note_message(message);
         Ok(sent)
+    }
+
+    async fn assign(&self, assignment: Assignment, job: Option<String>) -> Result<()> {
+        let mut cell = self.agent.cell();
+        if cell.state.is_live() {
+            return Err(Error::Invalid(format!("agent {} still works", self.id)));
+        }
+        cell.assignment = Some(assignment);
+        cell.job = job;
+        Ok(())
     }
 
     async fn stop(&self) -> Result<AgentInfo> {
@@ -1801,6 +1834,28 @@ impl ChildHandle for AgentHandle {
         tokio::task::spawn_blocking(read)
             .await
             .map_err(|error| Error::Other(format!("the log could not be read: {error}")))?
+    }
+
+    async fn read_output(&self, seq: u64, offset: u64, limit: Option<usize>) -> Result<OutputPart> {
+        let (open, session) = {
+            let cell = self.agent.cell();
+            (cell.open.clone(), cell.session.clone())
+        };
+        let session = session.ok_or_else(|| {
+            Error::Invalid(format!("agent {} has not run a command yet", self.id))
+        })?;
+        let host = Arc::clone(&self.host);
+        let read = move || {
+            let events = match open {
+                Some(open) => open.fanout.history(seq.saturating_add(1), 1).events,
+                None => host.stored(&session)?,
+            };
+            let file = |path: &str| host.saved_output(&session, path);
+            printed(&events, file, seq, offset, limit)
+        };
+        tokio::task::spawn_blocking(read)
+            .await
+            .map_err(|error| Error::Other(format!("the output could not be read: {error}")))?
     }
 }
 

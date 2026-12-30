@@ -24,7 +24,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [x] Demonstrate a killed run resumes with its history intact.
   - [x] Demonstrate headless runs work with the TUI disabled.
 - [x] **M2 — Measurable runs.** Explain a run and reproduce a stored request. **Requires:** `F15`, `F22`.
-  The Harbor harness and fixed 10-task subset (`F62`) are in place; recording the first live baseline (`S173`) belongs to `M13`.
+  The Harbor harness and its fixed tasks (`F62`) are in place; recording the first live baseline (`S173`) belongs to `M13`.
   **Exit gate:**
   - [x] Replay a stored request byte-for-byte with a matching hash.
 - [x] **M3 — Trusted core.** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`.
@@ -159,7 +159,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
 - [ ] **M20 — Workflows and web search.** Run reviewable workflows, and search the web. **Requires:** `F56`, `F58`.
   Reflection (`F194`), which also suggests workflows, is assigned here, after them, and does not gate the milestone.
-  Search is [designed](../tech/web-search.md). Reading a page (`S152`) needs a design before it is built.
+  [Search](../tech/web-search.md) is built but for Exa's trial, and so is [reading a page](../tech/web-pages.md).
   Goals (`F175`) are built. Loops (`F176`) are parked by the owner and do not gate the milestone.
   **Exit gate:**
   - [ ] Show a recorded workflow outcome.

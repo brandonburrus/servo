@@ -282,11 +282,6 @@ tasks:
     cmds:
       - cargo bench --workspace --locked
 
-  compare:
-    desc: 'Compare a candidate eval report against a baseline (task compare BASE=... CANDIDATE=...)'
-    cmds:
-      - task evals:compare BASE={{.BASE | default ""}} CANDIDATE={{.CANDIDATE | default ""}}
-
   bench:tui:
     desc: 'Measure TUI startup, keypress, and idle RSS (task bench:tui -- --json FILE --baseline FILE)'
     cmds:
@@ -377,27 +372,22 @@ tasks:
       - cargo test -p servo-agent-sdk --features schema --test schema_snapshot --locked
 
   app:types:
-    desc: Rewrite the Swift and TypeScript types of `servo rpc` from the schema snapshots
+    desc: Rewrite the TypeScript types of `servo rpc` from the schema snapshots
     cmds:
       - python3 scripts/app-types.py
 
   app:test:
-    desc: Compile the Swift and TypeScript types and read a sample of each (needs Swift 6 and Node)
+    desc: Compile the TypeScript types and a sample of each (needs Node)
     vars:
       SAMPLES: "{{.ROOT_DIR}}/target/app-types"
     cmds:
       - python3 scripts/app-types.py --samples {{.SAMPLES}}
       - npx --yes --package {{.TYPESCRIPT}} tsc --noEmit --strict --target es2022 --module esnext {{.SAMPLES}}/samples.ts
-      - SERVO_SAMPLES={{.SAMPLES}} swift test --package-path clients/swift
-
-  app:speed:
-    desc: Measure how fast Swift reads what `servo rpc` sends, in a release build
-    cmds:
-      - swift test --package-path clients/swift -c release --filter SpeedTests
 
   mac:page:
     desc: Install the packages of the Mac app's page, check its types, and build it (needs Node)
     dir: app/page
+    run: once
     cmds:
       - npm ci --no-audit --no-fund
       - npm run build
@@ -418,6 +408,14 @@ tasks:
       - cargo build -p servo-agent --locked
       - SERVO_BIN={{.ROOT_DIR}}/target/debug/servo npm --prefix app/page test
 
+  mac:e2e:
+    desc: Use the Mac app's page in a real WebKit as an owner would (needs Linux, `webkitgtk-webdriver`, and `xvfb`)
+    deps: [mac:page]
+    cmds:
+      - npm --prefix app/page run build:scenes
+      - cargo build -p servo-agent --locked
+      - SERVO_BIN={{.ROOT_DIR}}/target/debug/servo npm --prefix app/page run test:e2e -- {{.CLI_ARGS}}
+
   mac:test:
     desc: Run every check of the Mac app (needs a Mac)
     cmds:
@@ -432,6 +430,7 @@ tasks:
       - mkdir -p app/shell/helpers
       - cp target/dist/servo app/shell/helpers/servo
       - cd app/shell && ../page/node_modules/.bin/tauri build --bundles app -- --locked
+      - python3 scripts/app-chromium.py app/shell/target/release/bundle/macos/Servo.app app/shell/target/release
 
   invariants:
     desc: Run the cheap invariant checks that gate pull requests
@@ -524,23 +523,3 @@ tasks:
     desc: 'Run the servo binary (task run -- --help)'
     cmds:
       - cargo run -p servo-agent --locked -- {{.CLI_ARGS}}
-
-  benchmark:
-    desc: Build the musl binary and run the fixed benchmark subset (needs Docker and OPENAI_API_KEY)
-    preconditions:
-      - sh: command -v uv >/dev/null
-        msg: "uv is required: task setup"
-      - sh: command -v cargo-zigbuild >/dev/null
-        msg: "cargo-zigbuild is required: task setup"
-      - sh: test -n "${OPENAI_API_KEY:-}"
-        msg: "OPENAI_API_KEY is required"
-      - sh: docker info >/dev/null 2>&1
-        msg: "Docker must be installed and running"
-    cmds:
-      - task: evals:run
-
-  evals:run:
-    desc: Build the musl binary, then run the fixed eval subset
-    cmds:
-      - task: build:musl
-      - task: evals:bench

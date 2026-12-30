@@ -12,8 +12,10 @@ use servo_agent_core::{
 };
 use servo_agent_plugin_agents::PLUGIN_ID as AGENTS;
 use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload_from};
+use servo_agent_sdk::protocol::WorkflowNews;
 use servo_agent_sdk::{
-    ChildSpec, Error, HostContext, PluginConfig, Result, StepAgent, WorkflowHost, WorkflowSupport,
+    ChildSpec, Error, EventPayload, HostContext, PluginConfig, Result, StepAgent, WorkflowHost,
+    WorkflowState, WorkflowSupport,
 };
 
 /// The host side of workflows, for plugins that register with `settings` in `host`.
@@ -41,6 +43,80 @@ pub(crate) fn support(
         store: TrustStore::for_env(&sources.env).ok(),
         sources: sources.clone(),
     }))
+}
+
+/// What came of the workflow that a run began with, by the log of its session.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Begun {
+    /// Whether the run began with one, and not with a message that may have led to one.
+    has: bool,
+    /// Whether the first turn has started.
+    has_turned: bool,
+    /// Its name while it has not finished, and why when something says it.
+    left: Option<(String, Option<String>)>,
+}
+
+impl Begun {
+    /// For a run that is known to begin with one.
+    pub(crate) fn known() -> Self {
+        Self {
+            has: true,
+            ..Self::default()
+        }
+    }
+
+    /// Take in the next `event` of the log.
+    pub(crate) fn follow(&mut self, event: &EventPayload) {
+        let news = match event {
+            EventPayload::PluginEvent {
+                plugin, kind, data, ..
+            } => WorkflowNews::read(plugin, kind, data),
+            EventPayload::TurnStarted { .. } => {
+                self.has_turned = true;
+                None
+            }
+            _ => None,
+        };
+        self.left = match news {
+            Some(WorkflowNews::Started { workflow, .. }) => {
+                self.has |= !self.has_turned;
+                Some((workflow, None))
+            }
+            Some(WorkflowNews::StepFailed {
+                workflow,
+                step,
+                reason,
+                ..
+            }) => Some((workflow, Some(format!("{step}: {reason}")))),
+            Some(WorkflowNews::Paused {
+                workflow, reason, ..
+            }) => Some((workflow, Some(reason))),
+            Some(
+                WorkflowNews::Resumed { workflow, .. } | WorkflowNews::Repaired { workflow, .. },
+            ) => Some((workflow, None)),
+            Some(WorkflowNews::Ended {
+                workflow,
+                state,
+                reason,
+                ..
+            }) => (state != WorkflowState::Finished).then_some((workflow, reason)),
+            _ => return,
+        };
+    }
+
+    /// The name of the workflow, when it has not finished.
+    pub(crate) fn unfinished(&self) -> Option<&str> {
+        let (name, _) = self.left.as_ref().filter(|_| self.has)?;
+        Some(name)
+    }
+
+    /// What to say of a run that is over and did not do what it was for.
+    pub(crate) fn failure(&self) -> Option<String> {
+        let name = self.unfinished()?;
+        let why = self.left.as_ref().and_then(|(_, why)| why.as_ref());
+        let why = why.map_or_else(String::new, |why| format!(": {why}"));
+        Some(format!("the workflow {name} did not finish{why}"))
+    }
 }
 
 struct Steps {
@@ -73,10 +149,13 @@ impl WorkflowHost for Steps {
         let mut read = Vec::new();
         let mut named = Vec::new();
         for name in std::mem::take(&mut spec.skills) {
-            let own = match &step.folder {
-                Some(folder) => preload_from(folder.join("skills"), &name).await,
-                None => None,
-            };
+            let mut own = None;
+            for folder in [&step.folder, &step.holder].into_iter().flatten() {
+                own = preload_from(folder.join("skills"), &name).await;
+                if own.is_some() {
+                    break;
+                }
+            }
             match own {
                 Some(Ok(text)) => read.push(text),
                 Some(Err(problem)) => {
@@ -100,13 +179,16 @@ impl WorkflowHost for Steps {
         names.extend(step.skills.iter().cloned());
         let mut files: Vec<PathBuf> = definition.into_iter().collect();
         for name in names {
-            let own = step.folder.as_ref();
-            let own = own.map(|folder| folder.join("skills").join(&name).join("SKILL.md"));
+            let mut own = [&step.folder, &step.holder].into_iter().flatten();
+            let own = own.find_map(|folder| {
+                let file = folder.join("skills").join(&name).join("SKILL.md");
+                file.is_file().then_some(file)
+            });
             let other = || {
                 let config = self.skills.as_ref()?;
                 servo_agent_plugin_skills::skill_file(config, name)
             };
-            files.extend(own.filter(|own| own.is_file()).or_else(other));
+            files.extend(own.or_else(other));
         }
         files
     }

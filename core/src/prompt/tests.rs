@@ -143,7 +143,7 @@ async fn no_commands_means_no_index_section_at_all() {
             .iter()
             .map(|size| size.id.as_str())
             .collect::<Vec<_>>(),
-        vec![CORE_BASE]
+        vec![CORE_BASE, CORE_ENVIRONMENT]
     );
 }
 
@@ -152,8 +152,8 @@ async fn the_index_lists_one_line_per_command_in_order() {
     let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(
         prompt.text().contains(
-            "The commands below are installed on PATH for this session. Run `<name> --help`\n\
-                 before first use.\n\n\
+            "The commands below are installed on PATH for this session. Run them with the `bash` tool,\n\
+                 and run `<name> --help` before first use.\n\n\
                  - jobs: Run and inspect background jobs.\n\
                  - index: List the commands available this session."
         ),
@@ -166,7 +166,7 @@ async fn the_index_lists_one_line_per_command_in_order() {
             .iter()
             .map(|size| size.id.as_str())
             .collect::<Vec<_>>(),
-        vec![CORE_BASE, CORE_INDEX]
+        vec![CORE_BASE, CORE_INDEX, CORE_ENVIRONMENT]
     );
 }
 
@@ -180,7 +180,7 @@ async fn the_sizes_account_for_every_byte() {
 }
 
 #[tokio::test]
-async fn a_contribution_below_the_index_renders_between_the_environment_and_it() {
+async fn a_contribution_below_the_index_renders_between_the_base_and_it() {
     let contributions = with_base(registry("jobs", vec![Stub::text("status", 50)]));
     let prompt = render(
         &env(),
@@ -190,13 +190,16 @@ async fn a_contribution_below_the_index_renders_between_the_environment_and_it()
     )
     .await;
     let text = prompt.text();
-    let environment = text.find("- cwd: ").expect("environment block");
+    let base = text.find(INTRODUCTION).expect("the base");
     let block = text.find("\n\nstatus").expect("the contribution");
     let index = text.find("installed on PATH").expect("the index");
-    assert!(environment < block && block < index, "{text}");
+    assert!(base < block && block < index, "{text}");
 
     let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
-    assert_eq!(ids, vec![CORE_BASE, "jobs.status", CORE_INDEX]);
+    assert_eq!(
+        ids,
+        vec![CORE_BASE, "jobs.status", CORE_INDEX, CORE_ENVIRONMENT]
+    );
 }
 
 #[tokio::test]
@@ -227,7 +230,7 @@ async fn a_contribution_that_renders_nothing_leaves_no_separator_but_keeps_its_n
     let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
     assert_eq!(
         ids,
-        vec![CORE_BASE, "skills.list"],
+        vec![CORE_BASE, "skills.list", CORE_ENVIRONMENT],
         "a silent block costs nothing, not even a separator"
     );
 }
@@ -241,7 +244,7 @@ async fn priority_orders_blocks_that_chose_the_same_order() {
     let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
     assert_eq!(
         ids,
-        vec![CORE_BASE, "early.early", "late.late"],
+        vec![CORE_BASE, "early.early", "late.late", CORE_ENVIRONMENT],
         "the lower priority renders first, whatever order they registered in"
     );
 }
@@ -302,7 +305,7 @@ async fn output_instructions_of_the_users_own_take_the_place_of_the_closing_line
     let rest = nothing.text();
     assert_eq!(
         blocks(&nothing).last().map(|(id, _)| *id),
-        Some("other.block")
+        Some(CORE_ENVIRONMENT)
     );
     assert_eq!(default.text(), format!("{rest}\n\n{CLOSING}"));
     assert_eq!(own.text(), format!("{rest}\n\nAnswer in rhymes."));
@@ -346,7 +349,7 @@ async fn two_blocks_with_one_id_share_a_budget_line() {
     ));
     let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
-    assert_eq!(ids, vec![CORE_BASE, "context.meter"]);
+    assert_eq!(ids, vec![CORE_BASE, "context.meter", CORE_ENVIRONMENT]);
     let summed: usize = prompt.sizes().iter().map(|size| size.bytes).sum();
     assert_eq!(summed, prompt.text().len());
 }
@@ -512,7 +515,16 @@ async fn sections_say_where_each_block_stands() {
 
     let blocks = blocks(&prompt);
     let ids: Vec<&str> = blocks.iter().map(|(id, _)| *id).collect();
-    assert_eq!(ids, [CORE_BASE, "jobs.status", CORE_INDEX, CORE_BASE]);
+    assert_eq!(
+        ids,
+        [
+            CORE_BASE,
+            "jobs.status",
+            CORE_INDEX,
+            CORE_ENVIRONMENT,
+            CORE_BASE
+        ]
+    );
     let joined: Vec<&str> = blocks.iter().map(|(_, block)| *block).collect();
     assert_eq!(joined.join("\n\n"), prompt.text());
 }
@@ -583,7 +595,7 @@ async fn a_rewrite_inside_a_block_keeps_every_range_true() {
 async fn a_rewrite_across_two_blocks_leaves_no_range_to_trust() {
     let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
     let rewritten =
-        prompt.rewritten(|text| *text = text.replace("repo\n\nThe commands", "[redacted]"));
+        prompt.rewritten(|text| *text = text.replace("repo\n\nPrefer plain", "[redacted]"));
 
     assert!(
         rewritten.text().contains("[redacted]"),
@@ -639,4 +651,84 @@ async fn the_redactors_notice_does_not_cost_the_sections() {
     assert_eq!(after[2], (CORE_BASE, CLOSING));
     // Publishing redacts the stored prompt again, notice and all.
     assert_eq!(rewritten.rewritten(rewrite), rewritten);
+}
+
+#[tokio::test]
+async fn a_command_that_comes_and_goes_moves_what_is_after_the_index() {
+    let without = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
+    let browser = IndexEntry::new("browser", "Use a web page.");
+    let all = [commands(), vec![browser.clone()]].concat();
+    let with = render(&env(), &base_only(), &all, SYSTEM_PROMPT_WARN_LIMIT).await;
+    let mut prompt = without.clone();
+    prompt.lists(&browser, false);
+    assert_eq!(prompt, without);
+    prompt.lists(&browser, true);
+    prompt.lists(&browser, true);
+    // The text of the block as a whole is not compared, only what it lists.
+    assert_eq!(
+        (prompt.text(), prompt.sections(), prompt.sizes()),
+        (with.text(), with.sections(), with.sizes())
+    );
+    prompt.lists(&browser, false);
+    assert_eq!(prompt, without);
+}
+
+/// Two checkouts of a project are told the same up to where they work, so a provider
+/// that has cached the prompt of one goes on from there for the other.
+#[tokio::test]
+async fn two_folders_share_everything_before_the_environment() {
+    let contributions = with_base(registry("agents_md", vec![Stub::text("root", 150)]));
+    let about = HostBlock {
+        id: "agent.about".to_owned(),
+        order: 1_000,
+        text: "You are an agent.".to_owned(),
+    };
+    let render = async |folder: &str| {
+        let env = PromptEnv::new("macos", "aarch64", folder);
+        let said = Said {
+            added: std::slice::from_ref(&about),
+            ..Said::default()
+        };
+        let limit = SYSTEM_PROMPT_WARN_LIMIT;
+        render_with_blocks(&env, &contributions, &commands(), limit, said).await
+    };
+    let here = render("/src/repo").await;
+    let there = render("/worktrees/a-longer-name").await;
+
+    let shared = here.shared().expect("the folder has a block of its own");
+    assert_eq!(there.shared(), Some(shared));
+    assert_eq!(here.text()[..shared], there.text()[..shared]);
+    assert!(here.text()[..shared].ends_with("You are an agent.\n\n"));
+    assert!(here.text()[shared..].starts_with("Environment:\n- os: "));
+    assert_eq!(here.pieces(), there.pieces());
+}
+
+/// What is shared is counted in the text as it is sent, and a text with no known parts
+/// shares nothing that could be named.
+#[tokio::test]
+async fn the_shared_part_follows_the_text() {
+    let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
+    let rewritten = prompt.rewritten(|text| *text = text.replace("helpful", "[redacted]"));
+    let shared = rewritten.shared().expect("the sections still hold");
+    assert!(rewritten.text()[shared..].starts_with("Environment:"));
+    assert_ne!(Some(shared), prompt.shared());
+
+    assert_eq!(prompt.with_text("another").shared(), None);
+    let layout = prompt.layout().expect("rendered here");
+    let copy = prompt.copied(prompt.text(), Some(&layout));
+    assert_eq!(copy.shared(), prompt.shared());
+    let scrubbed = copy.rewritten(|text| *text = text.replace("helpful", "[redacted]"));
+    assert_eq!(scrubbed.shared(), Some(shared));
+    let across = copy.rewritten(|text| *text = text.replace("\n\nEnvironment", "[redacted]"));
+    assert_eq!(across.shared(), None);
+    assert_eq!(prompt.copied(prompt.text(), None).shared(), None);
+}
+
+/// A base of the caller's own says itself what the model needs to know.
+#[tokio::test]
+async fn a_base_handed_in_gets_no_environment() {
+    let limit = SYSTEM_PROMPT_WARN_LIMIT;
+    let prompt = render_with(&env(), &base_only(), &[], limit, Some("Review.")).await;
+    assert!(!prompt.text().contains("Environment:"), "{}", prompt.text());
+    assert_eq!(prompt.shared(), None);
 }

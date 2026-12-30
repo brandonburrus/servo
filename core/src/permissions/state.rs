@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::{
     AutomationRun, CommittedPayload, Event, EventPayload, FileRule, GrantDecision, GrantId,
-    LocalPortGrants, PathGlob, PermissionMode, PermissionModeSource, PermissionPattern,
-    PermissionReport, PermissionVerdict, ProjectMode, Result, ReviewedLine, ReviewerReport,
-    RunTerms, SessionId,
+    GrantRequest, LocalPortGrants, PathGlob, PermissionMode, PermissionModeSource,
+    PermissionPattern, PermissionReport, PermissionVerdict, ProjectMode, Result, ReviewedLine,
+    ReviewerReport, RunTerms, SessionId, SiteGrants, SiteRule,
 };
 use tokio::sync::watch;
 
@@ -43,9 +43,65 @@ fn started_by(automation: &AutomationRun) -> String {
 pub(crate) struct Remembered {
     mode: Option<PermissionMode>,
     pub(super) answers: Vec<Allowed>,
-    pub(super) listen: Vec<u16>,
+    pub(super) granted: Granted,
     /// The run that is at work and has terms for these.
     run: Option<RunHold>,
+}
+
+/// What the owner granted the session outside its sandbox.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Granted {
+    /// The ports that its jobs may listen on.
+    pub(super) listen: Vec<u16>,
+    /// The sites that a browser may open for it.
+    pub(super) sites: Vec<String>,
+}
+
+impl Granted {
+    pub(super) fn add(&mut self, request: &GrantRequest) {
+        match request {
+            GrantRequest::Listen { ports, .. } => {
+                for port in ports {
+                    add(&mut self.listen, port);
+                }
+            }
+            GrantRequest::Site { site, .. } => add(&mut self.sites, site),
+            _ => {}
+        }
+    }
+
+    /// Without either it forgets all.
+    fn forget(&mut self, port: Option<u16>, site: Option<&str>) {
+        match (port, site) {
+            (None, None) => *self = Self::default(),
+            _ => {
+                self.listen.retain(|each| Some(*each) != port);
+                self.sites.retain(|each| Some(each.as_str()) != site);
+            }
+        }
+    }
+
+    /// How many there are.
+    fn count(&self) -> usize {
+        self.listen.len() + self.sites.len()
+    }
+
+    fn keep(&mut self, port: impl Fn(&u16) -> bool, site: impl Fn(&String) -> bool) {
+        self.listen.retain(port);
+        self.sites.retain(site);
+    }
+
+    /// Have `since` behind these.
+    fn go_on_with(&mut self, since: Self) {
+        since.listen.iter().for_each(|it| add(&mut self.listen, it));
+        since.sites.iter().for_each(|it| add(&mut self.sites, it));
+    }
+}
+
+fn add<T: Clone + PartialEq>(all: &mut Vec<T>, one: &T) {
+    if !all.contains(one) {
+        all.push(one.clone());
+    }
 }
 
 /// What a run holds its session's permissions to, in a session that has its own.
@@ -55,40 +111,36 @@ pub(super) struct RunHold {
     mode: Option<PermissionMode>,
     /// What the owner allowed before it, which counts again once it is over.
     answers: Vec<Allowed>,
-    listen: Vec<u16>,
+    granted: Granted,
 }
 
 impl RunHold {
     /// Set aside what the owner had allowed.
-    fn over(mode: PermissionMode, answers: &mut Vec<Allowed>, listen: &mut Vec<u16>) -> Self {
+    fn over(mode: PermissionMode, answers: &mut Vec<Allowed>, granted: &mut Granted) -> Self {
         Self {
             mode: Some(mode),
             answers: std::mem::take(answers),
-            listen: std::mem::take(listen),
+            granted: std::mem::take(granted),
         }
     }
 
     /// Give it back, before what they allowed since.
-    fn give_back(self, answers: &mut Vec<Allowed>, listen: &mut Vec<u16>) {
+    fn give_back(self, answers: &mut Vec<Allowed>, granted: &mut Granted) {
         let since = std::mem::replace(answers, self.answers);
         for answer in since {
             if !answers.contains(&answer) {
                 answers.push(answer);
             }
         }
-        let since = std::mem::replace(listen, self.listen);
-        for port in since {
-            if !listen.contains(&port) {
-                listen.push(port);
-            }
-        }
+        let since = std::mem::replace(granted, self.granted);
+        granted.go_on_with(since);
     }
 }
 
 impl Remembered {
     fn end_run(&mut self) {
         if let Some(run) = self.run.take() {
-            run.give_back(&mut self.answers, &mut self.listen);
+            run.give_back(&mut self.answers, &mut self.granted);
         }
     }
 
@@ -100,7 +152,7 @@ impl Remembered {
     pub(crate) fn from_events(events: &[Event]) -> Self {
         let copied_through = crate::session::copied_through(events);
         let mut remembered = Self::default();
-        let mut requests: std::collections::HashMap<GrantId, Vec<u16>> =
+        let mut requests: std::collections::HashMap<GrantId, &GrantRequest> =
             std::collections::HashMap::new();
         for event in events {
             let own = event.seq().is_some_and(|seq| seq > copied_through);
@@ -114,42 +166,35 @@ impl Remembered {
                 EventPayload::RunStarted { terms } if own => {
                     remembered.end_run();
                     remembered.run = terms.permissions.map(|mode| {
-                        RunHold::over(mode, &mut remembered.answers, &mut remembered.listen)
+                        RunHold::over(mode, &mut remembered.answers, &mut remembered.granted)
                     });
                 }
                 EventPayload::RunEnded { .. } if own => remembered.end_run(),
                 // They were given for other files. The mode stays.
                 EventPayload::SessionMoved { .. } => {
                     remembered.answers.clear();
-                    remembered.listen.clear();
+                    remembered.granted = Granted::default();
                     if let Some(run) = &mut remembered.run {
                         run.answers.clear();
-                        run.listen.clear();
+                        run.granted = Granted::default();
                     }
                 }
                 EventPayload::GrantRequested {
                     grant_id, request, ..
                 } => {
-                    requests.insert(grant_id.clone(), request.ports().to_vec());
+                    requests.insert(grant_id.clone(), request);
                 }
                 EventPayload::GrantResolved {
                     grant_id, decision, ..
                 } if own && *decision == GrantDecision::Session => {
-                    if let Some(ports) = requests.get(grant_id) {
-                        for port in ports {
-                            if !remembered.listen.contains(port) {
-                                remembered.listen.push(*port);
-                            }
-                        }
+                    if let Some(request) = requests.get(grant_id) {
+                        remembered.granted.add(request);
                     }
                 }
-                EventPayload::GrantForgotten { port } if own => {
-                    let before = remembered.run.as_mut().map(|run| &mut run.listen);
-                    for listen in [Some(&mut remembered.listen), before].into_iter().flatten() {
-                        match port {
-                            Some(port) => listen.retain(|each| each != port),
-                            None => listen.clear(),
-                        }
+                EventPayload::GrantForgotten { port, site } if own => {
+                    remembered.granted.forget(*port, site.as_deref());
+                    if let Some(run) = &mut remembered.run {
+                        run.granted.forget(*port, site.as_deref());
                     }
                 }
                 EventPayload::PermissionRemembered {
@@ -218,13 +263,17 @@ pub(super) struct State {
     pub(super) unrecorded: bool,
     pub(super) answers: Vec<Allowed>,
     /// Ports the owner allowed for this session.
-    pub(super) listen: Vec<u16>,
+    pub(super) granted: Granted,
+    /// What the config says of sites for a browser.
+    pub(super) sites: Vec<SiteRule>,
     /// The run at work that has terms for the three above.
     run: Option<RunHold>,
     /// What a review is told of the run at work.
     started_by: Option<String>,
     /// Where project grants are read and written, and which project they belong to.
     pub(super) grants: Option<GrantsStore>,
+    /// The servo home.
+    home: Option<PathBuf>,
     pub(super) project: Option<PathBuf>,
     pub(super) journal: Option<Journal>,
     /// Where the owner answers what an agent asks.
@@ -283,7 +332,7 @@ impl Permissions {
     /// What `config` asks for, before the owner has chosen anything.
     #[must_use]
     pub fn new(config: &PermissionsConfig) -> Self {
-        Self::starting(None, Policy::of(config))
+        Self::starting(None, Policy::of(config), config.sites.clone())
     }
 
     /// What a nested run may do: what `parent` may, less whatever `config` asks
@@ -291,10 +340,14 @@ impl Permissions {
     pub fn under(parent: Inherited, config: &PermissionsConfig, workspace: &Path) -> Result<Self> {
         let parent = parent.read_from(&checkout_of(workspace, workspace));
         let configured = Policy::under(&parent, config)?;
-        Ok(Self::starting(Some(parent), configured))
+        Ok(Self::starting(
+            Some(parent),
+            configured,
+            config.sites.clone(),
+        ))
     }
 
-    fn starting(parent: Option<Inherited>, configured: Policy) -> Self {
+    fn starting(parent: Option<Inherited>, configured: Policy, sites: Vec<SiteRule>) -> Self {
         let mut history = History::default();
         if let Some(review) = parent.as_ref().and_then(|parent| parent.review.as_ref()) {
             history.inherit(review.said(), review.flags(), review.refused());
@@ -311,10 +364,12 @@ impl Permissions {
                 chosen: None,
                 unrecorded: false,
                 answers: Vec::new(),
-                listen: Vec::new(),
+                granted: Granted::default(),
+                sites,
                 run: None,
                 started_by: None,
                 grants: None,
+                home: None,
                 project: None,
                 journal: None,
                 desk: None,
@@ -358,7 +413,7 @@ impl Permissions {
             Some(_) if state.run.is_some() => return,
             Some(mode) => {
                 let held = &mut *state;
-                held.run = Some(RunHold::over(mode, &mut held.answers, &mut held.listen));
+                held.run = Some(RunHold::over(mode, &mut held.answers, &mut held.granted));
             }
             None => state.end_run(),
         }
@@ -418,7 +473,13 @@ impl Permissions {
     pub fn configure_grants(&self, servo_home: Option<&Path>, project: Option<&Path>) {
         let mut state = self.state();
         state.grants = servo_home.map(GrantsStore::at);
+        state.home = servo_home.map(Path::to_path_buf);
         state.project = project.map(Path::to_path_buf);
+    }
+
+    /// The servo home, when the session has one.
+    pub(crate) fn servo_home(&self) -> Option<PathBuf> {
+        self.state().home.clone()
     }
 
     /// Whether they come from a session that a command of started this one.
@@ -479,7 +540,7 @@ impl Permissions {
         } else {
             state.chosen = remembered.mode;
             state.answers = remembered.answers;
-            state.listen = remembered.listen;
+            state.granted = remembered.granted;
             state.run = remembered.run;
         }
         state.rebuild();
@@ -510,6 +571,7 @@ impl Permissions {
             return;
         }
         state.configured = configured;
+        state.sites = config.sites.clone();
         state.added.clear();
         state.rebuild();
     }
@@ -860,9 +922,12 @@ impl Permissions {
         let port = pattern.and_then(|pattern| pattern.trim().parse::<u16>().ok());
         if let Some(port) = port {
             let mut changed = false;
-            if state.listen.contains(&port) {
-                state.listen.retain(|each| *each != port);
-                state.commit(CommittedPayload::GrantForgotten { port: Some(port) })?;
+            if state.granted.listen.contains(&port) {
+                state.granted.forget(Some(port), None);
+                state.commit(CommittedPayload::GrantForgotten {
+                    port: Some(port),
+                    site: None,
+                })?;
                 changed = true;
             }
             if let Some(grants) = state.grants.clone()
@@ -878,11 +943,19 @@ impl Permissions {
                 return Ok(1);
             }
         }
-        let mut port_gone = 0;
-        if pattern.is_none() && !state.listen.is_empty() {
-            port_gone = state.listen.len();
-            state.listen.clear();
-            state.commit(CommittedPayload::GrantForgotten { port: None })?;
+        if let Some(site) = pattern.map(str::trim)
+            && state.forget_site(site)?
+        {
+            return Ok(1);
+        }
+        let mut granted_gone = 0;
+        if pattern.is_none() && state.granted.count() > 0 {
+            granted_gone = state.granted.count();
+            state.granted = Granted::default();
+            state.commit(CommittedPayload::GrantForgotten {
+                port: None,
+                site: None,
+            })?;
         }
         let before = state.answers.len();
         let gone: Vec<PermissionPattern> = match pattern {
@@ -903,10 +976,10 @@ impl Permissions {
             }
         };
         if gone.is_empty() {
-            if port_gone > 0 {
+            if granted_gone > 0 {
                 state.rebuild();
             }
-            return Ok(port_gone);
+            return Ok(granted_gone);
         }
         state.rebuild();
         if pattern.is_none() {
@@ -924,7 +997,7 @@ impl Permissions {
                 })?;
             }
         }
-        Ok(port_gone + before - state.answers.len())
+        Ok(granted_gone + before - state.answers.len())
     }
 
     /// What the owner is shown. `files_enforced` says whether a sandbox holds the
@@ -953,7 +1026,12 @@ impl Permissions {
             .as_ref()
             .zip(state.project.as_deref())
             .map_or_else(Vec::new, |(grants, root)| grants.listen(root));
-        report.local_ports = LocalPortGrants::new(state.listen.clone(), project);
+        report.local_ports = LocalPortGrants::new(state.granted.listen.clone(), project);
+        report.sites = SiteGrants::new(
+            state.granted.sites.clone(),
+            state.project_sites(),
+            state.sites.clone(),
+        );
         report
     }
 }
@@ -1022,6 +1100,33 @@ pub(crate) fn plain_error(error: &servo_agent_sdk::Error) -> String {
 }
 
 impl State {
+    /// The sites that the owner allowed for the project.
+    pub(super) fn project_sites(&self) -> Vec<String> {
+        let grants = self.grants.as_ref().zip(self.project.as_deref());
+        grants.map_or_else(Vec::new, |(grants, root)| grants.sites(root))
+    }
+
+    /// Take back what the owner said of `site`, and say whether there was anything.
+    fn forget_site(&mut self, site: &str) -> Result<bool> {
+        let mut is_changed = false;
+        if self.granted.sites.iter().any(|each| each == site) {
+            self.granted.forget(None, Some(site));
+            self.commit(CommittedPayload::GrantForgotten {
+                port: None,
+                site: Some(site.to_owned()),
+            })?;
+            is_changed = true;
+        }
+        if self.project_sites().iter().any(|each| each == site)
+            && let Some((grants, root)) = self.grants.as_ref().zip(self.project.as_deref())
+        {
+            let forgotten = grants.forget_site(root, site);
+            forgotten.map_err(servo_agent_sdk::Error::Other)?;
+            is_changed = true;
+        }
+        Ok(is_changed)
+    }
+
     fn parent_review(&self) -> Option<&InheritedReview> {
         self.parent.as_ref()?.review.as_ref()
     }
@@ -1064,16 +1169,22 @@ impl State {
 
     fn end_run(&mut self) {
         if let Some(run) = self.run.take() {
-            run.give_back(&mut self.answers, &mut self.listen);
+            run.give_back(&mut self.answers, &mut self.granted);
         }
     }
 
     /// Set aside again what `run` had, less what is no longer there.
     fn set_aside(&mut self, mut run: RunHold) {
         run.answers.retain(|answer| self.answers.contains(answer));
-        run.listen.retain(|port| self.listen.contains(port));
+        run.granted.keep(
+            |port| self.granted.listen.contains(port),
+            |site| self.granted.sites.contains(site),
+        );
         self.answers.retain(|answer| !run.answers.contains(answer));
-        self.listen.retain(|port| !run.listen.contains(port));
+        self.granted.keep(
+            |port| !run.granted.listen.contains(port),
+            |site| !run.granted.sites.contains(site),
+        );
         self.run = Some(run);
     }
 

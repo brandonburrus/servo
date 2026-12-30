@@ -267,7 +267,12 @@ fn the_fixture_plugin_reaches_the_prompt_and_the_index() {
     // A pipe gets the report at 80 columns: the prompt between two lines, each
     // block named.
     assert!(stdout.starts_with(&"─".repeat(80)), "{stdout}");
-    for name in ["[core.base]", "[hello.rules]", "[core.index]"] {
+    for name in [
+        "[core.base]",
+        "[hello.rules]",
+        "[core.index]",
+        "[core.environment]",
+    ] {
         assert!(stdout.contains(name), "{name} is missing: {stdout}");
     }
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
@@ -482,6 +487,7 @@ fn a_marked_request_replays_with_its_markers_and_the_log_never_stores_them() {
         .find(|event: &serde_json::Value| event["type"] == "model.request")
         .expect("the log recorded the request");
     assert_eq!(request["cache_markers"], true, "{request}");
+    assert!(request["shared_prompt"].is_u64(), "{request}");
 
     let inspected = harness::command(scratch.path(), &mock.base_url())
         .args([

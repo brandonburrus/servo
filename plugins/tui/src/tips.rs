@@ -516,7 +516,7 @@ pub(crate) fn draw(
         Part::Typed(typed) => {
             let role = match typed.chars().next() {
                 Some('@') if typed == AN_AGENT => Role::Agent,
-                Some('@') => Role::User,
+                Some('@') => Role::Steer,
                 Some('#') => Role::GithubOpen,
                 Some('!') => Role::Shell,
                 _ => Role::Accent,

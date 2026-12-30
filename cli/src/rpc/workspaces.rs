@@ -171,11 +171,13 @@ impl Places {
         let name = asked.name.map(named).transpose()?;
         let icon = asked.icon.map(look).transpose()?;
         let color = asked.color.map(look).transpose()?;
-        if !self.all()?.iter().any(|(row, _)| row.root == asked.root) {
+        let is_known =
+            self.is_open(&asked.root) || self.all()?.iter().any(|(row, _)| row.root == asked.root);
+        if !is_known {
             return Err(RpcError::of(
                 ErrorCode::NotFound,
-                format!("{root} is no project that a session worked in"),
-                "start a session there, or list the projects again",
+                format!("{root} is no project of this owner"),
+                "open it with folders.open, or start a session there",
             ));
         }
         let changed = self.marks.change(root, |mark| {

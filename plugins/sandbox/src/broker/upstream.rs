@@ -19,14 +19,25 @@ fn canonical_ip(address: IpAddr) -> IpAddr {
     match address {
         IpAddr::V6(address) => address
             .to_ipv4_mapped()
+            .or_else(|| behind_nat64(address))
             .map_or(IpAddr::V6(address), IpAddr::V4),
         IpAddr::V4(address) => IpAddr::V4(address),
     }
 }
 
+/// The IPv4 address that a network without IPv4 writes as `64:ff9b::a.b.c.d`.
+fn behind_nat64(address: Ipv6Addr) -> Option<Ipv4Addr> {
+    let segments = address.segments();
+    (segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0]).then(|| {
+        let [.., a, b, c, d] = address.octets();
+        Ipv4Addr::new(a, b, c, d)
+    })
+}
+
 /// Loopback, link-local, private, shared, unspecified, multicast, and
 /// broadcast destinations are local unless a rule names them outright.
-fn reserved_address(address: IpAddr) -> bool {
+#[must_use]
+pub fn reserved_address(address: IpAddr) -> bool {
     match canonical_ip(address) {
         IpAddr::V4(address) => reserved_ipv4(address),
         IpAddr::V6(address) => reserved_ipv6(address),
@@ -49,7 +60,7 @@ fn reserved_ipv6(address: Ipv6Addr) -> bool {
     address.is_loopback()
         || address.is_unspecified()
         || address.is_multicast()
-        || (segments[0] & 0xffc0) == 0xfc00
+        || (segments[0] & 0xfe00) == 0xfc00
         || (segments[0] & 0xffc0) == 0xfe80
 }
 

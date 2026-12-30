@@ -5,15 +5,17 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 
 - `page/`: TypeScript and React. `src/model` holds what the app knows and never draws, `src/ui` draws it, and `src/host` is
   the only place that reaches outside of the page. The web interface is meant to use the same page with another `Host`.
-- `shell/`: Rust. The windows, the menu bar, and a `servo rpc` process for each window. A Cargo workspace of its own.
+- `shell/`: Rust. The windows, the menu bar, and a `servo rpc` process for each window. A Cargo workspace of its own. `src/browser` puts Chromium into the window, and `page/src/model/browser` has all that the
+  [browser](../spec/tech/browser.md) decides.
 
 ## Constraints
 
-- **Servo is reached only through `servo rpc`.** Its types come from `clients/typescript`, which `task app:types` writes.
+- **Servo is reached only through `servo rpc`.** Its types are in `page/src/servo-protocol.ts`, which `task app:types` writes.
 - **Nothing in the app sends telemetry or analytics, and the page loads nothing from the network.** The policy in
   `shell/tauri.conf.json` enforces the second. A picture in a reply is a link.
 - **A reply is untrusted text.** `page/src/model/html.ts` lists the HTML tags that are drawn, and only the attributes in
   `Tag` go on. Never set HTML from a string.
+  The SVG of a diagram goes through `page/src/model/drawing.ts`, which lists the elements, attributes, and styles that are drawn.
 - **A command that the page may call is named in `shell/build.rs` and in `shell/capabilities/main.json`.**
 - **Nothing may flicker or jump.** A row keeps its identity while it changes, what is above the view keeps its place, and
   sending a message does not scroll.
@@ -23,4 +25,7 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 - A setting is a row in `page/src/model/pages.ts`. One of the app alone goes into `Look` in `model/look.ts`, which the shell keeps in `look.json` for all windows.
 - `npm run dev` in `page/` opens it without Servo, and `?settings=<page>` the settings. `?scene=<name>` picks one of `src/host/scene-data.ts`, such as `gfm`.
 - `task mac:test` runs every check. `task mac:build` puts `Servo.app` under `shell/target/release/bundle/macos/`.
+- `task mac:e2e` uses the built page in WebKit on Linux with real clicks and keys, against a real `servo rpc` (`page/e2e/`). A failed test leaves a picture in
+  `page/e2e/failed/`. A bug that the owner found gets a test there. `screens.test.ts` measures whether icons and words in a line are level, whether buttons side by
+  side have one shape, and whether each button can be clicked: a new screen, menu or dialog gets a line in it.
 - To try a build without your own sessions, start the program inside `Servo.app` with another `HOME`. `open` starts it in yours.

@@ -5,6 +5,9 @@
 @font-face{font-family:Geist;font-weight:600;font-style:italic;src:url(/fonts/Geist-SemiBoldItalic.ttf)}
 @font-face{font-family:Geist;font-weight:650;src:url(/fonts/Geist-Strong.ttf)}
 @font-face{font-family:Geist;font-weight:650;font-style:italic;src:url(/fonts/Geist-StrongItalic.ttf)}
+/* Without an italic of its own, so that a letter keeps its width when the message field leans it. */
+@font-face{font-family:"Geist Upright";font-weight:400;src:url(/fonts/Geist-Regular.ttf)}
+@font-face{font-family:"Geist Upright";font-weight:650;src:url(/fonts/Geist-Strong.ttf)}
 @font-face{font-family:"JetBrains Mono";font-weight:400;src:url(/fonts/JetBrainsMono-Regular.ttf)}
 @font-face{font-family:"JetBrains Mono";font-weight:400;font-style:italic;src:url(/fonts/JetBrainsMono-Italic.ttf)}
 @font-face{font-family:"JetBrains Mono";font-weight:600;src:url(/fonts/JetBrainsMono-SemiBold.ttf)}
@@ -22,6 +25,9 @@ html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-be
 /* The window has its own rim and shadow, and macOS blurs what is behind it. */
 .win>.base{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:none!important}
 .solid>.win>.base{--ba:1}
+/* Behind it is the gray of macOS, so the thinner the ground is, the more color it has: together they keep one tint. */
+.sv:not(.solid)>.win>.base{--tint:calc(1 + 2.1*(1/var(--ba) - 1));--base:rgb(calc(22 + var(--tint)) calc(22 - var(--tint)) calc(22 + 6*var(--tint)) / var(--ba))}
+.sv.light:not(.solid)>.win>.base{--of:min(var(--ba) + .06,.5 + var(--ba)/2);--tint:calc(1 + .96*(1/var(--of) - 1));--base:rgb(255 calc(255 - 5*var(--tint)) calc(255 - 17*var(--tint)) / var(--of))}
 .col>*,.ask,.notice{user-select:text;-webkit-user-select:text}
 .col button,.ask button{user-select:none;-webkit-user-select:none}
 .thk{font-size:calc(var(--think)*var(--tz,1));line-height:calc(var(--think-line)*var(--tz,1))}
@@ -39,8 +45,11 @@ html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-be
 .out b{display:block;font:12.5px/20px var(--code);color:var(--ink);padding-left:16px;text-indent:-16px}
 .out b+span{display:block;margin-top:6px}
 .line1{display:block;margin:3px 0 0 42px;color:var(--dim)}
-.notice{display:flex;align-items:flex-start;gap:9px;margin:0 0 8px;padding:10px 8px 10px 14px;border-radius:14px;background:var(--paper);line-height:20px}
-.notice svg{margin-top:3px;color:var(--need);flex:none}
+.notice{display:flex;align-items:flex-start;gap:9px;margin:0 0 8px;padding:10px 8px 10px 14px;border-radius:14px;line-height:20px}
+/* What stands over the conversation lets nothing of it through. */
+.glass:is(.toend,.agents,.ask){background:linear-gradient(180deg,var(--g1),var(--g2)),var(--sheet)}
+.notice,.saidl,.waits{background:linear-gradient(var(--paper),var(--paper)),var(--sheet);box-shadow:inset 0 0 0 .75px var(--hair)}
+.notice>svg{margin-top:2px;color:var(--need);flex:none}
 .notice .tx{margin:-4px 0}
 .page{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:30px;text-align:center}
 .page h2{margin:0;font-size:20px;line-height:28px;font-weight:600}
@@ -95,6 +104,8 @@ header>.narrow{display:none!important}
 .fmenu .opts{border-radius:16px}
 .setw .srow .fld{font-variant-ligatures:none;flex:0 1 240px;width:auto!important}
 .srow.adds{flex-wrap:wrap;gap:8px}.srow.adds .fld{flex:1 1 160px}
+.skel{display:flex;flex-direction:column;gap:22px;animation:skel .2s ease-out .12s backwards}.skel i{display:block;height:10px;border-radius:5px;background:var(--hair)}.skel h3 i{margin:3.5px 0}.skel .srow{min-height:46px}
+@keyframes skel{from{opacity:0}}
 .sets .none{margin:40px auto;color:var(--dim)}
 /* The first start, as the design's `desk.css` has it. */
 .sv{--card:rgba(255,255,255,.06)}.sv.light{--card:rgba(255,255,255,.6)}
@@ -144,6 +155,14 @@ span.tx.why:hover{background:none}
 .fldb{display:flex;align-items:center;gap:7px;height:28px;padding:0 9px;margin:0 0 6px;border-radius:10px;color:var(--dim)}
 .fldb input,.sv input.bare{flex:1;min-width:0;height:26px;padding:0;background:none;border:0;outline:none;color:var(--ink);font:inherit}
 .br:disabled{opacity:.7}.row.nd:disabled{cursor:default}
+/* The paperclip of a file stands before its marks, so none of them moves when it comes. Only a long name gets shorter. */
+.ndw{position:relative;--clp:4px}.ndw.uns{--clp:18px}.ndw.mk{--clp:24px}.ndw.mk.uns{--clp:38px}.ndw:hover>.nd:not(.on,:disabled){background:var(--hov)}
+.clp{position:absolute;top:2.5px;right:var(--clp);width:22px;height:22px;border-radius:7px;color:var(--dim);opacity:0}.clp svg{width:13px;height:13px}.clp:hover{color:var(--ink)}
+.ndw:hover>.clp,.ndw>.nd:focus-visible+.clp,.clp:focus-visible{opacity:1}.beside .ndw:has(>.clp):is(:hover,:has(>:focus-visible)) .nn{margin-right:20px}
+/* Over the lines there is room, and counts stand before the letter. */
+.above .ndw.mk{--clp:24px}.above .nm2{padding-left:20px}
+/* A part of the way is always laid out as a row, which would keep it when there is no room. */
+@container (max-width:520px){main .crumb.hide-s{display:none!important}}
 /* Each folder stands further in than the one around it. The design's own rule for these rows would undo that. */
 .row.nd{padding-left:calc(4px + var(--depth,0)*16px)!important}
 .drophere{position:absolute;left:50%;bottom:calc(100% + 12px);transform:translateX(-50%);display:flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:16px;font-size:13px;white-space:nowrap;z-index:4;pointer-events:none;visibility:hidden;opacity:0}
@@ -194,14 +213,17 @@ span.tx.why:hover{background:none}
 .full .tls{display:none}.full .sv{--clear:12px}
 .tls{display:flex;flex:none;width:max(90px/var(--zoom) - 38px,0px);height:0;align-items:center;gap:calc(8px/var(--zoom))}
 .tls .tl{flex:none;width:calc(12px/var(--zoom));height:calc(12px/var(--zoom));position:relative;left:calc(26px/var(--zoom) - 26px)}
+/* How many agents work, over the message field */
+.agents{position:absolute;right:24px;top:-36px;display:flex!important;align-items:center;gap:7px;height:28px;padding:0 12px 0 11px!important;border-radius:14px;font-size:12.5px!important;line-height:18px!important;color:var(--dim)!important;visibility:hidden;opacity:0;transition:opacity calc(var(--t)*120ms) linear,visibility 0s calc(var(--t)*120ms)}.agents[data-on=true]{visibility:visible;opacity:1;transition-delay:0s}.agents b{color:var(--ink);font-weight:600}.dock:has(.lst.open) .agents{visibility:hidden;opacity:0}
 /* `.crumb` says how it is laid out, which would keep the project's name in a narrow conversation, where the title needs the room. */
-@container (max-width:520px){.crumb.hide-s{display:none!important}}
+@container (max-width:560px){header .br .cut,header .br svg:last-child{display:none!important}header:not(:has(>.narrow)) .crumb.hide-s,header:not(:has(>.narrow)) .hide-s{display:none!important}}
+@container (max-width:520px){.crumb.hide-s{display:none!important}}@media (max-width:760px){.crumb.hide-s{display:none!important}}
 /* In dark what is chosen, and a button that is not the one to press next, are gray, as in the settings. */
 .sv{--fill:rgba(255,255,255,.12);--hov:rgba(255,255,255,.06);--thumb:rgba(255,255,255,.22)}
 /* Replies are as bright as the owner's messages. */
 .p,.md{color:var(--ink)}
 /* The buttons over the conversation have a soft ground without a rim, so that the message field stands out. */
-header .glass:is(.cap,.br){background:var(--msg);box-shadow:none}header button.br:is(:hover,.on){background:var(--fill)}
+header .glass:is(.cap,.br){background:var(--msg);box-shadow:none}header button.br:is(:hover,.on,[aria-expanded=true]){background:var(--fill)}
 /* The time takes its room from a session's name only while it shows. */
 .rw .tm{display:none}.rw .tm.on,.rw:hover .tm,.rw .row:focus-visible .tm{display:block}
 /* In the sidebar icons start at 10 and names at 35, also while a name is typed. */
@@ -211,7 +233,7 @@ header .glass:is(.cap,.br){background:var(--msg);box-shadow:none}header button.b
 /* A box in a list is in the middle of its line. */
 .li .bx{margin-top:calc((1lh - 15px)/2)}
 /* The editor of a file. Its rows look like those of a change. */
-.unsv{width:7px;height:7px;border-radius:4px;background:var(--accent);flex:none}.row.nd .unsv{margin-left:auto}.row.nd .unsv+.nm2{margin-left:0}
+.unsv{width:8px;height:8px;border-radius:4px;background:var(--accent);flex:none}.row.nd .unsv{margin-left:auto}.row.nd .unsv+.nm2{margin-left:0}.nm2>.dot{margin-left:auto}
 .edb{flex:none;white-space:nowrap;height:26px!important;font-size:12px!important;padding:0 11px!important}
 .edn{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0;padding:9px 8px 9px 14px;border-radius:12px;background:var(--fill);font-size:13px;line-height:18px}.edn>p{margin:0;flex:1 1 100%}
 .cme{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;border-radius:var(--inner);display:flex;flex-direction:column}.cme>div{position:relative;flex:1 0 auto;display:flex;flex-direction:column}.cme .cm-editor{flex:1 0 auto}.cme .cm-editor,.cme .cm-content{outline:none!important}
@@ -220,4 +242,8 @@ header .glass:is(.cap,.br){background:var(--msg);box-shadow:none}header button.b
 .pane .cme .cm-editor .cm-gutters{background:var(--sheet)}.cme .cm-editor .cm-gutters{background:var(--paper);border:0;color:var(--dim);user-select:none;-webkit-user-select:none}.cme .cm-editor .cm-lineNumbers .cm-gutterElement{width:40px;min-width:0;box-sizing:border-box;padding:0;text-align:right;cursor:pointer}.cme .cm-lineNumbers .cm-gutterElement:hover{color:var(--ink)}
 .cme .cm-editor .cm-news{width:24px}.cme .cm-news .m{margin-left:8px;box-shadow:inset 3px 0 0 var(--ok)}
 .cme .cm-editor .cm-activeLine{background:none}.cme .cm-editor.cm-focused .cm-activeLine{background:var(--hov)}.cme .cm-editor:has(.cm-selectionBackground) .cm-activeLine{background:none!important}.cme .cm-editor .cm-cursor{border-left:2px solid var(--accent);margin-left:-1px}
-.cme .cm-editor .cm-scroller .cm-selectionLayer .cm-selectionBackground{background:var(--sel)!important}.cme .cm-hid{color:var(--dim)}
+.cme .cm-editor .cm-scroller .cm-selectionLayer .cm-selectionBackground{background:var(--sel)!important}.cme .cm-hid{color:var(--dim)}.cme .cm-editor .cm-line.hit1{background:color-mix(in srgb,var(--blue) 14%,transparent)}
+/* Over the veil that its own menu lies on. */
+.fbox:has(.plus .pop.on){z-index:4}
+/* WebKit starts an icon on a whole point, half a point under the words beside it, unless it is turned. */
+svg[aria-hidden]{rotate:0deg}

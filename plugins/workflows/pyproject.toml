@@ -1,0 +1,36 @@
+# The Python package `servo-workflow`: the module that Servo carries for `next` scripts, for
+# editors and for trying a script by hand. Every release publishes it.
+[project]
+name = "servo-workflow"
+version = "0.27.0"
+description = "The Python helper for workflow scripts of the Servo coding agent"
+readme = "PYPI.md"
+requires-python = ">=3.8"
+license = "FSL-1.1-MIT"
+license-files = ["LICENSE.md"]
+authors = [{ name = "Brandon Burrus" }]
+
+[project.urls]
+Documentation = "https://getservo.dev/reference/built-in-plugins/workflows/"
+Homepage = "https://getservo.dev/"
+Repository = "https://github.com/brandonburrus/servo"
+
+[build-system]
+# With what it needs itself, so that a release does not build with whatever is newest.
+requires = [
+    "hatchling==1.33.0",
+    "packaging==26.4",
+    "pathspec==1.1.1",
+    "pluggy==1.7.0",
+    "trove-classifiers==2026.9.21.13",
+]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["src/servo_workflow.py"]
+sources = ["src"]
+core-metadata-version = "2.4"
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src/servo_workflow.py", "LICENSE.md", "PYPI.md"]
+core-metadata-version = "2.4"

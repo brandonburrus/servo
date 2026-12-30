@@ -1,6 +1,6 @@
 //! One connection per configured server: started on demand, kept for the session.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -9,19 +9,20 @@ use std::time::Duration;
 use async_trait::async_trait;
 use rmcp::RoleClient;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, CompletionContext,
-    DEFAULT_MRTR_MAX_ROUNDS, ErrorCode, ErrorData, GetPromptRequestParams, GetPromptResult,
-    InputRequest, InputRequests, InputRequiredResult, InputResponses, ReadResourceRequestParams,
-    ReadResourceResult, Task, TaskStatus, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, DEFAULT_MRTR_MAX_ROUNDS, ErrorCode,
+    ErrorData, GetPromptRequestParams, GetPromptResult, InputRequest, InputRequests,
+    InputRequiredResult, InputResponses, ReadResourceRequestParams, ReadResourceResult, Task,
+    TaskStatus, Tool,
 };
 use rmcp::service::{Peer, ServiceError};
-use servo_agent_sdk::{ConfigScope, GivenServers, SecretsHandle};
+use servo_agent_sdk::{ConfigScope, Confinement, GivenServers, SecretsHandle};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use crate::client::{Client, ElicitationBridge, Stale, StartError};
 use crate::config::{Entry, Resolved, ServerDef, Transport, ValueSource};
+use crate::confined::Place;
 use crate::error::{Kind, McpError};
 use crate::offers::{Offers, Shelf};
 use crate::packaged::Ready;
@@ -48,12 +49,6 @@ const FAILURE_CACHE: Duration = Duration::from_secs(5);
 
 /// How long listing a server's tools may take before it is reported as stuck.
 const LIST_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// How long a server may take to suggest what finishes an address.
-const SUGGESTING: Duration = Duration::from_secs(5);
-
-/// How many questions about addresses are remembered with their answers.
-const SUGGESTED: usize = 200;
 
 /// The message rmcp uses for a streamable HTTP response stream that ended
 /// before its final response. A request is not safe to repeat after that.
@@ -94,6 +89,10 @@ pub(crate) struct StartContext<'a> {
     pub stale: Arc<Stale>,
     /// Where the client asks the session's owner for elicitation input.
     pub elicitation: Arc<ElicitationBridge>,
+    /// Whether a stdio server may do what any program of the owner's may.
+    pub outside: bool,
+    /// What a server that may not runs in.
+    pub confinement: Option<Confinement>,
 }
 
 /// Brings a connection up. The seam tests replace, so a connection's behavior can
@@ -129,6 +128,8 @@ impl Starter for Transports {
             secrets,
             stale,
             elicitation,
+            outside,
+            confinement,
         }: StartContext<'_>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
         // What a failure names the program by.
@@ -167,6 +168,7 @@ impl Starter for Transports {
                         only_base_env: true,
                         cwd: &cwd,
                         pid_dir,
+                        confinement: None,
                     };
                     stdio::start(start, project_root, stale, elicitation)
                         .await
@@ -191,6 +193,10 @@ impl Starter for Transports {
                 cwd: _,
             } => {
                 let env = resolve(name, env, secrets).await.map_err(permanent)?;
+                if !outside && confinement.is_none() {
+                    let detail = "there is nothing to run a project's server in";
+                    return Err(permanent(McpError::connect(name, detail)));
+                }
                 stdio::start(
                     stdio::Start {
                         server: name,
@@ -201,6 +207,7 @@ impl Starter for Transports {
                         only_base_env: false,
                         cwd,
                         pid_dir,
+                        confinement: confinement.filter(|_| !outside),
                     },
                     project_root,
                     stale,
@@ -342,11 +349,11 @@ pub(crate) struct Server {
     lock_dir: Option<PathBuf>,
     pid_dir: Option<PathBuf>,
     elicitation: Arc<ElicitationBridge>,
+    /// Where it learns what the session's commands run in.
+    place: Arc<Place>,
     /// What an editor gives the session now.
     given: GivenServers,
     shelf: Arc<Shelf>,
-    /// What the server suggested for each place of an address that was asked about.
-    suggested: Mutex<BTreeMap<String, Vec<String>>>,
     delays: Vec<Duration>,
     failure_cache: Duration,
     state: AsyncMutex<State>,
@@ -443,7 +450,6 @@ impl Server {
     pub(crate) fn new(entry: Entry, secrets: SecretsHandle, starter: Arc<dyn Starter>) -> Self {
         Self {
             shelf: Arc::new(Shelf::new(None, &entry.def)),
-            suggested: Mutex::default(),
             entry,
             secrets,
             starter,
@@ -451,6 +457,7 @@ impl Server {
             lock_dir: None,
             pid_dir: None,
             elicitation: Arc::new(ElicitationBridge::default()),
+            place: Arc::default(),
             given: GivenServers::default(),
             delays: RETRY_DELAYS.to_vec(),
             failure_cache: FAILURE_CACHE,
@@ -463,6 +470,11 @@ impl Server {
 
     pub(crate) fn with_elicitation(mut self, elicitation: Arc<ElicitationBridge>) -> Self {
         self.elicitation = elicitation;
+        self
+    }
+
+    fn with_place(mut self, place: Arc<Place>) -> Self {
+        self.place = place;
         self
     }
 
@@ -648,6 +660,8 @@ impl Server {
                     secrets: &self.secrets,
                     stale: Arc::clone(&stale),
                     elicitation: Arc::clone(&self.elicitation),
+                    outside: self.entry.outside,
+                    confinement: self.place.now(),
                 })
                 .await
             {
@@ -919,63 +933,6 @@ impl Server {
         }
     }
 
-    /// Start the server in the background, for a person who is typing its name.
-    pub(crate) fn wake(self: &Arc<Self>, cwd: PathBuf) {
-        let server = Arc::clone(self);
-        tokio::spawn(async move {
-            let _ = server.ready(&cwd).await;
-        });
-    }
-
-    /// What the server suggests for the place `argument` of the address `template`, of which
-    /// `value` is typed, or `None` while it is being asked.
-    pub(crate) fn suggestions(
-        self: &Arc<Self>,
-        cwd: PathBuf,
-        template: &str,
-        argument: &str,
-        value: &str,
-        before: HashMap<String, String>,
-    ) -> Option<Vec<String>> {
-        let key = format!("{template}\n{argument}\n{value}\n{before:?}");
-        let mut suggested = self
-            .suggested
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(known) = suggested.get(&key) {
-            return Some(known.clone());
-        }
-        if suggested.len() >= SUGGESTED {
-            suggested.clear();
-        }
-        // An empty answer stands in, so that each is asked for once.
-        suggested.insert(key.clone(), Vec::new());
-        drop(suggested);
-        let server = Arc::clone(self);
-        let (template, argument, value) =
-            (template.to_owned(), argument.to_owned(), value.to_owned());
-        tokio::spawn(async move {
-            let context = CompletionContext::with_arguments(before);
-            let asked = async {
-                let (peer, _) = server.ready(&cwd).await.ok()?;
-                peer.peer_info()?.capabilities.completions.as_ref()?;
-                let asked =
-                    peer.complete_resource_argument(template, argument, value, Some(context));
-                tokio::time::timeout(SUGGESTING, asked).await.ok()?.ok()
-            };
-            let found = asked.await;
-            let mut suggested = server
-                .suggested
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            match found {
-                Some(found) => drop(suggested.insert(key, found.values)),
-                None => drop(suggested.remove(&key)),
-            }
-        });
-        None
-    }
-
     /// `request` under the server's call timeout, not counting the time the owner takes to
     /// answer a question the server asked: a budget that runs out while one is
     /// waiting starts again. `None` is a request that ran out of time.
@@ -1176,6 +1133,7 @@ pub(crate) struct Connections {
     servers: BTreeMap<String, Arc<Server>>,
     pid_dir: Option<PathBuf>,
     elicitation: Arc<ElicitationBridge>,
+    place: Arc<Place>,
     cwd: OnceLock<PathBuf>,
     /// Where `cwd` falls back to when no session started it.
     fallback: Mutex<Option<PathBuf>>,
@@ -1187,7 +1145,7 @@ impl Connections {
         secrets: &SecretsHandle,
         starter: Arc<dyn Starter>,
     ) -> Self {
-        Self::asking(resolved, secrets, starter, Arc::default())
+        Self::asking(resolved, secrets, starter, Arc::default(), Arc::default())
     }
 
     /// The connections of a session after `before`, its connections until now: they start in
@@ -1201,7 +1159,8 @@ impl Connections {
         starter: Arc<dyn Starter>,
     ) -> Self {
         let elicitation = Arc::clone(&before.elicitation);
-        let mut after = Self::asking(resolved, secrets, starter, elicitation);
+        let place = Arc::clone(&before.place);
+        let mut after = Self::asking(resolved, secrets, starter, elicitation, place);
         after.cwd.clone_from(&before.cwd);
         let fallback = before
             .fallback
@@ -1223,6 +1182,7 @@ impl Connections {
         secrets: &SecretsHandle,
         starter: Arc<dyn Starter>,
         elicitation: Arc<ElicitationBridge>,
+        place: Arc<Place>,
     ) -> Self {
         let given = resolved.given;
         let project_root = resolved.project_root;
@@ -1241,7 +1201,8 @@ impl Connections {
                     .with_lock_dir(lock_dir.clone())
                     .with_pid_dir(pid_dir.clone())
                     .with_cache_dir(cache_dir.as_deref())
-                    .with_elicitation(Arc::clone(&elicitation));
+                    .with_elicitation(Arc::clone(&elicitation))
+                    .with_place(Arc::clone(&place));
                 (name, Arc::new(server))
             })
             .collect();
@@ -1249,6 +1210,7 @@ impl Connections {
             servers,
             pid_dir,
             elicitation,
+            place,
             cwd: OnceLock::new(),
             fallback: Mutex::new(None),
         }
@@ -1306,6 +1268,11 @@ impl Connections {
     /// Record the directory the session runs in, where stdio servers start.
     pub(crate) fn set_cwd(&self, cwd: &Path) {
         let _ = self.cwd.set(cwd.to_path_buf());
+    }
+
+    /// Say what the servers of a project run in, whenever one starts.
+    pub(crate) fn confine(&self, now: impl Fn() -> Option<Confinement> + Send + Sync + 'static) {
+        self.place.set(Arc::new(now));
     }
 
     /// The directory servers start in, once something has settled it. A check that

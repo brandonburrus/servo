@@ -378,7 +378,8 @@ impl View<'_> {
                 .and_then(Pager::question)
                 .is_some_and(crate::browser::Question::consents)
             || self.sessions.is_some_and(|screen| {
-                screen.mode() == crate::sessions::Mode::Confirm
+                use crate::sessions::Mode;
+                matches!(screen.mode(), Mode::Confirm | Mode::Delete)
                     || screen.preview().is_some_and(asks)
             })
     }
@@ -785,6 +786,9 @@ pub(crate) struct Settled {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hit {
     Item(Spot),
+    /// What a reply says. It is of that item, and has nothing to open: only the thought
+    /// over it does.
+    Words(Spot),
     /// The message at the top that the rows under it answer.
     Message(usize),
     /// The row that counts what has arrived under the view.
@@ -796,6 +800,16 @@ pub(crate) enum Hit {
     },
 }
 
+impl Hit {
+    /// The item that the row is of.
+    fn item(self) -> Option<Spot> {
+        match self {
+            Self::Item(item) | Self::Words(item) => Some(item),
+            Self::Message(_) | Self::Newest | Self::Code { .. } => None,
+        }
+    }
+}
+
 /// Where the transcript was drawn, and what each of its rows holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Hits {
@@ -805,6 +819,11 @@ pub(crate) struct Hits {
 }
 
 impl Hits {
+    /// The item that a row of the transcript is of.
+    fn item(&self, row: usize) -> Option<Spot> {
+        self.rows.get(row).copied().flatten()?.item()
+    }
+
     /// Where `hit` is on the screen.
     pub(crate) fn areas(&self, hit: Hit) -> Vec<Rect> {
         if let Hit::Code { .. } = hit {
@@ -2106,6 +2125,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 hint(KeyAction::SessionsNew, "New"),
                 hint(KeyAction::SessionsPreview, "Preview").filter(|_| any),
                 hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
+                hint(KeyAction::SessionsDelete, "Delete").filter(|_| screen.can_delete()),
                 hint(KeyAction::SessionsMore, "More"),
             ],
             Mode::Search(hit) => vec![
@@ -2126,6 +2146,11 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 hint(KeyAction::SessionsOpen, "Stop"),
                 hint(KeyAction::SessionsClose, "Keep"),
             ],
+            Mode::Delete => vec![
+                hint(KeyAction::SessionsOpen, "Delete"),
+                hint(KeyAction::SessionsClose, "Keep"),
+            ],
+            Mode::Reading => vec![hint(KeyAction::SessionsClose, "Back")],
             Mode::Preview(foot) => preview_hints(keys, screen, foot),
             // The box says which keys it answers to.
             Mode::More => Vec::new(),
@@ -2721,8 +2746,8 @@ struct Window<'a> {
 
 /// What the rows drawn hold besides themselves.
 struct Drawn {
-    /// The item each row is of.
-    spots: Vec<Option<Spot>>,
+    /// What each row is of.
+    rows: Vec<Option<Hit>>,
     /// The first row in the window and the height of the unit whose reply is
     /// running, when the window holds where it starts.
     running: Option<(usize, usize)>,
@@ -2737,7 +2762,7 @@ fn window_rows(
 ) -> Drawn {
     let &Window { view, top, content } = window;
     let mut running = None;
-    let mut spots = Vec::with_capacity(content);
+    let mut rows = Vec::with_capacity(content);
     // While something is looked for it is marked wherever it is.
     let finds = view.browse.is_some_and(|browse| browse.find.is_some());
     // A frozen snapshot is the transcript as the reader left it: the live turn's
@@ -2762,13 +2787,7 @@ fn window_rows(
         let to = block.len().min(skip + content - used);
         let shown = visible.len();
         visible.extend(block[from..to].iter().cloned());
-        spots.extend((from..to).map(|row| {
-            let stop = block
-                .stops
-                .iter()
-                .find(|stop| (stop.from..stop.to).contains(&row));
-            stop.map(|stop| stop.item)
-        }));
+        rows.extend((from..to).map(|row| block.hit(row)));
         if let Some(aimed) = view.aimed
             && (finds
                 || (sheet.start(index).is_some_and(|start| start <= aimed.block)
@@ -2796,7 +2815,7 @@ fn window_rows(
     if index == sheet.len() && used < content {
         visible.push(Line::default());
     }
-    Drawn { spots, running }
+    Drawn { rows, running }
 }
 
 /// The reply that is being written, or was last, with how many rows its words take.
@@ -2968,17 +2987,17 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         visible.push(row.map_or_else(|| marker_row(view, at_first, width), |(row, _)| row));
     }
     let window = Window { view, top, content };
-    let Drawn { spots, running } = window_rows(&mut visible, &mut sheet, &window);
+    let Drawn { mut rows, running } = window_rows(&mut visible, &mut sheet, &window);
     turn_spinner(&mut visible, running, usize::from(marker), view.ticks);
+    let spots: Vec<_> = rows.iter().map(|hit| hit.and_then(Hit::item)).collect();
     let stood = view.spot.and_then(|at| stood(&mut sheet, top, at, &spots));
-    let mut rows: Vec<Option<Hit>> = spots.iter().map(|spot| spot.map(Hit::Item)).collect();
     if marker {
         // The heading of what is read stays over it, in the place of the message.
-        if let Some((stood, Some(heading))) = &stood
+        if let Some((_, Some((heading, hit)))) = &stood
             && let Some(row) = visible.first_mut()
         {
             *row = heading.clone();
-            message = Some(Hit::Item(stood.item));
+            message = *hit;
         }
         rows.insert(0, message);
     }
@@ -3037,7 +3056,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     cache.borrow_mut().fade = fade;
     if let Some((stood, _)) = &stood {
         draw_cursor(frame, area, view.palette, |row| {
-            hits.rows.get(row).copied().flatten() == Some(Hit::Item(stood.item))
+            hits.item(row) == Some(stood.item)
         });
     }
     if let (Some(flash), Some(page), Some(Color::Rgb(r, g, b))) =
@@ -3046,7 +3065,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         let buffer = frame.buffer_mut();
         match flash.lit {
             Lit::Item(item) => flash.paint(buffer, area, page, (r, g, b), |row| {
-                hits.rows.get(row).copied().flatten() == Some(Hit::Item(item))
+                hits.item(row) == Some(item)
             }),
             Lit::Code { block, tag } => {
                 for label in hits.areas(Hit::Code { block, tag }) {
@@ -3095,8 +3114,11 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     }
 }
 
-/// The item the cursor is on, of those in the window, and its first row when that is above
-/// the window.
+/// The first row of an item, and what that row is of.
+type Heading = (Line<'static>, Option<Hit>);
+
+/// The item the cursor is on, of those in the window, and its first row, with what that is
+/// of, when it is above the window.
 ///
 /// One that is out of view gives the cursor to the nearest one in it, so that a person who
 /// scrolled goes on from where they are.
@@ -3105,7 +3127,7 @@ fn stood(
     top: Pos,
     at: Spot,
     spots: &[Option<Spot>],
-) -> Option<(Stood, Option<Line<'static>>)> {
+) -> Option<(Stood, Option<Heading>)> {
     let shown = || spots.iter().flatten().copied();
     let item = shown()
         .find(|spot| *spot == at)
@@ -3119,7 +3141,10 @@ fn stood(
         false => 0,
     };
     let heading = (above > 0)
-        .then(|| sheet.shown(from.unit).get(from.row).cloned())
+        .then(|| {
+            let laid = sheet.shown(from.unit);
+            Some((laid.get(from.row)?.clone(), laid.hit(from.row)))
+        })
         .flatten();
     let below = height.saturating_sub(seen + above);
     Some((Stood { item, above, below }, heading))
@@ -3133,7 +3158,8 @@ fn codes_in(visible: &mut [Line<'static>], area: Rect, rows: &[Option<Hit>]) -> 
         for span in &mut line.spans {
             let width = span.width();
             if let Some(tag) = crate::markdown::take_tag(span)
-                && let Some(Some(Hit::Item(Spot::Block(block)))) = rows.get(row)
+                && let Some(Spot::Block(block)) =
+                    rows.get(row).copied().flatten().and_then(Hit::item)
             {
                 // With the space on each side of it, which is little to aim at without.
                 let label = Rect {
@@ -3142,7 +3168,7 @@ fn codes_in(visible: &mut [Line<'static>], area: Rect, rows: &[Option<Hit>]) -> 
                     width: width as u16 + 2,
                     height: 1,
                 };
-                let hit = Hit::Code { block: *block, tag };
+                let hit = Hit::Code { block, tag };
                 codes.push((label.intersection(area), hit));
             }
             x += width;
@@ -3773,6 +3799,7 @@ fn group_summary_text(
         rest.background_jobs,
         rest.skills,
         rest.mcp_calls,
+        rest.web_pages,
         rest.agents_started,
         rest.agents_completed,
     ];
@@ -3835,6 +3862,9 @@ fn summary_text(summary: Summary, hide_timers: bool) -> String {
     parts.extend(thought);
     parts.extend(
         how_many(summary.commands, "command", "commands").map(|said| format!("ran {said}")),
+    );
+    parts.extend(
+        how_many(summary.web_pages, "web page", "web pages").map(|said| format!("read {said}")),
     );
     parts.extend(
         how_many(summary.background_jobs, "background job", "background jobs")
@@ -6823,6 +6853,11 @@ fn workflow_plan(
     chrome: crate::markdown::Chrome,
 ) -> Option<Vec<Line<'static>>> {
     let down = source.replacen("flowchart LR", "flowchart TB", 1);
+    // A command, whose shape has the tone of an agent elsewhere.
+    let chrome = crate::markdown::Chrome {
+        agent: chrome.accent,
+        ..chrome
+    };
     let drawn = [source, &down]
         .into_iter()
         .find_map(|source| crate::markdown::diagram(source, width, chrome))?;
@@ -6888,7 +6923,7 @@ fn workflow_lines(out: &mut Vec<Line<'static>>, news: &WorkflowNews, width: usiz
             Ordering::Greater => gutter("", ink.dim),
         };
         let style = match news {
-            WorkflowNews::Checked { .. } => ink.prose,
+            WorkflowNews::Checked { .. } | WorkflowNews::Answered { .. } => ink.prose,
             _ => ink.dim,
         };
         line.push(Span::styled(text, style));

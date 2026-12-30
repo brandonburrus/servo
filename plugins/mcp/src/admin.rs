@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use rmcp::model::Tool;
 use serde_json::Value;
-use servo_agent_sdk::{ConfigScope, SecretsHandle, SettingChange, SettingEdit};
+use servo_agent_sdk::{ConfigScope, Confinement, SecretsHandle, SettingChange, SettingEdit};
 use url::Url;
 
 use crate::config::{Resolved, ServerDef, Transport};
@@ -101,9 +101,16 @@ impl ToolInfo {
 /// Every server in effect, connected to and reported, then the definitions that lost.
 ///
 /// Servers are probed together, each with a 10-second limit, and closed again before
-/// this returns: a listing does not leave programs running.
-pub async fn overview(resolved: &Resolved, secrets: &SecretsHandle, cwd: &Path) -> Vec<Row> {
+/// this returns: a listing does not leave programs running. Those of a project run in
+/// `confinement`.
+pub async fn overview(
+    resolved: &Resolved,
+    secrets: &SecretsHandle,
+    cwd: &Path,
+    confinement: Option<Confinement>,
+) -> Vec<Row> {
     let connections = Connections::new(resolved.clone(), secrets, Arc::new(Transports));
+    connections.confine(move || confinement.clone());
     let rows = rows(&connections, resolved, cwd).await;
     connections.shutdown().await;
     rows
@@ -174,15 +181,17 @@ fn shadow_rank(row: &Row) -> u8 {
     u8::from(matches!(row.status, RowStatus::Shadowed { .. }))
 }
 
-/// The tools of the server called `name`.
+/// The tools of the server called `name`. One of a project runs in `confinement`.
 pub async fn tools(
     resolved: &Resolved,
     name: &str,
     secrets: &SecretsHandle,
     cwd: &Path,
+    confinement: Option<Confinement>,
 ) -> Result<Vec<ToolInfo>, McpError> {
     in_use(resolved, name)?;
     let connections = Connections::new(resolved.clone(), secrets, Arc::new(Transports));
+    connections.confine(move || confinement.clone());
     let server = connections.get(name).expect("the server was just found");
     let listed = server.tools(cwd).await;
     connections.shutdown().await;

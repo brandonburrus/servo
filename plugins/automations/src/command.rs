@@ -94,6 +94,10 @@ Settings:
                for a model without a known price tokens and day_tokens
   missed       once (default) or skip, for times when the computer was off
   tell         always, problems (default), or never
+  workflow     a workflow that each run starts, in place of the task: there is no text below
+               the settings then, and goes_to stays new
+  inputs       what the workflow gets, as { name: value }. {{item.title}}, {{item.text}},
+               {{item.url}}, and {{item.id}} in a value stand for what was found
 
 A time that the user gave without AM or PM, such as \"at 5\": look at the time now with
 `date`, and take the reading that fits the task and their day. For one time that is the

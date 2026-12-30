@@ -215,8 +215,8 @@ fn an_agent_is_prompted_with_its_instructions_and_what_it_is() {
                     .unwrap_or_else(|| panic!("{text}: {prompt}"))
             };
             assert!(at("You are servo") < at("Report only what you can prove."));
-            assert!(at("Report only what you can prove.") < at("Run `<name> --help`"));
-            assert!(at("Run `<name> --help`") < at("Your last message is your answer"));
+            assert!(at("Report only what you can prove.") < at("run `<name> --help`"));
+            assert!(at("run `<name> --help`") < at("Your last message is your answer"));
             assert_eq!(commands, ["context", "job", "wake"]);
             assert_eq!(notes, Vec::<String>::new());
         },
@@ -355,6 +355,7 @@ fn a_copy_has_the_parents_messages_and_its_prompt_byte_for_byte() {
             });
             for (msg, text) in [("msg_1", "the plan is to split"), ("msg_2", "go on then")] {
                 emitter.commit(CommittedPayload::UserMessage {
+                    keyed: Vec::new(),
                     typed: None,
                     msg_id: servo_agent_sdk::MsgId::from(msg),
                     content: vec![servo_agent_sdk::ContentPart::Text {
@@ -869,6 +870,7 @@ fn a_fork_resumes_on_its_sources_commands_and_a_child_is_not_forked() {
     let root = Emitter::resume_from(open.sink(Arc::new(DiscardEvents)), 2);
     let turn = servo_agent_sdk::TurnId::from("turn_1");
     root.commit(CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: servo_agent_sdk::MsgId::from("msg_1"),
         content: vec![servo_agent_sdk::ContentPart::Text {

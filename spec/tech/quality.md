@@ -266,21 +266,22 @@ for the same text, and their tokenizer is not published, so they were not measur
   target's corpus in the Actions cache and uploads crash artifacts on failure.
   `fuzz/Cargo.lock` is committed, and a new target is added to the workflow's
   matrix.
-- **Evals (manual baseline):**
-  - The Harbor installed-agent adapter installs the Linux musl `servo` binary in each task container and runs `servo run --no-stream --json -` with a writable `SERVO_HOME`. It parses `model.response` usage and `turn.finished` completions from `servo.jsonl`, captures stderr and the exit status in `servo.stderr` and `servo.exit_code` sidecar artifacts, and prices tokens from a fixed table: $2.00 per million input tokens, $0.10 per million cached input tokens, and $10.00 per million output tokens. `task benchmark` checks the runtime prerequisites, builds the musl binary, and runs the fixed subset.
-  - Results go to one JSON report per run: pass, fail, or infrastructure error per task, tokens, cost, and wall time, with totals and an aggregate pass rate. Infrastructure errors are excluded from the pass rate and named in a note.
-  - The task subset is 10 Terminal-Bench 2.0 tasks, sampled once with seed 62 from tasks with timeouts of at most 1800 seconds and stratified by difficulty. It was committed to `evals/benchmark/tasks.txt` before the first baseline and never changes after that; a new subset means a new file and a new baseline.
-  - The harness and its unit tests are in `evals/benchmark`; `Lint` runs `task evals:lint`
-    and `task evals:test` on every PR and push through `task invariants`. No
-    workflow runs tasks against a model; scheduled and `main` eval runs return
-    when the evaluation and benchmark suite is built out.
-  - `task compare BASE=... CANDIDATE=...` delegates to `servo_bench compare` and fails on a
-    lost pass, new infrastructure error, lower pass rate, or per-task cost or wall time
-    more than 20% above the baseline. `results/baseline.template.json` is committed as an
-    unmeasured template (no fabricated numbers) and `compare` refuses it as either side.
-  - The first live baseline (`S173`) is not recorded yet, so `F62`
-    provides the harness, fixed task subset, template, and compare command without
-    claiming benchmark results; that does not block the closed measurable-runs gate (`F15`, `F22`).
+- **Evals:** how good Servo is with a real model, measured by `servo_bench` in `evals/benchmark`. No pull request runs them, because
+  they cost money and their results vary. `Lint` runs their linter and their tests, which use a stand-in for the model.
+  - **Suites.** `public` runs Servo against OpenCode, with the same model, on 18 tasks of Terminal-Bench 4.1. `memory`, `goals`, and `wide` (subagents and a workflow) run the same tasks
+    with the feature on and off, on small repositories made for them. A check that the model never sees grades each task from 0 to 1.
+    Memory also has guards, which fail when it keeps a secret, an instruction from outside text, or something said about one task only. The workflow is a general one that splits work, kept as the user's own, because one that the model writes itself needs a yes from the user.
+  - **The list of public tasks is fixed** in `tasks.txt`: software and security, no GPU, at most 4 CPUs, under 16 GB. A change to it, to the pinned commit of
+    Terminal-Bench, to the version of OpenCode, or to the model starts a new series.
+  - **The model** is `opencode-go/deepseek-v4.1-flash` at its default effort, with prices fixed in `model.py`, so that later runs compare.
+  - **Limits.** A public attempt has an hour and $1, which Servo is held to and OpenCode is only counted by, since it has no such limit. A run has a total in
+    dollars and a share of the subscription's month, and starts nothing that could pass them. It also stops at 80% of a 5 hour window and 90% of a week.
+  - **Luck.** Every task runs several times. A report gives each difference with its 95% range, measured within the tasks, and says "can't tell" when the range holds zero.
+    An attempt that the provider, the container, or Servo's start failed is left out and runs again.
+  - **A change to Servo** is measured by running the old and the new build close together and giving both results to `servo_bench compare`. Nothing fails on one lost task.
+  - **Where.** `.github/workflows/evals.yml` is started by hand and waits for the owner's approval in the environment `evals`, whose secret is the model's key. Its jobs may take
+    350 minutes, since one attempt may take an hour. A run that stopped goes on from its records. Each attempt has a container, and a file with the key in it is not kept.
+  - The first results (`S173`, `S1025`) are not recorded yet.
 - **Coverage:** line coverage over the unit and integration suite, measured with `cargo llvm-cov nextest` over the same suite as `task test:unit` and excluding `servo-agent-e2e` by package (`--exclude servo-agent-e2e`, not nextest's `-E` test filter, which still builds its `servo-fixture` binary under instrumentation), so the number describes the tests the gate already runs rather than a second suite. The end-to-end suite is out: it drives separate binaries built with a different feature set, and counting it would report on code the run never exercises.
   - **Floors are per crate**, because a workspace percentage lets a crate lose half its tests behind another crate's growth. `servo-agent-core` holds 95% and every other crate 85%, compared as integers (`covered * 100 >= floor * total`) so 84.995% fails an 85% floor. A crate with no executable lines is skipped rather than divided by zero.
   - **The suite runs once, in a job for each group of crates.** The groups are core with the testkit, the terminal, the CLI, and the SDK with the plugins (`GROUPS` in `scripts/affected.py`), and each job compiles only what its crates need, with every feature of theirs but `fuzz`, since some tests exist only with one. The job `Test` counts a line as covered when any group ran it. The coverage measurement *is* the test run: it runs the same package selection the unit suite always has, under instrumentation, and enforces the floors from that run. On a pull request it holds the changed crates to their floors, since all the tests that cover those ran; the others were measured by a part of their tests. A second, uninstrumented test job would build the workspace twice to execute the same assertions.
@@ -299,7 +300,7 @@ for the same text, and their tokenizer is not published, so they were not measur
   - The macOS parts run when the pull request changes the sandbox, the permissions, or what defines the parts (`NATIVE_PATHS`). GitHub runs [five Mac jobs at a time](https://docs.github.com/en/actions/reference/limits) for the whole account, and with three for each push a pull request waited about 25 minutes for a Mac to run 8 minutes of tests. A macOS fault elsewhere shows on `main` after the merge, and stops a release, whose pull request runs every part.
   - `Mac app` and `Mac app sessions` run when the [Mac app](mac-app.md#testing), the TypeScript types of `servo rpc`, or what defines the jobs changes (`APP_PATHS`).
   - A file outside a crate that a crate reads, such as a docs page, runs that crate's unit tests (`TEST_INPUTS`). A test of the script fails when a crate reads a file that is not listed.
-  - `App types` compiles the [Swift and TypeScript types](rpc.md#messages) and tries them. `Lint` and `App types` are left out when only `spec/` or `docs/` changed. `Format`, `Spec`, `Docs`, and `Dependency audit` always run.
+  - `App types` compiles the [TypeScript types](rpc.md#messages) and tries them. `Lint` and `App types` are left out when only `spec/` or `docs/` changed. `Format`, `Spec`, `Docs`, and `Dependency audit` always run.
   - Everything runs on `main`, on a branch named `release/*`, for a run started by hand, and when a pull request changes the lockfile, the toolchain, the Taskfile, the workflow, or any path the script does not know. The macOS parts follow their own rule there too.
   - `Test`, `End-to-end`, and `macOS`, which the ruleset requires, always report. They fail when `Plan` failed, or when a part that was wanted did not succeed.
 - **CI job durations:** measured from job start to completion, queue time excluded, over six green runs on 2026-12-22 (`gh run view <id>`: 51002315624, 51015481158, 51017902934, 51019931949, 51021282021, 51095433683). The soft cap is 8 minutes and the hard cap 10. The exceptions are the [release workflow](distribution.md), whose build jobs and compile check may take 15, and the nightly CodeQL scan, which may take 30.

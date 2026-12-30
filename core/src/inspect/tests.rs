@@ -15,6 +15,7 @@ fn committed(seq: u64, payload: CommittedPayload) -> Event {
 
 fn user(msg_id: &str, text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from(msg_id),
         content: vec![ContentPart::Text {
@@ -204,6 +205,7 @@ fn a_permission_belongs_to_the_message_that_made_the_call() {
         shell: None,
     };
     let answered = |id: &str| CommittedPayload::PermissionResolved {
+        keyed: Vec::new(),
         permission_id: PermissionId::from(id),
         answer: servo_agent_sdk::PermissionDecision::Once,
         by: ApprovalBy::User,
@@ -431,6 +433,7 @@ fn reasoning_is_counted_as_the_last_request_sent_it() {
         reply
     };
     let asking = |api: &str, echo| CommittedPayload::ModelRequest {
+        shared_prompt: None,
         turn_id: TurnId::from("turn_1"),
         req_id: ReqId::from("req_1"),
         attempt: 1,
@@ -660,6 +663,7 @@ fn damage_names_the_first_few_lines_and_counts_the_rest() {
 #[test]
 fn a_steered_message_is_listed_where_the_log_put_it() {
     let steered = CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from("msg_3"),
         content: vec![ContentPart::Text {

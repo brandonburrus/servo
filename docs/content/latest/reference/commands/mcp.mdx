@@ -176,8 +176,8 @@ only that reference.
 Writing to a project needs the project to be trusted. In an untrusted project
 the command exits 2 with a hint to run
 [`servo trust grant`](/reference/commands/trust/), and nothing is written.
-Granting trust to a project that defines servers lets their programs run on the
-host, outside the sandbox.
+A project's servers run in the
+[sandbox](/reference/built-in-plugins/mcp/#containment), once you approve them.
 
 A project entry is not approved by writing it. The command prints where the entry went
 and that the server starts with the next session, or after `/reload` in a running one,
@@ -253,8 +253,8 @@ the command, arguments, environment, working directory, URL, insecure flag, head
 OAuth settings, or description invalidates it and the server must be approved again.
 
 Approval covers one server, not every server in the project, and it is consulted only
-while the project is trusted for its current content. It prints that the server starts
-with the next session or after `/reload`. A linked worktree that [inherits the
+while the project is trusted for its current content. It prints the definition you approved, and
+that the server starts with the next session or after `/reload`. A linked worktree that [inherits the
 checkout's trust](/reference/commands/trust/#worktrees) has the checkout's approvals
 too.
 
@@ -294,8 +294,8 @@ and lists the names that are defined.
 Under a bash tool call (`SERVO_BASH`), `servo mcp add`, `add-json`, `rm`,
 `login`, `logout`, `approve`, `enable`, and `disable` and their help pages are refused with exit 2 and left out of
 `servo mcp --help` and the root help, which offers `mcp` for listing only.
-Adding or approving a server can run a program on the host outside the sandbox,
-and a login is interactive, so only a person does these. `servo mcp ls` and
+Adding a server can run a program on the host outside the sandbox, approving one is
+your decision, and a login is interactive, so only a person does these. `servo mcp ls` and
 `servo mcp tools` stay available.
 
 ## Exit codes

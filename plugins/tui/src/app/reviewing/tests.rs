@@ -84,6 +84,7 @@ fn a_flagged_command_the_person_refused_is_theirs() {
         "{screen}"
     );
     app.apply(event(CommittedPayload::PermissionResolved {
+        keyed: Vec::new(),
         permission_id: "perm_1".into(),
         answer: PermissionDecision::Deny,
         by: ApprovalBy::User,

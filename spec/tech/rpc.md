@@ -28,7 +28,7 @@ The owner approved the command, its methods, and the form of a block, as below. 
 
 ## What is built
 
-All of this page, unless a line says otherwise. Swift and TypeScript types are generated from it. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
+All of this page, unless a line says otherwise. TypeScript types are generated from it. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
 `sdk/src/protocol/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`.
 
 ## The process
@@ -82,25 +82,25 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 - **`leave` and `stop` are not passed on.** They are `sessions.close` and `sessions.stop`.
 - **An error** has the envelope of the session connection. Its `code` is one of that session's, or
   `not_open`, `too_many`, `needs_changed`, `not_available`, `not_found`, `denied`, `untrusted`, `changed`, `busy`, or `exists`.
-- **The types for other languages are generated** from the schemas that the SDK's tests hold to the code:
-  a Swift package in `clients/swift` and one TypeScript file in `clients/typescript`. `task app:types` writes both with
-  `scripts/app-types.py`, and `Lint` fails when they are stale. The schemas say which side sends each method. An event, a block,
-  or any other form is named after its own type and the word that tells it apart, such as `BlockTurnEnd`, and `Servo.Block.Content.turnEnd` in Swift.
-- **What is newer than an app is kept, not refused**: a word, a form, or a method that it doesn't know. In Swift that is the case
-  `newer`, with what was sent. TypeScript has no value for it, so a `switch` needs a `default`. An app ignores a new field. A block of a new kind still has its `text`.
-- **An answer is read once.** It doesn't say what it answers, so in Swift the app gives the decoder the type that belongs to each number (`ReplyTypes`).
+- **The types for TypeScript are generated** from the schemas that the SDK's tests hold to the code, into one file of the
+  [Mac app](mac-app.md), `app/page/src/servo-protocol.ts`. `task app:types` writes it with
+  `scripts/app-types.py`, and `Lint` fails when it is stale. The schemas say which side sends each method. An event, a block,
+  or any other form is named after its own type and the word that tells it apart, such as `BlockTurnEnd`.
+- **An app does not refuse what is newer than it**: a word, a form, or a method that it doesn't know. The types have
+  no value for it, so a `switch` needs a `default`. An app ignores a new field. A block of a new kind still has its `text`.
 
 ### About sessions
 
 | Method | Params | Answer |
 |---|---|---|
-| `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, `archived`, `kept`, `ended`, what its work came to until the owner has seen it, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due, and `attended`, whether any surface has it in view |
+| `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, `archived`, `kept`, `ended`, what its work came to until the owner has seen it, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due while no surface had it in view, and `attended`, whether any surface has it in view |
 | `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | `blocks`, `older`, and `newer`, as [below](#the-conversation-as-blocks), from the log of the session. It starts no host, asks no trust, and runs nothing. What the log of a session that nobody has open leaves unfinished is shown as stopped |
 | `sessions.blob` | `id`, `blob`, `offset?` | A part of a file that was sent in the session, as `blob.read` answers it, from the store. It starts no host |
-| `sessions.open` | `id`, or `new` {`cwd` or `chat: true`, `model?`, `effort?`, `mode?`, `worktree?`, `base?`}, `as?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
+| `sessions.open` | `id`, or `new` {`cwd` or `chat: true`, `model?`, `effort?`, `mode?`, `worktree?`, `base?`}, `as?`, `browser?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
 | `folders.list` | `path?` | The `folders` inside one, at most 1,000, and which are repositories. Without a path, the listed projects and the home folder. It lists no files, no hidden folders, and nothing in a folder that may not be read. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
+| `sessions.tell` | `on` | `{}`. While it is on, and until this process ends, the app tells the owner what running sessions want of them, and [hosts show no notification of the system](detached-sessions.md#while-nobody-is-attached). `event` of `sessions.watch` has what to tell |
 | `sessions.close` | `handle`, `end?` | `{}`. Leaves it running, as `/detach` does. With `end`, it ends when no other surface has it open, and otherwise only its turn is interrupted |
 | `sessions.stop` | `id` | `{}` |
 | `sessions.search` | `text`, `project?`, `since?`, `limit?` (50) | `sessions`, each with its row as `session`, its `matches`, and how many `more`, and the `skipped`. Another search ends the one before, which answers what it found with `cut: true` |
@@ -190,7 +190,7 @@ A workspace is such a `root` with what the owner calls it.
 | Method | Params | Answer |
 |---|---|---|
 | `workspaces.list` | none | Each project of a stored session, and each that was named or made, the last used first: `root`, `name`, `icon`, `color`, `trusted`, and `missing` when the folder is gone. `warnings` says why the names could not be read |
-| `workspaces.set` | `root`, and `name?`, `icon?`, `color?`, `hidden?`. An empty string goes back to the default, and what is left out stays | `{}` |
+| `workspaces.set` | `root`, and `name?`, `icon?`, `color?`, `hidden?`. An empty string goes back to the default, and what is left out stays. The project is one of the list, or a folder that this connection opened with `folders.open` | `{}` |
 | `workspaces.create` | `path`, `name?`, and `git` | `root` |
 
 - **`trusted` says that the main checkout has a grant**, not that nothing changed there since, which would take a walk
@@ -234,7 +234,7 @@ because nothing of the project runs or reaches a model.
 | `folders.open` | `path`, which the owner chose in the app | `root`, good for the calls below in this process |
 | `folders.trust` | `path`, and the owner's `answer` to what the call before asked | `needs`, as [`sessions.open`](#about-sessions) has it for `trust`. Without it, a session there does not ask. It opens none, so the [first start](mac-app.md#how-it-looks-and-moves) can ask before there is a model |
 | `files.list` | `root`, `path?`, `after?` | One folder's `entries`, at most 1,000, folders first, and `more`. Each has `name`, `kind` (`file`, `folder`, or `link`), `bytes`, and `ignored` or `denied` when it is. `after` is the name that the last page ended with |
-| `files.find` | `root`, `text` | At most 100 `paths` that match, best first, without hidden and ignored ones |
+| `files.find` | `root`, `text`, `by_name?`, `ignored?` | At most 100 `paths` that match, best first, without hidden and ignored ones. With `by_name` they are files alone, hidden ones too, and a match in the name comes before one in the folders. With `ignored` what git ignores comes after the rest, and is named in `ignored` again |
 | `files.attach` | `folder`, `path` | A file for a message, as `name`, `path`, and the `content` that `files.read` has. The path is absolute, begins with `~/`, or starts at `folder`, where the session works or would. It answers for any file that its owner names, since the app is theirs, but not for one that [may not be read](terminal-attachments.md#which-paths-may-be-read), and it opens nothing else to the app. A text from outside the folder goes with a message as [lines](terminal-attachments.md#lines-of-a-file), because a session reads none from there. `path` is from the folder on when the file is in it |
 | `files.read` | `root`, `path` | `kind` and `bytes`. For a `text`, UTF-8 of at most 4 MiB, also `text`, `lines`, and `sha256`. For a `picture` of at most 32 MiB, `data_b64`, `media_type`, and `sha256`. Else it is `large` or `other` |
 | `files.write` | `root`, `path`, `text` of at most 4 MiB, `sha256?` | Saves what the owner edited and answers its new `sha256`. The one given is that of the text that was edited: when the file has another by now, it stays as it is and the answer is `changed`. Without one there may be no file yet. The whole text takes the place of the file at once, with the same permissions |
@@ -305,6 +305,17 @@ refuses these calls from a page, so a phone that is signed in cannot turn on thi
   can start a sign-in in Servo's name.
 - **No sign-in without a place for it.** `github.sign_in` looks at the secret store first, and is refused with `not_available` and the reason.
 - **No token is in an answer, an event, or a log.**
+
+### The browser
+
+For an app that has a [browser](browser.md#how-it-is-held-to-this), whose requests all go through a proxy in this process.
+
+| Method | Takes | Answers |
+|---|---|---|
+| `browser.proxy` | A profile: `project`, or a `server` of a `session`, such as `localhost:5173`. What it may reach: `allow`, `deny`, and the `ports` of the session's jobs, each with its `pid`. `address?`, where an earlier process had the proxy | The name of the `profile`, the `address` of the proxy, which is the same for all, and the `password` by which it knows the profile |
+
+A second call for a profile takes the place of the first, and its password stays. `browser.refused` says that a page of a `profile` was kept
+from a `site`, and `why`: `not_allowed`, `denied`, `nearby`, `not_the_job`, or `chromium`. It comes once for each site, until what the profile may reach changes.
 
 ### About agents
 
@@ -445,6 +456,7 @@ shows the same conversation.
   has ended is read from its log. `session.agent.closed` says that nothing more changes, right after the answer for one that has
   ended. Its blocks can be read until the app closes them, and it is opened again when it is put back to work.
   A `user` block there is its task or a message to it, from the session that started it or from the owner.
+  `session.output.read` takes the `agent` too, since `saved` is an event of that agent's log.
 - **A change to an agent's blocks has a notification of its own**, since a block of the session can name an `agent` itself.
 - **A change to a block that a client has not loaded is ignored** by the client: its `order` is
   before the oldest it has. The block arrives as it is then when the client pages back.
@@ -480,17 +492,17 @@ shows the same conversation.
 | `excerpts?` in `send` and `steer` | [Lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
 | `servers.give` | `servers`, the MCP servers of this client, in place of the ones given before. The answer has `waits` when a turn has to end first, and what came of each: its `command`, or why it is left out |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
+| `jobs.list`, `jobs.log`, `jobs.stop` | The commands that run in the background, the end of what one printed, and an end to it. The terminal has `/jobs` for the same, which is a page and shows a job and its log apart |
 | `warnings` in the answer to `open` | What startup had to say. `sessions.open` gives the same ones for a session that it starts, so an app shows them once |
 
-`output.read`, `blob.read`, `present`, `send_id`, `servers.give`, `turn.retry`, `permission.covers`, answers in the owner's own words, `excerpts`, `budget.set`, and `warnings` are built. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
+`output.read`, `blob.read`, `present`, `send_id`, `servers.give`, `turn.retry`, `permission.covers`, answers in the owner's own words, `excerpts`, `budget.set`, `jobs.*`, and `warnings` are built. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
 what changed and what it cost, and `ui.progress` says how far something is.
 
 A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`,
 `ui.page`, `ui.aside`, `ui.switch`, `ui.submit`, and `ui.progress`.
 
 The [canvases](canvases.md#how-it-fits-together) add calls of their own to the session connection, a block of the kind
-`canvas`, and for the [browser](browser.md#how-it-is-held-to-this) `wants` in the rows of `sessions.watch` and
-`browser.proxy`. They come with `F68` and `F164`.
+`canvas`, and `wants` in the rows of `sessions.watch`. They come with `F68`.
 
 ## Security
 
@@ -522,8 +534,6 @@ The [canvases](canvases.md#how-it-fits-together) add calls of their own to the s
 | `sessions.read` of the newest 200 blocks of 10,000 messages, first time | p95 at most 300 ms | Criterion bench |
 | `sessions.open` of the same session, its host started | p95 at most 600 ms | End-to-end test |
 | Added to each piece of a reply, against the session connection alone | p95 at most 2 ms | Criterion bench |
-| A piece of a reply, read by an app in Swift | p95 at most 200 µs | `task app:speed` |
-| A page of 200 blocks, read by an app in Swift | p95 at most 50 ms | `task app:speed` |
 | Memory with 10 sessions open and no app that lags | At most 60 MB, the hosts left out. A slow app adds up to 8 MiB in all, and past that no host is read | End-to-end test |
 
 Measured so far, with the benches in `core/benches/sessions.rs`: listing stored sessions (`sessions/5k_list`), and reading one.
@@ -533,7 +543,7 @@ process that lists again keeps an index in memory and reads only the sessions wh
 sessions took 132 ms, neither is measured yet.
 
 `servo rpc` answers `hello` about 10 ms after it is started, in a debug build on Linux. A piece of a reply takes 79 µs through it and 63 µs
-without it (`connection/piece_passed_on` and `connection/piece` in `core/benches/connection.rs`), so it adds 16 µs. In Swift 6.2 on Linux, an app reads a piece of a reply in 8 µs and a page of 200 blocks (151 KB) in 5 ms, so JSON is not what an app waits for.
+without it (`connection/piece_passed_on` and `connection/piece` in `core/benches/connection.rs`), so it adds 16 µs.
 The other rows are not measured yet.
 
 ## Testing
@@ -554,7 +564,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 | Pull requests | Each `why`; more than 100 open; one with no checks, 300 files, and a comment on a line that is gone; a number that does not exist; neither call sends a request that writes |
 | Servo | Each method against the command it stands for, with the same result; a key that is in no log |
 | Blocks | Every kind; a fold whose first, middle, and last member fails; a block replaced, loaded and not; the same IDs live, after a resume, and read from the log; a call that is still being written; paging both ways and around a search result, with an agent that started 5,000 messages back; an unknown kind; the recorded sessions through the terminal's own code and through blocks, with the same result |
-| Types | `task app:test`: a sample of every form of every type, full and with only what is required, read and written again in Swift and checked by TypeScript; a recorded conversation (`core/tests/fixtures/app/`) in both; a word, form, field, and method from a newer Servo |
+| Types | `task app:test`: a sample of every form of every type, full and with only what is required, and a recorded conversation (`core/tests/fixtures/app/`), checked by TypeScript |
 | Limits | The 65th session; the 17th call, and an interrupt after it; a line of more than 1 MiB; a slow reader |
 
 ## Decisions

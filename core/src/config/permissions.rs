@@ -10,8 +10,8 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    CommandGlob, ConfigScope, Error, FileRule, PathGlob, PermissionAccess, PermissionMode,
-    PermissionModeSource, PermissionVerdict, ReviewContext,
+    CommandGlob, ConfigScope, Error, FileRule, HostPort, PathGlob, PermissionAccess,
+    PermissionMode, PermissionModeSource, PermissionVerdict, ReviewContext, SiteRule,
 };
 
 use super::extract::{bool_field, located};
@@ -37,6 +37,7 @@ pub(super) fn extract(layers: &[LayerSource]) -> Result<PermissionsConfig, Confi
         files: rules(owner.files()?),
         read_only_commands: owner.read_only_commands()?.unwrap_or(true),
         auto: owner.auto(false)?,
+        sites: rules(owner.sites()?),
         ..PermissionsConfig::default()
     };
     // `-c` is the owner's last word, over a project's as well.
@@ -45,6 +46,7 @@ pub(super) fn extract(layers: &[LayerSource]) -> Result<PermissionsConfig, Confi
         let project = Block::of(&layer.value, &layer.path);
         config.commands.extend(rules(project.commands(true)?));
         config.files.extend(rules(project.files()?));
+        config.sites.extend(rules(project.sites()?));
         config.auto.flag.extend(project.auto(true)?.flag);
         if let Some(mode) = project.mode()?
             && config
@@ -89,6 +91,11 @@ impl PermissionsConfig {
                 self.files.push(file);
             }
         }
+        for site in other.sites {
+            if !site.is_allowed && !self.sites.contains(&site) {
+                self.sites.push(site);
+            }
+        }
         for policy in other.auto.flag {
             if !self.auto.flag.contains(&policy) {
                 self.auto.flag.push(policy);
@@ -111,7 +118,7 @@ impl PermissionsConfig {
     }
 }
 
-/// The `permissions` block of one layer, or of several merged, with the layer
+/// The `permissions` and `browser` blocks of one layer, or of several merged, with the layer
 /// each key came from.
 pub(super) struct Block {
     value: Value,
@@ -135,11 +142,12 @@ impl Block {
     }
 
     fn merge(&mut self, layer: &Value, origins: &Origins) {
-        let Some(permissions) = layer.get("permissions") else {
-            return;
-        };
-        let layer = json!({ "permissions": permissions });
-        files::merge_origins(&mut self.value, layer, &mut self.origins, origins);
+        for block in ["permissions", "browser"] {
+            if let Some(value) = layer.get(block) {
+                let layer = json!({ block: value });
+                files::merge_origins(&mut self.value, layer, &mut self.origins, origins);
+            }
+        }
     }
 
     pub(super) fn mode(&self) -> Result<Option<PermissionMode>, ConfigError> {
@@ -301,6 +309,39 @@ impl Block {
             }
         }
         Ok(files)
+    }
+
+    /// The entries of `browser.sites`, each with the key it is written at.
+    pub(super) fn sites(&self) -> Result<Vec<(KeyPath, SiteRule)>, ConfigError> {
+        let sites = self.value.pointer("/browser/sites");
+        let sites = sites.and_then(Value::as_object).into_iter().flatten();
+        sites
+            .map(|(site, value)| {
+                let key: KeyPath = ["browser", "sites", site].map(str::to_owned).into();
+                let shown = keys::display(&key);
+                if HostPort::parse(site).is_none() {
+                    return Err(located(
+                        &self.origins,
+                        &key,
+                        format!("{shown} does not name a site"),
+                        "name a site such as example.com, *.example.com, or localhost:3000",
+                    ));
+                }
+                let is_allowed = match value.as_str() {
+                    Some("allow") => true,
+                    Some("deny") => false,
+                    _ => {
+                        return Err(located(
+                            &self.origins,
+                            &key,
+                            format!("{shown} is {value}, which is not allow or deny"),
+                            format!("set {shown} to allow or deny"),
+                        ));
+                    }
+                };
+                Ok((key, SiteRule::new(site, is_allowed)))
+            })
+            .collect()
     }
 
     /// What the object at `permissions.<name>` holds.

@@ -239,6 +239,8 @@ Rules:
 - Names match `^[a-z][a-z0-9-]{1,31}$`.
 - Index order is plugin priority, then name. The index is rendered into the system prompt after a sentence that introduces it, as `- <name>: <summary>`.
 
+A model sometimes calls a command as if it were a tool, as `fetch` with a `url`. Nothing runs, and the result says that it is a command and how to run it through `bash`. It is not run on the model's behalf: the arguments are ones the model made up, and the conversation would keep an example of a second tool ([ADR-0001](../adr/0001-single-bash-tool-progressive-disclosure.md)). Any other unknown name is answered with the name of the one tool there is.
+
 The `mcp` plugin adapts MCP servers: one command per server with tools as subcommands, so the index grows per server, not per tool ([MCP client](mcp.md)). `@tool` functions are a planned adapter. See [plugin-system.md](plugin-system.md#adapters).
 
 ## System prompt
@@ -250,26 +252,28 @@ You are servo, a helpful coding agent.
 
 Keep going until the task is done, and check your work by running it. Do what was asked and no more. In your last message, say what changed and name anything you could not finish or check.
 
+The commands below are installed on PATH for this session. Run them with the `bash` tool,
+and run `<name> --help` before first use.
+
+{command_index}
+
 Environment:
 - os: {os} ({arch})
 - cwd: {workspace_root}
 
-The commands below are installed on PATH for this session. Run `<name> --help`
-before first use.
-
-{command_index}
-
 Prefer plain language (ISO 24495-1:2023) in GFM markdown, with mermaid diagrams where they help. Mermaid is rendered automatically.
 ```
 
-Three contributions produce it, and the split is what lets a plugin place its own block:
+Four blocks make it up, and the split is what lets a plugin place its own:
 
-- `core.base` — the opening, how to work, and the `Environment:` list. Order 0.
+- `core.base` — the opening and how to work. Order 0.
 - `core.index` — the command section, its introduction included. Order 100, so a plugin block at a lower order renders between the base prompt and the index and one at a higher order renders just before the closing line. The index sorts at `i32::MAX` priority within its order, so a block that asks for 100 still renders above it.
-- The closing line is written by the builder after every contribution and counted toward `core.base`, so the per-contribution byte counts add up to the prompt's size exactly. Each contribution's token count is its own `bytes / 4`, which is an estimate per block rather than a share of the total, so the counts do not sum to `total_tokens`.
+- `core.environment` — the `Environment:` list, which the builder writes after every contribution, what an agent is told about itself included. All before it is the same in every checkout of the project, so a new session or agent in another worktree finds it in the provider's cache ([ADR-0155](../adr/0155-the-prompt-names-the-folder-last.md)). A base that an agent's definition brings replaces this block too.
+- The closing line is written by the builder after that and counted toward `core.base`, so the per-contribution byte counts add up to the prompt's size exactly. Each contribution's token count is its own `bytes / 4`, which is an estimate per block rather than a share of the total, so the counts do not sum to `total_tokens`.
 
+- The introduction of the command list says that they run with the `bash` tool, because a model that is only told they are installed can take them for tools of their own. An open session keeps the words it has, since the [comparison](#a-prompt-that-changes) looks at the commands and not at the words around them.
 - The base prompt says nothing about how `bash` works. The tool description carries that, so it is written once, next to the schema it applies to. A one-line introduction and three sentences on how to work are a deliberate bet: how the model behaves is a benchmark question, not a wording question, and these are the cheapest things to tune later.
-- Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block. The architecture sits beside the operating system on one line, as `macos (aarch64)`. The `cwd` value is bounded to 120 bytes with a leading ellipsis, keeping the tail, so a long but valid checkout path cannot push the base contribution past its token budget or raise a startup base-budget warning.
+- Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block. The architecture sits beside the operating system on one line, as `macos (aarch64)`. The `cwd` value is bounded to 120 bytes with a leading ellipsis, keeping the tail, so a long but valid checkout path costs little. It is not held to the budget of the base.
 - The prompt names nothing that changes by itself and nothing the model can ask for: no date, which `date` prints, and no shell, which the tool's name already says. A session resumed on a later day renders the same bytes, so it keeps the provider's prompt cache ([ADR-0076](../adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)). What does change it is [told in a message](#a-prompt-that-changes).
 - The closing line, whose wording the owner approved, asks for plain language as ISO 24495-1:2023 describes it, and says that the terminal draws `mermaid` diagrams. The user's own `session.output_instructions` takes its place in every prompt, an agent's too, and an empty one leaves it out (`S984`). That text counts as `core.output_instructions`, so it is not held to the budget of the base. It asks for no form of summary, which gave paragraphs where a table or a list says more.
 - The tool description, not the prompt, says what a named shell keeps.
@@ -284,21 +288,30 @@ The plugin-system spec owns the ordering rule, the duplicate-name and reserved-n
 
 ### A prompt that changes
 
-A session goes on with the prompt it has when a `/reload`, a change in `/config` or `/plugin`, or a resume renders another one
-([ADR-0142](../adr/0142-a-session-keeps-its-prompt-and-is-told-what-changed.md)). A new prompt would lose the provider's cache of the whole
+A session goes on with the prompt it has when a `/reload`, a change in `/config` or `/plugin`, or a resume renders another one, also in another folder
+([ADR-0142](../adr/0142-a-session-keeps-its-prompt-and-is-told-what-changed.md), [ADR-0154](../adr/0154-a-session-keeps-its-prompt-in-another-folder.md)). A new prompt would lose the provider's cache of the whole
 conversation, and [Claude's earlier thinking](provider-apis.md#on-messages-nothing-before-it-may-change) with it.
 
 - **The difference is one message.** Before each request the session compares what the model knows with what a prompt rendered now would say. If they
   differ, it commits a `developer.message` with `quiet` and `prompt_changes`, ahead of the message that opens the turn. A plugin's
   [entries](plugin-system.md) are listed as new, changed, or gone. A context file or a rule that always applies is sent whole, and so is a
-  block without entries or one that was not there.
+  block without entries or one that was not there. A session that was moved, or forked into a worktree, is told its folder first.
 - **What the model knows** is the parts of the prompt in force, from the newest `system_prompt_layout` in the log, and then the `prompt_changes` of each
   message after it that no context edit took out. Two changes that cancel out before the next message are not mentioned.
-- **The words around the entries are not compared**, and `core.base` is not either, the closing line included. A session keeps those it began with. The user's own `session.output_instructions` are compared.
+- **The words around the entries are not compared**, and `core.base` is not either, the closing line included, except for the folder it names, which the layout has as `cwd`. A session keeps those it began with. The user's own `session.output_instructions` are compared.
 - **The prompt is written anew** when nothing before the conversation or in it can be kept: the first reply that the last request carried was summarized or
-  dropped, as a compaction does; the cache markers were turned on or off; the definition of `bash` changed; or, on a resume, the encoder version or
-  the folder is another, `job` came or went (which changes `bash`), or the log holds no layout or no text of the prompt. While a session runs this is a `prompt.renewed`, and on a resume it is
+  dropped, as a compaction does; the cache markers were turned on or off; the definition of `bash` changed; or, on a resume, the encoder version is
+  another, `job` came or went (which changes `bash`), or the log holds no layout or no text of the prompt. While a session runs this is a `prompt.renewed`, and on a resume it is
   part of `session.resumed`. Messages with `prompt_changes` that the model still reads are dropped with it.
 - **A session that has asked nothing yet** takes the new prompt at once. So does one whose prompt somebody else rendered, as an agent started with a copy of its parent's conversation has.
 - **A `/btw` copy asks with the prompt in force** and tells its model nothing new.
-- Nothing is shown to the person. [`/inspect`](surfaces.md) has the message as `Servo told the agent what changed`, and `servo session export` leaves it out.
+- **A cache that is lost all the same is a warning** (`prompt_cache`), unless the caching mode is `none`. It names the cause: the cache markers, the encoder, `job`, or a log that lacks the prompt or its layout.
+- Nothing else is shown to the person. [`/inspect`](surfaces.md) has the message as `Servo told the agent what changed`, and `servo session export` leaves it out.
+
+#### A command that comes and goes
+
+`Command::available` says whether a command can be used now, for one that depends on something outside the session, as `browser`
+does on the Mac app ([ADR-0161](../adr/0161-a-command-can-come-to-a-running-session.md)). The session asks before each request,
+after the owner's message is in the conversation. A command that came is put on the `PATH` and hosted, and the
+message about what changed names it. One that is gone is named too. It stays hosted until a reload, so that it can say itself
+why it does not work. Nothing else is read again, and an agent does with the commands it was started with.

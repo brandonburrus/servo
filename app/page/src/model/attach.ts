@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { type How, type Mark, type Name, moved, namesOf, tagOf } from "./names";
+import { type Said, mentionOf } from "./mention";
 import { Problem, type Server } from "./server";
 
 /** Something that goes with a message, and that its text names. */
@@ -9,13 +10,11 @@ export interface Attached {
   name: string;
   /** From the project on, or absolute when it is elsewhere. What was copied has none. */
   path: string | null;
-  is: "picture" | "pdf" | "audio" | "text" | "lines";
+  is: "picture" | "pdf" | "audio" | "text" | "lines" | "folder";
   /** Base64 of a file that is sent whole. A text is read by Servo when the message is sent. */
   data?: string | undefined;
   media?: string | undefined;
   bytes?: number | undefined;
-  /** The first lines, to show. */
-  start?: string | undefined;
   /** What goes with the message as it was seen: lines, or a whole text from outside the project. */
   excerpt?: Servo.Excerpt | undefined;
   /** What Servo holds of a message that another surface sent and that was taken back here. */
@@ -37,7 +36,6 @@ const FILE_MOST = 32 * 1024 * 1024;
 /** What Servo holds at most for one message. */
 const FILES_MOST = 128 * 1024 * 1024;
 const LINES_MOST = 20;
-const SHOWN_LINES = 6;
 const PAST_MOST = 500;
 
 const kindOf = (media: string): Attached["is"] =>
@@ -49,7 +47,6 @@ const rangeOf = ({ is, excerpt }: Omit<Attached, "tag">): [number, number] | nul
 const isSame = (one: Omit<Attached, "tag">, other: Omit<Attached, "tag">) =>
   one.path === other.path && one.data === other.data && one.staged === other.staged && one.excerpt?.text === other.excerpt?.text &&
   !!one.excerpt?.old === !!other.excerpt?.old && !!one.excerpt?.part === !!other.excerpt?.part;
-const startOf = (text: string) => text.split("\n", SHOWN_LINES).map((it) => it.slice(0, 200)).join("\n");
 
 export function base64Of(bytes: Uint8Array): string {
   let text = "";
@@ -97,7 +94,7 @@ export class Attachments {
   private at(text: string, it: Name): Attached | undefined {
     const own = this.held.get(text.slice(it.from, it.end)) ?? this.held.get(text.slice(it.from, it.to));
     // Servo is told to read a text only where the owner named it.
-    return own?.is === "text" && this.markOf(it) === "pasted" ? undefined : own;
+    return (own?.is === "text" || own?.is === "folder") && this.markOf(it) === "pasted" ? undefined : own;
   }
 
   /** What `text` has attached, in the order that it names it. */
@@ -106,9 +103,12 @@ export class Attachments {
     return [...new Set(namesOf(text).flatMap((it) => this.at(text, it) ?? []))];
   }
 
-  /** The names in `text` that stand for something, to color them. */
-  named(text: string): Name[] {
-    return namesOf(text).filter((it) => this.at(text, it) || (it.sign === "#" && this.markOf(it) !== "pasted"));
+  /** The names in `text` that stand for something, to draw them. */
+  named(text: string): Said[] {
+    return namesOf(text).flatMap((it): Said[] => {
+      const own = this.at(text, it);
+      return own ? [{ ...it, mention: mentionOf(own) }] : it.sign === "#" && this.markOf(it) !== "pasted" ? [it] : [];
+    });
   }
 
   /** Look up the files that `text` names and that are not known yet. */
@@ -132,8 +132,14 @@ export class Attachments {
           this.changed();
         },
         (error: unknown) => {
+          const { code } = Problem.of(error);
+          // A folder has nothing to attach. Its name goes as it was typed.
+          if (code === "invalid" && /[^/.]\/$/.test(it.path) && isInside(it.path)) {
+            this.held.set(tag, { tag, name: baseOf(it.path.slice(0, -1)), path: it.path, is: "folder" });
+            return this.changed();
+          }
           // Servo says why when the message is sent, and a link that broke says nothing of the file.
-          if (Problem.of(error).code !== "gone") this.none.add(tag);
+          if (code !== "gone") this.none.add(tag);
         },
       ).finally(() => this.asking.delete(tag));
       this.asking.set(tag, asked);
@@ -155,7 +161,7 @@ export class Attachments {
     if (media && data) return { name, path, is: kindOf(media), data, media, bytes };
     const { text } = content;
     if (text == null) return null;
-    const own = { name, path, is: "text", start: startOf(text) } as const;
+    const own = { name, path, is: "text" } as const;
     if (isInside(path)) return own;
     // Servo reads no text from there for a message, so what is in it goes along.
     return { ...own, excerpt: { path, first: 1, last: text.replace(/\n$/, "").split("\n").length, text } };
@@ -165,7 +171,7 @@ export class Attachments {
     const all = content.text?.replace(/\n$/, "").split("\n");
     if (!all || last > all.length) return null;
     const text = all.slice(first - 1, last).join("\n");
-    return { name, path, is: "lines", start: startOf(text), excerpt: { path, first, last, text } };
+    return { name, path, is: "lines", excerpt: { path, first, last, text } };
   }
 
   /** How the text names `it`: by its name, with as many of its folders as tell it from the others. */
@@ -255,7 +261,7 @@ export class Attachments {
 
   /** Name lines that the owner selected, as the text does then. */
   addLines(excerpt: Servo.Excerpt): string {
-    const own = { name: baseOf(excerpt.path), path: excerpt.path, is: "lines", start: startOf(excerpt.text), excerpt } as const;
+    const own = { name: baseOf(excerpt.path), path: excerpt.path, is: "lines", excerpt } as const;
     return this.holds(this.freeTag(own), own);
   }
 
@@ -318,7 +324,7 @@ export class Attachments {
       marks = moved(marks, text, next, "typed");
       text = next;
     }
-    const start = now ? `${text}\n\n` : text;
+    const start = now && text ? `${text}\n\n` : text;
     this.keep(now);
     this.marks = [...marks, ...this.marks.map((it) => ({ ...it, from: it.from + start.length, to: it.to + start.length }))];
     return start + now;
@@ -347,7 +353,7 @@ export class Attachments {
       else lost.push(this.holds(this.freeTag(own), own));
     }
     for (const excerpt of excerpts) {
-      const own = { name: baseOf(excerpt.path), path: excerpt.path, is: "lines", start: startOf(excerpt.text), excerpt } as const;
+      const own = { name: baseOf(excerpt.path), path: excerpt.path, is: "lines", excerpt } as const;
       const at = names.find((it) =>
         !this.at(text, it) && it.lines?.[0] === excerpt.first && it.lines[1] === excerpt.last && `/${excerpt.path}`.endsWith(`/${it.path}`));
       if (at) this.holds(text.slice(at.from, at.to), own);

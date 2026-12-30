@@ -7,7 +7,8 @@ use servo_agent_sdk::view::{
     BlockKind, BlockPart, BlockState, CommandBlock, CommandState, NoteAbout, ReplyBlock,
 };
 use servo_agent_sdk::{
-    ErrorKind, EventPayload, MemoryDid, MemoryTouch, TurnReason, WorkflowState, memory_annotation,
+    ErrorKind, EventPayload, GrantRequest, MemoryDid, MemoryTouch, TurnReason, WorkflowState,
+    memory_annotation,
 };
 
 use super::*;
@@ -721,6 +722,8 @@ fn a_command_counts_what_the_commands_inside_it_did() {
     for id in 2..30 {
         ends.push(inside(&mut script, id, "mcp-linear", &["search"]));
     }
+    ends.insert(0, inside(&mut script, 30, "fetch", &["https://a.com"]));
+    ends.insert(0, inside(&mut script, 31, "fetch", &["--help"]));
     script.ends("c", json!({}));
     let last = ends.pop().expect("one");
     for end in ends {
@@ -732,6 +735,7 @@ fn a_command_counts_what_the_commands_inside_it_did() {
     let block = script.block(BlockId::new(asked, 0));
     let counts = block.counts;
     assert_eq!((counts.jobs, counts.mcp_calls, counts.commands), (1, 28, 0));
+    assert_eq!(counts.web_pages, 1);
     let servo = &command_of(&block).servo;
     assert_eq!(servo.len(), 8, "the first are told by name");
     assert_eq!(servo[2].name, "mcp-linear");
@@ -758,6 +762,31 @@ fn what_has_to_be_read_before_an_answer_comes_with_the_question() {
         panic!("{:?}", blocks[1]);
     };
     assert_eq!(serde_json::to_value(&asked.page).unwrap(), page);
+}
+
+/// A step of a workflow asks beside the turn, so its question names no call that is there.
+#[test]
+fn a_question_that_no_call_asked_outlives_the_turn() {
+    let mut script = Script::new();
+    script.turn("t");
+    script.asks();
+    script.log(json!({
+        "type": "question.requested", "question_id": "q1", "call_id": "own",
+        "question": "Which one?", "choices": ["a", "b"],
+        "is_beside": true,
+    }));
+    script.log(json!({"type": "turn.finished", "turn_id": "t", "reason": "completed"}));
+    let question = |script: &mut Script| {
+        let blocks = script.blocks();
+        let mut asked = blocks.iter();
+        let asked = asked.find(|block| matches!(block.kind, BlockKind::Question(_)));
+        asked.expect("a question").state
+    };
+    assert_eq!(question(&mut script), BlockState::Live);
+    script.log(json!({
+        "type": "question.resolved", "question_id": "q1", "outcome": "answered",
+    }));
+    assert_eq!(question(&mut script), BlockState::Done);
 }
 
 #[test]
@@ -952,6 +981,33 @@ fn what_a_workflow_did_is_a_note_and_other_records_of_plugins_are_not_shown() {
         "{lines:?}"
     );
     assert!(lines[1].ends_with("Look failed. No answer"), "{lines:?}");
+}
+
+#[test]
+fn the_answer_to_a_workflow_joins_its_question_though_its_choices_are_in_between() {
+    let mut script = Script::new();
+    let news = |script: &mut Script, news: WorkflowNews| {
+        let (kind, data) = news.event();
+        script.log(
+            json!({"type": "plugin.event", "plugin": "workflows", "kind": kind, "data": data}),
+        );
+    };
+    news(
+        &mut script,
+        WorkflowNews::question("a", 1, "Approve", "Go on?"),
+    );
+    script.log(
+        json!({"type": "question.requested", "question_id": "q", "call_id": "c",
+        "question": "Go on?", "choices": ["yes", "no"]}),
+    );
+    script.log(json!({"type": "question.resolved", "question_id": "q", "outcome": "answered"}));
+    news(
+        &mut script,
+        WorkflowNews::answered("a", 1, "Approve", "Go on?", "yes", ""),
+    );
+    let lines = script.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0], "note: A workflow asks: Go on?\nyes");
 }
 
 #[test]
@@ -1304,7 +1360,7 @@ fn a_port_a_job_wants_is_asked_about_and_answered() {
     assert_eq!(block.state, BlockState::Done);
     assert!(matches!(
         &block.kind,
-        BlockKind::Grant(it) if it.request.ports() == [5173]
+        BlockKind::Grant(it) if it.request == GrantRequest::listen(vec![5173], "npm run dev")
             && it.answer == Some(servo_agent_sdk::GrantDecision::Session)
             && it.by.is_some()
     ));
@@ -1317,8 +1373,8 @@ fn a_port_a_job_wants_is_asked_about_and_answered() {
     assert_eq!(script.block(BlockId::new(waits, 0)).state, BlockState::Live);
 }
 
-/// What `servo rpc` writes to an app that has a session open, which the tests of the Swift
-/// and TypeScript types read. Run with `UPDATE_RECORDED=1` to write it again.
+/// What `servo rpc` writes to an app that has a session open, which `task app:test`
+/// holds the TypeScript types to. Run with `UPDATE_RECORDED=1` to write it again.
 #[test]
 fn what_an_app_is_sent_is_as_recorded() {
     use servo_agent_sdk::StreamItem;

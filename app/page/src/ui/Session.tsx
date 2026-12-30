@@ -1,11 +1,14 @@
 import { isNaming } from "./NameField";
 import type * as Servo from "servo-protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { commandOffers, commandsSource, drawingOf, valuesSource } from "../model/commands";
 import { type Conversation, otherWay } from "../model/conversation";
 import type { Desk } from "../model/desk";
+import { type Said, saidIn } from "../model/mention";
 import { filesSource, numbersSource } from "../model/mentions";
 import { Finder } from "../model/offers";
+import type { Notices } from "../model/notices";
 import type { Place } from "../model/place";
 import { firstNewer } from "../model/rows";
 import { spelled } from "../model/seen";
@@ -14,10 +17,13 @@ import { useStore } from "../model/store";
 import { isShell } from "../model/typed";
 import * as Words from "../model/words";
 import { twins } from "../design/orbit.js";
+import { AgentsButton } from "./Agents";
 import { AskCard, NeedCard } from "./Cards";
 import { AttachedRow } from "./Attached";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
+import { SaidText, Tip } from "./Mention";
+import { FindInTalk } from "./FindInTalk";
 import { Icon, Line, Ui } from "./icons";
 import { Offered } from "./Offered";
 import { Grow } from "./Parts";
@@ -28,25 +34,27 @@ import { Sheets } from "./Sheets";
 import { Under } from "./Under";
 
 const NONE: never[] = [];
-/** From the top of the dock to the end of the last message. */
-const OVER_DOCK = 33;
+/** From the top of the dock to the end of the last message, with room for the number of agents. */
+const OVER_DOCK = 48;
 const UNDER_DOCK = 14;
 
 export function Session({ at, desk, place }: { at: Conversation; desk: Desk; place: Place }) {
   useStore(at);
+  // What waits for the owner belongs to the session, also when one of its agents asks.
+  const home = useStore(at.inside?.of ?? at);
   const [dock, setDock] = useState<HTMLDivElement | null>(null);
   const read = useRef<Reader | null>(null);
   const [isAway, setAway] = useState(false);
   const [offers, setOffers] = useState<Servo.ModelOffers | null>(null);
   const load = () => {
-    at.offers().then(setOffers, () => {});
-    at.readUsual();
+    home.offers().then(setOffers, () => {});
+    home.readUsual();
   };
   useEffect(load, [at, at.isNew ? at.root : null, desk.changes]);
 
-  const need = at.stage.is === "needs" ? at.stage.need : null;
-  const ask = need ? null : (at.asks[0] ?? null);
-  const crash = at.stage.is === "crashed" ? (at.stage.problem ?? new Problem("This session stopped without a word")) : null;
+  const need = home.stage.is === "needs" ? home.stage.need : null;
+  const ask = need ? null : (home.asks[0] ?? null);
+  const crash = home.stage.is === "crashed" ? (home.stage.problem ?? new Problem("This session stopped without a word")) : null;
 
   return (
     <>
@@ -64,18 +72,21 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
               <path d="M8 3v10M3.600 8.700 8 13l4.400-4.300" />
             </svg>
           </button>
+          <AgentsButton at={home} place={place} />
           <Grow show={!!(need || ask)} className="card">
-            {need ? <NeedCard at={at} need={need} />
-            : ask && <AskCard key={ask.order} at={at} ask={ask} count={at.asks.length} focus={place.cardCalls} />}
+            {need ? <NeedCard at={home} need={need} />
+            : ask && <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />}
           </Grow>
-          {crash && <Notice problem={crash} act="Open again" press={() => at.again()} />}
+          <NoticesOffer at={desk.notices} />
+          {crash && <Notice problem={crash} act="Open again" press={() => home.again()} />}
+          {home !== at && home.notice && <Notice problem={home.notice} act="Close" press={() => home.say(null)} />}
           {at.notice && <Notice problem={at.notice} act="Close" press={() => at.say(null)} />}
-          {at.unsent.map((it) => <Waiting key={it.id} what="Not sent" text={it.text} act="Send" press={() => at.sendUnsent(it.id)} />)}
+          {!at.inside && at.unsent.map((it) => <Waiting key={it.id} at={at} what="Not sent" text={it.text} act="Send" press={() => at.sendUnsent(it.id)} />)}
           {[
             ...at.queue.map((it) => (
-              <Waiting key={it.id} what={it.steering ? "Now" : "Next"} text={it.text} act="Take back" press={() => at.takeBack(it.id)} />
+              <Waiting key={it.id} at={at} what={it.steering ? "Now" : "Next"} text={it.text} names={at.namedByWaiting(it)} {...(at.inside ? {} : { act: "Take back", press: () => at.takeBack(it.id) })} />
             )),
-            ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} what={it.waits} text={it.text} />] : [])),
+            ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} at={at} what={it.waits} text={it.text} names={saidIn(it.text, it.files)} />] : [])),
           ]}
           {at.isBlank && (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16, paddingBottom: 26 }}>
@@ -84,13 +95,14 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
               </h2>
             </div>
           )}
-          <SaidLine at={at} />
+          <SaidLine at={home} />
           <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || ask)} />
           <Under at={at} desk={desk} place={place} offers={offers} load={load} />
         </div>
       </div>
-      {at.fixes && <FixKey at={at} server={desk.server} />}
-      <Sheets at={at} desk={desk} offers={offers} />
+      {home.fixes && <FixKey at={home} server={desk.server} />}
+      <Tip />
+      <Sheets at={home} desk={desk} offers={offers} />
     </>
   );
 }
@@ -108,6 +120,23 @@ const Notice = ({ problem, act, press }: { problem: Problem; act: string; press:
     </div>
   );
 };
+
+/** Says why before macOS asks, since that asks only once. */
+function NoticesOffer({ at }: { at: Notices }) {
+  useStore(at);
+  if (!at.isOffered) return null;
+  return (
+    <div className="notice in" role="status">
+      <Ui of="bell" color="var(--dim)" />
+      <span style={{ flex: 1, minWidth: 0 }}>
+        Servo can tell you when a session needs you or finishes
+        <span style={{ display: "block", color: "var(--dim)" }}>macOS asks you once. You can change it in Settings.</span>
+      </span>
+      <button type="button" className="tx" onClick={() => at.decline()}>Not now</button>
+      <button type="button" className="tx tink" onClick={() => void at.allow()}>Turn on</button>
+    </div>
+  );
+}
 
 /** What a command said, or what it is busy with. */
 function SaidLine({ at }: { at: Conversation }) {
@@ -127,10 +156,10 @@ function SaidLine({ at }: { at: Conversation }) {
   );
 }
 
-const Waiting = ({ what, text, act, press }: { what: string; text: string; act?: string; press?: () => void }) => (
-  <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "0 6px 8px 16px", fontSize: 13, lineHeight: "26px" }}>
+const Waiting = ({ at, what, text, names = [], act, press }: { at: Conversation; what: string; text: string; names?: Said[]; act?: string; press?: () => void }) => (
+  <div className="waits" style={{ display: "flex", alignItems: "center", gap: 9, margin: "0 0 8px", padding: "4px 8px 4px 14px", borderRadius: 14, fontSize: 13, lineHeight: "26px" }}>
     <span style={{ color: "var(--need)", fontWeight: 600 }}>{what}</span>
-    <span className="cut" style={{ flex: 1 }} title={text}>{text}</span>
+    <span className="cut" style={{ flex: 1 }} title={text}><SaidText text={text} names={names} open={(it) => at.opens(it)} /></span>
     {act && <button type="button" className="tx" onClick={press}>{act}</button>}
   </div>
 );
@@ -143,18 +172,20 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
   const transcript = useStore(at.transcript);
   const box = useRef<HTMLDivElement>(null);
   const knob = useRef<HTMLDivElement>(null);
-  const [foot, setFoot] = useState(128);
-  const under = useRef(foot);
-  under.current = foot;
+  const under = useRef(128);
   const since = useSince(at);
 
   useLayoutEffect(() => {
     if (!dock) return;
+    under.current = dock.offsetHeight + UNDER_DOCK + OVER_DOCK;
     const it = reader(box.current!, knob.current!, () => under.current, {
       away: setAway, top: () => at.loadOlder(),
     });
     read.current = it;
-    const eye = new ResizeObserver(() => setFoot(dock.offsetHeight + UNDER_DOCK + OVER_DOCK));
+    const eye = new ResizeObserver(() => {
+      under.current = dock.offsetHeight + UNDER_DOCK + OVER_DOCK;
+      it.fit();
+    });
     eye.observe(dock);
     return () => {
       eye.disconnect();
@@ -165,7 +196,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
   }, [at, dock]);
   const all = useMemo(() => wholes(transcript.rows), [transcript.rows]);
   const begins = at.sending.filter((it) => !it.waits);
-  useLayoutEffect(() => read.current?.fit(), [all, foot, begins.length]);
+  useLayoutEffect(() => read.current?.fit(), [all, begins.length]);
   // A short first page may not fill the window, so nothing would scroll to ask for more.
   useEffect(() => {
     if (transcript.hasOlder && box.current!.scrollTop < 1200) at.loadOlder();
@@ -184,7 +215,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
       <div ref={box} className="scroll read" style={{ position: "absolute", inset: 0, overflow: "auto" }}>
         <div
           className="col" role="log" aria-label="Conversation"
-          style={{ margin: "0 auto", paddingTop: 80, paddingBottom: foot, display: "flex", flexDirection: "column", gap: 22 }}
+          style={{ margin: "0 auto", paddingTop: 80, display: "flex", flexDirection: "column", gap: 22 }}
           onClickCapture={(event) => {
             const button = (event.target as Element).closest("button[aria-expanded],summary");
             if (button) read.current?.keep(button);
@@ -196,7 +227,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
             const cost = block?.kind === "turn_end" && spending ? at.costOf(block) : null;
             const view = (
               <RowView
-                key={row.id} whole={it} at={at} canUndo={n < lastWork} cost={cost === null ? null : Words.cost(cost)}
+                key={row.id} whole={it} at={at} canUndo={n < lastWork && !at.inside} cost={cost === null ? null : Words.cost(cost)}
                 remedies={failed?.order === row.order ? failed.remedies : NONE}
                 next={at.hasNewKey && failed?.order === row.order ? "tryAgain" : null} level={transcript.detail.commands}
                 reply={() => replyBefore(all, n)}
@@ -206,10 +237,11 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
               ? [<div key="since" className="since" role="separator"><span>New since {since!.time}</span></div>, view]
               : [view];
           })}
-          {begins.map((it) => <Message key={it.id} text={it.text} sent={it.files} />)}
+          {begins.map((it) => <Message key={it.id} text={it.text} sent={it.files} open={(one) => at.opens(one)} nameOf={(tag) => at.markedAs(tag)} />)}
         </div>
         <div className="past" aria-hidden />
       </div>
+      <FindInTalk at={at} box={box} read={read} rows={transcript.rows} />
       <div ref={knob} className="knob" aria-hidden data-away={isAway} />
     </>
   );
@@ -253,17 +285,19 @@ function Box({ at, desk, place, offers, isAsking }: {
   const [isOver, setOver] = useState(false);
   const [pick, setPick] = useState(() => Math.floor(Math.random() * 1000));
   const { isWorking, draft } = at;
-  const isBang = isShell(draft);
-  const isEmpty = !draft.trim() || draft.trim() === "!";
-  const answers = at.answering;
+  const home = at.inside?.of ?? at;
+  const isBang = isShell(draft) && !at.inside;
+  const answers = home.answering;
+  const isEmpty = !draft.trim() ? !!answers || !at.marks.length : draft.trim() === "!";
   // Waiting for the owner is not work.
   const mode = (isWorking || (at.sending.length > 0 && at.stage.is !== "crashed")) && !isAsking ? "working" : null;
   const now = useRef({ mode, isEmpty, offers });
   now.current = { mode, isEmpty, offers };
   // What can be named in a message. Each kind of thing is a source of its own.
   const [finder] = useState(() => new Finder([
-    commandsSource(() => commandOffers(desk.commandsFor(at), (name) => at.run(name))),
-    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers()),
+    // An agent is only told words, so no command runs from here.
+    commandsSource(() => (at.inside ? [] : commandOffers(desk.commandsFor(at), (name) => at.run(name))), at.inside ? "Commands run in the session, not in an agent" : undefined),
+    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), async (typed) => at.browser?.named(typed) ?? []),
     valuesSource({
       efforts: () => at.efforts(now.current.offers), setEffort: (effort) => void at.set({ effort }),
       complete: (command, typed) => at.complete({ kind: "arguments", command, typed }),
@@ -309,18 +343,23 @@ function Box({ at, desk, place, offers, isAsking }: {
   const hour = new Date();
   const hint =
     answers ? (answers.choices.length ? "Or answer in your own words" : "Answer")
+    : at.inside ? `Message ${spelled(at.title ?? "the agent")}`
     : at.isBlank ? Words.opener(hour.getHours(), hour.getDay() % 6 === 0, pick)
     : Words.nudge(isWorking, pick);
   const stops = isWorking && !isAsking && isEmpty;
   const send = (way?: "steer" | "queue") => {
     if (isEmpty) return;
-    if (answers) return at.replyWith(answers, draft);
+    if (answers) {
+      home.replyWith(answers, draft);
+      if (home !== at) at.write("");
+      return;
+    }
     at.send(way);
   };
   const help =
-    stops ? "Stop  ⌘."
+    stops ? (at.inside ? "Stop this agent  ⌘." : "Stop  ⌘.")
     : isBang ? "Run  ⏎"
-    : !isWorking || answers ? "Send  ⏎"
+    : !isWorking || answers || at.inside ? "Send  ⏎"
     : at.usualWay === "steer" ? "Send into this turn  ⏎, or after it  ⌘⏎"
     : "Send after this turn  ⏎, or into it  ⌘⏎";
   return (
@@ -344,7 +383,7 @@ function Box({ at, desk, place, offers, isAsking }: {
           <Field
             handle={field} text={draft} hint={hint}
             list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)}
-            named={at.namedIn} pasted={(data) => pastes(at, desk, data)}
+            named={at.namedIn} open={(it) => at.opens(it)} pasted={(data) => pastes(at, desk, data)}
             change={(text, caret, how) => {
               typedAt.current = performance.now();
               lamp.current?.kick();
@@ -366,7 +405,7 @@ function Box({ at, desk, place, offers, isAsking }: {
             }}
           />
           <button
-            type="button" className={`send ${stops ? "stop" : isEmpty ? "quiet" : ""}`} aria-label={stops ? "Stop the turn" : "Send"}
+            type="button" className={`send ${stops ? "stop" : isEmpty ? "quiet" : ""}`} aria-label={stops ? (at.inside ? "Stop this agent" : "Stop the turn") : "Send"}
             title={help} aria-disabled={isEmpty && !stops} onClick={() => (stops ? at.stop() : send())}
           >
             <span className="i1"><Icon of="UP" /></span><span className="i2"><Icon of="STOP" /></span>
@@ -393,22 +432,28 @@ function pastes(at: Conversation, desk: Desk, data: DataTransfer): boolean {
 /** What can be added to a message, or started from here. */
 function Plus({ at, field }: { at: Conversation; field: React.RefObject<FieldHandle | null> }) {
   const [isOpen, setOpen] = useState(false);
+  const own = useRef<HTMLSpanElement>(null);
   const { draft } = at;
   // A command and a shell line begin a message, so they are only offered for an empty one.
   const isFree = !draft.trim();
   const type = (text: string) => () => field.current?.write(text, text.length);
   const space = draft && !/\s$/.test(draft) ? " " : "";
-  const items: { name: string; icon: React.ComponentProps<typeof Ui>["of"]; act: () => void; isOff?: boolean }[] = [
+  const all: { name: string; icon: React.ComponentProps<typeof Ui>["of"]; act: () => void; isOff?: boolean }[] = [
     { name: "File or image", icon: "paperclip", act: () => void at.chooseFiles() },
     { name: "Mention a file or agent", icon: "at-sign", act: type(`${draft}${space}@`) },
     { name: "Use a skill", icon: "book-open", act: type("/"), isOff: !isFree },
     { name: "Run a shell command", icon: "square-terminal", act: type("!"), isOff: !isFree },
     { name: "Ask a side question", icon: "message-circle-question-mark", act: () => at.slash.showSide(), isOff: at.isBlank },
   ];
+  const items = at.inside ? all.filter((it) => it.icon === "at-sign") : all;
   return (
     <>
-      {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setOpen(false)} />}
-      <span className="plus">
+      {/* Glass keeps what is fixed inside of itself, so the veil is beside the field and not in it. */}
+      {isOpen && createPortal(
+        <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setOpen(false)} />,
+        own.current!.closest(".col")!,
+      )}
+      <span ref={own} className="plus">
         <button type="button" className={`ib rd ${isOpen ? "on" : ""}`} aria-label="Add to the message" title="Add to the message" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}><Icon of="PLUS" /></button>
         <div className={`glass pop bl ${isOpen ? "on" : ""}`} role="group" aria-label="Add to the message" inert={!isOpen}>
           {items.map((it) => (

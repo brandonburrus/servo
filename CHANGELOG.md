@@ -7,6 +7,155 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-30
+
+### Added
+
+- **Workflows that ask you.** A step with `ask` puts a question to you and waits for as long as
+  you need. Steps that don't need the answer go on. Later steps can use your choice and what
+  you typed beside it.
+- **Resume an interrupted workflow.** When Servo exits or a run reaches one of its limits, the
+  finished steps keep their results. `/workflows resume` goes on from there. After a limit,
+  have the session raise it first.
+- **Change a workflow while it runs.** Tell the session what to change, and it applies that to
+  the steps that have not started. `/workflows save` keeps the result for the project, or for
+  every project with `--global`.
+- **Worktrees for workflow steps.** With `worktree`, a step or a group works on a git branch of
+  its own, so that several agents can try the same thing side by side. Servo commits nothing
+  for them, and a worktree with uncommitted files stays.
+- **Files and images as results.** A step can hand a file or an image to later steps. A model
+  that takes images sees the picture.
+- **Workflows inside workflows.** A step with `workflow` runs another workflow and uses its
+  results.
+- **Scripts that decide what comes next.** `next` names a script that starts the steps of a
+  group, up to the number in `at most`. A Python helper, `servo_workflow`, comes with Servo.
+  For completion in your editor, run `pip install servo-workflow`. `setup` names a command
+  that prepares the workflow's folder, and `servo workflow setup` runs it ahead of time.
+- **One agent for every round.** With `keep agent`, a step in a loop goes on with the same
+  agent, which remembers the rounds before.
+- **Run a workflow from a shell.** `servo run --workflow <name> --input <name>=<value>` waits
+  for its end, prints the answer, and exits with `0` only when the workflow finished.
+- **Automations that start a workflow.** Name it with `workflow` in the automation's file, in
+  place of a task. When the workflow changes later, the automation stops until you have
+  looked at it again.
+- **Delete sessions with `x`.** In the `/sessions` list, press `x` and then `Enter`. The next
+  session is then selected, so you can clear out several in a row.
+- **More of `servo rpc` for apps.** An app can now list and stop background jobs, save a file,
+  switch branches, ask for your trust in a folder, and replace the key of a provider.
+
+### Changed
+
+- **Breaking: a newer log format.** Older versions of Servo can neither open a new session
+  nor one that this version has continued. This version still opens older sessions.
+- **Breaking: stricter values in workflow commands.** A `run` step can no longer put a value such
+  as `{{name}}` into an argument of `make`, `export`, `read`, and other commands that treat an
+  argument as more than text, or inside `${ }`. `servo workflow check` names each place. Read
+  the value in a script of the workflow instead.
+- **Breaking: plugins must be rebuilt for 0.27.** Plugins and applications built against
+  `servo-agent-sdk` 0.26 need to depend on 0.27 and be rebuilt to work with this release.
+- **A clearer question before a workflow.** When the model wants to start one, you see its
+  inputs, a diagram of its steps, and its limits. The answers are `Start`, which is selected,
+  `Start, and always allow Servo to run this workflow`, and `Cancel`.
+- **Workflows wait at a limit.** A run that reaches one of its `limits` stops its steps and can
+  be resumed. Before, it ended as failed.
+- **You see who stopped a workflow.** The line at its end says whether you or Servo did.
+- **Forks and moves keep the prompt cache.** A session that you fork into a worktree or move to
+  another folder no longer pays for the whole conversation again. On OpenCode, a fork also
+  uses the cache of the session it came from.
+- **Worktrees share more of the cache.** New sessions and agents in different worktrees of a
+  project send the same start of the system prompt, so the provider can reuse it.
+- **Claude's cache lasts through longer pauses.** At Anthropic itself, a session with at least
+  20,000 input tokens asks for a cache of one hour after its first pause of more than five
+  minutes. Writing to that cache costs more. To keep five minutes, set `caching.ttl` to `"5m"`.
+- **Warnings name why the cache was lost.** The message says what changed, such as a command
+  that was turned on.
+
+### Fixed
+
+- **The model finds `fetch` and `search`.** When it calls one of Servo's commands as a tool, it
+  now learns how to run it. Before, it took the command for missing and used `curl`.
+- **Goals keep their last change.** A goal that changed twice at the same moment could lose one
+  change, or warn that it could not be saved.
+
+## [0.26.1] - 2026-12-30
+
+### Fixed
+
+- **Replies no longer light up under the mouse.** Only the row of a thought, and the thought
+  when it is open, light up and take a click. Before, the mouse over a reply that had a thought
+  lit up all of it.
+- **The allowlist covers private IPv6 addresses.** With `sandbox.network.mode` set to
+  `allowlist`, a host you allowed that leads to a device on your own network needs a rule with
+  its address. That now holds for every private IPv6 address too. The default mode, `open`,
+  does not change.
+
+## [0.26.0] - 2026-12-30
+
+### Added
+
+- **Search the web.** The model can look things up while it works. The first search asks
+  whether to use Exa's free trial, which needs no account, or a service of your own: Tavily,
+  Firecrawl, Exa, or your SearXNG server. Nothing is sent before you choose. The trial allows
+  only a few searches, and Exa may train on them. At its limit Servo offers to set up a
+  service, then runs the search that was waiting.
+- **Read web pages.** Name an address and the model reads the page, without a key. Addresses
+  that you typed or that a search found open without a question, and any other goes through
+  your permission mode. A page that needs a browser comes through your search service, if you
+  have set one up. To turn that off, set `search.page_service` to `false`.
+
+### Changed
+
+- **Breaking: a project's MCP servers are sandboxed.** On macOS, an MCP server that a project
+  starts as a program has the limits of the model's commands. To let one out, name it in your
+  own config, such as `"mcp": { "outside_sandbox": { "~/work/api": ["db"] } }`. On every
+  platform such a server no longer gets the variables of your shell, so name the ones it needs
+  in its `env`. Your own servers, and those of Agent Plugins, do not change.
+- **Breaking: a project's hooks are sandboxed.** The same holds for the commands of a project's
+  hooks. To let one out, name its program in your own config, such as
+  `"hooks": { "outside_sandbox": { "~/work/api": ["/usr/local/bin/audit"] } }`.
+- **Breaking: secrets in a project's hooks.** An HTTP hook of a project can name only a stored
+  secret that starts with `hooks-` or `hooks/`.
+- **Breaking: only you set `skills.global_dirs`.** It works in your own config and no longer in
+  a project's.
+- **Breaking: Servo's own Git commands are stricter.** When Servo creates a worktree or
+  switches a branch, Git runs no hooks and updates no submodules. Servo refuses when the
+  repository's own Git config sets a filter, other than the usual one of Git LFS. This needs
+  Git 2.26.
+- **Breaking: limits for runs strangers can start.** An automation's run that somebody
+  else had a say in can't call MCP servers, and later runs in the same session have no network
+  either. An item of a `git` trigger names commits only by their hashes.
+- **Breaking: `@` lists only files and agents.** The resources of MCP servers are for the model,
+  which still finds and reads them by itself. `@<server>:<address>` attaches nothing, and `v`
+  in `/mcp` shows what a resource holds.
+- **Breaking: restart sessions that still run.** This version can't join a session that an older
+  one still runs. End it with `servo session stop <id>`, then open it again.
+- **Breaking: plugins must be rebuilt for 0.26.** Plugins and applications built against
+  `servo-agent-sdk` 0.25 need to depend on 0.26 and be rebuilt to work with this release. A
+  command that asks a question now gets every way it can end as an `Asked`.
+- **`ask` and `deny` rules cover more spellings.** A rule for `git push` now also applies when
+  options come first, as in `git -C api push`.
+- **Questions show more.** The command in a permission question spells out characters that
+  can't be seen. `/mcp` shows a project's server in full before you approve it, and
+  `servo mcp approve` prints what it approved.
+- **More files stay closed to commands.** The default `sandbox.read_deny` covers more
+  credential files, histories, and browser folders. Your own list still replaces it.
+- **GitHub Copilot gets fewer variables.** Its program no longer gets your whole environment,
+  only a short list.
+- **Local models cost `$0`.** Models of Ollama, LM Studio, and llama.cpp count as free in
+  `/cost`, `/usage`, and `servo usage`, and run with a cost limit. A price in your config still
+  wins.
+- **Sessions open a little faster.** On an M1 Pro, a session in a small repository was ready
+  after 53 milliseconds instead of 57, and in a large one after 65 instead of 73.
+
+### Fixed
+
+- **Stopping a session at a goal's limit.** `servo session stop` could fail and say that the
+  session's log could not be written.
+- **Goals say when they were paused.** The line about a goal that was paused because its session
+  closed could come too early or too late.
+- **Unknown names with a colon are marked.** A name after an `@` that has a `:` in it now gets
+  the red line too when no file has that name.
+
 ## [0.25.0] - 2026-12-29
 
 ### Added
@@ -2377,7 +2526,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/brandonburrus/servo/compare/v0.26.1...v0.27.0
+[0.26.1]: https://github.com/brandonburrus/servo/compare/v0.26.0...v0.26.1
+[0.26.0]: https://github.com/brandonburrus/servo/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/brandonburrus/servo/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/brandonburrus/servo/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/brandonburrus/servo/compare/v0.23.0...v0.24.0

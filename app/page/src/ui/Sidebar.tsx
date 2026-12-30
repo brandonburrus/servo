@@ -92,8 +92,9 @@ function layOut(desk: Desk, row: number) {
       texts.push({ key: group.root, y: head + row, text });
       y += row + 1;
     }
-    if (isOpen) rest(group.root, group.more, group.items.length, SHOWN);
-    y += 12;
+    if (!isOpen) continue;
+    rest(group.root, group.more, group.items.length, SHOWN);
+    y += 4;
   }
   return { heads, rows, spaces, texts, height: y };
 }

@@ -1,7 +1,8 @@
-"""Harbor installed-agent adapter for the Servo CLI."""
+"""How Harbor installs and runs Servo and OpenCode in the container of a task."""
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import tempfile
@@ -17,22 +18,22 @@ from harbor.agents.agent_auth_resolution import (
 )
 from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.installed.base import BaseInstalledAgent
-from harbor.environments.base import BaseEnvironment
-from harbor.models.agent.context import AgentContext, ModelUsage
+from harbor.agents.installed.opencode import OpenCode
+from harbor.environments.base import BaseEnvironment, ExecResult
+from harbor.models.agent.context import AgentContext
 from harbor.models.model_api_format import ModelApiFormat
 
-from servo_bench.events import (
-    SERVO_EXIT_CODE,
-    SERVO_JSONL,
-    SERVO_STDERR,
-    parse_completion_jsonl,
-    parse_usage_jsonl,
-)
-from servo_bench.pricing import UnknownModelError, normalize_model, pricing_for_model
+from servo_bench.model import KEY
 
 REMOTE_SERVO_PATH = "/installed-agent/servo"
+REMOTE_OPENCODE_PATH = "/usr/local/bin/opencode"
 REMOTE_INSTRUCTION_PATH = "/tmp/servo-instruction.txt"
-REMOTE_SERVO_HOME = "/tmp/servo-home"
+
+# In the folder of logs, which Harbor brings back, also when the time ran out.
+SERVO_HOME = "servo-home"
+SERVO_JSONL = "servo.jsonl"
+SERVO_STDERR = "servo.stderr"
+SERVO_EXIT_CODE = "servo.exit_code"
 
 _RUNTIME_ID_RE = re.compile(r"^SERVO_BENCH_RUNTIME_ID ([0-9]+) ([0-9]+)$", re.MULTILINE)
 
@@ -43,67 +44,57 @@ def parse_version(stdout: str) -> str:
     return tokens[0] if tokens else ""
 
 
-def build_run_env(connection: ResolvedModelConnection, model_name: str | None) -> dict[str, str]:
-    """Map a Harbor model connection onto Servo's runtime environment."""
-    env = dict(connection.env or {})
-    provider = connection.provider or ""
-    model_id = connection.model_id or ""
-    model = f"{provider}/{model_id}" if provider and model_id else (model_name or "")
-    if not model:
-        raise ValueError("SERVO_MODEL requires a model name")
-
-    env["SERVO_MODEL"] = model
-    env["SERVO_API_KEY_ENV"] = "OPENAI_API_KEY"
-    if connection.api_key and "OPENAI_API_KEY" not in env:
-        env["OPENAI_API_KEY"] = connection.api_key
-    if "SERVO_BASE_URL" not in env:
-        base_url = connection.execution_base_url or connection.inference_base_url
-        if base_url:
-            env["SERVO_BASE_URL"] = base_url
-    if not env.get("SERVO_HOME"):
-        env["SERVO_HOME"] = REMOTE_SERVO_HOME
-    return env
-
-
 def build_run_command(
     *,
     logs_dir: PurePosixPath,
     instruction_path: PurePosixPath,
+    config: Mapping[str, Any],
+    limit_usd: float,
+    seconds: int,
 ) -> str:
     """Build the container-side shell wrapper that records Servo's result."""
-    servo = shlex.quote(REMOTE_SERVO_PATH)
-    logs = shlex.quote(logs_dir.as_posix())
-    instruction = shlex.quote(instruction_path.as_posix())
-    jsonl = shlex.quote((logs_dir / SERVO_JSONL).as_posix())
-    stderr = shlex.quote((logs_dir / SERVO_STDERR).as_posix())
-    exit_code = shlex.quote((logs_dir / SERVO_EXIT_CODE).as_posix())
+
+    def log(name: str) -> str:
+        return shlex.quote((logs_dir / name).as_posix())
+
+    home = log(SERVO_HOME)
     return (
-        f'mkdir -p {logs} "${{SERVO_HOME:-{REMOTE_SERVO_HOME}}}" || exit 1; '
-        f"{servo} run --permissions all --no-stream --json - "
-        f"< {instruction} > {jsonl} 2> {stderr}; "
-        f"rc=$?; printf '%s\\n' \"$rc\" > {exit_code}; exit 0"
+        f"mkdir -p -m 700 {home} || exit 1; "
+        f"printf '%s' {shlex.quote(json.dumps(config))} > {home}/config.json; "
+        f"SERVO_HOME={home} {shlex.quote(REMOTE_SERVO_PATH)} run --json --trust "
+        f"--permissions all --max-cost {limit_usd:.4f} --max-time {seconds}s - "
+        f"< {shlex.quote(instruction_path.as_posix())} "
+        f"> {log(SERVO_JSONL)} 2> {log(SERVO_STDERR)}; "
+        f"rc=$?; printf '%s\\n' \"$rc\" > {log(SERVO_EXIT_CODE)}; exit 0"
     )
 
 
 class ServoAgent(BaseInstalledAgent):
     """Run the Servo binary inside a Harbor environment."""
 
-    capabilities: ClassVar[AgentCapabilities] = AgentCapabilities(base_url=True)
+    capabilities: ClassVar[AgentCapabilities] = AgentCapabilities()
     MODEL_CONNECTION: ClassVar[ModelConnectionSpec] = ModelConnectionSpec(
-        default_provider="openai",
         agent_provider_access=ProviderAccess(
-            api_key_candidate_names=["OPENAI_API_KEY"],
-            base_url_candidate_names=["OPENAI_BASE_URL", "OPENAI_API_BASE"],
+            api_key_candidate_names=[KEY], base_url_candidate_names=[]
         ),
-        api_key_destination_names={"default": "OPENAI_API_KEY"},
-        base_url_destination_names={"default": "SERVO_BASE_URL"},
+        api_key_destination_names={"default": KEY},
         supported_api_formats=[ModelApiFormat.OPENAI_CHAT_COMPLETIONS],
         default_api_format_by_provider={"default": ModelApiFormat.OPENAI_CHAT_COMPLETIONS},
-        inject_default_base_url=True,
     )
 
-    def __init__(self, *args: Any, servo_bin: str, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *args: Any,
+        servo_bin: str,
+        servo_config: Mapping[str, Any],
+        limit_usd: float,
+        seconds: int,
+        **kwargs: Any,
+    ) -> None:
         self._servo_bin = str(servo_bin)
+        self._servo_config = servo_config
+        self._limit_usd = limit_usd
+        self._seconds = seconds
         super().__init__(*args, **kwargs)
 
     @staticmethod
@@ -157,62 +148,18 @@ class ServoAgent(BaseInstalledAgent):
         del context
         identity = await self._agent_identity(environment)
         await self._upload_instruction(environment, instruction, identity)
-        env = build_run_env(self.model_connection, self.model_name)
         command = build_run_command(
             logs_dir=self.environment_logs_dir,
             instruction_path=PurePosixPath(REMOTE_INSTRUCTION_PATH),
+            config=self._servo_config,
+            limit_usd=self._limit_usd,
+            seconds=self._seconds,
         )
-        await self.exec_as_agent(environment, command=command, env=env)
+        await self.exec_as_agent(environment, command=command, env=dict(self.model_connection.env))
 
     @override
     def populate_context_post_run(self, context: AgentContext) -> None:
-        path = self.logs_dir / SERVO_JSONL
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return
-        usage = parse_usage_jsonl(text)
-        completions = parse_completion_jsonl(text)
-        model_name = self.model_name or "unknown"
-        canonical: str | None = None
-        cost: float | None = None
-        try:
-            canonical = normalize_model(model_name)
-            pricing = pricing_for_model(canonical)
-            cost = float(
-                pricing.cost_usd(
-                    input_tokens=usage.input_tokens,
-                    cached_tokens=usage.cached_tokens,
-                    output_tokens=usage.output_tokens,
-                )
-            )
-        except UnknownModelError:
-            pass
-
-        context.n_input_tokens = usage.input_tokens
-        context.n_cache_tokens = usage.cached_tokens
-        context.n_output_tokens = usage.output_tokens
-        context.cost_usd = cost
-        key = canonical or model_name
-        context.model_usage = {
-            key: ModelUsage(
-                n_input_tokens=usage.input_tokens,
-                n_cache_tokens=usage.cached_tokens,
-                n_output_tokens=usage.output_tokens,
-                cost_usd=cost,
-            )
-        }
-        if completions:
-            metadata = dict(context.metadata or {})
-            metadata["servo_turn_completions"] = [
-                {
-                    "reason": completion.reason,
-                    "turn_id": completion.turn_id,
-                    "stopped_by": dict(completion.stopped_by) if completion.stopped_by else None,
-                }
-                for completion in completions
-            ]
-            context.metadata = metadata
+        """Nothing: `servo usage` reads the home that comes back, agents and titles included."""
 
     async def _agent_identity(self, environment: BaseEnvironment) -> tuple[str, str]:
         result = await self.exec_as_agent(
@@ -257,12 +204,30 @@ class ServoAgent(BaseInstalledAgent):
         )
 
 
-__all__ = [
-    "REMOTE_INSTRUCTION_PATH",
-    "REMOTE_SERVO_HOME",
-    "REMOTE_SERVO_PATH",
-    "ServoAgent",
-    "build_run_command",
-    "build_run_env",
-    "parse_version",
-]
+class OpenCodeAgent(OpenCode):
+    """Harbor's OpenCode with a binary from this machine, so that nothing is installed."""
+
+    def __init__(self, *args: Any, opencode_bin: str, **kwargs: Any) -> None:
+        self._opencode_bin = str(opencode_bin)
+        super().__init__(*args, **kwargs)
+
+    @override
+    async def install(self, environment: BaseEnvironment) -> None:
+        await self.ensure_system_dependencies(environment, ("coreutils",))
+        await environment.upload_file(Path(self._opencode_bin), REMOTE_OPENCODE_PATH)
+        await self.exec_as_root(environment, command=f"chmod 0755 {REMOTE_OPENCODE_PATH}")
+
+    @override
+    async def exec_as_agent(
+        self,
+        environment: BaseEnvironment,
+        command: str,
+        env: dict[str, str] | None = None,
+        **rest: Any,
+    ) -> ExecResult:
+        """Without the pretended repository that Harbor asks for.
+
+        Outside a repository it makes OpenCode 1.19 end with a broken pipe after its work.
+        """
+        kept = {name: value for name, value in (env or {}).items() if name != "OPENCODE_FAKE_VCS"}
+        return await super().exec_as_agent(environment, command, env=kept, **rest)

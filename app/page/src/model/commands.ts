@@ -101,7 +101,7 @@ export function commandOffers(commands: Servo.SlashState[] | null, run: (name: s
 }
 
 /** The names of commands and skills, while a message begins with one. */
-export const commandsSource = (offers: () => Offer[]): Source => ({
+export const commandsSource = (offers: () => Offer[], none = "No command is called that"): Source => ({
   label: "Commands and skills",
   nameWidth: 116,
   asks(text, at) {
@@ -112,7 +112,7 @@ export const commandsSource = (offers: () => Offer[]): Source => ({
     const rows = fitting(offers(), asked.typed, (it) => it.name);
     // Found by its name, a row stands where it fits best, so there are no groups.
     tell({
-      rows: asked.typed ? rows.map(({ group: _, ...it }) => it) : rows, none: "No command is called that",
+      rows: asked.typed ? rows.map(({ group: _, ...it }) => it) : rows, none,
     });
   },
 });

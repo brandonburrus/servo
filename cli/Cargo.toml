@@ -41,6 +41,7 @@ servo-agent-plugin-auto-merge.workspace = true
 servo-agent-plugin-automations.workspace = true
 servo-agent-plugin-btw.workspace = true
 servo-agent-plugin-budgeting.workspace = true
+servo-agent-plugin-canvas.workspace = true
 servo-agent-plugin-checkpoints.workspace = true
 servo-agent-plugin-commands.workspace = true
 servo-agent-plugin-compaction.workspace = true
@@ -53,6 +54,7 @@ servo-agent-plugin-hooks.workspace = true
 servo-agent-plugin-jobs.workspace = true
 servo-agent-plugin-mcp.workspace = true
 servo-agent-plugin-memory.workspace = true
+servo-agent-plugin-reflection.workspace = true
 servo-agent-plugin-reviewer.workspace = true
 servo-agent-plugin-sandbox.workspace = true
 servo-agent-plugin-search.workspace = true
@@ -69,6 +71,7 @@ base64.workspace = true
 boon.workspace = true
 flate2.workspace = true
 futures.workspace = true
+getrandom.workspace = true
 jiff.workspace = true
 lexopt.workspace = true
 reqwest.workspace = true
@@ -76,7 +79,7 @@ serde.workspace = true
 serde_json.workspace = true
 tar.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "signal", "io-std", "io-util", "process", "time", "sync"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "signal", "io-std", "io-util", "net", "process", "time", "sync"] }
 tokio-util = { workspace = true, features = ["rt"] }
 unicode-width.workspace = true
 
@@ -102,6 +105,7 @@ servo-agent-plugin-hooks = { workspace = true, features = ["schema"] }
 servo-agent-plugin-jobs = { workspace = true, features = ["schema"] }
 servo-agent-plugin-mcp = { workspace = true, features = ["schema"] }
 servo-agent-plugin-memory = { workspace = true, features = ["schema"] }
+servo-agent-plugin-reflection = { workspace = true, features = ["schema"] }
 servo-agent-plugin-search = { workspace = true, features = ["schema"] }
 servo-agent-plugin-secrets = { workspace = true, features = ["fixtures"] }
 servo-agent-plugin-skills = { workspace = true, features = ["schema"] }

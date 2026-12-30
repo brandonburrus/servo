@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Conversation } from "../src/model/conversation";
 import { Desk } from "../src/model/desk";
-import type { Host } from "../src/model/host";
+import type { Host, Notice, Standing } from "../src/model/host";
 
 export const SERVO = process.env.SERVO_BIN;
 
@@ -15,6 +15,8 @@ export interface Reply {
   pause?: number;
   /** The status of an answer that refuses, such as 401. */
   refuse?: number;
+  /** Words of the first message of the session that it is for, such as an agent's task. */
+  to?: string;
 }
 
 /** A host that runs `servo rpc` as a child, as the Tauri shell does. */
@@ -40,8 +42,13 @@ export class NodeHost implements Host {
   send(line: string) {
     this.child?.stdin?.write(`${line}\n`);
   }
+  /** As in the app, it is over only once the process is. */
   async close() {
-    this.child?.stdin?.end();
+    const { child } = this;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const ended = new Promise((done) => child.once("exit", done));
+    child.stdin?.end();
+    await ended;
   }
   kill() {
     this.child?.kill();
@@ -68,6 +75,42 @@ export class NodeHost implements Host {
   }
   openSettings() {}
   settingsChanged() {}
+  drawn() {}
+  /** Each notice that is there now, and the text of each that ever was. */
+  readonly notices = new Map<string, Notice>();
+  readonly said: string[] = [];
+  standing: Standing | null = "on";
+  answers: (id: string, act: string | null, text?: string) => void = () => {};
+  comes: (isFront: boolean) => void = () => {};
+  shown = 0;
+  async notifying() {
+    return this.standing;
+  }
+  async allowNotices() {
+    return (this.standing = "on" as const);
+  }
+  noticeSettings() {}
+  notify(it: Notice) {
+    this.notices.set(it.id, it);
+    this.said.push(it.body);
+  }
+  withdraw(id: string) {
+    this.notices.delete(id);
+  }
+  acted(heard: (id: string, act: string | null, text?: string) => void) {
+    this.answers = (id, act, text) => {
+      // The system takes it away once it was used.
+      this.notices.delete(id);
+      heard(id, act, text);
+    };
+  }
+  fronts(heard: (isFront: boolean) => void) {
+    this.comes = heard;
+    heard(true);
+  }
+  show() {
+    this.shown += 1;
+  }
   async chooseSave() {
     return this.chosen;
   }

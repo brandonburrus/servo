@@ -10,7 +10,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::attention::AttentionKind;
-use crate::protocol::Excerpt;
 use crate::protocol::{
     Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
     AssistantBlock, AutomationRun, CacheTtl, ContentPart, Dialect, Escalation, FinishReason,
@@ -21,6 +20,7 @@ use crate::protocol::{
     ReviewResult, RunTerms, ServedBy, SessionSource, ToolCall, UnsentInput, Usage, Withdrawal,
     display_safe, id_type,
 };
+use crate::protocol::{Excerpt, OutsideText};
 
 id_type! {
     /// Identifies a session; also its directory name.
@@ -999,6 +999,9 @@ pub struct PromptPart {
 }
 
 impl PromptPart {
+    /// The [`kind`](Self::kind) of the part whose name is the folder the session works in.
+    pub const FOLDER: &'static str = "working folder";
+
     /// The part `name` of `block`.
     #[must_use]
     pub fn new(
@@ -1079,7 +1082,7 @@ impl PromptLayout {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 13;
+pub const EVENT_SCHEMA_VERSION: u32 = 14;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1730,6 +1733,11 @@ event_payload! {
         /// that is all the content is, or nobody typed it.
         @serde(default, skip_serializing_if = "Option::is_none")
         typed: Option<String>,
+        /// Which bytes of `typed`, or of the text when that is absent, came from the owner's
+        /// keyboard or from Servo's own voice input. Absent for a message of a program and in
+        /// a log from before this was kept, and then nothing says that the words are theirs.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        keyed: Vec<Range<usize>>,
         /// Delivered into a turn that was already running, rather than opening
         /// one. Absent for the message that starts a turn, so a log written before
         /// steering existed reads as it always did.
@@ -1778,9 +1786,16 @@ event_payload! {
         /// `user.message` holds it.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         expand: Vec<Range<usize>>,
+        /// What came from the keyboard, as in `user.message`.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        keyed: Vec<Range<usize>>,
         /// Lines of files that the person selected, redacted.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         excerpts: Vec<Excerpt>,
+        /// What came with it and is not its sender's, redacted. Each is an
+        /// `outside.message` once the message is read.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        beside: Vec<OutsideText>,
         /// It was left for the turn that was running, which reads it at its next round,
         /// rather than for a turn of its own.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
@@ -1916,6 +1931,11 @@ event_payload! {
         /// for. Absent means its default.
         @serde(default, skip_serializing_if = "Option::is_none")
         cache_ttl: Option<CacheTtl>,
+        /// How many bytes of the system prompt were marked to be cached on their
+        /// own, since sessions in other folders send them too. Recorded only with
+        /// `cache_markers`.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        shared_prompt: Option<u64>,
         /// The conversation whose prompt cache the request was sent under: this
         /// session's, or that of the session it was forked from or started by.
         /// Recorded for an API that takes such a key.
@@ -2348,6 +2368,9 @@ event_payload! {
         /// Why it was refused, in the words of whoever refused it.
         @serde(default, skip_serializing_if = "Option::is_none")
         reason: Option<String>,
+        /// Which bytes of `reason` came from the owner's keyboard, as in `user.message`.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        keyed: Vec<Range<usize>>,
     },
     /// The owner allowed something for the rest of this session.
     PermissionRemembered("permission.remembered") {
@@ -2398,9 +2421,11 @@ event_payload! {
     },
     /// The owner took back a session grant, or all of them.
     GrantForgotten("grant.forgotten") {
-        /// Absent when every session grant was taken back.
+        /// Absent, as `site` is then, when every session grant was taken back.
         @serde(default, skip_serializing_if = "Option::is_none")
         port: Option<u16>,
+        @serde(default, skip_serializing_if = "Option::is_none")
+        site: Option<String>,
     },
     /// The model asked the owner a question during a bash call.
     QuestionRequested("question.requested") {

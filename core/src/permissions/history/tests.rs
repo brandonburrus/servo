@@ -22,6 +22,7 @@ fn says(history: &mut History, session: &str, text: &str, typed: Option<&str>) {
     history.follow(
         &id(session),
         &EventPayload::UserMessage {
+            keyed: Vec::new(),
             queue_id: None,
             msg_id: servo_agent_sdk::MsgId::from("m"),
             content: vec![ContentPart::Text {
@@ -260,6 +261,7 @@ fn asked(line: &str) -> EventPayload {
 
 fn answered(answer: PermissionDecision, by: ApprovalBy) -> EventPayload {
     EventPayload::from(CommittedPayload::PermissionResolved {
+        keyed: Vec::new(),
         permission_id: PermissionId::new("perm_1"),
         answer,
         by,
@@ -304,6 +306,7 @@ fn a_log_brings_the_flags_since_the_owners_last_message_back() {
         error: None,
     };
     let message = CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         queue_id: None,
         msg_id: servo_agent_sdk::MsgId::from("m"),
         content: Vec::new(),

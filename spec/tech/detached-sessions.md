@@ -50,11 +50,11 @@ flowchart LR
 Two words are used the same way everywhere below:
 
 - **Finished**: no turn, no queued message, no live agent, no armed wake, and every agent's result
-  has been read. The planned [workflows](workflows.md#the-graph) (`F58`) add: no run that is at work or waits with an `ask` step. [Agents](subagents.md), `servo run`, and
+  has been read. [Workflows](workflows.md#the-graph) (`F58`) add: no run that is at work or waits with an `ask` step. [Agents](subagents.md), `servo run`, and
   [notifications](visibility.md#notifications) use the same rule. A question that waits belongs to a
   turn or an agent, so a session with one is not finished. [Auto-merge](auto-merge.md#merging) asks outside a turn, and that counts the same.
 - **Empty**: finished, and also no job, no `!` command, and no slash command at work. A development
-  server running as a job keeps a session from being empty, not from being finished. A planned workflow
+  server running as a job keeps a session from being empty, not from being finished. A workflow
   run that waits for a repair, or that a limit or a restart stopped, keeps it from neither.
 
 `SessionRef::standing()` answers both, and whether the session is **used**: whether it has recorded
@@ -236,9 +236,10 @@ fixed wording of [notifications](visibility.md#notifications):
 - **By the system**: `osascript` on macOS and `notify-send` on Linux, where there is a desktop. On
   macOS it appears under the name of Script Editor, because a command-line program cannot use its
   own. The title and the line are arguments of the program and never part of a script. Nothing is said
-  when the program is missing or fails. *Later*: while the [Mac app](mac-app.md) or the
-  [Linux app](linux-app.md) runs, it does this instead. It says so in the locked file that it keeps in
-  `~/.servo/run/`, and hosts then send none.
+  when the program is missing or fails. An app that shows notifications of its own, such as the
+  [Mac app](mac-app.md#notifications), does this instead while it runs. It says so with
+  [`sessions.tell`](rpc.md), which holds a shared lock on `~/.servo/run/teller.lock`, and hosts send none
+  while anyone holds that. The system frees the lock when the app is gone.
 - **By any other open Servo terminal**, as a line that names the session and how to open it:
   `Update dependencies · Needs you: permission · servo session resume 01JFQ3M8K2T5V7W9XACDEFGHJK`.
   A run of an [automation](automations.md#commands) gets none.
@@ -465,7 +466,7 @@ host's.
 | `state`, `since` | `working`, `needs_you`, `idle`, or `ending`, and since when |
 | `line` | What waits for the owner, as one redacted line: ``Run `git push origin main`?``, or the text of a question. Absent while nothing waits |
 | `agents`, `surfaces`, `attended` | How many agents are at work, how many surfaces are attached, and whether any has the session in view |
-| `news` | The last thing that happened for the owner to hear of while no surface was attached: `at`, `kind` (`needs_you`, `error`, or `finished`), and the fixed `line` of the [notification](visibility.md#notifications). Gone once a surface attaches |
+| `news` | The last thing that happened for the owner to hear of while no surface had the session in view: `at`, `kind` (`needs_you`, `error`, or `finished`), and the fixed `line` of the [notification](visibility.md#notifications). Gone once a surface has it in view |
 
 The host holds a lock on that file for as long as it lives, and the system frees
 it however the host dies. A host that ends normally removes its file while it still holds the
@@ -630,10 +631,9 @@ rest stay.
 - **From a `bash` call**, `resume`, `send`, `wait`, `stop`, and `servo run --detach` are refused. A
   detached run would leave its session's limits and permissions behind. Agents are the way to start
   work from work.
-- **What runs outside the sandbox can connect**: MCP servers, hooks, a command the owner let run
+- **What runs outside the sandbox can connect**: the owner's MCP servers and hooks, a command the owner let run
   without it, and everything when there is no sandbox. They run as the owner and could already write
-  to the session's log ([permissions](permissions.md#security)). A project can define them only once
-  it is trusted.
+  to the session's log ([permissions](permissions.md#security)).
 - The environment a client sends is not logged, and no error or debug output shows a value of it. The
   host takes the five names it knows and no other, each with at most 4,096 bytes.
 

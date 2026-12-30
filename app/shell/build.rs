@@ -20,7 +20,18 @@ fn main() {
             "fonts",
             "open_settings",
             "settings_changed",
+            "show",
+            "notifying",
+            "allow_notices",
+            "notify",
+            "withdraw",
+            "notice_settings",
             "quit",
+            "browser_start",
+            "browser_open",
+            "browser_send",
+            "browser_place",
+            "browser_close",
         ]),
     ))
     .expect("the app can be built");

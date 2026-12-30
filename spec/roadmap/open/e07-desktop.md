@@ -22,8 +22,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S188** — Attach files by drop and paste, name them with `@` and issues with `#`, and show pictures ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [x] **S323** — Show changes beside a tree of the files, in the panel or the whole window, with hunks, colors, and one or two columns, comment on lines or attach them, and undo ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [x] **S1017** — Run every slash command from the message field, with a list that completes them, their pages, forms, and questions as dialogs, and shell commands with `!` ([what comes first](../../tech/mac-app.md#what-comes-first)).
+  - [x] **S1026** — Use the app's page in WebKit in CI, with real clicks and keys against a real `servo rpc`, and measure on each screen that lines are level and buttons can be clicked ([how it is tested](../../tech/mac-app.md#testing)).
+  - [x] **S1014** — Show the tree of agents in the panel, open an agent's conversation, message it, and stop it, and show the background jobs behind a button, with what each prints and a way to stop it ([what comes first](../../tech/mac-app.md#what-comes-first)).
+  - [x] **S1021** — Read all that a command printed in a dialog, and find text in it and in the whole conversation, older blocks included ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [x] **S1022** — Pin, rename, archive with a way back, export, and delete a session from the sidebar, group, sort, and filter the list, and show a card about a session beside its row ([what comes first](../../tech/mac-app.md#what-comes-first)).
-  - [ ] **S1014** — Show the tree of agents and the background jobs in the panel, open an agent's conversation, and stop it.
   - [x] **S870** — Show a workspace's files in a tree and read one, also before a session starts, and attach lines of a file or a change. Switch and make branches, and work in a new worktree ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [ ] **S871** — Give a workspace a name, an icon, and a color, start a new project, start chats that belong to none, and make a chat a project.
   - [x] **S872** — Find sessions, what was said in them, files, commands, and settings from one field with a shortcut ([what comes first](../../tech/mac-app.md#what-comes-first)).
@@ -60,8 +62,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S742** — Put what a page says at the message field as the page's own, and let the owner point at something and add a note.
 - [ ] **F164 — Browser canvas** (M17) (P3) (after `F68`, `F166`) ([ADR-0086](../../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [ADR-0112](../../adr/0112-the-browser-is-a-part-of-the-mac-app.md), [spec](../../tech/browser.md))
   - [x] **S743** — Show in a prototype that Chromium works inside the Tauri app with its sandbox on and sends nothing by itself. [What it showed](../../tech/browser.md#what-the-prototype-showed): it does, and it cannot be kept beside the app. The owner tried it by hand and everything worked.
-  - [ ] **S187** — Drive embedded Chromium (CEF) with `browser`: open, read, click, type, wait, console, and network, in a tab of the Mac app that the owner sees and can take over, in the sessions that were started or resumed there.
-  - [ ] **S744** — Open a session's own servers freely and ask about every other site, held by the app and by a proxy, with passwords, files, and scripts left to the owner.
+  - [ ] **S187** — Drive embedded Chromium (CEF) with `browser`: open, read, click, type, wait, console, and network, in a tab of the Mac app that the owner sees and can take over, in the sessions that were started or resumed there. Built and tested on a Mac of GitHub's. Left are the [parts that are not built](../../tech/browser.md#not-built-yet), and trying Japanese typing and VoiceOver by hand.
+  - [x] **S744** — Open a session's own servers freely and ask about every other site, held by the app and by a proxy, with passwords, files, and scripts left to the owner.
   - [ ] **S745** — Give the model pictures from a command, over every provider API.
   - [ ] **S746** — Ship Chromium inside the app, open a pull request for each new stable CEF, and say when it is old ([spec](../../tech/browser.md#delivering-chromium)).
 - [ ] **F165 — Panels** (M17) (P3) (after `F68`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md#panels))

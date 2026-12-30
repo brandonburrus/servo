@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 
 use servo_agent_sdk::{
     ApprovalBy, PermissionAnswer, PermissionDecision, PermissionMode, RegisteredHook,
@@ -170,6 +171,34 @@ async fn what_a_line_prints_is_shown_while_it_runs_and_only_its_start_is_kept() 
 }
 
 #[tokio::test]
+async fn a_file_takes_every_byte_that_a_line_prints() {
+    let bench = Bench::new(PermissionMode::All, &[]);
+    let path = bench.own.join("copy");
+    let print = "head -c 3000000 /dev/zero; printf '\\377end'";
+    let line = |most| {
+        let line = bench.line(print);
+        line.with_file(Some(LineFile::new(&path, most)))
+    };
+    let ran = bench.ran(line(3_000_004)).await;
+    assert_eq!((ran.stdout.as_str(), ran.cut), ("", false));
+    assert_eq!(ran.stopped, None);
+    let kept = std::fs::read(&path).expect("a copy");
+    assert_eq!(kept.len(), 3_000_004);
+    assert_eq!(&kept[3_000_000..], b"\xffend");
+    let there = bench.run(line(1)).await.expect_err("it is there already");
+    assert!(
+        there.to_string().contains("could not be written"),
+        "{there}"
+    );
+    std::fs::remove_file(&path).expect("removed");
+    let ran = bench.ran(line(3_000_003)).await;
+    assert!(ran.cut);
+    let why = "it printed more than 3000003 bytes".to_owned();
+    assert_eq!(ran.stopped, Some(why));
+    assert_eq!(std::fs::metadata(&path).expect("a copy").len(), 3_000_003);
+}
+
+#[tokio::test]
 async fn a_file_put_in_place_of_the_errors_is_not_read() {
     let bench = Bench::new(PermissionMode::All, &[]);
     let line = format!(
@@ -197,6 +226,40 @@ async fn a_line_only_gets_a_folder_of_its_own_plugin() {
     let mut line = bench.line("true");
     line.plugin = "jobs".to_owned();
     assert!(bench.run(line).await.is_err());
+}
+
+#[tokio::test]
+async fn a_line_gets_a_folder_in_the_cache_of_its_plugin() {
+    let bench = Bench::new(PermissionMode::All, &[]);
+    let home = tempfile::tempdir().expect("a home");
+    let home = home.path().canonicalize().expect("a real path");
+    let cached = home.join("cache/workflows/a");
+    std::fs::create_dir_all(cached.join("files")).expect("folders");
+    std::fs::create_dir_all(home.join("cache/mcp/a")).expect("folders");
+    bench
+        .session
+        .permissions()
+        .configure_grants(Some(&home), None);
+    for (own, is_its) in [
+        (cached.clone(), true),
+        (cached.join("files"), false),
+        (home.join("cache/workflows"), false),
+        (home.join("cache/mcp/a"), false),
+    ] {
+        let mut line = bench.line("true");
+        line.own = own;
+        assert_eq!(bench.run(line).await.is_ok(), is_its);
+    }
+}
+
+#[tokio::test]
+async fn a_line_reads_the_input_it_was_given() {
+    let bench = Bench::new(PermissionMode::All, &[]);
+    let input = "a \"b\"\n$HOME\n";
+    let line = bench.line("cat; echo c >&2");
+    let ran = bench.ran(line.with_input(Some(input.to_owned()))).await;
+    assert_eq!((ran.stdout.as_str(), ran.stderr.as_str()), (input, "c\n"));
+    assert!(!bench.own.join(INPUT_FILE).exists());
 }
 
 #[tokio::test]
@@ -265,11 +328,16 @@ async fn an_entry_answers_for_the_owner_only_when_it_spells_the_command_out() {
     let bench = allows("workflow start *");
     bench.start(request("fix")).await.expect("spelled out");
     assert!(bench.log.questions().is_empty());
+    // One that is new in a project is asked about, and the answer can still be kept.
+    let new = request("fix").with_asks(true);
+    let (begun, ()) = tokio::join!(bench.start(new), bench.answer(0, PermissionAnswer::Once));
+    begun.expect("the owner said yes");
+    assert!(bench.log.questions()[0].2[0].can_be_always());
     // What is started by its path can be something else the next time.
     let once = request("./fix").with_keeps(false);
-    let (begun, ()) = tokio::join!(bench.start(once), bench.answer(0, PermissionAnswer::Once));
+    let (begun, ()) = tokio::join!(bench.start(once), bench.answer(1, PermissionAnswer::Once));
     begun.expect("the owner said yes");
-    assert!(bench.log.questions()[0].2[0].suggested.is_none());
+    assert!(bench.log.questions()[1].2[0].suggested.is_none());
 
     let bench = allows("workflow *");
     let no = PermissionAnswer::deny(None);
@@ -409,4 +477,60 @@ async fn a_line_that_floods_its_errors_is_stopped() {
     assert_eq!(ran.stopped.as_deref(), Some(why));
     assert!(ran.cut);
     assert!(!bench.own.join(ERRORS_FILE).exists());
+}
+
+#[tokio::test]
+async fn a_line_runs_in_the_place_that_its_host_gives() {
+    let bench = Bench::new(PermissionMode::All, &[]);
+    let (lines, around) = bench.context.lines().expect("the session runs");
+    let place = LinePlace {
+        dir: bench.own.clone(),
+        executor: Arc::clone(&lines.executor),
+    };
+    let cancel = CancellationToken::new();
+    let ran = lines
+        .run_in(place, bench.line("pwd"), around, &cancel)
+        .await;
+    let LineOutcome::Ran(ran) = ran.expect("it runs") else {
+        panic!("it did not run");
+    };
+    assert_eq!(ran.stdout.trim_end(), bench.own.display().to_string());
+}
+
+/// Keeps whether what it was to start may have a network, and starts nothing.
+struct Told(Mutex<Vec<bool>>);
+
+impl Executor for Told {
+    fn id(&self) -> &'static str {
+        "told"
+    }
+
+    fn info(&self) -> servo_agent_sdk::ExecutorInfo {
+        servo_agent_sdk::ExecutorInfo::new(true, "test")
+    }
+
+    fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn servo_agent_sdk::ExecChild>> {
+        self.0.lock().unwrap().push(spec.offline);
+        Err(Error::Invalid("a test".to_owned()))
+    }
+}
+
+/// The host makes the sandbox of such a place, and what holds the run holds there as well.
+#[tokio::test]
+async fn a_run_without_a_network_has_none_in_another_place_either() {
+    let bench = Bench::new(PermissionMode::All, &[]);
+    let (lines, around) = bench.context.lines().expect("the session runs");
+    let told = Arc::new(Told(Mutex::default()));
+    let cancel = CancellationToken::new();
+    for offline in [false, true] {
+        lines.offline.store(offline, Ordering::SeqCst);
+        let place = LinePlace {
+            dir: bench.own.clone(),
+            executor: told.clone(),
+        };
+        let line = bench.line("true");
+        let ran = lines.run_in(place, line, around.clone(), &cancel).await;
+        ran.expect_err("it starts nothing");
+    }
+    assert_eq!(*told.0.lock().unwrap(), [false, true]);
 }
