@@ -44,10 +44,10 @@ export interface Mark {
 /** What a closed folder has. */
 export const IN_IT: Mark = { title: "Changes in it", color: "var(--need)" };
 
-export function Tree({ nodes, chosen, isAbove, choose, fold, markOf, isUnsaved }: {
+export function Tree({ nodes, chosen, isAbove, choose, keep, fold, markOf, isUnsaved }: {
   /** Over the lines, where there is no room beside them. */
   isAbove: boolean;
-  nodes: Node[]; chosen: string | null; choose: (path: string) => void; fold: (folder: string) => void;
+  nodes: Node[]; chosen: string | null; choose: (path: string) => void; keep?: (path: string) => void; fold: (folder: string) => void;
   markOf: (node: Node) => Mark | null;
   /** Whether the owner typed something in it that is not saved. */
   isUnsaved?: (node: Node) => boolean;
@@ -62,7 +62,7 @@ export function Tree({ nodes, chosen, isAbove, choose, fold, markOf, isUnsaved }
           <button
             key={`${it.kind} ${it.path}`} type="button" className={`row nd ${it.path === chosen && !isFolder ? "on" : ""}`} title={shut === undefined ? it.path : shut || undefined} disabled={shut !== undefined}
             {...(isFolder ? { "aria-expanded": !it.isShut } : { "aria-pressed": it.path === chosen })}
-            onClick={() => (isFolder ? fold(it.path) : choose(it.path))} style={{ "--depth": it.depth, ...(it.isDim ? { opacity: 0.55 } : {}) } as React.CSSProperties}
+            onClick={() => (isFolder ? fold(it.path) : choose(it.path))} onDoubleClick={() => !isFolder && keep?.(it.path)} style={{ "--depth": it.depth, ...(it.isDim ? { opacity: 0.55 } : {}) } as React.CSSProperties}
           >
             <span style={{ width: 12, flex: "none", color: "var(--dim)" }}>
               {isFolder && <span className={`chev ${it.isShut ? "" : "on"}`}><Icon of="CHEV" /></span>}

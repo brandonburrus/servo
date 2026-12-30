@@ -53,6 +53,7 @@ Press <kbd>Ctrl</kbd> <kbd>C</kbd> to stop it.
 /** The project of the scenes. A folder is what ends with a slash. */
 const TEXTS: Record<string, string> = {
   "docs/banner-dark.svg": banner("#16324a", "#7fd6ff"), "docs/banner-light.svg": banner("#d8efff", "#0b4a73"),
+  "docs/README.md": "# Guides\n",
   "docs/guides/limits.md": "# Limits\n\nEach key can make 100 requests a minute.\n",
   "src/auth.rs": CODE, "src/limit.rs": LIMIT, "src/main.rs": CODE, "src/rate.rs": CODE,
   "src/router.rs": `use crate::auth::ApiKey;

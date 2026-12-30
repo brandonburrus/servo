@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Branches } from "../src/model/branches";
 import type { Conversation } from "../src/model/conversation";
-import { Files, Shown, linked } from "../src/model/files";
+import { Files, Shown, apart, linked } from "../src/model/files";
 import type { Server } from "../src/model/server";
 import { type Reply, SERVO, World, linesOf, until } from "./world";
 
@@ -96,6 +96,41 @@ describe("the files of a project", () => {
     expect(rows(it)).toEqual(["src/", " ui/", "  b.ts", " c.ts", "a.ts"]);
     it.reveal("a.ts");
     await until("the other one is there", () => it.contentPath === "a.ts");
+  });
+
+  test("are open in tabs, and the next one takes over the tab that nobody kept", async () => {
+    const { at, it } = world(["a.ts", "b.ts", "c.ts", "src/d.ts"]);
+    const tabs = () => it.tabs.map((one) => `${one.path}${it.isKept(one) ? "" : "?"}${one.path === it.path ? " <" : ""}`);
+    it.watch();
+    await until("a file is there", () => it.content !== null);
+    it.choose("b.ts");
+    expect(tabs()).toEqual(["b.ts? <"]);
+    it.keep("b.ts");
+    it.choose("a.ts");
+    it.reveal("src/d.ts");
+    await until("the other one is there", () => it.contentPath === "src/d.ts");
+    expect(tabs()).toEqual(["b.ts", "src/d.ts? <"]);
+    it.keep("src/d.ts");
+    it.choose("b.ts");
+    it.choose("c.ts");
+    expect(tabs()).toEqual(["b.ts", "src/d.ts", "c.ts? <"]);
+    it.choose("src/d.ts");
+    it.close("b.ts");
+    expect(tabs()).toEqual(["src/d.ts <", "c.ts?"]);
+    it.close("src/d.ts");
+    expect(tabs()).toEqual(["c.ts? <"]);
+    it.close("c.ts");
+    expect([it.path, it.content]).toEqual([null, null]);
+    // Nothing opens by itself after that.
+    const asked = at.asked.length;
+    it.touch();
+    await new Promise((done) => setTimeout(done, 5));
+    expect([it.path, at.asked.length]).toEqual([null, asked]);
+  });
+
+  test("with one name are told apart by the shortest part of their folders", () => {
+    expect(apart(["a/x/index.ts", "b/x/index.ts", "main.ts"])).toEqual(["a/x", "b/x", ""]);
+    expect(apart(["src/index.ts", "src/routes/index.ts", "index.ts"])).toEqual(["src", "routes", "/"]);
   });
 
   test("have the pictures of a Markdown file from the project alone", async () => {

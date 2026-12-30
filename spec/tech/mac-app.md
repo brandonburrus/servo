@@ -642,6 +642,11 @@ shown, the oldest first, with `1 of 3` when more wait.
   colors, where the owner can [type in it](#editing-a-file). Files that Git ignores are dimmed, and [those that Servo never
   reads](terminal-attachments.md#which-paths-may-be-read) are listed and cannot be opened. It begins with the project's `README`. What the session
   changed has its mark in the tree and beside its lines. What changes on the disk is read again.
+- **Several files can be open at once, each in a tab** over the tree and the text. A click in the tree opens a file in a slanted tab, which the next click takes over. A double
+  click, there or on the tab, and typing keep it. A file that is open already comes into view in its own tab, as far down as it was left. `×` or a middle click closes a tab, and
+  nothing opens in the place of the last one. The path of the file stands over its text.
+- **Tabs with one name show the part of the folder that tells them apart.** A file that is [not saved](#editing-a-file) has a dot in the place of `×`, and closing its tab loses nothing. When not all
+  tabs fit, the row scrolls to the chosen one and a button lists all of them. The browser's tabs do so too. A session keeps its tabs until the app is closed or it works in another folder.
 - **A Markdown file opens formatted**, as [above](#markdown). Two buttons switch between that and the source, and a
   setting says which comes first. In both a part can be picked and attached: a paragraph, a list, or a table of the
   formatted file stands for its lines.
@@ -670,7 +675,7 @@ A click into a text file in `Files` puts the caret there. The editor is [CodeMir
 - **Nobody's text is written over unseen.** Servo gets the hash of the text that the owner began with, and [refuses to save](rpc.md#about-files) when the file has another one by now. While nothing is typed, a file that
   changes on the disk changes in the editor, and the caret and the view stay where they are.
 - **Changes in different lines are joined.** When the file changed in the same lines, or in lines next to each other, or was deleted, nothing is saved until the owner chooses, in a note over the text: `Keep mine`, or
-  `Use Servo's`, which `⌘Z` takes back. `Compare` shows both as a change. The note names Servo only while the session works. Until then the file has a dot by its name, there and in the tree.
+  `Use Servo's`, which `⌘Z` takes back. `Compare` shows both as a change. The note names Servo only while the session works. Until then the file has a dot in its tab and in the tree.
 - **What could not be saved is said there too**, with `Try again`. Unsaved text is kept with the app's other files, so it is there again after a crash.
 - **A file keeps its line endings and permissions**, and `Tab` puts in what the file is indented with. Characters that can't be seen are spelled out.
 - **A Markdown file is edited in its source.** The formatted view shows the text as it is typed.

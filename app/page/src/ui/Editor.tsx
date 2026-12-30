@@ -7,6 +7,8 @@ import {
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Edit } from "../model/edits";
 import { HIDDEN_ONES, spelled } from "../model/seen";
+import type { Spot } from "../model/files";
+import { useSpot } from "./spot";
 import { Beside } from "./PickedBar";
 
 /** The colors are read again when nothing was typed for this long. */
@@ -183,11 +185,15 @@ const extensions = (edit: Edit, label: string, unit: string): Extension => [
 ];
 
 /** The text of a file, to read, to select from, and to type in. `bar` stands beside what is selected. */
-export function Editor({ edit, label, marked, bar }: {
+export function Editor({ edit, label, marked, bar, typed, spot }: {
   edit: Edit; label: string;
   /** The numbers of lines that are others than before, in the file on the disk, once they are known. */
   marked: ReadonlySet<number> | undefined;
   bar: (from: number, to: number, clear: () => void) => ReactNode;
+  /** The owner changed the text. */
+  typed: () => void;
+  /** Where the view was left. */
+  spot: Spot;
 }) {
   const own = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
@@ -215,6 +221,7 @@ export function Editor({ edit, label, marked, bar }: {
     };
     edit.hears = (update) => {
       edit.saw(update.state);
+      if (update.docChanged && edit.isUnsaved) typed();
       if (!update.docChanged && !update.selectionSet) return;
       clearTimeout(timer);
       setPicked(null);
@@ -243,6 +250,8 @@ export function Editor({ edit, label, marked, bar }: {
       void edit.save();
     };
   }, [edit]);
+  // The editor is there by now.
+  const box = useSpot(spot);
   // Unsaved text has other numbers. The marks go along with what is typed until it is saved and they are read again.
   useEffect(() => {
     if (marked && !edit.isUnsaved) view.current!.dispatch({ effects: newLines.of(marked) });
@@ -252,7 +261,7 @@ export function Editor({ edit, label, marked, bar }: {
     it.dispatch({ selection: { anchor: it.state.selection.main.head } });
   };
   return (
-    <div className="paper scroll cme">
+    <div ref={box} className="paper scroll cme">
       <div>
         <div ref={own} style={{ display: "contents" }} />
         {picked && <Beside top={picked.top} bottom={picked.bottom}>{bar(picked.from, picked.to, clear)}</Beside>}

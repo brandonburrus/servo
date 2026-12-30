@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import type * as Servo from "servo-protocol";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import { Diff, excerptOf } from "../model/diff";
 import { NONE, type Edit } from "../model/edits";
-import { isMarkdown } from "../model/files";
+import { type Spot, apart, isMarkdown } from "../model/files";
 import type { Host } from "../model/host";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import type { Node } from "../model/tree";
 import { Icon, Ui } from "./icons";
+import { FileIcon } from "./FileIcon";
+import { type TabOf, Tabs } from "./Tabs";
+import { useSpot } from "./spot";
 import { Editor } from "./Editor";
 import { Lines } from "./Lines";
 import { PickedBar } from "./PickedBar";
@@ -18,6 +22,8 @@ import { Segments } from "./Segments";
 
 const CHANGED: Mark = { letter: "M", title: "Changed", color: "var(--need)" };
 const ADDED: Mark = { letter: "A", title: "Added", color: "var(--ok)" };
+/** The folders of a file, up to the last slash, and its name. */
+const split = (path: string): [folder: string, name: string] => [path.slice(0, path.lastIndexOf("/") + 1), path.slice(path.lastIndexOf("/") + 1)];
 const NO_LINES: ReadonlySet<number> = new Set();
 
 /** The files of the folder that a session works in, which can be read and edited here. */
@@ -40,14 +46,25 @@ export function Files({ at, host, isOpen, opensFormatted }: { at: Conversation; 
   const [hasTree, flipTree] = useTree();
 
   const { set } = changes;
-  const changed = new Map(set?.root === it.root ? set?.files.map((one) => [one.path, one.status]) : []);
+  const changed = new Map(set?.root === it.root ? set?.files.map((one) => [one.path, one]) : []);
   const paths = [...changed.keys()];
   const markOf = (node: Node) => {
     if (node.kind === "folder") return node.isShut && paths.some((path) => path.startsWith(`${node.path}/`)) ? IN_IT : null;
-    const status = changed.get(node.path);
+    const status = changed.get(node.path)?.status;
     return status ? (status === "added" ? ADDED : CHANGED) : null;
   };
   const nodes = it.nodes;
+  const telling = apart(it.tabs.map((one) => one.path));
+  const tabs = it.tabs.map((one, n): TabOf => {
+    const { path } = one;
+    const isUnsaved = edits.isStuck(it.root, path);
+    const [folder, name] = split(path);
+    return {
+      id: path, name, icon: <FileIcon path={path} size={15} />, ...(telling[n] ? { apart: telling[n] } : {}), where: folder.slice(0, -1),
+      tip: `${spelled(path)}${isUnsaved ? ", not saved" : ""}`, isOn: path === it.path, isLoose: !it.isKept(one), isUnsaved,
+      pick: () => it.choose(path), keep: () => it.keep(path), close: () => it.close(path),
+    };
+  });
   return (
     <>
       <div ref={own} className="lh" style={{ position: "relative" }}>
@@ -57,23 +74,23 @@ export function Files({ at, host, isOpen, opensFormatted }: { at: Conversation; 
               type="button" className={`ib sm ${hasTree ? "on" : ""}`} aria-label="File tree" title={hasTree ? "Hide the file tree" : "Show the file tree"} aria-pressed={hasTree}
               onClick={flipTree}
             ><Icon of="TREE" /></button>
-            <span className="lhs" title={it.root ?? undefined}><span className="cut">{spelled(it.root?.split("/").at(-1) ?? "")}</span></span>
+            <Tabs label="Open files" all="All open files" tabs={tabs} />
           </>
         )}
       </div>
       {it.problem ? <p className="none">{spelled(it.problem.message)}{it.problem.hint ? ` ${spelled(it.problem.hint)}` : ""}</p>
       : nodes.length ? (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: isAbove ? "column" : "row", gap: 6, padding: "0 8px 8px" }}>
-          {hasTree && <Tree isAbove={isAbove} nodes={nodes} chosen={it.path} choose={(path) => it.choose(path)} fold={(folder) => void it.fold(folder)} markOf={markOf} isUnsaved={(node) => (node.kind === "folder" ? node.isShut && edits.hasStuck(it.root, node.path) : edits.isStuck(it.root, node.path))} />}
-          <File at={at} host={host} hasTree={hasTree} opensFormatted={opensFormatted} status={it.path ? changed.get(it.path) : undefined} />
+          {hasTree && <Tree isAbove={isAbove} nodes={nodes} chosen={it.path} choose={(path) => it.choose(path)} keep={(path) => it.keep(path)} fold={(folder) => void it.fold(folder)} markOf={markOf} isUnsaved={(node) => (node.kind === "folder" ? node.isShut && edits.hasStuck(it.root, node.path) : edits.isStuck(it.root, node.path))} />}
+          <File at={at} host={host} opensFormatted={opensFormatted} change={it.path ? changed.get(it.path) : undefined} />
         </div>
       ) : it.isRead ? <p className="none">No files yet.</p> : null}
     </>
   );
 }
 
-function File({ at, host, hasTree, opensFormatted, status }: {
-  at: Conversation; host: Host; hasTree: boolean; opensFormatted: boolean; status: string | undefined;
+function File({ at, host, opensFormatted, change }: {
+  at: Conversation; host: Host; opensFormatted: boolean; change: Servo.ChangedFile | undefined;
 }) {
   const { files, changes } = at;
   const { path, content, picked } = files;
@@ -87,16 +104,18 @@ function File({ at, host, hasTree, opensFormatted, status }: {
   const [comparing, setComparing] = useState<Edit["theirs"]>(null);
   const compared = useMemo(() => (comparing && comparing === edit.theirs ? edit.compared() : null), [comparing, edit, edit.theirs]);
   if (path !== null && content && files.contentPath === path) last.current = { path, content };
+  if (path === null) last.current = null;
   if (path === null) return <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex" }}><p className="none" style={{ padding: 20 }}>Choose a file.</p></div>;
   const shown = last.current?.content ?? null;
   const shownPath = last.current?.path ?? path;
+  const [folder, name] = split(path);
   const canFormat = isMarkdown(path);
   const text = shown?.is === "text" ? shown : null;
   const isDoc = canFormat && !!text?.edit.text && isMarkdown(shownPath) && !(files.asSource.get(path) ?? !opensFormatted);
   const whole = `${files.root}/${path}`;
   // Servo takes only files in the folder that the session works in.
   const inside = whole.startsWith(`${at.cwd}/`) ? whole.slice(at.cwd.length + 1) : null;
-  const marked = shownPath !== path ? undefined : status ? changes.newLinesOf(path) : NO_LINES;
+  const marked = shownPath !== path ? undefined : change ? changes.newLinesOf(path) : NO_LINES;
   const bar = picked && text && (
     <PickedBar
       key={picked.a} at={at} canAttach={!!inside} of={excerptOf(Diff.whole(text.edit.text, null), picked, inside ?? path)}
@@ -106,8 +125,9 @@ function File({ at, host, hasTree, opensFormatted, status }: {
   return (
     <div className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 6 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, height: 28, padding: "0 4px 0 8px", flex: "none" }}>
-        <span className="cut" title={path} style={{ direction: "rtl", textAlign: "left", fontWeight: 500 }}><bdi>{spelled(hasTree ? path.split("/").at(-1)! : path)}</bdi></span>
-        {isThere && edit.isStuck && <span className="unsv" role="img" aria-label="Not saved" title="Not saved" />}
+        <span className="cut" title={path} style={{ direction: "rtl", textAlign: "left", fontWeight: 500 }}><bdi><span style={{ color: "var(--dim)", fontWeight: 400 }}>{spelled(folder)}</span>{spelled(name)}</bdi></span>
+        {!!change?.counts?.added && <span style={{ color: "var(--ok)", fontVariantNumeric: "tabular-nums" }}>+{change.counts.added.toLocaleString()}</span>}
+        {!!change?.counts?.removed && <span style={{ color: "var(--bad)", fontVariantNumeric: "tabular-nums" }}>−{change.counts.removed.toLocaleString()}</span>}
         <span style={{ flex: 1 }} />
         {canFormat && (
           <Segments label="Show the file as" className="pvw">
@@ -139,7 +159,7 @@ function File({ at, host, hasTree, opensFormatted, status }: {
         <Lines diff={compared} columns={1} label={`How your text of ${shownPath} differs`} />
       ) : text && isDoc ? (
         <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", position: "relative", overflow: "hidden" }}>
-          <div key={shownPath} className="scroll md doc" style={{ position: "absolute", inset: 0, overflow: "auto", padding: "18px 14px 64px", boxSizing: "border-box" }}>
+          <Scrolled key={shownPath} spot={files.spotOf(shownPath, true)}>
             <Pictures.Provider value={pictures}><Doc
               text={text.edit.text} picked={picked}
               pick={(next, isMore) => files.pick(next && {
@@ -149,11 +169,11 @@ function File({ at, host, hasTree, opensFormatted, status }: {
                 ...(next.words === undefined ? {} : { words: next.words }),
               })}
             >{bar}</Doc></Pictures.Provider>
-          </div>
+          </Scrolled>
         </div>
       ) : text ? (
         <Editor
-          key={shownPath} edit={text.edit} label={`The text of ${shownPath}`} marked={marked}
+          key={shownPath} edit={text.edit} label={`The text of ${shownPath}`} marked={marked} typed={() => files.keep(shownPath)} spot={files.spotOf(shownPath, false)}
           bar={(from, to, clear) => <PickedBar key={`${from} ${to}`} at={at} canAttach={!!inside} of={text.edit.excerpt(from, to, inside ?? path)} clear={clear} />}
         />
       ) : (
@@ -166,6 +186,11 @@ function File({ at, host, hasTree, opensFormatted, status }: {
     </div>
   );
 }
+
+/** A formatted file, as far down as it was left. */
+const Scrolled = ({ spot, children }: { spot: Spot; children: ReactNode }) => (
+  <div ref={useSpot(spot)} className="scroll md doc" style={{ position: "absolute", inset: 0, overflow: "auto", padding: "18px 14px 64px", boxSizing: "border-box" }}>{children}</div>
+);
 
 /** The file changed while the owner edited it, and they say which of the two stays. */
 function Meanwhile({ edit, isComparing, compare, useTheirs }: { edit: Edit; isComparing: boolean; compare: () => void; useTheirs: () => void }) {

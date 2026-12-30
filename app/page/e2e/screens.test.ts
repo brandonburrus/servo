@@ -28,11 +28,11 @@ async function open(query: string) {
   await wait(400);
 }
 /** Click on the first `css` in view. It is there soon, or the test fails. */
-async function click(css: string, text: string | null = null) {
+async function click(css: string, text: string | null = null, count = 1) {
   const giveUp = Date.now() + 10_000;
   for (;;) {
     const at = await page.run(look, css, text, true);
-    if (at) return page.click(at);
+    if (at) return page.click(at, count);
     if (Date.now() > giveUp) throw new Error(`never: a click reaches ${css}`);
     await wait(20);
   }
@@ -101,6 +101,21 @@ test.skipIf(!HAS_BROWSER)("the browser in the side panel", async () => {
   await isLevel("two tabs");
   await click('button[aria-label="Browse in the whole window"]');
   await isLevel("the browser in the whole window");
+});
+
+test("the tabs of open files, and the list of all", async () => {
+  await open("scene=thought");
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg:nth-of-type(1)");
+  await wait(400);
+  await isLevel("one file");
+  for (const name of ["Cargo.toml", ".gitignore", "README.md", "src", "src/router.rs", "src/limit.rs", "src/main.rs", "src/auth.rs"]) {
+    await click(`.nd[title="${name}"]`, null, name === "src" ? 1 : 2);
+  }
+  await isLevel("many files");
+  await click('button[aria-label="All open files"]');
+  await isLevel("the list of all files", true);
 });
 
 test("each page of the settings", async () => {

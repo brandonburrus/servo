@@ -15,6 +15,21 @@ export type Content =
   | { is: "words"; text: string }
   | { is: "failed"; problem: Problem };
 
+/** How far a view is scrolled, and how high what is in it was then. */
+export interface Spot {
+  top: number;
+  left: number;
+  height: number;
+}
+const newSpot = (): Spot => ({ top: 0, left: 0, height: 0 });
+
+/** A file that is open. */
+export interface Open {
+  path: string;
+  /** Otherwise the next file takes its place. */
+  isKept: boolean;
+}
+
 interface Folder {
   entries: Servo.FileEntry[];
   /** Whether there are more than are listed here. */
@@ -27,6 +42,20 @@ const ENTRIES_MOST = 4000;
 const WATCHED_MOST = 200;
 
 export const isMarkdown = (path: string) => /\.(md|mdx|markdown)$/i.test(path);
+/** The shortest part of its folder that tells each of `paths` from the others with the same name, and nothing where the name does. */
+export function apart(paths: string[]): string[] {
+  const all = paths.map((path) => path.split("/"));
+  return all.map((own) => {
+    const folder = own.slice(0, -1);
+    const twins = all.filter((it) => it !== own && it.at(-1) === own.at(-1)).map((it) => it.slice(0, -1));
+    if (!twins.length) return "";
+    const end = (it: string[], n: number) => it.slice(-n).join("/");
+    let n = 1;
+    while (n < folder.length && twins.some((it) => end(it, n) === end(folder, n))) n += 1;
+    return end(folder, n) || "/";
+  });
+}
+
 const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 
 /** The file of the project that `link` in the file at `from` is, or `null` for an address and what is outside of it. */
@@ -80,6 +109,9 @@ export class Files extends Store {
   /** The top of the tree, once that is known. */
   root: string | null = null;
   problem: Problem | null = null;
+  /** The files that are open, in the order of their tabs. */
+  tabs: Open[] = [];
+  /** The one of them that is shown. */
   path: string | null = null;
   content: Content | null = null;
   /** The file that `content` is of, while the chosen one is still read. */
@@ -89,6 +121,11 @@ export class Files extends Store {
   pictures: Shown | null = null;
   /** Whether each Markdown file is shown as its source, where the owner said so. */
   readonly asSource = new Map<string, boolean>();
+
+  /** Where the view of each open file was left. */
+  private spots = new Map<string, [text: Spot, formatted: Spot]>();
+  /** Whether a file to begin with was looked for. */
+  private hasBegun = false;
 
   private folders = new Map<string, Folder>();
   private open = new Set<string>();
@@ -149,11 +186,7 @@ export class Files extends Store {
       this.wanted = null;
       const names = wanted.split("/");
       names.slice(0, -1).forEach((_, at) => this.open.add(names.slice(0, at + 1).join("/")));
-      if (this.path !== wanted) {
-        this.path = wanted;
-        this.picked = null;
-        this.hash = null;
-      }
+      if (this.path !== wanted) this.turnTo(wanted);
     }
     try {
       const wanted = ["", ...this.open];
@@ -166,7 +199,9 @@ export class Files extends Store {
       if (mine !== this.reading) return;
       this.folders = next;
       this.problem = null;
-      if (this.path === null) this.path = this.first();
+      const first = this.hasBegun || this.path !== null ? null : this.first();
+      this.hasBegun = true;
+      if (first !== null) this.turnTo(first);
     } catch (error) {
       if (mine !== this.reading) return;
       const problem = Problem.of(error);
@@ -179,18 +214,65 @@ export class Files extends Store {
   }
 
   private forget() {
-    this.leave();
-    this.path = null;
-    this.content = null;
-    this.contentPath = null;
-    this.picked = null;
-    this.hash = null;
+    const { tabs } = this;
+    this.tabs = [];
+    for (const it of tabs) this.leave(it.path);
+    this.turnTo(null);
+    this.hasBegun = false;
   }
 
-  private leave() {
-    const { content } = this;
+  /** The file at `path` has no tab any more. Text that is not saved stays, and is there when it is opened again. */
+  private leave(path: string) {
+    const { root } = this;
+    this.spots.delete(path);
     // The editor is gone a moment later.
-    if (content?.is === "text") setTimeout(() => this.content !== content && this.edits.leave(content.edit.root, content.edit.path), 1000);
+    if (root !== null) setTimeout(() => (this.root !== root || !this.tabs.some((it) => it.path === path)) && this.edits.leave(root, path), 1000);
+  }
+
+  /** Show the file at `path`, in a tab of its own or in that of the last one that is not kept. */
+  private turnTo(path: string | null) {
+    if (path !== null && !this.tabs.some((it) => it.path === path)) {
+      const next = { path, isKept: false };
+      const loose = this.tabs.find((it) => !this.isKept(it));
+      this.tabs = loose ? this.tabs.map((it) => (it === loose ? next : it)) : [...this.tabs, next];
+      if (loose) this.leave(loose.path);
+    }
+    this.path = path;
+    this.picked = null;
+    this.hash = null;
+    if (path !== null) return;
+    this.contentOf += 1;
+    this.content = this.contentPath = null;
+  }
+
+  /** What waits for the owner keeps its tab, too. */
+  isKept = (it: Open) => it.isKept || this.edits.isStuck(this.root, it.path);
+
+  /** Let no other file take the tab of this one. */
+  keep(path: string) {
+    if (!this.tabs.some((it) => it.path === path && !it.isKept)) return;
+    this.tabs = this.tabs.map((it) => (it.path === path ? { path, isKept: true } : it));
+    this.changed();
+  }
+
+  /** Close the tab, and show the next one when it was in view. */
+  close(path: string) {
+    const at = this.tabs.findIndex((it) => it.path === path);
+    if (at < 0) return;
+    this.tabs = this.tabs.filter((it) => it.path !== path);
+    this.leave(path);
+    if (this.path !== path) return this.changed();
+    this.turnTo((this.tabs[at] ?? this.tabs[at - 1])?.path ?? null);
+    this.changed();
+    this.hear();
+    void this.show();
+  }
+
+  /** Where the view of the file was left, which it writes itself. */
+  spotOf(path: string, isDoc: boolean): Spot {
+    let both = this.spots.get(path);
+    if (!both) this.spots.set(path, (both = [newSpot(), newSpot()]));
+    return both[isDoc ? 1 : 0];
   }
 
   /** Take what the disk has in the place of unsaved text. */
@@ -273,9 +355,7 @@ export class Files extends Store {
 
   choose(path: string) {
     if (path === this.path) return;
-    this.path = path;
-    this.picked = null;
-    this.hash = null;
+    this.turnTo(path);
     this.changed();
     this.hear();
     void this.show();
@@ -315,7 +395,6 @@ export class Files extends Store {
       const edit = problem.code === "not_found" ? this.edits.gone(root, path, this.isAtWork()) : null;
       next = edit ? { is: "text", text: "", edit } : { is: "failed", problem };
     }
-    if (this.contentPath !== path) this.leave();
     if (next.is === "text") next.edit.isAtWork = this.isAtWork;
     const old = this.content;
     this.content = next;

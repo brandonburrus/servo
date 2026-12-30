@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { inApp } from "./app";
+import { type App, inApp } from "./app";
 
 const CODE = Array.from({ length: 60 }, (_, n) => `const value${n + 1} = ${n + 1};`).join("\n") + "\n";
 const FILES = { "src/deep/inner.ts": CODE, "src/main.ts": "export {};\n", "README.md": "# Hello\n\nSome words to select here.\n" };
@@ -102,4 +102,78 @@ test("the panel gets wider and narrower by dragging, and leaves room for the con
     await app.click('aside[aria-label="Side panel"] button', "Hide the side panel");
     await app.box("button", "Show the side panel");
     await app.gone('aside[aria-label="Side panel"]');
+  }));
+
+/** The names of the tabs. A slanted one ends with `?`, and the chosen one with `<`. */
+const tabsOf = (app: App) =>
+  app.page.run(() => [...document.querySelectorAll<HTMLElement>('[aria-label="Open files"] .tmt')].map((it) =>
+    `${it.innerText.trim().replace(/\s+/g, " ")}${getComputedStyle(it.querySelector(".cut")!).fontStyle === "italic" ? "?" : ""}${it.matches(".on") ? " <" : ""}`));
+
+test("several files are open in tabs, each as it was left", () =>
+  inApp({ files: { ...FILES, "src/other.ts": CODE } }, async (app) => {
+    const tabs = (...all: string[]) => expect.poll(() => tabsOf(app), { timeout: 5000 }).toEqual(all);
+    app.shell.menu("files");
+    await tabs("README.md? <");
+    await app.click(".nd", "src");
+    await app.click(".nd", "main.ts");
+    await tabs("main.ts? <");
+    await app.click(".nd", "other.ts", 2);
+    await tabs("other.ts <");
+    await app.click(".cm-line", "const value2 =");
+    await app.frames(10);
+    const top = () => app.page.run(() => document.querySelector(".cme")!.scrollTop);
+    await app.page.wheel(await app.box(".cme"), 300);
+    await expect.poll(top, { timeout: 5000 }).toBeGreaterThan(200);
+    await app.frames(30);
+    const left = await top();
+    await app.click(".nd", "main.ts");
+    await tabs("other.ts", "main.ts? <");
+    // Typing keeps it.
+    await app.click(".cm-line", "export {}");
+    await app.page.press("Home");
+    await app.page.type("//new ");
+    await tabs("other.ts", "main.ts <");
+    await app.click(".nd", "README.md");
+    await tabs("other.ts", "main.ts", "README.md? <");
+    await app.click(".tbn", "other.ts");
+    await tabs("other.ts <", "main.ts", "README.md?");
+    await app.box(".cm-line", "const value24 =");
+    expect(await top()).toBe(left);
+    await app.click('button[aria-label="Close other.ts"]');
+    await tabs("main.ts <", "README.md?");
+    await app.box(".cm-line", "//new export");
+    await app.click('button[aria-label="Close main.ts"]');
+    await app.click('button[aria-label="Close README.md"]');
+    await tabs();
+    await app.box("p", "Choose a file.");
+    await app.click(".nd", "main.ts");
+    await tabs("main.ts? <");
+    await app.box(".cm-line", "//new export");
+  }));
+
+test("tabs that do not fit are in a list, and the chosen one is in sight", () =>
+  inApp({ files: { "a/index.ts": "a\n", "b/index.ts": "b\n", ...Object.fromEntries(Array.from({ length: 9 }, (_, n) => [`number-${n}.ts`, `${n}\n`])) } }, async (app) => {
+    app.shell.menu("files");
+    for (const folder of ["a", "b"]) {
+      await app.click(".nd", folder);
+      await app.click(".nd", "index.ts", 2);
+      await app.click(".nd", folder);
+    }
+    await expect.poll(() => tabsOf(app), { timeout: 5000 }).toEqual(["index.ts a", "index.ts b <"]);
+    expect(await app.isThere('button[aria-label="All open files"]')).toBe(false);
+    for (let n = 0; n < 9; n += 1) await app.click(".nd", `number-${n}.ts`, 2);
+    const inSight = (name: string) => app.until(`the tab ${name} is in sight`, (name) => {
+      const row = document.querySelector('[aria-label="Open files"]')!.getBoundingClientRect();
+      const tab = document.querySelector<HTMLElement>(".tmt.on")!;
+      const { left, right } = tab.getBoundingClientRect();
+      return tab.innerText.includes(name) && left >= row.left && right <= row.right;
+    }, name);
+    await inSight("number-8.ts");
+    await app.click('button[aria-label="All open files"]');
+    await app.click(".tall .opt", "index.ts");
+    await app.gone(".tall");
+    await inSight("index.ts");
+    await app.click('button[aria-label="All open files"]');
+    await app.page.press("Escape");
+    await app.gone(".tall");
   }));
