@@ -441,7 +441,7 @@ How these pages work:
 - **A file has the icon of its kind**, from the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) under the MIT license, and a folder the open or closed one of the app's own icons.
 - **A sent message shows its pictures** over its words, each in a box of one size so that nothing moves when it arrives. A click shows one large.
 - **Lines of a file are attached** from `Files` or `Changes`, with `Attach as context`. They are
-  a mention with the file's name and the line numbers. The model gets the lines [as the owner
+  a mention with the file's name and the line numbers. Selected text goes as exactly those words, and is named as a part of its lines. The model gets the lines [as the owner
   saw them](terminal-attachments.md#lines-of-a-file), with the path and the numbers.
 - **Waiting messages** are listed above the field, and can be edited or taken back.
 - **Prompts are recalled** with the up arrow in an empty field, and on through older ones while the
@@ -610,6 +610,8 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **A Markdown file opens formatted**, as [above](#markdown). Two buttons switch between that and the source, and a
   setting says which comes first. In both a part can be picked and attached: a paragraph, a list, or a table of the
   formatted file stands for its lines.
+- **Text is selected by dragging over it**, in a file, a formatted file, and a change, as far as the file goes when the pointer leaves the view. A double click takes a word, `⇧` and a click go on to there, and a click lets go. The number of a line picks
+  the whole line, dragging over numbers picks several, and a double click on one takes the block. A click on a part of a formatted file picks that part.
 - **What can be done with a selection stands right by it**, in `Files` and in `Changes`: under it, or over it where there is no room below. It scrolls along, and stays in view while a long selection does.
 - **Files are always a tree, as they are in the project**, in `Changes`, `Files`, and a [pull request](#the-pull-requests-view): folders with their files, and never
   only a flat list or a menu. The tree is left of the code, and above it when the panel is narrow. A button folds it away, and the setting `File tree` puts it at the right or above. Each folder has a row of its own, and what is in it stands further in.

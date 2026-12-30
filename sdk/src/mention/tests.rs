@@ -242,8 +242,10 @@ fn a_state_has_a_name_and_the_color_of_github() {
 #[test]
 fn lines_that_were_selected_are_read_back_with_where_they_are() {
     let old = Excerpt::new("a b.rs", 4, 4, "gone").with_old(true);
+    let part = Excerpt::new("a.md", 5, 5, "some words").with_part(true);
     let sent = format!(
-        "Why?{}{}{}",
+        "Why?{}{}{}{}",
+        excerpt_block(&part, false),
         excerpt_block(&Excerpt::new("a.rs", 2, 3, "two\nthree\n"), true),
         excerpt_block(&old, false),
         mention_block("a.rs", "one"),
@@ -254,6 +256,8 @@ fn lines_that_were_selected_are_read_back_with_where_they_are() {
     assert_eq!(
         files,
         [
+            MentionedFile::new("a.md", 1)
+                .with_range(range(5, 5).map(|range| range.with_part(true))),
             MentionedFile::new("a.rs", 2)
                 .with_range(range(2, 3).map(|range| range.with_changed(true))),
             MentionedFile::new("a b.rs", 1)

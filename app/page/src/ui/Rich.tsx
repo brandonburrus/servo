@@ -58,9 +58,39 @@ export const Rich = memo(function Rich({ text: all, isLive = false }: { text: st
 export interface LineSpan {
   a: number;
   b: number;
+  /** Only these words of them. */
+  words?: string;
 }
 
-/** A Markdown file, whose parts can be picked. Each stands for the lines that it is written on. */
+/** The lines, from 1, that something is written on, for what is selected in it. */
+const written = (it: { position?: Nodes["position"] }) => (it.position ? { "data-l": `${it.position.start.line}-${it.position.end.line}` } : {});
+
+/** The text that is selected in `root`, and the lines that it is written on. */
+function selectedIn(root: HTMLElement): { range: Range; span: LineSpan } | null {
+  const all = getSelection();
+  if (!all?.rangeCount || all.isCollapsed || !all.getRangeAt(0).intersectsNode(root)) return null;
+  const range = all.getRangeAt(0);
+  const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let first: [Text, number] | null = null;
+  let last: [Text, number] | null = null;
+  for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
+    if (!range.intersectsNode(node) || node.parentElement!.closest("button,.mk,.cbh,.beside-pick")) continue;
+    const from = node === range.startContainer ? range.startOffset : 0;
+    const to = node === range.endContainer ? range.endOffset : node.length;
+    if (!node.data.slice(from, to).trim()) continue;
+    first ??= [node, from];
+    last = [node, to];
+  }
+  if (!first || !last) return null;
+  // Only what is in the file, also when the pointer went on past it.
+  all.setBaseAndExtent(...first, ...last);
+  const linesOf = ([node]: [Text, number]) => node.parentElement!.closest<HTMLElement>("[data-l]")?.dataset.l?.split("-").map(Number);
+  const [a, b] = [linesOf(first)?.[0], linesOf(last)?.[1]];
+  const words = all.toString().trim();
+  return a && b && words ? { range: all.getRangeAt(0).cloneRange(), span: { a: a - 1, b: b - 1, words } } : null;
+}
+
+/** A Markdown file, whose parts can be picked, and any text in it. Each stands for the lines that it is written on. */
 export const Doc = memo(function Doc({ text, picked, pick, children }: {
   text: string; picked: LineSpan | null; pick: (it: LineSpan | null, isMore: boolean) => void;
   /** What stands beside the picked parts. */
@@ -68,11 +98,56 @@ export const Doc = memo(function Doc({ text, picked, pick, children }: {
 }) {
   const end = useRef<HTMLSpanElement>(null);
   const [span, setSpan] = useState<{ top: number; bottom: number } | null>(null);
+  const range = useRef<Range | null>(null);
+  /** Whether a press only lets go of the text that was selected. */
+  const letsGo = useRef(false);
+  const now = useRef({ picked, pick });
+  now.current = { picked, pick };
+  useEffect(() => {
+    const root = end.current!.parentElement!;
+    let isDown = false;
+    const down = (event: MouseEvent) => {
+      if (event.button !== 0 || (event.target as Element).closest(".beside-pick,button,summary,input")) return;
+      isDown = true;
+      letsGo.current = now.current.picked?.words !== undefined;
+      if (letsGo.current) now.current.pick(null, false);
+    };
+    const up = () => {
+      if (!isDown) return;
+      isDown = false;
+      // A press on selected text lets go of it only after this.
+      setTimeout(() => {
+        const found = root.isConnected ? selectedIn(root) : null;
+        if (!found) return;
+        range.current = found.range;
+        now.current.pick(found.span, false);
+      });
+    };
+    root.addEventListener("mousedown", down);
+    window.addEventListener("mouseup", up);
+    return () => {
+      root.removeEventListener("mousedown", down);
+      window.removeEventListener("mouseup", up);
+    };
+  }, []);
+  const words = picked?.words;
+  // It stays marked while the owner writes a comment, which takes the page's own selection away.
+  useLayoutEffect(() => {
+    if (words === undefined || !range.current || typeof Highlight === "undefined") return;
+    CSS.highlights.set("picked", new Highlight(range.current));
+    return () => void CSS.highlights.delete("picked");
+  }, [words, picked?.a, picked?.b]);
   // How high the parts are is only known once they are drawn, and changes with the panel and what is in them.
   useLayoutEffect(() => {
     if (!picked) return setSpan(null);
     const parts = [...end.current!.parentElement!.querySelectorAll<HTMLElement>(":scope > .bk")];
     const see = () => {
+      if (words !== undefined) {
+        const root = end.current!.parentElement!;
+        const own = range.current?.getBoundingClientRect();
+        const by = root.scrollTop - root.getBoundingClientRect().top;
+        return setSpan(own?.height ? { top: own.top + by, bottom: own.bottom + by } : null);
+      }
       const on = parts.filter((it) => it.classList.contains("on"));
       const [first, last] = [on[0], on.at(-1)];
       const next = first && last ? { top: first.offsetTop, bottom: last.offsetTop + last.offsetHeight } : null;
@@ -82,7 +157,7 @@ export const Doc = memo(function Doc({ text, picked, pick, children }: {
     const eye = new ResizeObserver(see);
     for (const it of parts) eye.observe(it);
     return () => eye.disconnect();
-  }, [picked?.a, picked?.b, text]);
+  }, [picked?.a, picked?.b, words, text]);
   const id = useId();
   const { root, names } = useMemo(() => {
     const root = parse(text);
@@ -94,13 +169,14 @@ export const Doc = memo(function Doc({ text, picked, pick, children }: {
         // They are drawn where something names them.
         if (it.type === "definition" || it.type === "footnoteDefinition") return null;
         const [a, b] = [(it.position?.start.line ?? 1) - 1, (it.position?.end.line ?? 1) - 1];
-        const isOn = !!picked && a >= Math.min(picked.a, picked.b) && b <= Math.max(picked.a, picked.b);
+        const isOn = !!picked && words === undefined && a >= Math.min(picked.a, picked.b) && b <= Math.max(picked.a, picked.b);
         const press = (isMore: boolean) => pick(isOn && !isMore ? null : { a, b }, isMore);
         return (
           <div
-            key={at} className={`bk ${isOn ? "on" : ""}`} role="group" tabIndex={0} aria-label={`Lines ${a + 1} to ${b + 1}${isOn ? ", selected" : ""}`}
+            key={at} {...written(it)} className={`bk ${isOn ? "on" : ""}`} role="group" tabIndex={0} aria-label={`Lines ${a + 1} to ${b + 1}${isOn ? ", selected" : ""}`}
             onClick={(event) => {
               // What is in it keeps its own use, and so does text that was selected to copy it.
+              if (letsGo.current) return void (letsGo.current = false);
               if (!(event.target as Element).closest("a,button,summary,input") && getSelection()?.isCollapsed !== false) press(event.shiftKey);
             }}
             onKeyDown={(event) => {
@@ -131,7 +207,7 @@ function Notes() {
   return (
     <section className="fnotes" aria-label="Footnotes">
       {notes.map((it, at) => (
-        <div key={it.identifier} id={`${id}n${at}`} className="li">
+        <div key={it.identifier} {...written(it)} id={`${id}n${at}`} className="li">
           <span className="mk">{at + 1}.</span>
           <div className="mdin2"><Blocks of={it.children} /></div>
           <a href={`#${id}r${at}`} className="a" aria-label={`Back to footnote ${at + 1} in the text`} onClick={jump(`${id}r${at}`)}>↩</a>
@@ -146,11 +222,16 @@ const Block = memo(
   function Block({ it }: { it: RootContent; source: string; at: number }): ReactNode {
     switch (it.type) {
       case "paragraph":
-        return isTitle(it) ? <Title level={3}>{it.children}</Title> : <p className="px"><Spans of={it.children} /></p>;
+        return isTitle(it) ? <Title level={3}>{it.children}</Title> : <p {...written(it)} className="px"><Spans of={it.children} /></p>;
       case "heading": return <Title level={it.depth}>{it.children}</Title>;
       case "list": return <Items list={it} />;
       case "table": return <Grid table={it} />;
-      case "code": return <Code code={it.value} name={it.lang} />;
+      case "code": {
+        const { start, end } = it.position ?? {};
+        // A fence has a line of its own before the code.
+        const isFenced = !!start && end!.line - start.line > it.value.split("\n").length - 1;
+        return <Code code={it.value} name={it.lang} first={start && start.line + (isFenced ? 1 : 0)} />;
+      }
       case "thematicBreak":
         return <hr style={{ width: "100%", height: 1, border: 0, marginBottom: 0, background: "var(--hair)" }} />;
       case "blockquote": {
@@ -193,7 +274,7 @@ function Items({ list }: { list: List }) {
   return (
     <div role="list" className="lx">
       {rows.map(({ item, depth, mark }, at) => (
-        <div key={at} role="listitem" className="li" style={{ paddingLeft: depth * 22 }}>
+        <div key={at} {...written(item)} role="listitem" className="li" style={{ paddingLeft: depth * 22 }}>
           {item.checked != null ? (
             <span className={`bx ${item.checked ? "on" : ""}`} role="img" aria-label={item.checked ? "Done" : "Not done"}>
               {item.checked && (
@@ -226,11 +307,11 @@ function Grid({ table }: { table: Table }) {
     <div className="tb">
       <table>
         <thead>
-          <tr>{head?.children.map((it, at) => <th key={at} scope="col" className={side(at)}><Spans of={it.children} /></th>)}</tr>
+          <tr {...(head ? written(head) : {})}>{head?.children.map((it, at) => <th key={at} scope="col" className={side(at)}><Spans of={it.children} /></th>)}</tr>
         </thead>
         <tbody>
           {rows.map((row, y) => (
-            <tr key={y}>{row.children.map((it, at) => <td key={at} className={side(at)}><Spans of={it.children} /></td>)}</tr>
+            <tr key={y} {...written(row)}>{row.children.map((it, at) => <td key={at} className={side(at)}><Spans of={it.children} /></td>)}</tr>
           ))}
         </tbody>
       </table>
@@ -238,7 +319,7 @@ function Grid({ table }: { table: Table }) {
   );
 }
 
-function Code({ code, name }: { code: string; name: string | null | undefined }) {
+function Code({ code, name, first }: { code: string; name: string | null | undefined; first?: number | undefined }) {
   const lines = useMemo(() => colored(spelled(code), name), [code, name]);
   const [isDone, copy] = useCopy(() => code);
   return (
@@ -251,7 +332,7 @@ function Code({ code, name }: { code: string; name: string | null | undefined })
       </div>
       <pre>
         {lines.map((line, at) => (
-          <div key={at} style={{ minHeight: 20 }}>
+          <div key={at} {...(first ? { "data-l": `${first + at}-${first + at}` } : {})} style={{ minHeight: 20 }}>
             {line.map((it, n) => <span key={n} style={it.color ? { color: `var(${it.color})` } : {}}>{it.text}</span>)}
           </div>
         ))}

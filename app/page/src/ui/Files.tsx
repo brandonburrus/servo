@@ -117,6 +117,7 @@ function File({ at, host, hasTree, opensFormatted, status }: {
                 a: isMore && picked ? Math.min(picked.a, picked.b, next.a) : next.a,
                 b: isMore && picked ? Math.max(picked.a, picked.b, next.b) : next.b,
                 side: null,
+                ...(next.words === undefined ? {} : { words: next.words }),
               })}
             >{bar}</Doc></Pictures.Provider>
           </div>
