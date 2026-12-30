@@ -52,17 +52,19 @@ async fn the_last_browser_to_come_is_used_until_it_goes() {
     assert!(error.to_string().contains("not running"), "{error}");
 
     let (first, second) = (Arc::new(Screen::default()), Arc::new(Screen::default()));
-    let (_first, was_offered) = link.attach(first.clone());
-    assert!(was_offered);
-    let (held, _) = link.attach(second.clone());
+    let first_held = link.attach(first.clone());
+    let held = link.attach(second.clone());
     let done = open(&link, &cancel).await.expect("it runs");
     assert_eq!(done, BrowserDone::new(0, "open", "/work"));
     assert_eq!(first.run.load(Ordering::SeqCst), 0);
 
     drop(held);
+    assert!(link.is_offered(), "the other one is still there");
     open(&link, &cancel).await.expect("it runs");
     assert_ne!(first.run.load(Ordering::SeqCst), 0);
     assert_eq!(first.cancelled.load(Ordering::SeqCst), 0, "it was over");
+    drop(first_held);
+    assert!(!link.is_offered(), "gone with the last");
 }
 
 #[tokio::test]
@@ -72,8 +74,9 @@ async fn a_command_that_is_stopped_is_cancelled_in_the_browser() {
         waits: true,
         ..Screen::default()
     });
-    let (_held, was_offered) = link.attach(screen.clone());
-    assert!(!was_offered && link.is_offered());
+    assert!(!link.is_offered());
+    let _held = link.attach(screen.clone());
+    assert!(link.is_offered());
     let cancel = CancellationToken::new();
     let (done, ()) = tokio::join!(open(&link, &cancel), async {
         screen.started.notified().await;
@@ -87,12 +90,12 @@ async fn a_command_that_is_stopped_is_cancelled_in_the_browser() {
 #[tokio::test]
 async fn only_the_browser_that_runs_a_command_can_ask_for_it() {
     let link = BrowserLink::offered();
-    let (other, _) = link.attach(Arc::new(Screen::default()));
+    let other = link.attach(Arc::new(Screen::default()));
     let screen = Arc::new(Screen {
         waits: true,
         ..Screen::default()
     });
-    let (held, _) = link.attach(screen.clone());
+    let held = link.attach(screen.clone());
     let cancel = CancellationToken::new();
     let wants = GrantRequest::site("example.com", "https://example.com/");
     let (done, ()) = tokio::join!(open(&link, &cancel), async {

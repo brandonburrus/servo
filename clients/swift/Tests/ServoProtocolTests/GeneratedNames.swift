@@ -76,7 +76,6 @@ let everyType: [String: any Codable.Type] = [
     "BrowserCell": Servo.BrowserCell.self,
     "BrowserColumn": Servo.BrowserColumn.self,
     "BrowserDone": Servo.BrowserDone.self,
-    "BrowserOffered": Servo.BrowserOffered.self,
     "BrowserRefusal": Servo.BrowserRefusal.self,
     "BrowserRefused": Servo.BrowserRefused.self,
     "BrowserRow": Servo.BrowserRow.self,

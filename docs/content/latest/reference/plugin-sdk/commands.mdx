@@ -15,6 +15,7 @@ pub trait Command: Send + Sync {
     fn spec(&self) -> CommandSpec;
     fn requires_owner(&self) -> bool { false }
     fn automation_only(&self) -> bool { false }
+    fn available(&self) -> bool { true }
     fn starts(&self, argv: &[String]) -> Option<usize> { None }
     async fn effect(&self, argv: &[String]) -> CommandEffect { CommandEffect::Acts }
     fn honors_read_only(&self) -> bool { false }
@@ -34,6 +35,12 @@ approval policy. The core `ask-user` command is owner-only.
 `automation_only` marks a command that is offered only to the run of an automation: in
 the session that it started, or until the run ends in one that it goes on in. Every other session, and each agent of a run, omits it in the
 same places. `notify` is one.
+
+`available` says whether the command can be used now. Override it for a command that
+depends on something outside the session, such as an app that may be closed. Servo asks
+before each request to the model, so answer at once. When the answer changes, the running
+session gets the command without a reload, and a message tells the model that it is there
+or gone. The system prompt and its cache stay.
 
 `starts` and `effect` tell the permission check about a command; see
 [What a command says about permission](#what-a-command-says-about-permission).

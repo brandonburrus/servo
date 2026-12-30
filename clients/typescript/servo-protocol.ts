@@ -996,15 +996,6 @@ export interface BrowserDone {
   stdout?: string;
 }
 
-/** The answer to an `OfferBrowser`. */
-export interface BrowserOffered {
-  /**
-   * The session was started without one, so the model has the command only once the session
-   * loads its settings again.
-   */
-  waits_for_reload: boolean;
-}
-
 export type BrowserRefusal =
   /** It is not on the list of the profile. */
   | "not_allowed"
@@ -10387,7 +10378,7 @@ export interface SessionCalls {
   "auto_merge.stop": { params: StopAutoMerge; reply: EmptyResult };
   "blob.read": { params: ReadBlob; reply: BlobPart };
   "browser.ask": { params: AskForBrowser; reply: BrowserAllowed };
-  "browser.offer": { params: OfferBrowser; reply: BrowserOffered };
+  "browser.offer": { params: OfferBrowser; reply: EmptyResult };
   "budget.set": { params: SetBudget; reply: EmptyResult };
   "changes": { params: ReadChanges; reply: ChangeSet };
   "changes.file": { params: ReadFileChanges; reply: FileDiff };

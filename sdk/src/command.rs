@@ -270,6 +270,15 @@ pub trait Command: Send + Sync {
         false
     }
 
+    /// Whether the command can be used now, for one that comes and goes with something
+    /// outside the session, such as an app. The host asks before each request to the model.
+    /// A session that is under way gets the command without a reload, and keeps its system
+    /// prompt: a message tells the model that the command is there, or no longer. It must
+    /// answer at once.
+    fn available(&self) -> bool {
+        true
+    }
+
     /// Where the command that `argv` starts begins in it, when this one starts
     /// another: `Some(2)` for `start -- npm install`.
     ///

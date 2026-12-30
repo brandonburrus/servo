@@ -60,8 +60,7 @@ mod browser;
 mod surface_env;
 
 pub use browser::{
-    AskForBrowser, BrowserAllowed, BrowserDone, BrowserOffered, CancelBrowser, OfferBrowser,
-    RunBrowser,
+    AskForBrowser, BrowserAllowed, BrowserDone, CancelBrowser, OfferBrowser, RunBrowser,
 };
 pub use surface_env::SurfaceEnv;
 
@@ -197,7 +196,7 @@ methods! {
         ForkTake => "session.take" -> EmptyResult,
         Apply => "apply" -> ConfigApplied,
         GiveServers => "servers.give" -> ServersGiven,
-        OfferBrowser => "browser.offer" -> BrowserOffered,
+        OfferBrowser => "browser.offer" -> EmptyResult,
         AskForBrowser => "browser.ask" -> BrowserAllowed,
         CheckPermissions => "permissions.check" -> PermissionCheck,
         CheckGlob => "permission.covers" -> GlobCheck,

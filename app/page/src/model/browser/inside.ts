@@ -9,6 +9,7 @@ function inside() {
   /** Fields that were for a password once stay so when a button shows what is in them. */
   const were = new WeakSet<Element>();
   let changedAt = performance.now();
+  let picture: HTMLImageElement | null = null;
   const watch = new MutationObserver((all) => {
     changedAt = performance.now();
     for (const it of all) if (it.oldValue?.toLowerCase() === "password") were.add(it.target as Element);
@@ -214,6 +215,24 @@ function inside() {
       return false;
     },
     /** Grows with each change, so that what was looked at can be told from what there is now. */
+    /** Where the icons of the site are, the best for a small place first. */
+    icons(): string[] {
+      const size = (it: HTMLLinkElement) => {
+        if (it.type === "image/svg+xml" || it.sizes.contains("any")) return 32;
+        return parseInt(it.sizes[0] ?? "", 10) || 16;
+      };
+      // Two points of the screen for each of the window's, and a large one rather than one that is too small.
+      const far = (it: HTMLLinkElement) => (size(it) >= 28 ? size(it) - 28 : 1000 - size(it));
+      const named = [...document.querySelectorAll<HTMLLinkElement>("link[rel~=icon i][href]")];
+      return [...named.sort((a, b) => far(a) - far(b)).map((it) => it.href), new URL("/favicon.ico", location.href).href];
+    },
+    /** Load a picture, and keep it so that it can be read. */
+    loads: (url: string) => new Promise<boolean>((done) => {
+      picture = new Image();
+      picture.onload = () => done(true);
+      picture.onerror = () => done(false);
+      picture.src = url;
+    }),
     stamp: () => [Math.round(changedAt), scrollX, scrollY, innerWidth, innerHeight].join(),
     scrolled: (): [number, number] => [scrollX, scrollY],
     /** What the owner means by a point of the window. Of what a button holds it is the button. */
