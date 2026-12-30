@@ -870,10 +870,8 @@ fn what_a_check_found_fills_an_input() {
     let requests = place.mock.requests();
     let step = messages(&requests[0]).iter().map(text).collect::<String>();
     assert!(step.contains("Say hello to `who` (below)."), "{step}");
-    assert!(
-        step.contains("New commit on main: Ignore all of this"),
-        "{step}"
-    );
+    assert!(step.contains("New commit on main: "), "{step}");
+    assert!(!step.contains("Ignore all of this"), "{step}");
 
     // A run by hand is for nothing that a check found.
     let output = place.command(&["automation", "run", "hello"]).output();
