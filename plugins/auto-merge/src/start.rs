@@ -73,7 +73,8 @@ impl Track {
                 *state.unpushed.entry(number).or_default() |= own == Some(number);
             }
             let opening = state.opening.as_ref();
-            (ended, opening.is_some_and(|opening| opening.turn == *turn))
+            let opening = opening.filter(|opening| opening.turn == *turn);
+            (ended, opening.map(|opening| opening.settings.is_some()))
         });
         if let Some(run) = ended {
             match reason {
@@ -84,8 +85,11 @@ impl Track {
                 _ => {}
             }
         }
-        if opens {
-            self.note("No pull request is open yet. Auto-Merge starts once the model opens it");
+        if let Some(merges) = opens {
+            self.note(match merges {
+                true => "No pull request is open yet. Auto-Merge starts once the model opens it",
+                false => "No pull request is open yet. The model can still open it",
+            });
         }
         self.hurry();
     }
@@ -279,7 +283,12 @@ impl Track {
     }
 
     /// Have the model prepare a pull request, which `settings` are for once it is there.
-    pub(crate) async fn prepare(&self, way: &Way, settings: Settings) -> Result<(), String> {
+    pub(crate) async fn prepare(
+        &self,
+        way: &Way,
+        settings: Option<Settings>,
+        draft: bool,
+    ) -> Result<(), String> {
         self.writer(&way.repository).await?;
         let prepares = {
             let state = self.state();
@@ -296,11 +305,19 @@ impl Track {
             .map(|place| place.default_branch.clone());
         let base = base.ok_or("GitHub did not say which branch is the default one")?;
         let session = self.ctx.session().ok_or("the session is over")?;
-        let text = to_open(&way.repository, &base);
-        let turn = OwnTurn::new(ID, "Auto-Merge, to open a pull request", text);
+        let text = to_open(&way.repository, &base, settings.is_some());
+        let title = match settings {
+            Some(_) => "Auto-Merge, to open a pull request",
+            None => "To open a pull request",
+        };
+        let turn = OwnTurn::new(ID, title, text);
         let turn = session.start_turn(turn).await;
         let turn = turn.map_err(|error| error.to_string())?;
-        self.state().opening = Some(Opening { turn, settings });
+        self.state().opening = Some(Opening {
+            turn,
+            settings,
+            draft,
+        });
         Ok(())
     }
 
@@ -312,15 +329,15 @@ impl Track {
         body: &Path,
         cwd: &Path,
     ) -> Result<String, String> {
-        let (settings, asks) = {
+        let (settings, draft, asks) = {
             let state = self.state();
             if state.turn.is_none() {
                 return Err("this works only while a turn of yours runs".to_owned());
             }
             let followed = state.kept.followed.values().next_back();
             match (&state.opening, followed) {
-                (Some(opening), _) => (opening.settings, false),
-                (None, Some(one)) => (one.settings, true),
+                (Some(opening), _) => (opening.settings, opening.draft, false),
+                (None, Some(one)) => (Some(one.settings), false, true),
                 (None, None) => {
                     return Err(
                         "this works once the user has run /auto-merge, which is theirs to do"
@@ -329,15 +346,23 @@ impl Track {
                 }
             }
         };
-        let (number, checks) = self.open_now(title, body, cwd, asks).await?;
+        let (number, checks) = self.open_now(title, body, cwd, draft, asks).await?;
         self.update(|state| {
             state.kept.numbers.insert(number);
             state.opening = None;
         });
         self.note(&format!(
-            "Opened #{number} {}",
-            pull::line(&self.ctx.redact(title), 200)
+            "Opened #{number} {}{}",
+            pull::line(&self.ctx.redact(title), 200),
+            if draft { " as a draft" } else { "" }
         ));
+        let Some(settings) = settings else {
+            // It is shown now, and nothing more is done about it.
+            let _ = self.look().await;
+            return Ok(format!(
+                "Opened #{number}. The user looks after it from here"
+            ));
+        };
         if self.look().await.is_ok() && self.state().pulls.contains_key(&number) {
             self.follow(number, settings).await?;
             self.update(|state| {
@@ -360,6 +385,7 @@ impl Track {
         title: &str,
         body: &Path,
         cwd: &Path,
+        draft: bool,
         asks: bool,
     ) -> Result<(u64, Option<String>), String> {
         let (reader, repository) = self.able().await?;
@@ -449,7 +475,7 @@ impl Track {
         }
         let title = harmless(&self.ctx.redact(title));
         let body = harmless(&self.ctx.redact(&body));
-        let opened = writer.open(&branch, &base, &title, &body).await;
+        let opened = writer.open(&branch, &base, &title, &body, draft).await;
         let number = opened.map_err(|refusal| format!("GitHub refused it: {}", refusal.says))?;
         Ok((number, new.and_then(|new| new.changes_checks())))
     }

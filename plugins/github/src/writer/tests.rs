@@ -158,3 +158,38 @@ async fn a_change_that_a_stale_token_was_refused_is_made_with_a_new_one() {
     let first = Reach::default().writer(&account, &shop()).await;
     assert_eq!(first.expect_err("not known"), GitHubProblem::Status(502));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn gh_changes_the_repository_and_brings_back_githubs_reason() {
+    let home = tempfile::tempdir().expect("a folder");
+    let script = r#"for word; do echo "$word"; done > asked; cat >> asked
+        case "$*" in
+            *refused*) echo '{"message":"No"}'; echo 'gh: No (HTTP 422)' >&2; exit 1;;
+            *graphql*) echo '{"data":{}}';;
+        esac"#;
+    let writer = GhWriter {
+        gh: crate::gh::tests::scripted(home.path(), script),
+        folder: home.path().to_owned(),
+        repository: shop(),
+    };
+    let asked = || std::fs::read_to_string(home.path().join("asked")).expect("it was asked");
+    let done = writer.send(GitHubMethod::Patch, "pulls/7", json!({"body": "Hi"}));
+    assert_eq!(done.await, Ok(Value::Null));
+    assert_eq!(
+        asked(),
+        "api\n--hostname\ngithub.com\n--method\nPATCH\nrepos/you/shop/pulls/7\n--input\n-\n\
+         {\"body\":\"Hi\"}"
+    );
+    let refused = writer.send(GitHubMethod::Delete, "refused", json!({}));
+    let refusal = refused.await.expect_err("refused");
+    assert_eq!(refusal.status, Some(422));
+    assert_eq!(refusal.answer, Some(json!({"message": "No"})));
+    let done = writer.mutate("mutation { a }", json!({"id": "x"}));
+    assert_eq!(done.await, Ok(json!({"data": {}})));
+    assert!(asked().ends_with(r#"{"query":"mutation { a }","variables":{"id":"x"}}"#));
+
+    let outside = writer.send(GitHubMethod::Put, "../../user", Value::Null);
+    assert!(outside.await.is_err());
+    assert!(writer.mutate("query { viewer }", json!({})).await.is_err());
+}

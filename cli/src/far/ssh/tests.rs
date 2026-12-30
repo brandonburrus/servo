@@ -4,6 +4,7 @@ use servo_agent_sdk::protocol::rpc::PROTOCOL;
 
 use super::*;
 use crate::far::tests::welcome;
+use crate::host::tests::at_home_with;
 
 /// What `script` comes to in place of `ssh`.
 async fn runs(script: &str) -> Result<Welcome, Fail> {
@@ -98,4 +99,54 @@ fn a_servo_that_speaks_otherwise_is_refused_with_which_to_update() {
     assert_eq!(says(PROTOCOL, Some(SESSION_PROTOCOL - 1)), there);
     // One from before it said which.
     assert_eq!(says(PROTOCOL, None), there);
+}
+
+#[test]
+fn it_is_the_ssh_of_the_path_that_connects() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = std::env::var("PATH").expect("a path");
+    let path = format!("{}:{path}", folder.path().display());
+    at_home_with(
+        "far::ssh::tests::it_is_the_ssh_of_the_path_that_connects",
+        &[("PATH", &path)],
+        |_| async {
+            // This runs in a process of its own, with the folder first in its path.
+            let path = std::env::var("PATH").expect("a path");
+            let (folder, _) = path.split_once(':').expect("the folder is first");
+            let answer = serde_json::json!({"jsonrpc": "2.0", "id": 1, "result": welcome()});
+            let script = format!(
+                "#!/bin/sh\ncase \"$*\" in *' -- mini exec '*) ;; *) exit 255 ;; esac\n\
+                 echo 'Enter passphrase' >&2\nread hello\nprintf '%s\\n' '{answer}'\n\
+                 cat >/dev/null\n"
+            );
+            let ssh = std::path::Path::new(folder).join("ssh");
+            std::fs::write(&ssh, script).expect("written");
+            let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+            std::fs::set_permissions(&ssh, runs).expect("it can be run");
+
+            let (_, welcome) = connect("mini").await.expect("it answered");
+            assert_eq!(welcome.version, "1.2.3");
+            let fail = connect("other").await.expect_err("nobody answered");
+            assert_eq!(fail.problem(), "other could not be reached");
+
+            for may_ask in [true, false] {
+                let again = connect_again("mini", may_ask).await;
+                assert!(matches!(again, Ok(Again::Connected(_))));
+                let again = connect_again("other", may_ask).await;
+                assert!(matches!(again, Ok(Again::NotYet)));
+            }
+        },
+    );
+}
+
+#[tokio::test]
+async fn an_ssh_that_is_not_there_is_named() {
+    let missing = Command::new("/no/such/folder/ssh");
+    let started = started("mini", missing, true).await;
+    let fail = started.expect_err("nothing starts").fail;
+    assert!(
+        fail.problem().starts_with("ssh could not be started: "),
+        "{}",
+        fail.problem()
+    );
 }

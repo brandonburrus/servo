@@ -10,7 +10,7 @@ async fn asked(world: &World) -> Arc<Track> {
     let (reader, repository) = track.able().await.expect("it can work");
     let way = Way { reader, repository };
     track
-        .prepare(&way, Settings::NOTHING)
+        .prepare(&way, Some(Settings::NOTHING), false)
         .await
         .expect("it is asked");
     track.state().turn = Some(TurnId::from("own_1"));
@@ -222,4 +222,24 @@ async fn one_can_be_opened_in_a_later_turn_and_another_only_after_a_yes() {
     open(&world, &track).await.expect("opened");
     assert_eq!(world.questions()[1].look.warning, None);
     assert!(track.state().kept.followed.contains_key(&331));
+}
+
+#[tokio::test]
+async fn one_that_the_owner_only_wants_opened_is_not_followed() {
+    let world = World::new();
+    let track = asked(&world).await;
+    track.update(|state| {
+        let opening = state.opening.as_mut().expect("the model prepares one");
+        opening.settings = None;
+        opening.draft = true;
+    });
+    world.commit("retry", "b.txt", "b\n", "B");
+    world.gh_says("echo '{\"number\":330}'");
+    let said = open(&world, &track).await.expect("opened");
+    assert_eq!(said, "Opened #330. The user looks after it from here");
+    let sent = world.written();
+    assert!(sent.contains(r#""draft":true"#), "{sent}");
+    let state = track.state();
+    assert!(state.opening.is_none() && state.kept.followed.is_empty());
+    assert!(state.kept.numbers.contains(&330));
 }

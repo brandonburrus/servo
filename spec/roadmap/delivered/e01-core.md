@@ -201,4 +201,4 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [x] **F137 — Attach over SSH** (M15) (P3) (after `F136`) ([spec](../../tech/rpc.md#over-ssh))
   - [x] **S577** — Attach a local surface to a session on another machine over SSH, with no new server or login: `servo --on <machine>` with `-r` or `--cwd`.
   - [x] **S1066** — Connect again by itself after the connection is lost, with what was typed still there.
-  - [x] **S1067** — Show the other machine's sessions with `servo --on <machine>` alone and in `/sessions`, and list them with `servo session ls --on <machine>`. ([library](../../../cli/src/far/library.rs), [tests](../../../cli/src/far/library/tests.rs), [E2E](../../../testing/e2e/tests/hosts/elsewhere.rs))
+  - [x] **S1070** — Show the other machine's sessions with `servo --on <machine>` alone and in `/sessions`, and list them with `servo session ls --on <machine>`. ([library](../../../cli/src/far/library.rs), [tests](../../../cli/src/far/library/tests.rs), [E2E](../../../testing/e2e/tests/hosts/elsewhere.rs))

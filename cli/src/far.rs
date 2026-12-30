@@ -44,7 +44,16 @@ impl Attached {
     /// Nothing is opened yet, since the owner may have to be asked first.
     pub(crate) async fn to(name: &str, terminal: &TerminalArgs) -> Result<Self, Fail> {
         let (link, welcome) = ssh::connect(name).await?;
-        let home = welcome.user_home;
+        Self::over(link, welcome.user_home, name, terminal).await
+    }
+
+    /// [`Self::to`] the machine at the other end of `link`, whose owner has the folder `home`.
+    async fn over(
+        link: Link,
+        home: Option<PathBuf>,
+        name: &str,
+        terminal: &TerminalArgs,
+    ) -> Result<Self, Fail> {
         let folder = terminal.folder.as_deref();
         let folder = folder.map(|folder| there(folder, local_home().as_deref(), home.as_deref()));
         let which = match &terminal.resume {
