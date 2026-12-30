@@ -512,3 +512,19 @@ async fn a_goal_that_cannot_be_kept_is_worked_on_all_the_same() {
     );
     assert_eq!(world.goal().stands, Stands::Working);
 }
+
+#[tokio::test]
+async fn a_turn_that_is_interrupted_before_it_begins_pauses_the_goal() {
+    let world = World::new();
+    let track = world.set(wish("all tests pass")).await;
+    world.ends("turn_1", true).await;
+    assert_eq!(world.turns(), 1);
+    world.said();
+    // The hook for the start of a turn does not hear of one that is stopped that early.
+    track
+        .turn_ended(&turn("own_1"), TurnReason::Interrupted)
+        .await;
+    assert_eq!(track.stands(), Some(Stands::Paused));
+    track.resume().await.expect("it goes on");
+    assert_eq!(world.turns(), 2, "a turn was started for it");
+}

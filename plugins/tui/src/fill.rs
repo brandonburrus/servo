@@ -533,7 +533,7 @@ impl Fill {
         let (before, after) = text.split_at(self.text.cursor());
         let before = tail_fit(before, room);
         let caret = list::cells(&before);
-        let after = list::fit(after, room - caret);
+        let after = list::fit(after, room.saturating_sub(caret));
         let role = match input.takes {
             InputTakes::File => Role::Steer,
             _ => Role::Prose,

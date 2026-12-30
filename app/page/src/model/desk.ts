@@ -598,7 +598,7 @@ export class Desk extends Store implements Listener {
     this.sees(it);
     it.closeIfIdle();
     const left = this.recent.filter(
-      (one) => one.viewers === 0 && one.stage.is !== "open" && one.stage.is !== "opening" && !one.holdsFiles && !one.browser?.leaves.length,
+      (one) => one.viewers === 0 && one.stage.is !== "open" && one.stage.is !== "opening" && !one.holdsFiles && !one.isSending && !one.browser?.leaves.length,
     );
     for (const old of left.slice(0, -MOST_KEPT)) {
       this.recent = this.recent.filter((one) => one !== old);

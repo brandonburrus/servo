@@ -338,6 +338,27 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
       expect(it.notice).toBeNull();
     }));
 
+  test("sends what was on its way also when many others are read before servo rpc is back", () =>
+    inWorld([{ text: "One." }, { text: "Two." }], async (world) => {
+      const { desk, it } = await begin(world, "First");
+      await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
+      const { host } = world.desks[0]!;
+      host.kill();
+      await host.gone;
+      it.write("Second");
+      it.send();
+      // It is refused at once, and waits.
+      await new Promise((done) => setTimeout(done, 0));
+      desk.leaves(it);
+      for (let n = 0; n < 8; n += 1) {
+        const other = desk.newConversation(`${world.project}-${n}`);
+        desk.shows(other);
+        desk.leaves(other);
+      }
+      expect(desk.conversation(it.session!)).toBe(it);
+      await until("it is sent", () => !it.isSending);
+    }));
+
   test("stops", () =>
     inWorld([{ text: "word ".repeat(400), pause: 0.02 }], async (world) => {
       const { it } = await begin(world, "Talk");

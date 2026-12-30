@@ -878,7 +878,7 @@ fn surface(
     chosen
         .frontend
         .install_snippet_readers(chosen.snippet_readers);
-    let own = host::Own::of(&chosen.commands, &chosen.statuses);
+    let own = host::Own::of(&chosen.commands, &chosen.statuses, &chosen.dictations);
     chosen.frontend.install_statuses(chosen.statuses);
     chosen.frontend.install_dictations(chosen.dictations);
     let manager = Arc::new(
