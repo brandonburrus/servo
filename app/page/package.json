@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run"
+    "build:scenes": "vite build --mode scenes --outDir dist-scenes",
+    "test": "vitest run",
+    "test:e2e": "vitest run --config e2e/vitest.config.ts"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",
