@@ -90,7 +90,8 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   inspector, [all sessions](#all-sessions), and the page for a new session. A session that was deleted is passed over. Like the choice of a session, they stop nothing.
 - **Model, effort, and permission mode** are under the message field, at its left. Cost and how full
   the context is are at its right. Each opens its choices.
-- **A model is named without its provider**, whose logo stands beside it, or a plain server for one without a logo. Once a session has messages, the menu
+- **A model is named without its provider.** In a menu, models stand under the name of their provider, and its logo is beside that name, not
+  beside each model. Under the field it is beside the model in use. A provider without a logo has a plain server. Once a session has messages, the menu
   says for each other model what reading the conversation again costs, once. A provider's name is beside the model
   only when two usable models read the same.
 - **These menus are Servo's own**, with an icon that is on the line of each name and says something, such as the bars of an effort. The arrows, `Return`, and `Esc`
@@ -295,8 +296,8 @@ opens the session there. `Return` never takes a result of what stood in the fiel
 - **The title bar has no ground of its own**: no band and no line. The conversation fades out below it.
 - **Everything answers the pointer.** What can be clicked has the hand and a hover state, text and the message field have the text cursor, and an
   edge that can be dragged has the arrows for it. What cannot be used now has the plain arrow.
-- **Menus have an icon for each entry**, and a model has the logo of its provider, in the menu, under the field, and
-  in the settings.
+- **Menus have an icon for each entry**, except for models, whose provider has its logo where it is named.
+- **One row of a menu is lit**, the one that the mouse or the keyboard came to last.
 - **Nested corners have one center.** The outer radius is the inner one and the gap between them. macOS rounds a window with a toolbar by 26, so Servo's
   windows have an empty one, and the sidebar and the panel, 8 inside them, have 18. In full screen it is gone. A menu has 16, and its rows, 6 inside it, have 10.
 - **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order

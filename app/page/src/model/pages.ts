@@ -150,7 +150,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     const all = choicesOf(known, at, (one) => it.called(one.name));
     // One that no provider lists is still what is set.
     const other = at && at !== first?.id && !all.some((one) => one.id === at)
-      ? [{ id: at, name: nameOf(at), provider: at.split("/")[0]! }] : [];
+      ? [{ id: at, name: nameOf(at), provider: at.split("/")[0]!, group: it.called(at.split("/")[0]!) }] : [];
     return [...(first ? [first] : []), ...other, ...all];
   };
   const role = (key: string, label: string, none: string, help?: string): Row => {
@@ -183,7 +183,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
       id: one.model, name: titleOf(one), provider: one.model.split("/")[0]!,
       group: one.provider,
     }));
-    const other = at && !now ? [{ id: String(at), name: nameOf(String(at)), provider: String(at).split("/")[0]! }] : [];
+    const other = at && !now ? [{ id: String(at), name: nameOf(String(at)), provider: String(at).split("/")[0]!, group: it.called(String(at).split("/")[0]!) }] : [];
     return { ...row, control: { ...own.control, choices: [own.control.choices[0]!, ...other, ...names] } };
   };
 
