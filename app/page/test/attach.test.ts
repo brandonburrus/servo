@@ -118,12 +118,12 @@ describe("what a message has attached", () => {
     expect(it.asked).toEqual(["src/a.rs"]);
   });
 
-  it("tells files of one name apart, and sends the same bytes once", async () => {
+  it("tells files of one name apart, and sends each that is named", async () => {
     const it = draft();
     await it.add({ path: "shot.png" }, { path: "/else/shot.png" });
     await it.add({ name: "image.png", bytes: png(3) }, { name: "", bytes: png(3) });
     expect(it.text).toBe("@shot.png @else/shot.png @pasted-1.png @pasted-2.png ");
-    expect(it.own.loadOf(it.text).files.map((one) => one.tag)).toEqual(["@shot.png", "@else/shot.png", "@pasted-1.png"]);
+    expect(it.own.loadOf(it.text).files.map((one) => one.tag)).toEqual(["@shot.png", "@else/shot.png", "@pasted-1.png", "@pasted-2.png"]);
     expect(it.own.loadOf(it.text).expand).toEqual([]);
     expect(it.own.forDisk(it.text)).toBe("@shot.png ");
   });

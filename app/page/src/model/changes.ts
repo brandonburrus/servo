@@ -1,15 +1,36 @@
 import type * as Servo from "servo-protocol";
 import { Diff, type Picked, languageOf } from "./diff";
+import { spelled } from "./seen";
 import { Problem } from "./server";
 import { Store } from "./store";
 import { firstOf } from "./tree";
 import type { Asks } from "./undo";
+import { ago } from "./words";
 
 /** Reading them runs git, so what comes close together is read once. */
 const REST = 400;
 
 const sameView = (a: Servo.ChangeView, b: Servo.ChangeView) => JSON.stringify(a) === JSON.stringify(b);
 const SESSION: Servo.ChangeView = { kind: "session" };
+
+/** Whether no command of the session changed a file: the owner or another program did. False also when nobody can tell. */
+export const isOthers = (it: Servo.ChangedFile) => !!it.causes?.length && it.causes.every((one) => !one.label);
+
+const since = (at: number) => {
+  const it = ago(at);
+  return it === "now" ? "just now" : `${it} ago`;
+};
+
+/** Who changed a file and when, by the last command that did. Null when nobody can tell. */
+export function changedBy(causes: Servo.ChangeCause[] | null | undefined): { text: string; at_ms: number | null } | null {
+  if (!causes) return null;
+  const last = causes.at(-1);
+  if (!last) return { text: "Changed before this session", at_ms: null };
+  const command = causes.findLast((it) => it.label);
+  if (!command) return { text: `Changed by you or another program, ${since(last.at_ms)}`, at_ms: last.at_ms };
+  const text = `Changed by “${spelled(command.label)}”, ${since(command.at_ms)}`;
+  return { text: command === last ? text : `${text}, and after that by you or another program`, at_ms: command.at_ms };
+}
 
 /** What stands in the place of lines that can't be shown. */
 export type Shown = { is: "lines"; diff: Diff } | { is: "words"; text: string } | { is: "failed"; problem: Problem };

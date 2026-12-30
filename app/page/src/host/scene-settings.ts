@@ -27,7 +27,7 @@ export const SETTINGS: Record<string, unknown> = {
       setting("permissions.commands", { set: { "git push --force": "ask", "cargo test": "allow", "gh release": "deny" } }),
       setting("permissions.files", { set: { "**/.env*": { read: "deny", write: "deny" } } }),
       setting("sandbox.mode"),
-      setting("sandbox.network.mode", { default: "off", set: "allowlist" }),
+      setting("sandbox.network.mode", { set: "allowlist" }),
       setting("sandbox.network.allow", { default: [], set: ["github.com", "*.crates.io"] }),
       setting("budgeting.limits.cost", { set: 25 }),
       setting("budgeting.limits.tokens"),

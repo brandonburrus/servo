@@ -256,7 +256,8 @@ impl Browse {
     }
 
     /// The file at `path` for a message, from wherever its owner has it: absolute, from `home`
-    /// on with `~/`, or from this folder on. Links are followed, and what they lead to is what
+    /// on with `~/`, or from this folder on. A session reads no text from elsewhere, so a client
+    /// sends what is in that itself. Links are followed, and what they lead to is what
     /// is compared with what is kept from being read.
     pub fn attach(&self, path: &str, home: Option<&Path>) -> Result<FileToAttach> {
         let missing = || BrowseError::Missing(path.to_owned());
@@ -305,12 +306,6 @@ impl Browse {
                     "name its path in the message instead",
                 ));
             };
-            if inside.is_none() {
-                return Err(unfit(
-                    "is outside of the project",
-                    "copy it into the project, or name its path in the message",
-                ));
-            }
             if text.len() as u64 > FILE_LIMIT {
                 let (is, most) = (text.len().div_ceil(1024), FILE_LIMIT / 1024);
                 return Err(unfit(

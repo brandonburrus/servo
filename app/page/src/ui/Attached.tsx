@@ -28,7 +28,7 @@ function Chip({ it, remove }: { it: Attached; remove: () => void }) {
   const url = urlOf(it);
   const name = spelled(it.name);
   const about =
-    excerpt ? (excerpt.last > excerpt.first ? `Lines ${excerpt.first} to ${excerpt.last}` : `Line ${excerpt.first}`)
+    excerpt && it.is === "lines" ? (excerpt.last > excerpt.first ? `Lines ${excerpt.first} to ${excerpt.last}` : `Line ${excerpt.first}`)
     : { picture: "Image", pdf: "PDF", audio: "Recording", text: "Whole file", lines: "" }[it.is];
   return (
     <li className="att in" title={spelled(it.path ?? it.name)}>
