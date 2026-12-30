@@ -92,9 +92,8 @@ export function Under({ at, desk, place, offers, load }: {
     if (asked.kind === "Model") load();
   }, [asked?.calls]);
 
-  const { inside, info } = at;
+  const { inside, info, now } = at;
   const home = inside?.of ?? at;
-  const { now } = at;
   const current = now.model ?? (offers?.current || null);
   /** No provider is set up, so there is nothing to choose from. */
   const hasNone = at.session === null && offers?.providers.length === 0;
