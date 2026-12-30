@@ -134,6 +134,7 @@ export class Palette extends Store {
         does("changes", "Show changes", "", "⌘1"),
         does("undo-files", "Undo changes to files…", "Shows what would change first", "", () => own.openUndo()),
         does("cost", "See what this session cost", "By agent, message or model", "", () => desk.runs(own, "cost", "")),
+        does("side", "Ask a side question", "Not part of the conversation", "", () => own.slash.showSide()),
         does("compact", "Compact the conversation", "", "", () => desk.runs(own, "compact", "")),
         does("rename", "Rename this session", "", "", () => desk.manage.rename(id, "title")),
         does("export", "Export this session…", "Markdown or JSON", "", () => desk.manage.export([id])),

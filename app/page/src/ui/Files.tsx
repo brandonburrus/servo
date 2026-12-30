@@ -32,7 +32,9 @@ export function Files({ at, host, isOpen, opensFormatted }: { at: Conversation; 
   useEffect(() => (canReadChanges ? changes.watch() : undefined), [changes, canReadChanges]);
   const { saves } = edits;
   useEffect(() => {
-    if (saves) changes.touch();
+    // Reading them takes a while in a large repository.
+    const timer = saves ? setTimeout(() => changes.touch(), 1500) : undefined;
+    return () => clearTimeout(timer);
   }, [changes, saves]);
   const [own, isAbove] = useAbove();
   const [hasTree, flipTree] = useTree();

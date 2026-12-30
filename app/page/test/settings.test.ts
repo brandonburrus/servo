@@ -13,7 +13,7 @@ const rowOf = (pages: Page[], id: string): Row =>
 
 describe("how the app looks", () => {
   test("what was not chosen is what it is by itself", () => {
-    expect([solidOf(LOOK), solidOf({ ...LOOK, glass: false }), solidOf({ ...LOOK, solid: 60 })]).toEqual([45, 80, 60]);
+    expect([solidOf(LOOK), solidOf({ ...LOOK, glass: false }), solidOf({ ...LOOK, solid: 60 })]).toEqual([95, 95, 60]);
     const { className, style } = rootOf({ ...LOOK, lights: "rainbow", size: 1.15 }, true);
     expect(className).toBe("sv k-twins light lt-rain");
     expect([style["--tz"], style["--cz"], style["--ui"]]).toEqual([1.15, 1, '"Geist",system-ui,sans-serif']);

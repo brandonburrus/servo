@@ -906,7 +906,8 @@ pub struct TrustNeed {
     /// Why one that seems trusted is not, such as a worktree with other files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
-    /// The files that trust covers, from the root.
+    /// The files that trust covers, from the root, and the `.mcp.json` of the folder, whose
+    /// servers wait for trust and then for an approval each.
     pub files: Vec<String>,
     /// The keys of its config that need trust.
     pub keys: Vec<String>,

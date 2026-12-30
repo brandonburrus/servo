@@ -201,7 +201,9 @@ describe.skipIf(!SERVO)("a file of a project", { timeout: 60_000 }, () => {
       const file = join(world.project, "a.txt");
       writeFileSync(file, "one\n");
       const desk = await world.desk();
-      const { files } = desk.newConversation(await desk.add(world.project));
+      const at = desk.newConversation(await desk.add(world.project));
+      desk.shows(at);
+      const { files } = at;
       const leave = files.watch();
       files.reveal("a.txt");
       await until("it is there", () => files.contentPath === "a.txt");
