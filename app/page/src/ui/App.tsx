@@ -46,7 +46,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   const look = useStore(looks).now;
   const server = useStore(desk.server);
   const isLight = useLight();
-  const [quits, setQuits] = useState<{ id: string; name: string }[] | null>(null);
+  const [quits, setQuits] = useState<{ working: { id: string; name: string }[]; running: string[] } | null>(null);
   const [isShut, setShut] = useState(false);
   const [isFinding, setFinding] = useState(false);
   const menu = useRef<Record<string, () => void>>({});
@@ -116,6 +116,13 @@ export function App({ desk, place, looks, shellAnswered }: {
       stop: () => place.view?.stop(), sidebar: () => flipSide.current(), panel: () => panelIs(!place.conversation?.isPanelOpen),
       changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
       pulls: () => place.conversation?.repository.isShown && panelIs(true, "Pull requests"),
+      terminal: () => {
+        const at = place.conversation;
+        if (!at?.terminals) return;
+        const hasKeys = !!document.activeElement?.closest(".tpane");
+        panelIs(!(at.isPanelOpen && at.panelTab === "Terminal" && hasKeys), "Terminal");
+        if (!at.isPanelOpen) place.toField();
+      },
       annotate: () => {
         const browser = place.conversation?.browser;
         if (!browser?.canMark) return;
@@ -134,7 +141,8 @@ export function App({ desk, place, looks, shellAnswered }: {
       },
       quit: () => {
         const { working } = desk;
-        if (working.length) setQuits(working);
+        const running = desk.running.map((it) => it.name);
+        if (working.length || running.length) setQuits({ working, running });
         else leave();
       },
     };
@@ -158,6 +166,8 @@ export function App({ desk, place, looks, shellAnswered }: {
     const close = (it: KeyboardEvent) => {
       if (it.key !== "Escape") return;
       const target = it.target as Element;
+      // There it belongs to the program that runs.
+      if (target.closest?.(".tscr")) return;
       // A dialog and a name that is being changed close themselves.
       if (document.querySelector("dialog[open]") || target.closest?.(".renm")) return;
       const veil = [...document.querySelectorAll<HTMLElement>(".veil")].at(-1);
@@ -200,7 +210,7 @@ export function App({ desk, place, looks, shellAnswered }: {
               />
               {at && (
                 <Panel
-                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} question={question} widen={widen} isWide={isOver} hasSide={hasSide} opensFormatted={look.markdown !== "source"}
+                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} question={question} widen={widen} isWide={isOver} hasSide={hasSide} look={JSON.stringify([isLight, look.mono, look.codeSize, look.zoom])} opensFormatted={look.markdown !== "source"}
                   showsIgnored={!!look.ignored} showIgnored={(is) => looks.set({ ignored: is || null })}
                   flipWide={() => setWide(!isWide)} hide={() => panelIs(false)}
                 />
@@ -212,7 +222,7 @@ export function App({ desk, place, looks, shellAnswered }: {
         <ManageSheet desk={desk} />
         {project && <ProjectSheet project={project} close={() => place.projects(false)} />}
         {at && <UndoDialog key={keyOf(at)} at={at} />}
-        {quits && <Quit working={quits} desk={desk} close={() => setQuits(null)} />}
+        {quits && <Quit {...quits} desk={desk} close={() => setQuits(null)} />}
       </div>
       </PlainSpaces.Provider>
     </OpenLink.Provider>
@@ -462,17 +472,37 @@ const Page = ({ title, text, act, press }: { title: string; text?: string | unde
 );
 
 /** What becomes of the sessions that work. Closing the app ends none by itself. */
-function Quit({ working, desk, close }: { working: { id: string; name: string }[]; desk: Desk; close: () => void }) {
+const NAMED = 5;
+const namesOf = (all: string[]) => (all.length > NAMED ? [...all.slice(0, NAMED), `and ${all.length - NAMED} more`] : all);
+
+function Quit({ working, running, desk, close }: {
+  working: { id: string; name: string }[]; desk: Desk; close: () => void;
+  /** What runs in terminals, which end with the app. */
+  running: string[];
+}) {
   const own = useRef<HTMLDialogElement>(null);
   const isOne = working.length === 1;
   useEffect(() => own.current?.showModal(), []);
   const leave = () => void desk.leave().finally(() => desk.host.quit());
-  const shown = working.slice(0, 5).map((it) => it.name);
-  if (working.length > 5) shown.push(`and ${working.length - 5} more`);
+  const names = (all: string[]) => namesOf(all).map((it, at) => <span key={at} className="cut" style={{ display: "block" }}>{it}</span>);
+  const inTerminals = `${running.length === 1 ? "A command" : `${running.length} commands`} in ${running.length === 1 ? "a terminal" : "your terminals"}`;
+  if (!working.length)
+    return (
+      <dialog ref={own} className="quit" onClose={close} aria-label="Quit">
+        <h2>{inTerminals} still {running.length === 1 ? "runs" : "run"}</h2>
+        <p>{names(running)}</p>
+        <div className="askb">
+          <button type="button" className="ch lt" autoFocus onClick={() => own.current?.close()}>Cancel</button>
+          <span style={{ flex: 1 }} />
+          <button type="button" className="ch go" onClick={leave}>Stop and Quit</button>
+        </div>
+      </dialog>
+    );
   return (
     <dialog ref={own} className="quit" onClose={close} aria-label="Quit">
       <h2>{isOne ? "A session is still working" : `${working.length} sessions are still working`}</h2>
-      <p>{shown.map((it, at) => <span key={at} className="cut" style={{ display: "block" }}>{it}</span>)}</p>
+      <p>{names(working.map((it) => it.name))}</p>
+      {running.length > 0 && <><p>{inTerminals} {running.length === 1 ? "stops" : "stop"} when the app quits:</p><p>{names(running)}</p></>}
       <div className="askb">
         <button type="button" className="ch lt" onClick={() => own.current?.close()}>Cancel</button>
         <span style={{ flex: 1 }} />

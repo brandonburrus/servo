@@ -119,9 +119,9 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
         />
       )}
       {it.problem ? <p className="none">{spelled(it.problem.message)}{it.problem.hint ? ` ${spelled(it.problem.hint)}` : ""}</p>
-      : nodes.length ? (
+      : nodes.length || it.path !== null ? (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: isAbove ? "column" : "row", gap: 6, padding: "0 8px 8px" }}>
-          {hasTree && <Tree
+          {hasTree && nodes.length > 0 && <Tree
             isAbove={isAbove} nodes={nodes} chosen={it.path}
             attach={(path) => {
               const inside = at.pathIn(`${it.root}/${path}`);

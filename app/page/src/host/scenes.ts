@@ -12,6 +12,7 @@ import { commands } from "./scene-commands";
 import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TESTED, TRUST, type Scene } from "./scene-data";
 import { tree } from "./scene-tree";
 import { SETTINGS } from "./scene-settings";
+import { shells } from "./scene-shells";
 
 interface Asked {
   id?: string;
@@ -30,6 +31,8 @@ export class SceneHost implements Host {
 
   /** Whoever draws the scene can lend a browser. */
   readonly chromium = (window as { chromium?: Chromium }).chromium!;
+
+  readonly shells = shells;
 
   constructor() {
     // A test can say anything that `servo rpc` could.

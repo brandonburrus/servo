@@ -544,7 +544,11 @@ function PullFiles({ at, pull, me, isOwn, fix, isWide }: Shown & { isWide: boole
               {picked && (
                 <PickedBar
                   key={`${picked.a}`} at={at} canAttach={!!excerpt} of={excerpt} clear={() => view.pick(null)}
-                  put={({ excerpt: { path, first, last, text }, note }) => at.asksToFix(note ?? "", [{ pull: summary.number, path, first, last, code: text }])}
+                  attach={(note) => {
+                    if (!excerpt) return;
+                    const { path, first, last, text } = excerpt.excerpt;
+                    at.asksToFix(note ?? "", [{ pull: summary.number, path, first, last, code: text }]);
+                  }}
                 />
               )}
             </Lines>

@@ -4,6 +4,7 @@ import type { Chromium, Told } from "../model/browser/views";
 import type { Host, Notice, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
 import { Problem } from "../model/server";
+import type { Heard, Pty, Shells } from "../model/terminals";
 
 type Said = { lines: string[] } | { over: string };
 
@@ -18,6 +19,7 @@ export class TauriHost implements Host {
     const channel = new Channel<Said>();
     channel.onmessage = (it) => ("lines" in it ? heard(it.lines) : over(it.over));
     try {
+      Object.assign(this.shells, { shell: await invoke<string>("terminal_shell") });
       this.shellAnswered = await invoke<boolean>("start", { heard: channel });
     } catch (error) {
       const [message, ...hint] = String(error).split(". ");
@@ -153,6 +155,25 @@ export class TauriHost implements Host {
   private drives(name: string, given: Record<string, unknown>) {
     this.driving = this.driving.then(() => invoke(name, given)).catch(() => {});
   }
+  readonly shells: Shells = {
+    shell: "zsh",
+    open: async (folder, columns, rows, heard): Promise<Pty> => {
+      const id = (this.lastShell += 1);
+      const channel = new Channel<ArrayBuffer | Exclude<Heard, Uint8Array>>();
+      channel.onmessage = (it) => heard(it instanceof ArrayBuffer ? new Uint8Array(it) : it);
+      await invoke("terminal_open", { id, folder, columns, rows, heard: channel });
+      // Keys that overtake each other would be another word.
+      let writing: Promise<unknown> = Promise.resolve();
+      const call = (name: string, given: object = {}) => void invoke(name, { id, ...given }).catch(() => {});
+      return {
+        write: (text) => void (writing = writing.then(() => invoke("terminal_write", { id, text })).catch(() => {})),
+        taken: () => call("terminal_taken"),
+        resize: (columns, rows) => call("terminal_resize", { columns, rows }),
+        close: () => call("terminal_close"),
+      };
+    },
+  };
+  private lastShell = 0;
   quit() {
     void invoke("quit");
   }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-terminal-shell"
+description = "Enables the terminal_shell command without any pre-configured scope."
+commands.allow = ["terminal_shell"]
+
+[[permission]]
+identifier = "deny-terminal-shell"
+description = "Denies the terminal_shell command without any pre-configured scope."
+commands.deny = ["terminal_shell"]

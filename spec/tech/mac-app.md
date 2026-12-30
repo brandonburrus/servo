@@ -707,24 +707,26 @@ A click into a text file in `Files` puts the caret there. The editor is [CodeMir
 
 `Terminal` has the owner's own shells, in the session's folder. A worktree's session has them in the worktree.
 
-- **Each is a tab** with the name of what runs in it, and a mark while something does. `+` opens another. They can be renamed and put
-  in another order.
+- **Each is a tab** with the name of what runs in it, and a mark while something does. `+` opens another. A double click renames one, and dragging puts it in another place.
 - **They belong to the session**, and go on when another session is in view, the panel shows something else, or the window is closed. A
   mark on the part `Terminal` says that something runs. They end with the app, and quitting names those with something running.
-- **Closing one that has something running asks first**: `Keep`, or `Stop and close`.
+- **Closing one that has something running asks first**: `Keep`, or `Stop and close`. A shell that is left with `exit` takes its tab along. One that ends within two seconds, without a key pressed in it, stays and says so.
 - **The shell is the owner's login shell**, with their settings and [environment](#carrying-servo), in no sandbox, just as in Terminal. The app
   starts it, not Servo.
 - **Servo sees nothing of it.** No session can read a terminal, write to one, or learn that it is there. The only way is the
   owner's: they attach a command's output, or lines that they selected, to the message, where it stands as `@terminal`, like a file, and can be taken out
   again. What is attached goes [through the redactor](protocols.md) like any other message.
+- **The pointer over a command's output** lights it with its command, and a button there attaches both. Of more than 64 KB, both ends go along. Lines that are selected have the bar of [`Files`](#the-panel) beside them, and `⌘C` copies them.
 - **A command's output is known as one piece** when the shell marks where a command starts and ends (`OSC 133`). The app turns that on for zsh, bash, and
   fish, for its own shells only and without changing a file of the owner's. Without the marks, lines can still be selected.
 - **`⌃` with the backtick key** shows the terminal and puts the keyboard there, or closes the panel when it has it already. While a
   terminal has the keyboard, only shortcuts with `⌘` belong to the app, and `Esc` goes to the shell.
 - **Text that a program prints cannot act on the app**: it cannot read or write the clipboard, set the window's title, or open a
-  link by itself. A link asks as in the conversation.
+  link by itself. A link opens with a `⌘` click, and asks as in the conversation.
 - **It scrolls back 10,000 lines**, in memory only. Nothing of a terminal is stored, and after a restart there are none.
-- **The library that draws it** is chosen with the owner before this is built, since every library of others is.
+- **The libraries** are [`ghostty-web`](https://github.com/coder/ghostty-web), which draws it with the terminal of Ghostty, compiled to WebAssembly, and `portable-pty`, which runs the shell. Both are under the MIT license. The page
+  loads the first only when a terminal opens. For it the page's policy allows WebAssembly (`'wasm-unsafe-eval'`), and still no JavaScript that is made from text.
+- **On a Mac, `⌥` types the characters of the keyboard**, such as `@` or `|` on a German one, and is no `Meta` key.
 
 A `!` line in the field is something else: it [runs one command](surfaces.md), and the model gets its output. `Open in Terminal`, in the
 menu of a workspace and of a session, opens the folder in the terminal app that the owner uses.
