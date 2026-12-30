@@ -1,4 +1,5 @@
 import { Cdp, Refused, type Told, type Wire } from "./cdp";
+import { bytesOf } from "../pictures";
 import { INSIDE, type Inside, WORLD } from "./inside";
 import type { Box, Pin, Thing } from "./marks";
 import { type Pressed, isOfClipboard, keyFor, pressed } from "./keys";
@@ -439,11 +440,11 @@ export class Tab {
     await Promise.all(origins.map((origin) => this.cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" }).catch(() => {})));
   }
 
-  /** The page as it looks now, as the address of a picture. */
-  async picture(): Promise<string> {
+  /** The page as it looks now. */
+  async picture(): Promise<Blob> {
     const got = await this.orDialog(this.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 80 }));
     if (!got) throw new Failed("A dialog of the page is open.");
-    return `data:image/jpeg;base64,${got.data}`;
+    return new Blob([bytesOf(got.data)], { type: "image/jpeg" });
   }
 
   // What the owner points at. It works whoever has the tab, and changes nothing for the page.

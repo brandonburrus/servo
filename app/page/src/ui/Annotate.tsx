@@ -1,8 +1,9 @@
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Browser, Leaf } from "../model/browser/browser";
 import type { Box, Mark, Thing, Tool } from "../model/browser/marks";
 import type { Tab } from "../model/browser/tab";
 import type { Conversation } from "../model/conversation";
+import { bytesOf } from "../model/pictures";
 import { Problem } from "../model/server";
 import { spelled } from "../model/seen";
 import type icons from "../design/ui.json";
@@ -25,7 +26,7 @@ const PICTURE_MOST = 1568;
 type Point = [x: number, y: number];
 /** The page as it was a moment ago. */
 interface Shot {
-  src: string;
+  picture: ImageBitmap;
   scroll: Point;
   dots: { tag: string; box: Box }[];
 }
@@ -79,10 +80,10 @@ export function Marking({ at, browser, leaf, tool, isReady }: {
         const stamp = (await tab.stamp()) ?? "";
         if (isOn && (stamp !== last || Date.now() - lastAt > OLD)) {
           const scroll = (await tab.scrolled()) ?? [0, 0];
-          const [src, dots] = await Promise.all([tab.picture().catch(() => null), tab.dots()]);
-          if (!isOn) return;
-          if (src) {
-            setShot({ src, scroll, dots: dots ?? [] });
+          const [picture, dots] = await Promise.all([tab.picture().then(createImageBitmap).catch(() => null), tab.dots()]);
+          if (!isOn) return picture?.close();
+          if (picture) {
+            setShot({ picture, scroll, dots: dots ?? [] });
             isReady();
           }
           [last, lastAt] = [stamp, Date.now()];
@@ -196,7 +197,7 @@ export function Marking({ at, browser, leaf, tool, isReady }: {
       onMouseUp={ends}
       onClick={(event) => tool === "element" && !about && void picks(pointOf(event))}
     >
-      {shot && <img src={shot.src} alt="" draggable={false} style={tab.sized ? { width: tab.sized[0], height: tab.sized[1] } : {}} />}
+      {shot && <Picture of={shot.picture} style={tab.sized ? { width: tab.sized[0], height: tab.sized[1] } : {}} />}
       {shot?.dots.map(({ tag, box }) => {
         const n = mine.findIndex((it) => it.tag === tag);
         const it = mine[n];
@@ -226,6 +227,20 @@ export function Marking({ at, browser, leaf, tool, isReady }: {
       )}
     </div>
   );
+}
+
+/** A picture of the page. A canvas has no address, so the app's rule on what pictures it loads can't refuse it, and it changes in one go. */
+export function Picture({ of, style }: { of: ImageBitmap; style?: CSSProperties }) {
+  const own = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    // One that was drawn has no size any more.
+    if (!of.width) return;
+    own.current!.width = of.width;
+    own.current!.height = of.height;
+    own.current!.getContext("2d")!.drawImage(of, 0, 0);
+    of.close();
+  }, [of]);
+  return <canvas ref={own} className="wpic" aria-hidden style={style} />;
 }
 
 /** Under what it is about, and over it when there is no room. */
@@ -315,13 +330,11 @@ export const countOf = (count: number) => `${count} ${count === 1 ? "annotation"
 /** A picture of a part of the page with what was drawn on it, and without what only the owner may see. */
 async function pictureOf(tab: Tab, box: Box, path?: string): Promise<string> {
   const { data, covers } = await tab.cutOut(box);
-  const image = new Image();
-  image.src = `data:image/png;base64,${data}`;
-  await image.decode();
-  const fits = Math.min(1, PICTURE_MOST / Math.max(image.naturalWidth, image.naturalHeight));
+  const image = await createImageBitmap(new Blob([bytesOf(data)], { type: "image/png" }));
+  const fits = Math.min(1, PICTURE_MOST / Math.max(image.width, image.height));
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(image.naturalWidth * fits));
-  canvas.height = Math.max(1, Math.round(image.naturalHeight * fits));
+  canvas.width = Math.max(1, Math.round(image.width * fits));
+  canvas.height = Math.max(1, Math.round(image.height * fits));
   const ink = canvas.getContext("2d")!;
   ink.drawImage(image, 0, 0, canvas.width, canvas.height);
   ink.scale(canvas.width / box.width, canvas.height / box.height);
