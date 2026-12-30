@@ -689,10 +689,15 @@ fn redacted_item(
     match &mut item.cause {
         PermissionCause::Entry { entry, .. } => scrub(entry),
         PermissionCause::Start {
-            question, about, ..
+            question,
+            about,
+            workflow,
+            ..
         } => {
             scrub(question);
             about.iter_mut().for_each(scrub);
+            let parts = workflow.iter_mut();
+            parts.for_each(|parts| parts.texts().for_each(scrub));
         }
         _ => {}
     }

@@ -233,8 +233,9 @@ pub use auto_merge::{
 };
 #[cfg(feature = "plugin")]
 pub use automation::{
-    CheckScript, Checked, ModelAnswer, RunCommit, RunGlance, RunHost, RunItem, RunOutlook,
-    RunRequest, RunState, RunStatus, Runner, SeenSession, StartRun, check_variable,
+    CheckScript, Checked, ModelAnswer, RunCommit, RunGlance, RunHost, RunInput, RunItem,
+    RunOutlook, RunRequest, RunState, RunStatus, RunWorkflow, Runner, SeenSession, StartRun,
+    WorkflowOutlook, check_variable,
 };
 #[cfg(feature = "plugin")]
 pub use background::{
@@ -266,7 +267,7 @@ pub use context::{
     IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
 };
 #[cfg(feature = "plugin")]
-pub use diagram::{Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramLink};
+pub use diagram::{Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramKind, DiagramLink};
 #[cfg(feature = "plugin")]
 pub use dictation::{Dictation, DictationEvent, RecordMode, Recording};
 #[cfg(feature = "protocol")]
@@ -325,7 +326,9 @@ pub use library::{
     UsageStream,
 };
 #[cfg(feature = "plugin")]
-pub use lines::{LINE_OUTPUT_MAX, LineOutcome, LineRan, LineTap, PluginLine, StartRequest};
+pub use lines::{
+    LINE_OUTPUT_MAX, LineFile, LineOutcome, LineRan, LineTap, PluginLine, StartRequest,
+};
 #[cfg(feature = "plugin")]
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked, ListFilter,
@@ -446,9 +449,9 @@ pub use session::{
     Activity, ApprovalReport, BTW_PURPOSE, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery,
     EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, OwnTurn,
     PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
-    SessionOps, SessionRef, Spawned, StayOpen, StoredRecord, StreamItem, SummarizerReply,
-    SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages, ViewStream, Viewed,
-    WatchFrom, Watched, WorkOrigin, counts_as_request,
+    SessionOps, SessionRef, SharedWorktree, Spawned, StayOpen, StoredRecord, StreamItem,
+    SummarizerReply, SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages,
+    ViewStream, Viewed, WatchFrom, Watched, WorkOrigin, WorktreeLeft, counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};

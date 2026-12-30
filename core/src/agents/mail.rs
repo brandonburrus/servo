@@ -22,6 +22,8 @@ pub(crate) struct Report {
     pub(crate) words: String,
     /// Whether it starts a turn when none is running.
     pub(crate) wakes: bool,
+    /// Whether the next report of the same job takes its place.
+    pub(crate) is_look: bool,
 }
 
 /// Something the owner told an agent, which the session that started it has not read.
@@ -157,6 +159,10 @@ impl Mail {
     fn end(&self, id: &str, wakes: bool, report: Option<Report>) -> Posted {
         let put = |held: &mut Held, report: Option<Report>| {
             held.until.remove(id);
+            if report.is_some() {
+                let is_old = |it: &Report| it.is_look && it.agent.id == id;
+                held.reports.retain(|it| !is_old(it));
+            }
             held.reports.extend(report);
         };
         let doorbell = {

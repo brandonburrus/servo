@@ -180,7 +180,7 @@ environment, and the shim sends it back:
 A job's token also settles what the line that started the job was allowed. A job the owner refused
 once is not asked for again, because a turn can be interrupted and a job would go on asking.
 
-**Planned: a command that asks unless an entry allows it** (`F58`). `workflow start` says so by itself, and then the question comes in every
+**A command that asks unless an entry allows it** (`F58`). `workflow start` says so by itself, and then the question comes in every
 mode, after row 4 of the table and before the rows that let it run. It is asked when the command is invoked and never settled with the line, because the line may
 write the workflow first. It does not count as an entry, so in the mode `all` lines are still not read. An `allow` entry or an answer settles it, and a project cannot allow it.
 `/permissions` lists it among the entries as built in. The question shows [the workflow](workflows.md#when-the-model-starts-one) in place of the line.

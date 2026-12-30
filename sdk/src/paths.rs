@@ -55,7 +55,9 @@ pub const KEPT_FILE: &str = "kept.jsonl";
 pub const LOGS_DIR: &str = "logs";
 /// Host-wide sandbox network denial audit log under [`LOGS_DIR`].
 pub const NETWORK_DENIALS_FILE: &str = "network-denials.jsonl";
-/// Caches under the servo home.
+/// Caches under the servo home. A plugin keeps what it makes for every session in a folder of
+/// its own there, called by its id. Each folder in that one can be opened to one process of the
+/// plugin, as those of its state in a session can.
 pub const CACHE_DIR: &str = "cache";
 /// What package managers keep of what they fetched for sandboxed commands, under the servo home.
 pub const PACKAGE_CACHE_DIR: &str = "package-cache";

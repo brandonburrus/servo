@@ -9,12 +9,12 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use servo_agent_sdk::{
     AutomationRun, Error, Input, OnAsk, OutsideText, RunGlance, RunHost, RunItem, RunOutlook,
-    RunRequest, RunState, RunStatus, RunTells, RunTerms, SessionId, StartRun,
+    RunRequest, RunState, RunStatus, RunTells, RunTerms, RunWorkflow, SessionId, StartRun,
 };
 
 use crate::check::script::Scripts;
 use crate::check::{self, Around, Check};
-use crate::file::{Asking, Automation, GoesTo, Missed, Tell};
+use crate::file::{Asking, Automation, Flow, GoesTo, Missed, Tell};
 use crate::limits::dollars;
 use crate::log::{By, Line, Outcome};
 use crate::state::{
@@ -629,7 +629,12 @@ impl Desk {
             Place::Session(session) => Some(session),
             Place::New => None,
         };
-        let outlook = match self.outlook_in(automation, into).await {
+        let flow = automation.workflow.as_ref();
+        let flow = match flow.map(|flow| flow.of(waiting.item.as_ref())).transpose() {
+            Ok(flow) => flow,
+            Err(why) => return Ok(Err(Kept::Refused(why))),
+        };
+        let outlook = match self.outlook_in(automation, into, flow.clone()).await {
             Ok(outlook) => outlook,
             Err(why) => return Ok(Err(Kept::Refused(why))),
         };
@@ -664,7 +669,11 @@ impl Desk {
             // A session that is there has the definition that it began with.
             let agent = approved.map(|approved| &approved.agent_sha256);
             if into.is_none() && agent.is_some_and(|agent| *agent != outlook.agent_sha256) {
-                return Err(Kept::Changed);
+                return Err(Kept::Changed(Kept::AGENT));
+            }
+            let digest = outlook.workflow.as_ref().map(|workflow| &workflow.sha256);
+            if approved.is_some_and(|approved| approved.workflow_sha256.as_ref() != digest) {
+                return Err(Kept::Changed(Kept::WORKFLOW));
             }
             if entry.is_some_and(Entry::works) {
                 return Err(Kept::Busy);
@@ -715,9 +724,9 @@ impl Desk {
         })?;
         let (last_answer, by_stranger) = match begun {
             Ok(begun) => begun,
-            Err(Kept::Changed) => {
-                self.turn_off(name, Kept::CHANGED, true).await?;
-                return Ok(Err(Kept::Changed));
+            Err(Kept::Changed(what)) => {
+                self.turn_off(name, what, true).await?;
+                return Ok(Err(Kept::Changed(what)));
             }
             Err(kept) => return Ok(Err(kept)),
         };
@@ -747,7 +756,10 @@ impl Desk {
                 sent.map(|turn| (session.clone(), Some(turn)))
             }
             None => {
-                let run = StartRun::new(request(automation), of, automation.task.as_str())
+                let digest = outlook.workflow.map(|workflow| workflow.sha256);
+                let flow = flow.map(|flow| flow.with_sha256(digest));
+                let request = request(automation).with_workflow(flow);
+                let run = StartRun::new(request, of, automation.task.as_str())
                     .with_title(format!("{name}: {}", automation.description))
                     .with_terms(terms)
                     .with_last_answer(last_answer)
@@ -821,14 +833,17 @@ impl Desk {
             },
             _ => None,
         };
-        self.outlook_in(automation, into).await
+        let flow = automation.workflow.as_ref().map(Flow::outlook);
+        self.outlook_in(automation, into, flow).await
     }
 
-    /// What a run of `automation` would be in the session `into`, or in a new one.
+    /// What a run of `automation` would be in the session `into`, or in a new one that begins
+    /// with `flow`.
     async fn outlook_in(
         &self,
         automation: &Automation,
         into: Option<&SessionId>,
+        flow: Option<RunWorkflow>,
     ) -> Result<RunOutlook, String> {
         if let Err(error) = fs::read_dir(&automation.cwd) {
             let cwd = automation.cwd.display();
@@ -839,7 +854,9 @@ impl Desk {
                 _ => format!("its folder {cwd} cannot be read: {error}"),
             });
         }
-        let request = request(automation).with_session(into.cloned());
+        let request = request(automation)
+            .with_session(into.cloned())
+            .with_workflow(flow);
         let outlook = self.host.outlook(&request).await;
         let outlook = outlook.map_err(|error| error.to_string())?;
         if !outlook.priced && automation.limits.tokens.is_none() {
@@ -1071,7 +1088,7 @@ impl Desk {
         let line = kept.to_string();
         let news = self.store.change(|state| match kept {
             // They were told as it was turned off.
-            Kept::Changed => false,
+            Kept::Changed(_) => false,
             Kept::Full {
                 full: Full::All, ..
             } => state.told.replace(now.date()) != Some(now.date()),
@@ -1188,8 +1205,9 @@ fn place_of(
     if waiting.place.is_some() {
         return waiting.place.clone();
     }
-    // The session that broke it knows what it tried.
-    let tries = waiting.fix.as_ref().filter(|_| ours);
+    // The session that broke it knows what it tried. A workflow is done with its session.
+    let goes_on = ours && automation.workflow.is_none();
+    let tries = waiting.fix.as_ref().filter(|_| goes_on);
     let tries = tries.and_then(|fix| entry.tries.get(&fix.key));
     if let Some(session) = tries.and_then(|tries| tries.session.clone()) {
         return Some(Place::Session(session));
@@ -1315,8 +1333,8 @@ impl End {
 /// What kept a run from starting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Kept {
-    /// Something it depends on is not what was approved.
-    Changed,
+    /// Something it depends on is not what was approved: which, as a phrase.
+    Changed(&'static str),
     /// A run of it works already.
     Busy,
     TooManyWait,
@@ -1333,7 +1351,8 @@ pub(crate) enum Kept {
 }
 
 impl Kept {
-    const CHANGED: &'static str = "the agent it runs as has changed since you turned it on";
+    const AGENT: &'static str = "the agent it runs as has changed since you turned it on";
+    const WORKFLOW: &'static str = "the workflow it starts has changed since you turned it on";
 
     fn outcome(&self) -> Outcome {
         match self {
@@ -1346,7 +1365,7 @@ impl Kept {
 impl std::fmt::Display for Kept {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Changed => f.write_str(Self::CHANGED),
+            Self::Changed(what) => f.write_str(what),
             Self::Busy => f.write_str("a run of it is at work already"),
             Self::TooManyWait => f.write_str("5 runs of it already wait for you"),
             Self::Held => f.write_str("the session it goes on in is at work, or waits for you"),

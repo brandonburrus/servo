@@ -24,8 +24,8 @@ use servo_agent_core::{
 };
 use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload};
 use servo_agent_sdk::{
-    ChildSpawnSpec, ChildSpec, Command, CommandEffect, CommandFilter, CommandIo, CommandSpec,
-    Error, Event, EventPayload, Invocation, PromptLayout, RegisteredCommand,
+    AgentWorktree, ChildSpawnSpec, ChildSpec, Command, CommandEffect, CommandFilter, CommandIo,
+    CommandSpec, Error, Event, EventPayload, Invocation, PromptLayout, RegisteredCommand,
     Result as PluginResult, SessionId, Warning,
 };
 use tokio::io::AsyncWriteExt as _;
@@ -199,13 +199,7 @@ fn about(spec: &ChildSpawnSpec, dir: &Path, forked: bool, hands_back: bool) -> S
                 worktree.source
             )
         });
-        lines.push(format!(
-            "You work in a git worktree of your own at {}, on branch {}.{copied} Commit your work \
-             there before you end. That session takes it from the branch, and nobody commits it \
-             for you.",
-            dir.display(),
-            worktree.branch
-        ));
+        lines.push(worktree_note(worktree, dir, &copied, spec.read_only));
     } else if forked {
         lines.push(format!("You work in {}.", dir.display()));
     }
@@ -213,6 +207,30 @@ fn about(spec: &ChildSpawnSpec, dir: &Path, forked: bool, hands_back: bool) -> S
         lines.push(read_only_note(spec.unenforced).to_owned());
     }
     lines.join("\n")
+}
+
+/// What an agent is told of the worktree that it works in. `copied` is what its branch
+/// starts with.
+fn worktree_note(worktree: &AgentWorktree, dir: &Path, copied: &str, read_only: bool) -> String {
+    let (dir, branch) = (dir.display(), &worktree.branch);
+    if !worktree.shared {
+        return format!(
+            "You work in a git worktree of your own at {dir}, on branch {branch}.{copied} Commit \
+             your work there before you end. That session takes it from the branch, and nobody \
+             commits it for you."
+        );
+    }
+    let commits = match read_only {
+        true => "",
+        false => {
+            " Commit your work there before you end, because nobody commits it for you. The steps \
+             after you find the files as you leave them."
+        }
+    };
+    format!(
+        "You work in a git worktree of this run at {dir}, on branch {branch}.{copied} Other steps \
+         can work in it before and after you.{commits}"
+    )
 }
 
 /// What a session that may not write to its project is told. One that nothing keeps
@@ -312,7 +330,9 @@ impl ChildSessions {
         // The files a worktree lacks can cost it the trust its source has. It then goes
         // on without what trust allows, where a person's own run would stop to say so.
         let policy = match self.policy {
-            ProjectConfigPolicy::RequireTrust if request.spec.worktree => {
+            ProjectConfigPolicy::RequireTrust
+                if request.spec.worktree || request.spec.shared_worktree.is_some() =>
+            {
                 ProjectConfigPolicy::SkipUntrusted
             }
             policy => policy,
@@ -360,6 +380,7 @@ impl ChildSessions {
         if spec.read_only {
             setup.unenforced = check_read_only(&prepared, spec.allow_unenforced_read_only)?;
         }
+        setup.worktree.clone_from(&spec.shared_worktree);
         // Last, because it leaves something behind.
         if spec.worktree {
             let label = spec

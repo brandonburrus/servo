@@ -3750,7 +3750,7 @@ impl App {
     /// reported shows as stopped, which is the one thing that is known.
     ///
     /// `open` says that the turn's end never arrived. A turn that did end took its questions
-    /// with it, so one that is up now was asked after it, by a plugin, and still waits.
+    /// with it.
     fn abandoned(&mut self, open: bool) {
         if let Some(at) = self.reply.take() {
             self.mark(at);
@@ -3776,7 +3776,7 @@ impl App {
         }
         self.drop_call_permissions();
         if open {
-            self.clear_questions();
+            self.drop_turn_questions();
         }
         // A turn nothing is going to start is not owed any more, and keeping it
         // would leave the dock above the field promising turns the session has

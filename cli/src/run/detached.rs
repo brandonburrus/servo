@@ -101,6 +101,7 @@ pub(super) async fn run(
         name: args.name,
         base: args.base,
         run: Some(Run {
+            workflow: None,
             task,
             attach: args.attach,
             terms,

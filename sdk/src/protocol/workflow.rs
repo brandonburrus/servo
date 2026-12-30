@@ -159,6 +159,51 @@ pub enum WorkflowNews {
         entry: Option<String>,
         reason: String,
     },
+    /// A step asks the owner something.
+    #[non_exhaustive]
+    Question {
+        workflow: String,
+        run: u32,
+        step: String,
+        question: String,
+    },
+    /// The owner answered the question of a step.
+    #[non_exhaustive]
+    Answered {
+        workflow: String,
+        run: u32,
+        step: String,
+        /// The question again, for a surface that shows other things between the two.
+        question: String,
+        /// The choice, with what they wrote beside it: `go ahead: use a merge commit`.
+        answer: String,
+    },
+    /// A run was cut off, and goes on when somebody says so.
+    #[non_exhaustive]
+    Paused {
+        workflow: String,
+        run: u32,
+        /// [`Interrupted`](WorkflowState::Interrupted) or [`Limited`](WorkflowState::Limited).
+        state: WorkflowState,
+        reason: String,
+    },
+    /// It goes on.
+    #[non_exhaustive]
+    Resumed {
+        workflow: String,
+        run: u32,
+        /// Whether the owner said so, and not the model.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_owner: bool,
+    },
+    /// It goes on by another version of its workflow.
+    #[non_exhaustive]
+    Changed {
+        workflow: String,
+        run: u32,
+        /// What differs: names of steps, and of settings for the whole run.
+        what: Vec<String>,
+    },
     /// The owner repaired a step that had failed.
     #[non_exhaustive]
     Repaired {
@@ -178,7 +223,7 @@ pub enum WorkflowNews {
         ms: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cost_micros: Option<u64>,
-        /// Whether the owner stopped it.
+        /// Whether the owner stopped it. Otherwise the model did, when it was stopped.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         by_owner: bool,
     },
@@ -270,6 +315,93 @@ impl WorkflowNews {
             step: step.into(),
             entry,
             reason: reason.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn question(
+        workflow: impl Into<String>,
+        run: u32,
+        step: impl Into<String>,
+        question: impl Into<String>,
+    ) -> Self {
+        Self::Question {
+            workflow: workflow.into(),
+            run,
+            step: step.into(),
+            question: question.into(),
+        }
+    }
+
+    /// The owner's `choice` for a question, with the `comment` that they gave beside it, which
+    /// can be empty.
+    #[must_use]
+    pub fn answered(
+        workflow: impl Into<String>,
+        run: u32,
+        step: impl Into<String>,
+        question: impl Into<String>,
+        choice: &str,
+        comment: &str,
+    ) -> Self {
+        Self::Answered {
+            workflow: workflow.into(),
+            run,
+            step: step.into(),
+            question: question.into(),
+            answer: match comment.is_empty() {
+                true => choice.to_owned(),
+                false => format!("{choice}: {comment}"),
+            },
+        }
+    }
+
+    /// Whether this is the answer to the question `asked`, so that both are one line.
+    #[must_use]
+    pub fn answers(&self, asked: &Self) -> bool {
+        match (self, asked) {
+            (
+                Self::Answered { run, step, .. },
+                Self::Question {
+                    run: other,
+                    step: of,
+                    ..
+                },
+            ) => run == other && step == of,
+            _ => false,
+        }
+    }
+
+    #[must_use]
+    pub fn paused(
+        workflow: impl Into<String>,
+        run: u32,
+        state: WorkflowState,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self::Paused {
+            workflow: workflow.into(),
+            run,
+            state,
+            reason: reason.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn resumed(workflow: impl Into<String>, run: u32, by_owner: bool) -> Self {
+        Self::Resumed {
+            workflow: workflow.into(),
+            run,
+            by_owner,
+        }
+    }
+
+    #[must_use]
+    pub fn changed(workflow: impl Into<String>, run: u32, what: Vec<String>) -> Self {
+        Self::Changed {
+            workflow: workflow.into(),
+            run,
+            what,
         }
     }
 
@@ -369,6 +501,41 @@ impl WorkflowNews {
                 line.push((Wrong, sentence(reason)));
                 line
             }
+            Self::Question {
+                workflow, question, ..
+            }
+            | Self::Answered {
+                workflow, question, ..
+            } => {
+                let words = question.split_whitespace().collect::<Vec<_>>().join(" ");
+                vec![name(workflow), plain(&format!(" workflow asks: {words}"))]
+            }
+            Self::Paused {
+                workflow,
+                state,
+                reason,
+                ..
+            } => {
+                let how = match state {
+                    WorkflowState::Limited => " workflow stopped at a limit. ",
+                    _ => " workflow was interrupted. ",
+                };
+                vec![name(workflow), plain(how), (Wrong, sentence(reason))]
+            }
+            Self::Resumed {
+                workflow, by_owner, ..
+            } => match by_owner {
+                true => vec![
+                    plain("You resumed the "),
+                    name(workflow),
+                    plain(" workflow"),
+                ],
+                false => vec![name(workflow), plain(" workflow goes on")],
+            },
+            Self::Changed { workflow, what, .. } => vec![
+                name(workflow),
+                plain(&format!(" workflow changed: {}", what.join(", "))),
+            ],
             Self::Repaired {
                 workflow,
                 step,
@@ -398,20 +565,16 @@ impl WorkflowNews {
                     .filter(|cost| *cost > 0)
                     .map(|cost| format!(", {}", crate::format_usd(cost as f64 / 1e6)))
                     .unwrap_or_default();
-                if *by_owner {
-                    let after = format!(" workflow after {took}{cost}");
-                    return vec![plain("You stopped the "), name(workflow), plain(&after)];
-                }
                 let how = match state {
                     WorkflowState::Finished => format!(" workflow finished in {took}{cost}"),
                     WorkflowState::Failed => format!(" workflow failed after {took}{cost}"),
-                    _ => format!(" workflow stopped after {took}{cost}"),
+                    _ => {
+                        let who = if *by_owner { "you" } else { "Servo" };
+                        format!(" workflow stopped by {who} after {took}{cost}")
+                    }
                 };
                 let mut line = vec![name(workflow), plain(&how)];
-                if let Some(reason) = reason
-                    .as_ref()
-                    .filter(|_| *state != WorkflowState::Finished)
-                {
+                if let Some(reason) = reason.as_ref().filter(|_| *state == WorkflowState::Failed) {
                     line.extend([plain(". "), (Wrong, sentence(reason))]);
                 }
                 line
@@ -423,8 +586,9 @@ impl WorkflowNews {
     #[must_use]
     pub fn below(&self) -> Vec<&str> {
         match self {
-            Self::Checked { answer, .. } => vec![answer],
+            Self::Checked { answer, .. } | Self::Answered { answer, .. } => vec![answer],
             Self::Started { .. } => WORKFLOW_STARTED.to_vec(),
+            Self::Paused { .. } => vec!["/workflows resume goes on from there."],
             _ => Vec::new(),
         }
     }
@@ -433,7 +597,11 @@ impl WorkflowNews {
     #[must_use]
     #[cfg(feature = "plugin")]
     pub fn text(&self) -> String {
-        self.line().into_iter().map(|(_, text)| text).collect()
+        let line: String = self.line().into_iter().map(|(_, text)| text).collect();
+        match self {
+            Self::Answered { answer, .. } => format!("{line}\n{answer}"),
+            _ => line,
+        }
     }
 }
 
@@ -462,6 +630,109 @@ pub fn workflow_step(step: &str) -> (&str, Option<&str>) {
     match step.rsplit_once('#') {
         Some((name, number)) if is_number(number) => (name, Some(number)),
         _ => (step, None),
+    }
+}
+
+/// A workflow that would begin, in the parts that a surface lays out for its owner.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct WorkflowStart {
+    /// Its name, as its file has it.
+    pub workflow: String,
+    pub description: String,
+    /// What the owner has to know before a yes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<WorkflowGiven>,
+    /// Its steps, a line each, with those of a group below it and two spaces further in.
+    pub steps: Vec<String>,
+    /// The same steps as a Mermaid flowchart.
+    pub diagram: String,
+    /// What it may use, as a sentence without its full stop.
+    pub limits: String,
+    /// When the session looks in on it, when it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates: Option<String>,
+}
+
+/// An input of a [`WorkflowStart`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct WorkflowGiven {
+    pub name: String,
+    pub value: String,
+    /// Whether the value names files, each as `@path`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_file: bool,
+}
+
+impl WorkflowGiven {
+    #[must_use]
+    pub fn new(name: impl Into<String>, value: impl Into<String>, is_file: bool) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+            is_file,
+        }
+    }
+}
+
+impl WorkflowStart {
+    #[must_use]
+    pub fn new(workflow: impl Into<String>, description: impl Into<String>) -> Self {
+        Self {
+            workflow: workflow.into(),
+            description: description.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_warning => warning: Option<String>,
+        with_inputs => inputs: Vec<WorkflowGiven>,
+        with_steps => steps: Vec<String>,
+        with_diagram => diagram: String,
+        with_limits => limits: String,
+        with_updates => updates: Option<String>,
+    );
+
+    /// What the owner is asked.
+    #[must_use]
+    pub fn question(&self) -> String {
+        format!("Start {} workflow?", workflow_title(&self.workflow))
+    }
+
+    /// The parts as lines, for a surface that lays nothing out.
+    #[must_use]
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![self.description.clone()];
+        lines.extend(self.warning.clone());
+        let given = |given: &WorkflowGiven| format!("{} = {}", given.name, given.value);
+        lines.extend(self.inputs.iter().map(given));
+        lines.push(String::new());
+        lines.extend(self.steps.iter().cloned());
+        lines.push(self.limits.clone());
+        lines.extend(self.updates.clone());
+        lines
+    }
+
+    /// Every text in it, to change it in place.
+    pub fn texts(&mut self) -> impl Iterator<Item = &mut String> {
+        let inputs = self.inputs.iter_mut();
+        [
+            &mut self.workflow,
+            &mut self.description,
+            &mut self.diagram,
+            &mut self.limits,
+        ]
+        .into_iter()
+        .chain(&mut self.warning)
+        .chain(inputs.flat_map(|given| [&mut given.name, &mut given.value]))
+        .chain(&mut self.steps)
+        .chain(&mut self.updates)
     }
 }
 
@@ -505,6 +776,10 @@ mod tests {
             *reason = Some("it has reached its limit".to_owned());
             *cost_micros = Some(880_000);
         }
+        let mut by_model = WorkflowNews::ended("convert", 1, WorkflowState::Stopped, 3_000);
+        if let WorkflowNews::Ended { reason, .. } = &mut by_model {
+            *reason = Some("it was stopped".to_owned());
+        }
         let mut stopped = WorkflowNews::ended("convert", 1, WorkflowState::Stopped, 3_000);
         if let WorkflowNews::Ended { by_owner, .. } = &mut stopped {
             *by_owner = true;
@@ -525,6 +800,39 @@ mod tests {
                 "Convert workflow: Test failed for src/cart.js. It exited with code 1",
             ),
             (
+                WorkflowNews::question("convert", 1, "Approve", "Merge the\nfiles?"),
+                "Convert workflow asks: Merge the files?",
+            ),
+            (
+                WorkflowNews::answered("convert", 1, "Approve", "Merge?", "go ahead", "squash"),
+                "Convert workflow asks: Merge?\ngo ahead: squash",
+            ),
+            (
+                WorkflowNews::paused(
+                    "convert",
+                    1,
+                    WorkflowState::Limited,
+                    "it has reached its limit of 2h",
+                ),
+                "Convert workflow stopped at a limit. It has reached its limit of 2h",
+            ),
+            (
+                WorkflowNews::paused("convert", 1, WorkflowState::Interrupted, "Servo exited"),
+                "Convert workflow was interrupted. Servo exited",
+            ),
+            (
+                WorkflowNews::changed("convert", 1, vec!["Test".into(), "Report (new)".into()]),
+                "Convert workflow changed: Test, Report (new)",
+            ),
+            (
+                WorkflowNews::resumed("convert", 1, true),
+                "You resumed the Convert workflow",
+            ),
+            (
+                WorkflowNews::resumed("convert", 1, false),
+                "Convert workflow goes on",
+            ),
+            (
                 WorkflowNews::repaired("convert", 1, "Test", WorkflowRepair::Redo),
                 "You ran Test again in the Convert workflow",
             ),
@@ -532,7 +840,8 @@ mod tests {
                 ended,
                 "Review Change workflow failed after 2m 22s, $0.8800. It has reached its limit",
             ),
-            (stopped, "You stopped the Convert workflow after 3s"),
+            (stopped, "Convert workflow stopped by you after 3s"),
+            (by_model, "Convert workflow stopped by Servo after 3s"),
             (
                 WorkflowNews::ended("convert", 1, WorkflowState::Finished, 60_000),
                 "Convert workflow finished in 1m",
@@ -549,6 +858,21 @@ mod tests {
             WorkflowNews::read("workflows", "workflow.moved", &later),
             None
         );
+    }
+
+    #[test]
+    fn an_answer_belongs_to_the_question_of_its_step() {
+        let answer = |comment| WorkflowNews::answered("a", 1, "Approve", "Go on?", "yes", comment);
+        assert_eq!(answer("").below(), ["yes"]);
+        for (run, step, belongs) in [
+            (1, "Approve", true),
+            (2, "Approve", false),
+            (1, "Ask", false),
+        ] {
+            let asked = WorkflowNews::question("a", run, step, "Go on?");
+            assert_eq!(answer("").answers(&asked), belongs);
+        }
+        assert!(!answer("").answers(&answer("")));
     }
 
     #[test]

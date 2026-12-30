@@ -24,13 +24,14 @@ use servo_agent_sdk::BackgroundEntryState;
 use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::protocol::connection::{OUTPUT_PART_MOST, OutputPart};
 use servo_agent_sdk::{
-    Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent,
-    BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, ConfigApplied, ContentPart,
-    Delivery, EndReason, Error, EventPayload, EventStream, FileDiff, HistoryPage, HostedJob,
-    HostedWork, Input, JobPost, LineOutcome, ModelInfo, PluginLine, Provider, QuestionId,
-    QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, RunTerms, SessionDriver, SessionError,
-    SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing, StartRequest,
-    TurnOutcome, Viewed, WakeTrigger, WatchFrom, Watched, Withdrawal, display_safe,
+    Activity, AgentInfo, AgentLoad, AnswerResult, Attachment, BackgroundProcesses,
+    BackgroundWakeEvent, BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
+    ConfigApplied, ContentPart, Delivery, EndReason, Error, EventPayload, EventStream, FileDiff,
+    HistoryPage, HostedJob, HostedWork, Input, JobPost, LineOutcome, ModelInfo, PluginLine,
+    Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, RunTerms,
+    SessionDriver, SessionError, SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport,
+    Standing, StartRequest, TurnOutcome, Viewed, WakeTrigger, WatchFrom, Watched, Withdrawal,
+    display_safe,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -385,16 +386,21 @@ impl Started {
         self.driver.ask_detailed(task).await
     }
 
-    /// Give the session `text`, in the turn that is running or as one of its own.
-    /// `false` when it has ended and will read nothing more, which is decided under
+    /// Give the session `text`, in the turn that is running or as one of its own, with those
+    /// of `attachments` that its model takes. `false` when it has ended and will read nothing more, which is decided under
     /// the lock [`end_if_quiet`](Self::end_if_quiet) ends it under.
-    pub(crate) async fn tell(&self, text: &str) -> Result<bool> {
-        let idle = &self.driver.idle;
+    pub(crate) async fn tell(&self, text: &str, attachments: Vec<Attachment>) -> Result<bool> {
+        let driver = &self.driver;
+        let input = Input::new(text).with_attachments(attachments);
+        let input = that_fit(&driver.aside, &driver.hosted.id(), input)?;
+        let files = kept_files(&driver.aside, &driver.hosted.id(), &input).await?;
+        let idle = &driver.idle;
         if !idle.begin_if_open() {
             return Ok(false);
         }
         let (reply, answer) = oneshot::channel();
-        let message = Accepted::plain(Input::new(text));
+        let mut message = Accepted::plain(input);
+        message.files = files;
         if self
             .driver
             .calls
@@ -1095,8 +1101,8 @@ impl SessionOps for Driven {
         self.hosted.log_event(plugin, kind, data)
     }
 
-    async fn stop_job(&self, id: &str) -> Result<bool> {
-        self.hosted.stop_job(id).await
+    async fn stop_job(&self, id: &str, by_owner: bool) -> Result<bool> {
+        self.hosted.stop_job(id, by_owner).await
     }
 
     fn leave_note(&self, line: &str) -> Result<()> {
@@ -1109,6 +1115,17 @@ impl SessionOps for Driven {
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<LineOutcome> {
         self.hosted.run_line(line, cancel).await
+    }
+
+    async fn start_worktree(&self, label: &str) -> Result<servo_agent_sdk::SharedWorktree> {
+        self.hosted.start_worktree(label).await
+    }
+
+    async fn end_worktree(
+        &self,
+        worktree: &servo_agent_sdk::protocol::AgentWorktree,
+    ) -> servo_agent_sdk::WorktreeLeft {
+        self.hosted.end_worktree(worktree).await
     }
 
     async fn allow_start(
@@ -1639,6 +1656,19 @@ fn keeps(
         .blobs
         .map(|store| store.upgrade().ok_or_else(|| gone(id)));
     Ok((seed.settings, blobs.transpose()?))
+}
+
+/// `input` with only the files that the model of that session takes.
+fn that_fit(seed: &AsideSeed, id: &SessionId, mut input: Input) -> Result<Input> {
+    if !input.attachments.is_empty() {
+        let (settings, _) = keeps(seed, id)?;
+        let fits = |file: &Attachment| {
+            let kind = file.kind();
+            kind.is_ok_and(|kind| settings.reasoning.accepts(crate::attachment::part(kind)))
+        };
+        input.attachments.retain(fits);
+    }
+    Ok(input)
 }
 
 /// Check the files of `input` and store them in that session.

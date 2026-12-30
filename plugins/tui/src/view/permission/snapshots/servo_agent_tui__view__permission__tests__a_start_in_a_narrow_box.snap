@@ -1,0 +1,58 @@
+---
+source: plugins/tui/src/view/permission/tests.rs
+expression: narrow
+---
+╭─ Start Fix Bug workflow? ──────────╮
+│ Description                        │
+│ Find the cause of a bug and fix it │
+│ This workflow is new in this       │
+│ project.                           │
+│                                    │
+│ Inputs                             │
+│ issue = The cart total is off by   │
+│         one cent                   │
+│ file  = @src/cart.rs               │
+│                                    │
+│ Steps                              │
+│          ┌───────┐                 │
+│          │ Find  │                 │
+│          │ agent │                 │
+│          └───┬───┘                 │
+│              │                     │
+│              │                     │
+│              ▼                     │
+│ ╭─ Improve: up to 3 times ─╮       │
+│ │                          │       │
+│ │   ┌───────┐              │       │
+│ │   │  Fix  │              │       │
+│ │   │ agent │              │       │
+│ │   └───┬───┘              │       │
+│ │       │ ▲                │       │
+│ │       │ │                │       │
+│ │       ▼ │                │       │
+│ │ ╭───────┴────╮           │       │
+│ │ │    Test    │           │       │
+│ │ │ cargo test │           │       │
+│ │ ╰────────────╯           │       │
+│ │                          │       │
+│ ╰────────────┬─────────────╯       │
+│              │                     │
+│              │                     │
+│              ▼                     │
+│         ╭──────────╮               │
+│         │   Sure   │               │
+│         │ asks you │               │
+│         ╰──────────╯               │
+│                                    │
+│ Limits                             │
+│ Stops at $5.00 or after 1h         │
+│                                    │
+│ Updates                            │
+│ Servo looks in after every 2 steps │
+│                                    │
+│ Start                              │
+│ Start, and always allow Servo to … │
+│ Cancel                             │
+│                                    │
+│ Tab to give the model a reason.    │
+╰────────────────────────────────────╯

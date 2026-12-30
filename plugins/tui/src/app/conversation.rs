@@ -996,7 +996,7 @@ impl Conversation {
                     Some(news) => {
                         // It comes whenever it happens, so a reply that is still being
                         // written goes on where it began.
-                        self.push_block(Block::Workflow(news));
+                        self.workflow_news(news);
                         true
                     }
                     None => false,
@@ -1472,6 +1472,21 @@ impl Conversation {
             agents: Vec::new(),
         });
         true
+    }
+
+    /// Show what happened to a run. An answer joins its question, unless something was said
+    /// in between.
+    fn workflow_news(&mut self, news: WorkflowNews) {
+        let last = self.blocks.end().checked_sub(1);
+        if let Some(at) = last
+            && let Some(Block::Workflow(before)) = self.blocks.get_mut(at)
+            && news.answers(before)
+        {
+            *before = news;
+            self.touch(at);
+            return;
+        }
+        self.push_block(Block::Workflow(news));
     }
 
     /// Mark the agents in the message before `note`, which names them to the model: each has
@@ -2008,7 +2023,7 @@ impl Conversation {
             self.stand_grant();
             self.stand_permission();
         }
-        self.clear_questions();
+        self.drop_turn_questions();
         // What the turn did not read, the session runs next as turns of
         // their own, ahead of what was queued behind it. The dock says the
         // same: those lines are queued now, in the order they were typed.
@@ -2222,10 +2237,15 @@ impl Conversation {
         }
     }
 
-    /// Drop every open and queued question, including the draft being typed.
-    pub(crate) fn clear_questions(&mut self) {
-        self.question = None;
-        self.questions.clear();
+    /// Drop the questions that calls of the turn asked, including the draft being typed.
+    ///
+    /// Anything else that asks, such as a step of a workflow, waits on without the turn.
+    pub(crate) fn drop_turn_questions(&mut self) {
+        self.question.take_if(|question| !question.look.is_beside);
+        self.questions.retain(|question| question.look.is_beside);
+        if self.question.is_none() && self.approval.is_none() {
+            self.question = self.questions.pop_front().map(Into::into);
+        }
     }
 
     /// Count a nested invocation against the call that hosted it.

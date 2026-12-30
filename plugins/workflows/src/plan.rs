@@ -1,9 +1,11 @@
 //! The steps of a workflow with where each stands, and what a name means at each of them.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use crate::condition::{Operand, Reference, Term};
-use crate::file::{Each, Entries, Input, Kind, Parallel, Repeat, Step, Then, Workflow};
+use crate::file::{Each, Entries, Flow, Input, Kind, Parallel, Repeat, Step, Then, With, Workflow};
+use crate::flows::Folders;
 use crate::template::Piece;
 use crate::value::{Field, Type};
 use crate::words::nearest;
@@ -12,6 +14,9 @@ use crate::words::nearest;
 pub(crate) struct Node<'a> {
     pub(crate) step: &'a Step,
     pub(crate) above: Option<usize>,
+    /// The step that runs the workflow whose file it is in, when that is another one than the
+    /// run was started with. The names of a file mean what is in the same file.
+    pub(crate) within: Option<usize>,
     /// Its place among the steps beside it.
     place: usize,
     pub(crate) below: Vec<usize>,
@@ -19,7 +24,7 @@ pub(crate) struct Node<'a> {
 
 /// Every step of a workflow, in the order of its file. A step is known by its place in it.
 pub(crate) struct Plan<'a> {
-    pub(crate) inputs: &'a [Input],
+    inputs: &'a [Input],
     pub(crate) nodes: Vec<Node<'a>>,
     pub(crate) tops: Vec<usize>,
 }
@@ -40,6 +45,15 @@ pub(crate) enum From {
     Inside(usize, bool),
 }
 
+impl From {
+    /// The step whose file has the name.
+    pub(crate) fn at(self) -> usize {
+        match self {
+            Self::Step(at) | Self::Inside(at, _) => at,
+        }
+    }
+}
+
 impl<'a> Plan<'a> {
     pub(crate) fn new(workflow: &'a Workflow) -> Self {
         let mut plan = Self {
@@ -56,9 +70,14 @@ impl<'a> Plan<'a> {
 
     fn add(&mut self, step: &'a Step, above: Option<usize>, place: usize) -> usize {
         let at = self.nodes.len();
+        let within = above.and_then(|above| match self.nodes[above].step.kind {
+            Kind::Uses { .. } => Some(above),
+            _ => self.nodes[above].within,
+        });
         self.nodes.push(Node {
             step,
             above,
+            within,
             place,
             below: Vec::new(),
         });
@@ -129,7 +148,7 @@ impl<'a> Plan<'a> {
 
     /// `Build.failed`, which exists only where the run goes on after a failure.
     fn failed(&self, reference: &Reference, from: From) -> Result<Found, String> {
-        let to = self.named(&reference.step)?;
+        let to = self.named(&reference.step, from.at())?;
         let goes_on = |step: &Step| step.retry.is_some_and(|retry| retry.then == Then::Skip);
         if !goes_on(self.nodes[to].step) {
             return Err(format!(
@@ -147,8 +166,51 @@ impl<'a> Plan<'a> {
 
     // Names.
 
-    pub(crate) fn input(&self, name: &str) -> Option<&'a Input> {
-        self.inputs.iter().find(|input| input.field.name == name)
+    /// The workflow that the step at `at` runs.
+    pub(crate) fn flow(&self, at: usize) -> Option<&'a Flow> {
+        match &self.nodes[at].step.kind {
+            Kind::Uses { flow, .. } => flow.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The folders that the step at `at` goes by, where that of the whole workflow is `folder`.
+    pub(crate) fn folders(&self, at: usize, folder: &Path) -> Folders {
+        let flow = self.nodes[at].within.and_then(|within| self.flow(within));
+        flow.map_or_else(|| Folders::only(folder.to_path_buf()), Flow::folders)
+    }
+
+    /// The input `name` of the workflow that has the step at `at`.
+    pub(crate) fn input(&self, name: &str, at: usize) -> Option<&'a Input> {
+        self.inputs(at).iter().find(|it| it.field.name == name)
+    }
+
+    fn inputs(&self, at: usize) -> &'a [Input] {
+        match self.nodes[at].within {
+            Some(within) => self.flow(within).map_or(&[], |flow| &flow.workflow.inputs),
+            None => self.inputs,
+        }
+    }
+
+    /// What a script gives the steps around the one at `at`, that one included.
+    fn taken(&self, at: usize) -> impl Iterator<Item = &'a Field> + '_ {
+        self.around_here(at)
+            .flat_map(|above| self.nodes[above].step.takes.iter())
+    }
+
+    /// Every name that the step at `at` can use: inputs, what a script gives, and entries.
+    pub(crate) fn names(&self, at: usize) -> Vec<&'a str> {
+        let inputs = self.inputs(at).iter().map(|input| &input.field);
+        let mut names: Vec<_> = inputs.chain(self.taken(at)).map(|it| &*it.name).collect();
+        let steps = self.around_here(at).map(|above| self.nodes[above].step);
+        names.extend(steps.filter_map(|step| Some(&*step.each.as_ref()?.entry)));
+        names
+    }
+
+    /// The input `name`, of the workflow or from a script, as the step at `at` sees it.
+    pub(crate) fn given(&self, name: &str, at: usize) -> Option<&'a Field> {
+        let input = self.input(name, at).map(|input| &input.field);
+        input.or_else(|| self.taken(at).find(|field| field.name == name))
     }
 
     /// The step at `at` and those around it, from the inside out.
@@ -156,18 +218,25 @@ impl<'a> Plan<'a> {
         std::iter::successors(Some(at), |at| self.nodes[*at].above)
     }
 
+    /// [`around`](Self::around), up to what the file of the step at `at` has.
+    pub(crate) fn around_here(&self, at: usize) -> impl Iterator<Item = usize> + '_ {
+        let within = self.nodes[at].within;
+        self.around(at).take_while(move |at| Some(*at) != within)
+    }
+
     /// The type of the input or entry `name`, as the step at `at` sees it.
     pub(crate) fn name(&self, name: &str, at: usize) -> Result<Type, String> {
-        if let Some(input) = self.input(name) {
-            return Ok(input.field.ty.clone());
+        if let Some(field) = self.given(name, at) {
+            return Ok(field.ty.clone());
         }
         if self.entry(name, at)?.is_some() {
             return Ok(Type::Text);
         }
         let entries = self
-            .around(at)
+            .around_here(at)
             .filter_map(|above| self.nodes[above].step.each.as_ref());
-        let known = self.inputs.iter().map(|input| input.field.name.as_str());
+        let known = self.inputs(at).iter().map(|input| &input.field);
+        let known = known.chain(self.taken(at)).map(|field| &*field.name);
         let known = known.chain(entries.map(|each| each.entry.as_str()));
         let meant = nearest(name, known).map(|name| format!("; did you mean `{name}`?"));
         Err(format!(
@@ -179,7 +248,7 @@ impl<'a> Plan<'a> {
     /// The fields of the entry `name`, which are none for an entry that is a text. The outer
     /// `None` is for a name that is no entry.
     fn entry(&self, name: &str, at: usize) -> Result<Option<Vec<Field>>, String> {
-        let above = self.around(at).find(|above| {
+        let above = self.around_here(at).find(|above| {
             let each = self.nodes[*above].step.each.as_ref();
             each.is_some_and(|each| each.entry == name)
         });
@@ -190,7 +259,7 @@ impl<'a> Plan<'a> {
         };
         let ty = match &each.from {
             Entries::Written(_) => None,
-            Entries::Input(input) => self.input(input).map(|input| input.field.ty.clone()),
+            Entries::Input(input) => self.given(input, above).map(|field| field.ty.clone()),
             // What is wrong with the list is told about the step that has it.
             Entries::Result(from) if from.step == name => None,
             Entries::Result(from) => self
@@ -204,13 +273,23 @@ impl<'a> Plan<'a> {
         }))
     }
 
-    pub(crate) fn named(&self, step: &str) -> Result<usize, String> {
-        let found = self.nodes.iter().position(|node| node.step.name == step);
+    /// The step that is called `step` in the file of the one at `at`.
+    pub(crate) fn named(&self, step: &str, at: usize) -> Result<usize, String> {
+        let within = self.nodes[at].within;
+        let here = (0..self.nodes.len()).filter(|other| self.nodes[*other].within == within);
+        let found = here
+            .clone()
+            .find(|other| self.nodes[*other].step.heading() == step);
         found.ok_or_else(|| {
-            let known = self.nodes.iter().map(|node| node.step.name.as_str());
+            let known = here.map(|other| self.nodes[other].step.heading());
             let meant = nearest(step, known).map(|name| format!("; did you mean `{name}`?"));
             format!("there is no step `{step}`{}", meant.unwrap_or_default())
         })
+    }
+
+    /// The step with this name in the whole run, as `Document/Draft`.
+    pub(crate) fn called(&self, name: &str) -> Option<usize> {
+        self.nodes.iter().position(|node| node.step.name == name)
     }
 
     /// What `reference` stands for, seen `from` there.
@@ -221,7 +300,7 @@ impl<'a> Plan<'a> {
         all: bool,
     ) -> Result<Found, String> {
         let Reference { step, result } = reference;
-        let (From::Step(at) | From::Inside(at, _)) = from;
+        let at = from.at();
         if let Some(fields) = self.entry(step, at)? {
             let field = fields.iter().find(|field| field.name == *result);
             return match field {
@@ -240,7 +319,7 @@ impl<'a> Plan<'a> {
                 }
             };
         }
-        let named = self.named(step)?;
+        let named = self.named(step, at)?;
         if result == "failed" {
             return Err(format!("`{reference}` is only for conditions"));
         }
@@ -276,7 +355,7 @@ impl<'a> Plan<'a> {
         let ty = match &each.from {
             Entries::Written(_) => Type::List,
             Entries::Input(name) => {
-                let input = self.input(name).map(|input| input.field.ty.clone());
+                let input = self.given(name, to).map(|field| field.ty.clone());
                 input.unwrap_or(Type::List)
             }
             Entries::Result(list) => match self.result(list, From::Step(to), false)?.ty {
@@ -288,18 +367,25 @@ impl<'a> Plan<'a> {
     }
 
     /// The step at or below `at` that gives `result`, with its type. In a group the one
-    /// further down in the file counts.
+    /// further down in the file counts, and in another workflow the last one at its top.
     pub(crate) fn gives(&self, at: usize, result: &str) -> Option<(usize, Type)> {
         let node = &self.nodes[at];
+        if node.step.worktree && result == "branch" {
+            return Some((at, Type::Text));
+        }
         let own = node.step.outputs.iter().find(|field| field.name == result);
         if let Some(own) = own {
             return Some((at, own.ty.clone()));
         }
         let ty = match (&node.step.kind, result) {
+            (Kind::Ask { choices, .. }, "answer") => Type::OneOf(choices.clone()),
+            (Kind::Ask { .. }, "comment") => Type::Text,
             (Kind::Command { .. }, "passed") => Type::YesNo,
             (Kind::Command { .. }, "output") => Type::Text,
             (Kind::Command { .. }, "lines") => Type::List,
             (Kind::Agent { .. }, "answer") if node.step.outputs.is_empty() => Type::Text,
+            (Kind::Group { next: Some(_), .. }, _) => return None,
+            (Kind::Uses { .. }, _) => return self.gives(*node.below.last()?, result),
             _ => {
                 let mut below = node.below.iter().rev();
                 return below.find_map(|below| self.gives(*below, result));
@@ -308,19 +394,27 @@ impl<'a> Plan<'a> {
         Some((at, ty))
     }
 
-    fn results(&self, at: usize, into: &mut BTreeSet<String>) {
+    /// The names of everything that the step at `at` gives.
+    pub(crate) fn results(&self, at: usize, into: &mut BTreeSet<String>) {
         let node = &self.nodes[at];
         into.extend(node.step.outputs.iter().map(|field| field.name.clone()));
+        into.extend(node.step.worktree.then(|| "branch".to_owned()));
         match &node.step.kind {
             Kind::Command { .. } => {
                 into.extend(["passed", "output", "lines"].map(str::to_owned));
             }
+            Kind::Ask { .. } => into.extend(["answer", "comment"].map(str::to_owned)),
             Kind::Agent { .. } if node.step.outputs.is_empty() => {
                 into.insert("answer".to_owned());
             }
             _ => {}
         }
-        for below in &node.below {
+        let below = match &node.step.kind {
+            Kind::Group { next: Some(_), .. } => &[],
+            Kind::Uses { .. } => &node.below[node.below.len().saturating_sub(1)..],
+            _ => node.below.as_slice(),
+        };
+        for below in below {
             self.results(*below, into);
         }
     }
@@ -328,21 +422,28 @@ impl<'a> Plan<'a> {
     /// The commands whose result `name` something reads.
     pub(crate) fn readers(&self, name: &str) -> BTreeSet<usize> {
         let mut read = BTreeSet::new();
-        let mut note = |reference: &Reference| {
+        let mut note = |reference: &Reference, at: usize| {
             if reference.result == name
-                && let Ok(step) = self.named(&reference.step)
+                && let Ok(step) = self.named(&reference.step, at)
                 && let Some((step, _)) = self.gives(step, name)
             {
                 read.insert(step);
             }
         };
-        for Node { step, .. } in &self.nodes {
+        for (at, Node { step, .. }) in self.nodes.iter().enumerate() {
             if let Some(Each {
                 from: Entries::Result(from),
                 ..
             }) = &step.each
             {
-                note(from);
+                note(from, at);
+            }
+            if let Kind::Uses { with, .. } = &step.kind {
+                for (_, with) in with {
+                    if let With::Result(reference, _) = with {
+                        note(reference, at);
+                    }
+                }
             }
             let until = match &step.repeat {
                 Some(Repeat::Until { until, .. }) => Some(until),
@@ -355,14 +456,14 @@ impl<'a> Plan<'a> {
             {
                 for term in &condition.terms {
                     if let Operand::Result(reference) = &term.left {
-                        note(reference);
+                        note(reference, at);
                     }
                 }
             }
             if let Some((Ok(template), _)) = step.template() {
                 for piece in &template.pieces {
                     if let Piece::Result { reference, .. } = piece {
-                        note(reference);
+                        note(reference, at);
                     }
                 }
             }
@@ -380,12 +481,29 @@ impl<'a> Plan<'a> {
         reference: &Reference,
         all: bool,
     ) -> Result<(), String> {
-        let looped = |at: usize| self.around(at).any(|at| in_turn(self.nodes[at].step));
+        let within = self.nodes[from.at()].within;
+        let looped = |at: usize| {
+            let mut here = self.around(at).take_while(|at| Some(*at) != within);
+            here.any(|at| in_turn(self.nodes[at].step))
+        };
         if all && !looped(to) {
             return Err(format!(
                 "`all` is for a step that runs again and again, and `{}` runs in no such loop",
                 self.nodes[to].step.name
             ));
+        }
+        let seen_by: Vec<usize> = self.around(from.at()).collect();
+        let started = self.around(to).filter(|at| !seen_by.contains(at));
+        let grows = started.filter_map(|at| self.nodes[at].above);
+        for above in grows {
+            let group = self.nodes[above].step;
+            if group.next().is_some() {
+                let name = &group.name;
+                return Err(format!(
+                    "only the script of `{name}` gets `{reference}`; hand it on as one of the \
+                     `outputs` of `{name}`, or as one of the `inputs` of a step in it"
+                ));
+            }
         }
         let at = match from {
             From::Step(at) => at,

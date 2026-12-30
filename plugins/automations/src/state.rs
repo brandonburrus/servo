@@ -253,6 +253,9 @@ pub(crate) struct Approved {
     /// The digest of the agent definition that it names.
     #[serde(default)]
     pub(crate) agent_sha256: Option<Sha256Hex>,
+    /// The digest of the workflow that it starts.
+    #[serde(default)]
+    pub(crate) workflow_sha256: Option<Sha256Hex>,
     /// The scripts of its checks.
     #[serde(default)]
     pub(crate) scripts: Scripts,

@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use servo_agent_core::{
-    AgentWork, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig, Shell,
-    ShellCall, ShellSettings, Standing, load_permissions_config, load_sandbox_config,
+    AgentWork, LinePlace, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig,
+    Shell, ShellCall, ShellSettings, Standing, load_permissions_config, load_sandbox_config,
 };
 use servo_agent_plugin_worktree::git::take::{Changes, Since};
 use servo_agent_plugin_worktree::git::turns::{self, Snapshot};
@@ -21,7 +21,7 @@ use servo_agent_plugin_worktree::git::{Checkout, agent};
 use servo_agent_sdk::{
     AgentWorktree, AuditSink, Capabilities, ChangedFile, Error, FileAccess, FileRule, Grant,
     NetworkDenial, PathGlob, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
-    SESSION_TMP_DIR, SessionId, resolve_links,
+    SESSION_TMP_DIR, SessionId, SharedWorktree, resolve_links,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -877,6 +877,51 @@ impl ChildSessions {
         })
         .await?;
         Ok((made.worktree.take(), notes))
+    }
+
+    /// Make a worktree that no agent owns, for `session`, which works in `cwd`.
+    pub(crate) async fn shared_worktree(
+        &self,
+        session: &SessionId,
+        cwd: &Path,
+        label: &str,
+    ) -> Result<SharedWorktree, Fail> {
+        let label = Some(label.to_owned());
+        let (made, notes) = self.start_worktree(cwd, cwd, label, session).await?;
+        let held = made.ok_or_else(|| gone(&cwd.display().to_string()))?;
+        let held = held.with_shared(true);
+        let opened = self.open_worktree(&held).await.and_then(|(root, _)| {
+            let dir = same_folder(cwd, Path::new(&held.source), &root)?;
+            Ok(SharedWorktree::new(held.clone(), dir, notes))
+        });
+        if opened.is_err() {
+            self.forget_worktree(&held).await;
+        }
+        opened
+    }
+
+    /// Where a line runs in the worktree `held`, for the session in `session_dir` that works
+    /// in `cwd`. It is made again when it is not there.
+    pub(crate) async fn place_in(
+        &self,
+        held: &AgentWorktree,
+        cwd: &Path,
+        session_dir: Option<PathBuf>,
+    ) -> Result<LinePlace, Fail> {
+        let (root, _) = self.open_worktree(held).await?;
+        let dir = same_folder(cwd, Path::new(&held.source), &root)?;
+        let ground = self.ground(Path::new(&held.source))?;
+        let rules = self.permissions.agent_file_rules(&dir).map_err(unguarded)?;
+        let paths = SandboxPaths {
+            cwd: dir.clone(),
+            ..ground.paths.clone()
+        };
+        let context = sandbox::context(&ground.sandbox, &paths)
+            .with_session_dir(session_dir)
+            .with_audit(Some(Arc::new(Unheard)))
+            .with_file_rules(rules);
+        let executor = app::create_executor(&ground.plugins, &ground.sandbox.mode, &context)?;
+        Ok(LinePlace { dir, executor })
     }
 
     /// The directory of an agent's worktree, and whether it had to be made.

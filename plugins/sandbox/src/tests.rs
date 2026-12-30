@@ -54,6 +54,7 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
             own_session: None,
             redirected: None,
             own_folder: None,
+            plugin_caches: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
@@ -149,6 +150,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
             own_session: None,
             redirected: None,
             own_folder: None,
+            plugin_caches: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
@@ -208,6 +210,7 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
             own_session: None,
             redirected: None,
             own_folder: None,
+            plugin_caches: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
@@ -535,6 +538,7 @@ fn executor_with_broker() -> MacosExecutor {
                 own_session: None,
                 redirected: None,
                 own_folder: None,
+                plugin_caches: None,
                 scratch: Vec::new(),
                 write_denied: Vec::new(),
                 write_denied_entries: Vec::new(),
@@ -1483,6 +1487,8 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
     let temp = tempfile::tempdir().expect("temp");
     let root = std::fs::canonicalize(temp.path()).expect("canonical");
     let (session, store) = plugin_state(&root);
+    let cached = root.join("home/.servo/cache/workflows/a");
+    std::fs::create_dir_all(cached.join("files")).expect("dirs");
     let layout = Layout::from_context(
         &ExecutorContext::new(
             root.join("work"),
@@ -1505,10 +1511,14 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
         session.join("plugins/worktree/../other/store"),
         session.join("jobs"),
         root.join("home/.servo/sessions/t/plugins/worktree/store"),
+        root.join("home/.servo/cache/workflows"),
+        root.join("home/.servo/cache/workflows/a/files"),
+        root.join("home/.servo/cache/workflows/gone"),
     ] {
         assert!(layout.plugin_state(&refused).is_err(), "{refused:?}");
     }
     assert_eq!(layout.plugin_state(&store).expect("its own"), store);
+    assert_eq!(layout.plugin_state(&cached).expect("its cache"), cached);
 
     let profile = Profile {
         layout,
@@ -3952,6 +3962,7 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
             own_session: Some(own_session.clone()),
             redirected: None,
             own_folder: None,
+            plugin_caches: None,
             scratch: vec![own_session.join("tmp")],
             write_denied: vec![own_session.join("run"), events.clone()],
             write_denied_entries: vec![own_session.clone(), events.clone()],
@@ -4057,6 +4068,7 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
                 own_session: None,
                 redirected: None,
                 own_folder: None,
+                plugin_caches: None,
                 scratch: Vec::new(),
                 write_denied: Vec::new(),
                 write_denied_entries: Vec::new(),
@@ -5775,6 +5787,9 @@ fn resolved_local_addresses_are_blocked_by_default() {
         "::ffff:127.0.0.1",
         "fe80::1",
         "fc00::1",
+        "fd12:3456:789a::1",
+        "fdff:ffff::1",
+        "64:ff9b::10.0.0.5",
     ] {
         let address = address.parse().expect("address");
         assert_eq!(
@@ -5783,15 +5798,20 @@ fn resolved_local_addresses_are_blocked_by_default() {
             "{address}"
         );
     }
+    for address in ["93.184.216.34", "2606:4700::1111", "64:ff9b::93.184.216.34"] {
+        let address = address.parse().expect("address");
+        assert_eq!(
+            resolved_denial_reason(&hostname_only, &[], "public.test", 80, address),
+            None,
+            "{address}"
+        );
+    }
+    let explicit_v6 = policy(NetworkMode::Allowlist, &["[fd12:3456:789a::1]:80"], &[]);
+    let address = "fd12:3456:789a::1".parse().expect("address");
     assert_eq!(
-        resolved_denial_reason(
-            &hostname_only,
-            &[],
-            "public.test",
-            80,
-            "93.184.216.34".parse().expect("address")
-        ),
-        None
+        resolved_denial_reason(&explicit_v6, &[], "fd12:3456:789a::1", 80, address),
+        None,
+        "a rule names it"
     );
     let explicit_ip = policy(NetworkMode::Allowlist, &["10.0.0.5:80"], &[]);
     assert_eq!(
@@ -6213,6 +6233,7 @@ fn a_job_listen_rule_is_only_for_the_ports_passed() {
         own_session: None,
         redirected: None,
         own_folder: None,
+        plugin_caches: None,
         scratch: Vec::new(),
         write_denied: Vec::new(),
         write_denied_entries: Vec::new(),
@@ -6258,6 +6279,7 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
         own_session: None,
         redirected: None,
         own_folder: None,
+        plugin_caches: None,
         scratch: Vec::new(),
         write_denied: Vec::new(),
         write_denied_entries: Vec::new(),
