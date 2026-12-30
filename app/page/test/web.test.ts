@@ -115,7 +115,7 @@ describe("a folder", () => {
     const chosen = it.ask("Save");
     await settled(it);
     await it.go("/gone");
-    expect([it.path, it.problem?.message, it.act]).toEqual(["/home/me", "there is no /gone", "Save"]);
+    expect([it.path, it.problem?.message, it.act]).toEqual(["/home/me", "There is no /gone", "Save"]);
     it.close();
     expect(await chosen).toBeNull();
   });
