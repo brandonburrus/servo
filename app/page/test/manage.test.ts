@@ -37,7 +37,7 @@ test("only a short command that hides nothing is answered without its card", () 
   // It is spelled out, so nothing is hidden.
   expect(ask("echo a\u202eb")!.command).toBe("echo a\\u{202e}b");
   expect(quickly(null)).toBeNull();
-  expect(briefly(ask("git push origin main"))).toMatchObject({ command: "git push origin main", choices: [{ name: "Once", isNext: true }, { name: "No" }] });
+  expect(briefly(ask("git push origin main"))).toMatchObject({ command: "git push origin main", choices: [{ name: "No" }, { name: "Once", isNext: true }] });
   expect(briefly(ask("echo a\nrm b"))).toBeNull();
 });
 

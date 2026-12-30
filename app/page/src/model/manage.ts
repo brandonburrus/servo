@@ -434,7 +434,7 @@ export function briefly(ask: Ask | null): Brief | null {
   if (quick)
     return quick.once.name !== "Once" ? null : {
       command: ask!.command!,
-      choices: [{ name: quick.once.name, answer: quick.once.answer, isNext: true }, { name: quick.no.name, answer: quick.no.answer }],
+      choices: [{ name: quick.no.name, answer: quick.no.answer }, { name: quick.once.name, answer: quick.once.answer, isNext: true }],
     };
   const it = ask?.question;
   if (!ask || !it || it.takesSeveral || ask.page || ask.warning || ask.title.length > BRIEF.text || ask.title.includes("\n")) return null;

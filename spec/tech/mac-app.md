@@ -138,7 +138,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   grouped. The one that waits longest is on top. Each is an amber card with its workspace's icon and what it asks. The session is
   only there meanwhile, and goes back to its place once it is answered. A filter does not hide it. Without such a session the
   group is not there.
-- **What is short is answered on that card**, without opening the session: a command of up to 160 characters on one line, shown whole, with `Once` and `No`, and
+- **What is short is answered on that card**, without opening the session: a command of up to 160 characters on one line, shown whole, with `No` and `Once`, and
   a question of that length with two or three short choices. Anything else has `Answer`, which opens the session, as a click on the card does.
 - **`Pinned` is next**, with the sessions that the owner pinned. Then come all others, grouped by
   workspace. A workspace is a project as the [sessions screen](sessions-screen.md#the-screen) has it:
