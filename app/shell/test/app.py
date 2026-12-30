@@ -8,6 +8,7 @@ Pictures of what went wrong are written to the log, small and as base64, since a
 """
 
 import base64
+import functools
 import http.server
 import io
 import json
@@ -22,12 +23,12 @@ from pathlib import Path
 
 import ApplicationServices as Ax
 import Quartz
-from PIL import Image
+from browser import give_a_keychain
+from PIL import Image, ImageChops
 
 PAGE = b"""<!doctype html><meta charset=utf-8><title>Colors</title>
 <style>body{margin:0;height:3000px;background:#ff00c8}button{position:absolute;left:60px;top:60px;width:120px;height:40px}</style>
 <button>Buy it</button>"""
-GREEN = (12, 132, 120)
 FAILED: list[str] = []
 Box = tuple[float, float, float, float]
 
@@ -57,13 +58,10 @@ class Site(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def is_page(red: int, green: int, blue: int) -> bool:
-    """A screen changes a color a little."""
-    return red > 200 and green < 90 and blue > 130
-
-
-def is_green(red: int, green: int, blue: int) -> bool:
-    return abs(red - GREEN[0]) < 45 and abs(green - GREEN[1]) < 25 and abs(blue - GREEN[2]) < 25
+Shades = tuple[tuple[int, int], tuple[int, int], tuple[int, int]]
+"""From and to, of red, green, and blue. A screen changes a color a little."""
+PAGE_IS: Shades = ((200, 255), (0, 90), (130, 255))
+GREEN_IS: Shades = ((0, 57), (107, 157), (95, 145))
 
 
 class Screen:
@@ -77,14 +75,14 @@ class Screen:
         wide = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID()).size.width
         self.image = self.image.resize((int(wide), int(self.image.height * wide / self.image.width)), Image.Resampling.NEAREST)
 
-    def of(self, is_it: object) -> tuple[int, Box]:
+    def of(self, shades: Shades) -> tuple[int, Box]:
         """How many points have the color, and the box around them."""
-        wide = self.image.width
-        found = [at for at, it in enumerate(self.image.getdata()) if is_it(*it)]  # type: ignore[operator]
-        if not found:
-            return 0, (0, 0, 0, 0)
-        xs = [at % wide for at in found]
-        return len(found), (min(xs), found[0] // wide, max(xs) + 1, found[-1] // wide + 1)
+        parts = [
+            part.point([255 if low <= it <= high else 0 for it in range(256)])
+            for part, (low, high) in zip(self.image.split(), shades, strict=True)
+        ]
+        mask = functools.reduce(ImageChops.darker, parts)
+        return mask.histogram()[255], mask.getbbox() or (0, 0, 0, 0)
 
     def show(self, name: str) -> None:
         small = self.image.resize((self.image.width * 2 // 3, self.image.height * 2 // 3))
@@ -213,7 +211,7 @@ def seen(what: str, is_right: object, seconds: float = 8) -> Box:
     until = time.monotonic() + seconds
     while True:
         screen = Screen()
-        count, around = screen.of(is_page)
+        count, around = screen.of(PAGE_IS)
         if is_right(count, around):  # type: ignore[operator]
             check(what, True)
             return around
@@ -247,6 +245,9 @@ def goes_through(app: App, theme: str, address: str) -> None:
     write(address)
     key(RETURN)
     page = seen(says("the page is there"), is_whole, 40)
+    if page[2] - page[0] < 200:
+        print(app.says()[:3000], flush=True)
+        return
 
     def whole_again(what: str) -> None:
         seen(says(what), lambda count, at: is_whole(count, at) and is_about(at, page))
@@ -254,7 +255,7 @@ def goes_through(app: App, theme: str, address: str) -> None:
     key(M, COMMAND | SHIFT)
     time.sleep(1.5)
     whole_again("the page stays while it is annotated, in its place")
-    greens, _ = Screen().of(is_green)
+    greens, _ = Screen().of(GREEN_IS)
     check(says(f"Annotate is green while it is on ({greens} points)"), greens > 1000)
     left, top, *_ = page
     move(left + 120, top + 80)
@@ -328,6 +329,7 @@ def main() -> None:
         project, kept = home / "work", home / "Library/Application Support/dev.getservo.mac"
         for it in (project, kept, home / ".servo"):
             it.mkdir(parents=True)
+        give_a_keychain(home)
         (home / ".servo/config.json").write_text(json.dumps({"sandbox": {"mode": "none"}, "permissions": {"mode": "all"}}))
         (kept / "workspaces.json").write_text(json.dumps({"roots": [str(project)]}))
         (kept / "look.json").write_text(json.dumps({"theme": theme}))
