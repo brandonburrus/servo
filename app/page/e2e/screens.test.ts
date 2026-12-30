@@ -293,6 +293,12 @@ test("the line over the pull requests starts where the list does, also in the wh
     const [line, heading, icon] = await starts();
     expect(Math.abs(line! - heading!), width).toBeLessThan(1);
     expect(Math.abs(line! - icon!), width).toBeLessThan(1);
+    // Its words are as high as the button at its other end.
+    const [words, button] = await page.run(() => ["aside .lhs span", "aside .lh .ib svg"].map((css) => {
+      const { top, bottom } = document.querySelector(css)!.getBoundingClientRect();
+      return (top + bottom) / 2;
+    }));
+    expect(Math.abs(words! - button!), width).toBeLessThan(1);
   }
 });
 
