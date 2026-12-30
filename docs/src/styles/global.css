@@ -2535,6 +2535,43 @@ body.has-no-chrome {
   line-height: 25px;
 }
 
+/* A paragraph or cell that is only names */
+
+.prose .name-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.prose td > .name-list {
+  margin: 2px 0;
+}
+
+.prose .name-list li {
+  min-width: 0;
+  margin: 0;
+}
+
+.prose .name-list li::before {
+  content: none;
+}
+
+.prose .name-list code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.cell-line {
+  display: block;
+}
+
+.cell-line + .cell-line {
+  margin-top: 6px;
+}
+
 /* Closing links */
 
 .prose .link-cards {
