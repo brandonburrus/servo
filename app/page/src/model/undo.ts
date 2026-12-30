@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import { isOthers } from "./changes";
 import { Problem } from "./server";
 import { Store } from "./store";
 
@@ -100,6 +101,9 @@ export class Undo extends Store {
   /** The file whose lines are shown. */
   open: string | null = null;
 
+  /** Files that no command of the session changed. A restore takes them back too, since it is of the whole folder. */
+  others: ReadonlySet<string> = new Set();
+
   private outcomes = new Map<string, Outcome | Problem>();
   private diffs = new Map<string, Servo.FileDiff | Problem>();
   private list: Page | null = null;
@@ -120,6 +124,7 @@ export class Undo extends Store {
     if (this.isOver) return;
     this.hasBegun = true;
     const printed: string[] = [];
+    void this.findOthers();
     this.print = (text) => printed.push(text);
     try {
       const { done } = await this.asks.ask("slash.run", { name: "undo" });
@@ -128,6 +133,17 @@ export class Undo extends Store {
       this.finish(Problem.of(error), false);
     }
   }
+
+  private async findOthers() {
+    try {
+      const { files } = await this.asks.ask("changes", { view: { kind: "session" } });
+      this.others = new Set(files.filter(isOthers).map((it) => it.path));
+      this.changed();
+    } catch {
+      // The dialog says what becomes of each file without it.
+    }
+  }
+
   private hasBegun = false;
   private print: (text: string) => void = () => {};
 

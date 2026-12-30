@@ -16,6 +16,7 @@ export interface Attached {
   bytes?: number | undefined;
   /** The first lines, to show. */
   start?: string | undefined;
+  /** What goes with the message as it was seen: lines, or a whole text from outside the project. */
   excerpt?: Servo.Excerpt | undefined;
   /** What Servo holds of a message that another surface sent and that was taken back here. */
   staged?: string | undefined;
@@ -43,8 +44,8 @@ const kindOf = (media: string): Attached["is"] =>
   media.startsWith("image/") ? "picture" : media.startsWith("audio/") ? "audio" : "pdf";
 const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const isInside = (path: string | null): path is string => path !== null && !path.startsWith("/");
-const rangeOf = ({ excerpt }: Omit<Attached, "tag">): [number, number] | null =>
-  excerpt ? [excerpt.first, excerpt.last] : null;
+const rangeOf = ({ is, excerpt }: Omit<Attached, "tag">): [number, number] | null =>
+  excerpt && is === "lines" ? [excerpt.first, excerpt.last] : null;
 const isSame = (one: Omit<Attached, "tag">, other: Omit<Attached, "tag">) =>
   one.path === other.path && one.data === other.data && one.staged === other.staged && one.excerpt?.text === other.excerpt?.text &&
   !!one.excerpt?.old === !!other.excerpt?.old;
@@ -123,7 +124,9 @@ export class Attachments {
       if (known) return known;
       const asked = this.read(it.path).then(
         (found) => {
-          const one = it.lines ? this.linesOf(found, it.lines) : this.fileOf(found);
+          const own = it.lines ? this.linesOf(found, it.lines) : this.fileOf(found);
+          // A text from outside the project is only given, by dropping it or the like.
+          const one = own?.excerpt && !isInside(own.path) ? null : own;
           if (one) this.held.set(tag, { ...one, tag });
           else this.none.add(tag);
           this.changed();
@@ -150,7 +153,12 @@ export class Attachments {
   private fileOf({ name, path, content }: Servo.FileToAttach): Omit<Attached, "tag"> | null {
     const { media_type: media, data_b64: data, bytes } = content;
     if (media && data) return { name, path, is: kindOf(media), data, media, bytes };
-    return content.text == null ? null : { name, path, is: "text", start: startOf(content.text) };
+    const { text } = content;
+    if (text == null) return null;
+    const own = { name, path, is: "text", start: startOf(text) } as const;
+    if (isInside(path)) return own;
+    // Servo reads no text from there for a message, so what is in it goes along.
+    return { ...own, excerpt: { path, first: 1, last: text.replace(/\n$/, "").split("\n").length, text } };
   }
 
   private linesOf({ name, path, content }: Servo.FileToAttach, [first, last]: [number, number]): Omit<Attached, "tag"> | null {
@@ -193,12 +201,13 @@ export class Attachments {
   add(given: Given[], text: () => string, put: (tags: string) => void): Promise<void> {
     this.toAdd += 1;
     const adding = this.adding.then(async () => {
-      const found: Omit<Attached, "tag">[] = [];
+      const found: (Omit<Attached, "tag"> | string)[] = [];
       for (const it of given) found.push("path" in it ? await this.readWhole(it.path) : this.bytesOf(it));
-      const all = [...this.of(text()), ...found];
+      const all = [...this.of(text()), ...found.filter((it) => typeof it !== "string")];
       const over = overOf(all);
       if (over) throw new Problem(`${over.name} would put this message over 128 MiB of files`, "Send what is attached first.");
       const tags = found.map((it) => {
+        if (typeof it === "string") return it;
         // Servo and the model know what is in the project by its path there.
         const tag = isInside(it.path) ? tagOf(it.path) : this.freeTag(it);
         return this.holds(tag, it);
@@ -212,10 +221,15 @@ export class Attachments {
     return adding;
   }
 
+  /** The file at `path`, or its path as words when no message can carry it, such as an archive. */
   private async readWhole(path: string) {
-    const file = this.fileOf(await this.read(path));
-    if (!file) throw new Problem(`${baseOf(path)} can't be attached`, "Attach text, a picture, a PDF, or a recording.");
-    return file;
+    const words = `\`${path}\``;
+    try {
+      return this.fileOf(await this.read(path)) ?? words;
+    } catch (error) {
+      if (Problem.of(error).code === "invalid") return words;
+      throw error;
+    }
   }
 
   private bytesOf({ name, bytes }: { name: string; bytes: Uint8Array }): Omit<Attached, "tag"> {
@@ -278,12 +292,11 @@ export class Attachments {
     const expand = names
       .filter((it) => {
         const own = this.at(text, it);
-        return own ? own.is === "text" : this.markOf(it) !== "pasted";
+        return own ? own.is === "text" && !own.excerpt : this.markOf(it) !== "pasted";
       })
       .map((it) => ({ start: at(it.from), end: at(it.end) }));
-    const seen = new Set<string>();
-    const isNew = ({ data }: Attached) => !data || (!seen.has(data) && !!seen.add(data));
-    return { files: all.filter((it) => (it.data || it.staged) && isNew(it)), excerpts: lines, expand };
+    // Two files with the same bytes both go, because the text says the names of both.
+    return { files: all.filter((it) => it.data || it.staged), excerpts: lines, expand };
   }
 
   /**
@@ -347,7 +360,7 @@ export class Attachments {
   /** The folder is another one, where the same names are other files. */
   moves() {
     this.none.clear();
-    for (const [tag, it] of this.held) if (!it.data && !it.staged) this.held.delete(tag);
+    for (const [tag, it] of this.held) if (!it.data && !it.staged && !(it.is === "text" && it.excerpt)) this.held.delete(tag);
   }
 
   /** `text` as it is kept on the disk: a file that only this window has could not be found again. */
@@ -357,13 +370,11 @@ export class Attachments {
   }
 }
 
-/** The first file that has no room any more. The same bytes are sent once. */
+/** The first file that has no room any more. */
 function overOf(all: Omit<Attached, "tag">[]) {
-  const seen = new Set<string>();
   let total = 0;
   return all.find((it) => {
-    if (!it.data || seen.has(it.data)) return false;
-    seen.add(it.data);
+    if (!it.data) return false;
     total += it.bytes ?? 0;
     return total > FILES_MOST;
   });

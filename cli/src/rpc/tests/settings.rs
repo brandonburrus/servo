@@ -55,6 +55,9 @@ fn an_app_reads_and_changes_the_owners_settings() {
             let shown = other.call("config.app", json!({})).await;
             let usual = json!({"bash_verbosity": "command", "transcript_verbosity": "condensed"});
             assert_eq!(shown["result"], usual, "{shown}");
+            let project = root.join("project");
+            let begun = other.call("config.app", json!({"cwd": project})).await;
+            assert_eq!(begun["result"]["permission_mode"], "manual", "{begun}");
             let full = json!({"key": "experimental.app.transcript_verbosity", "value": "full"});
             let full = other.call("config.set", full).await;
             assert_eq!(full["result"]["changed"], true, "{full}");
@@ -64,6 +67,44 @@ fn an_app_reads_and_changes_the_owners_settings() {
             let unset = json!({"key": "permissions.mode"});
             let unset = other.call("config.unset", unset).await;
             assert_eq!(unset["result"]["changed"], true, "{unset}");
+            let begun = other.call("config.app", json!({"cwd": project})).await;
+            assert_eq!(begun["result"]["permission_mode"], "auto", "{begun}");
+        },
+    );
+}
+
+#[test]
+fn what_helps_with_a_broken_config_is_said_once() {
+    at_home(
+        "rpc::tests::settings::what_helps_with_a_broken_config_is_said_once",
+        |root| async move {
+            let config = root.join("home/.servo/config.json");
+            std::fs::write(&config, r#"{"bogus": 1}"#).expect("written");
+            let project = root.join("project");
+            let mut other = Other::greeting(&app(&root)).await;
+            for (method, params) in [
+                ("config.app", json!({})),
+                ("providers.list", json!({})),
+                ("models.list", json!({"cwd": project})),
+                ("folders.open", json!({"path": project})),
+                ("folders.trust", json!({"path": project})),
+                ("sessions.open", json!({"new": {"cwd": project}})),
+            ] {
+                let refused = other.call(method, params).await;
+                let said = &refused["error"]["data"];
+                assert_eq!(
+                    said["hint"], "write bogus as an object",
+                    "{method}: {refused}"
+                );
+                let message = said["message"].as_str().expect("text");
+                assert!(!message.contains("write bogus"), "{method}: {refused}");
+                assert!(!message.contains("Error:"), "{method}: {refused}");
+            }
+            let listed = other.call("config.list", json!({})).await;
+            let warning = &listed["result"]["warnings"][0];
+            assert_eq!(warning["hint"], "write bogus as an object", "{warning}");
+            let message = warning["message"].as_str().expect("text");
+            assert!(message.ends_with("an object is expected"), "{warning}");
         },
     );
 }

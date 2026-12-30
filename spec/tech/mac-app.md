@@ -91,7 +91,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   inspector, [all sessions](#all-sessions), and the page for a new session. A session that was deleted is passed over. Like the choice of a session, they stop nothing.
 - **Model, effort, and permission mode** are under the message field, at its left. Cost and how full
   the context is are at its right. Each opens its choices.
-- **A model is named without its provider**, whose logo stands beside it. Once a session has messages, the menu
+- **A model is named without its provider**, whose logo stands beside it, or a plain server for one without a logo. Once a session has messages, the menu
   says for each other model what reading the conversation again costs, once. A provider's name is beside the model
   only when two usable models read the same.
 - **These menus are Servo's own**, with an icon that is on the line of each name and says something, such as the bars of an effort. The arrows, `Return`, and `Esc`
@@ -325,7 +325,8 @@ has no button on `Return`. While the app reads the shell's environment, below, i
 How these pages work:
 
 - **`Folder`, `Trust`, `Provider`, `Model`, and `Permissions`** stand at the top as breadcrumbs, and each one behind the owner can be
-  opened again. A step that is not needed is left out, such as the provider when one is configured.
+  opened again. A step that is not needed is left out, such as the provider when one is configured. `Provider` stands until its key
+  is answered, and `Model` after that.
 - **The first page also has `New project…` and `Just chat`**, which need no trust question.
 - **The trust page lists what the folder brings**: its `.servo.json` and what that changes, MCP servers, skills, and agents.
 - **Providers whose key is in the shell, or that answer on this Mac, come first** and say so. A key can also be pasted. The app
@@ -418,7 +419,9 @@ How these pages work:
 - **Files are attached** by dropping or pasting them, or with a button. An attachment is [a mention in the text](surfaces.md), in its color and where the
   owner put it, such as `@limit.rs:22-26` or `@latency.png`, with a small picture of the code or the image over the field. Removing either removes the
   other, and a typed mention of a file that exists gets its picture too. Two files of one name are told apart by their folder. The limits and the paths that are never read are those of [terminal
-  attachments](terminal-attachments.md). A name stands for a file only where it was typed or attached, so a pasted text that has one stays a text. An answer to a question
+  attachments](terminal-attachments.md). A name stands for a file only where it was typed or attached, so a pasted text that has one stays a text.
+  Any file can be dropped, pasted, or chosen, also from outside the project. One that no message can carry, such as an archive, is named by its path in the text. Two files with the same
+  bytes both go, because the text names both. While files are over the window, `Drop to attach` is over the field. Why a file was refused is said until others are attached or the message is sent. An answer to a question
   and a line for the shell carry no files.
 - **A file has the icon of its kind**, from the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) under the MIT license, and a folder the open or closed one of the app's own icons.
 - **A sent message shows its pictures** over its words, each in a box of one size so that nothing moves when it arrives. A click shows one large.
@@ -464,6 +467,7 @@ agents, and stops a turn as the [limits](config.md) in the config do. A session 
 `Undo from here`, the command, and the panel's menu open one dialog. It lists the restore points, each with its message
 and time, and shows for the chosen one which files change and how, each open to its lines, before anything does. From a message, the one
 before everything that the message did is chosen. It is [`/undo`](plugin-system.md#checkpoints-plugin) that runs behind it, so both do the same.
+A file that no command of the session changed is marked, since going back is of the whole folder and takes it back too.
 `Restore` changes the files. The conversation stays, and Servo is told what was undone.
 
 ### Forks
@@ -950,9 +954,9 @@ and act only by opening the app.
 | A terminal's shell cannot start, or ends by itself | Says so in its tab, with the exit code and a button that starts it again |
 | The folder of a terminal is gone | It goes on, as in Terminal. A new one says which folder is missing |
 | The microphone was refused, or another Servo uses it | Says which, and opens the place in System Settings |
-| A dropped file cannot be attached | It is not added, and the reason of [terminal attachments](terminal-attachments.md#failure-modes) is shown at the field |
+| A dropped file cannot be attached | When it is missing or may not be read, it is not added, and the reason of [terminal attachments](terminal-attachments.md#failure-modes) is shown at the field |
 | A session's host crashes | Says so in the conversation, and opens it again on a click |
-| No model is configured | Opens the guided setup of [provider setup](provider-setup.md) as a window |
+| No model is configured | Opens the guided setup of [provider setup](provider-setup.md) in place of the window, also when there are workspaces already. The owner can leave it, and `Choose a model` under the field opens it again |
 | A project is not trusted | Shows the question with the files it is about, before anything of the project loads |
 | Servo's home belongs to a newer Servo | Says which version is needed, and offers the update |
 | The shell does not answer | Goes on with macOS's own environment, and says which tools may be missing |

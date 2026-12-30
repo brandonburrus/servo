@@ -53,9 +53,18 @@ export class TauriHost implements Host {
   copiedFiles() {
     return invoke<string[]>("copied_files");
   }
-  drops(heard: (paths: string[]) => void) {
-    const stop = getCurrentWebviewWindow().listen<{ paths: string[] }>("tauri://drag-drop", (it) => heard(it.payload.paths));
-    return () => void stop.then((it) => it());
+  drops(heard: (paths: string[]) => void, over: (isOver: boolean) => void) {
+    const view = getCurrentWebviewWindow();
+    const stops = [
+      // Text that is dragged comes without paths.
+      view.listen<{ paths: string[] }>("tauri://drag-enter", (it) => over(it.payload.paths.length > 0)),
+      view.listen("tauri://drag-leave", () => over(false)),
+      view.listen<{ paths: string[] }>("tauri://drag-drop", (it) => {
+        over(false);
+        heard(it.payload.paths);
+      }),
+    ];
+    return () => stops.forEach((stop) => void stop.then((it) => it()));
   }
   openLink(url: string) {
     void invoke("open_link", { url });

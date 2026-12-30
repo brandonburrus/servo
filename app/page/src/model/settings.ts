@@ -57,7 +57,7 @@ export class Settings extends Store implements Listener {
   }
 
   isReady() {
-    if (this.server.state.is === "ready") setHome(this.server.state.welcome.home);
+    if (this.server.state.is === "ready") setHome(this.server.state.welcome.user_home ?? "");
     void this.read();
     if (this.isCounting) this.readUsage();
   }
@@ -208,7 +208,7 @@ export class Settings extends Store implements Listener {
   }
 
   /** One of the settings of apps. */
-  setApp<K extends keyof Servo.AppSettings>(name: K, value: Servo.AppSettings[K]) {
+  setApp<K extends "bash_verbosity" | "transcript_verbosity">(name: K, value: Servo.AppSettings[K]) {
     if (this.app) this.app = { ...this.app, [name]: value };
     const key = `app.${name}`;
     const path = this.settings.has(key) ? key : APART + key;

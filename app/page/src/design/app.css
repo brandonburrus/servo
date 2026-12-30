@@ -127,3 +127,7 @@ span.tx.why:hover{background:none}
 .panel.wide{z-index:3}
 .selbar input{height:26px;background:none;border:0;outline:none;color:inherit;font-family:inherit}
 .ch:disabled{opacity:.5;pointer-events:none}
+.drophere{position:absolute;left:50%;bottom:calc(100% + 12px);transform:translateX(-50%);display:flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:16px;font-size:13px;white-space:nowrap;z-index:4;pointer-events:none;visibility:hidden;opacity:0}
+.drophere[data-on]{visibility:visible;opacity:1;transition:opacity calc(var(--t)*90ms) linear}
+/* The window itself never scrolls, also not to bring what gets the keyboard into view: the shut panel stands beside it. */
+.sv,.win>.in{overflow:clip!important}

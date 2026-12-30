@@ -72,8 +72,8 @@ export class Start extends Store {
   needsProvider: boolean | null = null;
   readonly setup: Setup;
 
-  /** With `from`, a session that could not start without a model, only the model is set up. */
-  constructor(private readonly desk: Desk, readonly from: Conversation | null = null) {
+  /** With `from`, a session that could not start without a model, or with `model`, only that is set up. */
+  constructor(private readonly desk: Desk, readonly from: Conversation | "model" | null = null) {
     super();
     this.setup = new Setup(desk.server);
     if (from) this.step = "Provider";
@@ -95,6 +95,11 @@ export class Start extends Store {
     const all = this.needsProvider === false ? STEPS.slice(0, 2) : STEPS;
     // Nothing in the folder has to be trusted.
     return this.folder && !this.need ? all.filter((it) => it !== "Trust") : all;
+  }
+
+  /** Where the owner is among the steps. A key belongs to its provider, so the model comes after it. */
+  get stands(): Step {
+    return this.step === "Model" && !this.setup.isAnswered ? "Provider" : this.step;
   }
 
   /** Servo isn't there yet, because the app reads what the owner's shell sets. */
@@ -187,7 +192,7 @@ export class Start extends Store {
 
   /** Everything is there, or as much as the owner wants. */
   async finish() {
-    if (this.from) return this.desk.hasSetUp(null, this.from);
+    if (this.from) return this.desk.hasSetUp(null, this.from === "model" ? null : this.from);
     this.desk.hasSetUp(await this.desk.add(this.folder!), null);
   }
 
