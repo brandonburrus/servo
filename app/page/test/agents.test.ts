@@ -139,6 +139,42 @@ describe.skipIf(!SERVO)("a session with others at work", { timeout: 30_000 }, ()
       },
     ));
 
+  test("shows all that a command of an agent printed, and finds text in what it did, also after it ended", () =>
+    inWorld(
+      [
+        { run: ["agent start --name Count 'Count it'"] }, { text: "Started." },
+        { to: "Count it", run: ["seq 1 60000"] }, { to: "Count it", text: "Counted." },
+      ],
+      async (world, place) => {
+        say(place, "Begin");
+        const root = place.conversation!;
+        await until("the agent is there", () => root.agents.length === 1);
+        const check = async (agent: NonNullable<typeof place.agent>) => {
+          await until("it ends", () => linesOf(agent).includes("reply: Counted.") && !agent.isWorking);
+          const { saved } = agent.transcript.blocks.map(({ block: it }) => (it.kind === "command" ? it.output : null)).find((it) => it?.saved)!;
+          const all = agent.outputOf(saved!);
+          await all.go();
+          expect([all.problem, all.next, all.whole.trimEnd().split("\n").length]).toEqual([null, null, 60000]);
+          // An older page comes from the agent, not from the session it is in.
+          const last = agent.transcript.blocks.at(-1)!.block;
+          const page = await new Promise<Servo.BlockPage | Problem>((done) => agent["pageBefore"](last.id, done));
+          if (page instanceof Problem) throw page;
+          expect(page.blocks.map((it) => it.kind)).toEqual(agent.transcript.blocks.slice(0, -1).map((it) => it.block.kind));
+          agent.find.open(Infinity, "seq 1");
+          await until("it is found", () => agent.find.count === 1);
+        };
+        place.enter("1");
+        await check(place.agent!);
+        // Another app has nothing of it yet, and opens the session for it.
+        const other = await world.desk();
+        const again = new Place(other);
+        again.open(root.session!);
+        await until("the agent is known", () => again.conversation!.agents.length === 1);
+        again.enter("1");
+        await check(again.agent!);
+      },
+    ));
+
   test("follows an agent again after servo rpc ended, and stops it", () =>
     inWorld(
       [{ run: ["agent start --name Wait 'Wait here'"] }, { text: "Started." }, { to: "Wait here", run: ["sleep 60"] }],

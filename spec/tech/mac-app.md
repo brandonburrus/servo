@@ -54,7 +54,7 @@ Until it carries its own, the app takes the `servo` beside it in its bundle, and
 The first start has no `New project…`, `Just chat`, or GitHub step yet. They come with what they lead to.
 Until the rest of the settings, the inspector, forks, and storage have their own places, each of their commands opens its page in a dialog. `/branch` and `/worktree` open the branch menu, or their page where there is no branch. `/config` opens the settings window.
 Of the changes, pictures side by side are not there, nor what a pull request's reviewers wrote, nor the way from a file to the step that changed it. A file opens in the editor at its start.
-Of the sidebar, `Create from…` is not there, nor anything about pull requests: no icon, order, filter, or entry in the context menu. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view. A workspace's page in the settings has its look and its folder.
+Of the sidebar, `Create from…` is not there, nor anything about pull requests: no icon, order, filter, or entry in the context menu. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view, and a match in a conversation opens the session there. A workspace's page in the settings has its look and its folder.
 A turn that failed offers `Try again`, `Compact and try again` when the conversation no longer fits the model, or `Fix key…` when the provider refused the key. That one opens the provider's form over the session. The other buttons that lead to the settings come with them.
 
 ## The window
@@ -372,6 +372,8 @@ How these pages work:
 - **It scrolls past its end**, as [in the terminal](../DESIGN.md), until a little of the last message is left at the top. What comes next fills the
   room below, and the view moves up again once that is full. Sending a message keeps the room, and `Go to the End` gives it back.
   When something folds at the end, what is above it stays where it is.
+- **While the view follows the end, text only ever moves up** (`S1021`). A command that goes into its fold, a card that closes, and
+  a message field that gets lower leave room, which what comes next fills. When a row in the middle grows, what is above it moves up.
 - **Sending a message moves nothing**, wherever the owner has scrolled to.
 - **The view glides** as a reply grows, and does not go down line by line.
 - **The scroller reaches from below the title to the bottom of the window**, whatever room there is past the end. Its knob is
@@ -543,6 +545,11 @@ strikethrough, and `#123` as a link in a project on GitHub.
   over the whole window.
   - The page takes only shapes, texts, and their colors from the picture that mermaid makes, and builds its own elements from them. A link in it is only its text, and
     pictures and styles are left out.
+  - Its colors are those of the terminal ([ADR-0137](../adr/0137-servo-draws-the-kinds-the-renderer-does-not.md)): boxes and lines are gray, and the kind of a
+    node is in the color of its name. Steps are blue, decisions yellow, starts and ends green, databases teal, and other shapes violet. Members of
+    classes and entities have the colors of code, and words beside the lines that say how something went, such as `valid` or `404`, have theirs.
+    `drawing-tones.ts` has the same rules and words as `plugins/tui/src/diagram/`, so a change to one goes into the other. Colors that a diagram
+    brings along are left out, as in the terminal.
   - A search looks in the text of a diagram, which is shown while the search is at a place in it.
 - **A picture from the network is a link.** A page that the model read could
   otherwise have it load an address with something in it.

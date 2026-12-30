@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { Diagrams, isClosed } from "../src/model/diagram";
 import { lookOf } from "../src/model/diagram-look";
 import { type Drawing, type Shape, drawingOf } from "../src/model/drawing";
+import { type Toned, memberOf, toned, wordsOf } from "../src/model/drawing-tones";
 
 const svg = (inside: string) => drawingOf(`<svg xmlns="http://www.w3.org/2000/svg">${inside}</svg>`, 10, 10);
 const all = (it: Shape | string): Shape[] => (typeof it === "string" ? [] : [it, ...it.inside.flatMap(all)]);
@@ -46,6 +47,45 @@ describe("the picture of a diagram", () => {
     expect(await draw(`%%{init: {"theme": "forest", "themeVariables": {"mainBkg": "#ff0000"}, "fontFamily": "Papyrus"}}%%\n${plain}`)).toEqual(it);
     const linked = await draw(`${plain}\n  click A "https://x.y" _blank\n  style A fill:#f00`);
     expect(JSON.stringify(linked)).not.toContain("x.y");
+  });
+});
+
+describe("the colors of a diagram, which are those of the terminal", () => {
+  const said = (text: string, parts: Toned[]) => parts.map(([from, to, tone]) => `${text.slice(from, to).trim()}: ${tone}`).join(", ");
+  const words = (text: string) => said(text, wordsOf(text));
+  const members = (text: string) => said(text, memberOf(text));
+  /** Each text with a tone, by what it says. */
+  const tones = async (text: string) => {
+    const it = await mermaid.render("a", text, { config: lookOf(false) });
+    const parts = all(toned(drawingOf(it.svg, it.width, it.height)!.root));
+    return Object.fromEntries(parts.flatMap((one) => {
+      const tone = /(?:^| )t-(\S+)/.exec(one.attributes.class ?? "")?.[1];
+      return tone ? [[one.inside.map(textOf).join(""), tone]] : [];
+    }));
+  };
+  test("words beside the lines say how something went", () => {
+    expect(["alt [valid]", "[Invalid token]", "Yes", "No", "then retry.", "no change"].map(words)).toEqual(["valid: good", "Invalid: bad", "Yes: good", "No: bad", "retry: caution", ""]);
+    expect(["not valid", "isn't ready", "no errors"].map(words)).toEqual(["valid: bad", "ready: bad", "errors: good"]);
+    expect(["POST /login", "GET /delete", "DELETE FROM users", "get the post"].map(words)).toEqual(["POST: good", "GET: info", "DELETE: bad", ""]);
+    expect(["200 OK", "404 not found", "302", "HTTP 503", "200 users", "250"].map(words)).toEqual(["200: good, OK: good", "404: caution", "302: info", "503: bad", "", ""]);
+    expect(words("error_code is-valid /error a.valid constructor")).toBe("");
+  });
+  test("members of a class are colored as code", () => {
+    expect(members("+int tokens")).toBe("+: delimiter, int: type, tokens: variable");
+    expect(members("name: std::String")).toBe("name: variable, : std::String: type");
+    expect(members("+take(key, Map<a, b> all) : bool")).toBe("+: delimiter, take: function, (: delimiter, key: variable, ,: delimiter, Map<a, b>: type, all: variable, ): delimiter, : bool: type");
+    expect(members("int most = 3")).toBe("int: type, most: variable, = 3: constant");
+  });
+  test("a node is told by its shape, whatever colors it brings along", async () => {
+    expect(await tones("flowchart LR\n a[Box] --> b(Round) -->|valid key| c{Ask} --> d([End]) --> e[(Store)] --> f[[Sub]] --> g{{Hex}} --> h((Circle))\n style a fill:#f00,color:#fff")).toEqual({
+      Box: "step", Round: "step", valid: "good", Ask: "decision", End: "terminal", Store: "store", Sub: "other", Hex: "other", Circle: "terminal",
+    });
+  });
+  test("other kinds have theirs", async () => {
+    expect(await tones("sequenceDiagram\n Client->>Router: GET /\n Router-->>Client: 429")).toEqual({ Client: "step", Router: "step", GET: "info", 429: "caution" });
+    expect(await tones("erDiagram\n KEY {\n string id\n }")).toEqual({ KEY: "step", string: "type", id: "variable" });
+    expect(Object.values(await tones("journey\n title A\n section S\n a: 5: C\n b: 2: C\n c: 1: C"))).toEqual(["good", "caution", "bad"]);
+    expect(await tones("treemap-beta\n\"A\"\n  \"x\": 10\n\"B\"\n  \"z\": 4")).toEqual({ A: "s0", x: "s0", B: "s1", z: "s1" });
   });
 });
 

@@ -383,11 +383,15 @@ export class Conversation extends Store {
   /** `heard` runs before anything that was told after the answer, which applies to it. */
   private pageBefore(before: Servo.BlockId, heard: (it: Servo.BlockPage | Problem) => void, limit?: number) {
     const what = { before, ...(limit ? { limit } : {}) };
-    if (this.handle && this.hasView && this.inside)
-      this.server.callOf(this.handle, "view.history", { ...what, agent: this.inside.id }, heard);
-    else if (this.handle && this.hasView) this.server.callIn(this.handle, "view.history", what, heard);
+    const { inside } = this;
+    if (inside) {
+      const ask = (handle: string) => this.server.callOf(handle, "view.history", { ...what, agent: inside.id }, heard);
+      // One that has ended is followed again for it.
+      if (this.handle && this.hasView) ask(this.handle);
+      else this.open().then(ask, (error: unknown) => heard(Problem.of(error)));
+    } else if (this.handle && this.hasView) this.server.callIn(this.handle, "view.history", what, heard);
     else if (this.session) this.server.call("sessions.read", { ...what, id: this.session }, heard);
-    else heard(this.inside ? new Problem("The agent's conversation is not open", "Go back to the session and open it again.") : { blocks: [] });
+    else heard({ blocks: [] });
   }
 
   /** Load what is older until the block `order` is there. */
@@ -411,7 +415,14 @@ export class Conversation extends Store {
 
   /** All that a command printed. Its file is read through the session, which is opened for it. */
   outputOf(saved: number): FullOutput {
-    return new FullOutput(async (offset) => this.server.askIn(await this.open(), "output.read", { seq: saved, offset }));
+    const { inside } = this;
+    if (!inside) return new FullOutput(async (offset) => this.server.askIn(await this.open(), "output.read", { seq: saved, offset }));
+    // The events of an agent have numbers of their own.
+    return new FullOutput(async (offset) => {
+      const handle = await inside.of.open();
+      return new Promise((done, fail) =>
+        this.server.callOf(handle, "output.read", { agent: inside.id, seq: saved, offset }, (it) => (it instanceof Problem ? fail(it) : done(it))));
+    });
   }
 
   private fail(problem: Problem) {

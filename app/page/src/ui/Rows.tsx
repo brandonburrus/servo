@@ -121,8 +121,7 @@ function LeftOut({ it, at, shown }: { it: Servo.CommandBlock; at: Conversation; 
   const [isOpen, setOpen] = useState(false);
   const saved = it.output?.saved;
   const lines = it.output?.lines;
-  // Servo reads whole outputs of the session alone, not of its agents.
-  if (saved == null || at.inside) return <span aria-label="Some lines are left out">⋯</span>;
+  if (saved == null) return <span aria-label="Some lines are left out">⋯</span>;
   return (
     <>
       <button type="button" className="lout" onClick={() => setOpen(true)}>
