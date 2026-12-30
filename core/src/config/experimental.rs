@@ -30,7 +30,6 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["app"],
     &["browser", "sites"],
     &["browser"],
-    &["reflection", "changes"],
 ];
 
 /// Whether the plugins of a build take the settings that core read from a config.
