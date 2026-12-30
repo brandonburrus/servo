@@ -154,7 +154,7 @@ function SaidLine({ at }: { at: Conversation }) {
 }
 
 const Waiting = ({ what, text, act, press }: { what: string; text: string; act?: string; press?: () => void }) => (
-  <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "0 6px 8px 16px", fontSize: 13, lineHeight: "26px" }}>
+  <div className="waits" style={{ display: "flex", alignItems: "center", gap: 9, margin: "0 0 8px", padding: "4px 8px 4px 14px", borderRadius: 14, fontSize: 13, lineHeight: "26px" }}>
     <span style={{ color: "var(--need)", fontWeight: 600 }}>{what}</span>
     <span className="cut" style={{ flex: 1 }} title={text}>{text}</span>
     {act && <button type="button" className="tx" onClick={press}>{act}</button>}

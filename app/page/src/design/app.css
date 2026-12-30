@@ -39,8 +39,10 @@ html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-be
 .out b{display:block;font:12.5px/20px var(--code);color:var(--ink);padding-left:16px;text-indent:-16px}
 .out b+span{display:block;margin-top:6px}
 .line1{display:block;margin:3px 0 0 42px;color:var(--dim)}
-.notice{display:flex;align-items:flex-start;gap:9px;margin:0 0 8px;padding:10px 8px 10px 14px;border-radius:14px;background:var(--paper);line-height:20px}
-.notice svg{margin-top:3px;color:var(--need);flex:none}
+.notice{display:flex;align-items:flex-start;gap:9px;margin:0 0 8px;padding:10px 8px 10px 14px;border-radius:14px;line-height:20px}
+/* What stands over the conversation lets nothing of it through. */
+.notice,.saidl,.waits{background:linear-gradient(var(--paper),var(--paper)),var(--sheet);box-shadow:inset 0 0 0 .75px var(--hair)}
+.notice>svg{margin-top:2px;color:var(--need);flex:none}
 .notice .tx{margin:-4px 0}
 .page{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:30px;text-align:center}
 .page h2{margin:0;font-size:20px;line-height:28px;font-weight:600}

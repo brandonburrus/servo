@@ -8,6 +8,7 @@ import { cost } from "../model/words";
 import { Dialog } from "./Dialog";
 import { Icon } from "./icons";
 import { Told } from "./Rows";
+import { Segments } from "./Segments";
 
 const SCOPES = ["This session", "This project", "All sessions"] as const;
 type Scope = (typeof SCOPES)[number];
@@ -77,9 +78,9 @@ export function UsageDialog({ at, desk, offers, close }: { at: Conversation; des
         </label>
       )}
     >
-      <div className="well segs" role="group" aria-label="Count" style={{ alignSelf: "flex-start" }}>
+      <Segments label="Count" style={{ alignSelf: "flex-start" }}>
         {SCOPES.map((one) => <button key={one} type="button" className={`sg ${one === scope ? "on" : ""}`} aria-pressed={one === scope} onClick={() => setScope(one)}>{one}</button>)}
-      </div>
+      </Segments>
       <div className="scroll sbody" style={{ gap: 20, minHeight: 220 }}>
         {it instanceof Problem ? <Told isError text={it.message} hint={it.hint} />
         : !used ? <p className="pnote" style={{ display: "flex", gap: 9 }}><Icon of="SPIN" />Counting</p>

@@ -14,6 +14,7 @@ import { PickedBar } from "./PickedBar";
 import { useLight } from "./App";
 import { Doc, Pictures } from "./Rich";
 import { type Mark, Tree, useAbove, useTree } from "./Tree";
+import { Segments } from "./Segments";
 
 const CHANGED: Mark = { letter: "M", title: "Changed", color: "var(--need)" };
 const ADDED: Mark = { letter: "A", title: "Added", color: "var(--ok)" };
@@ -110,13 +111,13 @@ function File({ at, host, hasTree, opensFormatted, status }: {
         {isThere && edit.isStuck && <span className="unsv" role="img" aria-label="Not saved" title="Not saved" />}
         <span style={{ flex: 1 }} />
         {canFormat && (
-          <span className="well pvw" role="group" aria-label="Show the file as">
+          <Segments label="Show the file as" className="pvw">
             {([["Formatted", "eye", isDoc], ["Source", "code", !isDoc]] as const).map(([name, icon, isOn]) => (
               <button key={name} type="button" className={`sg ${isOn ? "on" : ""}`} aria-label={name} title={name} aria-pressed={isOn} onClick={() => files.showAs(path, name === "Source")}>
                 <Ui of={icon} size={14} stroke={1.4} />
               </button>
             ))}
-          </span>
+          </Segments>
         )}
         {inside && (
           <button type="button" className="ib sm" aria-label="Attach this file" title="Attach this file" onClick={() => at.attach([{ path: inside }])}><Icon of="CLIP" /></button>

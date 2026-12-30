@@ -8,6 +8,7 @@ import { Dialog } from "./Dialog";
 import { Icon, Ui } from "./icons";
 import { Cell, Leads, PageParts } from "./PageParts";
 import { Grow } from "./Parts";
+import { Segments } from "./Segments";
 
 type Page = SheetOf<"page">;
 
@@ -135,7 +136,7 @@ export function BrowserPage({ slash, page }: { slash: Slash; page: Page }) {
       }
     >
       {views.length > 1 && within === null && !typed && (
-        <div className="well segs" role="group" aria-label="Show" style={{ alignSelf: "flex-start" }}>
+        <Segments label="Show" style={{ alignSelf: "flex-start" }}>
           {views.map((it) => (
             <button
               key={it.at} type="button" className={`sg ${it.at === view ? "on" : ""}`} aria-pressed={it.at === view}
@@ -145,7 +146,7 @@ export function BrowserPage({ slash, page }: { slash: Slash; page: Page }) {
               }}
             >{spelled(it.name)}</button>
           ))}
-        </div>
+        </Segments>
       )}
       {here && !isWhole && here.sheets.length > 0 && <About slash={slash} page={page} at={within!} goTo={goTo} act={act} />}
       <div ref={list} className="scroll sbody">

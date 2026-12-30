@@ -7,6 +7,7 @@ import { useStore } from "../model/store";
 import { useLight } from "./App";
 import { Icon, Line, Logo, SpaceIcon, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
+import { Segments } from "./Segments";
 import { Lights } from "./Sidebar";
 import { Workspace } from "./Workspace";
 import { useZoomKey } from "./zoom";
@@ -51,6 +52,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
 
   const pages = pagesOf(settings, look, (change) => looks.set(change));
   const isSearch = text.trim() !== "";
+  const hasTheme = isSearch && THEME_WORDS.includes(text.trim().toLowerCase());
   const provider = at.startsWith("provider/") ? at.slice("provider/".length) : null;
   const root = at.startsWith(WORKSPACE) ? at.slice(WORKSPACE.length) : null;
   const page = root === null ? pages.find((it) => it.id === (provider === null ? at : "providers"))! : null;
@@ -124,7 +126,12 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
                 <button type="button" className="tx" onClick={() => void (server.state.is === "failed" ? server.start() : settings.read())}>Try again</button>
               </div>
             )}
-            {isSearch ? <Groups groups={found(pages, text)} go={go} none="No setting matches." />
+            {isSearch ? (
+              <>
+                {hasTheme && <Themes at={look.theme} set={(theme) => looks.set({ theme })} />}
+                <Groups groups={found(pages, text)} go={go} {...(hasTheme ? {} : { none: "No setting matches." })} />
+              </>
+            )
             : provider !== null ? <Provider key={provider} settings={settings} name={provider} leave={() => go("providers")} />
             : page === null ? <Workspace key={at} settings={settings} root={root!} />
             : settings.isRead || page.id === "look" ? (
@@ -190,7 +197,7 @@ function Changer({ control, label, isFixed }: { control: Control; label: string;
       );
     case "segments":
       return (
-        <span className="well segs" role="group" aria-label={label}>
+        <Segments label={label}>
           {control.choices.map((it) => (
             <button
               key={it.id} type="button" className={`sg ${it.id === control.at ? "on" : ""}`} aria-pressed={it.id === control.at}
@@ -199,7 +206,7 @@ function Changer({ control, label, isFixed }: { control: Control; label: string;
               {it.name}
             </button>
           ))}
-        </span>
+        </Segments>
       );
     case "range":
       return (
@@ -448,6 +455,8 @@ const Tiny = ({ isLight }: { isLight: boolean }) => (
   </span>
 );
 
+/** The themes are pictures and no row, so the search asks for them by these. */
+const THEME_WORDS = `appearance theme ${THEMES.map(([, name]) => name).join(" ")} mode`.toLowerCase();
 const Themes = ({ at, set }: { at: string; set: (theme: Theme) => void }) => (
   <section>
     <h3>Theme</h3>

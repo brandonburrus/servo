@@ -16,6 +16,7 @@ import { useCopy } from "./Parts";
 import { OpenLink, Rich } from "./Rich";
 import { RowView, Told, wholes } from "./Rows";
 import { UsageDialog } from "./Usage";
+import { Segments } from "./Segments";
 
 /** What the commands of a conversation show and ask, each in a dialog. */
 export function Sheets({ at, desk, offers }: { at: Conversation; desk: Desk; offers: Servo.ModelOffers | null }) {
@@ -293,9 +294,9 @@ function FormDialog({ it, form, close, answer }: { it: SheetOf<"question">; form
         {levels.length > 0 && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {form.level_name && <h3 className="gh" style={{ margin: 0 }}>{spelled(form.level_name)}</h3>}
-            <div className="well segs" role="group" aria-label={form.level_name ?? titleOf(it)} style={{ alignSelf: "flex-start" }}>
+            <Segments label={form.level_name ?? titleOf(it)} style={{ alignSelf: "flex-start" }}>
               {levels.map((one, n) => <button key={n} type="button" className={`sg ${n === level ? "on" : ""}`} aria-pressed={n === level} onClick={() => setLevel(n)}>{spelled(one.label)}</button>)}
-            </div>
+            </Segments>
             {chosen && <p className="pnote" style={{ color: toneOf(chosen.tone) }}>{spelled([chosen.note, chosen.also && (chosen.while_on ?? []).every((n) => isOn(n)) ? chosen.also : ""].filter(Boolean).join(" "))}</p>}
           </div>
         )}

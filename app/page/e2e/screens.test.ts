@@ -43,7 +43,7 @@ async function isLevel(name: string, isOpen = false) {
 }
 
 test("the conversation, in every state", async () => {
-  for (const scene of ["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading"]) {
+  for (const scene of ["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page"]) {
     await open(`scene=${scene}`);
     await isLevel(scene);
   }

@@ -8,6 +8,7 @@ import { Changes } from "./Changes";
 import { Files } from "./Files";
 import { Icon, Line, Ui } from "./icons";
 import { Web } from "./Web";
+import { Segments } from "./Segments";
 import { SidePane } from "./Side";
 
 /** `least` is what the owner can make it. In a small window it is `small`, whatever they chose. */
@@ -72,14 +73,14 @@ export function Panel({ at, place, host, isOpen, isCovered, isWide, hasSide, ope
           <>
             <div style={{ containerType: "inline-size", containerName: "ptop" }}>
               <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
-                <div className="well segs" role="group" aria-label="Show">
+                <Segments label="Show">
                   {tabs.map((it) => (
                     <button key={it} type="button" className={`sg ${tab === it ? "on" : ""}`} aria-pressed={tab === it} onClick={() => at.showPanel(true, it)}>
                       <span style={{ display: "flex", marginRight: 5 }}><Ui of={ICONS[it]} size={14} /></span><span className="nm">{it}</span>
                       {it === "Agents" && count > 0 && <span className="cnt" style={{ marginLeft: 6 }}>{count}</span>}
                     </button>
                   ))}
-                </div>
+                </Segments>
                 <span style={{ flex: 1 }} data-tauri-drag-region />
                 {isWide && <Attached at={at} press={flipWide} />}
                 <button type="button" className={`ib ${isWide ? "on" : ""}`} aria-label={wideName} title={wideName} aria-pressed={isWide} data-wide onClick={flipWide} style={{ margin: "0 -6px 0 -4px" }}>
