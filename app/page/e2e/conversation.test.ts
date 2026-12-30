@@ -29,20 +29,21 @@ test("a card is answered with one click", () =>
     await app.says("Not made.");
   }));
 
-/** Note where each block of the conversation stands, at every frame. */
-async function watch(app: App) {
-  await app.page.run(() => {
+/** Note where each block of the conversation stands, at every frame. One that says `other` is not the one that is meant. */
+async function watch(app: App, other = "") {
+  await app.page.run((other: string) => {
     const own = window as never as { moves: [frame: number, order: string, top: number][] };
     own.moves = [];
     let frame = 0;
     const next = () => {
       frame += 1;
+      requestAnimationFrame(next);
+      if (other && document.querySelector('[role="log"]')?.textContent?.includes(other)) return;
       for (const it of document.querySelectorAll<HTMLElement>('[role="log"] [data-b]'))
         own.moves.push([frame, it.dataset.b!, it.getBoundingClientRect().top]);
-      requestAnimationFrame(next);
     };
     requestAnimationFrame(next);
-  });
+  }, other);
   return async () => {
     const all = await app.page.run(() => (window as never as { moves: [number, string, number][] }).moves);
     const last = new Map<string, [frame: number, top: number]>();
@@ -81,6 +82,34 @@ test("text only moves up while Servo works", () =>
     expect(jumps).toEqual([]);
     // It did follow what came.
     expect(total).toBeGreaterThan(100);
+  }));
+
+test("a long conversation is at its end as soon as it shows", () =>
+  inApp({ replies: [{ text: LONG }, ...WORK, { text: "All done now." }, { text: "Elsewhere." }] }, async (app) => {
+    const row = 'nav[aria-label="Sessions"] [data-id]';
+    await app.send("Begin");
+    await app.says("Line 39");
+    await app.send("Go on");
+    await app.says("All done now.");
+    await app.click("button", "New");
+    await app.click('[role="menu"] .opt', "New Session");
+    await app.send("Another");
+    await app.says("Elsewhere.");
+    const isAtEnd = async (how: string, seen: Awaited<ReturnType<typeof watch>>) => {
+      await app.says("All done now.");
+      await app.frames(45);
+      const { total } = await seen();
+      expect(total, `${how}: how far all blocks moved`).toBeLessThan(2);
+      const [last, field] = [await app.box('[role="log"] p', "All done now."), await app.box(".field")];
+      expect(last.bottom, how).toBeLessThan(field.top);
+      expect(last.bottom, how).toBeGreaterThan(field.top - 200);
+    };
+    const seen = await watch(app, "Elsewhere.");
+    await app.click(`${row}[aria-current="false"]`);
+    await isAtEnd("another session", seen);
+    let again: Awaited<ReturnType<typeof watch>>;
+    await app.again(async () => { again = await watch(app); });
+    await isAtEnd("the app is opened again", again!);
   }));
 
 test("what is read stays in place while more comes, and one click leads to the end", () =>

@@ -31,8 +31,9 @@ export class Driver {
     const port = await freePort();
     // What it opens is this computer alone, so it takes no proxy.
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/_proxy$/i.test(name)));
+    // Without a graphics card, drawing in layers takes most of the time and shows the same.
     const program = spawn("WebKitWebDriver", [`--port=${port}`], {
-      env: { ...env, DISPLAY: `:${display}`, GDK_BACKEND: "x11", WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1", LIBGL_ALWAYS_SOFTWARE: "1", NO_AT_BRIDGE: "1" },
+      env: { ...env, DISPLAY: `:${display}`, GDK_BACKEND: "x11", WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1", WEBKIT_DISABLE_COMPOSITING_MODE: "1", NO_AT_BRIDGE: "1" },
       stdio: "ignore",
     });
     const it = new Driver(screen, program, `http://127.0.0.1:${port}`);

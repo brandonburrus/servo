@@ -78,12 +78,50 @@ async function listens(server: Server): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
 }
 
+/** A browser without pages for the scenes, which says yes to all that its developer protocol is asked. It runs in the browser too. */
+function noPages() {
+  let heard: (told: object) => void = () => {};
+  const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const box = { x: 0, y: 0, width: 600, height: 700, clientWidth: 600, clientHeight: 700, pageX: 0, pageY: 0 };
+  const answers: Record<string, object> = {
+    "Page.getFrameTree": { frameTree: { frame: { id: "f", url: "about:blank", loaderId: "l", securityOrigin: "" } } },
+    "Page.getNavigationHistory": { currentIndex: 0, entries: [{ id: 1, url: "about:blank" }] },
+    "Page.getLayoutMetrics": { cssVisualViewport: box, cssLayoutViewport: box, cssContentSize: box },
+    "Page.navigate": { frameId: "f", loaderId: "m" },
+    "Page.captureScreenshot": { data: pixel },
+    "Runtime.evaluate": { result: { type: "undefined" } },
+    "Runtime.callFunctionOn": { result: { type: "undefined" } },
+  };
+  Object.assign(window, {
+    chromium: {
+      start: async (_: object, hears: typeof heard) => void (heard = hears),
+      open: async ({ tab }: { tab: string }) => heard({ opened: { tab } }),
+      send: (tab: string, all: string[]) => {
+        for (const one of all) {
+          const { id, method, params } = JSON.parse(one) as { id: number; method: string; params?: { url?: string } };
+          const says = (message: object) => queueMicrotask(() => heard({ said: { tab, message: JSON.stringify(message) } }));
+          if (method === "Page.navigate") {
+            const frame = { id: "f", loaderId: "m", url: params!.url, securityOrigin: "", mimeType: "text/html" };
+            says({ method: "Page.frameNavigated", params: { frame, type: "Navigation" } });
+            says({ method: "Page.loadEventFired", params: { timestamp: 0 } });
+          }
+          says({ id, result: answers[method] ?? {} });
+        }
+      },
+      place: () => {}, close: () => {},
+    },
+  });
+}
+
 /** The page with the scenes of the design in place of a Servo, which `npm run build:scenes` makes. */
 export async function scenes(): Promise<{ url: string; close: () => void }> {
   if (!existsSync(join(SCENES, "index.html"))) throw new Error("The scenes are not built. Run `npm run build:scenes` in app/page.");
   const server = createServer((request, response) => {
     const { pathname } = new URL(request.url!, "http://page");
-    give(SCENES, pathname === "/" ? "index.html" : pathname, response);
+    if (pathname === "/chromium.js") return response.writeHead(200, { "content-type": "text/javascript" }).end(`(${noPages})()`);
+    if (pathname !== "/") return give(SCENES, pathname, response);
+    const page = readFileSync(join(SCENES, "index.html"), "utf8").replace("<head>", '<head><script src="/chromium.js"></script>');
+    response.writeHead(200, { "content-type": "text/html" }).end(page);
   });
   return { url: await listens(server), close: () => { server.closeAllConnections(); server.close(); } };
 }
@@ -93,6 +131,8 @@ export class Shell {
   /** What the page asked the system for, such as `open_link https://getservo.dev`. */
   readonly asked: string[] = [];
   look: Look = { glass: true, lights: "monotone", theme: "system" };
+  /** The windows of the app, which all hear of a change of its look. */
+  windows: Shell[] = [this];
   /** What the owner picks in a dialog of the system. */
   chosen: string | null = null;
   files: string[] = [];
@@ -191,7 +231,11 @@ export class Shell {
       case "look": return this.look;
       case "prefer":
         this.look = Object.fromEntries(Object.entries({ ...this.look, ...args.change }).filter(([, it]) => it !== null)) as unknown as Look;
-        return this.emit("look", this.look);
+        for (const it of this.windows) {
+          it.look = this.look;
+          it.emit("look", this.look);
+        }
+        return;
       case "fonts": return { text: ["Helvetica"], code: ["Menlo"] };
       case "open_link": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit":
         this.asked.push([name, ...Object.values(args ?? {})].join(" "));
