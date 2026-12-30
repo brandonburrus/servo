@@ -668,4 +668,6 @@ let everyType: [String: any Codable.Type] = [
     "WorkspacesChanged": Servo.WorkspacesChanged.self,
     "WorktreeChoice": Servo.WorktreeChoice.self,
     "WriteAgent": Servo.WriteAgent.self,
+    "WriteFile": Servo.WriteFile.self,
+    "WrittenFile": Servo.WrittenFile.self,
 ]

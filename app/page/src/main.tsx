@@ -20,6 +20,7 @@ async function hostOf(): Promise<Host & { shellAnswered?: boolean }> {
 }
 
 const host = await hostOf();
+host.fills((isFull) => document.documentElement.classList.toggle("full", isFull));
 const looks = new Looks(host);
 await looks.start();
 const root = createRoot(document.getElementById("root")!);

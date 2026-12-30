@@ -86,7 +86,7 @@ pub use workspaces::{
     FileEntry, FileList, FileToAttach, FilesChanged, FindFiles, FindReferences, FolderList,
     FolderRoot, FoundFiles, ListFiles, ListFolders, ListPulls, ListWorkspaces, ListedFolder,
     NoPulls, OpenFolder, PullState, ReadFile, SetWorkspace, WatchFiles, Workspace, Workspaces,
-    WorkspacesChanged,
+    WorkspacesChanged, WriteFile, WrittenFile,
 };
 
 /// The version of this protocol, which is apart from that of the session connection. It moves
@@ -212,6 +212,7 @@ methods! {
         ListFiles => "files.list" -> FileList,
         FindFiles => "files.find" -> FoundFiles,
         ReadFile => "files.read" -> FileContent,
+        WriteFile => "files.write" -> WrittenFile,
         AttachFile => "files.attach" -> FileToAttach,
         WatchFiles => "files.watch" -> EmptyResult,
         ListSettings => "config.list" -> Settings,
@@ -905,7 +906,8 @@ pub struct TrustNeed {
     /// Why one that seems trusted is not, such as a worktree with other files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
-    /// The files that trust covers, from the root.
+    /// The files that trust covers, from the root, and the `.mcp.json` of the folder, whose
+    /// servers wait for trust and then for an approval each.
     pub files: Vec<String>,
     /// The keys of its config that need trust.
     pub keys: Vec<String>,
