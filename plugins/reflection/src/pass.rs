@@ -18,6 +18,7 @@ use crate::observe::{self, Lesson};
 use crate::settings::{Change, Settings};
 use crate::suggest::{self, Does, Offered, Project, Suggestion};
 use crate::text::Text;
+use crate::upkeep::{self, Looked, Over, WEEK};
 use crate::write::{self, Asks, Kind};
 
 /// What the requests are for, in the reports of what was used.
@@ -54,6 +55,9 @@ pub(crate) struct Inner {
     /// When a session could not be read, so that it does not stand in the way of others.
     pub(crate) failed: HashMap<SessionId, Instant>,
 }
+
+/// What a look at the project's files is called where a session would be named.
+pub(crate) const FILES: &str = "files";
 
 /// The pass that runs in this process.
 #[derive(Clone, Debug)]
@@ -110,6 +114,15 @@ impl<'a> Shows<'a> {
             doing: "looks for lessons",
         };
         hub.show(running);
+        Self(hub)
+    }
+
+    fn files(hub: &'a Hub) -> Self {
+        hub.show(Running {
+            session: SessionId::from(FILES),
+            title: "Project instructions".to_owned(),
+            doing: "looks them over",
+        });
         Self(hub)
     }
 
@@ -208,6 +221,12 @@ fn observing(text: &Text, memories: &Memories, start: &[SessionMemory]) -> OwnRe
 fn placing(input: String) -> OwnRequest {
     OwnRequest::new(PURPOSE, suggest::INSTRUCTIONS, input)
         .with_schema(Some(suggest::schema()))
+        .with_max_output_tokens(ANSWER)
+}
+
+fn looking_over(input: String) -> OwnRequest {
+    OwnRequest::new(PURPOSE, upkeep::INSTRUCTIONS, input)
+        .with_schema(Some(upkeep::schema()))
         .with_max_output_tokens(ANSWER)
 }
 
@@ -537,6 +556,92 @@ impl Reflection {
             dropped: counted(&dropped),
         };
         Ok((pass, until))
+    }
+
+    /// Look the project's context files over, when they changed since the last time and that was
+    /// a week ago. Says whether a model was asked. Who calls this holds the lock.
+    pub(crate) async fn look_over(
+        &self,
+        session: &dyn SessionOps,
+        sessions: &[PastSession],
+    ) -> Result<bool, NotRead> {
+        let Some(project) = self.project() else {
+            return Ok(false);
+        };
+        let last = self.kept.looked_over(&self.project);
+        let now = now();
+        // A clock that was set back must not keep it waiting.
+        if (0..WEEK).contains(&(now - last.at)) {
+            return Ok(false);
+        }
+        let over = tokio::task::spawn_blocking(move || Over::of(&project));
+        let over = over.await.map_err(failed)?;
+        let (at, before) = (now, last.clone());
+        let is_new = last.read == 0 || last.digest != over.digest;
+        let looked = Looked {
+            at,
+            digest: over.digest,
+            long: over.long.clone(),
+            ..last
+        };
+        let input = over.input().filter(|_| is_new);
+        let Some(input) = input else {
+            self.keep_looked(looked)?;
+            return Ok(false);
+        };
+        // The one that works here has had these files already.
+        let mut newest = sessions.iter().filter(|past| past.model.is_some());
+        let beside = newest.clone().find(|past| past.is_this);
+        let Some(past) = beside.or_else(|| newest.next()) else {
+            return Ok(false);
+        };
+        let model = self.model(session, past)?;
+        let _shows = Shows::files(&self.hub);
+        let asked = self.ask(model.as_ref(), looking_over(input)).await;
+        let found = asked.and_then(|(said, cost)| {
+            let found = over.read(&said).ok_or(NotRead::NoUse)?;
+            Ok((found, cost))
+        });
+        let (found, cost) = match found {
+            Err(NotRead::NoUse) => {
+                // The next try is as far away as any other look.
+                self.keep_looked(Looked { at, ..before })?;
+                return Err(NotRead::NoUse);
+            }
+            found => found?,
+        };
+        let suggested = found.into_iter().enumerate();
+        let suggested = suggested.map(|(at, does)| suggest::of_files(at, does));
+        let suggested: Vec<Suggestion> = suggested.collect();
+        let offered = self.kept.change_suggestions(&self.project, |there| {
+            let mut offered = Vec::new();
+            for suggestion in suggested {
+                let says = suggestion.says();
+                if suggest::put(there, suggestion).is_ok() {
+                    offered.push(says);
+                }
+            }
+            offered
+        });
+        let offered = offered
+            .map_err(|error| failed(format!("a suggestion could not be written down: {error}")))?;
+        self.keep_looked(Looked {
+            read: now,
+            model: named(&model.model()),
+            cost_micros: cost,
+            offered,
+            ..looked
+        })?;
+        Ok(true)
+    }
+
+    fn keep_looked(&self, looked: Looked) -> Result<(), NotRead> {
+        let kept = self.kept.look_over(&self.project, looked);
+        kept.map_err(|error| {
+            failed(format!(
+                "what came of it could not be written down: {error}"
+            ))
+        })
     }
 
     /// What today's limit has left.

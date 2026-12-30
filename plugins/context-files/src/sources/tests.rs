@@ -89,6 +89,14 @@ fn the_weight_of_text_says_which_ones_are_main() {
 }
 
 #[test]
+fn a_file_whose_end_is_not_loaded_is_told() {
+    let files = [("AGENTS.md", &*lines(9)), ("web/AGENTS.md", &*lines(3))];
+    let limits = serde_json::json!({ "max_context_read_lines": 10 });
+    assert_eq!(Tree::with(&files, limits).find().too_long, ["AGENTS.md"]);
+    assert!(Tree::new(&files).find().too_long.is_empty());
+}
+
+#[test]
 fn a_file_that_leads_to_another_is_not_one_of_its_own() {
     let tree = Tree::new(&[
         ("AGENTS.md", &lines(3)),

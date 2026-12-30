@@ -316,3 +316,43 @@ fn a_suggestion_is_talked_over_and_reworded_in_a_review() {
     assert!(!mock.requests()[3].to_string().contains(line));
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
+
+/// This one takes over a minute too. No session is over here, only the instructions are looked at.
+#[test]
+fn a_line_that_names_a_deleted_script_is_found_and_taken_out() {
+    let work = Workspace::repo();
+    work.write(
+        "AGENTS.md",
+        "# Rules\n\n- Be kind\n- Run `scripts/lint.sh` first\n",
+    );
+    work.write("scripts/lint.sh", "true\n");
+    work.git(&["add", "."]);
+    work.git(&["commit", "--quiet", "-m", "rules"]);
+    work.git(&["rm", "--quiet", "scripts/lint.sh"]);
+    work.git(&["commit", "--quiet", "-m", "no script"]);
+    let found = json!({"remove": [{"id": 1, "why": "gone", "other": null}]});
+    let mock = Mock::start(vec![says("hello there"), says(&found.to_string())]);
+    configure(&work, &mock, &json!({"auto": true}));
+    work.succeeds(&mock, &["trust", "grant"]);
+    let mut open = terminal(&work, &mock);
+    open.wait_for("reader");
+    open.enter("hi");
+    open.wait_for("hello there");
+    std::thread::sleep(std::time::Duration::from_secs(55));
+    wait_until("the files are looked over", || mock.received() == 2);
+    let asked = told(&mock.requests()[1], "user").concat();
+    assert!(asked.contains(r#""gone":["scripts/lint.sh"]"#), "{asked}");
+    assert!(
+        !asked.contains("hello there"),
+        "nothing of a session: {asked}"
+    );
+
+    open.enter("/reflect");
+    open.wait_for("To decide");
+    open.wait_for("scripts/lint.sh does not exist any more");
+    open.press("\r");
+    open.wait_for("Done, and not committed");
+    let agents = std::fs::read_to_string(work.project.join("AGENTS.md")).expect("the file");
+    assert_eq!(agents, "# Rules\n\n- Be kind\n");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}

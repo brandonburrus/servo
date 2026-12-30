@@ -16,7 +16,7 @@ use servo_agent_sdk::{
 use tokio::time::{Instant, sleep};
 
 use crate::kept::now;
-use crate::pass::{Hub, NotRead, Reflection};
+use crate::pass::{FILES, Hub, NotRead, Reflection};
 use crate::review::PURPOSE;
 use crate::suggest::{State, Suggestion};
 
@@ -188,13 +188,30 @@ impl Reflection {
                 }
             }
         }
+        // It comes after the sessions, which the owner waits for more.
+        let files = SessionId::from(format!("{FILES}:{}", self.project));
+        if held.is_none()
+            && !self.was_let_be(&files)
+            && let Err(why) = self.look_over(session, &sessions).await
+        {
+            self.hub.lock().failed.insert(files, Instant::now());
+            held = Some(match why {
+                NotRead::Limit | NotRead::NoPrice(_) => held_up(&why),
+                _ => format!("The project's instructions were not looked over: {why}."),
+            });
+        }
         held
+    }
+
+    /// Whether `id` could not be read a short while ago.
+    fn was_let_be(&self, id: &SessionId) -> bool {
+        let failed = self.hub.lock().failed.get(id).copied();
+        failed.is_some_and(|at| at.elapsed() < LET_BE)
     }
 
     /// Whether something happened in `past` since it was looked at.
     fn is_due(&self, past: &PastSession) -> bool {
-        let failed = self.hub.lock().failed.get(&past.id).copied();
-        if failed.is_some_and(|at| at.elapsed() < LET_BE) {
+        if self.was_let_be(&past.id) {
             return false;
         }
         let about = self.kept.about(&past.id);
