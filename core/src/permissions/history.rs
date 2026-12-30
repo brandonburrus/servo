@@ -291,6 +291,7 @@ impl History {
                 answer,
                 by,
                 reason,
+                keyed: _,
             } => {
                 if let Some(line) = self.asked.remove(permission_id)
                     && *answer == PermissionDecision::Deny

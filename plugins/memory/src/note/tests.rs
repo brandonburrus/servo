@@ -111,3 +111,15 @@ fn only_what_a_note_says_tells_it_from_another() {
         Note::new("a", "bc", By::Model).digest()
     );
 }
+
+#[test]
+fn reflection_is_a_name_on_screen_and_a_plain_word_in_a_file() {
+    let note = Note::new("Staging is on port 8443", "", By::Reflection);
+    assert_eq!(note.by.said(), "Reflection");
+    assert!(
+        note.file().contains("\nby: reflection\n"),
+        "{}",
+        note.file()
+    );
+    assert_eq!(Note::read(&note.file()).by, By::Reflection);
+}

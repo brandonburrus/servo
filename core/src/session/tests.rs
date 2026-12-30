@@ -8262,6 +8262,7 @@ fn a_session_below_with_nothing_to_repair_still_records_what_it_left_running() {
         1,
         "2026-12-09T10:00:00.000Z",
         CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
@@ -13467,6 +13468,56 @@ async fn a_hook_is_told_what_was_typed_apart_from_what_a_message_names() {
     assert_eq!(seen[0].typed.as_deref(), Some("see @notes.txt"));
     assert_eq!(seen[1].input, "the text of a skill");
     assert_eq!(seen[1].typed.as_deref(), Some("/skill"));
+}
+
+/// Whoever learns from a session has to tell the owner's words from what they handed on, in
+/// the text that the log keeps: with files read into it, and without secrets.
+#[tokio::test]
+async fn the_log_says_what_of_a_message_was_typed_by_hand() {
+    let home = tempfile::tempdir().expect("a folder");
+    std::fs::write(home.path().join("notes.txt"), "of somebody else").expect("a file");
+    let keeps = Keeps::default();
+    let provider = Plays::new([
+        saying("one", FinishReason::STOP),
+        saying("two", FinishReason::STOP),
+        saying("three", FinishReason::STOP),
+    ]);
+    let mut session = session_with_settings(home.path(), &keeps, settings(home.path()), provider);
+    let typed = |keyed: std::ops::Range<usize>| vec![keyed];
+    let plain = servo_agent_sdk::Input::new("pasted, use pnpm").with_keyed(typed(8..16));
+    let named = servo_agent_sdk::Input::new("see @notes.txt")
+        .with_expand(typed(4..14))
+        .with_keyed(typed(0..14));
+    let mut foreign = servo_agent_sdk::Input::new("use npm").with_keyed(typed(0..7));
+    foreign.from = Some("issue".to_owned());
+    for (turn, input) in [("turn_1", plain), ("turn_2", named), ("turn_3", foreign)] {
+        let message = crate::steer::Accepted::plain(input);
+        let turn = servo_agent_sdk::TurnId::from(turn);
+        session
+            .send_accepted(turn, message, None, &CancellationToken::new())
+            .await
+            .expect("a turn");
+    }
+    let messages = committed_of(&keeps, on_input);
+    let by_hand = messages.iter().map(|payload| {
+        let servo_agent_sdk::EventPayload::UserMessage {
+            content,
+            typed,
+            keyed,
+            ..
+        } = payload
+        else {
+            panic!("a message: {payload:?}");
+        };
+        let text = typed.clone().unwrap_or_else(|| match &content[0] {
+            servo_agent_sdk::ContentPart::Text { text } => text.clone(),
+            other => panic!("text: {other:?}"),
+        });
+        let words = keyed.iter().map(|range| text[range.clone()].to_owned());
+        words.collect::<Vec<_>>()
+    });
+    let by_hand: Vec<_> = by_hand.collect();
+    assert_eq!(by_hand, [["use pnpm"], ["see @notes.txt"]]);
 }
 
 /// Resolves any model to one with a window of 300 tokens, served by `Plays`.

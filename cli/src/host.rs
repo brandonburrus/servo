@@ -366,7 +366,7 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Begin
         as_asked = run.options(as_asked)?;
         task = Some(match flow {
             Some(flow) => Begins::Workflow(Box::new(flow)),
-            None => Begins::Task(run.input(&as_asked)),
+            None => Begins::Task(Box::new(run.input(&as_asked))),
         });
     }
     let opened = match start.session {

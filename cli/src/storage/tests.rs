@@ -37,6 +37,7 @@ impl World {
         );
         let id = open.meta().id;
         let said = CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             queue_id: None,
             msg_id: MsgId::from("msg_1"),
