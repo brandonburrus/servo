@@ -362,8 +362,9 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
       expect(it.hasAsked({ pull: 7, all: [comment("src/a.rs"), comment("src/b.rs"), lint] })).toBe(true);
       await until("they wait as one", () => it.queue.length === 1 && waits()[0] === 3 && !it.joining);
       it.takeBack(it.queue[0]!.id);
-      await until("it is gone", () => it.queue.length === 0);
-      expect([it.draft, it.sending, it.hasAsked({ pull: 7, all: [lint] })]).toEqual(["Half a thou", [], false]);
+      // The line can lose it a moment before the answer to taking it back comes, which forgets the request.
+      await until("it is gone", () => it.queue.length === 0 && !it.hasAsked({ pull: 7, all: [lint] }));
+      expect([it.draft, it.sending]).toEqual(["Half a thou", []]);
       ask(lint);
       it.asksToFix({ pull: 8, all: [lint] });
       await until("those of two pull requests stay apart", () => it.queue.length === 2);
