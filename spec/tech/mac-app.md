@@ -670,7 +670,7 @@ refuses goes back to what it was, with the reason below it.
 
 What is on the pages below comes with the part of the app that it is about, so a setting without an effect is never shown.
 
-- **The window has the same ground as the main one**, glass included. How solid they are goes from 0, where the desktop
+- **The window has the same ground as the main one**, glass included. How solid they are starts at 95 and goes from 0, where the desktop
   shows through nearly unchanged, to 100. The blur goes away together with the ground, but the
   settings keep theirs, since the text of the main window would show through them.
 - **Amounts and sizes are typed**, as in `$25`, `2.5m`, or 16 points. An empty limit means none.
