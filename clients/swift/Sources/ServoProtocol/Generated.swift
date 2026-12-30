@@ -17585,19 +17585,25 @@ extension Servo {
         /// How one file differs, drawn as `/diff` draws it.
         public struct Diff: Codable, Hashable, Sendable {
             public var diff: Servo.FileDiff
+            /// What `changes.file` takes, in a set of its own, for a surface that shows more of
+            /// the unchanged lines. Absent where the session cannot compare the file again.
+            public var file: Servo.ChangedFile?
             /// The file, whose name says which language to colour it as.
             public var path: Swift.String
 
             public init(
                 diff: Servo.FileDiff,
+                file: Servo.ChangedFile? = nil,
                 path: Swift.String
             ) {
                 self.diff = diff
+                self.file = file
                 self.path = path
             }
 
             private enum CodingKeys: Swift.String, CodingKey {
                 case diff
+                case file
                 case path
             }
         }
@@ -21315,16 +21321,22 @@ extension Servo {
 
     /// Read how one file differs, as it was when the set it is from was made.
     public struct ReadFileChanges: Codable, Hashable, Sendable {
+        /// How many unchanged lines to have before and after each change, 3 when absent. A
+        /// number larger than any file gives all of its lines.
+        public var around: Swift.Int?
         /// What `ReadChanges` answered, with no other file in it.
         public var set: Servo.ChangeSet
 
         public init(
+            around: Swift.Int? = nil,
             set: Servo.ChangeSet
         ) {
+            self.around = around
             self.set = set
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case around
             case set
         }
     }

@@ -38,7 +38,7 @@ async fn lines(project: &Project, view: ChangeView, path: &str) -> Vec<String> {
     let set = set(project, view).await;
     let at = set.files.iter().position(|file| file.path == path);
     let diff = Turns
-        .hunks(&*project.handle, &set, at.expect("the file changed"))
+        .hunks(&*project.handle, &set, at.expect("the file changed"), 3)
         .await
         .expect("hunks");
     let FileDiff::Hunks { hunks } = diff else {
@@ -263,7 +263,7 @@ async fn content_that_no_set_can_have_named_is_refused() {
     project.call("a", "x", |p| p.write("a", "1\n")).await;
     let mut set = set(&project, ChangeView::Turn).await;
     set.files[0].content.1 = Some("--output=/tmp/x".to_owned());
-    let refused = Turns.hunks(&*project.handle, &set, 0).await;
+    let refused = Turns.hunks(&*project.handle, &set, 0, 3).await;
     assert!(
         refused
             .unwrap_err()

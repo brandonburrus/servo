@@ -1325,7 +1325,8 @@ impl Served {
                 })
             }
             ReadFileChanges::METHOD => self.run(id, params, |asked: ReadFileChanges| async move {
-                session.file_changes(&asked.set, 0).await
+                let around = asked.around.unwrap_or(servo_agent_sdk::changes::AROUND);
+                session.file_changes(&asked.set, 0, around).await
             }),
             ReadOutput::METHOD => self.run(id, params, |asked: ReadOutput| async move {
                 session
