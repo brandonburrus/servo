@@ -595,7 +595,9 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           build-warnings: ""
-          cache-on-failure: false
+          # A build without a cache is the slowest, so one that runs out of time still saves
+          # what it compiled. Otherwise every later run starts from nothing as well.
+          cache-on-failure: true
           # Each part builds its own set of crates.
           cache-key: ${{ matrix.part }}
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}

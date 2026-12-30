@@ -86,10 +86,6 @@ const switcherOptions = options ?? versionOptions(manifest, version, 'home', new
         </a>
       ))}
     </nav>
-    <div class="mobile-nav-controls">
-      <VersionSwitcher options={switcherOptions} activeVersion={version} variant="inline" idPrefix="mobile-version" />
-      <ThemeToggle variant="mobile" />
-    </div>
     {navGroups.length > 0 && (
       <>
         <div class="mobile-nav-divider" aria-hidden="true"></div>
@@ -98,6 +94,10 @@ const switcherOptions = options ?? versionOptions(manifest, version, 'home', new
         </nav>
       </>
     )}
+    <div class="mobile-nav-controls">
+      <VersionSwitcher options={switcherOptions} activeVersion={version} variant="inline" idPrefix="mobile-version" />
+      <ThemeToggle variant="mobile" />
+    </div>
   </div>
 </header>
 </div>

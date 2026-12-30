@@ -25,6 +25,8 @@ export interface NavGroup {
   area: string;
   label: string;
   items: NavEntry[];
+  /** Links to the first pages of other tabs, which are not pages of this one. */
+  onward?: boolean;
 }
 
 export const SECTION_ORDER = ['docs', 'reference'] as const;
@@ -60,6 +62,147 @@ export const CHANGELOG_AREA = {
   description: 'Release notes for every Servo version.',
   tone: 'queued',
 } as const;
+
+export interface DocTabGroup {
+  label: string;
+  /** Content keys, in the order the sidebar and the page links follow. */
+  pages: readonly string[];
+}
+
+export interface DocTab {
+  label: string;
+  icon: string;
+  description: string;
+  tone: IconTone;
+  groups: readonly DocTabGroup[];
+  /** Tabs that the end of the sidebar leads on to. */
+  onward?: readonly DocTabKey[];
+}
+
+export const DOC_TAB_ORDER = ['start', 'guides', 'customize'] as const;
+
+export type DocTabKey = (typeof DOC_TAB_ORDER)[number];
+
+/**
+ * How the current edition's `docs` pages are split over the topbar. Page addresses do not
+ * depend on it. Archived editions keep one sidebar, grouped by folder and frontmatter `order`.
+ */
+export const DOC_TABS: Record<DocTabKey, DocTab> = {
+  start: {
+    label: 'Get Started',
+    icon: 'rocket',
+    description: 'Install Servo, run your first session, and learn to work with it.',
+    tone: 'accent',
+    groups: [
+      {
+        label: 'Getting Started',
+        pages: [
+          'start/what-is-servo',
+          'start/install',
+          'start/setup-provider',
+          'start/first-session',
+          'use/prompting-and-context',
+          'use/steering-and-questions',
+          'use/models',
+          'use/sessions',
+          'use/detach',
+        ],
+      },
+    ],
+    onward: ['guides', 'customize'],
+  },
+  guides: {
+    label: 'Guides',
+    icon: 'book',
+    description: 'Get more done with Servo, from managing context to automation.',
+    tone: 'accent',
+    groups: [
+      {
+        label: 'Working in a Session',
+        pages: ['use/context-management', 'use/checkpoints', 'use/editors', 'use/ssh', 'use/voice', 'use/web-search'],
+      },
+      {
+        label: 'Bigger Tasks',
+        pages: ['use/agents', 'use/goals', 'use/worktrees', 'use/auto-merge', 'use/background-jobs'],
+      },
+      { label: 'Safety and Cost', pages: ['use/permissions', 'use/sandbox', 'use/budgets'] },
+      { label: 'Automation', pages: ['use/automations', 'use/scripting', 'use/github-action'] },
+      { label: 'Memory', pages: ['use/memory', 'use/reflection'] },
+      {
+        label: 'How Servo Works',
+        pages: [
+          'understand/how-a-turn-works',
+          'understand/sessions-and-memory',
+          'understand/sandboxing-and-trust',
+          'understand/plugins-and-extensions',
+        ],
+      },
+    ],
+  },
+  customize: {
+    label: 'Customize',
+    icon: 'pencil-ruler',
+    description: 'Shape Servo with skills, agents, hooks, and themes.',
+    tone: 'accent',
+    groups: [
+      {
+        label: 'Overview',
+        pages: ['customize/choose-your-approach', 'customize/configuration-and-trust', 'customize/plugins'],
+      },
+      {
+        label: 'Extend the Agent',
+        pages: [
+          'customize/instructions',
+          'customize/skills',
+          'customize/agents',
+          'customize/workflows',
+          'customize/hooks',
+          'customize/mcp',
+          'customize/agent-plugins',
+        ],
+      },
+      { label: 'Connections', pages: ['customize/github', 'customize/secrets'] },
+      { label: 'Look and Feel', pages: ['customize/themes', 'customize/keybinds', 'customize/tui'] },
+    ],
+  },
+};
+
+/** The tab that lists a current page, or none for a page outside `docs`. */
+export function docTabOf(docKey: string): DocTabKey | undefined {
+  return DOC_TAB_ORDER.find((tab) => DOC_TABS[tab].groups.some(({ pages }) => pages.includes(docKey)));
+}
+
+/** The sidebar of one tab. A page that no tab lists, or a listed one that does not exist, stops the build. */
+export function docTabNav(entries: NavEntry[], tab: DocTabKey): NavGroup[] {
+  const bySlug = new Map(entries.map((entry) => [entry.slug, entry]));
+  const listed = new Set(DOC_TAB_ORDER.flatMap((key) => DOC_TABS[key].groups.flatMap(({ pages }) => pages)));
+  const unlisted = entries.filter(({ slug }) => !listed.has(slug)).map(({ slug }) => slug);
+  if (unlisted.length > 0) throw new Error(`add ${unlisted.join(', ')} to DOC_TABS in src/lib/versioning.ts`);
+  return DOC_TABS[tab].groups.map(({ label, pages }) => ({
+    area: tab,
+    label,
+    items: pages.map((slug) => {
+      const entry = bySlug.get(slug);
+      if (!entry) throw new Error(`DOC_TABS lists ${slug}, which has no visible page`);
+      return entry;
+    }),
+  }));
+}
+
+/** Links to the first pages of the tabs that `tab` leads on to. */
+export function onwardNav(entries: NavEntry[], tab: DocTabKey): NavGroup[] {
+  const tabs = DOC_TABS[tab].onward ?? [];
+  if (tabs.length === 0) return [];
+  const items = tabs.map((key) => ({
+    slug: key,
+    title: DOC_TABS[key].label,
+    description: DOC_TABS[key].description,
+    area: key,
+    order: 0,
+    href: sectionLandingHref(docTabNav(entries, key)),
+  }));
+  return [{ area: tab, label: 'Keep Going', items, onward: true }];
+}
 
 export const DOC_GROUP_ORDER = ['start', 'use', 'customize', 'understand'] as const;
 
@@ -198,11 +341,11 @@ export interface Crumb {
 }
 
 /** A section root only redirects, so its crumb is its first page, unless the path already has that page. */
-export function breadcrumbs(groups: NavGroup[], section: Section, docKey: string): Crumb[] {
+export function breadcrumbs(groups: NavGroup[], label: string, docKey: string): Crumb[] {
   const path = navPath(groups, docKey).map(({ title, href }) => ({ name: title, href }));
   const landing = sectionLandingHref(groups);
   if (path.length === 0 || path.some(({ href }) => href === landing)) return path;
-  return [{ name: SECTION_LABELS[section], href: landing }, ...path];
+  return [{ name: label, href: landing }, ...path];
 }
 
 /** Returns the URL segment for a doc key; the `start` group is omitted from its public path. */

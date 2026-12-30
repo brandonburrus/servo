@@ -29,11 +29,40 @@ Later layers override earlier ones, key by key:
 |---|---|---|
 | 1 (lowest) | Shared user file: `~/.agents/servo.json`, when it exists | Everything, including user-only keys. |
 | 2 | User file: `~/.servo/config.json` | Everything, including user-only keys. |
-| 3 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` and `permissions` may only narrow the user's policy, plugin blocks apply only when the canonical project root is trusted, and settings a plugin declares narrow-only may only be kept or tightened. Nearer files override farther ones. Outside a repository only the working directory is checked. |
+| 3 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys, within [limits](#what-a-project-file-may-set). Nearer files override farther ones. Outside a repository only the working directory is checked. |
 | 4 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
 | 5 | `-c <key>=<value>` before the command, repeatable | Any key, including user-only keys, for that invocation only; never written to a file. A `-c` of a key beats the environment variable for the same key. See [`servo config`](/reference/commands/config/#one-run-overrides-with--c). |
 | 6 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, `--approve never\|always`, and `--permissions all\|auto\|manual` on `servo run`; the model, effort, and permission options on bare `servo` and `servo session resume` too | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), the headless approval policy, or the permission mode. |
 
+### What a project file may set
+
+A project file cannot set user-only keys. For the rest:
+
+- `sandbox` and `permissions` may only narrow the user's policy.
+- Plugin blocks apply only when the canonical project root is trusted.
+- Settings a plugin declares narrow-only may only be kept or tightened.
+
+A project file that a team might share:
+
+```jsonc title=".servo.json"
+{
+  "sandbox": {
+    "read_deny": ["~/.config/acme"]
+  },
+  "permissions": {
+    "commands": { "terraform apply": "ask" },
+    "files": { "migrations/**": "ask" }
+  },
+  "budgeting": {
+    "limits": { "cost": 5 }
+  },
+  "github": { "repo": "acme/api" }
+}
+```
+
+It asks before two risky changes, hides one more folder, and stops a session at $5.
+
+### Where your own files are
 `~/.agents/servo.json` is for settings you share between tools or computers. It counts as
 your own config, so it may set user-only keys. Servo reads it and never writes it, and the
 sandbox protects it as it does the user file. `SERVO_CONFIG` and `SERVO_HOME` do not move
@@ -124,22 +153,40 @@ The published file describes the latest release.
 | [`<plugin id>`](/reference/configuration/plugin-settings/#plugin-and-built-in-blocks) | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only; manifest-declared narrow rules apply | object | host-owned `disabled`, `hook_timeout_s`; plugin-owned settings |
 
 These plugins have settings of their own too:
-[`agents`](/reference/configuration/plugin-settings/#agents), [`automations`](/reference/configuration/plugin-settings/#automations), [`checkpoints`](/reference/configuration/plugin-settings/#checkpoints),
-[`compaction`](/reference/configuration/plugin-settings/#compaction), [`github`](/reference/configuration/plugin-settings/#github), [`auto_merge`](/reference/configuration/plugin-settings/#auto_merge), [`goals`](/reference/configuration/plugin-settings/#goals), [`jobs`](/reference/configuration/plugin-settings/#jobs), [`mcp`](/reference/configuration/plugin-settings/#mcp),
-[`search`](/reference/configuration/plugin-settings/#search),
-[`skills`](/reference/built-in-plugins/skills/#configuration), and
-[`worktree`](/reference/configuration/plugin-settings/#worktree).
+
+- [`agents`](/reference/configuration/plugin-settings/#agents)
+- [`auto_merge`](/reference/configuration/plugin-settings/#auto_merge)
+- [`automations`](/reference/configuration/plugin-settings/#automations)
+- [`checkpoints`](/reference/configuration/plugin-settings/#checkpoints)
+- [`compaction`](/reference/configuration/plugin-settings/#compaction)
+- [`github`](/reference/configuration/plugin-settings/#github)
+- [`goals`](/reference/configuration/plugin-settings/#goals)
+- [`jobs`](/reference/configuration/plugin-settings/#jobs)
+- [`mcp`](/reference/configuration/plugin-settings/#mcp)
+- [`search`](/reference/configuration/plugin-settings/#search)
+- [`skills`](/reference/built-in-plugins/skills/#configuration)
+- [`worktree`](/reference/configuration/plugin-settings/#worktree)
 
 A top-level key that is neither a core key nor an installed plugin id is an
-error listing the installed plugins. The default build installs `core`,
-`secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`,
-`jobs`, `agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
-`workflows`, `memory`, `reflection`, `search`, `github`, `auto_merge`, `goals`, `mcp`, `budgeting`, `hooks`, and `automations`.
+error listing the installed plugins. The default build installs:
+
+`core`, `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`,
+`jobs`, `agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`,
+`context_files`, `skills`, `workflows`, `memory`, `reflection`, `search`, `github`,
+`auto_merge`, `goals`, `mcp`, `budgeting`, `hooks`, and `automations`.
 
 `$schema` names the JSON Schema an editor checks the file against. Servo does not
 read it, and a project `.servo.json` that sets it needs no trust for it.
 
 ## `budgets`
+
+To hear about a long system prompt later than by default:
+
+```jsonc title="~/.servo/config.json"
+{
+  "budgets": { "system_prompt_warn_limit": 15000 }
+}
+```
 
 {/* config:budgets */}
 
@@ -152,6 +199,19 @@ read it, and a project `.servo.json` that sets it needs no trust for it.
 ## `telemetry`
 
 An absent `telemetry.otlp` disables tracing and exports nothing.
+
+To send traces to a collector on your computer:
+
+```jsonc title="~/.servo/config.json"
+{
+  "telemetry": {
+    "otlp": {
+      "endpoint": "http://localhost:4317",
+      "protocol": "grpc"
+    }
+  }
+}
+```
 
 {/* config:telemetry */}
 
@@ -172,6 +232,14 @@ Local diagnostic log at `<servo_home>/logs/servo.log`. Servo begins a new file
 each day, and when one reaches 25 MiB. It keeps up to six earlier days as
 `servo.log.<date>`, at most 50 MiB in all, and drops the oldest lines first.
 
+To log more while you look for a problem:
+
+```jsonc title="~/.servo/config.json"
+{
+  "logging": { "level": "debug" }
+}
+```
+
 {/* config:logging */}
 
 | Key | User-only | Type | Default | Meaning | Applies |
@@ -182,6 +250,14 @@ each day, and when one reaches 25 MiB. It keeps up to six earlier days as
 {/* /config */}
 
 ## `update`
+
+To have Servo install new versions by itself:
+
+```jsonc title="~/.servo/config.json"
+{
+  "update": { "auto": true }
+}
+```
 
 {/* config:update */}
 
@@ -199,6 +275,20 @@ conversation. [`servo update`](/reference/commands/update/) installs it, and so 
 [`/update auto on`](/reference/slash-commands/update/#automatic-updates) turns on `auto` for you.
 
 ## `session`
+
+To keep stored sessions small:
+
+```jsonc title="~/.servo/config.json"
+{
+  "session": {
+    "storage": {
+      "limit": "8GiB",
+      "session_limit": "500MiB",
+      "trim_after_days": 14
+    }
+  }
+}
+```
 
 {/* config:session */}
 
@@ -272,6 +362,14 @@ detached run, [`--on-ask`](/reference/commands/run/#questions-in-a-detached-run)
 
 `trust` is user-only; project layers reject every key under it.
 
+To open a project you did not trust anyway, without its settings:
+
+```jsonc title="~/.servo/config.json"
+{
+  "trust": { "deny_behavior": "no_config" }
+}
+```
+
 {/* config:trust */}
 
 | Key | User-only | Type | Default | Meaning | Applies |
@@ -283,17 +381,18 @@ detached run, [`--on-ask`](/reference/commands/run/#questions-in-a-detached-run)
 The notice names a long list of keys in short, as
 [the trust question does](/reference/commands/trust/#how-gated-keys-are-named).
 
-Trust decisions themselves live outside config in `$SERVO_HOME/trust.json`
-(version 2, canonical project roots paired with a content digest of the project's
-`.servo.json`, skill, and agent definition files, plus an optional sorted `approvals` list of
-`{root, plugin, entry, definition_sha256}` for exact plugin-entry approvals), managed
-with [`servo trust`](/reference/commands/trust/) and
-[`servo mcp approve`](/reference/commands/mcp/).
+Trust decisions themselves live outside config, in `$SERVO_HOME/trust.json`. You
+manage them with [`servo trust`](/reference/commands/trust/) and
+[`servo mcp approve`](/reference/commands/mcp/). The file (version 2) holds:
 
-Editing those files invalidates the
-grant; an approval is valid only while its root is trusted for current content, and a
-changed entry definition invalidates its approval. A version 1 store grants nothing
-until projects are granted again.
+- canonical project roots, each paired with a content digest of the project's
+  `.servo.json`, skill, and agent definition files;
+- an optional sorted `approvals` list of `{root, plugin, entry, definition_sha256}`,
+  for exact plugin-entry approvals.
+
+Editing those files invalidates the grant. An approval is valid only while its
+root is trusted for current content, and a changed entry definition invalidates
+its approval. A version 1 store grants nothing until projects are granted again.
 
 ## `experimental`
 
@@ -389,10 +488,13 @@ What Servo behaves as if you had set, with every key at its default and nothing
 else in `~/.servo/config.json`. `model.default` has no default; everything else
 below is what an empty file gives you.
 
-Every plugin and built-in defaults to
-`disabled: false` (enabled); the ones with no settings of their own (`core`,
-`secrets`, `copilot`, `context`, `btw`, `reviewer`, `commands`, `workflows`, and the `sandbox` and
-`tui` plugin halves) are left out below except where shown for the host-owned keys they still accept.
+Every plugin and built-in defaults to `disabled: false` (enabled). These have no
+settings of their own and are left out below, except where shown for the
+host-owned keys they still accept:
+
+`core`, `secrets`, `copilot`, `context`, `btw`, `reviewer`, `commands`, `workflows`
+
+The `sandbox` and `tui` plugin halves are left out in the same way.
 
 ```jsonc title="~/.servo/config.json"
 {

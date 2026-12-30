@@ -4,12 +4,12 @@ description: "The jobs built-in plugin: the job command, /jobs, session hooks, p
 order: 31
 ---
 
-`jobs` gives the model the `job` command, gives a person `/jobs`, and keeps
-per-job metadata for the session's background jobs. The host itself supervises
-the processes: it starts them through the session's executor, writes their logs
-and guards, and stops them when the session ends. The default build links the
-plugin. Setting `jobs.disabled: true` in user config removes its contributions,
-but the host still supervises background jobs and reconciles their guards on
+`jobs` gives the model the `job` command, gives a person `/jobs`, and keeps per-job metadata for
+the session's background jobs. The host itself supervises the processes: it starts them through
+the session's executor, writes their logs and guards, and stops them when the session ends.
+
+The default build links the plugin. Setting `jobs.disabled: true` in user config removes its
+contributions, but the host still supervises background jobs and reconciles their guards on
 resume.
 
 ## Contributions
@@ -35,7 +35,7 @@ jobs.
 
 | Command | What it does |
 |---|---|
-| `job start [--name NAME] [--wake \| --exclude] [--port N]... -- <command...>` | Start a job and print its ID without waiting for it. `--wake` also arms a [wake](#wakes) for it, and `--exclude` leaves it out of `wake all` and `wake any`. The two cannot be combined. `--port N`, up to four times, lets this job listen on that port of this computer once you allow it; only the model's own line may use it. |
+| `job start [--name NAME] [--wake \| --exclude] [--port N]... -- <command...>` | Start a job and print its ID without waiting for it. See [Options of job start](#options-of-job-start). |
 | `job list [--only agents\|commands]` | Print one line per job: ID, name, status, kind, age, log size, and any `truncated`, `unverified`, `excluded`, or `wake armed` note. |
 | `job logs <id> [--tail LINES] [--from BYTE]` | Print the last 200 lines of a log, the last `LINES` lines, or everything from a byte offset. `--tail` and `--from` cannot be combined. |
 | `job kill <id>` | Send `TERM`, wait two seconds, then send `KILL` if the job is still running. It prints the ID and status. A job that has ended is left alone. |
@@ -43,11 +43,21 @@ jobs.
 `job --help` explains the whole command, and `--help` or `-h` right after a
 subcommand, as in `job start --help`, prints that subcommand's usage and options.
 
-`job start` runs the exact argv after `--`, without a shell unless the argv names
-one. It runs in the caller's working directory with null standard input, so
-`cd subproject && job start -- npm test` runs the tests in `subproject`. `--name`
-is a label for lists and does not identify the job. A job's port grant is for that job only; a
-server others could reach ends about a second after it starts, with the reason in `job list`.
+`job start` runs the exact argv after `--`, without a shell unless the argv names one. It runs in
+the caller's working directory with null standard input, so
+`cd subproject && job start -- npm test` runs the tests in `subproject`.
+
+### Options of job start
+
+| Option | What it does |
+|---|---|
+| `--name NAME` | A label for lists. It does not identify the job. |
+| `--wake` | Also arms a [wake](#wakes) for the job. Cannot be combined with `--exclude`. |
+| `--exclude` | Leaves the job out of `wake all` and `wake any`. |
+| `--port N`, up to four times | Lets the job listen on that port of this computer once you allow it. Only the model's own line may use it. |
+
+A job's port grant is for that job only. A server others could reach ends about a second after
+it starts, with the reason in `job list`.
 
 IDs are whole numbers assigned in increasing order. The host hands them out, so a
 job and an [agent](/reference/built-in-plugins/agents/) of one session never share
@@ -272,22 +282,29 @@ trusted, like any plugin entry.
 
 ## Disabling the plugin
 
-With `jobs.disabled: true` or `servo plugin disable jobs`, the plugin is not
-loaded: the `job` command and `/jobs` are unknown, the lifecycle hooks do not
-run, and new per-job metadata is not written. The host's background process
-service is separate and keeps running: it starts jobs for any other caller,
-stops a session's jobs when the session ends, and reconciles guards on resume.
-Existing job files stay in the session directory until the session is removed.
+With `jobs.disabled: true` or `servo plugin disable jobs`, the plugin is not loaded:
+
+- The `job` command and `/jobs` are unknown.
+- The lifecycle hooks do not run, and new per-job metadata is not written.
+- Existing job files stay in the session directory until the session is removed.
+
+The host's background process service is separate and keeps running. It starts jobs for any other
+caller, stops a session's jobs when the session ends, and reconciles guards on resume.
 
 ## Sandbox protection
 
-Background jobs run through the session's selected executor and get its sandbox.
-The host owns job logs under `<session>/jobs/` and guards under
-`<session>/jobs/run/`; the plugin owns metadata under `<session>/plugins/jobs/`.
-Under the `macos` executor, commands the model runs cannot write, rename, or
-remove anything in `jobs/` or `plugins/`, so a job cannot alter its own guard,
-another job's log, or the plugin's records. A job's process group is signalled
-through the executor that started it.
+Background jobs run through the session's selected executor and get its sandbox. A job's process
+group is signalled through the executor that started it.
+
+| Folder | Holds | Owned by |
+|---|---|---|
+| `<session>/jobs/` | Job logs | The host |
+| `<session>/jobs/run/` | Guards | The host |
+| `<session>/plugins/jobs/` | Metadata | The plugin |
+
+Under the `macos` executor, commands the model runs cannot write, rename, or remove anything in
+`jobs/` or `plugins/`, so a job cannot alter its own guard, another job's log, or the plugin's
+records.
 
 ## Related
 

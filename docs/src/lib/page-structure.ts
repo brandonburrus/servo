@@ -23,6 +23,11 @@ const LINK_SECTIONS = new Set(['Next', 'Related', 'See also']);
 /** What may stand between two code spans that name the same thing. */
 const TERM_SEPARATOR = /^(?:\s|,|\/|\bor\b|\band\b)*$/;
 
+/** A run of names this long is read as a list, not as a sentence. */
+const MIN_LISTED_NAMES = { td: 3, p: 5 };
+/** A cell shorter than this, in words, stays one paragraph. */
+const LONG_CELL_WORDS = 35;
+
 const iconByPath = new Map(
   Object.entries(pageIcons).map(([slug, icon]) => [
     `${slug.startsWith('reference/') ? '/reference/' : '/docs/'}${docRouteSlug(slug)}`,
@@ -97,12 +102,64 @@ function breakLongCode(cell: Node) {
   }
 }
 
+/** The names in a paragraph or cell that holds nothing else, or null. */
+function listedNames(node: Node): Node[] | null {
+  const children = solidChildren(node);
+  const names = children.filter((child) => isTag(child, 'code'));
+  if (names.length < MIN_LISTED_NAMES[node.tagName === 'td' ? 'td' : 'p']) return null;
+  const last = children.at(-1);
+  const only = children.every(
+    (child) =>
+      isTag(child, 'code') ||
+      (child.type === 'text' &&
+        TERM_SEPARATOR.test(child === last ? (child.value ?? '').replace(/\.\s*$/, '') : (child.value ?? ''))),
+  );
+  return only ? names : null;
+}
+
+/** Lays out a long run of names as a wrapping list, so that no name breaks in the middle. */
+function listNames(names: Node[]): Node {
+  return {
+    type: 'element',
+    tagName: 'ul',
+    properties: { className: ['name-list'] },
+    children: names.map((name) => ({ type: 'element', tagName: 'li', properties: {}, children: [name] })),
+  };
+}
+
+/** Starts a line in a long cell at each sentence that opens with a value, such as "`none` runs ...". */
+function breakValueSentences(cell: Node) {
+  const children = cell.children ?? [];
+  if (text(cell).split(/\s+/).length < LONG_CELL_WORDS) return;
+  const starts = children.flatMap((child, index) => {
+    if (!isTag(child, 'code')) return [];
+    const before = children[index - 1];
+    return !before || (before.type === 'text' && /[.:]\s+$/.test(before.value ?? '')) ? [index] : [];
+  });
+  if (starts.length < 2) return;
+  const bounds = [...new Set([0, ...starts, children.length])];
+  cell.children = bounds.slice(0, -1).map((start, index) => ({
+    type: 'element',
+    tagName: 'span',
+    properties: { className: ['cell-line'] },
+    children: children.slice(start, bounds[index + 1]),
+  }));
+}
+
+function shapeCell(cell: Node) {
+  const names = listedNames(cell);
+  if (names) cell.children = [listNames(names)];
+  else breakValueSentences(cell);
+}
+
 function shapeTable(table: Node) {
   const headers = find(table, 'th').map((header) => text(header).trim());
   const rows = find(table, 'tr')
     .map((row) => find(row, 'td'))
     .filter((cells) => cells.length > 0);
   if (headers.length === 0 || rows.length === 0) return;
+
+  for (const cells of rows) cells.slice(1).forEach(shapeCell);
 
   const terms = rows.map(([first]) => first);
   for (const cell of terms) if (isTerm(cell)) addClass(cell, 'is-term');
@@ -212,6 +269,10 @@ export function rehypePageStructure() {
       if (isTag(node, 'h2')) section = text(node).trim();
       else if (isTag(node, 'table')) shapeTable(node);
       else if (isTag(node, 'ol')) numberList(node);
+      else if (isTag(node, 'p')) {
+        const names = listedNames(node);
+        if (names) Object.assign(node, listNames(names));
+      }
       else if (isTag(node, 'ul') && LINK_SECTIONS.has(section)) shapeLinks(node);
       node.children?.forEach(walk);
     };

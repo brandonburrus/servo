@@ -157,9 +157,14 @@ unless a rule in [`permissions.commands`](/reference/configuration/sandbox-and-p
 Once a service is chosen, search works in all of them. `Not in this session` stops search in that session, also after a
 resume, until `search.strategy` is set.
 
-When the trial's limit is reached, a session in a terminal waits until you set up a service or continue without web
-search, and so does an agent of it, while its session goes on. One answer holds for the session and all of its agents. Everywhere else, that search fails. The same happens when Exa refuses the trial on your network. After
-`Continue without web search in this session`, search stays stopped until `search.strategy` names another service.
+When the trial's limit is reached, or Exa refuses the trial on your network:
+
+- A session in a terminal waits until you set up a service or continue without web search. So does
+  an agent of it, while its session goes on. One answer holds for the session and all of its agents.
+- Everywhere else, that search fails.
+
+After `Continue without web search in this session`, search stays stopped until `search.strategy`
+names another service.
 
 ## Failures
 
@@ -175,6 +180,29 @@ The model is told that a search failed, and you get a warning with the cause, on
 When a service asks for a wait of 10 seconds or less, Servo waits and tries once more.
 
 ## Settings
+
+To search with Tavily, with the key in an environment variable:
+
+```jsonc title="~/.servo/config.json"
+{
+  "search": {
+    "strategy": "tavily",
+    "tavily": { "api_key_env": "TAVILY_API_KEY" }
+  }
+}
+```
+
+Or with a SearXNG server of your own:
+
+```jsonc title="~/.servo/config.json"
+{
+  "search": {
+    "strategy": "searxng",
+    "searxng": { "url": "https://search.example.com" },
+    "page_service": false
+  }
+}
+```
 
 | Key | Type | Default | Set in |
 |---|---|---|---|

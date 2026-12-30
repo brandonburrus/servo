@@ -204,13 +204,14 @@ ones past its size.
 | Cache writes | `usage.cache_write_tokens`, at most the input left after the reads | Cache write rate, else the input rate. Twice the input rate for a write kept for an hour, unless you state a write rate. |
 | Output | `output_tokens` | Output rate. |
 
-The cached and written tokens are parts of `input_tokens`, not additions to it,
-and a reply that reports none is priced as all fresh input. The units are those
-described under [Stop reasons](#stop-reasons). Before a request, the predictive
-check cannot know whether the request will hit the provider's cache, so it
-prices all of the estimated input at the input rate of its tier.
-[Pricing in the budgets guide](/docs/use/budgets/#pricing-a-cost-limit) shows
-how to set those rates.
+The cached and written tokens are parts of `input_tokens`, not additions to it, and a reply
+that reports none is priced as all fresh input. The units are those described under
+[Stop reasons](#stop-reasons).
+
+Before a request, the predictive check cannot know whether the request will hit the provider's
+cache, so it prices all of the estimated input at the input rate of its tier.
+[Pricing in the budgets guide](/docs/use/budgets/#pricing-a-cost-limit) shows how to set those
+rates.
 
 ## Warnings
 
@@ -230,13 +231,14 @@ instead, as described under [Stop reasons](#stop-reasons).
 
 ## State and files
 
-The plugin keeps its totals in the session's plugin state, in memory. On the
-first `TurnStart` or `ModelRequest` of a session, and again on the first after
-each `/reload`, it seeds them from `<servo home>/sessions/<id>/events.jsonl`,
-the session's own log, so a limit holds across a resume and across a reload that
-took the limits out for a while. It reads only `session.created`,
-`model.request`, `model.response`, `model.side_request`, and `model.unfinished` records
-and ignores the rest, including record types a newer Servo adds.
+The plugin keeps its totals in the session's plugin state, in memory. It seeds them from the
+session's own log, `<servo home>/sessions/<id>/events.jsonl`, on the first `TurnStart` or
+`ModelRequest` of a session, and again on the first after each `/reload`. A limit therefore
+holds across a resume and across a reload that took the limits out for a while.
+
+It reads only these records and ignores the rest, including record types a newer Servo adds:
+
+`session.created`, `model.request`, `model.response`, `model.side_request`, `model.unfinished`
 
 - A missing file is a session that has not written anything: zero.
 - A file that cannot be read, or a line that ends in a newline and is not a

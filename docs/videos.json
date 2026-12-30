@@ -1,5 +1,5 @@
 {
-  "commit": "bfbc327832496e21f804b30f3e913d1c3ef57d673b5a0d19a39402479e52c528",
+  "commit": "7420c18822c6038680cd6fa17394a41412dcb5b88437e94456edb55ccfccc112",
   "files": {
     "customize/agent-plugins-dark.mp4": "4a14ecbefbe857298ab38d47b11fec59438ea0d702bd4425b6ada5ae4f545e48",
     "customize/agent-plugins-light.mp4": "4f17600f8d24a6a62e7a317ca915580e46185981611174012fe2968719e3c207",
@@ -49,8 +49,8 @@
     "use/checkpoints-light.mp4": "2985421a48864461917e224a9da0dfe7e6a642ea05ef25992db1a7bf0412b80b",
     "use/context-management-dark.mp4": "4cec166a2ec332005136189c25bdf8f786bec71e49d55a5db2dec9905aa4be8d",
     "use/context-management-light.mp4": "e33bb486076d6ee728314d872c4e2ec35d82282cb127daf5956e030d74a5b729",
-    "use/detach-dark.mp4": "9af73b9b4bd58aaa02f017d4d85f86173ed9a11a0d78fbe2161d22c972cf1b03",
-    "use/detach-light.mp4": "7c7d5e77f32067277ee6b3a1ae7a50acb1028dba409cf8fff5829dc145c231a2",
+    "use/detach-dark.mp4": "0622865dc0abd442047be6b1363418b4c406c9cb8505eca3d423ba12f1e14bb9",
+    "use/detach-light.mp4": "2d6c60b077a0df717471a488b4f93759c6c485f2ae39e221bb24727701e19e35",
     "use/goals-dark.mp4": "f11c12b22fe6250bf59c261620c37f82f05459355acf251f5f8818e45cb87561",
     "use/goals-light.mp4": "0a46ae55becb1404d73b68b6bf3df8d73656fa789e44d2e11f08f40d8a17603c",
     "use/memory-dark.mp4": "9bef563308f8e816a02575efafddbc819e0457634b20e2690155ec0a42a51839",

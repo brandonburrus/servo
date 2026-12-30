@@ -66,9 +66,13 @@ The app exits at startup when ...
 </github-reference>
 ```
 
-`kind` is `issue` or `pull_request`, and `state` is `open`, `draft`, `merged`, `closed`, `completed`, or
-`not_planned`. An issue without text is a single tag. Comments, and the changes
-of a pull request, are not included, so ask the model to read those with `gh`.
+| Attribute | Values |
+|---|---|
+| `kind` | `issue` or `pull_request` |
+| `state` | `open`, `draft`, `merged`, `closed`, `completed`, or `not_planned` |
+
+An issue without text is a single tag. Comments, and the changes of a pull request, are not
+included, so ask the model to read those with `gh`.
 
 You see one row for each under your message, such as `Issue · #123 Crash on startup`. With the first
 block of a conversation, Servo tells the model that such a block is quoted from GitHub, where anyone

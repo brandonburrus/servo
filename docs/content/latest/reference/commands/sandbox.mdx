@@ -58,8 +58,8 @@ Prints one JSON object with `schema_version: 1`:
 | `unavailable_reason` | Why not, or `null`. |
 | `sandboxed` | Whether commands are confined, or `null` when unavailable. |
 | `summary` | One-line description of the confinement. |
-| `writable_paths`, `protected_paths` | Absolute paths the profile allows writes to and denies read/write access to. Protected paths include the user home's credential dirs, and the Servo home's `secrets.json`, `credentials.json`, `deleted`, `run`, `locks`, and `packages-data`. [What commands can read and not write](/reference/built-in-plugins/sandbox/#protected-paths), such as the user config, is not listed. Paths are canonicalized through their longest existing prefix so absent protected paths are still denied. The profile also applies `sandbox.read_deny` to reads, write-denies the whole Servo home except a session's private `tmp/`, denies shared temporary directories, write-denies session state (`blobs`, `outputs`, `run`, `jobs`, `bin`, `plugins`, `meta.json`, `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `usage.json`, `usage.json.tmp`, `lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`, `unsaved`), keeps protected paths and their writable ancestors from being renamed or replaced, and write-denies Git metadata (`config`, `config.worktree`, `hooks`, `commondir`) and `.servo.json` under and around granted roots, nested repositories, and a worktree's resolved `gitdir` and `commondir` targets. Status without a session has no private session scratch. |
-| `network.mode`, `network.allow`, `network.deny`, `network.listen`, `network.connect`, `network.effective_allow` | The policy the executor enforces, the local listen and connect ports, and the allow rules left after deny rules are applied. `none` reports `open` with empty rules, and an executor that does not override `posture()` reports `open` with empty rules too; when the executor is unavailable, this is the configured policy. |
+| `writable_paths`, `protected_paths` | Absolute paths the profile allows writes to and denies read/write access to. See [Paths in the report](#paths-in-the-report). |
+| `network.mode`, `network.allow`, `network.deny`, `network.listen`, `network.connect`, `network.effective_allow` | The policy the executor enforces. See [Network in the report](#network-in-the-report). |
 | `egress_broker` | `per-session loopback` in allowlist mode, otherwise `null`. Status starts no broker; a live session posture reports `127.0.0.1:<port>`. |
 | `hosted_boundary_outside_containment` | True when hosted plugin commands run outside the sandbox: for `macos` always, for an executor that leaves the default `posture()` equal to its sandboxed flag, and for `none` false. |
 | `escalation_grants` | `0`, because status opens no session, or `null` when unavailable. [`/sandbox`](/reference/slash-commands/sandbox/) lists a session's grants. |
@@ -69,6 +69,40 @@ The report reflects project narrowing: a project `.servo.json` can tighten the
 user's policy, and the resolved result is what this command shows. An invalid or
 widening configuration fails with the same error a session start would report.
 
+### Paths in the report
+
+Protected paths include the user home's credential dirs, and these of the Servo home:
+
+`secrets.json`, `credentials.json`, `deleted`, `run`, `locks`, `packages-data`
+
+Paths are canonicalized through their longest existing prefix, so absent protected paths are
+still denied. Status without a session has no private session scratch.
+
+The report does not list everything the profile does.
+[What commands can read and not write](/reference/built-in-plugins/sandbox/#protected-paths),
+such as the user config, is left out. The profile also:
+
+- applies `sandbox.read_deny` to reads;
+- write-denies the whole Servo home except a session's private `tmp/`;
+- denies shared temporary directories;
+- keeps protected paths and their writable ancestors from being renamed or replaced;
+- write-denies session state;
+- write-denies Git metadata and `.servo.json` under and around granted roots, nested
+  repositories, and a worktree's resolved `gitdir` and `commondir` targets.
+
+| What is write-denied | Names |
+|---|---|
+| Session folders | `blobs`, `outputs`, `run`, `jobs`, `bin`, `plugins` |
+| Session files | `meta.json`, `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `usage.json`, `usage.json.tmp`, `lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`, `unsaved` |
+| Git metadata | `config`, `config.worktree`, `hooks`, `commondir` |
+
+### Network in the report
+
+It has the local listen and connect ports, and the allow rules left after deny rules are
+applied. These report something other than an enforced policy:
+
+- `none`, and an executor that does not override `posture()`, report `open` with empty rules.
+- When the executor is unavailable, this is the configured policy.
 ## Related
 
 - [Sandbox](/docs/use/sandbox/)

@@ -158,10 +158,15 @@ commands can write. Without a login the check waits an hour and tries again. Tha
 
 ### When a fix fails too
 
-A commit that a run made can fail as well. Its session then gets the new failure, up to two more times for
-one branch. After that the branch gets no more runs, and you are told once, also with `tell: never`. The
-count begins again when the checks pass, when a commit of yours that no run made is at the end of the
-branch, or when you turn the automation on again.
+A commit that a run made can fail as well. Its session then gets the new failure, up to two
+more times for one branch. After that the branch gets no more runs, and you are told once,
+also with `tell: never`.
+
+The count begins again when:
+
+- the checks pass;
+- a commit of yours that no run made is at the end of the branch;
+- you turn the automation on again.
 
 ## Check scripts
 
@@ -213,6 +218,21 @@ page says so when you turn on one that you wrote.
 
 ## Where a run goes
 
+This automation goes on in one session, so it knows what it said before:
+
+```markdown title="~/.servo/automations/release-watch.md"
+---
+description: Tell me when a dependency has a new release
+cwd: ~/projects/todo-api
+on:
+  - cron: "0 8 * * 1"
+goes_to: continue
+limits: { cost: 0.5 }
+tell: always
+---
+Look for new releases of our dependencies. Say what changed since last week.
+```
+
 | `goes_to` | A run goes to |
 |---|---|
 | `new` | A new session |
@@ -231,11 +251,14 @@ does not count in it. The stricter of the two permission modes holds.
 - `session` needs one that works in the folder `cwd`. It has a model and folder already, so `worktree`,
   `model`, `effort`, and `agent` are refused beside it.
 
-**`dispatch`** asks a small model for each thing that a check found. It sees the task, what was found, and the
-title, state, and start of the last answer of the last 20 sessions of this automation. It picks one of them, a
-new session, or nothing to do. The log says why. It is asked at most 100 times a day, and what it costs counts
-toward the day. When it cannot be asked, the run goes to a new session. The model is
-`model.decision`, or else `model.summarizer`. A run for a time always goes to a new session.
+**`dispatch`** asks a small model for each thing that a check found. It picks one of the
+automation's sessions, a new session, or nothing to do, and the log says why.
+
+- It sees the task, what was found, and the title, state, and start of the last answer of the
+  last 20 sessions of this automation.
+- The model is `model.decision`, or else `model.summarizer`.
+- It is asked at most 100 times a day, and what it costs counts toward the day.
+- When it cannot be asked, the run goes to a new session. So does every run for a time.
 
 ## Limits
 
@@ -273,11 +296,14 @@ wait, no other starts.
 - What a session in that folder gets: its context files, skills, config, and hooks, as they are then.
   A project that you do not [trust](/docs/customize/configuration-and-trust/) refuses the run.
 - Your permission rules and sandbox. A project can make the mode stricter, never looser.
-- No network for its commands, whatever your config allows, when the check has `by: anyone` or a
-  script with `hosts`, or when what it found is by somebody who cannot write to the repository. The
-  sandbox enforces this, so it does not hold where there is none. MCP servers cannot be called either.
-  Later runs in the same session have no network, whatever they are about. The network is back once
-  the run ends and you go on in its session.
+- No network for its commands, whatever your config allows, in these cases:
+
+  - the check has `by: anyone` or a script with `hosts`;
+  - what it found is by somebody who cannot write to the repository.
+
+  The sandbox enforces this, so it does not hold where there is none. MCP servers cannot be
+  called either. Later runs in the same session have no network, whatever they are about. The
+  network is back once the run ends and you go on in its session.
 - The environment of your login shell.
 - The [`notify`](#the-notify-command) command.
 

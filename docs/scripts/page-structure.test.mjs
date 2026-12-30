@@ -52,6 +52,29 @@ test('closing links become cards with the icon of the page they open', () => {
   assert.deepEqual(icons, [pageIcons['use/checkpoints'], pageIcons['start/install'], 'file-text']);
 });
 
+test('a paragraph or cell that is only names becomes a list, and a sentence does not', () => {
+  const names = () => ['a', 'b', 'c', 'd', 'e'].flatMap((name, index) => [code(name), index === 3 ? ', and ' : index === 4 ? '.' : ',\n']);
+  const alone = el('p', ...names());
+  const sentence = el('p', 'The names are ', ...names());
+  const cell = table(['Kind', 'Names'], row('Letters', names()));
+  run([alone, sentence, cell]);
+  assert.equal(alone.tagName, 'ul');
+  assert.deepEqual(classes(alone), ['name-list']);
+  assert.equal(alone.children.length, 5);
+  assert.equal(sentence.tagName, 'p');
+  assert.deepEqual(classes(cells(cell)[0][1].children[0]), ['name-list']);
+});
+
+test('a long cell starts a line at each value it explains', () => {
+  const filler = `${'word '.repeat(20)}end. `;
+  const long = [`What it does. `, code('none'), ` ${filler}`, code('macos'), ` runs `, code('x'), ` ${filler}`];
+  const node = table(['Key', 'Meaning'], row(code('mode'), long), row(code('other'), ['Short. ', code('a'), ' one. ', code('b'), ' two.']));
+  run([node]);
+  const [first, second] = cells(node);
+  assert.deepEqual(first[1].children.map((line) => line.children.length), [1, 2, 4]);
+  assert.equal(second[1].children.length, 5);
+});
+
 test('every current page that shows an icon has its own', () => {
   const missing = readdirSync(new URL('../content/latest/', import.meta.url), { recursive: true })
     .filter((file) => file.endsWith('.mdx'))

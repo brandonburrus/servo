@@ -46,12 +46,14 @@ key. A plugin with no settings rejects keys it does not declare
 settings. [`context_files`](#context_files) declares its own settings and rejects any
 other key.
 
-`skills` takes two lists, `global_dirs` and `project_dirs`, described under
-[Skills](/reference/built-in-plugins/skills/#configuration). `budgeting`
-declares [`limits` and `predictive_stopping`](#budgeting). `sandbox` is a shared
-block: the host owns `mode` and `network`, the plugin reads `disabled` and
-`hook_timeout_s`, and the plugin declares no settings of its own. The same split
-applies to `tui`, where the host owns rendering keys.
+Some blocks work differently:
+
+- `skills` takes two lists, `global_dirs` and `project_dirs`, described under
+  [Skills](/reference/built-in-plugins/skills/#configuration).
+- `budgeting` declares [`limits` and `predictive_stopping`](#budgeting).
+- `sandbox` is a shared block. The host owns `mode` and `network`, the plugin reads
+  `disabled` and `hook_timeout_s`, and the plugin declares no settings of its own.
+- `tui` is split the same way: the host owns rendering keys.
 
 A plugin may also declare narrow-only settings in its manifest: project layers
 may add a declared cap where you left none, lower a cap you set, or leave a
@@ -169,9 +171,12 @@ many restore points `/undo` keeps and which files it skips.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `max_history` | integer | `50` | The restore points kept for a session, from 1 to 1000. Past the cap the oldest are dropped, except the first since your latest message, and the space only they used is reclaimed when the session ends. A project file that sets it is refused. A value out of range, or one that is not a whole number, is an error naming `checkpoints.max_history`. |
+| `max_history` | integer | `50` | The restore points kept for a session, from 1 to 1000. Past the cap the oldest are dropped, except the first since your latest message. The space only they used is reclaimed when the session ends. A project file that sets it is refused. |
 | `max_file_size` | string | `"50MiB"` | The largest file that is recorded, as a number with `KB`, `MB`, `GB`, `KiB`, `MiB`, or `GiB`. A project file that sets it is refused. Anything else is an error naming `checkpoints.max_file_size`. |
-| `exclude` | array of strings | `[]` | Gitignore-style patterns, relative to the checkout, that a checkpoint skips on top of what git ignores, including tracked files. Each is one non-empty line not starting with `!` or `#`; anything else is an error naming `checkpoints.exclude`. A `!` rule in a `.gitignore` still wins. |
+| `exclude` | array of strings | `[]` | Gitignore-style patterns, relative to the checkout, that a checkpoint skips on top of what git ignores, including tracked files. Each is one non-empty line not starting with `!` or `#`. A `!` rule in a `.gitignore` still wins. |
+
+A value that breaks these rules is an error naming its key: `checkpoints.max_history`
+(out of range, or not a whole number) or `checkpoints.exclude`.
 
 Any other key is an error. The host-owned `checkpoints.hook_timeout_s` applies;
 the plugin's hooks have 30 seconds unless you set it. With
@@ -361,13 +366,18 @@ met. Only user config may set them, and unknown keys are refused.
 ## `hooks`
 
 Settings of the [`hooks`](/reference/built-in-plugins/hooks/) plugin. `handlers`
-is a list of command or HTTP handlers at lifecycle events; each entry names an
-`event`, a `type` (`command` or `http`), its transport fields, an optional
-`matcher` regex, and `timeout_s` from 1 through 600. Unknown keys and invalid
-entries are refused naming the file and key. A project `.servo.json` may set
-`handlers` only when the project root is trusted, and an untrusted project's
-whole `hooks` block is skipped. `hooks.disabled`, `hooks.hook_timeout_s`, and
-`hooks.outside_sandbox` are user-only.
+is a list of command or HTTP handlers at lifecycle events. Each entry names:
+
+- an `event`;
+- a `type`, `command` or `http`, and its transport fields;
+- an optional `matcher` regex;
+- `timeout_s`, from 1 through 600.
+
+Unknown keys and invalid entries are refused naming the file and key.
+
+A project `.servo.json` may set `handlers` only when the project root is trusted,
+and an untrusted project's whole `hooks` block is skipped. `hooks.disabled`,
+`hooks.hook_timeout_s`, and `hooks.outside_sandbox` are user-only.
 
 A project's command handlers run in the sandbox. `outside_sandbox` names the ones that
 do not, as an object of lists of program paths by project folder.
@@ -408,19 +418,21 @@ background job may keep.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `max_log_bytes` | integer | `52428800` | The largest log each background job keeps, in bytes, from 0 through the largest unsigned 64-bit integer. Output past the cap is discarded and the job is marked `truncated`. The cap is applied as output is written and is not retroactive to an already-started job. |
+| `max_log_bytes` | integer | `52428800` | The largest log each background job keeps, in bytes, from 0 through the largest unsigned 64-bit integer. Output past the cap is discarded and the job is marked `truncated`. |
 
 An absent key or `max_log_bytes: null` uses the default. A negative, fractional,
 or non-numeric value stops startup with an error naming `jobs.max_log_bytes`; an
 unknown key stops startup naming the allowed key.
 
-A job started before a change keeps the cap it started with; a changed value
-applies to jobs started after the config is loaded or after `/reload`. The
-plugin's hooks have 30 seconds. With `jobs.disabled: true`, the `job` command,
-`/jobs`, and the plugin's hooks and metadata are removed, while the host still
-supervises background jobs, stops them at session end, and reconciles their
-guards on resume. A project `.servo.json` may set the entry only when the
-project root is trusted.
+The cap is applied as output is written. A job started before a change keeps the
+cap it started with; a changed value applies to jobs started after the config is
+loaded or after `/reload`. The plugin's hooks have 30 seconds.
+
+With `jobs.disabled: true`, the `job` command, `/jobs`, and the plugin's hooks and
+metadata are removed. The host still supervises background jobs, stops them at
+session end, and reconciles their guards on resume.
+
+A project `.servo.json` may set the entry only when the project root is trusted.
 
 ## `mcp`
 
@@ -505,9 +517,13 @@ Servo creates git worktrees, and whether new sessions get one automatically.
 |---|---|---|---|
 | `root` | string | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<branch>`. An absolute path or one starting with `~/`; a relative path is an error naming `worktree.root`. User-only. |
 | `auto` | boolean | `false` | Give every new top-level session (bare `servo`, `/new`, and `servo run` without `--resume`) its own worktree on its first prompt. Resumed and child sessions are never moved. |
-| `default_prefix` | string | `"agents"` | The leading segment of every new worktree's branch and path, `<prefix>/<name>`, whether you choose the name or Servo draws one (`<adjective>-<noun>-<3 hex characters>`); empty turns it off. Validated by the same character rules as an explicit name, naming `worktree.default_prefix` on failure. An [agent's own worktree](/reference/built-in-plugins/agents/#worktrees) ignores it: its branch always goes under `agents/`. |
+| `default_prefix` | string | `"agents"` | The leading segment of every new worktree's branch and path, `<prefix>/<name>`, whether you choose the name or Servo draws one (`<adjective>-<noun>-<3 hex characters>`). Empty turns it off. |
 | `snapshots` | integer | `100` | How many turns of a session keep [a record of their files](/reference/built-in-plugins/worktree/#the-files-of-each-turn), for a fork that starts there. `0` turns the records off. User-only. |
 
+`default_prefix` is validated by the same character rules as an explicit name, and
+a failure names `worktree.default_prefix`. An
+[agent's own worktree](/reference/built-in-plugins/agents/#worktrees) ignores it: its
+branch always goes under `agents/`.
 Any other key is an error. The host-owned `worktree.hook_timeout_s` applies; the plugin's
 own default is `25`. With `worktree.disabled: true`,
 `servo run --worktree` is refused naming the plugin and `worktree.auto` has no
