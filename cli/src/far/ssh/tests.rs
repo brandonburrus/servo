@@ -128,6 +128,13 @@ fn it_is_the_ssh_of_the_path_that_connects() {
             assert_eq!(welcome.version, "1.2.3");
             let fail = connect("other").await.expect_err("nobody answered");
             assert_eq!(fail.problem(), "other could not be reached");
+
+            for may_ask in [true, false] {
+                let again = connect_again("mini", may_ask).await;
+                assert!(matches!(again, Ok(Again::Connected(_))));
+                let again = connect_again("other", may_ask).await;
+                assert!(matches!(again, Ok(Again::NotYet)));
+            }
         },
     );
 }
@@ -135,7 +142,8 @@ fn it_is_the_ssh_of_the_path_that_connects() {
 #[tokio::test]
 async fn an_ssh_that_is_not_there_is_named() {
     let missing = Command::new("/no/such/folder/ssh");
-    let fail = started("mini", missing).await.expect_err("nothing starts");
+    let started = started("mini", missing, true).await;
+    let fail = started.expect_err("nothing starts").fail;
     assert!(
         fail.problem().starts_with("ssh could not be started: "),
         "{}",
