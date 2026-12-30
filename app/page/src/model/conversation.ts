@@ -855,6 +855,8 @@ export class Conversation extends Store {
   private attachments = this.noneYet();
   /** Where the field wants the names of files, while it is shown. */
   putsNames: ((names: string) => void) | null = null;
+  /** Go on in the field, for as long as there is one. What was attached is mostly followed by words about it. */
+  toField: (() => void) | null = null;
   private looking: ReturnType<typeof setTimeout> | undefined;
 
   private noneYet() {
@@ -893,6 +895,7 @@ export class Conversation extends Store {
     if (this.inside) return this.refuse(new Problem("A message to an agent can't carry files", "Write where a file is, and the agent reads it.", "warning"));
     if (this.answering) return this.refuse(new Problem("An answer can't carry files", "Answer first, then send them in a message.", "warning"));
     if (isShell(this.draft)) return this.refuse(new Problem("A shell command can't carry files", "Run it first, then send them in a message.", "warning"));
+    this.toField?.();
     const mine = this.attachments;
     // What was refused while these are read is still to be seen.
     const before = this.refused;
@@ -965,6 +968,7 @@ export class Conversation extends Store {
   /** Name lines of a file at the end of the draft, with what the owner says about them. */
   attachLines({ excerpt, note }: { excerpt: Servo.Excerpt; note?: string }) {
     const name = this.attachments.addLines(excerpt);
+    this.toField?.();
     // The same lines once more say nothing new, but a note about them does.
     if (!note && this.attachments.of(this.draft).some((it) => it.tag === name)) return;
     const said = `${name} ${note ? `${note}\n` : ""}`;
