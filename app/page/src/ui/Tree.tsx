@@ -33,13 +33,17 @@ export function useTree(): [hasTree: boolean, flip: () => void] {
 
 /** What stands at the end of a row. */
 export interface Mark {
-  letter: string;
+  /** None is a dot. */
+  letter?: string;
   title: string;
   color: string;
   counts?: Servo.LineCounts | null | undefined;
 }
 
 /** Files in their folders. The changes, the files of a project, and a pull request show one. */
+/** What a closed folder has. */
+export const IN_IT: Mark = { title: "Changes in it", color: "var(--need)" };
+
 export function Tree({ nodes, chosen, isAbove, choose, fold, markOf, isUnsaved }: {
   /** Over the lines, where there is no room beside them. */
   isAbove: boolean;
@@ -68,7 +72,7 @@ export function Tree({ nodes, chosen, isAbove, choose, fold, markOf, isUnsaved }
             {!!mark?.counts?.added && <span className="na" style={{ color: "var(--ok)" }}>+{mark.counts.added.toLocaleString()}</span>}
             {!!mark?.counts?.removed && <span className="na" style={{ color: "var(--bad)" }}>−{mark.counts.removed.toLocaleString()}</span>}
             {isUnsaved?.(it) && <span className="unsv" role="img" aria-label="Not saved" title="Not saved" />}
-            {mark && <span className="nm2" style={{ color: mark.color }} title={mark.title}>{mark.letter}</span>}
+            {mark && <span className="nm2" style={{ color: mark.color }} title={mark.title}>{mark.letter ?? <i className="dot" role="img" aria-label={mark.title} style={{ background: mark.color }} />}</span>}
           </button>
         );
       })}

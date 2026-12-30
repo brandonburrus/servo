@@ -11,7 +11,7 @@ import { filesOf } from "../model/undo";
 import { Icon, Ui } from "./icons";
 import { Lines } from "./Lines";
 import { PickedBar } from "./PickedBar";
-import { type Mark, Tree, useAbove, useTree } from "./Tree";
+import { IN_IT, type Mark, Tree, useAbove, useTree } from "./Tree";
 
 const MARKS: Record<Servo.ChangeStatus, Mark> = {
   added: { letter: "A", title: "Added", color: "var(--ok)" },
@@ -20,7 +20,6 @@ const MARKS: Record<Servo.ChangeStatus, Mark> = {
   renamed: { letter: "R", title: "Renamed", color: "var(--need)" },
 } as never;
 const OTHER: Mark = { letter: "M", title: "Changed", color: "var(--need)" };
-const IN_IT: Mark = { letter: "•", title: "Changes in it", color: "var(--need)" };
 
 /** From this width on, both sides of a change have room beside each other. */
 const TWO = 860;

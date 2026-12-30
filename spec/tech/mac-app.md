@@ -378,6 +378,7 @@ How these pages work:
   A card that opens takes the text up with it, so it never covers the last line.
 - **Sending a message moves nothing**, wherever the owner has scrolled to.
 - **The view glides** as a reply grows, and does not go down line by line.
+- **A conversation opens at its end.** Nothing scrolls there, also when its messages, pictures, or diagrams come a moment later.
 - **The scroller reaches from below the title to the bottom of the window**, whatever room there is past the end. Its knob is
   8 points wide, 11 under the pointer, and never shorter than 56. It shows while the owner scrolls and while the pointer is at
   the right edge, or always when the system's setting says so.
