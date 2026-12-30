@@ -35,12 +35,13 @@ reload, when:
 - a setting is ignored, as an effort set in `extra_body` is;
 - the reasoning effort you chose with `/effort` was cleared.
 
-A new skill, agent, command, or context file reaches the model as a short message
-before your next one. The system prompt stays as it was, so the conversation
-stays in the provider's cache. The next [compaction](/reference/slash-commands/compact/)
-puts the changes in the system prompt itself. To read the prompt or such a
-message, open its step in [`/inspect`](/reference/slash-commands/inspect/). A plugin that owns
-a frontend takes effect only in the next session; use `/plugin` to turn
+A new skill, agent, command, or context file reaches the model as a short message before
+your next one. The system prompt stays as it was, so the conversation stays in the
+provider's cache. The next [compaction](/reference/slash-commands/compact/) puts the
+changes in the system prompt itself. To read the prompt or such a message, open its step
+in [`/inspect`](/reference/slash-commands/inspect/).
+
+A plugin that owns a frontend takes effect only in the next session. Use `/plugin` to turn
 plugins on and off, which needs no `/reload`.
 
 ## See also

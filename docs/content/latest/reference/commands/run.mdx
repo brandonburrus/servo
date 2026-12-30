@@ -63,7 +63,7 @@ gh issue view 7 | servo run --from acme/app#7 -
 | `-b`, `--base <ref>` | With `--worktree`, start the branch at this branch, tag, or commit instead of `HEAD`. |
 | `-W`, `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
 | `-R`, `--read-only` | Let no command write to the project. See [Keep a run from writing](#keep-a-run-from-writing). |
-| `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. It never answers for a command that needs permission. |
+| `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. See [Refused commands](#refused-commands). It never answers for a command that needs permission. |
 | `-P`, `--permissions all\|auto\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, `auto` (the default) has a [model review it](/docs/use/permissions/#have-a-model-review-commands), and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
 | `--on-ask refuse\|fail\|wait` | What to do when a command needs permission: `refuse` it and go on (the default), or `fail` the run at the first one with exit code `5`. `wait` keeps the question for you and needs `--detach`. A detached run has [another default](#questions-in-a-detached-run), and the flag then covers every kind of question. |
 | `--allow <command>`, `--deny <command>` | Add one `permissions.commands` entry for this run. Repeatable. See [Allow or deny a command for one run](#allow-or-deny-a-command-for-one-run). |
@@ -226,19 +226,23 @@ Not run: `npm publish` needs the user's permission (permission mode manual), and
 
 ## Attach files
 
-`--attach <path>` puts a file in front of the model along with the task. Servo reads the
-file's first bytes to decide what it is, so the name does not matter: a PDF called
-`photo.png` is sent as a PDF, and a text file called `scan.pdf` is refused. Audio is
-read the same way: a WAV starts with `RIFF` and `WAVE`, and an MP3 with an ID3v2 tag
-(version 2.2, 2.3, or 2.4) or an MPEG Layer III frame header.
+`--attach <path>` puts a file in front of the model along with the task. Servo reads
+the file's first bytes to decide what it is, so the name does not matter: a PDF
+called `photo.png` is sent as a PDF, and a text file called `scan.pdf` is refused.
+
+Audio is read the same way. A WAV starts with `RIFF` and `WAVE`. An MP3 starts with an
+ID3v2 tag (version 2.2, 2.3, or 2.4) or an MPEG Layer III frame header.
 
 Each file can be at most 32 MiB, and your endpoint may enforce a lower limit of its own.
 
-The `chat_completions` encoder sends a recording as an `input_audio` part with its
-format (`wav` or `mp3`) and the bytes in base64. The `generate_content` encoder sends it
-as an `inlineData` part and the `interactions` encoder as an `audio` part. The
-`messages` and `responses` encoders refuse a recording, because their APIs have no form
-for one.
+Each API gets a recording in its own form:
+
+| API | A recording is sent as |
+|---|---|
+| `chat_completions` | An `input_audio` part with its format (`wav` or `mp3`) and the bytes in base64. |
+| `generate_content` | An `inlineData` part. |
+| `interactions` | An `audio` part. |
+| `messages`, `responses` | Refused, because these APIs have no form for one. |
 
 Whether the model can listen is up to the model; a model whose `capabilities.parts`
 leaves out `audio` is refused the file before anything is sent, and one with nothing
@@ -341,13 +345,17 @@ refused something, stderr shows `warning: sandbox denied: …` and then whether
 the command is rerun; `-q` keeps the warning and drops the second line, and
 `--json` reports both as events instead. With `never`, the command is not rerun.
 
-With `always`, it is rerun once only when a narrow grant exists and every folder
-it would write lies within `permissions.approval.roots` and every host it would
-use lies within `permissions.approval.hosts`; empty lists cover nothing, and it
-never opens the network or runs unsandboxed. `--approve always` uses those
-configured bounds too. The log records `approval.requested` and
-`approval.resolved` either way. `--approve always` is refused inside a `bash`
-tool call. See
+With `always`, the command is rerun once, and only when all of these hold:
+
+- a narrow grant exists;
+- every folder it would write lies within `permissions.approval.roots`;
+- every host it would use lies within `permissions.approval.hosts`.
+
+Empty lists cover nothing, and a rerun never opens the network or runs unsandboxed.
+`--approve always` uses those configured bounds too, and is refused inside a `bash`
+tool call.
+
+The log records `approval.requested` and `approval.resolved` either way. See
 [Approve a rerun of a refused command](/docs/use/sandbox/#approve-a-rerun-of-a-refused-command).
 
 A headless run that is not detached has no owner, so it never asks a model question: the core
@@ -436,9 +444,12 @@ servo run --trust "summarize what this repository builds"
 
 stderr says that the project is trusted for this run. Trust covers the project's
 config, skills, and agent definitions as they are when the run starts, for the run
-and the agents it starts. A worktree made for them is covered while its trust files
-are the same. A file that changes during the run is not trusted. With `--detach` the trust
-lasts until the session's process ends, which can be after the run.
+and the agents it starts.
+
+- A worktree made for them is covered while its trust files are the same.
+- A file that changes during the run is not trusted.
+- With `--detach` the trust lasts until the session's process ends, which can be after
+  the run.
 
 It does not approve the project's MCP servers, which still need
 [`servo mcp approve`](/reference/commands/mcp/). Use it only for a repository whose
@@ -711,12 +722,13 @@ at once. This covers `timeout`, CI cancellation, and `docker stop` the same way
 as Ctrl-C. Closing the terminal ends the run too, unless it is
 [detached](#leave-it-running).
 
-A turn a limit stopped exits `4`, whichever plugin set the limit, and
-`servo run` says why on stderr whatever `--quiet` or `--json` asks for: an
-`Error:` line with the plugin's reason, then a `Hint:` line with its advice. For
-a [budget](/docs/use/budgets/) the hint says to raise or remove the limit under
-`budgeting.limits` and resume the session with `servo run -r`. For a `--max-*` flag it
-says to run again with a higher one.
+A turn a limit stopped exits `4`, whichever plugin set the limit. `servo run` says why
+on stderr whatever `--quiet` or `--json` asks for: an `Error:` line with the plugin's
+reason, then a `Hint:` line with its advice.
+
+- For a [budget](/docs/use/budgets/) the hint says to raise or remove the limit under
+  `budgeting.limits` and resume the session with `servo run -r`.
+- For a `--max-*` flag it says to run again with a higher one.
 
 When the session's log could not be read, the budget's `Error:` line says
 `budget cannot be checked` and the hint says to check the log or remove the
@@ -761,12 +773,14 @@ events), plus a tagged payload with `"type"`:
 {"seq":7,"ts":"2026-12-15T12:00:02.000Z","type":"turn.finished","turn_id":"turn_1","reason":"completed"}
 ```
 
-Committed events have gap-free `seq` starting at 1 and are written to
-`events.jsonl`. Transient events (`model.delta` and `tool.output`) exist only on
-the live stream and carry neither `seq` nor `ts`. `model.delta` has `req_id`
-plus whichever of `reasoning`, `text`, or `tool_call_delta` the delta carries.
-The complete vocabulary is on the
-[Servo Events reference](/reference/servo-events/).
+There are two kinds of events:
+
+- **Committed** events have gap-free `seq` starting at 1 and are written to `events.jsonl`.
+- **Transient** events (`model.delta` and `tool.output`) exist only on the live stream and
+  carry neither `seq` nor `ts`. `model.delta` has `req_id` plus whichever of `reasoning`,
+  `text`, or `tool_call_delta` the delta carries.
+
+The complete vocabulary is on the [Servo Events reference](/reference/servo-events/).
 
 A command that needed permission appears as a pair of events. `by: "policy"`
 means nobody could be asked:

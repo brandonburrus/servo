@@ -53,13 +53,14 @@ docs    http   project  ready        4      /work/app/.servo.json
 | `TOOLS` | How many tools a ready server offers, otherwise `-`. |
 | `SOURCE` | The file that defines it. |
 
-A name defined in more than one file is in effect from the file nearest the
-working directory. A `.servo.json` beats the user config, and the user config beats
-`.mcp.json`. The definitions
-that lose are listed after the one that won, as `shadowed by <file>`. A server
-that fails to start or answer is a row with its reason, not a failed command:
-`ls` still exits 0. A long reason is cut to fit its cell, and `--json` carries
-it whole.
+A name defined in more than one file is in effect from the file nearest the working
+directory. A `.servo.json` beats the user config, and the user config beats
+`.mcp.json`. The definitions that lose are listed after the one that won, as
+`shadowed by <file>`.
+
+A server that fails to start or answer is a row with its reason, not a failed
+command: `ls` still exits 0. A long reason is cut to fit its cell, and `--json`
+carries it whole.
 
 A project that is not trusted contributes no servers. `ls` says so on stderr,
 naming the project and the `servo trust grant` command that would include it. A
@@ -291,12 +292,15 @@ and lists the names that are defined.
 
 ## Agent access
 
-Under a bash tool call (`SERVO_BASH`), `servo mcp add`, `add-json`, `rm`,
-`login`, `logout`, `approve`, `enable`, and `disable` and their help pages are refused with exit 2 and left out of
-`servo mcp --help` and the root help, which offers `mcp` for listing only.
+Under a bash tool call (`SERVO_BASH`), only a person's commands are refused:
+
+| Commands | Under `SERVO_BASH` |
+|---|---|
+| `servo mcp ls`, `servo mcp tools` | Stay available. |
+| `servo mcp add`, `add-json`, `rm`, `login`, `logout`, `approve`, `enable`, `disable`, and their help pages | Refused with exit 2, and left out of `servo mcp --help` and the root help, which offers `mcp` for listing only. |
+
 Adding a server can run a program on the host outside the sandbox, approving one is
-your decision, and a login is interactive, so only a person does these. `servo mcp ls` and
-`servo mcp tools` stay available.
+your decision, and a login is interactive, so only a person does these.
 
 ## Exit codes
 

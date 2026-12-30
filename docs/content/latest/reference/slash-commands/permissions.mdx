@@ -141,11 +141,12 @@ One refused command refuses the whole line, and nothing on the line runs.
 
 ### Lines that cannot be read
 
-Some lines cannot be read ahead of time, such as `eval "$CMD"`, a command whose
-name is a variable, or `curl ... | bash`. Servo asks about those once any `ask` or
-`deny` rule exists, and always in `manual` mode. The answers are to refuse the line
-or to run it once. In `auto` mode the model is first told which part
-Servo cannot tell, and to write that part out.
+Some lines cannot be read ahead of time, such as `eval "$CMD"`, a command whose name is a
+variable, or `curl ... | bash`. Servo asks about those once any `ask` or `deny` rule
+exists, and always in `manual` mode. The answers are to refuse the line or to run it once.
+
+In `auto` mode the model is first told which part Servo cannot tell, and to write that part
+out.
 
 ## Commands that are always refused
 

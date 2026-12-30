@@ -4,14 +4,16 @@ description: "Inspect, grant, and revoke project trust for the current repositor
 order: 41
 ---
 
-`servo trust` manages the user trust decision for the current project. A trust
-identity is the canonical local project root (symlinks resolved, nearest
-ancestor with `.git`, or the canonical working directory outside a repository)
-plus a SHA-256 digest of the [files that trust covers](#what-trust-covers), so
-editing the project's config or agent definitions requires a new grant. Skills are
-trusted [by name](#skills-are-trusted-by-name).
-It is stored outside config in `$SERVO_HOME/trust.json` (`~/.servo/trust.json`
-when `SERVO_HOME` is unset).
+`servo trust` manages the user trust decision for the current project. A trust identity
+has two parts:
+
+- The canonical local project root: symlinks resolved, nearest ancestor with `.git`, or
+  the canonical working directory outside a repository.
+- A SHA-256 digest of the [files that trust covers](#what-trust-covers), so editing the
+  project's config or agent definitions requires a new grant.
+
+Skills are trusted [by name](#skills-are-trusted-by-name). The decision is stored outside
+config in `$SERVO_HOME/trust.json` (`~/.servo/trust.json` when `SERVO_HOME` is unset).
 
 ## Synopsis
 

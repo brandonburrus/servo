@@ -4,13 +4,14 @@ description: "List, read, set, unset, and edit keys in the user config file, and
 order: 50
 ---
 
-`servo config` reads and writes your user config file: `~/.servo/config.json`,
-or the path in `SERVO_CONFIG` (`SERVO_HOME` moves `~/.servo`). It validates the
-whole file before every write and says when a running `servo` picks the change
-up. It never writes a project `.servo.json`, and it reads one only with
-[`--resolved`](#values-in-force---resolved), which shows the values in force and
-what sets each one. The shared `~/.agents/servo.json` is also only read, and only
-with `--resolved`.
+`servo config` reads and writes your user config file: `~/.servo/config.json`, or
+the path in `SERVO_CONFIG` (`SERVO_HOME` moves `~/.servo`). It validates the whole
+file before every write and says when a running `servo` picks the change up.
+
+- A project `.servo.json` is never written. It is read only with
+  [`--resolved`](#values-in-force---resolved), which shows the values in force and what
+  sets each one.
+- The shared `~/.agents/servo.json` is also only read, and only with `--resolved`.
 
 ## Synopsis
 
@@ -196,12 +197,14 @@ clear. `unset <plugin>.disabled` is the same change as `servo plugin enable`.
 
 ## `servo config edit`
 
-Opens a draft copy of the file in `$VISUAL`, or in `$EDITOR` when `VISUAL` is
-unset. An empty value counts as unset, and with neither set the command exits 2.
-The editor command runs through `sh`, so a value with arguments, such as
-`code --wait`, works. The draft sits beside the config and is readable only by
-you. A config that no longer parses can still be opened and fixed, and a missing
-file opens as an empty object.
+Opens a draft copy of the file in `$VISUAL`, or in `$EDITOR` when `VISUAL` is unset.
+
+- An empty value counts as unset, and with neither set the command exits 2.
+- The editor command runs through `sh`, so a value with arguments, such as
+  `code --wait`, works.
+- The draft sits beside the config and is readable only by you.
+- A config that no longer parses can still be opened and fixed, and a missing file
+  opens as an empty object.
 
 When the editor exits:
 
@@ -298,13 +301,15 @@ servo -c model.default=openai/gpt-6.2-sol
 - It counts from the start of a session. When `servo -c ... -r` joins one that is running, it
   changes nothing there, and a warning says so.
 - It sits above the environment and below the dedicated flags (`-m`/`--model`,
-  `--bash-verbosity`, `--effort` /`--thinking`, `--approve`, `--permissions`). A `-c` of a key
-  beats the environment variable for that key: `-c model.default=...` beats
-  `SERVO_MODEL`, `-c logging.level=...` beats `SERVO_LOG_LEVEL`, and
-  `-c providers.<name>.base_url=...` beats `SERVO_BASE_URL` for the resolved
-  provider. See
-  [Layers and precedence](/reference/configuration/config-json/#layers-and-precedence)
-  .
+  `--bash-verbosity`, `--effort`/`--thinking`, `--approve`, `--permissions`). See
+  [Layers and precedence](/reference/configuration/config-json/#layers-and-precedence).
+- A `-c` of a key beats the environment variable for that key:
+
+  | This | Beats |
+  |---|---|
+  | `-c model.default=...` | `SERVO_MODEL` |
+  | `-c logging.level=...` | `SERVO_LOG_LEVEL` |
+  | `-c providers.<name>.base_url=...` | `SERVO_BASE_URL`, for the resolved provider |
 - It may set user-only keys, because it is your own command line.
 - An invalid override is a usage error that names `-c` and exits 2:
 

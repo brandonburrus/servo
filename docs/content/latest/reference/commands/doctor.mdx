@@ -41,19 +41,30 @@ Checks always run in this fixed order:
 
 | Check | What it reports |
 |---|---|
-| `install` | The [version line](/reference/commands/#options), target triple, resolved executable path, size, and whether the executable can be read. When Servo has [looked for a newer version](/reference/commands/update/#the-daily-check), also what it found and when. Doctor makes no request itself. Fails when the running executable cannot be resolved or read. JSON data has `newest_version` and `newest_version_checked_at`, each `null` when there is none. |
+| `install` | The version, target triple, and executable. See [The `install` check](#the-install-check). Fails when the running executable cannot be resolved or read. |
 | `config` | The config layers and what they resolve to. See [The `config` check](#the-config-check). An untrusted project source warns with the `servo trust grant` step. Malformed or invalid configuration fails. |
 | `plugins` | Each compiled-in plugin's id, version, enabled state, and diagnostic issues, plus plugin errors, warnings, and the registered secret store id. Validation registers contributions without starting a session or executor. Skips when configuration could not be loaded. |
 | `credentials` | Configured providers and model roles, and the key source for each role. See [The `credentials` check](#the-credentials-check). Skips when configuration failed or no providers or roles are configured. |
 | `trust` | The repository root and trust state. A trusted project passes, an untrusted project warns with the `servo trust grant` command to run in the root, and a malformed or unreadable trust store fails. Outside a Git repository, trust is skipped. |
 | `permissions` | The [permission](/docs/use/permissions/#ask-before-a-command-runs) mode a new session here starts in, and how many command and file entries apply, a project's included. See [The `permissions` check](#the-permissions-check). Skips when configuration could not be loaded. |
-| `terminal` | Read-only TTY state for stdin, stdout, and stderr; whether color is disabled by `NO_COLOR` or `TERM=dumb`; truecolor support from `COLORTERM`; and the terminal size when available. Piped output or missing capability is informational and never fails the check. Doctor does not enter raw mode or change terminal settings. |
-| `git` | `git --version` and the repository root from `git rev-parse --show-toplevel`, using bounded noninteractive probes. A working Git pass reports the version and says when the directory is not inside a repository. A missing or broken Git fails inside a repository and warns outside one; a repository that cannot be read fails. |
+| `terminal` | What the terminal can do. See [The `terminal` check](#the-terminal-check). Never fails. |
+| `git` | `git --version` and the repository root. See [The `git` check](#the-git-check). |
 | `storage` | What stored sessions take against [`session.storage.limit`](/reference/configuration/config-json/#session), the free space on their disk, and the memory that running sessions use. See [The `storage` check](#the-storage-check). Skips when configuration could not be loaded. |
-| `log` | The active diagnostic log path, current byte size (zero when the file is absent), and the next local-midnight rotation as an RFC 3339 UTC timestamp. It resolves `<servo_home>/logs/servo.log`, where `SERVO_HOME` overrides `~/.servo`. It fails only when the Servo home cannot be resolved. It never creates the directory or log file and never initializes the logger. |
+| `log` | The active diagnostic log path, its size, and its next rotation. See [The `log` check](#the-log-check). Fails only when the Servo home cannot be resolved. |
 | `automations` | Whether the [background service](/reference/built-in-plugins/automations/#the-service) of your automations is installed and runs. The check is there only while an automation is on or the service is installed. |
-| `logout` | Only on Linux with systemd, and only as a warning: logging out ends the sessions you [leave running](/docs/use/detach/#stay-running-after-you-log-out-of-linux) from this terminal. Either lingering is off for you, and the hint says to run `loginctl enable-linger`, or `KillUserProcesses` is on in `logind.conf` and Servo cannot move its sessions out of your login, and the hint says to set `KillUserProcesses=no`. There is no such row where your sessions go on or systemd does not say. JSON data has `linger` as `false` or `kill_user_processes` as `true`. |
+| `logout` | Whether logging out of Linux ends the sessions you leave running. See [The `logout` check](#the-logout-check). |
 
+### The `install` check
+
+It reports:
+
+- the [version line](/reference/commands/#options) and target triple;
+- the resolved executable path, its size, and whether it can be read;
+- what Servo found and when, if it has
+  [looked for a newer version](/reference/commands/update/#the-daily-check). Doctor makes no
+  request itself.
+
+JSON data has `newest_version` and `newest_version_checked_at`, each `null` when there is none.
 ### The `config` check
 
 It reports:
@@ -89,11 +100,54 @@ It warns when:
 - there are file entries and `sandbox.mode` is `none`, because they are then checked only in
   the words of a command
 
-It also names configured local listen and connect ports. JSON data has `mode`,
-`command_entries`, `file_entries`, `files_enforced`, `listen`, `connect`, and `reviewer`
-(`model` and `chosen_by`, or `null`). `chosen_by` is `Servo` for the
-[small model beside yours](/reference/configuration/models/#the-reviewer).
+It also names configured local listen and connect ports. JSON data has:
 
+- `mode`, `command_entries`, `file_entries`, and `files_enforced`
+- `listen` and `connect`
+- `reviewer`, which is `null` or has `model` and `chosen_by`. `chosen_by` is `Servo` for the
+  [small model beside yours](/reference/configuration/models/#the-reviewer).
+
+### The `terminal` check
+
+It reports, read-only:
+
+- the TTY state of stdin, stdout, and stderr;
+- whether color is disabled by `NO_COLOR` or `TERM=dumb`;
+- truecolor support from `COLORTERM`;
+- the terminal size when available.
+
+Piped output or missing capability is informational. Doctor does not enter raw mode or change
+terminal settings.
+
+### The `git` check
+
+It runs `git --version` and `git rev-parse --show-toplevel` as bounded noninteractive probes.
+
+| What it finds | Result |
+|---|---|
+| Git works | Passes with the version, and says when the directory is not inside a repository. |
+| Git is missing or broken | Fails inside a repository, and warns outside one. |
+| A repository that cannot be read | Fails. |
+
+### The `log` check
+
+It resolves `<servo_home>/logs/servo.log`, where `SERVO_HOME` overrides `~/.servo`, and reports
+its current byte size (zero when the file is absent) and the next local-midnight rotation as
+an RFC 3339 UTC timestamp. It never creates the directory or log file and never initializes
+the logger.
+
+### The `logout` check
+
+This check is there only on Linux with systemd, and only as a warning: logging out ends the
+sessions you [leave running](/docs/use/detach/#stay-running-after-you-log-out-of-linux) from
+this terminal.
+
+| Cause | What the hint says | JSON data |
+|---|---|---|
+| Lingering is off for you | Run `loginctl enable-linger`. | `linger` is `false` |
+| `KillUserProcesses` is on in `logind.conf`, and Servo cannot move its sessions out of your login | Set `KillUserProcesses=no`. | `kill_user_processes` is `true` |
+
+There is no such row where your sessions go on or systemd does not say.
 ### The `storage` check
 
 It warns when:
@@ -152,11 +206,11 @@ overall status, and checks in the fixed order:
 }
 ```
 
-Every check has exactly `id`, `status`, `summary`, `hint`, and `data`. `hint` is
-a string or `null`; `data` carries check-specific fields. Strings and
-collections are bounded, with collection overflow counts recorded in a sibling
-`<field>_omitted` field. Adding fields keeps schema version `1`; a breaking
-change bumps it.
+Every check has exactly `id`, `status`, `summary`, `hint`, and `data`. `hint` is a string or
+`null`; `data` carries check-specific fields.
+
+Strings and collections are bounded, with collection overflow counts recorded in a sibling
+`<field>_omitted` field. Adding fields keeps schema version `1`; a breaking change bumps it.
 
 ## Diagnostic bundle
 

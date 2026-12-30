@@ -139,12 +139,16 @@ Remove a server:
   /mcp rm linear
 </Prompt>
 
-The line is split the way a shell would split it: whitespace separates words,
-single quotes keep their contents literal, double quotes allow `\"` and `\\`,
-and a backslash outside quotes escapes the next character. Nothing is expanded.
-A flag takes its value as `--flag value` or `--flag=value` and may fall anywhere
-among the words, and `--` ends the flags so the program that follows is passed
-unchanged. There are no short flags.
+The line is split the way a shell would split it, and nothing is expanded:
+
+- Whitespace separates words.
+- Single quotes keep their contents literal.
+- Double quotes allow `\"` and `\\`.
+- A backslash outside quotes escapes the next character.
+
+A flag takes its value as `--flag value` or `--flag=value` and may fall anywhere among the
+words. `--` ends the flags, so the program that follows is passed unchanged. There are no
+short flags.
 
 No flag takes a secret value. `--env-secret`, `--header-secret`, and
 `--oauth-client-secret` name a secret that
@@ -171,11 +175,12 @@ login, and the message says so.
 ## `/mcp login <name>`
 
 Runs the OAuth flow for an `http` or `sse` server, as
-[`servo mcp login`](/reference/commands/mcp/) does. The authorization URL is
-printed as soon as there is one, so you can open it by hand if the browser does
-not, and the command waits up to five minutes for the redirect. It ends with
-`Logged in to` the server and the scopes the server granted. A stdio server has
-no login and is refused.
+[`servo mcp login`](/reference/commands/mcp/) does. A stdio server has no login and is
+refused.
+
+The authorization URL is printed as soon as there is one, so you can open it by hand if
+the browser does not. The command waits up to five minutes for the redirect. It ends with
+`Logged in to` the server and the scopes the server granted.
 
 ## `/mcp logout <name>`
 
@@ -191,9 +196,12 @@ the `/mcp` form of the fix where the command line would name a `servo mcp` one. 
 or `login` on a project's server that is not approved says to open `/mcp`, where you can
 review it.
 
-There is no `/mcp approve`. `/mcp` is a slash command a person types, not a command the
-model runs, so the `SERVO_BASH` refusals of `servo mcp add`, `rm`, `login`, `logout`,
-and `approve` do not apply to it. There is no `/mcp add-json`; use `servo mcp add-json`.
+Two commands of `servo mcp` have no counterpart here:
+
+- There is no `/mcp approve`. `/mcp` is a slash command a person types, not a command the
+  model runs, so the `SERVO_BASH` refusals of `servo mcp add`, `rm`, `login`, `logout`, and
+  `approve` do not apply to it.
+- There is no `/mcp add-json`. Use `servo mcp add-json`.
 
 ## See also
 

@@ -24,8 +24,11 @@ Without a subcommand it opens the
 script, or a `bash` call, it prints what `servo session ls` does.
 
 Where a command takes `<id>`, enough of the id to name a single session is enough.
-A command the model runs in a `bash` call is refused `search`, `resume`, `stop`, `send`, `wait`,
-`fork`, `take`, `move`, `export`, `archive`, `unarchive`, `keep`, and `rm`.
+
+A command the model runs in a `bash` call is refused these:
+
+`search`, `resume`, `stop`, `send`, `wait`, `fork`, `take`, `move`, `export`,
+`archive`, `unarchive`, `keep`, `rm`
 
 ## `servo session ls [--all] [--running] [--archived] [--unreadable] [--limit N] [--json]`
 
@@ -524,12 +527,15 @@ and the fork opens in the same subfolder of it that the source was in.
   system prompt stays as it was, so the conversation so far stays in the provider's cache.
 - `worktree_create` hooks are not asked.
 
-The fork works in the source's directory, and the command says why, when that
-directory is not in a git checkout, has no commit yet, or is in the middle of a merge
-or rebase, or when the [worktree plugin](/reference/built-in-plugins/worktree/) is off.
+The fork works in the source's directory, and the command says why, when:
+
+- that directory is not in a git checkout, or has no commit yet;
+- it is in the middle of a merge or rebase;
+- the [worktree plugin](/reference/built-in-plugins/worktree/) is off.
+
 If the source is open at the time, a note adds that both sessions edit the same files.
-Such a fork has the files that are there, whichever turn you name, and `--files turn` is
-refused.
+Such a fork has the files that are there, whichever turn you name, and `--files turn`
+is refused.
 
 If git fails to make the worktree, there is no fork: the command prints git's reason
 and exits non-zero. `--here` forks without one.
@@ -915,12 +921,14 @@ stands in `prompt`, as byte offsets with `end` not included.
 }
 ```
 
-`reasoning_tokens` is a part of `output_tokens` and is `null` when the endpoint reported none, which is not the same as zero. A failed hash check reports a failure rather than a warning. `inspect request`
-covers the built-in `chat_completions`, `messages`, `responses`, `generate_content`,
-and `interactions` encoders, so it refuses a request a
-plugin's provider encoded. `servo session inspect` loads configuration without
-requiring a configured model or key, so it can report what the build would
-assemble.
+- `reasoning_tokens` is a part of `output_tokens`. It is `null` when the endpoint
+  reported none, which is not the same as zero.
+- A failed hash check reports a failure rather than a warning.
+- `inspect request` covers the built-in `chat_completions`, `messages`, `responses`,
+  `generate_content`, and `interactions` encoders, so it refuses a request a plugin's
+  provider encoded.
+- `servo session inspect` loads configuration without requiring a configured model or
+  key, so it can report what the build would assemble.
 
 ## Related
 
