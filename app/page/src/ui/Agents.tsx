@@ -83,3 +83,24 @@ export function Agents({ at, place, isOpen, leaveWide }: { at: Conversation; pla
 
 /** How many agents work, for the tab. */
 export const liveCount = (at: Conversation) => at.agents.filter(isLive).length;
+
+/** Whether an agent waits for the owner's answer. */
+export const isAgentAsking = (waiting: Servo.Block[]) => waiting.some((it) => "agent" in it && !!it.agent);
+
+/** How many agents work, in the room over the message field, so that nothing moves when it comes and goes. */
+export function AgentsButton({ at, place }: { at: Conversation; place: Place }) {
+  useStore(at);
+  const count = liveCount(at);
+  // While it fades out it keeps its last number.
+  const last = useRef(count);
+  if (count) last.current = count;
+  return (
+    <button
+      type="button" className="glass agents" data-on={count > 0} inert={!count} title="Show the agents"
+      onClick={() => place.toTab("Agents")}
+    >
+      {isAgentAsking(at.transcript.waiting) ? <i className="dot" role="img" aria-label="Needs you" /> : <Diamond label="Working" />}
+      <b>Agents</b>{last.current}
+    </button>
+  );
+}

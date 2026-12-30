@@ -647,6 +647,9 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **`Agents`** has the tree of [`/agents`](subagents.md) with what each does and costs. One opens in
   the place of the conversation, where it can be messaged and stopped, and the toolbar shows the way
   back. An agent that ended says how, and goes on when it is written to.
+- **While agents work, `Agents` and their number stand over the right end of the message field**, whether the panel is open or not. A click
+  opens the tab. A dot in the color of what needs the owner takes the diamond's place while an agent waits for an answer. The room for
+  it is always there, so neither the conversation nor the field moves when it comes or goes.
 - **An agent is told words only.** Its field takes no files, commands, or `!`, and says so. Its model and effort stand under the field
   and can't be changed. How full its context is does not stand there, since `servo rpc` does not say it.
 - **What waits for the owner shows over every field of the session**, also while an agent is in view.

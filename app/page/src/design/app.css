@@ -196,3 +196,5 @@ span.tx.why:hover{background:none}
 .full .tls{display:none}.full .sv{--clear:12px}
 .tls{display:flex;flex:none;width:max(90px/var(--zoom) - 38px,0px);height:0;align-items:center;gap:calc(8px/var(--zoom))}
 .tls .tl{flex:none;width:calc(12px/var(--zoom));height:calc(12px/var(--zoom));position:relative;left:calc(26px/var(--zoom) - 26px)}
+/* How many agents work, over the message field */
+.agents{position:absolute;right:24px;top:-36px;display:flex!important;align-items:center;gap:7px;height:28px;padding:0 12px 0 11px!important;border-radius:14px;font-size:12.5px!important;line-height:18px!important;color:var(--dim)!important;visibility:hidden;opacity:0;transition:opacity calc(var(--t)*120ms) linear,visibility 0s calc(var(--t)*120ms)}.agents[data-on=true]{visibility:visible;opacity:1;transition-delay:0s}.agents b{color:var(--ink);font-weight:600}.dock:has(.lst.open) .agents{visibility:hidden;opacity:0}
