@@ -159,6 +159,17 @@ describe.skipIf(!SERVO)("Servo's settings", { timeout: 30_000 }, () => {
       expect(labels).toEqual(["localwork", "llama.cpp", "Third one", "own"]);
     }));
 
+  test("hosts limit the network while no mode is set, as Servo takes them", () =>
+    inWorld(async (settings, _, pages) => {
+      const at = () => rowOf(pages(), "sandbox.network.mode").control;
+      settings.set("sandbox.mode", "macos");
+      expect(at()).toMatchObject({ at: "open" });
+      settings.setHosts(["github.com"]);
+      expect(at()).toMatchObject({ at: "allowlist" });
+      settings.set("sandbox.network.mode", "open");
+      expect(at()).toMatchObject({ at: "open" });
+    }));
+
   test("the search finds settings on every page", () =>
     inWorld(async (_, __, pages) => {
       expect(found(pages(), " TOKENS ").map((it) => it.name)).toEqual(["Budgets: stop a session at"]);
