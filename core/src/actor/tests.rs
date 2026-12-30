@@ -795,6 +795,14 @@ async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
         driven(crate::child::Hosting::new(id(), 0, "/work")).dir(),
         None
     );
+
+    // A run can lose the network after the handle was made.
+    let hosting = crate::child::Hosting::new(id(), 0, "/work");
+    let offline = Arc::clone(&hosting.place().offline);
+    let handle = driven(hosting);
+    assert!(!handle.is_offline());
+    offline.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(handle.is_offline());
 }
 
 /// A frontend's handle reads and edits the context through the session's own

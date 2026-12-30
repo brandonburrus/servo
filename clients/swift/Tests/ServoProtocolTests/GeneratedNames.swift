@@ -496,6 +496,7 @@ let everyType: [String: any Codable.Type] = [
     "SaveMcpServer": Servo.SaveMcpServer.self,
     "SayOnPage": Servo.SayOnPage.self,
     "SearchSessions": Servo.SearchSessions.self,
+    "SecretAnswer": Servo.SecretAnswer.self,
     "SeeSession": Servo.SeeSession.self,
     "SeenPackage": Servo.SeenPackage.self,
     "SeenPackageUpdate": Servo.SeenPackageUpdate.self,

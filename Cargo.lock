@@ -3852,6 +3852,7 @@ dependencies = [
  "servo-agent-plugin-memory",
  "servo-agent-plugin-reviewer",
  "servo-agent-plugin-sandbox",
+ "servo-agent-plugin-search",
  "servo-agent-plugin-secrets",
  "servo-agent-plugin-skills",
  "servo-agent-plugin-voice",
@@ -4234,6 +4235,21 @@ dependencies = [
  "insta",
  "libc",
  "regex",
+ "serde_json",
+ "servo-agent-sdk",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "servo-agent-plugin-search"
+version = "0.25.0"
+dependencies = [
+ "async-trait",
+ "jiff 1.1.1",
+ "reqwest 0.12.28",
+ "schemars 1.2.3",
+ "serde",
  "serde_json",
  "servo-agent-sdk",
  "tempfile",

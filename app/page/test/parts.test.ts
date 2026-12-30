@@ -140,6 +140,14 @@ describe("a card", () => {
     expect(ask.question!.takesWords).toBe(false);
   });
 
+  test("a question for a secret has no field, which would show it", () => {
+    const ask = askOf(live({
+      kind: "question", call_id: "c", question: "Paste the key", question_id: "q", secret: true, one_line: true,
+    }), () => undefined)!;
+    expect(ask.question!.takesWords).toBe(false);
+    expect(ask.reasons).toEqual(["This app cannot hide what you type. Answer it in a terminal"]);
+  });
+
   const asks = (item: object, more: object = {}) =>
     askOf(live({
       kind: "permission", permission_id: "p", line: "é; git push\u202e",
