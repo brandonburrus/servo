@@ -71,6 +71,30 @@ test("each menu, the search, and the page with all sessions", async () => {
   }
 });
 
+test("the list after an @ has files and agents, one heading for each, and one lit row", async () => {
+  await open("scene=thought");
+  await click(".mdin");
+  // Rows come and go, and none may stay behind.
+  for (const typed of ["@", "s", "", "r", "e", ""]) {
+    await (typed ? page.type(typed) : page.press("Backspace"));
+    await wait(250);
+    const { heads, lit, words } = await page.run(() => {
+      const all = (css: string) => [...document.querySelectorAll<HTMLElement>(`.lst.open ${css}`)].map((it) => it.innerText.trim());
+      return { heads: all(".mh"), lit: all(".lrow.on").length, words: all(".lrow").join(" ") };
+    });
+    expect(new Set(heads).size, `headings after ${typed}`).toBe(heads.length);
+    expect(heads).toContain("Files");
+    expect(lit, `lit rows after ${typed}`).toBe(1);
+    expect(words).not.toContain("github:repo");
+  }
+  // The keys and the pointer light the same row.
+  await page.press("Down");
+  const { x, y } = (await page.run(look, ".lst.open .lrow", null, false))!;
+  await page.move({ x, y });
+  await page.move({ x: x + 6, y });
+  expect(await page.run(() => [...document.querySelectorAll(".lst .lrow")].map((it) => it.classList.contains("on")).filter(Boolean).length)).toBe(1);
+});
+
 test("each part of the side panel", async () => {
   for (const scene of ["files", "agents"]) {
     await open(`scene=${scene}`);

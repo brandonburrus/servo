@@ -12,7 +12,7 @@ import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import { Jobs } from "./jobs";
 import type { How, Name } from "./names";
-import type { Named } from "./mentions";
+import { type Named, namedOf } from "./mentions";
 import { fitting } from "./offers";
 import { FullOutput } from "./output";
 import { Pictures } from "./pictures";
@@ -1088,13 +1088,7 @@ export class Conversation extends Store {
   /** The files and agents that `typed` can be a name of, also before a session is open. */
   async findNames(typed: string): Promise<Named> {
     const open = await this.complete({ kind: "file", typed });
-    if (open) {
-      const [agents, files] = [true, false].map((is) => (open.rows ?? []).filter((it) => (it.kind === "agent") === is));
-      return {
-        files: files!.map((it) => it.value), agents: agents!.map((it) => ({ name: it.value, note: it.detail ?? "" })),
-        isReading: !!open.reading,
-      };
-    }
+    if (open) return namedOf(open);
     const agents = this.server.ask("agents.list", { cwd: this.cwd }).then((it) => it.agents, () => []);
     const { paths } = await this.server.ask("files.find", { root: this.root, text: typed });
     const under = this.cwd === this.root ? "" : `${this.cwd.slice(this.root.length + 1)}/`;

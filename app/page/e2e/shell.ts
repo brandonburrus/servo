@@ -237,7 +237,7 @@ export class Shell {
         }
         return;
       case "fonts": return { text: ["Helvetica"], code: ["Menlo"] };
-      case "open_link": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit":
+      case "open_link": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "drawn":
         this.asked.push([name, ...Object.values(args ?? {})].join(" "));
         return;
       default: throw new Error(`The shell has no ${name}`);
