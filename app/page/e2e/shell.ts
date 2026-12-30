@@ -62,6 +62,8 @@ function inPage() {
       },
       unregisterCallback: (id: number) => calls.delete(id),
       invoke: async (name: string, args: object) => {
+        // The window shows itself now, with what is in it.
+        if (name === "drawn" && !(args as { isPainted: boolean }).isPainted) Object.assign(window, { opened: document.body.innerText });
         const answer = await fetch("/invoke", { method: "POST", body: JSON.stringify({ name, args }) });
         const it = (await answer.json()) as { is?: unknown; refused?: string };
         if (it.refused !== undefined) throw it.refused;

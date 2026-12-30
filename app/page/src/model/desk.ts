@@ -96,6 +96,11 @@ export class Desk extends Store implements Listener {
     this.views = host.chromium ? new Views(host.chromium, () => this.server) : null;
   }
 
+  /** Whether there is nothing to show yet: no sessions, no first start, and no reason why. */
+  get isLoading() {
+    return !this.first && this.server.state.is !== "failed" && !(this.isRead && (this.isListed || this.problem));
+  }
+
   async start() {
     const read = async <T>(file: StoreFile, or: T): Promise<T> => {
       try {
