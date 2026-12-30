@@ -1045,6 +1045,12 @@ impl Registry {
         ));
     }
 
+    /// Keep the environment variable `name`, which holds a key of this plugin's, from the
+    /// model: out of the environment of its commands, and its value out of what they print.
+    pub fn secret_env(&mut self, name: impl Into<String>) {
+        self.contributions.secret_env.push(name.into());
+    }
+
     /// Report something a person should be told about this plugin's
     /// contributions without failing the build: a configured item it skipped, or
     /// two sources it had to choose between.
@@ -1100,6 +1106,7 @@ pub struct Contributions {
     change_sources: Vec<RegisteredChangeSource>,
     spending_sources: Vec<RegisteredSpendingSource>,
     external_commands: Vec<RegisteredExternalCommand>,
+    secret_env: Vec<String>,
     warnings: Vec<PluginWarning>,
 }
 
@@ -1134,6 +1141,7 @@ impl Contributions {
             change_sources,
             spending_sources,
             external_commands,
+            secret_env,
             warnings,
         } = registry.contributions;
         self.commands.extend(commands);
@@ -1163,6 +1171,7 @@ impl Contributions {
         self.change_sources.extend(change_sources);
         self.spending_sources.extend(spending_sources);
         self.external_commands.extend(external_commands);
+        self.secret_env.extend(secret_env);
         self.warnings.extend(warnings);
     }
 
@@ -1334,6 +1343,12 @@ impl Contributions {
     #[must_use]
     pub fn context_policies(&self) -> &[RegisteredContextPolicy] {
         &self.context_policies
+    }
+
+    /// Every environment variable that a plugin named as holding a key.
+    #[must_use]
+    pub fn secret_env(&self) -> &[String] {
+        &self.secret_env
     }
 
     /// Every external executable command a plugin registered.

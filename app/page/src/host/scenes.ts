@@ -156,13 +156,13 @@ export class SceneHost implements Host {
   async look(heard: (look: Look) => void) {
     let look: Look = { glass: false, lights: "monotone", theme: "system", ...(JSON.parse(localStorage.getItem("look") ?? "{}") as Partial<Look>) };
     addEventListener("storage", (it) => it.key === "look" && heard(JSON.parse(it.newValue!) as Look));
-    this.prefer = (change) => {
+    this.prefer = async (change) => {
       look = Object.fromEntries(Object.entries({ ...look, ...change }).filter(([, it]) => it != null)) as unknown as Look;
       localStorage.setItem("look", JSON.stringify(look));
     };
     return look;
   }
-  prefer(_: LookChange) {}
+  async prefer(_: LookChange) {}
   async fonts() {
     return { text: ["Avenir Next", "Charter", "Helvetica Neue", "Verdana"], code: ["Fira Code", "Menlo", "Monaco"] };
   }

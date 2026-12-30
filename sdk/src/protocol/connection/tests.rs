@@ -39,7 +39,7 @@ fn the_greeting_is_pinned() {
     called(
         &Hello::new(ClientKind::Surface, "0.12.0"),
         "hello",
-        json!({"protocol": 3, "version": "0.12.0", "client": "surface"}),
+        json!({"protocol": 4, "version": "0.12.0", "client": "surface"}),
     );
     shaped(
         &Welcome::new(
@@ -53,7 +53,7 @@ fn the_greeting_is_pinned() {
                 .with_slash(1),
         ),
         json!({
-            "protocol": 3,
+            "protocol": 4,
             "version": "0.12.0",
             "session_id": "s",
             "running": {"turn": true, "queued": 2, "jobs": 1, "agents": 3, "slash": 1},
@@ -761,6 +761,7 @@ fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
         PagePart::Diff {
             path: "a.rs".into(),
             diff: FileDiff::Binary,
+            file: None,
         },
     ];
     shaped(

@@ -91,7 +91,8 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   inspector, [all sessions](#all-sessions), and the page for a new session. A session that was deleted is passed over. Like the choice of a session, they stop nothing.
 - **Model, effort, and permission mode** are under the message field, at its left. Cost and how full
   the context is are at its right. Each opens its choices.
-- **A model is named without its provider**, whose logo stands beside it, or a plain server for one without a logo. Once a session has messages, the menu
+- **A model is named without its provider.** In a menu, models stand under the name of their provider, and its logo is beside that name, not
+  beside each model. Under the field it is beside the model in use. A provider without a logo has a plain server. Once a session has messages, the menu
   says for each other model what reading the conversation again costs, once. A provider's name is beside the model
   only when two usable models read the same.
 - **These menus are Servo's own**, with an icon that is on the line of each name and says something, such as the bars of an effort. The arrows, `Return`, and `Esc`
@@ -121,6 +122,9 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   of `Needs you`, [all sessions](#all-sessions), the search, the menu bar, and notifications. One that the owner
   continues in the app is shown from then on. A session whose [source](rpc.md#about-sessions) is `run`, or that has none, counts as the terminal's.
 - **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
+- **The `+` at the top opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
+  The `+` of a workspace starts a session there at once.
+- **A double click on a session's name changes it in place**, here and in the toolbar, with `Return` and `Esc` as above. The first click opens the session at once.
 - **`Needs you` is first**, with every shown session that waits for the owner, whatever its workspace and however the rest is
   grouped. The one that waits longest is on top. A row has its workspace's icon and the line of what it asks. The session is
   only there meanwhile, and goes back to its place once it is answered. A filter does not hide it. Without such a session the
@@ -231,7 +235,7 @@ empty folder of its own under `~/.servo/app/chats/`, without Git, which Servo ma
 and is in [search](#search-everything) too.
 
 - **It asks for three things**, each with a default, so `Return` is enough: the name, which starts as the
-  chat's title; the folder, which starts as that name in the folder last used for a project, or `~/Projects`; and
+  chat's title; the folder, which starts as that name in the folder last used for a project, or `~/Projects`, or beside the workspace in view when there is neither; and
   `Set up git`, which is on.
 - **The chat goes on in the new project** with its whole conversation, and the files that it made. Its row
   moves from `Chats` to the new workspace, and the panel opens on its files.
@@ -240,9 +244,9 @@ and is in [search](#search-everything) too.
 
 ### A new project
 
-`New project…` stands in the menu that picks a workspace, below those there are. It asks for the same three things as a
+`New project…` (`⇧⌘N`) stands in the menu of the `+` over the sidebar, in the one that picks a workspace, below those there are, in [search](#search-everything), and in the menu `File`. It opens a dialog, which asks for the same three things as a
 chat that becomes a project, with the same defaults, and the name is empty. The folder is new and stays empty, and the
-session that is being written starts there. [`workspaces.create`](rpc.md#about-workspaces) makes it.
+session that is being written starts there, or else a new one opens. [`workspaces.create`](rpc.md#about-workspaces) makes it.
 
 ### The light of the message field
 
@@ -292,10 +296,14 @@ opens the session there. `Return` never takes a result of what stood in the fiel
   those of macOS.
 - **The app's icon is `docs/brand/servo.icon`**, which the project uses from there, so there is one of it.
 - **The title bar has no ground of its own**: no band and no line. The conversation fades out below it.
+- **`⌘+` and `⌘-` zoom every window as a browser does**, from 75% to 200%, and `⌘0` goes back. `⌘=` zooms in too. The
+  app remembers it. The window's own buttons keep their size, so what is beside them stays clear of them at any zoom.
 - **Everything answers the pointer.** What can be clicked has the hand and a hover state, text and the message field have the text cursor, and an
   edge that can be dragged has the arrows for it. What cannot be used now has the plain arrow.
-- **Menus have an icon for each entry**, and a model has the logo of its provider, in the menu, under the field, and
-  in the settings.
+- **Menus have an icon for each entry**, except for models, whose provider has its logo where it is named.
+- **One row of a menu is lit**, the one that the mouse or the keyboard came to last.
+- **Nested corners have one center.** The outer radius is the inner one and the gap between them. macOS rounds a window with a toolbar by 26, so Servo's
+  windows have an empty one, and the sidebar and the panel, 8 inside them, have 18. In full screen it is gone. A menu has 16, and its rows, 6 inside it, have 10.
 - **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order
   (`⌃⌥⇧⌘`) and without `+`: `⌘K`, `⇧⌘Z`, `⌥⌘Esc`. Menus, hints, settings, and the
   quick window draw them that way, never `Cmd+K` or `Shift+Command+K`.
@@ -579,11 +587,13 @@ shown, the oldest first, with `1 of 3` when more wait.
   goes back, and so does the same button.
 - **`Changes`** has the views of [`/diff`](visibility.md): the last turn, uncommitted, the session,
   and the branch. The changed files stand in a tree, each with a mark for
-  new, changed, or deleted, and beside it are the changes of the chosen one, in one column or two, colored, with the name of each part of the file, and pictures side by side. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
+  new, changed, or deleted, and beside it is the chosen one with its changes, in one column or two, colored, with the name of each part of the file, and pictures side by side. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
   lines, and comments on them or attaches them. The comments go to the field as they do in the terminal, each as a mention such as `@limit.rs:24`.
   What reviewers of the branch's pull request wrote stands under its line too, with `Ask to fix`. A menu goes back
   to an earlier state with [`Undo`](#undo). An agent that works in its own worktree has its changes in the same menu
   of views. The app edits no file itself.
+- **Unchanged lines are folded**, wherever the app draws a change that it has the whole file of, such as in `Changes` and in [`Undo`](#undo). Three stay before and after each change, and
+  a row stands for the others with their number and the function that follows. A click shows 20 more beside the change, and a button shows the whole file.
 - **`Files`** has the workspace's files, with an icon for each kind. A click shows one with its
   colors, to read only. Files that Git ignores are dimmed, and [those that Servo never
   reads](terminal-attachments.md#which-paths-may-be-read) are listed and cannot be opened.
@@ -685,6 +695,13 @@ once, in open sessions too, and after its turn in one that works. One that waits
 refuses goes back to what it was, with the reason below it.
 
 What is on the pages below comes with the part of the app that it is about, so a setting without an effect is never shown.
+
+- **The window has the same ground as the main one**, glass included. How solid they are goes from 0, where the desktop
+  shows through nearly unchanged, to 100. The blur goes away together with the ground, but the
+  settings keep theirs, since the text of the main window would show through them.
+- **Amounts and sizes are typed**, as in `$25`, `2.5m`, or 16 points. An empty limit means none.
+- **Every menu of models has all that a provider offers**, the newest first, with a line that opens the rest and a
+  search over all of them. The themes are shown as small windows in the app's own colors.
 
 The pages:
 

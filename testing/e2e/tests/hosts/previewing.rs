@@ -65,7 +65,8 @@ fn a_saved_session_is_read_from_the_list_and_a_message_starts_it() {
     terminal.wait_until_ready();
     terminal.wait_for("A second one.");
     terminal.wait_for("/model");
-    assert_eq!(home.hosts()[0].surfaces, 1);
+    // The host counts who is there each time it looks, which can be after the screen is ready.
+    eventually("it is counted", || home.hosts()[0].surfaces == 1);
     drop(terminal);
     home.stop_all();
 }

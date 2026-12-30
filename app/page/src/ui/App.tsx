@@ -8,12 +8,16 @@ import { Hall } from "./Hall";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Loading } from "./Loading";
 import { ManageSheet } from "./ManageSheet";
+import { isNaming, NameField } from "./NameField";
+import { NewMenu } from "./NewMenu";
+import { ProjectSheet } from "./ProjectSheet";
 import { Palette } from "./Palette";
 import { Panel } from "./Panel";
 import { flash } from "./Parts";
 import { OpenLink } from "./Rich";
 import { Session } from "./Session";
 import { Lights, Sidebar } from "./Sidebar";
+import { useZoomKey } from "./zoom";
 import { StartPage } from "./Start";
 import { places, slip } from "./slip";
 import { UndoDialog } from "./UndoDialog";
@@ -46,6 +50,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   };
   // The panel belongs to a conversation. It can open by itself, so what it moves is measured before it is drawn.
   const at = useSyncExternalStore(place.subscribe, () => place.conversation);
+  const project = useSyncExternalStore(place.subscribe, () => place.project);
   const hasPanel = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at?.isPanelOpen);
   const [isWide, setWide] = useState(false);
   const drawn = useRef({ at, hasPanel });
@@ -79,7 +84,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   useEffect(() => {
     const leave = () => void desk.leave().finally(() => desk.host.quit());
     const acts: Record<string, () => void> = {
-      new: () => place.newHere(), folder: () => void place.chooseFolder(), back: () => place.move(-1),
+      new: () => place.newHere(), project: () => place.projects(true), folder: () => void place.chooseFolder(), back: () => place.move(-1),
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
       stop: () => place.conversation?.stop(), sidebar: () => shut((it) => !it), panel: () => panelIs(!place.conversation?.isPanelOpen),
       changes: () => panelIs(true),
@@ -104,9 +109,10 @@ export function App({ desk, place, looks, shellAnswered }: {
         const at = document.activeElement;
         if (at?.matches(".mdin")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
         else document.execCommand(name);
-      } else acts[name]?.();
+      } else if (!looks.zoom(name)) acts[name]?.();
     });
-  }, [desk, place]);
+  }, [desk, place, looks]);
+  useZoomKey(looks);
 
   useEffect(() => {
     // Before the message field, where Escape stops the turn.
@@ -165,6 +171,7 @@ export function App({ desk, place, looks, shellAnswered }: {
         </div>
         {isFinding && !isStarting && !isLoading && <Palette place={place} acts={menu.current} close={() => setFinding(false)} />}
         <ManageSheet desk={desk} />
+        {project && <ProjectSheet project={project} close={() => place.projects(false)} />}
         {at && <UndoDialog key={keyOf(at)} at={at} />}
         {quits && <Quit working={quits} desk={desk} close={() => setQuits(null)} />}
       </div>
@@ -219,17 +226,20 @@ function Header({ desk, place, hasSide, show, showPanel }: {
 }) {
   const at = place.conversation;
   const { hall } = place;
+  const [isNewOpen, setNew] = useState(false);
   return (
     <header
       data-tauri-drag-region
-      style={{ position: "absolute", top: 0, left: 0, right: 0, height: 60, boxSizing: "border-box", padding: "0 14px", display: "flex", alignItems: "center", gap: 8 }}
+      style={{ position: "absolute", top: 0, left: 0, right: 0, height: "var(--strip)", boxSizing: "border-box", padding: "0 14px", display: "flex", alignItems: "center", gap: 8 }}
     >
       <span className={hasSide ? "narrow" : ""} style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ marginLeft: 12, display: "flex" }}><Lights margin={6} /></span>
         <span className="glass cap hist">
           <button type="button" className="ib" aria-label="Show the sidebar" title="Show the sidebar" onClick={show}><Icon of="SIDE" /></button>
-          <button type="button" className="ib" aria-label="New session" title="New session  ⌘N" onClick={() => place.newHere()}><Icon of="PLUS" /></button>
+          <button type="button" className="ib" aria-label="New" title="New session or project" aria-haspopup="menu" aria-expanded={isNewOpen} onClick={() => setNew(!isNewOpen)}><Icon of="PLUS" /></button>
         </span>
+        {isNewOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setNew(false)} />}
+        <NewMenu place={place} isOpen={isNewOpen} close={() => setNew(false)} className="tl2" style={{ top: 54, left: 82 }} />
       </span>
       {(at || hall) && (
         <>
@@ -254,6 +264,9 @@ function Header({ desk, place, hasSide, show, showPanel }: {
 
 function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["conversation"]>; place: Place }) {
   useStore(at);
+  const manage = useStore(desk.manage);
+  const id = at.isBlank ? null : at.session;
+  const renames = id !== null && manage.renames?.id === id && manage.renames.at === "title";
   const space = desk.space(at.root);
   const name = at.title ?? "New session";
   return (
@@ -263,8 +276,24 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
         <button type="button" className="crumb hide-s" title={`All sessions of ${space.name}`} style={{ whiteSpace: "nowrap" }} onClick={() => place.openAll(at.root)}>
           {desk.nameOf(at.root)}
         </button>
-        <span className="hide-s" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
-        <h1 className="cut" title={name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{name}</h1>
+        <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
+        {renames ? (
+          <span style={{ position: "relative", display: "flex", width: 280, minWidth: 0 }}>
+            <NameField name={name} label="Name of the session" done={(next) => {
+              const isByKey = isNaming();
+              void manage.renamed(id!, next);
+              // Return and Escape go back to the message. A click went where it wanted.
+              if (isByKey) requestAnimationFrame(() => place.toField());
+            }} />
+          </span>
+        ) : (
+          <h1
+            className="cut" title={id ? `${name}\nDouble-click to rename` : name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}
+            {...(id ? { onDoubleClick: () => manage.rename(id, "title") } : {})}
+          >
+            {name}
+          </h1>
+        )}
       </nav>
       {at.branch && (
         <span className="glass br" title={`The branch it works on: ${at.branch}`} aria-label={`Branch ${at.branch}`}>
@@ -284,7 +313,7 @@ function HallTrail({ desk, hall }: { desk: Desk; hall: NonNullable<Place["hall"]
       {root && (
         <>
           <button type="button" className="crumb hide-s" title="Show every workspace" style={{ whiteSpace: "nowrap" }} onClick={() => hall.set({ root: null })}>{all}</button>
-          <span className="hide-s" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
+          <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
         </>
       )}
       <h1 className="cut" style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{root ? desk.space(root).name : all}</h1>

@@ -31,7 +31,7 @@ use servo_agent_core::connection::{Attendance, Listener, Server, socket_path};
 use servo_agent_core::host::{
     HostFile, HostFiles, HostRecord, HostState, ProgramCopies, ProgramCopy,
 };
-use servo_agent_core::{NotifyDetached, SessionStore};
+use servo_agent_core::{NotifyDetached, SessionStore, Sources};
 use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL, SurfaceEnv};
 use servo_agent_sdk::redaction::PatternRedactor;
 use servo_agent_sdk::signals::SignalWatcher;
@@ -237,6 +237,15 @@ fn prepare() {
     servo_agent_core::read_path_ahead();
     if let Ok(folder) = std::env::current_dir() {
         servo_agent_plugin_context_files::look_ahead(&folder);
+    }
+    if cfg!(target_os = "macos")
+        && let Ok(sources) = Sources::from_process()
+    {
+        servo_agent_plugin_sandbox::follow_ahead(
+            servo_agent_sdk::home_dir(),
+            sessions::home_in(&sources).ok(),
+            sources.user_config,
+        );
     }
 }
 

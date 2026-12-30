@@ -156,7 +156,7 @@ function Choose({ name, label, icon, isSet = false, isOpen, flip, clear, options
       {isOpen && <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed" }} onClick={flip} />}
       <span
         {...keys} className={`glass pop tl2 scroll ${isOpen ? "on" : ""}`} role="group" aria-label={name} inert={!isOpen}
-        style={{ position: "absolute", top: 38, left: 0, width: 196, maxHeight: "60vh", overflowY: "auto", borderRadius: 14, padding: 6, zIndex: 5, boxSizing: "border-box", outline: "none" }}
+        style={{ position: "absolute", top: 38, left: 0, width: 196, maxHeight: "60vh", overflowY: "auto", borderRadius: 16, padding: 6, zIndex: 5, boxSizing: "border-box", outline: "none" }}
       >
         {options.map((it, n) => (
           <button key={n} type="button" className="opt" aria-pressed={it.isOn} onClick={() => { flip(); it.pick(); }}>
@@ -225,15 +225,16 @@ function Card(it: RowProps) {
     setAnswered(true);
     void desk.manage.answer(item.id, quick[choice]);
   };
+  const end = <><span className="num">{ago(item.used)}</span><Check {...it} /></>;
   return (
     <article ref={own} className={`hcd ${it.isPicked ? "on" : ""}`} aria-label={item.name}>
       <button type="button" className="hop" aria-label={`Open ${item.name}`} onClick={open} onContextMenu={it.menu} />
-      <div className="hct">
-        {it.showsSpace && <Where item={item} desk={desk} size={14} />}
-        <span style={{ flex: 1 }} /><span className="num">{ago(item.used)}</span><Check {...it} />
+      {it.showsSpace && <div className="hct"><Where item={item} desk={desk} size={14} /><span style={{ flex: 1 }} />{end}</div>}
+      <div className="hcn">
+        {rename ? <div style={{ position: "relative", display: "flex", flex: 1 }}><NameField name={item.name} label="Name of the session" done={rename} /></div>
+        : <h4 className="cut">{item.name}</h4>}
+        {!it.showsSpace && <div className="hct">{end}</div>}
       </div>
-      {rename ? <div style={{ position: "relative", display: "flex" }}><NameField name={item.name} label="Name of the session" done={rename} /></div>
-      : <h4 className="cut">{item.name}</h4>}
       <div className="hcs" style={{ color: needs ? "var(--need)" : "inherit" }}><span className="st">{item.mark && MARKS[item.mark][0]}</span><span className="cut" title={about.state}>{about.state}</span></div>
       {about.command && <code className={`cmd ${quick ? "all" : "clamp"}`}>{about.command}</code>}
       {about.text && <p className="hcp">{spelled(about.text)}</p>}

@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { type Look, Looks, faceOf, rootOf, solidOf } from "../src/model/look";
-import { type Page, type Row, amount, found, pagesOf, since, spent } from "../src/model/pages";
+import { type Look, type LookChange, Looks, faceOf, rootOf, solidOf } from "../src/model/look";
+import { choicesOf, linesOf, usable } from "../src/model/listing";
+import { type Page, type Row, amount, found, numberIn, pagesOf, since, spent } from "../src/model/pages";
 import { Settings } from "../src/model/settings";
 import { NodeHost, SERVO, World, until } from "./world";
 
@@ -25,18 +26,82 @@ describe("how the app looks", () => {
 
   test("a change shows at once, and null takes it back", async () => {
     const kept: unknown[] = [];
-    const host = { look: async () => LOOK, prefer: (it: unknown) => kept.push(it) };
+    const host = { look: async () => LOOK, prefer: async (it: unknown) => void kept.push(it) };
     const looks = new Looks(host as never);
     await looks.start();
     looks.set({ font: "Charter" });
     expect(looks.now.font).toBe("Charter");
     looks.set({ font: null });
     expect(looks.now).toEqual(LOOK);
+    await until("both are kept", () => kept.length === 2);
     expect(kept).toEqual([{ font: "Charter" }, { font: null }]);
   });
 });
 
+describe("the zoom", () => {
+  test("goes one step at a time, stops at its ends, and is forgotten at its own size", async () => {
+    const looks = new Looks({ look: async () => LOOK, prefer: async () => {} } as never);
+    await looks.start();
+    const after = (...names: string[]) => (names.forEach((it) => looks.zoom(it)), looks.now.zoom);
+    expect([after("zoom-in"), after("zoom-in"), after("zoom-out", "zoom-out")]).toEqual([1.1, 1.25, undefined]);
+    expect(after(...Array<string>(20).fill("zoom-out"))).toBe(0.75);
+    expect(after(...Array<string>(20).fill("zoom-in"))).toBe(2);
+    expect(rootOf(looks.now, false).style["--zoom"]).toBe(2);
+    expect(after("zoom-none")).toBeUndefined();
+    expect([looks.zoom("back"), looks.now]).toEqual([false, LOOK]);
+  });
+});
+
+describe("a slider", () => {
+  test("doesn't jump back when its older values return from the shell", async () => {
+    let heard: (look: Look) => void = () => {};
+    const kept: { it: LookChange; done: () => void }[] = [];
+    const host = {
+      look: async (to: typeof heard) => ((heard = to), LOOK),
+      prefer: (it: LookChange) => new Promise<void>((done) => kept.push({ it, done })),
+    };
+    const looks = new Looks(host as never);
+    await looks.start();
+    for (const solid of [70, 60, 50]) looks.set({ solid });
+    expect(kept.map((it) => it.it)).toEqual([{ solid: 70 }]);
+    heard({ ...LOOK, solid: 70, lights: "none" });
+    expect([looks.now.solid, looks.now.lights]).toEqual([50, "none"]);
+    kept[0]!.done();
+    await until("the last one is sent", () => kept.length === 2);
+    expect(kept[1]!.it).toEqual({ solid: 50 });
+    kept[1]!.done();
+  });
+});
+
+describe("a menu of models", () => {
+  const model = (id: string, more = {}) => ({ id, ...more });
+  const listed = { is: "listed" as const };
+  const all = [
+    { name: "a", state: listed, models: [model("one", { featured: true }), model("two"), model("three")] },
+    { name: "b", state: listed, models: [model("new", { featured: true }), ...["w", "x", "y", "z"].map((it) => model(it)), model("bare", { unusable: "no_tools" })] },
+  ];
+  const choices = choicesOf(all as never, "b/x", (it) => it.name.toUpperCase());
+  const shown = (words: string, open: string[] = []) =>
+    linesOf(choices, words, new Set(open)).map((it) => ("more" in it ? `${it.more} more of ${it.of}` : `${it.group ?? ""}:${it.it.id}`));
+
+  test("shows the newest of a long list and the chosen one, with a line for the rest", () => {
+    expect(shown("")).toEqual(["A:a/one", ":a/two", ":a/three", "B:b/new", ":b/x", "3 more of B"]);
+    expect(shown("", ["B"]).slice(3)).toEqual(["B:b/new", ":b/w", ":b/x", ":b/y", ":b/z"]);
+    expect(usable(all[1] as never)).toHaveLength(5);
+  });
+  test("finds every model by its name and its provider's", () => {
+    expect(shown("Z")).toEqual(["B:b/z"]);
+    expect(shown("a t")).toEqual(["A:a/two", ":a/three"]);
+    expect(shown("bare")).toEqual([]);
+  });
+});
+
 describe("budgets", () => {
+  test("a number is read as people write it", () => {
+    expect(["$25", "12.50", "1,500", "2.5m", "200k", "1 million", "16 pt", ".5"].map(numberIn))
+      .toEqual([25, 12.5, 1500, 2_500_000, 200_000, 1_000_000, 16, 0.5]);
+    expect(["", "lots", "1.2.3", "-5"].map(numberIn)).toEqual([null, null, null, null]);
+  });
   test("days, weeks from Monday, and months are those of UTC", () => {
     expect(since(new Date("2026-12-27T23:59:00Z"))).toEqual({ day: "2026-12-27", week: "2026-12-21", month: "2026-12-01" });
     expect(since(new Date("2026-12-28T00:00:00Z")).week).toBe("2026-12-28");
@@ -75,8 +140,8 @@ describe.skipIf(!SERVO)("Servo's settings", { timeout: 30_000 }, () => {
       mode.set("manual");
       expect(rowOf(pages(), "permissions.mode").control).toMatchObject({ at: "manual" });
       const cost = rowOf(pages(), "budgeting.limits.cost").control!;
-      if (cost.is !== "menu") throw new Error("not a menu");
-      cost.set("25");
+      if (cost.is !== "number") throw new Error("not a number");
+      cost.set(25);
       settings.setApp("bash_verbosity", "output");
       await settings.read();
       expect(configOf(world)).toMatchObject({
@@ -85,7 +150,7 @@ describe.skipIf(!SERVO)("Servo's settings", { timeout: 30_000 }, () => {
       });
       expect(rowOf(pages(), "app.bash_verbosity").control).toMatchObject({ at: "output" });
       const again = rowOf(pages(), "budgeting.limits.cost").control!;
-      if (again.is === "menu") again.set("none");
+      if (again.is === "number") again.set(null);
       await settings.read();
       expect(configOf(world).budgeting?.limits?.cost).toBeUndefined();
     }));
@@ -139,7 +204,7 @@ describe.skipIf(!SERVO)("Servo's settings", { timeout: 30_000 }, () => {
       } as never;
       const row = rowOf(pages(), "model.permissions");
       if (row.control?.is !== "menu") throw new Error("not a menu");
-      expect(row.control.choices.map((it) => [it.name, it.head])).toEqual([
+      expect(row.control.choices.map((it) => [it.name, it.group])).toEqual([
         ["Chosen by Servo", undefined], ["Small", "Anthropic"], ["Jev 1.16", "TypeSafe"],
       ]);
       expect(row.help).toMatch(/^Now Small\. .*gives its reason\. They are sent to Anthropic/);

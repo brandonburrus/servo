@@ -1,3 +1,4 @@
+import { isNaming } from "./NameField";
 import type * as Servo from "servo-protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { commandOffers, commandsSource, drawingOf, valuesSource } from "../model/commands";
@@ -291,7 +292,10 @@ function Box({ at, desk, place, offers, isAsking }: {
   // It was typed already when `change` ran, so this is for what came from elsewhere.
   useLayoutEffect(() => finder.got(draft), [draft]);
 
-  useEffect(() => field.current?.focus(), [at, place.fieldCalls]);
+  useEffect(() => {
+    // The second press of a double click may already have begun a new name.
+    if (!isNaming()) field.current?.focus();
+  }, [at, place.fieldCalls]);
   useEffect(() => {
     at.putsNames = (names) => field.current!.insert(names);
     const stop = desk.host.drops((paths) => at.attach(paths.map((path) => ({ path }))), setOver);

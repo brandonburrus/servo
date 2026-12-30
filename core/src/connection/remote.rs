@@ -1105,13 +1105,14 @@ impl SessionDriver for RemoteSession {
         }
     }
 
-    async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {
+    async fn file_changes(&self, set: &ChangeSet, file: usize, around: u32) -> Result<FileDiff> {
         let Some(set) = set.only(file) else {
             return Err(Error::Invalid(
                 "there is no such file in the set".to_owned(),
             ));
         };
-        self.call(ReadFileChanges::new(set)).await
+        self.call(ReadFileChanges::new(set).with_around(around))
+            .await
     }
 
     async fn system_prompt(&self) -> Result<PromptReport> {

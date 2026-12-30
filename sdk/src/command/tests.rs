@@ -193,11 +193,14 @@ fn a_command_is_visible_without_an_owner_unless_it_asks_for_one() {
 #[tokio::test]
 async fn a_command_without_a_question_host_is_refused() {
     let io = CommandIo::new(Capture::default(), Capture::default());
-    let error = io
+    let asked = io
         .ask_question(&QuestionRequest::new("Which file?"))
         .await
-        .expect_err("no owner can answer");
-    assert!(error.to_string().contains("no user"));
+        .expect("it can be put");
+    let Asked::Nobody(why) = asked else {
+        panic!("nobody is there: {asked:?}");
+    };
+    assert!(why.contains("no user"));
 }
 
 #[test]

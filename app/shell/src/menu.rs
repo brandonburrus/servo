@@ -59,6 +59,7 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
         .build()?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&item("new", "New Session", Some("Cmd+N"))?)
+        .item(&item("project", "New Project…", Some("Cmd+Shift+N"))?)
         .item(&item("folder", "Open Folder…", Some("Cmd+O"))?)
         .separator()
         .item(&item("search", "Search…", Some("Cmd+K"))?)
@@ -92,6 +93,11 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
         .separator()
         .item(&glass)
         .item(&lit.build()?)
+        .separator()
+        .item(&item("zoom-none", "Actual Size", Some("Cmd+0"))?)
+        // This is the sign itself, on whichever key a keyboard has it. The page hears `Cmd+=`.
+        .item(&item("zoom-in", "Zoom In", Some("Cmd+NumpadAdd"))?)
+        .item(&item("zoom-out", "Zoom Out", Some("Cmd+-"))?)
         .separator()
         .fullscreen()
         .build()?;
@@ -140,10 +146,10 @@ fn tell(app: &AppHandle, name: &str) {
     let in_settings = app
         .get_webview_window(SETTINGS)
         .is_some_and(|it| it.is_focused().unwrap_or(false));
-    let steps = ["undo", "redo"].contains(&name);
+    let both = ["undo", "redo"].contains(&name) || name.starts_with("zoom-");
     // A hidden window still hears it, and the ones that show something need it.
     let shows = ["new", "folder", "search", "sessions", "card", "quit"].contains(&name);
-    if in_settings && steps {
+    if in_settings && both {
         let _ = app.emit_to(SETTINGS, "picked", name);
         return;
     }

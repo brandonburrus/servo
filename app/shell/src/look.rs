@@ -3,7 +3,9 @@
 
 use crate::{commands::keep, menu::Marks};
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSVisualEffectView};
+use objc2_app_kit::{
+    NSApplication, NSToolbar, NSVisualEffectView, NSWindowStyleMask, NSWindowToolbarStyle,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::sync::Mutex;
@@ -14,15 +16,27 @@ use tauri::{
 };
 use tauri_plugin_liquid_glass::{LiquidGlassConfig, LiquidGlassExt};
 
-/// Where the canvas has the first window button, from the edges of the window to its middle.
-const BUTTONS: LogicalPosition<f64> = LogicalPosition { x: 25.0, y: 32.0 };
+/// Where the canvas has the first window button: 32 from the left edge of the window to its middle, and 30
+/// from the top. Tauri measures from elsewhere, and a toolbar moves that by 24 (measured on macOS 26.6).
+const BUTTONS: LogicalPosition<f64> = LogicalPosition { x: 25.0, y: 56.0 };
 
 /// How strong the blur under the glass is: halfway between none and all of it, as the owner chose.
 const UNDER_GLASS: f64 = 0.5;
 
+/// How solid a window is by itself, in percent, with glass and without. The page has the same.
+const SOLID: (f64, f64) = (45.0, 80.0);
+
+/// What stays of the blur at 0, since macOS gives clicks on nothing to what is behind.
+const LEAST_BLUR: f64 = 0.06;
+
+/// How far the windows can be zoomed. The page has the steps between.
+const ZOOM: (f64, f64) = (0.75, 2.0);
+
 /// The names of the windows.
 pub const MAIN: &str = "main";
 pub const SETTINGS: &str = "settings";
+const TITLE: &str = "Servo";
+const SETTINGS_TITLE: &str = "Settings";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -81,11 +95,62 @@ impl Look {
         });
     }
 
-    pub fn show(&self, window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
-        let (effect, strength) = if self.glass {
-            (Effect::HudWindow, UNDER_GLASS)
+    /// How strong the blur is by itself, and how solid the window then is.
+    fn usual(&self) -> (f64, f64) {
+        if self.glass {
+            (UNDER_GLASS, SOLID.0)
         } else {
-            (Effect::UnderWindowBackground, 1.0)
+            (1.0, SOLID.1)
+        }
+    }
+
+    /// How strong the blur is. It goes away with the ground that the owner takes from the window.
+    fn blur(&self) -> f64 {
+        let (all, usual) = self.usual();
+        let solid = self.page.get("solid").and_then(Value::as_f64);
+        (all * (solid.unwrap_or(usual) / usual).min(1.0)).max(LEAST_BLUR)
+    }
+
+    /// How large everything in a window is, beside what it is by itself.
+    fn zoom(&self) -> f64 {
+        let zoom = self.page.get("zoom").and_then(Value::as_f64);
+        zoom.unwrap_or(1.0).clamp(ZOOM.0, ZOOM.1)
+    }
+
+    /// Zoom the page of a window as a browser does. It stays readable without it.
+    pub fn scale(&self, window: &WebviewWindow) {
+        if let Err(error) = window.set_zoom(self.zoom()) {
+            eprintln!("The window has no zoom: {error}");
+        }
+    }
+
+    /// Give the blur of every window its strength, which Tauri has no way to say. The settings keep all
+    /// of theirs, since they stand over the main window, whose text would show through.
+    fn fade(&self, app: &AppHandle) -> tauri::Result<()> {
+        let (strength, usual) = (self.blur(), self.usual().0);
+        app.run_on_main_thread(move || {
+            let Some(main) = MainThreadMarker::new() else {
+                return;
+            };
+            for window in NSApplication::sharedApplication(main).windows() {
+                let strength = match window.title().to_string() == SETTINGS_TITLE {
+                    true => usual,
+                    false => strength,
+                };
+                for view in window.contentView().iter().flat_map(|it| it.subviews()) {
+                    if let Ok(blur) = view.downcast::<NSVisualEffectView>() {
+                        blur.setAlphaValue(strength);
+                    }
+                }
+            }
+        })
+    }
+
+    pub fn show(&self, window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
+        let effect = if self.glass {
+            Effect::HudWindow
+        } else {
+            Effect::UnderWindowBackground
         };
         let blur = EffectsBuilder::new()
             .effect(effect)
@@ -101,21 +166,43 @@ impl Look {
         // Each layer goes under all that are there, so this one is under the glass, which blurs too
         // little by itself.
         window.set_effects(blur)?;
-        // Tauri has no strength for a blur, and adds its view on the main thread, before this runs.
-        window.run_on_main_thread(move || {
-            let Some(main) = MainThreadMarker::new() else {
-                return;
-            };
-            for window in NSApplication::sharedApplication(main).windows() {
-                for view in window.contentView().iter().flat_map(|it| it.subviews()) {
-                    if let Ok(blur) = view.downcast::<NSVisualEffectView>() {
-                        blur.setAlphaValue(strength);
-                    }
-                }
-            }
-        })?;
+        // Tauri adds the blur's view on the main thread, before this runs.
+        self.fade(window.app_handle())?;
         Ok(())
     }
+}
+
+/// Give the windows the rounder corner that macOS 26 has for one with a toolbar, 26 instead of 16, so that
+/// it has one center with those of the sidebar in it. The toolbar is empty, and gone in full screen, where
+/// macOS would draw it over the page.
+pub fn corners(app: &AppHandle) -> tauri::Result<()> {
+    app.run_on_main_thread(|| {
+        let Some(main) = MainThreadMarker::new() else {
+            return;
+        };
+        for window in NSApplication::sharedApplication(main).windows() {
+            // The dialogs of macOS stay as they are.
+            if ![TITLE, SETTINGS_TITLE].contains(&window.title().to_string().as_str()) {
+                continue;
+            }
+            let shows = !window.styleMask().contains(NSWindowStyleMask::FullScreen);
+            match window.toolbar() {
+                Some(bar) if bar.isVisible() == shows => continue,
+                Some(bar) => bar.setVisible(shows),
+                None => {
+                    window.setToolbarStyle(NSWindowToolbarStyle::Unified);
+                    window.setToolbar(Some(&NSToolbar::new(main)));
+                }
+            }
+            // AppKit moved the window's buttons, and Tauri puts them back as it draws.
+            if let Some(page) = window.contentView() {
+                page.setNeedsDisplay(true);
+                page.subviews()
+                    .iter()
+                    .for_each(|it| it.setNeedsDisplay(true));
+            }
+        }
+    })
 }
 
 /// Change what the owner chose, keep it, and show it in every window.
@@ -126,10 +213,20 @@ pub fn change(app: &AppHandle, change: Map<String, Value>) -> Result<(), String>
         let new = look.with(change).map_err(|error| error.to_string())?;
         (std::mem::replace(&mut *look, new.clone()), new)
     };
-    if old.glass != new.glass
-        && let Some(window) = app.get_webview_window(MAIN)
-    {
-        new.show(&window).map_err(|error| error.to_string())?;
+    if old.glass != new.glass {
+        for window in [MAIN, SETTINGS]
+            .iter()
+            .filter_map(|it| app.get_webview_window(it))
+        {
+            new.show(&window).map_err(|error| error.to_string())?;
+        }
+    } else if old.blur() != new.blur() {
+        new.fade(app).map_err(|error| error.to_string())?;
+    }
+    if old.zoom() != new.zoom() {
+        for window in app.webview_windows().values() {
+            new.scale(window);
+        }
     }
     if old.theme != new.theme {
         new.color(app);
@@ -145,7 +242,7 @@ fn path(app: &AppHandle) -> Option<std::path::PathBuf> {
 
 pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
-        .title("Servo")
+        .title(TITLE)
         .inner_size(1080.0, 760.0)
         .min_inner_size(380.0, 320.0)
         .title_bar_style(TitleBarStyle::Overlay)
@@ -175,12 +272,12 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
         window.unminimize()?;
         return window.set_focus();
     }
-    WebviewWindowBuilder::new(
+    let window = WebviewWindowBuilder::new(
         app,
         SETTINGS,
         WebviewUrl::App(address(page.unwrap_or_default()).into()),
     )
-    .title("Settings")
+    .title(SETTINGS_TITLE)
     .inner_size(940.0, 780.0)
     .min_inner_size(780.0, 480.0)
     .maximizable(false)
@@ -189,8 +286,20 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
     .title_bar_style(TitleBarStyle::Overlay)
     .hidden_title(true)
     .traffic_light_position(BUTTONS)
+    .transparent(true)
     .on_navigation(|url| url.scheme() == "tauri")
     .build()?;
+    corners(app)?;
+    let look = app
+        .state::<Mutex<Look>>()
+        .lock()
+        .map(|it| it.clone())
+        .unwrap_or_default();
+    look.scale(&window);
+    // It can be read without its glass too.
+    if let Err(error) = look.show(&window) {
+        eprintln!("The settings have no glass: {error}");
+    }
     Ok(())
 }
 
@@ -242,6 +351,24 @@ mod tests {
     #[test]
     fn a_value_of_the_wrong_kind_changes_nothing() {
         assert!(Look::default().with(of(json!({"glass": "maybe"}))).is_err());
+    }
+
+    #[test]
+    fn the_blur_goes_away_with_the_ground() {
+        let at = |look| Look::default().with(of(look)).unwrap().blur();
+        assert_eq!(Look::default().blur(), UNDER_GLASS);
+        assert_eq!(at(json!({"solid": 100})), UNDER_GLASS);
+        assert_eq!(at(json!({"solid": 0})), LEAST_BLUR);
+        assert_eq!(at(json!({"solid": 40, "glass": false})), 0.5);
+    }
+
+    #[test]
+    fn a_window_is_never_zoomed_out_of_reach() {
+        let at = |look| Look::default().with(of(look)).unwrap().zoom();
+        assert_eq!(Look::default().zoom(), 1.0);
+        assert_eq!(at(json!({"zoom": 1.25})), 1.25);
+        assert_eq!((at(json!({"zoom": 0})), at(json!({"zoom": 90}))), ZOOM);
+        assert_eq!(at(json!({"zoom": "large"})), 1.0);
     }
 
     #[test]
