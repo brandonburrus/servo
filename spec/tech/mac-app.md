@@ -373,6 +373,7 @@ How these pages work:
   When something folds at the end, what is above it stays where it is.
 - **While the view follows the end, text only ever moves up** (`S1021`). A command that goes into its fold, a card that closes, and
   a message field that gets lower leave room, which what comes next fills. When a row in the middle grows, what is above it moves up.
+  A card that opens takes the text up with it, so it never covers the last line.
 - **Sending a message moves nothing**, wherever the owner has scrolled to.
 - **The view glides** as a reply grows, and does not go down line by line.
 - **The scroller reaches from below the title to the bottom of the window**, whatever room there is past the end. Its knob is
@@ -573,6 +574,7 @@ A question, a permission, or a sandbox rerun is a card. **It has a fixed place**
 conversation and the field, so nothing that is written above can move its buttons. One card is
 shown, the oldest first, with `1 of 3` when more wait.
 
+- **What was allowed leaves no line of its own.** Its command is there, and the answer goes into the fold with it.
 - **A card can be answered at once**, by owner decision, however long its command is. Only the second press of a double click is left
   out, since the first can have brought another card under the pointer.
 - **The whole command is on the card**, in a fixed-width font and never cut, with its folder, the

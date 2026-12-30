@@ -147,9 +147,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
   const transcript = useStore(at.transcript);
   const box = useRef<HTMLDivElement>(null);
   const knob = useRef<HTMLDivElement>(null);
-  const [foot, setFoot] = useState(128);
-  const under = useRef(foot);
-  under.current = foot;
+  const under = useRef(128);
   const since = useSince(at);
 
   useLayoutEffect(() => {
@@ -158,7 +156,10 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
       away: setAway, top: () => at.loadOlder(),
     });
     read.current = it;
-    const eye = new ResizeObserver(() => setFoot(dock.offsetHeight + UNDER_DOCK + OVER_DOCK));
+    const eye = new ResizeObserver(() => {
+      under.current = dock.offsetHeight + UNDER_DOCK + OVER_DOCK;
+      it.fit();
+    });
     eye.observe(dock);
     return () => {
       eye.disconnect();
@@ -169,7 +170,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
   }, [at, dock]);
   const all = useMemo(() => wholes(transcript.rows), [transcript.rows]);
   const begins = at.sending.filter((it) => !it.waits);
-  useLayoutEffect(() => read.current?.fit(), [all, foot, begins.length]);
+  useLayoutEffect(() => read.current?.fit(), [all, begins.length]);
   // A short first page may not fill the window, so nothing would scroll to ask for more.
   useEffect(() => {
     if (transcript.hasOlder && box.current!.scrollTop < 1200) at.loadOlder();
@@ -188,7 +189,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
       <div ref={box} className="scroll read" style={{ position: "absolute", inset: 0, overflow: "auto" }}>
         <div
           className="col" role="log" aria-label="Conversation"
-          style={{ margin: "0 auto", paddingTop: 80, paddingBottom: foot, display: "flex", flexDirection: "column", gap: 22 }}
+          style={{ margin: "0 auto", paddingTop: 80, display: "flex", flexDirection: "column", gap: 22 }}
           onClickCapture={(event) => {
             const button = (event.target as Element).closest("button[aria-expanded],summary");
             if (button) read.current?.keep(button);

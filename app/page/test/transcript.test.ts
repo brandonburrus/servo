@@ -202,3 +202,17 @@ test("what is new begins at the same row while commands come and go into their f
   it.put(command(4, "live"));
   expect(at()).toBe(2);
 });
+
+test("what was allowed says nothing before its command has ended", () => {
+  const it = new Transcript(false);
+  const asked = { kind: "permission", permission_id: "p", line: "make", answer: "once" };
+  const kinds = () => it.rows.map((row) => (row.kind === "block" ? row.block.kind : row.fold.line));
+  it.show([reply(1), block(2, asked)], false);
+  expect(kinds()).toEqual(["reply"]);
+  it.put(command(3, "live"));
+  expect(kinds()).toEqual(["reply", "command"]);
+  it.put(command(3));
+  expect(kinds()).toEqual(["reply", "Ran 1 command"]);
+  it.put(block(2, { ...asked, answer: "deny" }));
+  expect(kinds()).toContain("permission");
+});

@@ -38,6 +38,7 @@ export function reader(
   /** Where this put the scrolling last. Anywhere else, the owner did. */
   let mine = 0;
   let frame = 0;
+  let covered = 0;
   let width = 0;
   let view = 0;
   let isOver = false;
@@ -111,7 +112,7 @@ export function reader(
   const fit = () => {
     const height = box.clientHeight;
     const under = foot();
-    const rows = column.offsetHeight - under;
+    const rows = column.offsetHeight;
     const was = box.scrollTop;
     const old = last;
     // Only what comes at the end glides. Another width moves everything at once.
@@ -120,7 +121,10 @@ export function reader(
     view = height;
     last = Math.max(0, rows + under - height);
     most = Math.max(rows - LEAST - HEAD, last);
-    past.style.height = `${Math.max(0, most + height - column.offsetHeight)}px`;
+    past.style.height = `${most + height - rows}px`;
+    // What covers the end moves already, such as a card that opens, so the text goes with it and is never under it.
+    const lifted = Math.max(0, under - covered);
+    covered = under;
     // In the room past the end it stays, until what is said reaches the end of the window.
     if (follows || (was > last - 0.5 && was < last + 4) || (was > old && was <= last)) {
       const by = isResized ? 0 : pushed();
@@ -128,7 +132,7 @@ export function reader(
       follows = true;
       if (isResized) to(end);
       else {
-        if (by) to(Math.min(was + by, end));
+        if (by || lifted) to(Math.max(was, Math.min(was + by + lifted, end)));
         glide();
       }
     } else {
