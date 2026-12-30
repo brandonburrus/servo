@@ -41,8 +41,16 @@ pub(crate) enum Told {
     /// Whether it is to be archived, and what came of it.
     Archived(bool, Result<bool>),
     /// What would go with the session called so, to ask about.
-    Deletion(String, Result<Deletion>),
-    Deleted(String, Result<Deleted>),
+    Deletion {
+        id: SessionId,
+        title: String,
+        deletion: Result<Deletion>,
+    },
+    Deleted {
+        id: SessionId,
+        title: String,
+        deleted: Result<Deleted>,
+    },
     Sent {
         id: SessionId,
         title: String,
@@ -82,7 +90,7 @@ pub(crate) enum News {
 impl News {
     /// Whether a session was deleted.
     pub(crate) fn has_deleted_one(&self) -> bool {
-        matches!(self, Self::Told(Told::Deleted(_, Ok(_))))
+        matches!(self, Self::Told(Told::Deleted { deleted: Ok(_), .. }))
     }
 }
 
@@ -222,12 +230,22 @@ impl Watch {
                     async move { Told::Archived(archived, library.archive(&id, archived).await) },
                 )
             }
-            Ask::Deletion { id, title } => {
-                Box::pin(async move { Told::Deletion(title, library.deletion(&id).await) })
-            }
-            Ask::Delete { title, deletion } => {
-                Box::pin(async move { Told::Deleted(title, library.delete(&deletion).await) })
-            }
+            Ask::Deletion { id, title } => Box::pin(async move {
+                let deletion = library.deletion(&id).await;
+                Told::Deletion {
+                    id,
+                    title,
+                    deletion,
+                }
+            }),
+            Ask::Delete {
+                id,
+                title,
+                deletion,
+            } => Box::pin(async move {
+                let deleted = library.delete(&deletion).await;
+                Told::Deleted { id, title, deleted }
+            }),
             Ask::Send(send) => {
                 let session = self.looking.session(&send.id);
                 Box::pin(sends(*send, session, library, Arc::clone(shared)))
@@ -294,9 +312,11 @@ impl Watch {
                     "{title} could not be stopped: {}",
                     super::why(&error)
                 )),
-                News::Told(Told::Deleted(title, Err(error))) => {
-                    Some(format!("{title} was not deleted: {}", super::why(&error)))
-                }
+                News::Told(Told::Deleted {
+                    title,
+                    deleted: Err(error),
+                    ..
+                }) => Some(format!("{title} was not deleted: {}", super::why(&error))),
                 News::Told(Told::Renamed(Err(error))) => Some(format!(
                     "The session was not renamed: {}",
                     super::why(&error)
