@@ -4336,6 +4336,13 @@ fn help_lists_the_commands_this_build_has_and_writes_the_one_chosen() {
         "---\nname: checker\ndescription: Checks the work.\n---\n\nCheck it twice.\n",
     )
     .expect("an agent file");
+    let workflow = scratch.path().join(".servo/workflows/tidy-cart");
+    std::fs::create_dir_all(&workflow).expect("a workflow directory");
+    std::fs::write(
+        workflow.join("WORKFLOW.md"),
+        "---\nname: tidy-cart\ndescription: Tidy the cart.\n---\n\n# Sweep\n\nSweep it.\n",
+    )
+    .expect("a workflow file");
     let mock = Mock::start(Vec::new());
     let mut surface = Surface::start_fixture(scratch.path(), &mock);
     surface.wait_until_ready();
@@ -4351,6 +4358,13 @@ fn help_lists_the_commands_this_build_has_and_writes_the_one_chosen() {
     surface.type_at("/fixture-thing");
     surface.wait_for(one);
     surface.wait_for("Other › /fixture-thing");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone(one);
+
+    // A workflow is a command of its own and one that `/workflows` lists, and is there once.
+    surface.type_at("/tidy-cart");
+    surface.wait_for(one);
+    surface.wait_for("Workflows › /tidy-cart");
     surface.type_at("\u{1b}");
     surface.wait_until_gone(one);
 
