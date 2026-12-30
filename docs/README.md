@@ -70,8 +70,9 @@ Every entry needs `title` and `description` frontmatter and may set `order`
   that starts with `!` also renders its field outline and send arrow in shell
   mode colors. Write tokens as plain inline code or prompt text rather than
   hand-written token spans.
-- Show a video with `<Video name="install" title="Installing Servo" length="0:38" />`.
-  Its posters and captions are in `public/videos/`. The videos are on the
+- Show a video with `<Video name="start/install" title="Installing Servo" length="0:38" />`.
+  The name is the folder and name of its page in `content/latest/`. Its posters and
+  captions are in `public/videos/`, in the same folder. The videos are on the
   [`doc-videos`](https://github.com/brandonburrus/servo/tree/doc-videos) branch, whose
   README says how to add one. `videos.json` names the commit and a checksum for each
   file, and `npm run dev` and every build download the ones that are missing. Without a

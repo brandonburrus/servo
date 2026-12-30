@@ -63,7 +63,7 @@ npm test -- "todo"
 
 The transcript shows each command.
 
-Video: [Installing Servo](https://getservo.dev/videos/install-light.mp4) (0:38)
+Video: [Installing Servo](https://getservo.dev/videos/start/install-light.mp4) (0:38)
 
 | Executor | `macos` |
 | - | - |

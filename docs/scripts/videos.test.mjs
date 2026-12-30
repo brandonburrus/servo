@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,8 +18,12 @@ test('every video on a page is pinned in both themes and has posters and caption
   assert.match(commit, /^[0-9a-f]{40,64}$/);
   assert.ok(names.length >= 4);
   assert.deepEqual(Object.keys(files).sort(), videoFiles(shown));
-  const beside = readdirSync(VIDEOS).filter((file) => /\.(webp|vtt)$/.test(file)).sort();
+  const beside = globSync('**/*.{webp,vtt}', { cwd: VIDEOS }).sort();
   assert.deepEqual(beside, names.flatMap((name) => [`${name}-dark.webp`, `${name}-light.webp`, `${name}.vtt`]).sort());
+});
+
+test('a video is in the folder of a docs section', () => {
+  assert.deepEqual(names.filter((name) => !/^[a-z-]+\/[a-z0-9-]+$/.test(name)), []);
 });
 
 test('a video names its length in minutes and seconds', () => {
@@ -40,10 +44,10 @@ test('captions follow one another without overlapping', () => {
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
 /** A docs folder with one page that shows one video, and a manifest that names its files. */
-function site(files = { 'a-dark.mp4': sha256('dark'), 'a-light.mp4': sha256('light') }) {
+function site(files = { 'start/a-dark.mp4': sha256('dark'), 'start/a-light.mp4': sha256('light') }) {
   const root = mkdtempSync(join(tmpdir(), 'servo-videos-'));
   mkdirSync(join(root, 'content/latest/start'), { recursive: true });
-  writeFileSync(join(root, 'content/latest/start/a.mdx'), '<Video name="a" title="A" length="0:10" />\n');
+  writeFileSync(join(root, 'content/latest/start/a.mdx'), '<Video name="start/a" title="A" length="0:10" />\n');
   writeFileSync(join(root, 'videos.json'), JSON.stringify({ commit: 'c0', files }));
   return { root, file: (name) => join(root, 'public/videos', name) };
 }
@@ -52,7 +56,7 @@ function site(files = { 'a-dark.mp4': sha256('dark'), 'a-light.mp4': sha256('lig
 function served(answers) {
   const asked = [];
   const fetch = async (url) => {
-    const path = url.split('/').slice(-2).join('/');
+    const path = url.split('/').slice(-3).join('/');
     asked.push(path);
     const answer = answers[path] ?? 404;
     if (answer instanceof Error) throw answer;
@@ -63,41 +67,41 @@ function served(answers) {
 
 test('videos come from the named commit, and one that is in place is not downloaded again', async () => {
   const { root, file } = site();
-  const { asked, options } = served({ 'c0/a-dark.mp4': 'dark', 'c0/a-light.mp4': 'light' });
+  const { asked, options } = served({ 'c0/start/a-dark.mp4': 'dark', 'c0/start/a-light.mp4': 'light' });
   assert.deepEqual(await fetchVideos(root, options), []);
-  assert.equal(readFileSync(file('a-dark.mp4'), 'utf8'), 'dark');
-  writeFileSync(file('a-light.mp4'), 'older');
+  assert.equal(readFileSync(file('start/a-dark.mp4'), 'utf8'), 'dark');
+  writeFileSync(file('start/a-light.mp4'), 'older');
   assert.deepEqual(await fetchVideos(root, options), []);
-  assert.equal(readFileSync(file('a-light.mp4'), 'utf8'), 'light');
-  assert.deepEqual(asked.sort(), ['c0/a-dark.mp4', 'c0/a-light.mp4', 'c0/a-light.mp4']);
+  assert.equal(readFileSync(file('start/a-light.mp4'), 'utf8'), 'light');
+  assert.deepEqual(asked.sort(), ['c0/start/a-dark.mp4', 'c0/start/a-light.mp4', 'c0/start/a-light.mp4']);
 });
 
 test('a host that cannot be reached is asked again and then reported', async () => {
   const { root, file } = site();
-  const { asked, options } = served({ 'c0/a-dark.mp4': new Error('offline'), 'c0/a-light.mp4': 503 });
+  const { asked, options } = served({ 'c0/start/a-dark.mp4': new Error('offline'), 'c0/start/a-light.mp4': 503 });
   assert.deepEqual(await fetchVideos(root, options), [
-    'cannot download a-dark.mp4 (offline)',
-    'cannot download a-light.mp4 (HTTP 503)',
+    'cannot download start/a-dark.mp4 (offline)',
+    'cannot download start/a-light.mp4 (HTTP 503)',
   ]);
   assert.equal(asked.length, 6);
-  assert.ok(!existsSync(file('a-dark.mp4')));
+  assert.ok(!existsSync(file('start/a-dark.mp4')));
 });
 
 test('a file with another checksum, or one the commit lacks, is an error and is not kept', async () => {
   const { root, file } = site();
-  const wrong = served({ 'c0/a-dark.mp4': 'other', 'c0/a-light.mp4': 'light' });
-  await assert.rejects(fetchVideos(root, wrong.options), /a-dark\.mp4 has checksum/);
-  assert.ok(!existsSync(file('a-dark.mp4')));
-  await assert.rejects(fetchVideos(root, served({}).options), /commit c0 of doc-videos has no a-dark\.mp4/);
+  const wrong = served({ 'c0/start/a-dark.mp4': 'other', 'c0/start/a-light.mp4': 'light' });
+  await assert.rejects(fetchVideos(root, wrong.options), /start\/a-dark\.mp4 has checksum/);
+  assert.ok(!existsSync(file('start/a-dark.mp4')));
+  await assert.rejects(fetchVideos(root, served({}).options), /commit c0 of doc-videos has no start\/a-dark\.mp4/);
 });
 
 test('pinning names the commit and the files the pages show, and refuses a large one', async () => {
   const { root } = site({});
-  const { options } = served({ 'c1/a-dark.mp4': 'dark', 'c1/a-light.mp4': 'light' });
+  const { options } = served({ 'c1/start/a-dark.mp4': 'dark', 'c1/start/a-light.mp4': 'light' });
   await pinVideos(root, 'c1', options);
-  const pinned = { commit: 'c1', files: { 'a-dark.mp4': sha256('dark'), 'a-light.mp4': sha256('light') } };
+  const pinned = { commit: 'c1', files: { 'start/a-dark.mp4': sha256('dark'), 'start/a-light.mp4': sha256('light') } };
   assert.deepEqual(readManifest(root), pinned);
-  const large = served({ 'c2/a-dark.mp4': 'x'.repeat(2_000_001), 'c2/a-light.mp4': 'light' });
-  await assert.rejects(pinVideos(root, 'c2', large.options), /a-dark\.mp4 is 2\.0 MB/);
+  const large = served({ 'c2/start/a-dark.mp4': 'x'.repeat(2_000_001), 'c2/start/a-light.mp4': 'light' });
+  await assert.rejects(pinVideos(root, 'c2', large.options), /start\/a-dark\.mp4 is 2\.0 MB/);
   assert.deepEqual(readManifest(root), pinned);
 });

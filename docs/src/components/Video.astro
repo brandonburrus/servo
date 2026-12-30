@@ -5,10 +5,12 @@ import Icon from './Icon.astro';
 // presses play. `public/site.js` then puts the player in place of the link, and keeps it
 // in the page's theme. Without scripts the link opens the video itself.
 //
-// The files are in `public/videos/`: a poster for each theme as `<name>-light.webp` and
+// `name` is the docs section's folder and the page's name, as in `start/install`. The files
+// are in `public/videos/`: a poster for each theme as `<name>-light.webp` and
 // `<name>-dark.webp`, the captions both share in `<name>.vtt`, and the videos themselves,
 // which `scripts/videos.mjs` downloads from the `doc-videos` branch.
 interface Props {
+  /** Folder and name, as in `start/install`. */
   name: string;
   title: string;
   /** Minutes and seconds, as the button shows it. */

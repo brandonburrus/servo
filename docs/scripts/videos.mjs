@@ -67,10 +67,10 @@ async function download(commit, file, { fetch = globalThis.fetch, wait = 1000 } 
 export async function fetchVideos(root = DOCS_ROOT, options = {}) {
   const { commit, files } = readManifest(root);
   const folder = join(root, 'public', 'videos');
-  mkdirSync(folder, { recursive: true });
   const results = await Promise.allSettled(
     Object.entries(files).map(async ([file, expected]) => {
       const target = join(folder, file);
+      mkdirSync(dirname(target), { recursive: true });
       if (existsSync(target) && checksum(readFileSync(target)) === expected) return;
       const bytes = await download(commit, file, options);
       const found = checksum(bytes);
