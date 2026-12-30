@@ -1,3 +1,4 @@
+import { type ReactNode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "./design/window.css";
 import "./design/app.css";
@@ -26,15 +27,20 @@ host.fills((isFull) => document.documentElement.classList.toggle("full", isFull)
 const looks = new Looks(host);
 await looks.start();
 const root = createRoot(document.getElementById("root")!);
+/** A window appears with what is in it, and not before. */
+function Drawn({ children }: { children: ReactNode }) {
+  useLayoutEffect(() => host.drawn(), []);
+  return children;
+}
 // The window of the settings is the same page, asked for them.
 const page = new URLSearchParams(location.search).get("settings");
 if (page !== null) {
   const settings = new Settings(host);
-  root.render(<SettingsWindow settings={settings} looks={looks} first={page} />);
+  root.render(<Drawn><SettingsWindow settings={settings} looks={looks} first={page} /></Drawn>);
   void settings.start();
 } else {
   const desk = new Desk(host);
   const place = new Place(desk);
-  root.render(<App desk={desk} place={place} looks={looks} shellAnswered={() => host.shellAnswered ?? true} />);
+  root.render(<Drawn><App desk={desk} place={place} looks={looks} shellAnswered={() => host.shellAnswered ?? true} /></Drawn>);
   void desk.start();
 }

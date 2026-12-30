@@ -211,5 +211,6 @@ export class SceneHost implements Host {
   }
   show() {}
   settingsChanged() {}
+  drawn() {}
   quit() {}
 }

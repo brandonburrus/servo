@@ -37,6 +37,7 @@ fn main() {
             commands::open_settings,
             commands::settings_changed,
             commands::show,
+            commands::drawn,
             commands::notice_settings,
             notices::notifying,
             notices::allow_notices,
@@ -71,6 +72,12 @@ fn main() {
                 // Full screen begins and ends with one.
                 WindowEvent::Resized(_) => {
                     let _ = look::corners(window.app_handle());
+                    if window.label() == look::MAIN {
+                        let _ = look::remember(window.app_handle());
+                    }
+                }
+                WindowEvent::Moved(_) if window.label() == look::MAIN => {
+                    let _ = look::remember(window.app_handle());
                 }
                 WindowEvent::Destroyed => {
                     let (app, label) = (window.app_handle().clone(), window.label().to_owned());

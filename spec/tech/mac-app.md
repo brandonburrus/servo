@@ -106,7 +106,8 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   red from 90%. A click shows what takes the space, with `Compact` and `Open inspector`, and the
   [session's budget](#cost-and-budget).
 - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
-  where it was left.
+  where it was left. The window is as large as the screen lets it be until the owner gives it another size or place, which is kept.
+- **A window appears with something in it.** Until Servo has answered, the settings show the shape of their page.
 - **Closing a window stops nothing.** Quitting while sessions work names them and asks: `Leave them
   working`, which `Return` gives, `Stop them`, or `Cancel`. A session that is also open in a
   terminal is always left. Logging out and restarting for an update leave everything without asking.
@@ -765,9 +766,8 @@ refuses goes back to what it was, with the reason below it.
 
 What is on the pages below comes with the part of the app that it is about, so a setting without an effect is never shown.
 
-- **The window has the same ground as the main one**, glass included. How solid they are starts at 95 and goes from 0, where the desktop
-  shows through nearly unchanged, to 100. The blur goes away together with the ground, but the
-  settings keep theirs, since the text of the main window would show through them.
+- **How solid the main window is** starts at 95 and goes from 0, where the desktop shows through nearly unchanged, to 100. Its tint stays the same over
+  the whole range, and the blur goes away together with the ground. The settings have the same ground and glass, but stay at 95 with their blur, since the text of the main window would show through them.
 - **Amounts and sizes are typed**, as in `$25`, `2.5m`, or 16 points. An empty limit means none.
 - **Every menu of models has all that a provider offers**, the newest first, with a line that opens the rest and a
   search over all of them. The themes are shown as small windows in the app's own colors.

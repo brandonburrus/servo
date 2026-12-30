@@ -25,6 +25,9 @@ html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-be
 /* The window has its own rim and shadow, and macOS blurs what is behind it. */
 .win>.base{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:none!important}
 .solid>.win>.base{--ba:1}
+/* Behind it is the gray of macOS, so the thinner the ground is, the more color it has: together they keep one tint. */
+.sv:not(.solid)>.win>.base{--tint:calc(1 + 2.1*(1/var(--ba) - 1));--base:rgb(calc(22 + var(--tint)) calc(22 - var(--tint)) calc(22 + 6*var(--tint)) / var(--ba))}
+.sv.light:not(.solid)>.win>.base{--of:min(var(--ba) + .06,.5 + var(--ba)/2);--tint:calc(1 + .96*(1/var(--of) - 1));--base:rgb(255 calc(255 - 5*var(--tint)) calc(255 - 17*var(--tint)) / var(--of))}
 .col>*,.ask,.notice{user-select:text;-webkit-user-select:text}
 .col button,.ask button{user-select:none;-webkit-user-select:none}
 .thk{font-size:calc(var(--think)*var(--tz,1));line-height:calc(var(--think-line)*var(--tz,1))}
@@ -101,6 +104,8 @@ header>.narrow{display:none!important}
 .fmenu .opts{border-radius:16px}
 .setw .srow .fld{font-variant-ligatures:none;flex:0 1 240px;width:auto!important}
 .srow.adds{flex-wrap:wrap;gap:8px}.srow.adds .fld{flex:1 1 160px}
+.skel{display:flex;flex-direction:column;gap:22px;animation:skel .2s ease-out .12s backwards}.skel i{display:block;height:10px;border-radius:5px;background:var(--hair)}.skel h3 i{margin:3.5px 0}.skel .srow{min-height:46px}
+@keyframes skel{from{opacity:0}}
 .sets .none{margin:40px auto;color:var(--dim)}
 /* The first start, as the design's `desk.css` has it. */
 .sv{--card:rgba(255,255,255,.06)}.sv.light{--card:rgba(255,255,255,.6)}

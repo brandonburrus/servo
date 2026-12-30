@@ -2,13 +2,20 @@
 //! so that there is one of it: the shell uses `glass` and `theme`, and the page all of it.
 
 use crate::{commands::keep, menu::Marks};
-use objc2::MainThreadMarker;
+use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
-    NSApplication, NSToolbar, NSVisualEffectView, NSWindowStyleMask, NSWindowToolbarStyle,
+    NSApplication, NSToolbar, NSVisualEffectView, NSWindow, NSWindowStyleMask, NSWindowToolbarStyle,
 };
+use objc2_foundation::NSString;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::sync::Mutex;
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, Manager, Theme, TitleBarStyle, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
@@ -31,6 +38,9 @@ const LEAST_BLUR: f64 = 0.06;
 
 /// How far the windows can be zoomed. The page has the steps between.
 const ZOOM: (f64, f64) = (0.75, 2.0);
+
+/// How long a window waits for its page to draw.
+const DRAWS: Duration = Duration::from_secs(2);
 
 /// The names of the windows.
 pub const MAIN: &str = "main";
@@ -248,7 +258,7 @@ fn path(app: &AppHandle) -> Option<std::path::PathBuf> {
 }
 
 pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
+    let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
         .title(TITLE)
         .inner_size(1080.0, 760.0)
         .min_inner_size(380.0, 320.0)
@@ -256,9 +266,76 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .hidden_title(true)
         .traffic_light_position(BUTTONS)
         .transparent(true)
+        .visible(false)
         // The page is its own and never leaves for another one.
         .on_navigation(|url| url.scheme() == "tauri")
-        .build()
+        .build()?;
+    open_anyway(&window);
+    Ok(window)
+}
+
+/// The window's `NSWindow`, on the main thread.
+fn main_window(main: MainThreadMarker) -> Option<Retained<NSWindow>> {
+    let windows = NSApplication::sharedApplication(main).windows();
+    windows.iter().find(|it| it.title().to_string() == TITLE)
+}
+
+/// Show a window for the first time, once its page has something to show or takes too long for that.
+pub fn open(window: &WebviewWindow) -> tauri::Result<()> {
+    if window.label() != MAIN {
+        if !window.is_visible()? {
+            window.show()?;
+            window.set_focus()?;
+        }
+        return Ok(());
+    }
+    static IS_OPEN: AtomicBool = AtomicBool::new(false);
+    if IS_OPEN.swap(true, Ordering::Relaxed) {
+        return Ok(());
+    }
+    let app = window.app_handle().clone();
+    window.run_on_main_thread(move || {
+        // It gets its size while it is hidden, since macOS would show how it grows. Its button brings back
+        // the size it was made with.
+        if let Some(window) = MainThreadMarker::new().and_then(main_window)
+            && !window.setFrameUsingName(&NSString::from_str(MAIN))
+            && !window.isZoomed()
+        {
+            window.zoom(None);
+        }
+        front(&app);
+    })
+}
+
+/// A page that fails to draw must not leave its window hidden.
+fn open_anyway(window: &WebviewWindow) {
+    let window = window.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(DRAWS);
+        let _ = open(&window);
+    });
+}
+
+/// Have macOS keep where the owner put the main window, for the next start. As large as the screen lets it
+/// be is what it is by itself, so nothing is kept of that.
+pub fn remember(app: &AppHandle) -> tauri::Result<()> {
+    app.run_on_main_thread(|| {
+        let Some(main) = MainThreadMarker::new() else {
+            return;
+        };
+        let Some(window) = main_window(main) else {
+            return;
+        };
+        if !window.isVisible() || window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+            return;
+        }
+        let name = NSString::from_str(MAIN);
+        if window.isZoomed() {
+            NSWindow::removeFrameUsingName(&name, main);
+        } else {
+            window.saveFrameUsingName(&name);
+        }
+    })
 }
 
 /// Bring the main window to the front, also when it was closed.
@@ -294,6 +371,7 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
     .hidden_title(true)
     .traffic_light_position(BUTTONS)
     .transparent(true)
+    .visible(false)
     .on_navigation(|url| url.scheme() == "tauri")
     .build()?;
     corners(app)?;
@@ -307,6 +385,7 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
     if let Err(error) = look.show(&window) {
         eprintln!("The settings have no glass: {error}");
     }
+    open_anyway(&window);
     Ok(())
 }
 

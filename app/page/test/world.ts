@@ -75,6 +75,7 @@ export class NodeHost implements Host {
   }
   openSettings() {}
   settingsChanged() {}
+  drawn() {}
   /** Each notice that is there now, and the text of each that ever was. */
   readonly notices = new Map<string, Notice>();
   readonly said: string[] = [];

@@ -48,6 +48,9 @@ export const SYSTEM_FONTS = { text: ["New York", "San Francisco"], code: ["SF Mo
 export const faceOf = (family: string, kind: "text" | "code") =>
   `${SYSTEM[family] ?? JSON.stringify(family)},${kind === "text" ? "system-ui,sans-serif" : "ui-monospace,monospace"}`;
 
+/** The settings stand over the main window, whose text must not show through, so they don't follow its slider. */
+export const SETTINGS_SOLID = 95;
+
 /** By itself the window shows only a little of the desktop, as the owner chose. */
 export const solidOf = (look: Look) => look.solid ?? 95;
 
