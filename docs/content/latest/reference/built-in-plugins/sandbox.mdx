@@ -171,14 +171,15 @@ submodules, and a worktree's resolved `gitdir` and `commondir` targets.
 
 A linked worktree workspace also allows writes to its own git directory and the repository's
 `objects`, `refs`, `logs`, and `packed-refs`, when the repository points back at the workspace.
-On Linux `packed-refs` stays closed, so deleting a branch from a linked worktree needs another run with more access.
+On Linux Git needs the folder around `packed-refs` for that, so a command can also add files there. It cannot change
+the ones that the folder has.
 
 In any checkout, the `worktrees` directory and its entries cannot be created, renamed, or removed.
 Each worktree's `config`, `config.worktree`, `hooks`, `commondir`, and `gitdir` are write-denied.
 
 So a commit works in a linked worktree, while the main checkout's index and other
-worktrees stay read-only. `git worktree add`, `git worktree remove`, and `git gc` are
-refused there.
+worktrees stay read-only. `git worktree add` and `git worktree remove` are refused there, and on macOS
+`git gc` too.
 
 ### Project files and session state
 

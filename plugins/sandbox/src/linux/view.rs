@@ -106,12 +106,6 @@ fn has_only_sockets(folder: &Path) -> bool {
 /// The file in which git keeps many refs together.
 const PACKED_REFS: &str = "packed-refs";
 
-/// Whether `writable` has the packed refs of a repository but not its folder, as for a linked
-/// worktree.
-pub(super) fn keeps_refs_packed(writable: &[PathBuf]) -> bool {
-    writable.iter().any(|path| path.ends_with(PACKED_REFS))
-}
-
 /// Whether `path` is below one of the folders replaced, so that the view has to name it.
 fn is_replaced(path: &Path) -> bool {
     REPLACED
@@ -226,17 +220,17 @@ impl View {
                 view.set(path, Kind::Shown);
             }
         }
+        let is_packed = |path: &&PathBuf| path.file_name().is_some_and(|name| name == PACKED_REFS);
         let cache = layout.caches.own.as_ref();
-        for path in &layout.writable {
+        for path in layout.writable.iter().filter(|path| !is_packed(path)) {
             if Some(path) != cache && !layout.scratch.contains(path) {
                 view.set(path, Kind::Open);
             }
         }
-        let is_packed = |path: &&PathBuf| path.file_name().is_some_and(|name| name == PACKED_REFS);
         for path in granted.iter().filter(|path| !is_packed(path)) {
             view.set(path, Kind::Open);
         }
-        for path in granted.iter().filter(is_packed) {
+        for path in layout.writable.iter().chain(granted).filter(is_packed) {
             view.open_packed_refs(path);
         }
         // Git needs more of a repository than the folder of the command and what can be written.

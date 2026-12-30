@@ -531,12 +531,15 @@ async fn a_linked_worktree_commits_and_leaves_the_other_checkout_alone() {
                   git -c user.name=a -c user.email=a@b.c commit -qm linked";
     let (ok, output) = run(&executor, spec(commit)).await;
     assert!(ok, "{output}");
-    // Else a newer git says after a commit that it could not pack the refs.
-    let (_, tidies) = run(&executor, spec("git config maintenance.auto")).await;
-    assert_eq!(tidies.trim(), "false");
+    assert_eq!(output, "", "git 2.56 locks the packed refs after a commit");
+    let delete = "git branch -q gone && git pack-refs --all && git branch -qD gone";
+    let (ok, output) = run(&executor, spec(delete)).await;
+    assert!(ok, "{output}");
     for line in [
         "echo x > ../work/file",
         "echo x > ../work/.git/HEAD",
+        "echo x > ../work/.git/index",
+        "mv ../work/.git/config ../work/.git/other",
         "echo x > .git",
         "git config core.fsmonitor x",
         "echo x > ../work/.git/worktrees/linked/commondir",

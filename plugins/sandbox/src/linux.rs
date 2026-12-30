@@ -366,9 +366,6 @@ impl Executor for LinuxExecutor {
         if !spec.offline {
             self.layout.caches.name_in(&mut spec.env);
         }
-        if view::keeps_refs_packed(&self.layout.writable) {
-            leave_refs_unpacked(&mut spec.env);
-        }
         let filter = confine::handed_over(&self.filter)?;
         let mut shown = view.args(online);
         // Open until the command has started.
@@ -534,27 +531,6 @@ impl Told {
         }
         denials
     }
-}
-
-/// Keep git from tidying the repository after a commit.
-///
-/// In a linked worktree it cannot: it replaces `packed-refs` through a new file in the folder
-/// of the repository, which stays closed. It would print an error after each commit.
-fn leave_refs_unpacked(env: &mut Vec<(String, String)>) {
-    const COUNT: &str = "GIT_CONFIG_COUNT";
-    let given = env.iter().find(|(name, _)| name == COUNT);
-    let count: usize = given
-        .and_then(|(_, count)| count.parse().ok())
-        .unwrap_or_default();
-    env.retain(|(name, _)| name != COUNT);
-    env.extend([
-        (
-            format!("GIT_CONFIG_KEY_{count}"),
-            "maintenance.auto".to_owned(),
-        ),
-        (format!("GIT_CONFIG_VALUE_{count}"), "false".to_owned()),
-        (COUNT.to_owned(), (count + 1).to_string()),
-    ]);
 }
 
 /// The refusals reported of one command, at most.
