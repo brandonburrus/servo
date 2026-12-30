@@ -232,14 +232,18 @@ class Steady:
         self.is_over = False
 
     def looks(self) -> None:
+        before = time.monotonic()
         while not self.is_over:
             image = Quartz.CGWindowListCreateImage(self.spot, Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID, Quartz.kCGWindowImageDefault)
             if image is None:
                 continue
-            blue, green, red = bytes(Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image)))[:3]
+            blue, green, red, solid = bytes(Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image)))[:4]
             self.looked += 1
+            now = time.monotonic()
             if not all(low <= it <= high for it, (low, high) in zip((red, green, blue), PAGE_IS, strict=True)):
-                self.missed.append((round(time.monotonic() - CLICKED[0], 3), (red, green, blue)))
+                # A look that is not solid (255) found nothing at all, most likely a fault of the look and not of the app.
+                self.missed.append((round(now - CLICKED[0], 3), (red, green, blue, solid), f"{now - before:.3f} s after the look before"))
+            before = now
 
     def __enter__(self) -> None:
         self.thread = threading.Thread(target=self.looks)
