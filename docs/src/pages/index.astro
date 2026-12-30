@@ -6,7 +6,9 @@ import TuiDemo from '../components/TuiDemo.astro';
 import { docsAreaLinks } from '../lib/nav';
 
 const areas = await docsAreaLinks();
-const docsHref = areas.find((area) => area.key === 'docs')?.href ?? '/docs/';
+const docsHref = areas.find((area) => area.key === 'start')?.href ?? '/docs/';
+// The button above the cards already leads to Get Started, and Customize is a tab away.
+const cards = areas.filter((area) => ['guides', 'reference', 'changelog'].includes(area.key));
 const installUrl = 'https://getservo.dev/install.sh';
 const installCommand = `curl -fsSL ${installUrl} | sh`;
 ---
@@ -64,7 +66,7 @@ const installCommand = `curl -fsSL ${installUrl} | sh`;
     </section>
 
     <section class="landing-areas liquid-root liquid-root--cards" aria-label="Documentation">
-      {areas.map((area, index) => (
+      {cards.map((area, index) => (
         <a
           class:list={['area-card', `tone-${area.tone}`]}
           href={area.href}

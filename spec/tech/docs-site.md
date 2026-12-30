@@ -30,32 +30,40 @@ Content is Markdown/MDX in three collections, defined in `docs/src/content.confi
 | `versioned` | `docs/content/versions/<version>/` | `/v/<version>/<section>/...` mirroring the current routes, with section roots redirecting to the first archived page and the edition overview at `/v/<version>/` |
 | `changelog` | `docs/content/changelog/` | `/changelog/`, `/changelog/#<anchor>`, and `/changelog/<version>/` |
 
-The current content has two content sections plus the changelog area:
+The topbar has five tabs: Get Started, Guides, Customize, Reference, and Changelog. The
+first three split the documentation pages, and each shows only its own sidebar:
 
 - **Documentation** (`start/`, `use/`, `customize/`, `understand/`): gradual
-  guides served at `/docs/<slug>/` for Get started and
-  `/docs/<group>/<slug>/` for the other groups. The reading order is Get
-  started (`start/`), Use Servo (`use/`), Customize Servo (`customize/`), and
-  Understand Servo (`understand/`). The first page in order is
-  `start/what-is-servo`. Archived editions that predate the split keep their
-  `concepts/` and `architecture/` group labels. The landing page and topbar also
-  expose the section as `Documentation`.
+  guides served at `/docs/<slug>/` for `start/` and `/docs/<folder>/<slug>/`
+  for the other folders. `DOC_TABS` in `docs/src/lib/versioning.ts` assigns each
+  page to a tab and a sidebar group, and sets their order. A page that it does
+  not list fails the build. An address follows the folder, never the tab.
+  - **Get Started** has the `start/` pages, starting with `start/what-is-servo`,
+    then `understand/` as How Servo Works. Its sidebar ends with links to the
+    first pages of Guides and Customize.
+  - **Guides** has the `use/` pages.
+  - **Customize** has the `customize/` pages.
+
+  The links to the previous and next page run through all three tabs. Archived
+  editions keep one sidebar, grouped by folder and ordered by frontmatter, with
+  the older `concepts/` and `architecture/` labels where they have them.
 - **Reference** (`reference/`): manual pages served at
   `/reference/<slug>/`, with nested pages under `reference/architecture/` and
   `reference/configuration/`. The first page in order is
   `reference/architecture`.
-- **Changelog** (`/changelog/`): release notes, linked alongside Documentation
-  and Reference from the landing cards and topbar.
+- **Changelog** (`/changelog/`): release notes. The landing page has cards for
+  Guides, Reference, and Changelog, and its button opens Get Started.
 
 Every entry carries `title` and `description` frontmatter and may set `order`
-(default `100`) and `hidden` (default `false`). In `latest`, `order` follows the
-reading path inside each group: Get started moves from what Servo is through
-installation, provider setup, and a first session; Use Servo covers prompting,
+(default `100`) and `hidden` (default `false`). In `latest`, `order` sets the
+order of Reference and, once an edition is archived, of its guides. `DOC_TABS` decides
+for the current guides: Get Started moves from what Servo is through
+installation, provider setup, and a first session, then turns, session memory,
+sandboxing and trust, and plugins; Guides covers prompting,
 steering, sessions, models, worktrees, checkpoints, context management,
-background jobs, budgets, and the sandbox; Customize Servo covers choosing an
+background jobs, budgets, and the sandbox; Customize covers choosing an
 approach, skills, custom agents, MCP servers, instructions, hooks, secrets,
-themes, keybinds, the TUI, Harness Built-ins, and configuration and trust; Understand Servo covers turns, session memory,
-sandboxing and trust, and plugins. Reference orders Architecture, Configuration,
+themes, keybinds, the TUI, Harness Built-ins, and configuration and trust. Reference orders Architecture, Configuration,
 Harness Built-ins, CLI Commands, Slash Commands, Servo SDK, Help, Session
 Files, Servo Protocol, and Servo Events. Frozen editions under
 `docs/content/versions/` are never edited after archiving. Changelog entries carry the release
@@ -231,8 +239,8 @@ throughout, with icon tiles using the cyan accent on an accent-soft wash. Area
 cards take a fixed cyan accent outline and a cyan title on hover.
 The site icon and favicon are the Servo mark, a cog with three spokes and nine
 teeth whose master SVGs are in `docs/brand/`. The dark accent is `#31b6a7` so it
-reads deeper on dark glass. The header nav is flat across Documentation,
-Reference, and Changelog, each with its icon. Compact viewports hide the
+reads deeper on dark glass. The header nav is flat across Get Started,
+Guides, Customize, Reference, and Changelog, each with its icon. Compact viewports hide the
 sidebar and the header row, leaving one hamburger menu in the navbar that
 contains the area links and the current section's page index. Secrets pages use
 the Lucide `key-round` icon. The landing page is a clean

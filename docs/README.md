@@ -44,13 +44,14 @@ separately:
 
 - `start/`, `use/`, `customize/`, and `understand/` serve Documentation at
   `/docs/<slug>/` for Getting Started and `/docs/<group>/<slug>/` for the other
-  groups. Older editions keep their archived `concepts/` and `architecture/`
+  groups. `DOC_TABS` in `src/lib/versioning.ts` puts each page in a topbar tab and
+  a sidebar group, so add a new page there. Older editions keep their archived `concepts/` and `architecture/`
   groups in place.
 - `reference/` serves Reference at `/reference/<slug>/`.
 - `content/changelog/` serves release notes at `/changelog/`.
 
 Every entry needs `title` and `description` frontmatter and may set `order`
-(default `100`).
+(default `100`), which orders Reference and archived editions.
 
 ## Authoring
 

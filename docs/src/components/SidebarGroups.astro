@@ -1,6 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import type { NavGroup } from '../lib/versioning';
+import { DOC_TABS, type DocTabKey } from '../lib/versioning';
 import { isCommandPage, pageIcons } from '../lib/page-icons';
 
 interface Props {
@@ -17,7 +18,7 @@ const isMonoTitle = (title: string) =>
 ---
 
 {groups.map((group) => (
-  <div class="sidebar-group">
+  <div class:list={['sidebar-group', { 'sidebar-group--onward': group.onward }]}>
     {groups.length > 1 && (
       <p class="sidebar-group-label">{group.label}</p>
     )}
@@ -34,8 +35,11 @@ const isMonoTitle = (title: string) =>
           >
             <div class="sidebar-row">
               <a href={item.href} aria-current={activeSlug === item.slug ? 'page' : undefined}>
-                <Icon name={pageIcons[item.slug] ?? 'file-text'} size={14} class="sidebar-page-icon" />
+                <Icon name={group.onward ? DOC_TABS[item.slug as DocTabKey].icon : pageIcons[item.slug] ?? 'file-text'} size={14} class="sidebar-page-icon" />
                 <span class:list={['sidebar-label', { 'is-mono': isMonoTitle(item.title) }]}>{item.title}</span>
+                {group.onward && (
+                  <span class="sidebar-onward-indicator" aria-hidden="true"><Icon name="arrow-right" size={13} /></span>
+                )}
               </a>
               {children.length > 0 && (
                 <button

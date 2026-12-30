@@ -1684,6 +1684,27 @@ body.has-no-chrome {
   color: var(--accent);
 }
 
+.sidebar-group--onward {
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+
+.sidebar-onward-indicator {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  margin-left: auto;
+  color: var(--faint);
+  transition:
+    color var(--dur-fast) ease,
+    transform var(--dur-fast) ease;
+}
+
+.sidebar-group--onward a:hover .sidebar-onward-indicator {
+  color: var(--accent);
+  transform: translateX(2px);
+}
+
 .docs-main {
   min-width: 0;
 }
@@ -5774,6 +5795,25 @@ html.has-entrance-ready .has-landing-entrance .landing-areas .area-card {
 
   .docs-shell {
     grid-template-columns: 218px minmax(0, 1fr);
+  }
+}
+
+/* In em, so that a larger browser text size makes room for the five tabs sooner. */
+@media (max-width: 70em) {
+  .header-nav a svg {
+    display: none;
+  }
+
+  .header-nav a {
+    padding-inline: 9px;
+  }
+
+  .search-trigger {
+    min-width: 0;
+  }
+
+  .search-trigger-label {
+    display: none;
   }
 }
 

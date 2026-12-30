@@ -1,11 +1,9 @@
 ---
 import Redirect from '../../components/Redirect.astro';
-import { latestEntries, sectionNavGroups } from '../../lib/nav';
-import { manifest } from '../../lib/site';
+import { docTabNavigation, latestEntries } from '../../lib/nav';
 import { sectionLandingHref } from '../../lib/versioning';
 
-const groups = sectionNavGroups(await latestEntries(), manifest.current, 'docs');
-const to = sectionLandingHref(groups);
+const to = sectionLandingHref(docTabNavigation(await latestEntries(), 'start').sidebar);
 ---
 
 <Redirect to={to} />

@@ -9,9 +9,12 @@ import { manifest } from '../lib/site';
 import {
   assertKnownVersion,
   breadcrumbs,
+  DOC_TABS,
   docsRsAvailable,
   docsRsUrl,
   navPath,
+  SECTION_LABELS,
+  type DocTabKey,
   type NavGroup,
   type Section,
 } from '../lib/versioning';
@@ -22,8 +25,12 @@ interface Props {
   description: string;
   version: string;
   section: Section;
+  /** The topbar tab of a current `docs` page. */
+  tab?: DocTabKey;
   slug: string;
   groups: NavGroup[];
+  /** Pages in reading order, when they go on past the sidebar. */
+  reading?: NavGroup[];
   headings?: { depth: number; slug: string; text: string }[];
   options: VersionOption[];
   archived?: boolean;
@@ -35,8 +42,10 @@ const {
   description,
   version,
   section,
+  tab,
   slug,
   groups,
+  reading = groups,
   headings = [],
   options,
   archived = false,
@@ -44,7 +53,7 @@ const {
 } = Astro.props;
 
 const release = assertKnownVersion(manifest, version);
-const { previous, next } = neighbours(groups, slug);
+const { previous, next } = neighbours(reading, slug);
 // A guide and a top-level reference page can share a name, and browser titles must be unique.
 const parentTitle =
   navPath(groups, slug).at(-2)?.title ?? (slug.startsWith('reference/') ? 'Reference' : undefined);
@@ -60,11 +69,11 @@ const showDocsRs =
   description={description}
   version={version}
   options={options}
-  activeArea={section}
+  activeArea={tab ?? section}
   navGroups={groups}
   activeSlug={slug}
   noindex={archived}
-  crumbs={archived ? [] : breadcrumbs(groups, section, slug)}
+  crumbs={archived ? [] : breadcrumbs(groups, tab ? DOC_TABS[tab].label : SECTION_LABELS[section], slug)}
 >
   <div class="docs-shell">
     <Sidebar groups={groups} activeSlug={slug} section={section} />
