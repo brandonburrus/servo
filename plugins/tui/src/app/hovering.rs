@@ -109,7 +109,7 @@ impl App {
                 true => "Close",
                 false => "Open",
             },
-            Hit::Item(_) => return None,
+            Hit::Item(_) | Hit::Words(_) => return None,
             Hit::Code { .. } => "Copy",
             Hit::Message(_) => "Go there",
             Hit::Newest => "Follow",
@@ -223,6 +223,27 @@ mod tests {
         drawn(&mut app);
         assert!(app.hovers(), "the click does another thing now");
         place(&drawn(&mut app), "Click Close");
+    }
+
+    #[test]
+    fn only_the_thought_of_a_reply_lights_up() {
+        let mut log = Log::default();
+        log.turn("round it")
+            .reply(Some(3_000), "It is rounded.\n\nDone.", &[])
+            .turn_ends("round it", TurnReason::Completed);
+        let mut app = opened(log.from(1), TranscriptVerbosity::Full);
+        let before = drawn(&mut app);
+        let words = place(&before, "Done.");
+        mouse(&mut app, MouseEventKind::Moved, words);
+        assert!(!app.hovers());
+        let thought = place(&before, "Thought for");
+        mouse(&mut app, MouseEventKind::Moved, thought);
+        assert!(app.hovers());
+        let after = drawn(&mut app);
+        assert_ne!(after[thought].bg, before[thought].bg);
+        assert_eq!(after[words].bg, before[words].bg);
+        let gap = (thought.0, thought.1 + 1);
+        assert_eq!(after[gap].bg, before[gap].bg);
     }
 
     #[test]
