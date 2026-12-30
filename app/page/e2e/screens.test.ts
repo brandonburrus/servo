@@ -254,8 +254,8 @@ test("the pull requests, in every part", async () => {
   await wait(400);
   await click("aside .segs .sg", "Pull requests");
   await isLevel("the session's own");
-  // An icon starts on a whole point, so the page has to stand on one too.
-  await page.run(() => { const it = document.querySelector(".prd")!; it.scrollTop = 1e4; it.scrollTop = Math.floor(it.scrollTop); return it.scrollTop; });
+  // Its title stays in view, since the words beside an icon in a line of their own are measured by themselves.
+  await page.run(() => void (document.querySelector(".prd")!.scrollTop = 60));
   await isLevel("what happened");
   await page.run(() => void (document.querySelector(".prd")!.scrollTop = 0));
   const size = () => page.run(() => getComputedStyle(document.querySelector(".prt")!).fontSize);

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type * as Servo from "servo-protocol";
 import { describe, expect, test } from "vitest";
@@ -272,7 +272,7 @@ describe.skipIf(!SERVO)("the pull request of a session", { timeout: 60_000 }, ()
         mkdirSync(bin);
         const gh = join(bin, "gh");
         writeFileSync(join(world.home, "pulls.json"), JSON.stringify([found(7, "limit", "2026-12-01T00:00:00Z"), found(8, "sheds", null)]));
-        writeFileSync(gh, `#!/bin/sh\ncase "$*" in *'pulls?state=all'*) cat '${world.home}/pulls.json';; *) echo '{}';; esac\n`);
+        writeFileSync(gh, `#!/bin/sh\necho "$*" >> '${world.home}/asked'\ncase "$*" in *'pulls?state=all'*) cat '${world.home}/pulls.json';; *'/assignees?'*) echo '[{"login":"mara"}]';; *'/labels?'*) echo '[{"name":"bug","color":"db6d28","description":"Wrong"}]';; *) echo '{}';; esac\n`);
         chmodSync(gh, 0o755);
         world.env.PATH = `${bin}:${world.env.PATH}`;
         await new Promise((done) => setTimeout(done, 1100));
@@ -299,6 +299,13 @@ describe.skipIf(!SERVO)("the pull request of a session", { timeout: 60_000 }, ()
         expect(shown()).toEqual([[undefined, undefined], [7, 7]]);
         // The menu of branches is about the branch.
         expect(reads.pullHere?.number).toBe(7);
+
+        // What the owner changes goes to GitHub through Servo.
+        const { people, labels } = await works.repository.choices();
+        expect([people, labels]).toEqual([["mara"], [{ name: "bug", color: "db6d28", about: "Wrong" }]]);
+        await works.repository.change(7, { label: ["bug"], ask: ["mara"] });
+        const asked = readFileSync(join(world.home, "asked"), "utf8").split("\n").filter((it) => it.includes("POST"));
+        expect(asked).toEqual([expect.stringMatching(/issues\/7\/labels/), expect.stringMatching(/pulls\/7\/requested_reviewers/)]);
 
         // It stays when the folder goes back.
         git("switch", "main");
