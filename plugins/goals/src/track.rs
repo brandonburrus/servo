@@ -124,9 +124,9 @@ impl Hub {
 pub(crate) struct Track {
     pub(crate) ctx: SessionCtx,
     state: Mutex<State>,
-    /// Held while the goal is written, so that the newest is what stays.
-    keeping: Mutex<()>,
     changed: watch::Sender<u64>,
+    /// Held while the goal is written down, so that the last change is what stays.
+    keeping: Mutex<()>,
     /// Held while a claim is looked at, which takes a while.
     pub(crate) judging: tokio::sync::Mutex<()>,
 }
@@ -168,8 +168,8 @@ impl Track {
         Self {
             ctx,
             state: Mutex::new(state),
-            keeping: Mutex::default(),
             changed: watch::Sender::new(0),
+            keeping: Mutex::default(),
             judging: tokio::sync::Mutex::default(),
         }
     }
@@ -203,12 +203,7 @@ impl Track {
     /// Change the goal, keep it, and have pages show it.
     pub(crate) fn update<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
         let out = change(&mut self.state());
-        let kept = {
-            let _keeping = lock(&self.keeping);
-            let goal = self.state().goal.clone();
-            self.keep(goal)
-        };
-        if let Err(error) = kept {
+        if let Err(error) = self.keep() {
             self.ctx.warn(
                 &format!("The goal couldn't be written down: {error}"),
                 "check the disk space and the permissions of the session's folder",
@@ -218,11 +213,13 @@ impl Track {
         out
     }
 
-    fn keep(&self, goal: Option<Goal>) -> io::Result<()> {
+    fn keep(&self) -> io::Result<()> {
         // A session that is not stored has nothing to go on with later.
         let Some(home) = self.ctx.plugin_dir() else {
             return Ok(());
         };
+        let _alone = lock(&self.keeping);
+        let goal = self.state().goal.clone();
         std::fs::create_dir_all(&home)?;
         let fresh = home.join(format!("{FILE}.tmp"));
         std::fs::write(&fresh, serde_json::to_vec(&Kept { goal })?)?;
@@ -895,10 +892,9 @@ impl Track {
             let stands = goal.stands;
             goal.stand(stands, now_ms());
         }
-        let goal = state.goal.clone();
         drop(state);
         // Nobody is left to read that it failed.
-        let _ = self.keep(goal);
+        let _ = self.keep();
     }
 }
 
