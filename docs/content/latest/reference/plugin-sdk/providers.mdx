@@ -141,11 +141,14 @@ send no format for it, including one your endpoint configuration would add.
 An assistant message can carry `reasoning_details`, the endpoint's structured reasoning kept
 verbatim, and a user or assistant message can carry a `name`.
 
-Four more fields hold what the host decided for the encoder:
+Five more fields hold what the host decided for the encoder:
 
 - `max_output_tokens` is the model's output limit. The host fills it only for the
   built-in `messages` API.
 - `cache_ttl` is the configured cache lifetime.
+- `shared_prompt` is how many bytes at the start of `system_prompt` sessions in other
+  folders send too. The host fills it when `cache_markers` is set, so that an encoder
+  can put a marker there.
 - `cache_key` names the conversation whose prompt cache the request belongs to. The
   host fills it only for the built-in `responses` API.
 - `replay_thinking` lists the indexes in `messages` of the replies whose signed or

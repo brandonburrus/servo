@@ -1,10 +1,20 @@
-fix-git
-feal-linear-cryptanalysis
-cancel-async-tasks
-polyglot-rust-c
-financial-document-processor
-multi-source-data-merger
-large-scale-text-editing
-caffe-cifar-10
-sanitize-git-repo
-headless-terminal
+# 18 tasks of Terminal-Bench 4.1: software and security, no GPU, at most 4 CPUs and less
+# than 16 GB. Changing the list starts a new series of results.
+bun-sourcemap-leak
+cumulative-layout-shift
+data-anonymization
+html-js-filter
+interleaved-vigenere
+kv-live-surgery
+mvcc-lsm-compaction
+nextjs-performance
+ontology-kg-querying
+payments-pipeline-fix
+photonic-waveguide-routing
+react-lead-form
+rs-archive-clone
+session-window-debug
+telecom-entity-resolution
+vba-userform-port
+vf2-speedup-networkx
+wal-recovery-ordering

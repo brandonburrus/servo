@@ -204,7 +204,10 @@ fn a_call_that_never_ran_says_so_in_a_page_too() {
         .call_ends("bad", 2)
         .turn_ends("asked", TurnReason::Completed);
     let mut app = opened(log.from(cut), TranscriptVerbosity::Full);
-    assert!(shows(&mut app, "fix the call's arguments"));
+    assert!(shows(
+        &mut app,
+        "the model was told, and can correct its call"
+    ));
     reads_the_same(&log, cut, "a call that never ran");
 }
 

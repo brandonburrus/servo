@@ -76,10 +76,20 @@ pub(in crate::app) fn spell_question(
                 spell(reason);
             }
             PermissionCause::Start {
-                question, about, ..
+                question,
+                about,
+                workflow,
+                ..
             } => {
                 spell(question);
                 about.iter_mut().for_each(spell);
+                if let Some(start) = workflow {
+                    spell_lines(&mut start.diagram);
+                    // The breaks of the diagram are its own, and no other text has one.
+                    let diagram = std::mem::take(&mut start.diagram);
+                    start.texts().for_each(spell);
+                    start.diagram = diagram;
+                }
             }
             _ => {}
         }

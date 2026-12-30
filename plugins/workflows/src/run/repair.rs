@@ -2,15 +2,17 @@
 
 use std::collections::BTreeMap;
 
+use crate::file::Repeat;
 use crate::plan::Plan;
 use crate::value::Value;
 
-use super::{Action, Progress, Run, State};
+use super::see::View;
+use super::{Action, Progress, Run};
 
 impl Run {
     /// The lanes that have failed and wait for a repair, as stage and lane.
     pub(crate) fn repairs(&self) -> Vec<(usize, usize)> {
-        if !matches!(self.record.state, State::Running | State::Blocked) {
+        if !self.record.state.goes_on() {
             return Vec::new();
         }
         let stages = self.record.stages.iter().enumerate();
@@ -42,6 +44,11 @@ impl Run {
     ///
     /// Says that nothing with this name waits for a repair, or that several do.
     pub(crate) fn failed(&self, name: &str) -> Result<(usize, usize), String> {
+        if self.record.state.is_paused() {
+            return Err(
+                "the run does not go on at the moment; `workflow resume` comes first".to_owned(),
+            );
+        }
         let repairs = self.repairs();
         let called = |lane: &(usize, usize)| self.last(*lane).map(|work| self.name(work));
         let exact = repairs
@@ -85,15 +92,60 @@ impl Run {
     /// Says why it cannot be.
     pub fn redo(&mut self, name: &str) -> Result<Vec<Action>, String> {
         let (stage, lane) = self.failed(name)?;
-        let lane = &mut self.record.stages[stage].lanes[lane];
-        if lane.ran_out {
-            return Err(format!(
-                "{name} did all of its rounds; take the last one as it is with \
-                 `workflow finish {name}`, or go on without it with `workflow skip {name}`"
-            ));
+        if self.record.stages[stage].lanes[lane].ran_out {
+            return self.go_round(name, stage, lane);
         }
+        // A script finds everything that its group has done so far, so it is only asked again.
+        if let Some(work) = self.last((stage, lane))
+            && let Some(grows) = &mut self.record.works[work].grows
+        {
+            grows.heard = None;
+            self.record.works[work].state = Progress::Running;
+            self.record.works[work].reason = None;
+            self.record.stages[stage].lanes[lane].state = Progress::Running;
+            return Ok(self.advance());
+        }
+        let lane = &mut self.record.stages[stage].lanes[lane];
         lane.state = Progress::Running;
         lane.tries.push(Vec::new());
+        Ok(self.advance())
+    }
+
+    /// Go on with a loop that ran out, once a change allows it more rounds.
+    fn go_round(&mut self, name: &str, stage: usize, lane: usize) -> Result<Vec<Action>, String> {
+        let plan = Plan::new(&self.workflow);
+        let step = plan.nodes[self.record.stages[stage].step].step;
+        let rounds = self.record.stages[stage].lanes[lane].tries.last();
+        let rounds = rounds.cloned().unwrap_or_default();
+        let most = match &step.repeat {
+            Some(Repeat::Until { most, .. }) => {
+                let view = View {
+                    plan: &plan,
+                    inputs: &self.inputs,
+                    record: &self.record,
+                };
+                view.count(most, self.record.stages[stage].inside)
+            }
+            _ => 0,
+        };
+        let Some(last) = rounds.last().filter(|_| rounds.len() < most) else {
+            return Err(format!(
+                "{name} did all of its rounds; take the last one as it is with \
+                 `workflow finish {name}`, go on without it with `workflow skip {name}`, or allow \
+                 it more with a higher number in its `repeat` and `workflow change`"
+            ));
+        };
+        let at = &mut self.record.stages[stage].lanes[lane];
+        at.state = Progress::Running;
+        at.ran_out = false;
+        // The steps behind the condition were left out, because no round was to follow.
+        self.record.works[*last].state = Progress::Running;
+        for inner in self.record.works[*last].stages.clone() {
+            let inner = &mut self.record.stages[inner];
+            if inner.state == Progress::LeftOut && inner.lanes.is_empty() {
+                inner.state = Progress::Waiting;
+            }
+        }
         Ok(self.advance())
     }
 
@@ -104,11 +156,27 @@ impl Run {
     /// Says why it cannot be.
     pub fn skip(&mut self, name: &str) -> Result<Vec<Action>, String> {
         let (stage, lane) = self.failed(name)?;
+        self.halt(stage, lane, "its group was skipped");
         let lane = &mut self.record.stages[stage].lanes[lane];
         lane.passed_over = true;
         lane.ran_out = false;
         lane.kept = Some(false);
         Ok(self.advance())
+    }
+
+    /// Stop what still works in a group whose script failed, now that it goes on without it.
+    fn halt(&mut self, stage: usize, lane: usize, reason: &str) {
+        if let Some(work) = self.last((stage, lane)) {
+            let left = self.record.leave_work(work, reason);
+            self.actions.extend(left.into_iter().map(Action::Stop));
+        }
+    }
+
+    /// What the failed step `name` has to give. Nothing when `finish` would refuse it.
+    pub(crate) fn owed(&self, name: &str) -> &[crate::value::Field] {
+        self.failed(name).map_or(&[], |(stage, _)| {
+            &self.heading(self.record.stages[stage].step).outputs
+        })
     }
 
     /// Give the results of a failed step by hand. A loop that ran out takes its last round as
@@ -132,16 +200,28 @@ impl Run {
                     "{name} takes its last round as it is, so it needs no results"
                 ));
             }
-            self.record.stages[stage].lanes[lane].state = Progress::Finished;
+            let has_tree = step.worktree;
+            let lane = &mut self.record.stages[stage].lanes[lane];
+            lane.state = Progress::Finished;
+            if has_tree {
+                self.actions.extend(lane.close());
+            }
             return Ok(self.advance());
         }
-        if !step.steps().is_empty() {
+        if matches!(step.kind, crate::file::Kind::Ask { .. }) {
+            return Err(format!(
+                "{name} is a question to the user, which only they can answer; \
+                 `workflow redo {name}` asks it again"
+            ));
+        }
+        if !step.steps().is_empty() && step.next().is_none() {
             return Err(format!(
                 "{name} is a group, and its results come from its steps; use `workflow redo` or \
                  `workflow skip`"
             ));
         }
         let results = step.results(results).map_err(|wrong| wrong.join("\n"))?;
+        self.halt(stage, lane, "its group was finished by hand");
         self.record.works[work].state = Progress::Finished;
         self.record.works[work].results = results;
         self.record.stages[stage].lanes[lane].state = Progress::Running;
@@ -170,46 +250,55 @@ impl crate::file::Step {
                 ty: ty.clone(),
             }));
         }
-        let mut wrong = Vec::new();
-        let mut results = BTreeMap::new();
-        for name in given.keys() {
-            if !fields.iter().any(|field| field.name == *name) {
-                let known: Vec<_> = fields.iter().map(|field| field.name.as_str()).collect();
-                wrong.push(match known.is_empty() {
-                    true => format!("{name} is not a result of this step, which has none"),
-                    false => format!(
-                        "{name} is not a result of this step; it has {}",
-                        known.join(", ")
-                    ),
-                });
-            }
+        fitting(&fields, given)
+    }
+}
+
+/// The value of each of `fields`, from what was given for it.
+///
+/// # Errors
+///
+/// Each one that is missing, unknown, or of the wrong type.
+pub(super) fn fitting(
+    fields: &[crate::value::Field],
+    given: &BTreeMap<String, Vec<String>>,
+) -> Result<BTreeMap<String, Value>, Vec<String>> {
+    let mut wrong = Vec::new();
+    let mut results = BTreeMap::new();
+    for name in given.keys() {
+        if !fields.iter().any(|field| field.name == *name) {
+            let known: Vec<_> = fields.iter().map(|field| field.name.as_str()).collect();
+            wrong.push(match known.is_empty() {
+                true => format!("{name} is unknown, and there is nothing to give here"),
+                false => format!("{name} is unknown; there is {}", known.join(", ")),
+            });
         }
-        for field in fields {
-            match given.get(&field.name) {
-                None if field.ty.is_list() => {
-                    wrong.push(format!(
-                        "{0} is missing; for an empty list write {0}=",
-                        field.name
-                    ));
-                }
-                None => wrong.push(format!("{} is missing", field.name)),
-                Some(given) => {
-                    // One empty value is how an empty list is written.
-                    let empty =
-                        field.ty.is_list() && matches!(given.as_slice(), [one] if one.is_empty());
-                    match field.ty.value(if empty { &[] } else { given }) {
-                        Ok(value) => {
-                            results.insert(field.name, value);
-                        }
-                        Err(why) => wrong.push(format!("{} {why}", field.name)),
+    }
+    for field in fields {
+        match given.get(&field.name) {
+            None if field.ty.is_list() => {
+                wrong.push(format!(
+                    "{0} is missing; for an empty list write {0}=",
+                    field.name
+                ));
+            }
+            None => wrong.push(format!("{} is missing", field.name)),
+            Some(given) => {
+                // One empty value is how an empty list is written.
+                let empty =
+                    field.ty.is_list() && matches!(given.as_slice(), [one] if one.is_empty());
+                match field.ty.value(if empty { &[] } else { given }) {
+                    Ok(value) => {
+                        results.insert(field.name.clone(), value);
                     }
+                    Err(why) => wrong.push(format!("{} {why}", field.name)),
                 }
             }
         }
-        if wrong.is_empty() {
-            Ok(results)
-        } else {
-            Err(wrong)
-        }
+    }
+    if wrong.is_empty() {
+        Ok(results)
+    } else {
+        Err(wrong)
     }
 }

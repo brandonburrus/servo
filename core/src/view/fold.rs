@@ -56,6 +56,15 @@ pub(super) struct Fact {
     tokens: (u64, u64),
 }
 
+/// A question of a workflow.
+#[derive(Debug)]
+struct WorkflowAsks {
+    order: u64,
+    /// The last block that belongs to it, which is the one with its choices once that is there.
+    last: u64,
+    news: WorkflowNews,
+}
+
 /// The blocks of one session, as of the last event.
 #[derive(Debug, Default)]
 pub(crate) struct Fold {
@@ -82,7 +91,8 @@ pub(crate) struct Fold {
     sequences: HashMap<CallId, String>,
     /// The Servo commands that run, and in which block.
     inside: HashMap<InvocationId, (u64, Option<Inside>)>,
-    questions: HashMap<QuestionId, u64>,
+    /// The block of each open question, and whether it goes with the turn that is running.
+    questions: HashMap<QuestionId, (u64, bool)>,
     permissions: HashMap<PermissionId, (u64, bool)>,
     approvals: HashMap<ApprovalId, u64>,
     /// The same for the questions about ports.
@@ -90,6 +100,10 @@ pub(crate) struct Fold {
     agents: HashMap<String, Agent>,
     /// The owner's last message.
     user: Option<u64>,
+    /// The newest question of a workflow, until it has an answer.
+    workflow_asks: Option<WorkflowAsks>,
+    /// The answers gone through, by `seq`. Only to make blocks again.
+    workflow_answers: HashMap<u32, String>,
     /// The model in use, and the event that last said which one the owner chose.
     model: String,
     main: Option<(u32, String)>,
@@ -155,6 +169,7 @@ enum Inside {
     Job,
     Mcp,
     AgentStarted,
+    WebPage,
 }
 
 #[derive(Debug, Default)]
@@ -205,6 +220,10 @@ impl Fold {
     /// The block of `entry`, once the events of it were gone through.
     pub(super) fn take(&mut self, entry: &Entry, fact: Option<&Fact>) -> Option<Block> {
         let mut block = self.held.remove(&entry.order)?;
+        let answer = |seq| self.workflow_answers.get(seq);
+        if let Some(text) = entry.links.iter().find_map(answer) {
+            block.text.clone_from(text);
+        }
         block.seq = entry.seqs();
         block.turn = None;
         if entry.turn > 0 {
@@ -739,6 +758,7 @@ impl Fold {
                     let count = match kind {
                         Inside::Job => &mut counts.jobs,
                         Inside::Mcp => &mut counts.mcp_calls,
+                        Inside::WebPage => &mut counts.web_pages,
                         Inside::AgentStarted => &mut counts.agents_started,
                     };
                     *count += 1;
@@ -774,14 +794,21 @@ impl Fold {
                 // As it is written: a surface has to show what would mislead the owner.
                 asked.page = page.as_deref().cloned();
                 let text = line(&asked.question);
+                let before = self.entries.last().map(|entry| entry.order);
                 let order = self.ask(BlockKind::Question(asked), text);
-                self.questions.insert(question_id.clone(), order);
+                if let Some(asks) = self.workflow_asks.as_mut()
+                    && Some(asks.last) == before
+                {
+                    asks.last = order;
+                }
+                self.questions
+                    .insert(question_id.clone(), (order, !look.is_beside));
             }
             EventPayload::QuestionResolved {
                 question_id,
                 outcome,
             } => {
-                if let Some(order) = self.questions.remove(question_id) {
+                if let Some((order, _)) = self.questions.remove(question_id) {
                     self.change(order, |block| {
                         block.state = BlockState::Done;
                         if let BlockKind::Question(asked) = &mut block.kind {
@@ -987,7 +1014,7 @@ impl Fold {
                         user.message.clone_from(&line);
                         self.add(BlockKind::User(user), line);
                     }
-                    Some(news) => self.note(NoteAbout::Other, safe(&news.text())),
+                    Some(news) => self.workflow_news(news),
                     None => {}
                 }
             }
@@ -1174,6 +1201,7 @@ impl Fold {
             .permissions
             .values()
             .chain(self.grants.values())
+            .chain(self.questions.values())
             .filter(|it| !it.1)
             .map(|it| it.0)
             .collect();
@@ -1191,6 +1219,8 @@ impl Fold {
                     it.ran = CommandState::Stopped;
                     block.state = BlockState::Done;
                 }),
+                // What a plugin asks, too.
+                BlockKind::Question(_) if waits.contains(&order) => {}
                 BlockKind::Question(_) => self.change(order, |block| {
                     block.state = BlockState::Done;
                     if let BlockKind::Question(asked) = &mut block.kind {
@@ -1205,7 +1235,7 @@ impl Fold {
                 _ => {}
             }
         }
-        self.questions.clear();
+        self.questions.retain(|_, (_, of_turn)| !*of_turn);
         self.approvals.clear();
         self.permissions.retain(|_, (_, of_turn)| !*of_turn);
         self.grants.retain(|_, (_, of_turn)| !*of_turn);
@@ -1681,6 +1711,34 @@ impl Fold {
         self.put(order, BlockKind::Note(note), safe(&text), &[chosen]);
     }
 
+    /// Say what happened to a run of a workflow. An answer joins its question, unless
+    /// something was said in between.
+    fn workflow_news(&mut self, news: WorkflowNews) {
+        let text = safe(&news.text());
+        let asked = self.workflow_asks.take();
+        if self.again {
+            // Whether it joined the question is in the links of the block that is wanted, and
+            // not here: what was said in between may be missing.
+            if matches!(news, WorkflowNews::Answered { .. }) {
+                self.workflow_answers.insert(self.now, text.clone());
+            }
+        } else if let Some(asked) = asked
+            && news.answers(&asked.news)
+            && self.entries.last().map(|entry| entry.order) == Some(asked.last)
+        {
+            return self.change(asked.order, |block| block.text = text);
+        }
+        let is_question = matches!(news, WorkflowNews::Question { .. });
+        let order = self.add(BlockKind::Note(NoteBlock::new(NoteAbout::Other)), text);
+        if is_question {
+            self.workflow_asks = Some(WorkflowAsks {
+                order,
+                last: order,
+                news,
+            });
+        }
+    }
+
     fn note(&mut self, about: NoteAbout, text: String) {
         self.add(BlockKind::Note(NoteBlock::new(about)), text);
     }
@@ -1711,6 +1769,7 @@ impl Inside {
         match (name, first) {
             ("job", "start") => Some(Self::Job),
             ("agent", "start") => Some(Self::AgentStarted),
+            ("fetch", flag) if flag != "--help" && flag != "-h" => Some(Self::WebPage),
             // Listing the tools of a server, and reading about one, calls nothing on it.
             _ if name.starts_with("mcp-") && !first.starts_with('-') => Some(Self::Mcp),
             _ => None,
@@ -1793,7 +1852,7 @@ fn ended(block: &mut Block, it: &mut CommandBlock, outcome: &ExecOutcome, seq: u
     // One that never ran printed nothing: what stands there says why.
     let said = outcome.output_inline.trim();
     if !said.is_empty() {
-        let hint = "fix the call's arguments, then run it again".to_owned();
+        let hint = "nothing to do: the model was told, and can correct its call".to_owned();
         let hint = Some(hint).filter(|_| !outcome.interrupted);
         it.problem = Some(Problem::new(safe(said), hint));
     }

@@ -80,11 +80,11 @@ async fn a_file_has_to_be_one_that_can_be_read() {
     let whole = stage.path("project/list.txt");
     let whole = whole.to_str().expect("UTF-8");
     for named in ["@list.txt", whole] {
-        let session: Arc<dyn SessionOps> = Arc::clone(&stage) as _;
-        let value = file(named, session.as_ref(), &Closed::default()).expect("a file");
-        assert_eq!(value, Value::Text("list.txt".to_owned()));
+        let project = stage.path("project");
+        let path = file(named, &project, &Closed::default()).expect("a file");
+        assert_eq!(path, "list.txt");
         let denied = Closed::new(vec![stage.path("project")], None);
-        let said = file(named, session.as_ref(), &denied).expect_err("it is denied");
+        let said = file(named, &project, &denied).expect_err("it is denied");
         assert!(said.contains("may not read"), "{said}");
     }
 }

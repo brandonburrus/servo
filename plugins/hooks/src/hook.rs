@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
     COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, Error, HandlerCtx, HookOutcome,
-    HookPayload, HookPoint, Result, SecretsHandle,
+    HookPayload, HookPoint, Result, SecretsHandle, SpawnSpec,
 };
 use tokio::process::Command;
 
@@ -35,10 +35,28 @@ impl ConfiguredHandler {
     async fn invoke(&self, payload: &HookPayload, ctx: &HandlerCtx) -> Result<Invocation> {
         let body = wire_payload(payload, ctx);
         match &self.entry.transport {
-            Transport::Command { command, args } => {
-                let mut command = Command::new(command);
-                command.args(args);
-                let ran = process::ask(command, &body).await?;
+            Transport::Command {
+                command,
+                args,
+                outside,
+            } => {
+                let ran = match outside {
+                    true => {
+                        let mut command = Command::new(command);
+                        command.args(args);
+                        process::ask(command, &body).await?
+                    }
+                    false => {
+                        let Some(confinement) = ctx.confinement() else {
+                            return Err(Error::Invalid(
+                                "there is nothing to run a project's handler in".to_owned(),
+                            ));
+                        };
+                        let spec = SpawnSpec::new(command.to_string_lossy(), ctx.cwd())
+                            .with_args(args.clone());
+                        process::ask_confined(confinement, spec, &body).await?
+                    }
+                };
                 if ran.code == Some(2) && block_capable(payload.point) {
                     let stderr = ran.stderr?;
                     let stderr = String::from_utf8_lossy(&stderr);
@@ -140,7 +158,7 @@ impl ConfiguredHook for ConfiguredHandler {
     /// The script that a command runs, or the host that a request goes to.
     fn name(&self) -> String {
         match &self.entry.transport {
-            Transport::Command { command, args } => script_name(command, args),
+            Transport::Command { command, args, .. } => script_name(command, args),
             Transport::Http { url, .. } => url.host_str().unwrap_or("http").to_owned(),
         }
     }

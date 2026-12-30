@@ -25,11 +25,11 @@ use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayl
 use crate::hosted::{HostedJob, HostedWork, JobPost};
 use crate::lines::{LineOutcome, PluginLine, StartRequest};
 use crate::protocol::{
-    AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
-    ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake, GrantDecision, GrantId, ModelRole,
-    PermissionId, PermissionMode, PromptSection, QuestionId, QuestionReply, QuestionRequest,
-    QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits, StoppedBy,
-    TurnId, TurnReason, UnsentInput,
+    AgentDefinition, AgentWorktree, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter,
+    ContextEdit, ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake, GrantDecision,
+    GrantId, ModelRole, PermissionId, PermissionMode, PromptSection, QuestionId, QuestionReply,
+    QuestionRequest, QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot,
+    SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput,
 };
 use crate::spending::{SpendingReport, SpendingTotals};
 use async_trait::async_trait;
@@ -96,6 +96,10 @@ pub struct ChildSpec {
     /// Give an agent a git worktree of its own.
     #[serde(default)]
     pub worktree: bool,
+    /// Have an agent work in this worktree, from
+    /// [`start_worktree`](SessionOps::start_worktree), which it does not own.
+    #[serde(default)]
+    pub shared_worktree: Option<AgentWorktree>,
     /// Give an agent no write access to the project. A child of a read-only session
     /// is read-only whether this is set or not.
     #[serde(default)]
@@ -123,6 +127,52 @@ pub struct ChildSpec {
     pub job: Option<String>,
 }
 
+/// A worktree that a plugin asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SharedWorktree {
+    pub worktree: AgentWorktree,
+    /// The folder in it that is the one the session works in.
+    pub dir: PathBuf,
+    /// What the host found and whoever asked should know.
+    pub notes: Vec<String>,
+}
+
+impl SharedWorktree {
+    #[must_use]
+    pub fn new(worktree: AgentWorktree, dir: impl Into<PathBuf>, notes: Vec<String>) -> Self {
+        Self {
+            worktree,
+            dir: dir.into(),
+            notes,
+        }
+    }
+}
+
+/// What is in a worktree that is over.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WorktreeLeft {
+    /// Lines that Servo vouches for: the branch, how much changed, and where the worktree is
+    /// when it stays.
+    pub facts: Vec<String>,
+    /// Whether its branch has commits that were made in it.
+    pub committed: bool,
+    /// The files that nobody committed, which it still has. A command named them.
+    pub uncommitted: Vec<String>,
+}
+
+impl WorktreeLeft {
+    #[must_use]
+    pub fn new(facts: Vec<String>, committed: bool, uncommitted: Vec<String>) -> Self {
+        Self {
+            facts,
+            committed,
+            uncommitted,
+        }
+    }
+}
+
 impl ChildSpec {
     /// A child that runs `task` with every command the parent has.
     #[must_use]
@@ -143,6 +193,7 @@ impl ChildSpec {
             definition: None,
             fork: false,
             worktree: false,
+            shared_worktree: None,
             read_only: false,
             allow_unenforced_read_only: false,
             limits: SpendLimits::default(),
@@ -161,6 +212,7 @@ impl ChildSpec {
         with_definition => definition: Option<AgentDefinition>,
         with_fork => fork: bool,
         with_worktree => worktree: bool,
+        with_shared_worktree => shared_worktree: Option<AgentWorktree>,
         with_read_only => read_only: bool,
         with_allow_unenforced_read_only => allow_unenforced_read_only: bool,
         with_limits => limits: SpendLimits,
@@ -542,6 +594,27 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot run a command".to_owned(),
         ))
     }
+    /// Make a git worktree of the checkout that the session works in, with its files as they
+    /// are now, for agents and [lines](Self::run_line) to share. `label` is what it is for,
+    /// and part of the name of its branch.
+    ///
+    /// Whoever asks for it says when it is over with [`end_worktree`](Self::end_worktree).
+    ///
+    /// # Errors
+    ///
+    /// Why there is none, such as that the folder is in no repository.
+    async fn start_worktree(&self, _label: &str) -> Result<SharedWorktree> {
+        Err(crate::Error::Invalid(
+            "this session makes no worktrees".to_owned(),
+        ))
+    }
+
+    /// Say what is in a worktree that nothing works in any more. It is removed when that loses
+    /// nothing, and its branch stays when it has commits. Asking again changes nothing.
+    async fn end_worktree(&self, _worktree: &AgentWorktree) -> WorktreeLeft {
+        WorktreeLeft::default()
+    }
+
     /// Have the owner say yes to work that a command is about to begin, in every
     /// permission mode. An entry of the owner's, or an answer they gave before, can say
     /// it for them.
@@ -560,8 +633,8 @@ pub trait SessionOps: SessionRef {
         ))
     }
     /// Stop the [hosted job](Self::host_job) `id`, and wait until it has. `false` when no
-    /// hosted job has that number.
-    async fn stop_job(&self, _id: &str) -> Result<bool> {
+    /// hosted job has that number. `by_owner` says who asked: the owner, or else the model.
+    async fn stop_job(&self, _id: &str, _by_owner: bool) -> Result<bool> {
         Ok(false)
     }
 

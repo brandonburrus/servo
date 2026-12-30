@@ -373,3 +373,21 @@ fn the_standard_runs_a_hook_from_the_package() {
     assert_eq!(hook.dialect, PackageDialect::Standard);
     assert_eq!(hook.starts, ["startup"]);
 }
+
+#[test]
+fn a_program_starts_only_in_the_plugin_or_its_data() {
+    for (cwd, starts) in [
+        ("sub", true),
+        ("${CLAUDE_PLUGIN_ROOT}/sub", true),
+        ("${CLAUDE_PLUGIN_DATA}/sub", true),
+        ("${CLAUDE_PROJECT_DIR}", false),
+        ("..", false),
+        ("${CLAUDE_PLUGIN_ROOT}/../other", false),
+        ("/", false),
+    ] {
+        let servers = json!({ "s": { "command": "run", "cwd": cwd } });
+        let world = World::new(&[(".mcp.json", &servers.to_string())]);
+        let server = server(&world, "s");
+        assert_eq!(server.is_ok(), starts, "{cwd}: {server:?}");
+    }
+}

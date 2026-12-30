@@ -871,6 +871,21 @@ fn a_model_overrides_its_endpoints_cache_lifetime() {
     );
 }
 
+/// Only Anthropic itself is known to keep an entry for an hour when asked, and a set
+/// lifetime wins.
+#[test]
+fn a_session_decides_the_lifetime_at_anthropic_when_the_config_does_not() {
+    let adapts = |provider: serde_json::Value| {
+        let config = caching_config(provider, json!({}));
+        config.reasoning_profile(&config.model).adapts_cache_ttl
+    };
+    let at = |url: &str, caching: serde_json::Value| json!({"api": "messages", "base_url": url, "caching": caching});
+    let anthropic = "https://api.anthropic.com/v1";
+    assert!(adapts(at(anthropic, json!({}))));
+    assert!(!adapts(at(anthropic, json!({"ttl": "5m"}))));
+    assert!(!adapts(at("https://gateway.example/v1", json!({}))));
+}
+
 #[test]
 fn a_cache_lifetime_that_cannot_be_used_names_its_key() {
     for (provider, model, said) in [
@@ -7570,6 +7585,46 @@ fn a_project_cannot_swap_loosen_or_misspell_the_users_confinement() {
 }
 
 #[test]
+fn a_projects_rules_leave_the_network_as_limited_as_it_was() {
+    let allowed = |config: &Config| config.sandbox.network.allow.len();
+    let limited = json!({"allow": ["*.example.com"]});
+    let denying = json!({"deny": ["bad.example.com"]});
+    for user in [&limited, &denying] {
+        for project in [
+            json!({"allow": []}),
+            json!({"deny": []}),
+            json!({"allow": [], "deny": []}),
+            json!({}),
+        ] {
+            let config = project_sandbox(json!({"network": user}), json!({"network": project}))
+                .expect("a project may say so");
+            let network = &config.sandbox.network;
+            assert_eq!(network.mode, NetworkMode::Allowlist, "{user} {project}");
+            assert_eq!(network.deny.len(), usize::from(*user == denying));
+        }
+    }
+    let none = project_sandbox(
+        json!({"network": limited}),
+        json!({"network": {"allow": []}}),
+    )
+    .expect("a project may allow less");
+    assert_eq!(allowed(&none), 0);
+
+    let off = json!({"network": {"mode": "off"}});
+    let config = project_sandbox(off, json!({"network": {"allow": ["a.example.com"]}}))
+        .expect("rules mean nothing there");
+    assert_eq!(config.sandbox.network.mode, NetworkMode::Off);
+
+    // In an open network the project's own rules are the limit.
+    let config = project_sandbox(json!({}), json!({"network": {"allow": ["a.example.com"]}}))
+        .expect("a project may limit it");
+    assert_eq!(config.sandbox.network.mode, NetworkMode::Allowlist);
+    let config =
+        project_sandbox(json!({}), json!({"network": {"allow": []}})).expect("it says nothing");
+    assert_eq!(config.sandbox.network.mode, NetworkMode::Open);
+}
+
+#[test]
 fn a_project_may_narrow_within_what_the_user_allows() {
     let user = json!({
         "mode": "macos",
@@ -8254,4 +8309,23 @@ fn an_edit_holds_with_the_shared_config_and_leaves_it_alone() {
     assert_eq!(found, sources.user_files().first().cloned());
     let found = user_file_setting(&sources, &key).expect("read");
     assert_eq!(found, Some(own));
+}
+
+/// The trust that is held is in what the file held, and not in what it holds since.
+#[test]
+fn a_project_file_that_changed_after_its_trust_was_read_is_refused() {
+    let dir = tree(&[
+        ("home/config.json", user_config_with_model()),
+        (".git/HEAD", ""),
+        (".servo.json", r#"{"hello": {"mine": 1}}"#),
+    ]);
+    grant_project(&dir);
+    let mut sources = project_sources(&dir);
+    LoadedConfig::read_reviewed(&mut sources).expect("it is trusted");
+    std::fs::write(dir.path().join(".servo.json"), r#"{"hello": {"mine": 2}}"#).expect("written");
+    let error = LoadedConfig::read(&sources).expect_err("it is another file");
+    assert!(
+        error.to_string().contains("changed while it was read"),
+        "{error}"
+    );
 }

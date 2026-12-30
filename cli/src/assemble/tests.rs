@@ -597,6 +597,19 @@ fn finished_once(store: &SessionStore) -> SessionId {
     id
 }
 
+/// A provider that caches by conversation is told of one for a session and its forks.
+#[test]
+fn a_fork_goes_on_in_the_conversation_of_its_source() {
+    let (_dir, store) = temp_store();
+    let root = finished_once(&store);
+    let fork = store.fork(&root, None).expect("a fork").id;
+    let again = store.fork(&fork, None).expect("a fork of the fork").id;
+    for id in [&root, &fork, &again] {
+        let open = store.open(id).expect("it opens");
+        assert_eq!(crate::plan::conversation(&open), root);
+    }
+}
+
 /// A fork copies the record that names its source's child, and the child is
 /// still the source's: resuming the fork walks nothing below it, so the
 /// command the child left running is left for the source's own resume, which

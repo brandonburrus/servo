@@ -36,6 +36,9 @@ const VERSION: u32 = 1;
 /// How many sessions of an automation a model picks from.
 const RECENT_MAX: usize = 20;
 
+/// How many sessions that heard a stranger are remembered, over all automations.
+const STRANGE_MAX: usize = 1000;
+
 /// How many runs a branch gets whose checks go on failing.
 pub(crate) const TRIES: u32 = 3;
 
@@ -73,6 +76,10 @@ pub(crate) struct State {
     /// The commits that runs made, the oldest first.
     #[serde(default)]
     pub(crate) made: Vec<Made>,
+    /// The sessions in which a run was that a stranger had a say in, the last one last. Each
+    /// later run in one reads what is there.
+    #[serde(default)]
+    pub(crate) strange: Vec<SessionId>,
 }
 
 /// A commit that a run made.
@@ -199,6 +206,7 @@ impl Default for State {
             greeted: None,
             worked: Vec::new(),
             made: Vec::new(),
+            strange: Vec::new(),
         }
     }
 }
@@ -228,6 +236,8 @@ pub(crate) struct Entry {
     pub(crate) problem: Option<String>,
     /// What its last run answered.
     pub(crate) answer: Option<String>,
+    /// Whether a stranger had a say in that run.
+    pub(crate) answer_by_stranger: bool,
     /// The session that `goes_to: continue` made.
     pub(crate) going: Option<Going>,
     /// The sessions of its last runs, the oldest first.
@@ -243,6 +253,9 @@ pub(crate) struct Approved {
     /// The digest of the agent definition that it names.
     #[serde(default)]
     pub(crate) agent_sha256: Option<Sha256Hex>,
+    /// The digest of the workflow that it starts.
+    #[serde(default)]
+    pub(crate) workflow_sha256: Option<Sha256Hex>,
     /// The scripts of its checks.
     #[serde(default)]
     pub(crate) scripts: Scripts,
@@ -288,6 +301,9 @@ pub(crate) struct Run {
     pub(crate) started: Timestamp,
     /// Absent until its session is there.
     pub(crate) session: Option<SessionId>,
+    /// Whether a stranger had a say in it.
+    #[serde(default)]
+    pub(crate) by_stranger: bool,
     /// The turn it began with, in a session that was there before.
     #[serde(default)]
     pub(crate) turn: Option<TurnId>,
@@ -418,6 +434,14 @@ impl Entry {
 }
 
 impl State {
+    /// Take in that a stranger had a say in a run in `session`.
+    pub(crate) fn heard_a_stranger(&mut self, session: &SessionId) {
+        self.strange.retain(|held| held != session);
+        self.strange.push(session.clone());
+        let more = self.strange.len().saturating_sub(STRANGE_MAX);
+        self.strange.drain(..more);
+    }
+
     pub(crate) fn turn_to(&mut self, today: Date) {
         self.day = self.day.on(today);
         for entry in self.automations.values_mut() {

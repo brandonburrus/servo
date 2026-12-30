@@ -108,6 +108,11 @@ impl Caller {
         }
     }
 
+    /// Whoever speaks for no call.
+    pub(crate) fn nobody() -> Self {
+        Self::new(Origin::Model, None, CancellationToken::new()).ended()
+    }
+
     /// The background job that this call goes on as. It keeps what the call was allowed,
     /// and is asked for and interrupted as a job is.
     fn into_job(self) -> Self {

@@ -147,6 +147,10 @@ pub struct AgentWorktree {
     /// source had not committed. Absent when the agent started at `HEAD`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// Whether it belongs to a run of a plugin, whose agents and commands share it. None of
+    /// them removes it when it ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
 }
 
 impl AgentWorktree {
@@ -162,7 +166,15 @@ impl AgentWorktree {
             branch: branch.into(),
             start: start.into(),
             base,
+            shared: false,
         }
+    }
+
+    /// Say whom it belongs to.
+    #[must_use]
+    pub fn with_shared(mut self, shared: bool) -> Self {
+        self.shared = shared;
+        self
     }
 }
 

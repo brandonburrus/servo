@@ -539,37 +539,21 @@ impl Shown {
 
     /// What it means to let it run.
     pub(super) fn risk(&self) -> &'static str {
-        match self.is_remote() {
-            true => "It gets what the model sends it.",
-            false => "It runs on your computer with your rights, outside the sandbox.",
+        match (self.is_remote(), self.entry.outside) {
+            (true, _) => "It gets what the model sends it.",
+            (_, false) => "It runs on your computer, with the limits of the model's commands.",
+            (_, true) => "It runs on your computer with your rights, outside the sandbox.",
         }
     }
 
     /// What it is, for somebody who decides whether to use it.
     pub(super) fn facts(&self) -> Vec<PagePart> {
-        let mut parts = Vec::new();
-        match &self.entry.def.transport {
-            Transport::Stdio {
-                command,
-                args,
-                env,
-                cwd,
-            } => {
-                let words = std::iter::once(command)
-                    .chain(args)
-                    .map(|word| quoted(word));
-                let line = words.collect::<Vec<_>>().join(" ");
-                parts.push(field("Program", line, Role::Prose));
-                if let Some(cwd) = cwd {
-                    parts.push(field("Starts in", place(cwd), Role::Prose));
-                }
-                parts.extend(sources("Sets", env, |name| !says_secret(name)));
-            }
-            Transport::Http { url, headers, .. } | Transport::Sse { url, headers, .. } => {
-                parts.push(field("Address", url.as_str(), Role::Prose));
-                parts.extend(sources("Sends", headers, |_| false));
-            }
-        }
+        // Whoever approves it has to see every value, since each can change what it does.
+        let defined = definition(&self.entry.def.transport, !self.entry.approved);
+        let mut parts: Vec<PagePart> = defined
+            .into_iter()
+            .map(|(name, value)| field(name, value, Role::Prose))
+            .collect();
         let variables = self.entry.def.variables();
         if !variables.is_empty() {
             let said = format!("{} from Servo's environment", joined(&variables));
@@ -600,13 +584,41 @@ fn field(name: &str, value: impl Into<String>, tone: Role) -> PagePart {
     }
 }
 
+/// What a server runs or where it is, and what it is given, each by its name. A value that can
+/// be a secret is written out only when `whole` is set.
+pub(crate) fn definition(transport: &Transport, whole: bool) -> Vec<(&'static str, String)> {
+    let mut parts = Vec::new();
+    match transport {
+        Transport::Stdio {
+            command,
+            args,
+            env,
+            cwd,
+        } => {
+            let words = std::iter::once(command)
+                .chain(args)
+                .map(|word| quoted(word));
+            parts.push(("Program", words.collect::<Vec<_>>().join(" ")));
+            if let Some(cwd) = cwd {
+                parts.push(("Starts in", place(cwd)));
+            }
+            parts.extend(sources("Sets", env, |name| whole || !says_secret(name)));
+        }
+        Transport::Http { url, headers, .. } | Transport::Sse { url, headers, .. } => {
+            parts.push(("Address", url.as_str().to_owned()));
+            parts.extend(sources("Sends", headers, |_| whole));
+        }
+    }
+    parts
+}
+
 /// What a server is given, each by its name. A value is shown only where `open` says that it
 /// is not one to hide.
 fn sources(
-    name: &str,
+    name: &'static str,
     sources: &BTreeMap<String, ValueSource>,
     open: impl Fn(&str) -> bool,
-) -> Vec<PagePart> {
+) -> Vec<(&'static str, String)> {
     let said = sources.iter().enumerate().map(|(at, (key, source))| {
         let value = match source {
             ValueSource::Secret(secret) => format!("stored key {secret}"),
@@ -614,7 +626,7 @@ fn sources(
             ValueSource::Plain(_) => "written in the file".to_owned(),
         };
         let name = if at == 0 { name } else { "" };
-        field(name, escape_line(&format!("{key}  {value}")), Role::Prose)
+        (name, escape_line(&format!("{key}  {value}")))
     });
     said.collect()
 }

@@ -29,7 +29,7 @@ fn a_value_can_be_an_argument() {
         "cargo test",
         "cargo test --package {{name}}",
         "grep -n {{name}} src | head -3",
-        "FAST=1 make {{name}} && echo 'done' # it's fine",
+        "FAST=1 npm test {{name}} && echo 'done' # it's fine",
         "python3 scripts/check.py --file={{name}}",
         "(cd app; npm test -- {{name}}) 2>&1",
         "if test -f {{name}}; then echo yes; fi",
@@ -39,6 +39,11 @@ fn a_value_can_be_an_argument() {
         "find src -name {{name}}",
         "timeout 60 cargo test {{name}}",
         "find src -exec grep {{name}} {} +",
+        "grep 'end$' {{name}}",
+        "echo ${HOME} \"${a:-b}\" {{name}}",
+        "cargo make {{name}}",
+        "test -n {{name}}",
+        "printf %s {{name}}",
         "for file in {{name}}; do wc \"$file\"; done",
     ] {
         assert_eq!(checked(line), Ok(()), "{line}");
@@ -79,6 +84,19 @@ fn a_value_is_refused_where_it_could_run() {
         ("ls # {{name}}", "in a comment"),
         ("ls > {{name}}", "`<` and `>`"),
         ("ls >>{{name}}", "`<` and `>`"),
+        ("make {{name}}", "`make`"),
+        ("env A=1 make -C app {{name}}", "`make`"),
+        ("make NAME={{name}}", "`make`"),
+        ("let {{name}}", "`let`"),
+        ("unset {{name}}", "`unset`"),
+        ("builtin unset {{name}}", "`unset`"),
+        ("test -v {{name}}", "`test`"),
+        ("[ ! -v {{name}} ]", "`[`"),
+        ("export {{name}}", "`export`"),
+        ("read -r {{name}}", "`read`"),
+        ("printf -v {{name}} x", "`printf`"),
+        ("echo ${a[{{name}}]}", "inside `${ }`"),
+        ("echo $'it\\'s' {{name}}", "`$'...'`"),
         ("ls 2>&1 {{name}} 'a", "never closed"),
     ] {
         let refused = checked(line).expect_err(line);
@@ -104,6 +122,9 @@ fn each_value_is_quoted_and_a_list_is_one_argument_for_each_entry() {
 
 #[test]
 fn a_text_that_looks_like_an_option_is_refused_and_a_number_is_not() {
+    for value in ["-inf", "-nan", "-infinity", "-1 -rf", "-e1"] {
+        filled("rm {{name}}", text(value)).expect_err(value);
+    }
     let refused = filled("rm {{name}}", text("-rf")).expect_err("an option");
     assert!(
         refused.contains("{{name}} begins with `-`") && refused.contains("option"),

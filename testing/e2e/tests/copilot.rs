@@ -51,7 +51,7 @@ while True:
     record.write(json.dumps([method, params]) + "\n")
     record.flush()
     session = params.get("sessionId") or "s%d" % len(said)
-    signed_in = os.environ.get("SIGNED_OUT") is None
+    signed_in = os.environ.get("COPILOT_TEST_SIGNED_OUT") is None
     result = {
         "connect": {"ok": True, "protocolVersion": 4, "version": "1.0.129"},
         "account.getCurrentAuth": {"authInfo": {"type": "user"}} if signed_in else {},
@@ -61,7 +61,7 @@ while True:
     write({"id": call["id"], "result": result})
     if method == "session.create":
         said[session] = 0
-        if params["tools"]["availableTools"]:
+        if "custom:bash" in params["tools"]["availableTools"]:
             able.add(session)
     if method == "session.history.importConversation":
         said[session] = len(params["events"])
@@ -107,7 +107,7 @@ fn servo(home: &Path, args: &[&str], signed_out: bool) -> Output {
         .env_remove("SERVO_API_KEY_ENV")
         .env("COPILOT_CLI_PATH", home.join("copilot"));
     if signed_out {
-        command.env("SIGNED_OUT", "1");
+        command.env("COPILOT_TEST_SIGNED_OUT", "1");
     }
     command.args(args).output().expect("servo runs")
 }
@@ -167,7 +167,7 @@ fn a_session_on_copilot_runs_commands_and_goes_on_in_a_new_process() {
     // The title is asked for beside the turn, so it may not have been by the time that ends.
     let title = made
         .iter()
-        .find(|setup| setup["tools"]["availableTools"] == json!([]));
+        .find(|setup| setup["tools"]["availableTools"] != json!(["custom:bash"]));
     assert!(
         title.is_none_or(|setup| tier(setup) == "standard"),
         "{made:?}"

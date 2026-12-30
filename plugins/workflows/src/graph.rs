@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value as Json, json};
 
-use crate::file::{Entries, Kind};
+use crate::condition::Reference;
+use crate::file::{Entries, Kind, With};
 use crate::live::{Moment, standing};
 use crate::run::Run;
 use crate::show;
@@ -26,8 +27,10 @@ pub(crate) fn json(moment: &Moment) -> Json {
         let step = run.heading(stage.step);
         let kind = match step.kind {
             Kind::Agent { .. } => "agent",
+            Kind::Ask { .. } => "ask",
             Kind::Command { .. } => "command",
             Kind::Group { .. } => "group",
+            Kind::Uses { .. } => "workflow",
         };
         let inside = stage.inside.map(|work| run.name(work));
         if works.is_empty() {
@@ -43,6 +46,9 @@ pub(crate) fn json(moment: &Moment) -> Json {
         for work in works {
             let record = &run.record.works[work];
             let told = moment.stored.steps.get(&work);
+            let given = stage.given.iter().chain(&record.given);
+            let given = given.map(|(name, given)| (name.clone(), given.value.json()));
+            let given: Map<String, Json> = given.collect();
             let mut entry = json!({
                 "id": run.name(work),
                 "kind": kind,
@@ -51,6 +57,9 @@ pub(crate) fn json(moment: &Moment) -> Json {
                 "after": after(run, at, Some(work)),
                 "outputs": values(&record.results),
             });
+            if !given.is_empty() {
+                entry["inputs"] = given.into();
+            }
             if let Some(input) = run.entry(work) {
                 entry["entry"] = input.json();
             }
@@ -96,7 +105,11 @@ fn after(run: &Run, stage: usize, work: Option<usize>) -> Vec<String> {
         Some(work) => &run.record.works[work].stages,
         None => &run.record.tops,
     };
-    let is_parallel = inside.is_some_and(|work| run.is_together(work));
+    let is_parallel =
+        inside.is_some_and(|work| run.is_together(work) || run.record.works[work].grows.is_some());
+    // The names in a file are those of its own steps.
+    let above = &step.name[..step.name.len() - step.heading().len()];
+    let named = |reference: &Reference| format!("{above}{}", reference.step);
     let mut names = Vec::new();
     let place = beside
         .iter()
@@ -108,11 +121,17 @@ fn after(run: &Run, stage: usize, work: Option<usize>) -> Vec<String> {
     if let Some(each) = &step.each
         && let Entries::Result(from) = &each.from
     {
-        names.push(from.step.clone());
+        names.push(named(from));
+    }
+    if let Kind::Uses { with, .. } = &step.kind {
+        names.extend(with.iter().filter_map(|(_, with)| match with {
+            With::Result(reference, _) => Some(named(reference)),
+            _ => None,
+        }));
     }
     if let Some((Ok(template), _)) = step.template() {
         names.extend(template.pieces.iter().filter_map(|piece| match piece {
-            Piece::Result { reference, .. } => Some(reference.step.clone()),
+            Piece::Result { reference, .. } => Some(named(reference)),
             _ => None,
         }));
     }

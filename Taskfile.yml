@@ -282,11 +282,6 @@ tasks:
     cmds:
       - cargo bench --workspace --locked
 
-  compare:
-    desc: 'Compare a candidate eval report against a baseline (task compare BASE=... CANDIDATE=...)'
-    cmds:
-      - task evals:compare BASE={{.BASE | default ""}} CANDIDATE={{.CANDIDATE | default ""}}
-
   bench:tui:
     desc: 'Measure TUI startup, keypress, and idle RSS (task bench:tui -- --json FILE --baseline FILE)'
     cmds:
@@ -534,23 +529,3 @@ tasks:
     desc: 'Run the servo binary (task run -- --help)'
     cmds:
       - cargo run -p servo-agent --locked -- {{.CLI_ARGS}}
-
-  benchmark:
-    desc: Build the musl binary and run the fixed benchmark subset (needs Docker and OPENAI_API_KEY)
-    preconditions:
-      - sh: command -v uv >/dev/null
-        msg: "uv is required: task setup"
-      - sh: command -v cargo-zigbuild >/dev/null
-        msg: "cargo-zigbuild is required: task setup"
-      - sh: test -n "${OPENAI_API_KEY:-}"
-        msg: "OPENAI_API_KEY is required"
-      - sh: docker info >/dev/null 2>&1
-        msg: "Docker must be installed and running"
-    cmds:
-      - task: evals:run
-
-  evals:run:
-    desc: Build the musl binary, then run the fixed eval subset
-    cmds:
-      - task: build:musl
-      - task: evals:bench

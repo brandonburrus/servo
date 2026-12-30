@@ -76,13 +76,12 @@ pub(super) fn ask(
     }
     let title = match commits.as_slice() {
         [] => return Ok(found),
-        [one] => format!("New commit on {branch}: {}", one.subject),
+        [one] => format!("New commit on {branch}: {one}"),
         all => format!("{} new commits on {branch}", all.len()),
     };
-    let lines: Vec<_> = commits.iter().map(|commit| commit.line.clone()).collect();
     found
         .items
-        .push(RunItem::new(tip, title).with_text(listed(&lines)));
+        .push(RunItem::new(tip, title).with_text(listed(&commits)));
     Ok(found)
 }
 
@@ -124,29 +123,18 @@ fn moves(
     Ok(vec![(tip.to_owned(), place.now)])
 }
 
-struct Commit {
-    subject: String,
-    line: String,
-}
-
-/// The commits that `to` has and `from` has not, the oldest first.
-fn commits_between(cwd: &Path, from: &str, to: &str) -> Result<Vec<Commit>, String> {
-    let (not, format) = (format!("^{from}"), "--format=%h%x09%an%x09%s");
+/// The commits that `to` has and `from` has not, the oldest first. Only by their ids: git
+/// has the name of an author and the subject as anyone may have written them, and cannot say
+/// who did.
+fn commits_between(cwd: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
+    let (not, format) = (format!("^{from}"), "--format=%h");
     let args = ["log", "--reverse", format, MOVES, to, &not, "--"];
     // `from` can be gone, once nothing leads to it. Then all that is known is the new one.
     let log = match git(cwd, &args)? {
         Some(log) => log,
         None => git(cwd, &["log", format, "--max-count=1", to, "--"])?.unwrap_or_default(),
     };
-    let commits = log.lines().filter_map(|line| {
-        let mut parts = line.splitn(3, '\t');
-        let (hash, author, subject) = (parts.next()?, parts.next()?, parts.next()?);
-        Some(Commit {
-            subject: subject.to_owned(),
-            line: format!("{hash} {author}: {subject}"),
-        })
-    });
-    Ok(commits.collect())
+    Ok(log.lines().map(str::to_owned).collect())
 }
 
 /// What `git` prints, or `None` when it says no.

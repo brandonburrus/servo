@@ -26,6 +26,8 @@ pub(crate) enum Owner {
     Chooses(&'static str),
     Declines,
     IsAway,
+    /// They close the session, which takes the question back.
+    Closes,
 }
 
 #[derive(Default)]
@@ -101,6 +103,7 @@ impl SessionOps for Session {
             None => std::future::pending().await,
             Some(Owner::Declines) => Ok(Some(QuestionReply::Declined)),
             Some(Owner::IsAway) => Ok(None),
+            Some(Owner::Closes) => Err(Error::Other("the question was cancelled".to_owned())),
             Some(Owner::Chooses(choice)) => Ok(Some(QuestionReply::AnsweredChoices {
                 choices: vec![choice.to_owned()],
                 context: None,

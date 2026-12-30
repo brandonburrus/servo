@@ -329,9 +329,9 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
   it("keeps a page of the session's server from going to an allowed site by itself", async () => {
     allowed.add(`localhost:${siteOf(other).split(":")[1]}`);
     await run("open", `${own}/drifts`);
-    await new Promise((done) => setTimeout(done, 2600));
+    // The page goes by itself after 2200 ms of its own clock, which a browser slows in a tab that is not in front.
+    await vi.waitFor(() => expect(tab.did).toMatch(/Stayed here/), { timeout: 6000, interval: 50 });
     expect(tab.address).toBe(`${own}/drifts`);
-    expect(tab.did).toMatch(/Stayed here/);
     await run("click", await ref("Over"));
     expect(siteOf(tab.address)).toContain("localhost");
     expect(asked).toEqual([]);

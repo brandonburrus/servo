@@ -55,7 +55,7 @@ jobs:
           END
           python3 scripts/app-chromium.py Try.app app/shell/target/release
       - name: Hold it to what was promised
-        run: RESIGN=1 python3 app/shell/test/browser.py Try.app 300
+        run: python3 app/shell/test/browser.py Try.app 300
 
   # The app itself, as its owner builds and uses it. What its page may load and how it lies under and over
   # Chromium's views shows only here.

@@ -291,7 +291,10 @@ def goes_through(app: App, theme: str, address: str) -> None:
     app.press("Address", "AXTextField")
     write(address)
     key(RETURN)
-    page = seen(says("the page is there"), is_whole, 40)
+    seen(says("the page is there"), is_whole, 40)
+    # The row under it comes with the page, and what the page scrolls with.
+    time.sleep(1)
+    page = seen(says("the page has its place"), is_whole)
     if page[2] - page[0] < 200:
         print(app.says()[:3000], flush=True)
         return

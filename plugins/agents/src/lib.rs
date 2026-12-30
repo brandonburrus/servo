@@ -33,11 +33,11 @@ use servo_agent_sdk::{
     SlashCommandOptions, StepAgent, grouped, joined,
 };
 
-use crate::catalog::{Catalog, discover};
+use crate::catalog::{Catalog, in_folder};
 use crate::command::AgentCommand;
 use crate::mention::Mentions;
 use crate::prompt::DefinitionIndex;
-use crate::settings::{DEFAULT_CAUTION_AT, DEFAULT_MAX_DEPTH, DEFAULT_MAX_RUNNING, Dirs, Settings};
+use crate::settings::{DEFAULT_CAUTION_AT, DEFAULT_MAX_DEPTH, DEFAULT_MAX_RUNNING, Settings};
 use crate::slash::AgentsSlash;
 use crate::start::Agents;
 
@@ -97,9 +97,9 @@ pub fn step(config: &PluginConfig, step: &StepAgent) -> Result<ChildSpec> {
 #[must_use]
 pub fn definition_file(config: &PluginConfig, step: &StepAgent) -> Option<(PathBuf, Vec<String>)> {
     let name = step.definition.as_deref()?;
-    let own = step.folder.as_ref();
-    let own = own.map(|folder| discover(&Dirs::only(folder.join("agents"))));
-    let catalog = match own.filter(|own| own.find(name).is_some() || own.ignored(name).is_some()) {
+    let mut own = [&step.folder, &step.holder].into_iter().flatten();
+    let own = own.find_map(|folder| in_folder(folder, name));
+    let catalog = match own {
         Some(own) => own,
         None => Agents::load(config).ok()?.catalog,
     };

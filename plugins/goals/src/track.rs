@@ -100,11 +100,22 @@ impl Hub {
 
     /// What is known of the session of `ctx`, which was started by a person.
     pub(crate) fn track(&self, ctx: &SessionCtx) -> Arc<Track> {
-        let mut tracks = lock(&self.tracks);
+        Self::track_in(&mut lock(&self.tracks), ctx)
+    }
+
+    fn track_in(tracks: &mut HashMap<SessionId, Arc<Track>>, ctx: &SessionCtx) -> Arc<Track> {
         let track = tracks
             .entry(ctx.session_id().clone())
             .or_insert_with(|| Arc::new(Track::load(ctx.clone())));
         Arc::clone(track)
+    }
+
+    /// The same for a surface, which can still show the session while it closes. Then there is
+    /// nothing: a goal that was let go of is not read again.
+    pub(crate) fn shown(&self, ctx: &SessionCtx) -> Option<Arc<Track>> {
+        // Looked at under the lock, so that a session is not let go of in between.
+        let mut tracks = lock(&self.tracks);
+        (!ctx.session_ending()).then(|| Self::track_in(&mut tracks, ctx))
     }
 
     pub(crate) fn known(&self, id: &SessionId) -> Option<Arc<Track>> {
@@ -806,6 +817,11 @@ impl Track {
         let mut state = self.state();
         let task = tokio::spawn(async move {
             let answer = session.ask_owner(request).await;
+            // The session is over. The goal says so when it is opened again.
+            if answer.is_err() {
+                track.state().question = None;
+                return;
+            }
             let chosen = match answer {
                 Ok(Some(QuestionReply::AnsweredChoices { choices, .. })) => {
                     choices.into_iter().next()

@@ -8,10 +8,12 @@ use servo_agent_sdk::{
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
-use crate::folder::{Closed, FILE, Found, shown};
+use crate::change::{Call, lay_out};
+use crate::file::step_count;
+use crate::folder::{Closed, FILE, Found, Scope, shown};
 use crate::live::{self, Live, Moment};
 use crate::run::Progress;
-use crate::start::{Begun, Who, Workflows, told};
+use crate::start::{Begun, Who, Workflows, interrupted, none_runs, told};
 use crate::{ID, given, graph, show, store};
 
 const SUMMARY: &str = "Use when the user wants to orchestrate multi-agent workflows. Run a workflow \
@@ -27,6 +29,10 @@ const USAGE: &str = "usage: workflow list
        workflow redo   <step>
        workflow finish <step> [name=value]...
        workflow skip   <step>
+       workflow change
+       workflow save   [<name>]
+       workflow progress <n> steps | off
+       workflow resume
        workflow stop";
 
 const STEP_USAGE: &str = "usage: workflow finish <name>=<value>...";
@@ -41,7 +47,8 @@ Run `workflow <subcommand> --help` for one of them.
 
 A workflow is a folder with a plan in Markdown: which agents and commands run, in what order,
 and what each hands to the next. `workflow list` shows the ones that are here,
-`workflow read` prints the file of one, and `workflow guide` prints how to write one.
+`workflow read` prints the file of one, and `workflow guide` prints how to write one,
+also with a Python script that decides what comes next.
 
 `workflow start` checks the workflow and its inputs, asks the user, and returns. The run goes
 on behind it as a job, and this session is told by itself when a step needs a repair and when
@@ -115,6 +122,36 @@ fn pages(spec: CommandSpec) -> CommandSpec {
             "Go on without a failed step. It gives no results.",
         ),
         page(
+            "change",
+            "change",
+            "Have the current run go on by its edited workflow, and print what differs. \
+             `workflow show` names the\nfolder to edit. A change applies to steps that have not \
+             started, and to the next round of a loop.\nA step that has started cannot be \
+             removed, renamed, or moved. One mistake, and the run goes on as it\nwas. Raising \
+             `limits` asks the user.",
+        ),
+        page(
+            "save",
+            "save [<name>]",
+            "Write the workflow of the current or last run, with its changes, to \
+             .servo/workflows/<name>/ in the\nproject. The user is asked first. Without a name \
+             it keeps its own.",
+        ),
+        page(
+            "progress",
+            "progress <n> steps | off",
+            "Say after how many steps of the current run this session is told how it stands. It \
+             holds for this\nrun and does not change the file. Failures, limits, and the end are \
+             always told.",
+        ),
+        page(
+            "resume",
+            "resume",
+            "Go on with a run that was interrupted by a restart or stopped at a limit. A step that \
+             was cut off\nstarts again, and what has finished is kept. At a limit, raise that \
+             first.",
+        ),
+        page(
             "stop",
             "stop",
             "End the current run and stop everything in it.",
@@ -146,6 +183,11 @@ enum Request {
     Redo(String),
     Finish(String, Vec<String>),
     Skip(String),
+    Change,
+    Save(Option<String>),
+    /// After how many steps, or 0 for never.
+    Progress(u32),
+    Resume,
     Stop,
 }
 
@@ -227,7 +269,18 @@ impl WorkflowCommand {
                 match step {
                     Some(step) => show::step(&moment, work_named(&moment, &step)?),
                     None if json => graph::json(&moment).to_string(),
-                    None => show::table(&moment),
+                    None => {
+                        let table = show::table(&moment);
+                        let edited = moment.goes_on().then(|| edited(session.as_ref(), &moment));
+                        match edited.flatten() {
+                            Some(at) => format!(
+                                "{table}\n\nIts workflow is in {}. After an edit there, `workflow \
+                                 change` applies it.",
+                                at.display()
+                            ),
+                            None => table,
+                        }
+                    }
                 }
             }
             Request::Redo(step) => {
@@ -239,6 +292,10 @@ impl WorkflowCommand {
                 let live = current(session.as_ref())?;
                 let given = given::read(&words, invocation.stdin.as_deref())
                     .map_err(|wrong| Error::Invalid(wrong.join("\n")))?;
+                let given = live
+                    .handed_by_hand(&step, given, session.as_ref(), invocation)
+                    .await
+                    .map_err(|wrong| Error::Invalid(wrong.join("\n")))?;
                 live.change(|run| run.finish(&step, &given))
                     .map_err(Error::Invalid)?;
                 format!("{step} is finished, and the run goes on.")
@@ -248,21 +305,72 @@ impl WorkflowCommand {
                 live.change(|run| run.skip(&step)).map_err(Error::Invalid)?;
                 format!("The run goes on without {step}.")
             }
-            Request::Stop => {
+            Request::Change => {
+                let _paused = invocation.pause_timeout();
+                self.workflows.change(session, &call(invocation)).await?
+            }
+            Request::Save(name) => {
+                let _paused = invocation.pause_timeout();
+                let call = (!invocation.by_person()).then(|| call(invocation));
+                let (session, name) = (session.as_ref(), name.as_deref());
+                let saved = self
+                    .workflows
+                    .save(session, name, Scope::Project, call.as_ref());
+                format!("Saved it to {}.", saved.await?.display())
+            }
+            Request::Progress(every) => {
                 let live = current(session.as_ref())?;
-                live.stop("it was stopped").await;
-                format!("Stopped {}.", live.name)
+                let left = live.told_every(every);
+                match every {
+                    0 => "You will be told only when a step needs you, a limit stops the run, or \
+                          it ends."
+                        .to_owned(),
+                    every => format!(
+                        "You will be told after every {}. The next time is after {left} more.",
+                        show::steps(every)
+                    ),
+                }
+            }
+            Request::Resume => {
+                let live = self.workflows.resume(Arc::clone(session), false).await?;
+                format!(
+                    "{} goes on. You are told when a step needs you and when it ends, so end your \
+                     turn.",
+                    live.name
+                )
+            }
+            Request::Stop => {
+                let name = self.workflows.stop(session.as_ref(), false).await?;
+                format!("Stopped {name}.")
             }
         };
         Ok((said, 0))
     }
 }
 
+fn call(invocation: &Invocation) -> Call<'_> {
+    Call {
+        id: invocation.call_id.as_ref(),
+        cancel: &invocation.cancel,
+    }
+}
+
+/// Where the session can edit the workflow of a run that goes on.
+fn edited(session: &dyn SessionOps, moment: &Moment) -> Option<std::path::PathBuf> {
+    let dir = runs_of(session)?.join(moment.stored.number.to_string());
+    lay_out(session, &moment.stored, &moment.run.workflow().name, &dir)
+}
+
 /// The run of `session` that is not over.
 pub(crate) fn current(session: &dyn SessionOps) -> Result<Arc<Live>> {
-    live::of(session)
-        .filter(|live| !live.is_over())
-        .ok_or_else(|| Error::Invalid("no workflow is running in this session".to_owned()))
+    let live = live::of(session).filter(|live| live.has_session() && !live.is_over());
+    live.ok_or_else(|| match interrupted(session) {
+        Some((moment, _)) => Error::Invalid(format!(
+            "{} is interrupted; `workflow resume` goes on with it",
+            moment.run.workflow().name
+        )),
+        None => none_runs(),
+    })
 }
 
 /// How the run with this number is, or the newest one.
@@ -447,7 +555,7 @@ impl Command for WorkflowCommand {
         Audience::Coordinator
     }
 
-    /// `start` asks by itself, in every mode. `redo` puts a model to work again.
+    /// `start` asks by itself, in every mode. `redo`, `change` and `resume` put models to work.
     async fn effect(&self, argv: &[String]) -> CommandEffect {
         match argv.first().map(String::as_str) {
             Some("redo")
@@ -457,6 +565,7 @@ impl Command for WorkflowCommand {
             {
                 CommandEffect::Acts
             }
+            Some("resume" | "change") if argv.len() == 1 => CommandEffect::Acts,
             _ => CommandEffect::Session,
         }
     }
@@ -494,7 +603,7 @@ impl Command for WorkflowCommand {
                 .await;
                 return Ok(2);
             };
-            return match assignment.hand_back(words, invocation.stdin.as_deref()) {
+            return match assignment.hand_back(words, &invocation).await {
                 Ok(said) => {
                     say(io.stdout(), &format!("{said}\n")).await;
                     Ok(0)
@@ -560,7 +669,17 @@ fn parse_line(argv: &[String]) -> std::result::Result<Request, String> {
     match verb.as_str() {
         "list" | "ls" => none(Request::List),
         "guide" => none(Request::Guide),
+        "resume" => none(Request::Resume),
         "stop" => none(Request::Stop),
+        "progress" => match rest.join(" ").as_str() {
+            "off" => Ok(Request::Progress(0)),
+            count => step_count(count).map(Request::Progress).ok_or_else(|| {
+                "workflow progress takes a number of steps from 1, or off".to_owned()
+            }),
+        },
+        "change" => none(Request::Change),
+        "save" if rest.is_empty() => Ok(Request::Save(None)),
+        "save" => one("one name").map(|name| Request::Save(Some(name))),
         "read" => one("one workflow, by its name or folder").map(Request::Read),
         "check" => one("one workflow, by its name or folder").map(Request::Check),
         "redo" => one("one step").map(Request::Redo),

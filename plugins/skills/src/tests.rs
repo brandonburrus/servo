@@ -385,3 +385,11 @@ fn a_name_that_cannot_be_typed_is_reported_by_who_can_still_reach_it() {
         "{said:?}"
     );
 }
+
+#[test]
+fn a_project_cannot_choose_folders_outside_it() {
+    let rules = plugin().manifest().narrow;
+    let keys: Vec<_> = rules.iter().map(|rule| (&*rule.key, rule.check)).collect();
+    let user_only = servo_agent_sdk::NarrowCheck::UserOnly;
+    assert_eq!(keys, [("global_dirs", user_only)]);
+}

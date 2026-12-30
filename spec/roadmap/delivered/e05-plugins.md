@@ -176,3 +176,23 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S1004** — Leave commits to the agent: tell one that is about to end what it has not committed, keep the worktree of one that leaves something, and say where and what. ([agents](../../../core/src/agents.rs), [worktree](../../../plugins/worktree/src/git/agent.rs), [E2E](../../../testing/e2e/tests/agents_worktree.rs))
   - [x] **S1005** — Put Servo's own messages between `<harness>` tags on APIs without a role for them. ([tags](../../../sdk/src/protocol/harness_notes.rs), [encoders](../../../core/src/provider/messages/encoder/v3.rs))
   - [x] **S1006** — Say each text to the model once, as Servo's or as whose it is: GitHub blocks, `/undo`, goals, memory, refusals, and agents that ended. ([notes](../../../core/src/hooks/text.rs), [tests](../../../core/src/session/permission/tests.rs))
+
+- [x] **F58 — Workflows** (M20) (P3) (after `F5`, `F6`, `F36`, `F54`, `F38`) ([ADR-0098](../../adr/0098-a-workflow-is-a-folder-that-servo-runs.md), [spec](../../tech/workflows.md))
+  - [x] **S802** — Read a workflow folder and check all of it, with `workflow list|check|guide`, `servo workflow ls|show|check`, the prompt block, and trust by name.
+  - [x] **S156** — Run agent and command steps in order, in parallel, for each entry, and if a condition holds, one run at a time in a session, with every start and end in the log.
+  - [x] **S810** — Ask the owner before the model starts a workflow, in every permission mode, until an `allow` entry for `workflow start` turns it off.
+  - [x] **S803** — Hand typed results on with `workflow finish`, a fixed choice among them, checked when the agent runs it, and insert them as data in a task and as one argument in a command.
+  - [x] **S985** — Repeat a step several times, in parallel too, decide over many results, keep only some entries, stop early, and go on after a failure with `retry`.
+  - [x] **S986** — Ask for missing inputs of `/<name>` in a form, and complete input names and values.
+  - [x] **S1001** — Bring the session the state of the run with each message of the owner, small and without text that a step wrote.
+  - [x] **S966** — Draw a run or a workflow as a diagram on `/workflows` and with `/workflows visualize`, from left to right, scrolling both ways, and above the line of a start.
+  - [x] **S804** — Repeat a group until a condition holds, with a new agent each round or the same one, and ask the owner with a step.
+  - [x] **S805** — Grow a group from what a `next` command answers, with the `servo_workflow` helper for Python.
+  - [x] **S806** — Run sub-workflows, and agents, skills, and workflows from outside the folder, to the depth of three.
+  - [x] **S807** — Prepare a workflow with `setup` once for each content and Servo version, at the first start or ahead of it with `servo workflow setup`.
+  - [x] **S157** — Tell the coordinator what failed, and let it redo, give, or skip a step, change what has not started, save, and stop, without widening session permissions.
+  - [x] **S812** — Tell the coordinator how a run is going after every so many steps, from `progress` in the file or `workflow progress`, and not at all without one.
+  - [x] **S808** — Go on after a restart with `workflow resume`, with finished steps kept.
+  - [x] **S809** — Show the current run and every workflow to the owner on `/workflows`, start one with `/<name>` and `servo run --workflow`, keep past runs with their results, and print the graph as JSON.
+  - [x] **S811** — Start a workflow from an automation that names it, without a model (after `F100`).
+  - [x] **S158** — Prove the workflow is removable and does not introduce a second agent loop.

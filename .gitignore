@@ -7,7 +7,6 @@ evals/benchmark/.pytest_cache
 evals/benchmark/.ruff_cache
 evals/benchmark/results/*
 !evals/benchmark/results/.gitkeep
-!evals/benchmark/results/baseline.template.json
 
 # e2e run artifacts
 testing/e2e/target/

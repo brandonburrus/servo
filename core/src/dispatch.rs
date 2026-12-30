@@ -255,6 +255,8 @@ struct Launch<'a> {
 pub struct Dispatcher {
     socket: PathBuf,
     token: String,
+    /// What a process that belongs to no call presents.
+    no_call: String,
     bin: Option<PathBuf>,
     session_id: Option<SessionId>,
     active: Arc<Mutex<Option<Caller>>>,
@@ -580,6 +582,7 @@ impl Dispatcher {
             table_names(&table)
         };
         let token = mint_token()?;
+        let no_call = mint_token()?;
 
         let listener = bind_private(&socket).map_err(|error| unbound(&socket, error))?;
 
@@ -619,6 +622,7 @@ impl Dispatcher {
             gate: Arc::clone(&gate),
             reloading: Arc::clone(&reloading),
             token: token.clone(),
+            no_call: no_call.clone(),
             active: Arc::clone(&active),
             callers: Arc::clone(&callers),
             checkpoint: checkpoint.clone(),
@@ -644,6 +648,7 @@ impl Dispatcher {
         Ok(Self {
             socket,
             token,
+            no_call,
             bin,
             session_id,
             commands: Mutex::new(commands),
@@ -1020,6 +1025,9 @@ impl Dispatcher {
 
     /// The environment the session's shell runs with, so a command is reachable
     /// by name and a shim knows where to connect.
+    ///
+    /// Its token belongs to no call. A call or a job puts its own in place of it, so
+    /// what is left with it is a process that a plugin runs.
     #[must_use]
     pub fn shell_env(&self) -> Vec<(String, String)> {
         let mut env = Vec::with_capacity(4);
@@ -1027,7 +1035,11 @@ impl Dispatcher {
             let inherited = std::env::var_os("PATH");
             env.push(("PATH".to_owned(), path_with(bin, inherited.as_deref())));
         }
-        env.extend(wiring(&self.socket, &self.token, self.session_id.as_ref()));
+        env.extend(wiring(
+            &self.socket,
+            &self.no_call,
+            self.session_id.as_ref(),
+        ));
         env
     }
 }
@@ -1408,6 +1420,7 @@ struct Server {
     gate: Arc<Mutex<()>>,
     reloading: Arc<AtomicBool>,
     token: String,
+    no_call: String,
     active: Arc<Mutex<Option<Caller>>>,
     callers: Arc<Callers>,
     checkpoint: Sealed<Mutex<Option<Checkpoint>>>,
@@ -1844,7 +1857,7 @@ impl QuestionHost for ModelQuestionHost {
             .and_then(|clock| clock.pause());
         let release: Option<Box<dyn FnOnce() + Send>> =
             pause.map(|pause| Box::new(move || drop(pause)) as Box<dyn FnOnce() + Send>);
-        let (mut receiver, mut attempt) = self.wiring.owner.begin_question_with_choices(
+        let (mut receiver, attempt) = self.wiring.owner.begin_question_with_choices(
             question_id.clone(),
             self.call_id.clone(),
             &request,
@@ -1852,7 +1865,7 @@ impl QuestionHost for ModelQuestionHost {
             release,
         )?;
         let asked = request.question.clone();
-        self.emitter.commit(CommittedPayload::QuestionRequested {
+        let requested = attempt.request(CommittedPayload::QuestionRequested {
             question_id: question_id.clone(),
             call_id: self.call_id.clone(),
             question: request.question,
@@ -1864,12 +1877,11 @@ impl QuestionHost for ModelQuestionHost {
             look: request.look,
             page: request.page,
         });
-        if self.emitter.failure().is_some() {
+        if !requested {
             return Err(Error::Invalid(
                 "the session log cannot record a question".to_owned(),
             ));
         }
-        attempt.mark_requested();
 
         let request = Waiting::Question(&question_id);
         let reply = tokio::select! {
@@ -2270,12 +2282,15 @@ impl Server {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone()
-                    .unwrap_or_else(|| {
-                        let nobody = Caller::new(Origin::Model, None, CancellationToken::new());
-                        nobody.live.store(false, Ordering::SeqCst);
-                        nobody
+                    .map_or_else(Caller::nobody, |caller| Caller {
+                        // The host is not what the call started.
+                        root: Root::any(),
+                        ..caller
                     }),
             );
+        }
+        if self.no_call.as_bytes().ct_eq(token.as_bytes()).into() {
+            return Some(Caller::nobody());
         }
         self.callers.find(token)
     }

@@ -17,11 +17,13 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
     AgentOpen, AgentSetup, AgentWork, ChildHost, ChildRequest, Children, DiscardEvents, Emitter,
-    LOGGING_WARNING_CODE, Lineage, NewSession, OpenedAgent, Permissions, PluginSet,
+    LOGGING_WARNING_CODE, LinePlace, Lineage, NewSession, OpenedAgent, Permissions, PluginSet,
     ProjectConfigPolicy, RedactionBoundary, Session, SessionStore, StoredConversation,
     commands_from, granted_from,
 };
-use servo_agent_sdk::{ApprovalReport, ChildSpawnSpec, SpendLimits};
+use servo_agent_sdk::{
+    AgentWorktree, ApprovalReport, ChildSpawnSpec, SharedWorktree, SpendLimits, WorktreeLeft,
+};
 use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
 use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionMeta, Warning};
 
@@ -134,7 +136,7 @@ impl ChildHost for ChildSessions {
     }
 
     async fn forget_agent(&self, spec: &ChildSpawnSpec) {
-        if let Some(worktree) = &spec.worktree {
+        if let Some(worktree) = spec.worktree.as_ref().filter(|held| !held.shared) {
             self.forget_worktree(worktree).await;
         }
     }
@@ -160,15 +162,46 @@ impl ChildHost for ChildSessions {
 
     async fn close_agent(&self, spec: &ChildSpawnSpec) -> AgentWork {
         match &spec.worktree {
+            // It is not the agent's to end.
+            Some(worktree) if worktree.shared => AgentWork::default(),
             Some(worktree) => self.end_worktree(worktree, false).await,
             None => AgentWork::default(),
         }
     }
 
     async fn retire_agent(&self, spec: &ChildSpawnSpec) {
+        // Also one that is shared: nothing works in it once the session ends, and it is made
+        // again for a run that goes on.
         if let Some(worktree) = &spec.worktree {
             self.end_worktree(worktree, true).await;
         }
+    }
+
+    async fn start_shared(
+        &self,
+        session: &SessionId,
+        cwd: &Path,
+        label: &str,
+    ) -> PluginResult<SharedWorktree> {
+        self.shared_worktree(session, cwd, label)
+            .await
+            .map_err(|fail| Error::Invalid(fail.message()))
+    }
+
+    async fn end_shared(&self, worktree: &AgentWorktree) -> WorktreeLeft {
+        let left = self.end_worktree(worktree, false).await;
+        WorktreeLeft::new(left.facts, !left.files.is_empty(), left.uncommitted)
+    }
+
+    async fn line_place(
+        &self,
+        worktree: &AgentWorktree,
+        cwd: &Path,
+        session_dir: Option<PathBuf>,
+    ) -> PluginResult<LinePlace> {
+        self.place_in(worktree, cwd, session_dir)
+            .await
+            .map_err(|fail| Error::Other(fail.message()))
     }
 
     fn stored(&self, session: &SessionId) -> PluginResult<Vec<Event>> {

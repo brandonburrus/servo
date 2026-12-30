@@ -15,7 +15,7 @@ fn offer(steering: &Steering, input: Accepted) -> Result<TurnId, NotTaken> {
 
 /// Read the next input, as the turn does when nothing comes between.
 fn read(steering: &Steering) -> Option<Accepted> {
-    let (.., listed) = steering.next()?;
+    let listed = steering.next()?.queue_id;
     steering.read(listed.as_ref())
 }
 
@@ -161,7 +161,13 @@ fn an_input_waits_until_it_is_read() {
         excerpts: Vec::new(),
         elsewhere: None,
     };
-    let next = ("see @a".to_owned(), names, None, None);
+    let next = Next {
+        text: "see @a".to_owned(),
+        typed: "see @a".to_owned(),
+        names,
+        from: None,
+        queue_id: None,
+    };
     assert_eq!(steering.next(), Some(next.clone()));
     assert_eq!(steering.next(), Some(next));
     assert_eq!(steering.close(), vec![first(), said("second")]);
@@ -174,7 +180,9 @@ fn an_input_taken_back_since_the_turn_looked_is_not_read() {
     for (text, id) in [("first", "queue_1"), ("second", "queue_2")] {
         offer(&steering, listed(text, id)).expect("the inbox is open");
     }
-    let (text, .., id) = steering.next().expect("something waits");
+    let Next {
+        text, queue_id: id, ..
+    } = steering.next().expect("something waits");
     assert_eq!(text, "first");
     let taken = steering.withdraw(&QueueId::new("queue_1"), Withdrawal::Taken);
     assert_eq!(taken, Some(listed("first", "queue_1")));

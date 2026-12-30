@@ -272,6 +272,8 @@ pub(super) struct State {
     started_by: Option<String>,
     /// Where project grants are read and written, and which project they belong to.
     pub(super) grants: Option<GrantsStore>,
+    /// The servo home.
+    home: Option<PathBuf>,
     pub(super) project: Option<PathBuf>,
     pub(super) journal: Option<Journal>,
     /// Where the owner answers what an agent asks.
@@ -367,6 +369,7 @@ impl Permissions {
                 run: None,
                 started_by: None,
                 grants: None,
+                home: None,
                 project: None,
                 journal: None,
                 desk: None,
@@ -470,7 +473,13 @@ impl Permissions {
     pub fn configure_grants(&self, servo_home: Option<&Path>, project: Option<&Path>) {
         let mut state = self.state();
         state.grants = servo_home.map(GrantsStore::at);
+        state.home = servo_home.map(Path::to_path_buf);
         state.project = project.map(Path::to_path_buf);
+    }
+
+    /// The servo home, when the session has one.
+    pub(crate) fn servo_home(&self) -> Option<PathBuf> {
+        self.state().home.clone()
     }
 
     /// Whether they come from a session that a command of started this one.

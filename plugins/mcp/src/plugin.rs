@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::NoticeKind;
 use servo_agent_sdk::{
-    HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SecretsHandle, SessionCtx,
-    SessionEndAnswer, SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook,
-    SessionStartInput, SlashCommandOptions,
+    HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result, SecretsHandle,
+    SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput, SessionStartAnswer,
+    SessionStartHook, SessionStartInput, SlashCommandOptions,
 };
 
 use crate::changes;
@@ -36,6 +36,8 @@ pub(crate) fn plugin_with(starter: Arc<dyn Starter>) -> Arc<dyn Plugin> {
         hub: Arc::default(),
     })
 }
+
+const NARROW_RULES: &[NarrowRule] = &[NarrowRule::user_only(config::OUTSIDE)];
 
 struct Mcp {
     starter: Arc<dyn Starter>,
@@ -116,6 +118,7 @@ impl Hub {
 impl Plugin for Mcp {
     fn manifest(&self) -> Manifest {
         Manifest::new("mcp", env!("CARGO_PKG_VERSION"), "Connects MCP servers.")
+            .with_narrow(NARROW_RULES)
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
@@ -218,6 +221,8 @@ impl SessionStartHook for Lifecycle {
         }
         self.connections.reap_stale_pids().await;
         self.connections.set_cwd(ctx.cwd());
+        let session = ctx.clone();
+        self.connections.confine(move || session.confinement());
         // Started in the background: a hook that waits on a slow server would be
         // timed out and switched off for the session.
         self.connections.warm(ctx.cwd());
