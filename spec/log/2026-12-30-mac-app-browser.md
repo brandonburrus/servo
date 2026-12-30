@@ -11,3 +11,7 @@ type: Log Entry
 - What an app and a session say to each other about it is [simpler than planned](../tech/browser.md#how-it-is-held-to-this): what the app has to know comes with the `state`.
 - One crate of the app [may use `unsafe`](../adr/0157-the-mac-app-has-one-crate-with-unsafe-code.md).
 - The event log is version 14, for the questions about sites, scripts, and files.
+- A running session has `browser` as soon as the app opens it, [without a reload](../adr/0161-a-command-can-come-to-a-running-session.md).
+- The page [no longer flickers](../tech/browser.md#what-lies-over-the-page) under a menu, tabs show
+  [the site's icon](../tech/browser.md#the-icon-of-a-site), and the key of the cookies has a name of its own in the keychain.
+- [Browser](../tech/browser.md): `Share with Servo` is at the left of the row under the page, and `Annotate` has moved there from beside the address, after it.

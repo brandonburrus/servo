@@ -27,8 +27,10 @@ from browser import give_a_keychain
 from PIL import Image, ImageChops, ImageFilter
 
 PAGE = b"""<!doctype html><meta charset=utf-8><title>Colors</title>
+<link rel=icon type=image/svg+xml href=/icon.svg>
 <style>body{margin:0;height:3000px;background:#ff00c8}button{position:absolute;left:60px;top:60px;width:120px;height:40px}</style>
 <button>Buy it</button>"""
+ICON = b'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#0050ff"/></svg>'
 FAILED: list[str] = []
 Box = tuple[float, float, float, float]
 
@@ -48,11 +50,13 @@ class Server(http.server.ThreadingHTTPServer):
 
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
+        is_icon = self.path == "/icon.svg"
+        said = ICON if is_icon else PAGE
         self.send_response(200)
-        self.send_header("Content-Type", "text/html")
-        self.send_header("Content-Length", str(len(PAGE)))
+        self.send_header("Content-Type", "image/svg+xml" if is_icon else "text/html")
+        self.send_header("Content-Length", str(len(said)))
         self.end_headers()
-        self.wfile.write(PAGE)
+        self.wfile.write(said)
 
     def log_message(self, *_: object) -> None:
         pass
@@ -61,6 +65,7 @@ class Site(http.server.BaseHTTPRequestHandler):
 Shades = tuple[tuple[int, int], tuple[int, int], tuple[int, int]]
 """From and to, of red, green, and blue. A screen changes a color a little."""
 PAGE_IS: Shades = ((200, 255), (0, 90), (130, 255))
+ICON_IS: Shades = ((0, 70), (50, 115), (215, 255))
 GREEN_IS: Shades = ((0, 57), (107, 157), (95, 145))
 
 
@@ -171,6 +176,7 @@ def move(x: float, y: float) -> None:
 
 def click(x: float, y: float) -> None:
     move(x, y)
+    CLICKED[0] = time.monotonic()
     mouse(Quartz.kCGEventLeftMouseDown, x, y)
     mouse(Quartz.kCGEventLeftMouseUp, x, y)
     time.sleep(0.4)
@@ -200,12 +206,49 @@ COMMAND, SHIFT, OPTION = Quartz.kCGEventFlagMaskCommand, Quartz.kCGEventFlagMask
 
 
 def key(code: int, flags: int = 0) -> None:
+    CLICKED[0] = time.monotonic()
     for is_down in (True, False):
         event = Quartz.CGEventCreateKeyboardEvent(None, code, is_down)
         Quartz.CGEventSetFlags(event, flags)
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
         time.sleep(0.05)
     time.sleep(0.3)
+
+
+CLICKED = [0.0]
+"""When something was last clicked or typed."""
+
+
+class Steady:
+    """Look at a small spot of the page all the time, and count how often the page was not there."""
+
+    def __init__(self, what: str, at: Box, spot: tuple[float, float] = (0.15, 0.85)) -> None:
+        self.what = what
+        left, top, right, bottom = at
+        self.spot = Quartz.CGRectMake(left + (right - left) * spot[0], top + (bottom - top) * spot[1], 8, 8)
+        self.looked, self.missed = 0, []
+        self.is_over = False
+
+    def looks(self) -> None:
+        while not self.is_over:
+            image = Quartz.CGWindowListCreateImage(self.spot, Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID, Quartz.kCGWindowImageDefault)
+            if image is None:
+                continue
+            blue, green, red = bytes(Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image)))[:3]
+            self.looked += 1
+            if not all(low <= it <= high for it, (low, high) in zip((red, green, blue), PAGE_IS, strict=True)):
+                self.missed.append((round(time.monotonic() - CLICKED[0], 3), (red, green, blue)))
+
+    def __enter__(self) -> None:
+        self.thread = threading.Thread(target=self.looks)
+        self.thread.start()
+        time.sleep(0.2)
+
+    def __exit__(self, *_: object) -> None:
+        time.sleep(2.3)
+        self.is_over = True
+        self.thread.join()
+        check(f"{self.what} without a flicker ({self.looked} looks, gone so long after the click: {self.missed[:6]})", self.looked > 20 and not self.missed)
 
 
 def seen(what: str, is_right: object, seconds: float = 8) -> Box:
@@ -254,11 +297,21 @@ def goes_through(app: App, theme: str, address: str) -> None:
         print(app.says()[:3000], flush=True)
         return
 
+    tabs = Screen()
+    tabs.image = tabs.image.crop((int(page[0]), int(page[1]) - 90, int(page[2]), int(page[1])))
+    blues, _ = tabs.of(ICON_IS)
+    check(says(f"its tab has the icon of the site ({blues} points)"), 100 < blues < 400)
+
     def whole_again(what: str) -> None:
         seen(says(what), lambda count, at: is_whole(count, at) and is_about(at, page))
 
-    key(M, COMMAND | SHIFT)
-    time.sleep(1.5)
+    for turn in ("the first time", "again", "a third time", "a fourth time"):
+        with Steady(says(f"a menu opens {turn}"), page):
+            app.press("More", "AXButton")
+        with Steady(says(f"a menu closes {turn}"), page):
+            key(ESCAPE)
+    with Steady(says("Annotate starts"), page):
+        key(M, COMMAND | SHIFT)
     whole_again("the page stays while it is annotated, in its place")
     greens, _ = Screen().of(GREEN_IS)
     check(says(f"Annotate is green while it is on ({greens} points)"), greens > 1000)
@@ -278,8 +331,8 @@ def goes_through(app: App, theme: str, address: str) -> None:
     key(RETURN)
     time.sleep(1.5)
     check(says("the area is in the message, with a picture"), "Another color here" in (said := app.says()) and "without a picture" not in said)
-    key(M, COMMAND | SHIFT)
-    time.sleep(0.5)
+    with Steady(says("Annotate stops"), page):
+        key(M, COMMAND | SHIFT)
     seen(says("the page is there after annotating"), lambda count, at: count > 40_000 and is_about(at, page))
 
     app.press("More", "AXButton") or app.press("More")
@@ -329,6 +382,8 @@ def main() -> None:
     site = Server(("127.0.0.1", 0), Site)
     threading.Thread(target=site.serve_forever, daemon=True).start()
     here = Path(__file__).resolve().parent
+    # macOS checks all of a new app when it is first used, which takes a minute here and is not what is looked at.
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
     for theme in ("dark", "light"):
         home = Path(os.path.realpath(tempfile.mkdtemp(prefix="servo-", dir="/tmp")))
         project, kept = home / "work", home / "Library/Application Support/dev.getservo.mac"

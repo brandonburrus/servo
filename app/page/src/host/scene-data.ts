@@ -21,7 +21,6 @@ export interface Scene {
   full?: number;
   ports?: Servo.ServedPort[];
   sites?: Servo.SiteGrants;
-  waitsForReload?: boolean;
 }
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();

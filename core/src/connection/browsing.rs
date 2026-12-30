@@ -4,9 +4,9 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::connection::{
-    AskForBrowser, BrowserAllowed, BrowserDone, BrowserOffered, CancelBrowser, RunBrowser,
+    AskForBrowser, BrowserAllowed, BrowserDone, CancelBrowser, RunBrowser,
 };
-use servo_agent_sdk::{BrowserAttached, BrowserSurface, Error, FrontendHost, Result};
+use servo_agent_sdk::{BrowserAttached, BrowserSurface, EmptyResult, Error, FrontendHost, Result};
 
 use super::link::{Link, Unanswered};
 
@@ -30,17 +30,13 @@ pub(super) struct Offer(OnceLock<BrowserAttached>);
 
 impl Offer {
     /// Have the session's commands use the browser of the client behind `link`.
-    pub(super) fn make(&self, frontend: &FrontendHost, link: Arc<Link>) -> Result<BrowserOffered> {
+    pub(super) fn make(&self, frontend: &FrontendHost, link: Arc<Link>) -> Result<EmptyResult> {
         let browser = frontend
             .browser()
             .ok_or_else(|| Error::Invalid("this session takes no browser".to_owned()))?;
-        if self.0.get().is_some() {
-            return Ok(BrowserOffered::new(false));
-        }
-        let (attached, was_offered) = browser.attach(link);
         // Another offer of the same client that came first stays.
-        let _ = self.0.set(attached);
-        Ok(BrowserOffered::new(!was_offered))
+        self.0.get_or_init(|| browser.attach(link));
+        Ok(EmptyResult::default())
     }
 
     /// Whether a run may do what it wants.

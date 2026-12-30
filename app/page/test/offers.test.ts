@@ -1,7 +1,8 @@
 import type * as Servo from "servo-protocol";
 import { expect, test } from "vitest";
 import { commandOffers, commandsSource, valuesSource } from "../src/model/commands";
-import { Finder, type Offers, type Source, fitting } from "../src/model/offers";
+import { namedOf } from "../src/model/mentions";
+import { Finder, type Offer, type Offers, type Source, fitting } from "../src/model/offers";
 
 const key = (it: string, more: object = {}) => ({ key: it, shiftKey: false, metaKey: false, altKey: false, ctrlKey: false, ...more });
 const slash = (name: string, more: Partial<Servo.SlashState> = {}): Servo.SlashState =>
@@ -142,4 +143,22 @@ test("the efforts open on the one that is set, and others are what Servo complet
   type("/rename x");
   await Promise.resolve();
   expect(finder.isOpen).toBe(false);
+});
+
+test("an @ lists files and agents, and no resources of MCP servers", () => {
+  const rows = [
+    { value: "review", detail: "Reviews a change", kind: "agent" as const }, { value: "github:repo://", label: "Repository", detail: "github" },
+    { value: "github:", detail: "Resources of this MCP server" }, { value: "src/", detail: "" }, { value: "a.rs" },
+  ];
+  expect(namedOf({ rows, reading: true })).toEqual({ files: ["src/", "a.rs"], agents: [{ name: "review", note: "Reviews a change" }], isReading: true });
+});
+
+test("a list has each row once and each group in one piece", () => {
+  const row = (id: string, group?: string): Offer => ({ id, name: id, drawing: { path: "" }, ...(group ? { group } : {}) });
+  const { finder, type } = field([{
+    label: "", nameWidth: 1, asks: () => ({ from: 0, to: 1, typed: "" }),
+    find: (_, tell) => tell({ rows: [row("a", "Files"), row("b", "Agents"), row("a", "Files"), row("c", "Files")], none: "" }),
+  }]);
+  type("@");
+  expect(finder.offers!.rows.map((it) => `${it.group} ${it.id}`)).toEqual(["Files a", "Files c", "Agents b"]);
 });

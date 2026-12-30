@@ -3,12 +3,17 @@ import { type Diff, type Fold, type Line, type Picked, type Row, blockAt, cutOf,
 import type { Colored } from "../model/colors";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { FindInFile } from "../model/find-in-file";
+import { ROOM, bringAcross, useSought } from "./FindInFile";
+import { lightUp } from "./found";
 import { Ui } from "./icons";
 import { Beside } from "./PickedBar";
 
 /** The height of a row, as `.ln` has it. All are the same, so that only those near the view are drawn. */
 const HEIGHT = 21;
 const EDGE = 10;
+/** For what can't be searched. */
+const NOWHERE = new FindInFile();
 /** Rows are drawn in steps of this many, and one step beyond each end of the view. */
 const STEP = 40;
 /** The number and the sign before a line, and the space after it. */
@@ -71,6 +76,29 @@ const LineView = memo(function LineView({ row, diff, column, isOn, isNew, from, 
   );
 });
 
+/** One place that a search found: a row, the side where it has two, and the characters there. */
+interface Hit { row: number; side: Side | null; from: number; to: number }
+
+/** The characters of `words` from `from` to `to`. */
+function partOf(words: Element, from: number, to: number): Range | null {
+  const range = document.createRange();
+  const texts = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
+  let [at, hasBegun] = [0, false];
+  for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
+    const end = at + node.length;
+    if (!hasBegun && from < end) {
+      range.setStart(node, from - at);
+      hasBegun = true;
+    }
+    if (hasBegun && to <= end) {
+      range.setEnd(node, to - at);
+      return range;
+    }
+    at = end;
+  }
+  return null;
+}
+
 /** `parts` cut where the selection begins and ends. */
 function selected(parts: Colored[], from: number | undefined, to = 0): (Colored & { isOn?: boolean })[] {
   if (from === undefined) return parts;
@@ -105,7 +133,9 @@ function Folded({ fold, diff, column }: { fold: Fold; diff: Diff; column: Side |
  * How a file differs, in one column or with both sides beside each other. With `pick`, the owner can select lines or text, and
  * `children` stand beside the picked ones.
  */
-export function Lines({ diff, columns, picked = null, pick, most, label, marked, children }: {
+export function Lines({ diff, columns, picked = null, pick, most, label, marked, find = NOWHERE, children }: {
+  /** The search in it, where there is one. */
+  find?: FindInFile;
   /** The numbers of lines that are others than before, in a file that is shown as it is. */
   marked?: ReadonlySet<number> | undefined;
   diff: Diff; columns: 1 | 2; picked?: Picked | null; pick?: (it: Picked | null) => void;
@@ -113,6 +143,8 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
   most?: number; label: string; children?: React.ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const { isOpen: isSought } = useStore(find);
+  const room = isSought ? ROOM : 0;
   const [near, setNear] = useState({ from: 0, to: 2 * STEP });
   const rows = useStore(diff).rows(columns);
   const see = () => {
@@ -128,12 +160,65 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
     return () => eye.disconnect();
   }, []);
 
+  const drawnAt = (hit: Hit, side: Side | null): Range | null => {
+    const line = hit.side ?? side;
+    const row = rows[hit.row];
+    const at = row && lineOf(row, line)?.at;
+    const words = at === undefined ? null : box.current!.querySelector(`${line ? `[data-side=${line}] ` : ""}[data-at="${at}"] [data-words]`);
+    return words && partOf(words, hit.from, hit.to);
+  };
+  const now = useRef(0);
+  const light = () => {
+    const [all, main]: [Range[], Range[]] = [[], []];
+    for (const [n, hit] of hits.current.entries()) {
+      if (hit.row < near.from || hit.row >= near.to) continue;
+      for (const side of columns === 1 || hit.side ? [null] : SIDES) {
+        const range = drawnAt(hit, side);
+        if (range) (n === now.current ? main : all).push(range);
+      }
+    }
+    lightUp([...all, ...main], main[0] ?? null, "file-");
+  };
+  const hits = useSought<Hit>(find, box, rows, {
+    all: (pattern) => rows.flatMap((row, at) => {
+      const sides = row.kind === "pair" ? SIDES : [null];
+      return sides.flatMap((side) => {
+        const line = lineOf(row, side);
+        return line ? [...diff.textOf(line).matchAll(pattern)].map((it): Hit => ({ row: at, side, from: it.index, to: it.index + it[0].length })) : [];
+      });
+    }),
+    at: (it) => it.row,
+    top: () => Math.floor((box.current!.scrollTop - ROOM - EDGE) / HEIGHT),
+    mark: (_, at) => void (now.current = at),
+    show: (hit) => {
+      const it = box.current!;
+      const y = ROOM + EDGE + hit.row * HEIGHT;
+      if (y < it.scrollTop + ROOM + 8 || y + HEIGHT > it.scrollTop + it.clientHeight - 24) it.scrollTop = y - it.clientHeight / 3;
+      see();
+      requestAnimationFrame(() => {
+        const range = box.current && drawnAt(hit, columns === 1 ? null : "after");
+        const half = range?.startContainer.parentElement?.closest<HTMLElement>(".half");
+        if (half) bringAcross(range!.getBoundingClientRect(), half, BESIDE);
+      });
+    },
+  });
+  // The rows near the view are others after each step of scrolling.
+  useLayoutEffect(() => {
+    if (isSought) light();
+    else if (wasLit.current) lightUp([], null, "file-");
+    wasLit.current = isSought;
+  });
+  const wasLit = useRef(false);
+  useEffect(() => () => {
+    if (wasLit.current) lightUp([], null, "file-");
+  }, []);
+
   /** The spot under the pointer: a line of `side`, the nearest one towards `from` where there is none, and how far into it. */
   const spotAt = (x: number, y: number, side: Side | null, from: number | null): { at: number; col: number } | null => {
     const it = box.current!;
     const view = it.getBoundingClientRect();
     const inside = Math.min(Math.max(y, view.top + 1), view.bottom - 1);
-    const index = Math.floor((inside - view.top + it.scrollTop - EDGE) / HEIGHT);
+    const index = Math.floor((inside - view.top + it.scrollTop - EDGE - room) / HEIGHT);
     let at = Math.min(Math.max(index, 0), rows.length - 1);
     const row = rows[at];
     let line = row ? lineOf(row, side) : null;
@@ -272,7 +357,7 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
   const own = rows.slice(near.from, near.to);
   return (
     <div
-      ref={box} className="paper scroll" role="group" aria-label={label} onScroll={see}
+      ref={box} className={`paper scroll ${isSought ? "fnr" : ""}`} {...(find === NOWHERE ? {} : { "data-sought": "" })} role="group" aria-label={label} onScroll={see}
       style={{ ...(most ? { maxHeight: most } : { flex: 1, minHeight: 0 }), borderRadius: most ? 12 : "var(--inner)", overflowX: "hidden", overflowY: "auto" }}
       {...(pick ? { onMouseDown: down, onClick: press } : {})}
     >

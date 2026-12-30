@@ -653,6 +653,26 @@ async fn the_redactors_notice_does_not_cost_the_sections() {
     assert_eq!(rewritten.rewritten(rewrite), rewritten);
 }
 
+#[tokio::test]
+async fn a_command_that_comes_and_goes_moves_what_is_after_the_index() {
+    let without = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
+    let browser = IndexEntry::new("browser", "Use a web page.");
+    let all = [commands(), vec![browser.clone()]].concat();
+    let with = render(&env(), &base_only(), &all, SYSTEM_PROMPT_WARN_LIMIT).await;
+    let mut prompt = without.clone();
+    prompt.lists(&browser, false);
+    assert_eq!(prompt, without);
+    prompt.lists(&browser, true);
+    prompt.lists(&browser, true);
+    // The text of the block as a whole is not compared, only what it lists.
+    assert_eq!(
+        (prompt.text(), prompt.sections(), prompt.sizes()),
+        (with.text(), with.sections(), with.sizes())
+    );
+    prompt.lists(&browser, false);
+    assert_eq!(prompt, without);
+}
+
 /// Two checkouts of a project are told the same up to where they work, so a provider
 /// that has cached the prompt of one goes on from there for the other.
 #[tokio::test]

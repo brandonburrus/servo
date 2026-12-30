@@ -190,7 +190,7 @@ A workspace is such a `root` with what the owner calls it.
 | Method | Params | Answer |
 |---|---|---|
 | `workspaces.list` | none | Each project of a stored session, and each that was named or made, the last used first: `root`, `name`, `icon`, `color`, `trusted`, and `missing` when the folder is gone. `warnings` says why the names could not be read |
-| `workspaces.set` | `root`, and `name?`, `icon?`, `color?`, `hidden?`. An empty string goes back to the default, and what is left out stays | `{}` |
+| `workspaces.set` | `root`, and `name?`, `icon?`, `color?`, `hidden?`. An empty string goes back to the default, and what is left out stays. The project is one of the list, or a folder that this connection opened with `folders.open` | `{}` |
 | `workspaces.create` | `path`, `name?`, and `git` | `root` |
 
 - **`trusted` says that the main checkout has a grant**, not that nothing changed there since, which would take a walk
@@ -234,7 +234,7 @@ because nothing of the project runs or reaches a model.
 | `folders.open` | `path`, which the owner chose in the app | `root`, good for the calls below in this process |
 | `folders.trust` | `path`, and the owner's `answer` to what the call before asked | `needs`, as [`sessions.open`](#about-sessions) has it for `trust`. Without it, a session there does not ask. It opens none, so the [first start](mac-app.md#how-it-looks-and-moves) can ask before there is a model |
 | `files.list` | `root`, `path?`, `after?` | One folder's `entries`, at most 1,000, folders first, and `more`. Each has `name`, `kind` (`file`, `folder`, or `link`), `bytes`, and `ignored` or `denied` when it is. `after` is the name that the last page ended with |
-| `files.find` | `root`, `text` | At most 100 `paths` that match, best first, without hidden and ignored ones |
+| `files.find` | `root`, `text`, `by_name?`, `ignored?` | At most 100 `paths` that match, best first, without hidden and ignored ones. With `by_name` they are files alone, hidden ones too, and a match in the name comes before one in the folders. With `ignored` what git ignores comes after the rest, and is named in `ignored` again |
 | `files.attach` | `folder`, `path` | A file for a message, as `name`, `path`, and the `content` that `files.read` has. The path is absolute, begins with `~/`, or starts at `folder`, where the session works or would. It answers for any file that its owner names, since the app is theirs, but not for one that [may not be read](terminal-attachments.md#which-paths-may-be-read), and it opens nothing else to the app. A text from outside the folder goes with a message as [lines](terminal-attachments.md#lines-of-a-file), because a session reads none from there. `path` is from the folder on when the file is in it |
 | `files.read` | `root`, `path` | `kind` and `bytes`. For a `text`, UTF-8 of at most 4 MiB, also `text`, `lines`, and `sha256`. For a `picture` of at most 32 MiB, `data_b64`, `media_type`, and `sha256`. Else it is `large` or `other` |
 | `files.write` | `root`, `path`, `text` of at most 4 MiB, `sha256?` | Saves what the owner edited and answers its new `sha256`. The one given is that of the text that was edited: when the file has another by now, it stays as it is and the answer is `changed`. Without one there may be no file yet. The whole text takes the place of the file at once, with the same permissions |

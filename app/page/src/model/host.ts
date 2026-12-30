@@ -52,6 +52,8 @@ export interface Host {
   acted(heard: (id: string, act: string | null, text?: string) => void): void;
   /** Hear whether the window is in front, now and whenever that changes. */
   fronts(heard: (isFront: boolean) => void): void;
+  /** The page has something to show, so its window appears. */
+  drawn(): void;
   /** Bring the window to the front. */
   show(): void;
   /** Servo's settings are not what they were, so what shows sessions reads them again. */
@@ -80,4 +82,4 @@ export interface Notice {
   acts: NoticeAct[];
 }
 
-export type StoreFile = "drafts" | "edits" | "workspaces";
+export type StoreFile = "drafts" | "edits" | "tabs" | "workspaces";

@@ -307,3 +307,11 @@ conversation, and [Claude's earlier thinking](provider-apis.md#on-messages-nothi
 - **A `/btw` copy asks with the prompt in force** and tells its model nothing new.
 - **A cache that is lost all the same is a warning** (`prompt_cache`), unless the caching mode is `none`. It names the cause: the cache markers, the encoder, `job`, or a log that lacks the prompt or its layout.
 - Nothing else is shown to the person. [`/inspect`](surfaces.md) has the message as `Servo told the agent what changed`, and `servo session export` leaves it out.
+
+#### A command that comes and goes
+
+`Command::available` says whether a command can be used now, for one that depends on something outside the session, as `browser`
+does on the Mac app ([ADR-0161](../adr/0161-a-command-can-come-to-a-running-session.md)). The session asks before each request,
+after the owner's message is in the conversation. A command that came is put on the `PATH` and hosted, and the
+message about what changed names it. One that is gone is named too. It stays hosted until a reload, so that it can say itself
+why it does not work. Nothing else is read again, and an agent does with the commands it was started with.
