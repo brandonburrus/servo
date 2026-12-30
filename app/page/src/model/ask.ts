@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { type Range, hasHidden, short, spelled, spelledWith } from "./seen";
-import { capital } from "./words";
+import { capital, sentence } from "./words";
 
 export interface Choice {
   kind: "no" | "always" | "session" | "once";
@@ -228,7 +228,7 @@ export function because(cause: Servo.PermissionCause): string {
   switch (cause.type) {
     case "entry": return `Asked by the entry “${spelled(cause.entry)}”${from(cause.source)}`;
     case "mode": return `Asked by the mode ${capital(cause.mode)}${from(cause.source)}`;
-    case "guard": return capital(spelled(cause.reason));
+    case "guard": return sentence(spelled(cause.reason));
     case "reviewer": {
       const reason = spelled(cause.reason);
       if (cause.failed) return `The permission reviewer could not check it: ${reason}`;

@@ -190,7 +190,7 @@ impl Pulling {
         self.numbers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    async fn of(&self, reader: &dyn GitHubReader) -> BranchPulls {
+    async fn of(&self, reader: &dyn GitHubReader, refresh: bool) -> BranchPulls {
         let Some(repository) = reader.repository().await else {
             return BranchPulls::none(NoPulls::NoRepository);
         };
@@ -198,7 +198,7 @@ impl Pulling {
             let said = asked(reader, &repository).await;
             (lasts(said.why, FRESH), said)
         };
-        self.branches.get(repository.clone(), false, ask).await
+        self.branches.get(repository.clone(), refresh, ask).await
     }
 }
 
@@ -318,7 +318,7 @@ pub(super) async fn references(app: Arc<App>, asked: FindReferences) -> Result<C
 
 pub(super) async fn list(app: Arc<App>, asked: ListPulls) -> Result<BranchPulls> {
     Ok(match reader(&app, asked.root).await? {
-        Ok((reader, _)) => app.pulling.of(&*reader).await,
+        Ok((reader, _)) => app.pulling.of(&*reader, asked.refresh).await,
         Err(why) => BranchPulls::none(why),
     })
 }

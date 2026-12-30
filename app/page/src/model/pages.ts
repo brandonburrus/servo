@@ -3,7 +3,7 @@ import { type Look, type LookChange, OWN_FONT, POINTS, SYSTEM_FONTS, faceOf, sol
 import { type Listing, choicesOf, usable } from "./listing";
 import { type Rule, type RuleKind, Settings } from "./settings";
 import type { Browsers } from "./browsers";
-import { MODES, ago, cost, effortName } from "./words";
+import { MODES, ago, cost, effortName, told as inWords } from "./words";
 
 export interface Choice extends Listing {
   provider?: string;
@@ -19,6 +19,7 @@ export type Control =
   | { is: "switch"; on: boolean; set: (on: boolean) => void }
   | Listed
   | Numbered
+  | { is: "key"; at: string | undefined }
   | { is: "range"; at: number; from: number; to: number; set: (value: number) => void };
 /** A number that is typed. */
 export interface Numbered {
@@ -71,12 +72,14 @@ export interface Group {
 export interface Page {
   id: PageId;
   name: string;
+  /** Its logo stands in the place of an icon. */
+  logo?: string;
   icon: "settings" | "palette" | "bell" | "brain-cog" | "graph-star" | "shield" | "wallet" | "globe";
   groups: Group[];
 }
-export type PageId = "general" | "look" | "notices" | "browsers" | "models" | "providers" | "permissions" | "budgets";
+export type PageId = "general" | "look" | "notices" | "browsers" | "models" | "providers" | "permissions" | "budgets" | "github";
 /** What a page is asked for with, and the page it is. One provider's own page is `provider/<name>`. */
-export const PAGES: readonly PageId[] = ["general", "look", "notices", "browsers", "models", "providers", "permissions", "budgets"];
+export const PAGES: readonly PageId[] = ["general", "look", "notices", "browsers", "models", "providers", "permissions", "budgets", "github"];
 
 const RULES: Choice[] = [
   { id: "allow", name: "Allow" }, { id: "ask", name: "Ask" }, { id: "deny", name: "Deny" },
@@ -134,7 +137,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     const parts = [help, by ? `Decided by ${by}, so it can’t be changed here` : it.isForNew(key) ? "In new sessions" : undefined];
     return {
       id: key, label, help: parts.filter(Boolean).join(". ") || undefined,
-      bad: refusal && [refusal.message, refusal.hint].filter(Boolean).join(". "),
+      bad: refusal && inWords(refusal),
       ...(by ? { isFixed: true } : {}),
     };
   };
@@ -203,7 +206,10 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
           is: "segments", at: look.opens ?? "last", choices: choices({ last: "Last session", new: "New session" }),
           set: (id) => prefer({ opens: id === "new" ? "new" : null }),
         },
-      }],
+      }, ...(it.host.isAway ? [] : [{
+        id: "bar", label: "Keep in the menu bar", help: "Sessions go on when the last window closes either way",
+        control: { is: "switch", on: look.bar !== false, set: (on) => prefer({ bar: on ? null : false }) },
+      } satisfies Row])],
     },
     {
       name: "Sessions", rows: [{
@@ -236,6 +242,12 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         },
       ],
     },
+    ...(it.host.isAway ? [] : [{
+      name: "Quick window", rows: [{
+        id: "quick", label: "Shortcut that works in every app", help: "Opens a small window to start or message a session",
+        control: { is: "key", at: look.quick },
+      }],
+    } satisfies Group]),
     {
       name: "This app",
       rows: it.server.state.is === "ready"
@@ -402,7 +414,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
       }),
       {
         id: "provider/", label: it.providers?.length ? "Another provider" : "A provider", act: { name: "Add", go: "provider/" },
-        bad: refused && [refused.message, refused.hint].filter(Boolean).join(". "),
+        bad: refused && inWords(refused),
       },
     ],
   }];
@@ -527,6 +539,11 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     { id: "providers", name: "Providers", icon: "graph-star", groups: providers },
     { id: "permissions", name: "Permissions", icon: "shield", groups: permissions },
     { id: "budgets", name: "Budgets", icon: "wallet", groups: budgets },
+    // The page itself is drawn by hand. This is what a search finds.
+    {
+      id: "github", name: "GitHub", icon: "settings", logo: "GitHub",
+      groups: [{ name: "", rows: [{ id: "github", label: "Account", help: "Sign in, and which repositories Servo can see", act: { name: "Show", go: "github" } }] }],
+    },
   ];
 }
 

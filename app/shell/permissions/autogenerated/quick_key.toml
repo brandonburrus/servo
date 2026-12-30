@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-quick-key"
+description = "Enables the quick_key command without any pre-configured scope."
+commands.allow = ["quick_key"]
+
+[[permission]]
+identifier = "deny-quick-key"
+description = "Denies the quick_key command without any pre-configured scope."
+commands.deny = ["quick_key"]

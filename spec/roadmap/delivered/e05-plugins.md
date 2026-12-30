@@ -206,3 +206,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S953** — Search with the keyless trial from a second network, once with a filter, and see how its limit differs there (after `S150`).
   - [x] **S954** — Halt an agent whose search reaches the limit, and ask through the top session, with one answer for all of its agents (after `S950`).
   - [x] **S152** — Read one public page with [`fetch`](../../tech/web-pages.md) as bounded Markdown, without a key. An address that the owner typed or a search found needs no permission check ([ADR-0152](../../adr/0152-an-address-the-owner-gave-is-opened-without-a-check.md)), and a page that needs a browser comes through the owner's search service.
+- [x] **F215 — Agent Plugins for GitHub Copilot** (P3) (after `F183`) ([spec](../../tech/agent-plugins.md))
+  - [x] **S1035** — Read Copilot's plugin lists and its own manifest, and load the agents and commands that a package has for it, naming what is skipped. ([reader](../../../core/src/packages/copilot.rs))
+  - [x] **S1036** — Run the hooks that a package has for Copilot by Copilot's rules, where they can refuse and never approve (after `S1035`). ([rules](../../../plugins/hooks/src/packaged/copilot.rs))

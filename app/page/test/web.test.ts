@@ -115,7 +115,7 @@ describe("a folder", () => {
     const chosen = it.ask("Save");
     await settled(it);
     await it.go("/gone");
-    expect([it.path, it.problem?.message, it.act]).toEqual(["/home/me", "there is no /gone", "Save"]);
+    expect([it.path, it.problem?.message, it.act]).toEqual(["/home/me", "There is no /gone", "Save"]);
     it.close();
     expect(await chosen).toBeNull();
   });
@@ -209,6 +209,8 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
         await own.press("Choose a folder…");
         await own.press("work");
         await own.press("Open work");
+        // The first start asks about GitHub last.
+        await own.press("Not now\nIt stays in the settings");
         await own.shows("New session in work");
         await own.run(`document.querySelector(".mdin").focus()`);
         await own.type("Say hello");
@@ -298,6 +300,9 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
         await own.run(settings);
         await own.shows("When Servo opens");
         expect(await own.run("location.search")).toBe("?settings=");
+        // What only the app has is not offered.
+        for (const only of ["Keep in the menu bar", "Quick window"])
+          expect(await own.run(`${layer}.innerText.includes("${only}")`)).toBe(false);
         await own.run("history.back()");
         await until("the settings are closed", () => own.run(`!${layer}`));
         await own.run(settings);

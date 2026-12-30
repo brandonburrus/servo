@@ -908,6 +908,11 @@ export interface Branches {
    * folder itself outside of a repository, or when only that folder may be read.
    */
   root: string;
+  /**
+   * The other worktrees of the repository that are there, where a session can be started too.
+   * The main checkout is never one of them.
+   */
+  worktrees?: WorktreeRow[];
 }
 
 /**
@@ -4854,6 +4859,8 @@ export interface ListProviders {
 
 /** Find the pull request of each branch of a project. */
 export interface ListPulls {
+  /** Ask GitHub now, and do not take what it said within the last 5 minutes. */
+  refresh?: boolean;
   /** As `Workspace::root` has it, or a worktree of one. */
   root: string;
 }
@@ -8318,6 +8325,8 @@ export interface RunningRow {
   root?: string | null;
   running: Now;
   title?: string | null;
+  /** As `SessionRow::worked`. */
+  worked?: string[];
 }
 
 /** The sessions that run. One that nobody has written in yet is not among them. */
@@ -8684,6 +8693,12 @@ export interface SessionRow {
    */
   title?: string | null;
   updated_at: string;
+  /**
+   * The branches that hold its work, the last one last: that of the pull request it was
+   * started from, and those that it or an agent of it committed to, pushed, or opened a
+   * pull request for. Their pull requests are the session's.
+   */
+  worked?: string[];
 }
 
 /** Where a session was started. */
@@ -9266,6 +9281,16 @@ export interface StartAutoMerge {
    * settings of the config.
    */
   settings?: AutoMergeSettings | null;
+}
+
+/**
+ * Say that a session was started from a pull request, which is then its own. Only the app knows
+ * that, and the session has to be stored.
+ */
+export interface StartFromPull {
+  /** The branch of the pull request. */
+  branch: string;
+  id: SessionId;
 }
 
 /** A session that is to be made. */
@@ -10299,6 +10324,13 @@ export type WorktreeChoice =
   | "off"
   | WorktreeChoiceNew;
 
+/** A worktree beside the main checkout of a repository. */
+export interface WorktreeRow {
+  /** The branch it is on. Nothing when it is on a commit that no branch was chosen for. */
+  branch?: string | null;
+  path: string;
+}
+
 /**
  * Write the definition of this name in the owner's folder or a trusted project's. What the
  * file says beyond these fields stays as it is.
@@ -10419,6 +10451,7 @@ export interface AppCalls {
   "sessions.rename": { params: RenameSession; reply: SessionRenamed };
   "sessions.search": { params: SearchSessions; reply: FoundSessions };
   "sessions.seen": { params: SeeSession; reply: EmptyResult };
+  "sessions.started_from": { params: StartFromPull; reply: EmptyResult };
   "sessions.stop": { params: StopSession; reply: EmptyResult };
   "sessions.take": { params: TakeFork; reply: ForkTaken };
   "sessions.tell": { params: TellOwner; reply: EmptyResult };
