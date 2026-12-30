@@ -207,6 +207,19 @@ export class Conversation extends Store {
   get modelName() {
     return this.model?.name ?? this.storedModel;
   }
+  /**
+   * The model, effort, and mode to show. Until the session says its own, such as while Servo asks about
+   * trust, they are what it will start with, as far as that is known.
+   */
+  get now(): Chosen {
+    const own = { model: this.modelName, effort: this.model?.reasoning.effort, mode: this.mode };
+    const { chosen } = this;
+    const [first, then] = this.isNew ? [chosen, own] : [own, chosen];
+    return {
+      model: first.model ?? then.model ?? undefined, effort: first.effort ?? then.effort ?? undefined,
+      mode: first.mode ?? then.mode ?? this.usualMode ?? undefined,
+    };
+  }
   get isWorking() {
     return this.activity?.phase === "working";
   }
@@ -1158,13 +1171,14 @@ export class Conversation extends Store {
 
   /** How hard its model can think, and how hard it does. */
   efforts(offers: Servo.ModelOffers | null): { levels: string[]; current: string | null } {
-    const name = (this.isNew ? this.chosen.model : null) ?? this.modelName ?? offers?.current;
+    const { now } = this;
+    const name = now.model ?? offers?.current;
     const known = offers?.providers
       .flatMap((it) => it.models.map((model) => ({ model, name: `${it.name}/${model.id}` })))
       .find((it) => it.name === name)?.model;
     return {
       levels: (!this.isNew && this.model?.reasoning.supported) || known?.efforts || [],
-      current: (this.isNew ? (this.chosen.effort ?? known?.effort) : this.model?.reasoning.effort) ?? null,
+      current: now.effort ?? known?.effort ?? null,
     };
   }
 

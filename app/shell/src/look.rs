@@ -23,7 +23,7 @@ const BUTTONS: LogicalPosition<f64> = LogicalPosition { x: 25.0, y: 56.0 };
 /// How strong the blur under the glass is: halfway between none and all of it, as the owner chose.
 const UNDER_GLASS: f64 = 0.5;
 
-/// How solid a window is by itself, in percent, with glass and without. The page has the same.
+/// From how solid a window on its blur is whole, in percent, with glass and without.
 const SOLID: (f64, f64) = (45.0, 80.0);
 
 /// What stays of the blur at 0, since macOS gives clicks on nothing to what is behind.
@@ -95,7 +95,7 @@ impl Look {
         });
     }
 
-    /// How strong the blur is by itself, and how solid the window then is.
+    /// How strong the whole blur is, and from how solid a window on it is whole.
     fn usual(&self) -> (f64, f64) {
         if self.glass {
             (UNDER_GLASS, SOLID.0)
@@ -176,28 +176,35 @@ impl Look {
 /// it has one center with those of the sidebar in it. The toolbar is empty, and gone in full screen, where
 /// macOS would draw it over the page.
 pub fn corners(app: &AppHandle) -> tauri::Result<()> {
-    app.run_on_main_thread(|| {
+    let page = app.clone();
+    app.run_on_main_thread(move || {
         let Some(main) = MainThreadMarker::new() else {
             return;
         };
         for window in NSApplication::sharedApplication(main).windows() {
-            // The dialogs of macOS stay as they are.
-            if ![TITLE, SETTINGS_TITLE].contains(&window.title().to_string().as_str()) {
-                continue;
-            }
+            let label = match window.title().to_string().as_str() {
+                TITLE => MAIN,
+                SETTINGS_TITLE => SETTINGS,
+                // The dialogs of macOS stay as they are.
+                _ => continue,
+            };
             let shows = !window.styleMask().contains(NSWindowStyleMask::FullScreen);
             match window.toolbar() {
                 Some(bar) if bar.isVisible() == shows => continue,
-                Some(bar) => bar.setVisible(shows),
+                Some(bar) => {
+                    bar.setVisible(shows);
+                    // The window's buttons go too, and the page closes their gap.
+                    let _ = page.emit_to(label, "full", !shows);
+                }
                 None => {
                     window.setToolbarStyle(NSWindowToolbarStyle::Unified);
                     window.setToolbar(Some(&NSToolbar::new(main)));
                 }
             }
             // AppKit moved the window's buttons, and Tauri puts them back as it draws.
-            if let Some(page) = window.contentView() {
-                page.setNeedsDisplay(true);
-                page.subviews()
+            if let Some(view) = window.contentView() {
+                view.setNeedsDisplay(true);
+                view.subviews()
                     .iter()
                     .for_each(|it| it.setNeedsDisplay(true));
             }

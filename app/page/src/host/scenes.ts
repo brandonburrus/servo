@@ -160,6 +160,9 @@ export class SceneHost implements Host {
   picks(heard: (name: string) => void) {
     (window as { pick?: unknown }).pick = heard;
   }
+  fills(heard: (isFull: boolean) => void) {
+    (window as { fill?: unknown }).fill = heard;
+  }
   async look(heard: (look: Look) => void) {
     let look: Look = { glass: false, lights: "monotone", theme: "system", ...(JSON.parse(localStorage.getItem("look") ?? "{}") as Partial<Look>) };
     addEventListener("storage", (it) => it.key === "look" && heard(JSON.parse(it.newValue!) as Look));

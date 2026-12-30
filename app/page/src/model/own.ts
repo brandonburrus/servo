@@ -39,6 +39,10 @@ export function runsHere(place: Place, at: Conversation, name: string, args: str
     case "undo":
       at.openUndo();
       return true;
+    case "btw":
+      if (at.isBlank) at.slash.sayOf(name, "There is no conversation to ask about yet");
+      else at.slash.showSide();
+      return true;
     case "usage":
       at.slash.open({ is: "usage" });
       return true;
