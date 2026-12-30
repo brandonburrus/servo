@@ -34,6 +34,21 @@ impl GitHubReader for Said {
         if path == "pulls/7/requested_reviewers" {
             return Ok(json!({"users": [{"login": "sam"}], "teams": [{"name": "Core"}]}));
         }
+        if path == "pulls/7/artifacts?commit_oid=all&per_page=100" {
+            let one = |number: u64, kind: &str, at: &str| {
+                json!({"number": number, "name": "Load test", "type": kind, "body": "# Fast",
+                    "creator": {"login": "github-actions[bot]"}, "updated_by_actor": null,
+                    "commit_oid": "c".repeat(40), "created_at": null, "updated_at": at})
+            };
+            return match self.files {
+                // Not everybody has them.
+                0 => Err(GitHubProblem::NoSuch),
+                _ => Ok(json!([
+                    one(1, "generic", "2026-01-05T10:00:00Z"),
+                    one(2, "embedded_html", "2026-01-05T11:00:00Z")
+                ])),
+            };
+        }
         let at = path.strip_prefix("pulls/7/files?per_page=100&page=");
         let at: u64 = at.expect("a page of files").parse().expect("a number");
         let files = ((at - 1) * 100..self.files.min(at * 100)).map(|at| match at {
@@ -75,7 +90,10 @@ fn found(number: u64, checks: Value) -> Value {
 fn checks() -> Value {
     let run = |name: &str, id: u64, status: &str, conclusion: Value| {
         json!({"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion,
-            "databaseId": id, "detailsUrl": "https://github.com/you/shop/runs/1",
+            "databaseId": id, "detailsUrl": match id {
+                3 => "https://ci.example.com/3".to_owned(),
+                _ => format!("https://github.com/you/shop/actions/runs/1/job/{id}"),
+            },
             "startedAt": "2026-01-05T09:00:00Z", "completedAt": null})
     };
     json!([
@@ -202,6 +220,14 @@ async fn one_comes_with_all_that_its_page_shows() {
     assert_eq!(pull.asked, ["sam", "Core"]);
 
     assert_eq!(pull.checks.len(), 4);
+    let jobs = pull.checks.iter().map(|check| check.job);
+    assert_eq!(jobs.collect::<Vec<_>>(), [Some(2), None, Some(4), None]);
+    let [page, load] = &pull.artifacts[..] else {
+        panic!("{:?}", pull.artifacts);
+    };
+    assert_eq!((page.page, &*page.text.text), (true, ""));
+    assert_eq!((load.page, &*load.text.text), (false, "# Fast"));
+    assert_eq!(load.author.as_deref(), Some("github-actions"));
     let deploy = &pull.checks[3];
     // An address that an app must not open, and a time that is none.
     assert_eq!((&deploy.url, &deploy.started_at), (&None, &None));

@@ -7,8 +7,8 @@ use async_trait::async_trait;
 use servo_agent_sdk::protocol::rpc::{CheckState, PullCheck, PullChecks, PullState};
 use servo_agent_sdk::{
     AutoMerge, AutoMergeOn, AutoMergePull, AutoMergeSettings, AutoMergeStarted, AutoMergeStatus,
-    ContinueAutoMerge, ErrorCode, GithubState, MergePull, RpcError, SessionHandle, SetAutoMerge,
-    StartAutoMerge, StopAutoMerge, WhoMerges,
+    ContinueAutoMerge, ErrorCode, GithubState, MergePull, OpenOwnPull, RpcError, SessionHandle,
+    SetAutoMerge, StartAutoMerge, StopAutoMerge, WhoMerges,
 };
 
 use crate::adornment::in_order;
@@ -137,6 +137,15 @@ impl App {
     }
 }
 
+/// Reading a public repository needs less than changing it.
+async fn can_change(way: &Way) -> Said<()> {
+    let reaches = matches!(way.reader.writer().await, Ok(Some(_)));
+    match reaches || way.reader.need().await.is_none() {
+        true => Ok(()),
+        false => Err(needs_a_sign_in()),
+    }
+}
+
 fn needs_a_sign_in() -> RpcError {
     refused(
         ErrorCode::NotAvailable,
@@ -209,12 +218,10 @@ impl AutoMerge for App {
                 "send settings, or set the auto_merge keys in the config",
             )
         })?;
-        // Reading a public repository needs less than changing it.
-        if !matches!(way.reader.writer().await, Ok(Some(_))) && way.reader.need().await.is_some() {
-            return Err(needs_a_sign_in());
-        }
+        can_change(&way).await?;
         let Some(number) = asked.number else {
-            return open_one(&track, &way, settings).await;
+            open_one(&track, &way, Some(settings), false).await?;
+            return Ok(AutoMergeStarted::default());
         };
         let pull = is_open_of(&track, number)?;
         if track.both(number).is_none() {
@@ -237,6 +244,14 @@ impl AutoMerge for App {
             refused(ErrorCode::Busy, track.ctx.redact(&why), hint)
         })?;
         Ok(AutoMergeStarted::default())
+    }
+
+    async fn open(&self, session: Arc<dyn SessionHandle>, asked: OpenOwnPull) -> Said<()> {
+        let track = self.track(&session)?;
+        let way = self.look_at(&track).await?;
+        can_change(&way).await?;
+        let settings = asked.settings.map(Settings::from);
+        open_one(&track, &way, settings, asked.draft).await
     }
 
     async fn set(&self, session: Arc<dyn SessionHandle>, asked: SetAutoMerge) -> Said<()> {
@@ -300,8 +315,8 @@ impl AutoMerge for App {
     }
 }
 
-/// Have the model open a pull request, and look after it from then on.
-async fn open_one(track: &Track, way: &Way, settings: Settings) -> Said<AutoMergeStarted> {
+/// Have the model open a pull request, and look after it from then on when there are `settings`.
+async fn open_one(track: &Track, way: &Way, settings: Option<Settings>, draft: bool) -> Said<()> {
     let current = {
         let state = track.state();
         let branch = state.kept.branches.last();
@@ -323,8 +338,7 @@ async fn open_one(track: &Track, way: &Way, settings: Settings) -> Said<AutoMerg
             "have the model change something first",
         ));
     }
-    track.prepare(way, settings).await.map_err(failed)?;
-    Ok(AutoMergeStarted::default())
+    track.prepare(way, settings, draft).await.map_err(failed)
 }
 
 fn status(state: &State, limits: Limits, hide: impl Fn(&str) -> String) -> AutoMergeStatus {

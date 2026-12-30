@@ -147,6 +147,14 @@ pub trait GitHubReader: Send + Sync + 'static {
         Ok(None)
     }
 
+    /// What changes the repository with the login that also reads it: Servo's own sign-in where
+    /// it reaches, and else the one of `gh`.
+    ///
+    /// Only for what the owner does themselves at an app. Its password is not given out.
+    async fn owners_writer(&self) -> Result<Arc<dyn GitHubWriter>, GitHubProblem> {
+        self.writer().await?.ok_or(GitHubProblem::NoSuch)
+    }
+
     /// What the owner has to do before anything can be changed in the repository for them,
     /// if a sign-in on github.com is what is missing.
     ///
@@ -181,6 +189,8 @@ pub enum GitHubMethod {
     Get,
     Post,
     Put,
+    Patch,
+    Delete,
 }
 
 /// Why GitHub did not change something.

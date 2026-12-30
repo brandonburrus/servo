@@ -9,6 +9,7 @@ use crate::account::Account;
 use crate::api::Asked;
 use crate::gh::{Gh, Problem};
 use crate::repository::{GITHUB, Repository};
+use crate::writer::GhWriter;
 
 /// Asks what only reads, in the owner's name.
 #[derive(Clone, Debug)]
@@ -87,6 +88,15 @@ impl Asker {
             }
         }
         self.gh.job_log(folder, repository, job, most, limit).await
+    }
+
+    /// What changes `repository` with the login of `gh`.
+    pub(crate) fn gh_writer(&self, folder: &Path, repository: &Repository) -> GhWriter {
+        GhWriter {
+            gh: self.gh.clone(),
+            folder: folder.to_owned(),
+            repository: repository.clone(),
+        }
     }
 
     /// `said` by `gh`, with what the owner can do when it has no login: Servo has its own.
