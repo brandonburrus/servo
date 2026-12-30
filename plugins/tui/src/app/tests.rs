@@ -6465,6 +6465,27 @@ fn a_job_start_counts_when_its_invocation_closes_after_the_call() {
 }
 
 #[test]
+fn a_question_that_is_a_step_of_a_command_leaves_it_a_command() {
+    let mut app = app();
+    app.apply(started("call_q"));
+    let mut asked = owner_question("q1", "Which service?");
+    if let StreamItem::Event { event, .. } = &mut asked
+        && let EventPayload::QuestionRequested { look, .. } = &mut event.payload
+    {
+        look.decline = Some("Back".to_owned());
+    }
+    app.apply(asked);
+    app.apply(question_resolved(
+        "q1",
+        servo_agent_sdk::QuestionOutcome::Answered,
+    ));
+    app.apply(finished("call_q", Some(0), "found"));
+
+    let summary = summary_stats(&app.blocks).expect("something to say");
+    assert_eq!((summary.commands, summary.questions), (1, 0));
+}
+
+#[test]
 fn a_call_that_starts_a_job_and_asks_a_question_counts_both() {
     let mut app = app();
     app.apply(started("call_q"));
@@ -7954,6 +7975,29 @@ fn a_question_submits_on_enter_and_takes_newlines_from_shift_enter() {
             if id == QuestionId::from("q2".to_owned()) && answer == "x"
     ));
     assert!(app.question.is_none());
+}
+
+/// A key is pasted with the line break behind it, and is no answer that anything keeps.
+#[test]
+fn a_question_for_a_secret_takes_one_line_and_sends_it_as_one() {
+    let mut app = app();
+    let mut asked = owner_question("q1", "Key?");
+    if let StreamItem::Event { event, .. } = &mut asked
+        && let EventPayload::QuestionRequested { look, .. } = &mut event.payload
+    {
+        look.secret = true;
+        look.one_line = true;
+    }
+    ask(&mut app, asked);
+    app.paste(" key-1\n");
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+    app.key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+    assert_eq!(question_answer(&app), " key-1 2");
+    let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let secret = QuestionReply::Secret(SecretAnswer::new("key-1 2"));
+    let id = QuestionId::from("q1".to_owned());
+    assert_eq!(action, Action::ResolveQuestion(id, secret));
+    assert!(!app.input.text().contains("key-1"));
 }
 
 /// A single-select question moves its pointer, ignores editing keys and

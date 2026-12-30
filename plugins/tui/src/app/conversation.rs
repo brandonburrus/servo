@@ -2132,7 +2132,9 @@ impl Conversation {
 
     /// Ask the owner now, or queue the question behind what is on screen.
     fn question_requested(&mut self, call_id: &CallId, asked: WaitingQuestion) -> bool {
-        let counted = self.count_question(call_id);
+        // A plugin's step with keys of its own, such as setting web search up, is part of
+        // its command, and not a question from the model that the summary counts.
+        let counted = asked.look.decline.is_none() && self.count_question(call_id);
         if self.replaying {
             return counted;
         }

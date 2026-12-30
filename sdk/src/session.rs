@@ -415,6 +415,13 @@ pub trait SessionRef: Send + Sync {
     fn automation(&self) -> Option<crate::AutomationRun> {
         None
     }
+    /// Whether a run is at work that may not reach the network, because somebody else can have
+    /// a say in it ([`RunTerms::offline`](crate::RunTerms)). The sandbox holds its commands to
+    /// that. A command that a plugin hosts runs outside the sandbox, so it asks this before it
+    /// sends anything.
+    fn is_offline(&self) -> bool {
+        false
+    }
     /// What a listing calls the session: the name a person gave it, else a generated
     /// one, else the first line of its first message. A handle that cannot say, and a
     /// session with nothing in it, answers `None`.
@@ -663,6 +670,31 @@ pub trait SessionOps: SessionRef {
     async fn ask_owner(&self, _question: QuestionRequest) -> Result<Option<QuestionReply>> {
         Err(crate::Error::Invalid(
             "this session handle cannot ask the user".to_owned(),
+        ))
+    }
+    /// The settings of `plugin` as the config has them now, which can be newer than those the
+    /// plugin was registered with.
+    async fn plugin_settings(
+        &self,
+        _plugin: &str,
+    ) -> Result<serde_json::Map<String, serde_json::Value>> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot read the config".to_owned(),
+        ))
+    }
+    /// Write settings of `plugin` to the owner's own config in one go, each a path below the
+    /// plugin's block and the value there, and say which file has them now.
+    ///
+    /// It is for what the owner just decided in a question of the plugin's. The session goes
+    /// by them once the turn that runs is over. Nothing is written when this build would
+    /// refuse or ignore one of them.
+    async fn save_plugin_settings(
+        &self,
+        _plugin: &str,
+        _settings: Vec<(Vec<String>, serde_json::Value)>,
+    ) -> Result<PathBuf> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot change the config".to_owned(),
         ))
     }
     /// Tell the owner something that they want to know also while they look elsewhere.

@@ -918,7 +918,8 @@ impl Chat {
             let line = asking::elsewhere(asked, &self.id);
             return self.line(agent, &line);
         }
-        if !agent.has_forms() {
+        // An editor shows and may keep what is typed in a form.
+        if !agent.has_forms() || asked.look.secret {
             match self.is_alone() {
                 true => {
                     self.unavailable(agent, asked);
