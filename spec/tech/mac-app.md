@@ -39,13 +39,13 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, changes (`S323`, built) | The panel with `Changes`: the tree, one or two columns, the whole window, lines that are attached or commented on, and undo |
 | 2, commands (`S1017`, built) | The list of commands behind the message field, every slash command with its pages and forms, and shell commands with `!` |
 | 2, files in a message (`S188`, built) | Files, folders, agents, issues, and pull requests after `@` and `#`; files that are dropped, pasted, or chosen; pictures in sent messages |
-| 2, reading (`S1021`, built) | All that a command printed, and `⌘F` in a conversation and in an output |
+| 2, reading (`S1021`, built) | All that a command printed, `⌘F` in a conversation and in an output, and `mermaid` diagrams |
 | 3, finding and managing sessions (`S1022`, `S979`, `S872`, built) | Pinning, renaming, archiving, exporting, and deleting a session, how the sidebar is grouped, sorted, and filtered, the card beside a row, the page with all sessions, `⌘K`, and a workspace's name, icon, and color |
 | 2, everyday work | Notifications, worktrees, `servo app` |
 | 3, files and workspaces | The files of a workspace, agents and jobs, chats, new projects |
 | 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, and `Budgets` are built, and signing in to GitHub with pull requests in the sidebar |
 | 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
-| 6, everything else | The inspector, cost and budgets, forks, side questions, storage, what is new, and diagrams |
+| 6, everything else | The inspector, cost and budgets, forks, side questions, storage, and what is new |
 
 Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
 The first start has no `New project…`, `Just chat`, or GitHub step yet. They come with what they lead to.
@@ -509,9 +509,13 @@ strikethrough, and `#123` as a link in a project on GitHub.
 - **Inline code shorter than 28 characters stays on one line**, except in a narrow column.
 - **No word stands alone on the last line of a paragraph**, once the paragraph is complete. While it is written, its words stay where they are.
 - **A `mermaid` fence is drawn as a picture** by [mermaid](https://mermaid.js.org) itself, in the
-  app's colors. The library is part of the app and runs in a web view without network, and gets the text of the
-  fence and nothing else. `Show source` switches to the text, which is also what is shown while the fence is open and when it
-  does not parse. A diagram wider than its place scrolls and can be opened in a window.
+  app's colors, whatever the fence says about its look. The library is part of the app and runs in a worker that can't reach the network, and gets the
+  text of the fence and nothing else. One that takes longer than 8 seconds is given up. `Show source` switches to the text, which is also what is shown
+  while the fence is open, when it does not parse, and when it has characters that can't be seen. A diagram wider than its place scrolls and can be opened in a dialog
+  over the whole window.
+  - The page takes only shapes, texts, and their colors from the picture that mermaid makes, and builds its own elements from them. A link in it is only its text, and
+    pictures and styles are left out.
+  - A search looks in the text of a diagram, which is shown while the search is at a place in it.
 - **HTML is shown as text**, and a picture from the network is a link. A page that the model read could
   otherwise have it load an address with something in it.
 
