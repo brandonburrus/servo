@@ -278,7 +278,7 @@ for the same text, and their tokenizer is not published, so they were not measur
     dollars and a share of the subscription's month, and starts nothing that could pass them. It also stops at 80% of a 5 hour window and 90% of a week.
   - **Luck.** Every task runs several times. A report gives each difference with its 95% range, measured within the tasks, and says "can't tell" when the range holds zero.
     An attempt that the provider, the container, or Servo's start failed is left out and runs again.
-  - **A change to Servo** is measured by running the old and the new build close together and giving both results to `servo_bench compare`. Nothing fails on one lost task.
+  - **A change to Servo** is measured by running the old and the new build close together and giving both results to `servo_bench compare`. For the suite `public`, one run can hold both: with a commit as `base`, its build takes the place of OpenCode, and an attempt may cost $0.40. Nothing fails on one lost task.
   - **Where.** `.github/workflows/evals.yml` is started by hand and waits for the owner's approval in the environment `evals`, whose secret is the model's key. Its jobs may take
     350 minutes, since one attempt may take an hour. A run that stopped goes on from its records. Each attempt has a container, and a file with the key in it is not kept.
   - The first results (`S173`, `S1025`) are not recorded yet.
