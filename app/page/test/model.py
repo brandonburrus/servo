@@ -11,6 +11,7 @@ import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from threading import Lock, Thread
 
 replies = json.loads(Path(sys.argv[1]).read_text())
@@ -103,7 +104,14 @@ class Model(BaseHTTPRequestHandler):
         pass
 
 
-server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+class Server(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        """Without a look for the name of this computer: macOS would ask its owner about that."""
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+server = Server(("127.0.0.1", 0), Model)
 
 
 def end_with_the_test() -> None:
