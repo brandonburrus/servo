@@ -17,3 +17,5 @@
 .toast .tx{flex:none}
 .icos{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:2px;height:134px;overflow:auto;align-content:start}
 .snote{flex:1;min-width:0;align-self:center;font-size:12px;line-height:17px;color:var(--dim);padding-right:12px}
+/* On the page of one workspace nothing stands over the name, so the time is beside it. */
+.hcn{display:flex;align-items:center;gap:12px;min-width:0}.hcn h4{flex:1;min-width:0}.hcn .hct{flex:none}

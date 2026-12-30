@@ -225,6 +225,19 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
     await until("the session is idle", () => !it.isWorking);
   };
 
+  test("counts on its card only what its own commands changed", () =>
+    inRepository([{ run: ["echo new > made.txt"] }, { text: "Done." }], async (world) => {
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      desk.shows(it);
+      await work(it, "Make a file");
+      // Somebody else works in the same folder.
+      writeFileSync(join(world.project, "kept.txt"), "one\n2\nthree\nfour\n");
+      writeFileSync(join(world.project, "theirs.txt"), "x\n".repeat(500));
+      const all = await desk.server.ask("sessions.card", { id: it.session! });
+      expect(all.changes).toMatchObject({ files: 1, added: 1, removed: 0 });
+    }));
+
   test("shows what it changed, opens the panel by itself, and puts it back", () =>
     inRepository(
       [{ run: ["printf 'one\\n2\\nthree\\n' > kept.txt"] }, { run: ["echo new > made.txt"] }, { text: "Done." }, { text: "Noted." }],
