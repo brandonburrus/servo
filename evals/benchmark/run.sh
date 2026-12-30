@@ -12,6 +12,11 @@ if [ "$TASKS" != all ]; then
   for task in "${tasks[@]}"; do options+=(--task "$task"); done
 fi
 if [ -n "$REPEATS" ]; then options+=(--repeats "$REPEATS"); fi
+# A checkout takes a shorter one for the ID of another kind of repository, and fails.
+if [ -n "$BASE" ] && [[ ! "$BASE" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "error: base is the whole ID of a commit, 64 characters" >&2
+  exit 2
+fi
 if [ -n "$BASE" ]; then options+=(--base-servo-bin bin/servo-base); fi
 exec uv run --locked --project evals/benchmark python -m servo_bench run --out out \
   --servo-bin bin/servo --opencode-bin bin/opencode \
