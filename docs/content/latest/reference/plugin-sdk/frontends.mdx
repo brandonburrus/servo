@@ -741,8 +741,8 @@ nothing carries or a file that does not load instead of substituting a default.
 | Type | Surface |
 |---|---|
 | `StoredSession` | `new(id)`; a stored session a command passes to `switch_to`, by id or unambiguous prefix |
-| `NewSession` | `default()`, `with_cwd(path)`, `with_worktree(Option<String>)`, `without_worktree()`; what a command passes to `switch_to`. `cwd` unset is the manager's own directory |
-| `CreateOpts` | `none()`, `with_cwd(PathBuf)`, `with_model(&str)`, `with_worktree(Option<String>)`, `without_worktree()`, `unsaved()`, `with_open(OpenOptions)`; `worktree` is `WorktreeChoice::Auto` unless set, and `unsaved` marks a session that is deleted when the run ends |
+| `NewSession` | `default()`, `with_cwd(path)`, `with_worktree(Option<String>)`, `without_worktree()`, `with_purpose(&str)`, `with_read_only(bool)`; what a command passes to `switch_to`. With a purpose, the session has the commands whose `Command::purpose` is the same word. `read_only` holds where the sandbox can enforce it, and is ignored elsewhere. `cwd` unset is the manager's own directory |
+| `CreateOpts` | `none()`, `with_cwd(PathBuf)`, `with_model(&str)`, `with_worktree(Option<String>)`, `without_worktree()`, `unsaved()`, `with_open(OpenOptions)`; `purpose` and `read_only` are those of `NewSession`; `worktree` is `WorktreeChoice::Auto` unless set, and `unsaved` marks a session that is deleted when the run ends |
 | `WorktreeChoice` | `Auto` follows `worktree.auto` on the first prompt; `Off` works in `cwd` whatever the setting; `New(Option<String>)` creates a worktree branched from `cwd`'s HEAD now, named or random |
 | `Placed` | `Kept { note: Option<String> }` or `Moved { opened: Opened, note: String }`, from `before_first_send` |
 | `WorktreeRemoved` | `path`, `branch` (the branch it had checked out, if any), `branch_deleted`, and `kept_because` (why the branch stayed, when it did) |

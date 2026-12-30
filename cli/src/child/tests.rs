@@ -350,6 +350,7 @@ fn a_copy_has_the_parents_messages_and_its_prompt_byte_for_byte() {
                 reasoning_effort: None,
                 forked_from: None,
                 automation: None,
+                purpose: None,
                 source: None,
                 chat: false,
             });
@@ -609,6 +610,7 @@ fn created(id: &SessionId, parent_id: Option<SessionId>, depth: u8) -> Committed
         reasoning_effort: None,
         forked_from: None,
         automation: None,
+        purpose: None,
         source: None,
         chat: false,
     }

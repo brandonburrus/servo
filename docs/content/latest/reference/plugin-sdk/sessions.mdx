@@ -32,7 +32,7 @@ Manifest::new("reflection", env!("CARGO_PKG_VERSION"), "Learns memories from fin
 
 | Method | Gives |
 |---|---|
-| `list()` | A `PastSession` for each saved session that a person started here, the latest activity first: `id`, `title`, `updated_at`, `model`, and `is_this` for the session that asks |
+| `list()` | A `PastSession` for each saved session that a person started here, the latest activity first: `id`, `title`, `updated_at`, `model`, `is_this` for the session that asks, `is_open` for one that a process has open, and the `purpose` that a plugin opened it for |
 | `read(&id)` | A `PastText`: its `parts` in order, and `until`, the number of the last event |
 
 Each `PastPart` has the number of its event in `seq` and one of these in `what`:

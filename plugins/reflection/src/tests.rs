@@ -27,10 +27,11 @@ fn it_says_that_it_reads_sessions_and_only_the_owner_sets_it() {
 
 #[tokio::test]
 async fn nothing_runs_by_itself_until_it_is_on() {
+    // Only what a review needs, which the owner starts.
     let off = registered(json!({}), host()).await.unwrap();
-    assert_eq!((off.slash_commands().len(), off.hooks().len()), (1, 0));
+    assert_eq!((off.slash_commands().len(), off.hooks().len()), (1, 1));
     let on = registered(json!({ "auto": true }), host()).await.unwrap();
-    assert_eq!((on.slash_commands().len(), on.hooks().len()), (1, 2));
+    assert_eq!((on.slash_commands().len(), on.hooks().len()), (1, 3));
     assert!(on.child_hooks().is_empty());
 }
 

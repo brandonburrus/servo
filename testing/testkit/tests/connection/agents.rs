@@ -72,6 +72,7 @@ impl Team {
             parent_id: parent,
             depth,
             automation: None,
+            purpose: None,
             source: None,
             hooks: self.hooks.lock().unwrap().clone(),
             ..settings(&self.cwd)

@@ -91,6 +91,13 @@
           "description": "The configured endpoint name, not the encoder.",
           "type": "string"
         },
+        "purpose": {
+          "description": "What a plugin opened it for, whose [commands for that](crate::Command::purpose) it\nhas. A fork of it has none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reasoning_effort": {
           "description": "The effort the session started on, when its model supports effort\ncontrol. Absent means the model's default or no control at all.",
           "anyOf": [

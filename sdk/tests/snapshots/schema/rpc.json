@@ -11244,6 +11244,17 @@
             "null"
           ]
         },
+        "purpose": {
+          "description": "What a plugin asked for it for, as `ui.switch` said.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "read_only": {
+          "description": "Whether it only reads, where the sandbox can hold it to that.",
+          "type": "boolean"
+        },
         "worktree": {
           "$ref": "#/$defs/WorktreeChoice",
           "default": "auto"

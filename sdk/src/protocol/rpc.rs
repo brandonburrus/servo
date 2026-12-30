@@ -759,6 +759,12 @@ pub struct StartSession {
     /// checkout is when nothing is said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// What a plugin asked for it for, as `ui.switch` said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    /// Whether it only reads, where the sandbox can hold it to that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
 }
 
 impl StartSession {
@@ -785,6 +791,8 @@ impl StartSession {
         with_mode => mode: Option<PermissionMode>,
         with_worktree => worktree: WorktreeChoice,
         with_base => base: Option<String>,
+        with_purpose => purpose: Option<String>,
+        with_read_only => read_only: bool,
     );
 }
 

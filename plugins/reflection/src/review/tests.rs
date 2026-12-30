@@ -1,0 +1,262 @@
+use std::fs;
+use std::pin::Pin;
+use std::sync::Mutex;
+use std::sync::atomic::Ordering;
+use std::task::{Context, Poll};
+
+use tokio::io::AsyncWrite;
+
+use super::*;
+use crate::slash::tests::offered;
+use crate::testing::World;
+
+#[derive(Clone, Default)]
+struct Capture(Arc<Mutex<Vec<u8>>>);
+
+impl Capture {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+impl AsyncWrite for Capture {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Poll::Ready(Ok(buf.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+fn world() -> (World, Vec<String>) {
+    let world = suggest::tests::world("- Be kind\n");
+    let ids = offered(&world);
+    let short = ids
+        .iter()
+        .map(|id| id.trim_start_matches("one-").to_owned());
+    let short = short.collect();
+    (world, short)
+}
+
+async fn runs(world: &World, argv: &[&str], input: &str) -> (i32, String) {
+    let argv = argv.iter().map(|word| (*word).to_owned()).collect();
+    let session: Arc<dyn SessionOps> = world.session.clone();
+    let invocation = Invocation::new(argv, world.home.path().into())
+        .with_session(session)
+        .with_stdin(input.into());
+    let (out, err) = (Capture::default(), Capture::default());
+    let io = CommandIo::new(out.clone(), err.clone());
+    let command = ReflectCommand(Arc::clone(&world.reflection));
+    let code = command.invoke(invocation, io).await.unwrap();
+    (code, out.text() + &err.text())
+}
+
+#[tokio::test]
+async fn what_waits_is_shown_with_its_evidence_and_change() {
+    let (world, ids) = world();
+    let (code, all) = runs(&world, &["show"], "").await;
+    let want = format!("{}  Use pnpm\n{}  Ask before git push\n", ids[0], ids[1]);
+    assert_eq!((code, all), (0, want));
+
+    let (_, one) = runs(&world, &["show", &ids[0]], "").await;
+    let want = format!(
+        "{}: a line in the project's instructions\nUse pnpm\n\nIt would change AGENTS.md\n  - Be \
+         kind\n+ - Use pnpm\n\nWhat the user said in an earlier session:\n\"use pnpm, \
+         [redacted]\"\n",
+        ids[0]
+    );
+    assert_eq!(one, want);
+    let (_, rule) = runs(&world, &["show", &ids[1]], "").await;
+    assert!(rule.contains(".servo.json\n+ ask git push\n"), "{rule}");
+}
+
+#[tokio::test]
+async fn a_suggestion_is_reworded_and_stays_the_users_to_decide() {
+    let (world, ids) = world();
+    let (code, said) = runs(&world, &["revise", &ids[0]], "- Use pnpm in web\n").await;
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("it said: Use pnpm\n"), "{said}");
+    runs(&world, &["revise", &ids[0]], "Use pnpm in web and docs").await;
+    let one = &world.reflection.suggestions()[0];
+    assert_eq!(one.says(), "Use pnpm in web and docs");
+    assert_eq!(suggest::says(one.before.as_ref().unwrap()), "Use pnpm");
+    assert_eq!(one.state, State::Waits);
+    let agents = world.reflection.root.clone().unwrap().join("AGENTS.md");
+    assert_eq!(fs::read_to_string(agents).unwrap(), "- Be kind\n");
+
+    // It becomes the other kind, and back.
+    let argv = ["revise", &ids[0], "--as", "permissions"];
+    assert_eq!(runs(&world, &argv, "deny npm  install").await.0, 0);
+    assert_eq!(
+        world.reflection.suggestions()[0].says(),
+        "Never run npm install"
+    );
+    let argv = ["revise", "--as", "context_files", &ids[0]];
+    assert_eq!(runs(&world, &argv, "Never use npm").await.0, 0);
+    let (_, again) = runs(&world, &["revise", &ids[0]], "Never use npm").await;
+    assert!(again.contains("says that already"), "{again}");
+
+    let (code, _) = runs(&world, &["note", &ids[0], "only  in the tests"], "").await;
+    assert_eq!(code, 0);
+    let (_, shown) = runs(&world, &["show", &ids[0]], "").await;
+    for part in [
+        "reworded in a review it said: Use pnpm\n",
+        "does not want it: only in the tests\n",
+    ] {
+        assert!(shown.contains(part), "{shown}");
+    }
+}
+
+#[tokio::test]
+async fn what_a_new_suggestion_could_not_say_is_refused() {
+    let (world, ids) = world();
+    let (line, rule) = (ids[0].as_str(), ids[1].as_str());
+    let refuses = async |argv: &[&str], input: &str, code: i32, why: &str| {
+        let (got, said) = runs(&world, argv, input).await;
+        assert_eq!(got, code, "{argv:?}: {said}");
+        assert!(said.starts_with("error: ") && said.contains(why), "{said}");
+    };
+    let long = "a".repeat(LINE + 1);
+    for (input, code, why) in [
+        ("", 2, "new text"),
+        ("one\ntwo", 2, "one line"),
+        ("a\u{202e}b", 1, "hidden"),
+        (&*long, 1, "601 characters"),
+        ("Use hunter2", 1, "secret"),
+        ("Run it with sudo", 1, "only the user can write that"),
+        ("Be kind", 1, "says it already"),
+        ("Ask before git push", 1, "another suggestion"),
+    ] {
+        refuses(&["revise", line], input, code, why).await;
+    }
+    refuses(&["revise", rule], "allow git push", 2, "deny <pattern>").await;
+    refuses(&["revise", rule], "deny", 2, "start of a command").await;
+    refuses(&["revise", line, "--as", "memory"], "x", 2, "`memory`").await;
+    refuses(&["revise", line, "--as", "hooks"], "x", 2, "no kind hooks").await;
+    refuses(&["revise"], "x", 2, "takes an ID").await;
+    refuses(&["note", line], "", 2, "why").await;
+    refuses(&["note", line, " "], "", 2, "empty").await;
+    refuses(&["note", line, "hunter2"], "", 1, "secret").await;
+    refuses(&["accept", line], "", 2, "say show, revise, or note").await;
+    refuses(&["show", "nope"], "", 1, "no suggestion nope").await;
+
+    *world.session.origin.lock().unwrap() = WorkOrigin::Outside;
+    refuses(&["revise", line], "x", 1, "nothing from outside").await;
+    refuses(&["note", line, "why"], "", 1, "nothing from outside").await;
+    *world.session.origin.lock().unwrap() = WorkOrigin::Owner;
+
+    world.context.is_full.store(true, Ordering::SeqCst);
+    refuses(&["revise", line], "Use yarn", 1, "as long as Servo reads").await;
+    world.context.is_full.store(false, Ordering::SeqCst);
+
+    let project = &world.reflection.project;
+    let kept = &world.reflection.kept;
+    kept.change_suggestions(project, |there| there[1].state = State::Declined)
+        .unwrap();
+    refuses(&["revise", line], "ask before git push", 1, "declined that").await;
+    refuses(&["note", rule, "why"], "", 1, "decided on it already").await;
+    assert_eq!(world.reflection.suggestions()[0].before, None);
+    kept.change_suggestions(project, |there| there[0].state = State::Accepted)
+        .unwrap();
+    assert!(
+        runs(&world, &["show"], "")
+            .await
+            .1
+            .contains("nothing waits")
+    );
+}
+
+/// What the user changed since the model looked is not overwritten.
+#[tokio::test]
+async fn a_change_at_the_same_time_wins() {
+    let (world, _) = world();
+    let call = Call {
+        reflection: Arc::clone(&world.reflection),
+        session: world.session.clone(),
+        stdin: Vec::new(),
+    };
+    let seen = world.reflection.suggestions()[0].clone();
+    let project = &world.reflection.project;
+    let edits = |there: &mut Vec<Suggestion>| {
+        there[0].does = suggest::rule("npm", true).unwrap();
+    };
+    world
+        .reflection
+        .kept
+        .change_suggestions(project, edits)
+        .unwrap();
+    let refusal = call.change(&seen, |_, _| Ok(())).unwrap_err();
+    assert!(refusal.text.contains("at the same time"));
+}
+
+#[tokio::test]
+async fn the_model_is_told_once_which_one_is_in_front_of_the_user() {
+    let (world, ids) = world();
+    let hook = Tells(Arc::clone(&world.reflection));
+    let hears = async |input: UserMessageInput| {
+        let answer = UserMessageHook::call(&hook, input, &world.ctx()).await;
+        match answer.unwrap() {
+            UserMessageAnswer::Continue { patch } => patch,
+            other => panic!("{other:?}"),
+        }
+    };
+    let says = || UserMessageInput::new("is it so everywhere?");
+    assert!(hears(says()).await.is_none(), "it is no review");
+
+    let session = SessionId::from("ses_now");
+    fs::create_dir_all(world.home.path().join("sessions/ses_now")).unwrap();
+    let about = About {
+        suggestion: format!("one-{}", ids[0]),
+        told: false,
+    };
+    world.reflection.kept.set_review(&session, &about).unwrap();
+    let mut outside = says();
+    outside.from = Some("an issue".to_owned());
+    assert!(hears(outside).await.is_none());
+    let patch = hears(says()).await.unwrap();
+    assert_eq!(
+        (patch.input.as_str(), patch.quiet),
+        ("is it so everywhere?", true)
+    );
+    let note = patch.note.unwrap();
+    assert!(
+        note.contains(&format!("reflect revise {}", ids[0])),
+        "{note}"
+    );
+    assert!(patch.context.unwrap().contains("+ - Use pnpm"));
+    assert!(hears(says()).await.is_none(), "it knows");
+}
+
+#[tokio::test]
+async fn a_review_is_not_read_afterwards() {
+    let (world, _) = world();
+    let review = world.reflection.kept.suggestions(&world.reflection.project);
+    assert_eq!(review.len(), 2);
+    {
+        let mut list = world.session.past.list.lock().unwrap();
+        let past = list.remove(0).with_purpose(Some(PURPOSE.to_owned()));
+        list.push(past);
+    }
+    assert_eq!(world.round().await, None);
+    assert!(world.session.past.read.lock().unwrap().is_empty());
+}
+
+#[test]
+fn only_a_review_has_the_command() {
+    let world = World::new();
+    let command = ReflectCommand(world.reflection);
+    assert_eq!(command.purpose(), Some(PURPOSE));
+    assert!(command.honors_read_only() && command.has_model_only());
+    let asks = |word: &str| command.model_only(&[Some(word.to_owned())]);
+    assert_eq!([asks("show"), asks("--help")], [true, false]);
+}

@@ -1778,6 +1778,7 @@ impl Taking {
                 reasoning_effort: None,
                 forked_from: None,
                 automation: None,
+                purpose: None,
                 source: None,
                 chat: false,
             },

@@ -652,6 +652,7 @@ export class Desk extends Store implements Listener {
       const cwd = to.cwd ?? at.cwd;
       const { root } = cwd === at.cwd ? at : await this.server.ask("folders.open", { path: cwd });
       next = Conversation.begun(root, cwd, to.worktree ?? null, this);
+      next.isFor(to);
     }
     if (!next) throw new Problem("That session is not there any more");
     await next.open();

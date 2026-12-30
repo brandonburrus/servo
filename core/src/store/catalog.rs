@@ -113,21 +113,24 @@ impl SessionStore {
     /// Whether an automation started session `id`, as the first line of its log says.
     #[must_use]
     pub fn is_of_automation(&self, id: &SessionId) -> bool {
+        self.begun_by(id).0
+    }
+
+    /// Whether an automation started session `id`, and what a plugin opened it for.
+    pub(crate) fn begun_by(&self, id: &SessionId) -> (bool, Option<String>) {
         let log = self.dir(id).ok();
         let log = log.and_then(|dir| File::open(dir.join(EVENTS_FILE)).ok());
         let mut first = Vec::new();
         let read = log.map(|log| BufReader::new(log).read_until(b'\n', &mut first));
         let first = read.and_then(|_| Logged::parse_line(&first).ok());
-        first.is_some_and(|first| {
-            let first = first.into_event().payload;
-            matches!(
-                first,
-                EventPayload::SessionCreated {
-                    automation: Some(_),
-                    ..
-                }
-            )
-        })
+        match first.map(|first| first.into_event().payload) {
+            Some(EventPayload::SessionCreated {
+                automation,
+                purpose,
+                ..
+            }) => (automation.is_some(), purpose),
+            _ => (false, None),
+        }
     }
 
     /// What the index of session `id` says, without a look at its log.

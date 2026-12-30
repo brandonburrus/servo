@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Reflection
 
-**Status**: Editing memory, lines in context files, and rules for commands are built, and [the rest](#what-is-built) is planned · **Owner**: @brandonburrus
+**Status**: Editing memory, lines in context files, rules for commands, and reviews are built, and [the rest](#what-is-built) is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F194`) · **Decisions**: [ADR-0124](../adr/0124-reflection-edits-memory-and-proposes-the-rest.md), [ADR-0159](../adr/0159-reflection-runs-by-itself-and-is-set-up-on-a-page.md)
 
 Reflection reads sessions that are over and asks what would have made them go better. It looks after two things: the owner's
@@ -23,7 +23,8 @@ who has to correct the same thing two or three times is frustrated already.
 
 | Built | Planned |
 |---|---|
-| Rounds in the background, `/reflect` with what came of them, `/reflect setup`, and the attention line | `/reflect files` and `/reflect review` |
+| Rounds in the background, `/reflect` with what came of them, `/reflect setup`, and the attention line | `/reflect files` |
+| [Reviews](#reviewing-with-a-model) of lines and rules, with `r` or `/reflect review` | Revising the other kinds, once they are suggested |
 | [Which context files the project uses](#which-context-files-the-project-uses), a new line in them, and one in place of a wrong line | Their upkeep, removing a line, and taking something out of a full file |
 | `ask` and `deny` rules for commands, from the owner's words | Skills, agents, workflows, hooks, and updates outside the project |
 | `changes` with `memory`, `context_files`, and `permissions`, under `experimental` until it is released | Its other values, which are refused until then |
@@ -500,8 +501,8 @@ through](../DESIGN.md#a-page-to-look-through):
 
 **The owner can talk a suggestion over before deciding**, because one that is half right can be neither accepted nor declined well: "Is this so everywhere, or only in the tests?" It is never a step that has to be taken.
 
-**`/reflect review` opens a new session for it at once**, with the suggestions that wait, one at a time in the order of the page. `r` on the page starts with the selected one. Servo shows the suggestion, its evidence, and the exact change,
-and no model is asked until the owner writes. With nothing to decide it says so and opens no session. When a review of this project is open already, it goes there, to the selected suggestion. Those that come up later join it. What Servo shows is a record in the role `report`, so its quotes do not read as the owner's words of today.
+**`/reflect review` opens a new session for it at once**, for the first of the suggestions that wait. `r` on the page opens it for the selected one. The others can be talked over there too. Servo shows the suggestion, its evidence, and the exact change,
+and no model is asked until the owner writes. With nothing to decide it says so and opens no session. When a review of this project is open already, it goes there, to the selected suggestion. Those that come up later join it. What Servo shows is only on the screen. The model gets the same with the owner's first message, as a note that says what it is, so its quotes do not read as the owner's words of today.
 
 It is a session like any other, on the owner's usual model, except for these points:
 
@@ -509,9 +510,11 @@ It is a session like any other, on the owner's usual model, except for these poi
 
   | Command | Does |
   |---|---|
-  | `reflect show [<id>]` | Prints the suggestions of this review, or one with its evidence and exact change |
+  | `reflect show [<id>]` | Prints the suggestions that wait, or one with its evidence and exact change |
   | `reflect revise <id> [--as <kind>]` | Replaces the change with the text on standard input. It can become another kind of change to the project that [is on](#what-it-may-change), such as an agent definition in place of a line |
   | `reflect note <id> <why>` | Keeps in one line why the owner does not want it |
+
+  Of these kinds the first and the third are built:
 
   | What is revised | Standard input |
   |---|---|
@@ -574,6 +577,7 @@ model was not fooled either way. It was one request for each run, not the separa
 | `undone`, a `plugin.event` of `checkpoints` | Which files `/undo` put back |
 | `HostContext::memories` | The [`MemoryStore`](memory.md#what-it-uses) |
 | `HostContext::context_sources` | The `ContextSources` of the `context_files` plugin: the strategies with their weight, and the draft of a new line in the form of each |
+| `NewSession::with_purpose` and `with_read_only`, `Command::purpose`, and `PastSession::purpose` | The [review](#reviewing-with-a-model): a session with a command of its own, read-only where the sandbox can hold it to that, and its purpose in the log |
 | `ConfigAdmin::draft_project_rule` and `add_project_rule` | The exact text of the `.servo.json` with a stricter rule for a command, and writing just that with the project still trusted. No looser rule can be asked for |
 
 ## What has to be added
@@ -587,7 +591,6 @@ model was not fooled either way. It was one request for each run, not the separa
 | Which MCP servers are configured and approved, and the names and read-only tags of their tools, kept between sessions | They belong to the `mcp` plugin, which keeps prompts and resources only |
 | A host call that writes a skill, an agent definition, a workflow, or a hook of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only |
 | Opening a session at a place in it, from a page | A page can only open the session |
-| A new session that a slash command or a page opens for a purpose, read-only where that can be enforced, with a text to start from and a command of its own, and a record of the purpose in the log | The command index is the same for every session of the owner today |
 
 What came of a session, with the owner's words that it rests on, is in `plugins/reflection/passes.json` in the folder of that session, so it goes when the session is deleted. What a day cost and when each project was looked at are in
 `~/.servo/plugins/reflection/state.json`. The suggestions of each project, without the owner's words that they rest on, are in `suggestions.json` beside it, with what the owner accepted and declined. A declined memory is kept by the `memory` plugin, with the notes of the project.

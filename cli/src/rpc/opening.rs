@@ -207,12 +207,19 @@ impl App {
             },
         };
         let StartSession {
-            effort, mode, base, ..
+            effort,
+            mode,
+            base,
+            purpose,
+            read_only,
+            ..
         } = new.unwrap_or_default();
         let start = Start {
             effort,
             permissions: mode,
             base,
+            purpose,
+            read_only_if_held: read_only,
             source: Some(SessionSource::App),
             walk,
             ..self.library.start_in(session, dir.as_deref())

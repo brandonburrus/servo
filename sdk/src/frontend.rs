@@ -84,6 +84,14 @@ pub struct NewSession {
     /// Whether it gets a worktree of its own.
     #[serde(default)]
     pub worktree: WorktreeChoice,
+    /// What a plugin opens it for, in a word that the plugin chose. It has the
+    /// [commands for that](crate::Command::purpose), which no other session has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    /// Whether it may not write to its project, where the sandbox can hold it to that.
+    /// Elsewhere it is a session like any other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
 }
 
 impl NewSession {
@@ -98,6 +106,20 @@ impl NewSession {
     #[must_use]
     pub fn with_worktree(mut self, name: Option<String>) -> Self {
         self.worktree = WorktreeChoice::New(name);
+        self
+    }
+
+    /// The same session, opened for `purpose`.
+    #[must_use]
+    pub fn with_purpose(mut self, purpose: impl Into<String>) -> Self {
+        self.purpose = Some(purpose.into());
+        self
+    }
+
+    /// The same session, which only reads where that can be enforced.
+    #[must_use]
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
         self
     }
 

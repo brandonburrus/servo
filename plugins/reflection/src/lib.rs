@@ -22,6 +22,7 @@ use servo_agent_sdk::{
 
 use crate::kept::Kept;
 use crate::pass::{Hub, Reflection};
+use crate::review::{ReflectCommand, Tells};
 use crate::rounds::Rounds;
 use crate::settings::Settings;
 use crate::slash::ReflectSlash;
@@ -31,6 +32,7 @@ mod kept;
 mod observe;
 mod page;
 mod pass;
+mod review;
 mod rounds;
 mod settings;
 mod setup;
@@ -108,6 +110,8 @@ impl Plugin for ReflectionPlugin {
                     registry.hook_session_start(rounds.clone());
                     registry.hook_session_end(rounds);
                 }
+                registry.command(Arc::new(ReflectCommand(Arc::clone(&reflection))));
+                registry.hook_user_message(Arc::new(Tells(Arc::clone(&reflection))));
                 ReflectSlash::On(reflection)
             }
         };

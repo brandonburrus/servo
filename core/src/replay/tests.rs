@@ -127,6 +127,7 @@ impl Seeded {
             reasoning_effort: None,
             forked_from: None,
             automation: None,
+            purpose: None,
             source: None,
             chat: false,
         });
@@ -1903,6 +1904,7 @@ fn driven(
         parent_id: None,
         depth: 0,
         automation: None,
+        purpose: None,
         source: None,
         cwd: dir.display().to_string(),
         model: MODEL.to_owned(),

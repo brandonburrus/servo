@@ -3932,6 +3932,13 @@
               "description": "The configured endpoint name, not the encoder.",
               "type": "string"
             },
+            "purpose": {
+              "description": "What a plugin opened it for, whose [commands for that](crate::Command::purpose) it\nhas. A fork of it has none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "reasoning_effort": {
               "anyOf": [
                 {
@@ -9770,6 +9777,17 @@
             "string",
             "null"
           ]
+        },
+        "purpose": {
+          "description": "What a plugin opens it for, in a word that the plugin chose. It has the\n[commands for that](crate::Command::purpose), which no other session has.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "read_only": {
+          "description": "Whether it may not write to its project, where the sandbox can hold it to that.\nElsewhere it is a session like any other.",
+          "type": "boolean"
         },
         "worktree": {
           "$ref": "#/$defs/WorktreeChoice",

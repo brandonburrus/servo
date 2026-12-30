@@ -22,7 +22,7 @@ use servo_agent_core::{
     OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
     REASONING_CAPABILITIES_HINT, RefreshedPermissions, ResponseFormat, ResumeFindings, Session,
     SessionRefresh, SessionRefresher, SessionSettings, SessionStore, SpendingSources, StoreError,
-    StoredKey, StoredLog, TuiConfig, recorded_read_only, turn_left_open,
+    StoredKey, StoredLog, TuiConfig, recorded_purpose, recorded_read_only, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
@@ -675,6 +675,11 @@ pub(crate) struct First {
     pub(crate) run: Option<RunTerms>,
     /// The automation that starts it.
     pub(crate) automation: Option<AutomationRun>,
+    /// What a plugin opens it for.
+    pub(crate) purpose: Option<String>,
+    /// Whether it only reads where something can hold it to that, and is as any other
+    /// elsewhere.
+    pub(crate) read_only_if_held: bool,
     /// Where it is started. The sessions after it in this process are from there too.
     pub(crate) source: Option<SessionSource>,
     /// What the run before it of that automation answered.
@@ -1021,11 +1026,17 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         run_as,
         run,
         automation,
+        purpose,
+        read_only_if_held,
         source,
         last_answer,
         item,
         ..
     } = first;
+    let purpose = match resuming {
+        true => recorded_purpose(&log.events),
+        false => purpose,
+    };
     let recorded_read_only = recorded_read_only(&log.events);
     let begins = run.is_some();
     let mut said = Said {
@@ -1126,6 +1137,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     let read_only = resumed.as_ref().is_some_and(|resumed| resumed.read_only)
         || run_as.as_ref().is_some_and(|spec| spec.read_only)
         || asked_read_only
+        || (read_only_if_held && prepared.enforces_read_only())
         || recorded_read_only
         || start.parent.as_ref().is_some_and(Inherited::read_only);
     let enforced = read_only && prepared.enforces_read_only();
@@ -1146,6 +1158,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             limited: !limits.is_empty(),
             read_only: read_only.then(|| read_only_note(!enforced)),
             automation: automation.is_some(),
+            purpose: purpose.clone(),
         },
     };
 
@@ -1229,6 +1242,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         parent_id: None,
         depth: 0,
         automation,
+        purpose,
         source,
         approval: Some(approval),
         parent_redaction: None,

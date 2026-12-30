@@ -91,6 +91,7 @@ The first record of a log.
 | `reasoning_effort?` | The stored [effort override](#reasoningchanged), not the configured default. |
 | `source?` | What started it: `app`, `terminal`, `run`, or `automation`. Absent when an older Servo made the session. |
 | `chat?` | `true` for a chat, which an app started in no project. Its folder is `app/chats/<session id>` of the Servo home. Once a `session.moved` follows, it is an ordinary session. |
+| `purpose?` | What a plugin opened it for, such as `reflection-review`. Its commands for that belong to this session only. A fork has none. |
 | `forked_from?` | `{session_id, turn, seq, first?, workspace?}`. `first` is the session that a fork of a fork began in. `workspace` is `{source, worktree?, branch?, start?, files}` and says [where the fork works](/reference/session-files/#forks). |
 
 #### `session.resumed`

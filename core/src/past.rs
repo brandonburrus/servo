@@ -39,15 +39,22 @@ impl PastSessions for Past {
         let (store, cwd, this) = (self.store.clone(), self.cwd.clone(), self.this.clone());
         blocking(move || {
             let listed = store.list_repository(&cwd).map_err(unread)?;
-            let own = listed.entries.into_iter().filter(|meta| {
-                meta.parent_id.is_none() && meta.depth == 0 && !store.is_of_automation(&meta.id)
+            let own = listed.entries.into_iter().filter_map(|meta| {
+                if meta.parent_id.is_some() || meta.depth > 0 {
+                    return None;
+                }
+                let (is_of_automation, purpose) = store.begun_by(&meta.id);
+                (!is_of_automation).then_some((meta, purpose))
             });
-            let sessions = own.map(|meta| {
+            let sessions = own.map(|(meta, purpose)| {
+                let is_open = matches!(store.holder(&meta.id), Ok(Some(_)));
                 let is_this = meta.id == this;
                 let model = ModelRef::new(meta.provider, meta.model);
                 PastSession::new(meta.id, meta.title, meta.updated_at)
                     .with_model(Some(model))
                     .with_is_this(is_this)
+                    .with_is_open(is_open)
+                    .with_purpose(purpose)
             });
             Ok(sessions.collect())
         })

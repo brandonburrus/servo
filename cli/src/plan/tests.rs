@@ -140,6 +140,51 @@ impl Command for Notifies {
     }
 }
 
+/// A command that only a session opened for a review has.
+struct Reviews;
+
+#[async_trait::async_trait]
+impl Command for Reviews {
+    fn spec(&self) -> CommandSpec {
+        CommandSpec::new("reflect", "Reword one.", "usage: reflect")
+    }
+
+    fn purpose(&self) -> Option<&str> {
+        Some("review")
+    }
+
+    async fn invoke(&self, _: Invocation, _: CommandIo) -> PluginResult<i32> {
+        Ok(0)
+    }
+}
+
+#[test]
+fn only_a_session_that_was_opened_for_it_has_a_command_with_a_purpose() {
+    let reviews: Arc<dyn Command> = Arc::new(Reviews);
+    let offered = RegisteredCommand::from_command("core", 0, reviews.spec(), reviews);
+    let has = |purpose: Option<&str>| {
+        let role = Role::Top {
+            owner: true,
+            run_as: None,
+            limited: false,
+            read_only: None,
+            automation: false,
+            purpose: purpose.map(str::to_owned),
+        };
+        role.commands(vec![offered.clone()], false).len()
+    };
+    let had = [Some("review"), Some("other"), None].map(has);
+    assert_eq!(had, [1, 0, 0]);
+
+    let agent = Role::Child {
+        base: None,
+        scope: Scope::Names(vec!["reflect".to_owned()]),
+        no_tools: false,
+        agent: None,
+    };
+    assert!(agent.commands(vec![offered], false).is_empty());
+}
+
 #[test]
 fn only_a_session_that_an_automation_started_has_what_is_for_its_run() {
     let notifies: Arc<dyn Command> = Arc::new(Notifies);
@@ -150,6 +195,7 @@ fn only_a_session_that_an_automation_started_has_what_is_for_its_run() {
         limited: false,
         read_only: None,
         automation,
+        purpose: None,
     };
     assert_eq!(top(true).commands(vec![offered.clone()], false).len(), 1);
     assert!(top(false).commands(vec![offered.clone()], false).is_empty());
