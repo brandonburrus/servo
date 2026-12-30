@@ -1785,6 +1785,14 @@ struct ModelQuestionHost {
     permissions: Option<Arc<crate::permissions::Permissions>>,
 }
 
+/// What a command may ask the owner.
+struct Asks {
+    /// Its questions are the model's own words.
+    as_model: bool,
+    /// It may ask when an agent runs it.
+    for_agents: bool,
+}
+
 /// An agent that asks the owner of the session above it.
 struct Asker {
     agent: AskingAgent,
@@ -2157,14 +2165,11 @@ impl Server {
                 }
                 return Ok(());
             }
-            let io = self.command_io(
-                &params.name,
-                command.asks_for_agents(),
-                active.as_ref(),
-                boundary.as_ref(),
-                frames,
-                output,
-            );
+            let asks = Asks {
+                as_model: params.name == crate::ask_user::SPEC_NAME,
+                for_agents: command.asks_for_agents(),
+            };
+            let io = self.command_io(asks, active.as_ref(), boundary.as_ref(), frames, output);
             let mut ran = self.spawn_command(command, invocation, io, wants_help);
             // Named before it is waited on, so a shutdown that arrives while it
             // runs stops it and lets it record its own completion.
@@ -2399,8 +2404,7 @@ impl Server {
     /// inside may ask.
     fn command_io(
         &self,
-        command: &str,
-        asks_for_agents: bool,
+        asks: Asks,
         active: Option<&Caller>,
         boundary: Option<&crate::plugins::RedactionBoundary>,
         frames: &mpsc::UnboundedSender<Frame>,
@@ -2432,7 +2436,7 @@ impl Server {
                 .clone();
             let (wiring, emitter, asker) = match (own, &checkpoint) {
                 (Some(wiring), _) => (wiring, self.emitter.clone(), None),
-                (None, Some(checkpoint)) if asks_for_agents => {
+                (None, Some(checkpoint)) if asks.for_agents => {
                     let gate = &checkpoint.gate;
                     let agent = gate.agent.clone()?;
                     let desk = gate.permissions.question_desk()?;
@@ -2451,7 +2455,7 @@ impl Server {
                 _ => return None,
             };
             Some(Arc::new(ModelQuestionHost {
-                from_model: command == crate::ask_user::SPEC_NAME,
+                from_model: asks.as_model,
                 wiring,
                 call_id,
                 asker,

@@ -634,7 +634,8 @@ impl Conversation {
             },
         );
         if ask.agent.is_some() {
-            self.agent_asks.push_back(AgentAsk::Permission(ask));
+            self.agent_asks
+                .push_back(AgentAsk::Permission(Box::new(ask)));
         } else {
             self.permissions.push_back(ask);
         }
@@ -757,10 +758,10 @@ impl App {
         }
         match self.agent_asks.pop_front() {
             Some(AgentAsk::Permission(ask)) => {
-                self.permissions.push_back(ask);
+                self.permissions.push_back(*ask);
                 self.stand_permission();
             }
-            Some(AgentAsk::Question(asked)) => self.question = Some(asked.into()),
+            Some(AgentAsk::Question(asked)) => self.question = Some((*asked).into()),
             None => {}
         }
         self.taking_agents &= !self.agent_asks.is_empty();

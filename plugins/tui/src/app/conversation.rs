@@ -2208,7 +2208,8 @@ impl Conversation {
             return counted;
         }
         if asked.agent.is_some() && self.following.as_ref() != Some(&asked.call_id) {
-            self.agent_asks.push_back(AgentAsk::Question(asked));
+            self.agent_asks
+                .push_back(AgentAsk::Question(Box::new(asked)));
         } else if self.question.is_none() && self.approval.is_none() {
             self.question = Some(asked.into());
         } else {

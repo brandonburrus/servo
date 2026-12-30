@@ -1584,8 +1584,8 @@ impl From<WaitingQuestion> for Question {
 
 /// What an agent asks.
 pub(crate) enum AgentAsk {
-    Permission(permission::Ask),
-    Question(WaitingQuestion),
+    Permission(Box<permission::Ask>),
+    Question(Box<WaitingQuestion>),
 }
 
 impl AgentAsk {
