@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { Conversation } from "../model/conversation";
 import { excerptOf } from "../model/diff";
 import { isMarkdown } from "../model/files";
@@ -9,7 +9,8 @@ import type { Node } from "../model/tree";
 import { Icon, Ui } from "./icons";
 import { Lines } from "./Lines";
 import { PickedBar } from "./PickedBar";
-import { Doc } from "./Rich";
+import { useLight } from "./App";
+import { Doc, Pictures } from "./Rich";
 import { type Mark, Tree, useAbove, useTree } from "./Tree";
 
 const CHANGED: Mark = { letter: "M", title: "Changed", color: "var(--need)" };
@@ -68,6 +69,9 @@ function File({ at, host, hasTree, opensFormatted, status }: {
   const { path, content, picked } = files;
   // A file stands until the next one is read, for the moment that takes.
   const last = useRef<{ path: string; content: typeof content } | null>(null);
+  const isLight = useLight();
+  const own = files.pictures;
+  const pictures = useMemo(() => own && { isLight, of: (link: string) => own.of(link) }, [own, isLight]);
   if (path !== null && content && files.contentPath === path) last.current = { path, content };
   if (path === null) return <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex" }}><p className="none" style={{ padding: 20 }}>Choose a file.</p></div>;
   const shown = last.current?.content ?? null;
@@ -81,7 +85,7 @@ function File({ at, host, hasTree, opensFormatted, status }: {
   const marked = status && shownPath === path ? changes.newLinesOf(path) : undefined;
   const bar = picked && text && (
     <PickedBar
-      key={`${picked.a} ${isDoc}`} at={at} canAttach={!!inside} of={excerptOf(text.diff, picked, inside ?? path)} isBelow={isDoc}
+      key={`${picked.a} ${isDoc}`} at={at} canAttach={!!inside} of={excerptOf(text.diff, picked, inside ?? path)}
       clear={() => files.pick(null)}
     />
   );
@@ -107,16 +111,16 @@ function File({ at, host, hasTree, opensFormatted, status }: {
       {text && isDoc ? (
         <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", position: "relative", overflow: "hidden" }}>
           <div key={shownPath} className="scroll md doc" style={{ position: "absolute", inset: 0, overflow: "auto", padding: "18px 14px 64px", boxSizing: "border-box" }}>
-            <Doc
+            <Pictures.Provider value={pictures}><Doc
               text={text.text} picked={picked}
               pick={(next, isMore) => files.pick(next && {
                 a: isMore && picked ? Math.min(picked.a, picked.b, next.a) : next.a,
                 b: isMore && picked ? Math.max(picked.a, picked.b, next.b) : next.b,
                 side: null,
+                ...(next.words === undefined ? {} : { words: next.words }),
               })}
-            />
+            >{bar}</Doc></Pictures.Provider>
           </div>
-          {bar}
         </div>
       ) : text ? (
         <Lines key={shownPath} diff={text.diff} columns={1} label={`The lines of ${shownPath}`} picked={picked} pick={(next) => files.pick(next)} marked={marked}>

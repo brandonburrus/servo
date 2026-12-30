@@ -38,7 +38,8 @@ pub(super) fn check(excerpts: &[Excerpt], folder: &Folder) -> Result<()> {
         if excerpt.first == 0 || excerpt.last < excerpt.first {
             return refused("the first line is 1, and the last is not before the first");
         }
-        if excerpt.text.lines().count() as u64 > excerpt.last - excerpt.first + 1 {
+        // A formatted file can show one line as several.
+        if !excerpt.part && excerpt.text.lines().count() as u64 > excerpt.last - excerpt.first + 1 {
             return refused("there are more of them than their numbers say");
         }
         total += excerpt.text.len();
@@ -124,12 +125,31 @@ fn still_has(root: &Path, excerpt: &Excerpt, protected: &[PathBuf]) -> bool {
         .skip(whole(excerpt.first - 1))
         .take(count)
         .collect();
+    if excerpt.part {
+        return now.len() == count && has_part(&now.join("\n"), &excerpt.text);
+    }
     let mut seen: Vec<&str> = excerpt.text.lines().collect();
     // The last of them can be empty, which a text does not tell from its end.
     if seen.len() < count {
         seen.push("");
     }
     now.len() == count && now == seen
+}
+
+/// Whether `lines` still say `part`: as it is, or else with its words in the same order, since
+/// a person who reads a formatted file doesn't see its marks and addresses.
+fn has_part(lines: &str, part: &str) -> bool {
+    if lines.contains(part) {
+        return true;
+    }
+    let mut left = words(lines);
+    // The first and the last can be cut.
+    words(part).all(|word| left.any(|it| it.contains(word)))
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
 }
 
 #[cfg(test)]

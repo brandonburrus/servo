@@ -48,7 +48,7 @@ const rangeOf = ({ is, excerpt }: Omit<Attached, "tag">): [number, number] | nul
   excerpt && is === "lines" ? [excerpt.first, excerpt.last] : null;
 const isSame = (one: Omit<Attached, "tag">, other: Omit<Attached, "tag">) =>
   one.path === other.path && one.data === other.data && one.staged === other.staged && one.excerpt?.text === other.excerpt?.text &&
-  !!one.excerpt?.old === !!other.excerpt?.old;
+  !!one.excerpt?.old === !!other.excerpt?.old && !!one.excerpt?.part === !!other.excerpt?.part;
 const startOf = (text: string) => text.split("\n", SHOWN_LINES).map((it) => it.slice(0, 200)).join("\n");
 
 export function base64Of(bytes: Uint8Array): string {

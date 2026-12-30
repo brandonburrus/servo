@@ -9854,6 +9854,9 @@ extension Servo {
         public var last: Swift.UInt64
         /// Whether a change removed them, so that the file does not have them.
         public var old: Swift.Bool
+        /// Whether `text` is only a part of those lines, in the words that the person saw. A
+        /// formatted file shows them without its marks.
+        public var part: Swift.Bool
         /// The file, inside the folder the session works in. Absolute for a text from outside of it
         /// that the person gave whole.
         public var path: Swift.String
@@ -9865,12 +9868,14 @@ extension Servo {
             first: Swift.UInt64,
             last: Swift.UInt64,
             old: Swift.Bool = false,
+            part: Swift.Bool = false,
             path: Swift.String,
             text: Swift.String
         ) {
             self.first = first
             self.last = last
             self.old = old
+            self.part = part
             self.path = path
             self.text = text
         }
@@ -9879,6 +9884,7 @@ extension Servo {
             case first
             case last
             case old
+            case part
             case path
             case text
         }
@@ -9888,6 +9894,7 @@ extension Servo {
             first = try box.decode(Swift.UInt64.self, forKey: .first)
             last = try box.decode(Swift.UInt64.self, forKey: .last)
             old = try box.decodeIfPresent(Swift.Bool.self, forKey: .old) ?? false
+            part = try box.decodeIfPresent(Swift.Bool.self, forKey: .part) ?? false
             path = try box.decode(Swift.String.self, forKey: .path)
             text = try box.decode(Swift.String.self, forKey: .text)
         }
@@ -9897,6 +9904,7 @@ extension Servo {
             try box.encode(first, forKey: .first)
             try box.encode(last, forKey: .last)
             if old != false { try box.encode(old, forKey: .old) }
+            if part != false { try box.encode(part, forKey: .part) }
             try box.encode(path, forKey: .path)
             try box.encode(text, forKey: .text)
         }
@@ -12869,17 +12877,21 @@ extension Servo {
         public var last: Swift.UInt64
         /// Whether a change removed them.
         public var old: Swift.Bool
+        /// Whether the message carried only a part of them.
+        public var part: Swift.Bool
 
         public init(
             changed: Swift.Bool = false,
             first: Swift.UInt64,
             last: Swift.UInt64,
-            old: Swift.Bool = false
+            old: Swift.Bool = false,
+            part: Swift.Bool = false
         ) {
             self.changed = changed
             self.first = first
             self.last = last
             self.old = old
+            self.part = part
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
@@ -12887,6 +12899,7 @@ extension Servo {
             case first
             case last
             case old
+            case part
         }
 
         public init(from decoder: any Decoder) throws {
@@ -12895,6 +12908,7 @@ extension Servo {
             first = try box.decode(Swift.UInt64.self, forKey: .first)
             last = try box.decode(Swift.UInt64.self, forKey: .last)
             old = try box.decodeIfPresent(Swift.Bool.self, forKey: .old) ?? false
+            part = try box.decodeIfPresent(Swift.Bool.self, forKey: .part) ?? false
         }
 
         public func encode(to encoder: any Encoder) throws {
@@ -12903,6 +12917,7 @@ extension Servo {
             try box.encode(first, forKey: .first)
             try box.encode(last, forKey: .last)
             if old != false { try box.encode(old, forKey: .old) }
+            if part != false { try box.encode(part, forKey: .part) }
         }
     }
 

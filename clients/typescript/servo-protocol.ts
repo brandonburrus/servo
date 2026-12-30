@@ -3525,6 +3525,11 @@ export interface Excerpt {
   /** Whether a change removed them, so that the file does not have them. */
   old?: boolean;
   /**
+   * Whether `text` is only a part of those lines, in the words that the person saw. A
+   * formatted file shows them without its marks.
+   */
+  part?: boolean;
+  /**
    * The file, inside the folder the session works in. Absolute for a text from outside of it
    * that the person gave whole.
    */
@@ -4559,6 +4564,8 @@ export interface LineRange {
   last: number;
   /** Whether a change removed them. */
   old?: boolean;
+  /** Whether the message carried only a part of them. */
+  part?: boolean;
 }
 
 /** Which side of a comparison a line is on. */

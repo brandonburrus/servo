@@ -56,7 +56,7 @@ export function Tree({ nodes, chosen, isAbove, choose, fold, markOf }: {
           <button
             key={`${it.kind} ${it.path}`} type="button" className={`row nd ${it.path === chosen && !isFolder ? "on" : ""}`} title={shut === undefined ? it.path : shut || undefined} disabled={shut !== undefined}
             {...(isFolder ? { "aria-expanded": !it.isShut } : { "aria-pressed": it.path === chosen })}
-            onClick={() => (isFolder ? fold(it.path) : choose(it.path))} style={{ paddingLeft: 4 + it.depth * 14, ...(it.isDim ? { opacity: 0.55 } : {}) }}
+            onClick={() => (isFolder ? fold(it.path) : choose(it.path))} style={{ "--depth": it.depth, ...(it.isDim ? { opacity: 0.55 } : {}) } as React.CSSProperties}
           >
             <span style={{ width: 12, flex: "none", color: "var(--dim)" }}>
               {isFolder && <span className={`chev ${it.isShut ? "" : "on"}`}><Icon of="CHEV" /></span>}

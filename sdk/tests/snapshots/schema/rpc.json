@@ -4606,6 +4606,10 @@
         "old": {
           "description": "Whether a change removed them.",
           "type": "boolean"
+        },
+        "part": {
+          "description": "Whether the message carried only a part of them.",
+          "type": "boolean"
         }
       },
       "required": [
