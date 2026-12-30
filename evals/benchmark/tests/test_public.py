@@ -15,7 +15,7 @@ from servo_bench.series import run_all
 
 def test_each_task_runs_as_often_with_both_agents() -> None:
     found = public.trials()
-    assert len(found) == 18 * 2 * 3
+    assert len(found) == 17 * 2 * 3
     assert len({trial.key for trial in found}) == len(found)
     assert [trial.arm for trial in found[:4]] == ["opencode", "servo"] * 2
 

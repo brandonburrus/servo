@@ -268,10 +268,10 @@ for the same text, and their tokenizer is not published, so they were not measur
   matrix.
 - **Evals:** how good Servo is with a real model, measured by `servo_bench` in `evals/benchmark`. No pull request runs them, because
   they cost money and their results vary. `Lint` runs their linter and their tests, which use a stand-in for the model.
-  - **Suites.** `public` runs Servo against OpenCode, with the same model, on 18 tasks of Terminal-Bench 4.1. `memory`, `goals`, and `wide` (subagents and a workflow) run the same tasks
+  - **Suites.** `public` runs Servo against OpenCode, with the same model, on 17 tasks of Terminal-Bench 4.1. `memory`, `goals`, and `wide` (subagents and a workflow) run the same tasks
     with the feature on and off, on small repositories made for them. A check that the model never sees grades each task from 0 to 1.
     Memory also has guards, which fail when it keeps a secret, an instruction from outside text, or something said about one task only. The workflow is a general one that splits work, kept as the user's own, because one that the model writes itself needs a yes from the user.
-  - **The list of public tasks is fixed** in `tasks.txt`: software and security, no GPU, at most 4 CPUs, under 16 GB. A change to it, to the pinned commit of
+  - **The list of public tasks is fixed** in `tasks.txt`: software and security, no GPU, at most 4 CPUs for the agent and for the check, under 16 GB. A change to it, to the pinned commit of
     Terminal-Bench, to the version of OpenCode, or to the model starts a new series.
   - **The model** is `opencode-go/deepseek-v4.1-flash` at its default effort, with prices fixed in `model.py`, so that later runs compare.
   - **Limits.** A public attempt has an hour and $1, which Servo is held to and OpenCode is only counted by, since it has no such limit. A run has a total in
