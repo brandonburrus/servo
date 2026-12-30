@@ -124,8 +124,10 @@ jobs:
         with:
           build-warnings: ""
           cache: false
-      - name: Add the target
-        run: rustup target add "$TARGET"
+      - name: Add the target and the archiver
+        run: |
+          rustup target add "$TARGET"
+          rustup component add llvm-tools
       - name: Compile
         env:
           SERVO_RELEASE_BUILD: "1"

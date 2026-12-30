@@ -85,11 +85,21 @@ def collect(arguments: list[str], parts: Path) -> None:
     output.touch()
 
 
+def archiver() -> Path:
+    """The `llvm-ar` of the toolchain, since not every Linux has one."""
+    command = ["rustc", "--print", "target-libdir"]
+    printed = subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    path = Path(printed.strip()).parent / "bin" / "llvm-ar"
+    if not path.is_file():
+        raise LinkError("llvm-ar is missing: run rustup component add llvm-tools")
+    return path
+
+
 def compile_environment(target: str, parts: Path, headers: Path) -> dict[str, str]:
     name = target.replace("-", "_")
     return {
         f"CC_{name}": "clang",
-        f"AR_{name}": "llvm-ar",
+        f"AR_{name}": str(archiver()),
         f"CFLAGS_{name}": " ".join([*C_FLAGS, f"-I{headers}"]),
         f"CARGO_TARGET_{name.upper()}_LINKER": str(Path(__file__).resolve()),
         # The program here is empty. `link` strips the real one.
