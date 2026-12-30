@@ -687,6 +687,23 @@ fn a_nested_linked_worktree_is_left_out_of_the_fingerprint() {
     }
 }
 
+/// So many that several threads read which there are.
+#[test]
+fn each_of_many_linked_worktrees_is_known() {
+    let project = tempfile::tempdir().expect("project");
+    let root = canonical(project.path());
+    let count = WORKTREES_PER_THREAD * (MAX_WALK_THREADS + 1) + 1;
+    let all: BTreeSet<PathBuf> = (0..count)
+        .map(|index| {
+            let at = root.as_path().join(format!(".worktrees/{index}"));
+            linked_worktree(&root.as_path().join(".git"), &at, &index.to_string());
+            at
+        })
+        .collect();
+
+    assert_eq!(linked_worktrees(root.as_path()), all);
+}
+
 #[test]
 fn a_worktree_registered_by_a_relative_path_is_left_out() {
     let project = repo();
@@ -1736,7 +1753,7 @@ fn recursive_project_files(root: &Path) -> Result<(Vec<String>, usize), TrustErr
     collect_recursively(
         root,
         Path::new(""),
-        &linked_worktrees(root),
+        &Worktrees::of(root),
         &mut ancestors,
         &mut directories,
         &mut files,
@@ -1749,7 +1766,7 @@ fn recursive_project_files(root: &Path) -> Result<(Vec<String>, usize), TrustErr
 fn collect_recursively(
     root: &Path,
     relative: &Path,
-    worktrees: &BTreeSet<PathBuf>,
+    worktrees: &Worktrees,
     ancestors: &mut BTreeSet<PathBuf>,
     directories: &mut usize,
     files: &mut Vec<String>,
@@ -2194,7 +2211,12 @@ fn changed_before_its_turn(meanwhile: impl FnOnce(&Path)) -> Result<Vec<String>,
     let root = canonical(project.path());
     let mut files = Vec::new();
     let mut read = |directory: &Arc<Directory>| {
-        read_directory(root.as_path(), directory, &BTreeSet::new(), &mut files)
+        read_directory(
+            root.as_path(),
+            directory,
+            &Worktrees::of(root.as_path()),
+            &mut files,
+        )
     };
     let found = read(&Directory::root(root.as_path())).expect("the root is read");
     let [target] = &found[..] else {
@@ -2267,7 +2289,12 @@ fn a_directory_is_read_while_another_is() {
                 alone.store(true, Ordering::SeqCst);
             }
         }
-        read_directory(root.as_path(), directory, &BTreeSet::new(), files)
+        read_directory(
+            root.as_path(),
+            directory,
+            &Worktrees::of(root.as_path()),
+            files,
+        )
     });
     assert_eq!(
         files.expect("a walk"),
@@ -2294,7 +2321,12 @@ fn a_walk_that_fails_in_several_places_names_the_same_one_every_time() {
         if is_broken(directory) {
             return Err(refusal(directory));
         }
-        read_directory(root.as_path(), directory, &BTreeSet::new(), files)
+        read_directory(
+            root.as_path(),
+            directory,
+            &Worktrees::of(root.as_path()),
+            files,
+        )
     });
     for _ in 0..50 {
         let failed = AtomicUsize::new(0);
@@ -2307,7 +2339,12 @@ fn a_walk_that_fails_in_several_places_names_the_same_one_every_time() {
                 failed.fetch_add(1, Ordering::SeqCst);
                 return Err(error);
             }
-            read_directory(root.as_path(), directory, &BTreeSet::new(), files)
+            read_directory(
+                root.as_path(),
+                directory,
+                &Worktrees::of(root.as_path()),
+                files,
+            )
         });
         assert_eq!(again, named);
     }
@@ -2371,7 +2408,12 @@ fn walk_with_a_panic(in_the_caller: bool) -> Result<Vec<String>, String> {
                 }
                 comes(|| panicked.load(Ordering::SeqCst));
             }
-            read_directory(root.as_path(), directory, &BTreeSet::new(), files)
+            read_directory(
+                root.as_path(),
+                directory,
+                &Worktrees::of(root.as_path()),
+                files,
+            )
         };
         catch_unwind(AssertUnwindSafe(|| {
             files_below(root.as_path(), 6, SEVERAL, &read).expect("no directory fails")
@@ -2400,7 +2442,12 @@ fn a_walk_goes_on_without_the_threads_that_cannot_be_started() {
     let root = canonical(project.path());
     let threads = Threads { builder, ..SEVERAL };
     let files = files_below(root.as_path(), 2, threads, &|directory, files| {
-        read_directory(root.as_path(), directory, &BTreeSet::new(), files)
+        read_directory(
+            root.as_path(),
+            directory,
+            &Worktrees::of(root.as_path()),
+            files,
+        )
     });
     assert_eq!(files.expect("a walk"), ["a/SKILL.md"]);
 }
@@ -2421,7 +2468,12 @@ fn directories_that_are_gone_by_their_turn_are_skipped_by_every_thread() {
         if directory.relative.parent() == Some(Path::new("target")) {
             fs::remove_dir_all(root.as_path().join(&directory.relative)).expect("remove");
         }
-        read_directory(root.as_path(), directory, &BTreeSet::new(), files)
+        read_directory(
+            root.as_path(),
+            directory,
+            &Worktrees::of(root.as_path()),
+            files,
+        )
     });
     assert_eq!(files.expect("a walk"), ["kept/SKILL.md"]);
 }

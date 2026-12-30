@@ -233,6 +233,31 @@ async fn a_model_says_what_it_costs_reads_and_takes() {
 }
 
 #[tokio::test]
+async fn a_local_model_is_free_and_a_stated_price_wins() {
+    let url = serve(vec![(200, json!({"data": [{"id": "m"}]}))], Duration::ZERO).await;
+    let config = json!({"model": {"default": "acme/m"}, "providers": {"acme": {
+        "preset": "ollama",
+        "base_url": url,
+        "models": {"paid": {"pricing": {"input_per_mtok": 1, "output_per_mtok": 2}}},
+    }}});
+    let (_dir, providers) = configured(&config, &json!({}));
+
+    let offers = providers
+        .offer(asked("acme/m", 1_000))
+        .await
+        .expect("offers");
+    let price = |id: &str| {
+        let mut models = offers.providers[0].models.iter();
+        models.find(|model| model.id == id).expect("offered").price
+    };
+    assert_eq!(price("m"), Some(OfferedPrice::default()));
+    assert_eq!(
+        price("paid"),
+        Some(OfferedPrice::new(1_000_000, 2_000_000, 1_000))
+    );
+}
+
+#[tokio::test]
 async fn a_provider_that_cannot_be_used_says_why_and_leaves_the_others() {
     let refusing = serve(
         vec![(401, json!({"error": {"message": "no"}}))],
