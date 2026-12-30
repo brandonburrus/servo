@@ -368,6 +368,7 @@ async fn what_waits_for_an_answer_is_asked() {
             own_words: false,
             look: servo_agent_sdk::QuestionLook::default(),
             page: None,
+            agent: None,
         });
     let question = log.events.last().expect("it was asked").clone();
     let waiting = vec![asked_long_ago, question];

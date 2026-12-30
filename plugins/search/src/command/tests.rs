@@ -104,9 +104,10 @@ impl SecretStore for Store {
 struct Session {
     inner: FakeSession,
     id: SessionId,
+    top: SessionId,
     depth: u8,
     dir: PathBuf,
-    config: Mutex<Map<String, Value>>,
+    config: Arc<Mutex<Map<String, Value>>>,
     read_only_config: bool,
     offline: bool,
     warnings: Mutex<Vec<Warning>>,
@@ -116,6 +117,12 @@ struct Session {
 impl SessionRef for Session {
     fn id(&self) -> SessionId {
         self.id.clone()
+    }
+    fn top_id(&self) -> SessionId {
+        self.top.clone()
+    }
+    fn top_plugin_dir(&self, plugin: &str) -> Option<PathBuf> {
+        Some(self.dir.join("top").join(plugin))
     }
     fn depth(&self) -> u8 {
         self.depth
@@ -205,12 +212,12 @@ impl CallTimeout for Clock {
 }
 
 struct Desk {
-    stand: Stand,
+    stand: Arc<Stand>,
     owner: Arc<Owner>,
     store: Option<Arc<Store>>,
     session: Arc<Session>,
     settings: Value,
-    _dir: tempfile::TempDir,
+    _dir: Arc<tempfile::TempDir>,
 }
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -237,7 +244,7 @@ impl Desk {
         let dir = tempfile::tempdir().expect("a folder");
         let id = format!("search-{}", NEXT.fetch_add(1, Ordering::SeqCst));
         Self {
-            stand: Stand::start(says).await,
+            stand: Arc::new(Stand::start(says).await),
             owner: Arc::new(Owner {
                 does: Mutex::new(does.into_iter().collect()),
                 asked: Mutex::default(),
@@ -245,22 +252,47 @@ impl Desk {
             store: Some(Arc::default()),
             session: Arc::new(Session {
                 inner: FakeSession::new(|_| unreachable!("nothing asks for a snapshot")),
-                id: SessionId::new(id),
+                id: SessionId::new(id.clone()),
+                top: SessionId::new(id),
                 depth: 0,
                 dir: dir.path().to_owned(),
-                config: Mutex::default(),
+                config: Arc::default(),
                 read_only_config: false,
                 offline: false,
                 warnings: Mutex::default(),
                 network: None,
             }),
             settings: json!({}),
-            _dir: dir,
+            _dir: Arc::new(dir),
         }
     }
 
     fn session(&mut self) -> &mut Session {
         Arc::get_mut(&mut self.session).expect("nothing else has it")
+    }
+
+    /// An agent of this one's session, with the same person at it.
+    fn agent(&self, number: usize) -> Self {
+        let session = &self.session;
+        Self {
+            stand: Arc::clone(&self.stand),
+            owner: Arc::clone(&self.owner),
+            store: self.store.clone(),
+            session: Arc::new(Session {
+                inner: FakeSession::new(|_| unreachable!("nothing asks for a snapshot")),
+                id: SessionId::new(format!("{}-{number}", session.id)),
+                top: session.top.clone(),
+                depth: 1,
+                dir: session.dir.clone(),
+                config: Arc::clone(&session.config),
+                read_only_config: false,
+                offline: false,
+                warnings: Mutex::default(),
+                network: None,
+            }),
+            settings: self.settings.clone(),
+            _dir: Arc::clone(&self._dir),
+        }
     }
 
     fn command(&self) -> SearchCommand {
@@ -562,18 +594,23 @@ async fn where_nobody_is_only_that_search_fails() {
 }
 
 #[tokio::test]
-async fn an_agent_does_not_ask_and_uses_what_is_chosen() {
-    let mut desk = Desk::new([]).await;
+async fn an_agent_asks_too_and_the_answer_holds_for_all() {
+    let mut desk = Desk::new([Does::IsAway, Does::Declines]).await;
     desk.session().depth = 1;
     let (code, said) = desk.run("rust").await;
     assert_eq!(code, 1);
-    assert!(
-        said.contains("say in your answer what you could not look up"),
-        "{said}"
-    );
-    desk.settings = json!({"strategy": "tavily", "tavily": {"api_key_env": "GOOD_KEY"}});
-    assert_eq!(desk.run("rust").await.0, 0);
-    assert!(desk.asked().is_empty());
+    assert!(said.contains("has to be set up from the main"), "{said}");
+    let asked = desk.asked().remove(0).question;
+    assert!(asked.contains("The agent wants to search for"), "{asked}");
+    assert!(desk.run("rust").await.1.contains("has stopped"));
+    let other = desk.agent(2);
+    assert!(other.run("rust").await.1.contains("has stopped"));
+    assert_eq!(desk.asked().len(), 2);
+
+    let mut other = Desk::new([]).await;
+    other.session().depth = 1;
+    other.settings = json!({"strategy": "tavily", "tavily": {"api_key_env": "GOOD_KEY"}});
+    assert_eq!(other.run("rust").await.0, 0);
 }
 
 #[tokio::test]
@@ -967,15 +1004,55 @@ async fn an_interrupted_or_unanswered_limit_decides_nothing() {
     assert!(desk.run("rust").await.1.contains("has stopped"));
 }
 
+/// One box for the session and its agents, whoever meets the limit first.
 #[tokio::test]
-async fn an_agent_at_the_limit_does_not_ask() {
-    let mut desk = Desk::with([], trial_of(0, free_limit)).await;
+async fn agents_at_the_limit_share_one_box() {
+    let set_up = [SET_UP, Does::Picks("Tavily"), Does::Pastes("good")];
+    let mut desk = Desk::with(set_up, trial_of(0, free_limit)).await;
+    desk.settings = json!({"strategy": "exa-free"});
+    let agents = [desk.agent(1), desk.agent(2)];
+    let (one, two, own) = tokio::join!(
+        agents[0].run("first"),
+        agents[1].run("second"),
+        desk.run("third")
+    );
+    assert_eq!((one.0, two.0, own.0), (0, 0, 0), "{one:?} {two:?} {own:?}");
+    let asked = desk.asked();
+    assert_eq!(asked.len(), 3);
+
+    // One that is stopped decides nothing for the others, so the next one asks.
+    let mut desk = Desk::with([Does::Cancels, Does::Declines], trial_of(0, free_limit)).await;
+    desk.settings = json!({"strategy": "exa-free"});
+    let agents = [desk.agent(1), desk.agent(2), desk.agent(3)];
+    let (one, two, three) = tokio::join!(
+        agents[0].run("first"),
+        agents[1].run("second"),
+        agents[2].run("third")
+    );
+    let said = [one.1, two.1, three.1];
+    let had = |words: &str| said.iter().filter(|said| said.contains(words)).count();
+    assert_eq!((had("interrupted"), had("limit was reached")), (1, 2));
+    assert_eq!(desk.asked().len(), 2);
+    // Also for the session above, and once it is opened again.
+    state::forget(&desk.session.id);
+    assert!(desk.run("rust").await.1.contains("limit was reached"));
+}
+
+#[tokio::test]
+async fn an_agent_at_the_limit_with_nobody_there_says_so_once() {
+    let mut desk = Desk::with([Does::IsAway, Does::IsAway], trial_of(0, free_limit)).await;
     desk.settings = json!({"strategy": "exa-free"});
     desk.session().depth = 1;
-    let (code, said) = desk.run("rust").await;
-    assert_eq!(code, 1);
-    assert!(said.contains("set up from the main session"), "{said}");
+    for _ in 0..2 {
+        let (code, said) = desk.run("rust").await;
+        assert_eq!(code, 1);
+        assert!(said.contains("set up from the main session"), "{said}");
+    }
     assert_eq!(desk.warnings().len(), 1);
+    let asked = desk.asked();
+    let why = "This agent has stopped. To go on, set up a search service, or continue without \
+               web search. Your answer holds for this session and all of its agents.";
+    assert!(asked[0].question.ends_with(why), "{}", asked[0].question);
 }
 
 #[tokio::test]

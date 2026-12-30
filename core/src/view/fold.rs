@@ -777,6 +777,7 @@ impl Fold {
                 own_words,
                 look,
                 page,
+                agent,
             } => {
                 if let Some(order) = self.calls.get(call_id).copied() {
                     self.facts.entry(order).or_default().inside.questions += 1;
@@ -794,6 +795,7 @@ impl Fold {
                 asked.look.about = look.about.iter().map(|about| safe(about)).collect();
                 // As it is written: a surface has to show what would mislead the owner.
                 asked.page = page.as_deref().cloned();
+                asked.agent.clone_from(agent);
                 let text = line(&asked.question);
                 let before = self.entries.last().map(|entry| entry.order);
                 let order = self.ask(BlockKind::Question(asked), text);
@@ -802,8 +804,10 @@ impl Fold {
                 {
                     asks.last = order;
                 }
-                self.questions
-                    .insert(question_id.clone(), (order, !look.is_beside));
+                self.questions.insert(
+                    question_id.clone(),
+                    (order, !look.is_beside && agent.is_none()),
+                );
             }
             EventPayload::QuestionResolved {
                 question_id,

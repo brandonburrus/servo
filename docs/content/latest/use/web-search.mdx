@@ -65,6 +65,10 @@ The session stops and Servo tells you that the limit is reached. The search that
 - **Set up a search service** runs it with your own service. The model gets its results and carries on.
 - **Continue without web search in this session** lets the model go on without the web.
 
+An [agent](/docs/use/agents/) that searches asks you too, and only that agent stops. Its number and name stand at the top of the question. You answer
+once: the answer holds for the session and all of its agents. The question waits while you are typing, and the line under the prompt says
+`1 agent needs you`. Press `Ctrl+Y` to answer sooner, or `Ctrl+C` in the question to cancel that one search.
+
 Exa doesn't publish the limit, and it varies. In our tests it once refused the third search in a row and was still
 refusing some 20 minutes later, and another time it allowed four.
 
@@ -101,7 +105,7 @@ On a machine without a keychain, such as a CI runner, name a variable that holds
 }
 ```
 
-`servo run` and [agents](/docs/use/agents/) can't ask you for a service, so they need one that is already chosen. To let them use Exa's free trial, set `strategy` to
+`servo run` can't ask you for a service, so it needs one that is already chosen. To let it use Exa's free trial, set `strategy` to
 `exa-free`.
 
 ## If it does not work

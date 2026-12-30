@@ -762,6 +762,14 @@ impl SessionRef for Driven {
         self.hosted.dir()
     }
 
+    fn top_id(&self) -> SessionId {
+        self.hosted.top_id()
+    }
+
+    fn top_plugin_dir(&self, plugin: &str) -> Option<std::path::PathBuf> {
+        self.hosted.top_plugin_dir(plugin)
+    }
+
     fn hooks_active(&self, plugin: &str) -> bool {
         self.hosted.hooks_active(plugin)
     }
@@ -1206,6 +1214,10 @@ impl SessionOps for Driven {
 
     async fn edit_context(&self, edit: servo_agent_sdk::ContextEdit) -> Result<()> {
         self.hosted.edit_context(edit).await
+    }
+
+    async fn warn_owner(&self, code: &str, warning: &servo_agent_sdk::Warning) -> Result<()> {
+        self.hosted.warn_owner(code, warning).await
     }
 
     async fn log_warning(&self, code: &str, warning: &servo_agent_sdk::Warning) -> Result<()> {
