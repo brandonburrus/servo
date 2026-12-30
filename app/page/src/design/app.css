@@ -87,3 +87,5 @@ span.tx.why:hover{background:none}
 .ch:disabled{opacity:.5;pointer-events:none}
 /* The window itself never scrolls, also not to bring what gets the keyboard into view: the shut panel stands beside it. */
 .sv,.win>.in{overflow:clip!important}
+/* `.crumb` says how it is laid out, which would keep the project's name in a narrow conversation, where the title needs the room. */
+@container (max-width:520px){.crumb.hide-s{display:none!important}}
