@@ -25,7 +25,7 @@ export class Driver {
     // It picks a number that is free, and says so once it can be used.
     const screen = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1600x1100x24", "-nolisten", "tcp"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
     const display = await new Promise<string>((done, fail) => {
-      screen.once("error", () => fail(new Error("Xvfb is missing. Install `xvfb` and `webkit2gtk-driver`.")));
+      screen.once("error", () => fail(new Error("Xvfb is missing. Install `xvfb` and `webkitgtk-webdriver`.")));
       screen.stdio[3]!.once("data", (it) => done(String(it).trim()));
     });
     const port = await freePort();
@@ -37,7 +37,7 @@ export class Driver {
     });
     const it = new Driver(screen, program, `http://127.0.0.1:${port}`);
     let problem: Error | null = null;
-    program.once("error", () => (problem = new Error("WebKitWebDriver is missing. Install `webkit2gtk-driver`.")));
+    program.once("error", () => (problem = new Error("WebKitWebDriver is missing. Install `webkitgtk-webdriver`, or `webkit2gtk-driver` before Ubuntu 26.04.")));
     for (let n = 0; ; n += 1) {
       if (problem) throw problem;
       if (await it.ask("GET", "/status").then(() => true, () => false)) return it;

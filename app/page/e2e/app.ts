@@ -201,7 +201,12 @@ export function look(css: string, text: string | null, isFree: boolean): Box | n
     const box = { left, top, right, bottom, width, height, x: left + width / 2, y: top + height / 2 };
     if (!isFree) return box;
     const at = `${left} ${top} ${width} ${height}`;
-    const isStill = own.before?.it === it && own.before.at === at;
+    // Something that slides can stand in one place for two looks, when no picture was drawn between them.
+    const slides = document.getAnimations().some((one) => {
+      const effect = one.effect as KeyframeEffect | null;
+      return one.playState === "running" && effect?.getTiming().iterations !== Infinity && effect?.target?.contains(it);
+    });
+    const isStill = !slides && own.before?.it === it && own.before.at === at;
     own.before = { it, at };
     const hit = document.elementFromPoint(box.x, box.y);
     if (!isStill || !hit || !(it.contains(hit) || hit.contains(it) && hit.closest("button") === it.closest("button")) || it.matches(":disabled,[aria-disabled=true]")) return null;

@@ -345,6 +345,16 @@ describe("what is typed", () => {
     for (const text of ["a * b * c", "snake_case_name", "#1 and #2", "2 ** 3 ** 4", "it's 3.5", "`", ""])
       expect(said(text), text).toEqual([]);
   });
+  test("is code from its first mark on while it is typed at the end of a line", () => {
+    const open = (text: string, caret = text.length) => partsOf(text, caret).filter((it) => it.kind === "code").map((it) => text.slice(it.from, it.to));
+    expect(open("use `co")).toEqual(["`co"]);
+    expect(open("`a` and ``b `c")).toEqual(["`a`", "``b `c"]);
+    expect(open("one `two\nthree", 8)).toEqual(["`two"]);
+    // Its words are not all there is, it is closed, or nothing is in it.
+    expect(open("put ` before", 5)).toEqual([]);
+    expect(open("use `co` now")).toEqual(["`co`"]);
+    expect(open("use `")).toEqual([]);
+  });
   test("is code until its fence closes", () => {
     expect(said("```rust\nlet **a**\n```\n**b**")).toEqual(["code: let **a**\n", "strong: **b**"]);
     expect(said("```\n# one\n# two")).toEqual(["code: # one\n", "code: # two"]);
