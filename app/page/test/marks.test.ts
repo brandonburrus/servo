@@ -88,6 +88,7 @@ describe.skipIf(!CHROMIUM)("a page that is marked", () => {
 
   beforeAll(async () => {
     chromium = new Chromium(CHROMIUM!);
+    await chromium.starts();
     server = createServer((_, response) => {
       response.setHeader("content-type", "text/html; charset=utf-8");
       response.end(PAGE);

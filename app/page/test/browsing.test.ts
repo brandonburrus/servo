@@ -80,6 +80,7 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
 
   beforeAll(async () => {
     chromium = new Chromium(CHROMIUM!);
+    await chromium.starts();
     servers = [0, 1].map((at) => createServer((_, response) => {
       response.writeHead(200, { "content-type": "text/html" });
       response.end(`<title>Server ${at}</title><h1>Server ${at}</h1><a href="http://localhost:${ports[1 - at]}/next">Over</a><button>Press</button><input type=file>`);

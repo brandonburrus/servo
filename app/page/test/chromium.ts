@@ -49,6 +49,11 @@ export class Chromium {
     });
   }
 
+  /** It has started and answers, which can take long when it was not read from the disk yet. */
+  async starts() {
+    await this.ask("Browser.getVersion", {});
+  }
+
   async tab(): Promise<Wire> {
     const { targetId } = await this.ask("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await this.ask("Target.attachToTarget", { targetId, flatten: true });

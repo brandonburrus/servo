@@ -85,6 +85,7 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
 
   beforeAll(async () => {
     chromium = new Chromium(CHROMIUM!);
+    await chromium.starts();
     servers = [0, 1].map(() => createServer((request, response) => {
       const path = request.url!.split("?")[0]!;
       if (path === "/later") return void setTimeout(() => response.end("It came"), 400);
