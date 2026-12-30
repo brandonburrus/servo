@@ -5,13 +5,13 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Branches } from "../src/model/branches";
 import type { Conversation } from "../src/model/conversation";
-import { Files, Shown, apart, linked } from "../src/model/files";
+import { Files, type KeptTabs, type Open, Shown, type TabStore, apart, linked } from "../src/model/files";
 import { Named } from "../src/model/named";
-import type { Server } from "../src/model/server";
+import { Problem, type Server } from "../src/model/server";
 import { type Reply, SERVO, World, linesOf, until } from "./world";
 
 /** A project by its paths. What ends with `!` is ignored by git, and with `?` kept from being read. */
-const world = (paths: string[]) => {
+const world = (paths: string[], store: TabStore | null = null) => {
   const at = { root: "/w", paths, texts: {} as Record<string, string>, asked: [] as string[], watched: [] as string[], lists: null as ((path: string) => object[]) | null };
   const ask = async (method: string, params: { path: string; paths: string[] }) => {
     if (method === "files.read") {
@@ -28,12 +28,12 @@ const world = (paths: string[]) => {
       const [name, ...rest] = path.slice(top.length).split("/");
       entries.set(name!, { name: name!, kind: rest.length ? "folder" : "file", ignored: it.endsWith("!"), denied: it.endsWith("?") });
     }
-    if (!entries.size) throw new Error("there is no such folder");
+    if (!entries.size) throw new Problem("there is no such folder", undefined, "not_found");
     return { entries: [...entries.values()] } satisfies Servo.FileList;
   };
   const server = { ask, call: (_: string, params: { paths: string[] }) => (at.watched = params.paths) } as unknown as Server;
   const branches = { problem: null, read: async () => ({ root: at.root }) } as unknown as Branches;
-  return { at, server, it: new Files(() => server, branches) };
+  return { at, server, it: new Files(() => server, branches, undefined, undefined, store) };
 };
 const rows = (it: Files, withIgnored = true) => it.nodes(withIgnored).map((one) => `${" ".repeat(one.depth)}${one.name}${one.kind === "folder" ? "/" : ""}${one.isDim ? " dim" : ""}`);
 
@@ -81,6 +81,37 @@ describe("the files of a project", () => {
     it.goTo("/w/dist/js", null, true);
     await until("it is there", () => it.nodes(false).length > 1);
     expect(rows(it, false)).toEqual(["dist/ dim", " js/ dim", "  x.js dim", "a.ts"]);
+  });
+
+  test("have the tabs of before the start, without those whose files are gone, and read only the one in front", async () => {
+    const files = [["gone/a.ts", true], ["b.ts", true], ["src/gone.ts", true], ["src/c.ts", true], ["/etc/hosts", true], ["d.ts", false]].map(([path, isKept]) => ({ path, isKept }) as Open);
+    let kept: KeptTabs | null = { root: "/w", files, at: "src/gone.ts" };
+    const store = { read: () => kept, write: (it: KeptTabs) => (kept = it) };
+    const first = world(["b.ts", "src/c.ts", "d.ts", "README.md"], store);
+    first.it.watch();
+    await until("the one in front is there", () => first.it.content !== null);
+    const all = (it: Files) => it.tabs.map((one) => `${one.path}${one.isKept ? "" : "?"}${one.path === it.path ? " <" : ""}`);
+    expect(all(first.it)).toEqual(["b.ts", "src/c.ts <", "/etc/hosts", "d.ts?"]);
+    expect(first.at.asked).toEqual(["src/c.ts"]);
+    // What is chosen takes the place of the last one, and is there the next time.
+    first.it.choose("README.md");
+    first.it.close("src/c.ts");
+    const next = world(["b.ts", "README.md"], store);
+    next.it.watch();
+    await until("they are there", () => next.it.content !== null);
+    expect(all(next.it)).toEqual(["b.ts", "/etc/hosts", "README.md? <"]);
+    // With all of them closed, none comes by itself.
+    for (const { path } of next.it.tabs) next.it.close(path);
+    const last = world(["b.ts", "README.md"], store);
+    last.it.watch();
+    await until("the tree is there", () => last.it.isRead);
+    expect([last.it.tabs, last.it.path]).toEqual([[], null]);
+    // In another folder they say nothing.
+    kept = { root: "/other", files, at: "b.ts" };
+    const other = world(["b.ts", "README.md"], store);
+    other.it.watch();
+    await until("a file is there", () => other.it.content !== null);
+    expect(all(other.it)).toEqual(["README.md? <"]);
   });
 
   test("are found by name, and what was found before stays until the next is there", async () => {
