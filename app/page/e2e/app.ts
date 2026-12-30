@@ -68,7 +68,28 @@ export class App {
     if (hasProject) await app.box(FIELD);
     return app;
   }
+  /** Open the settings in a window of their own, beside this one. */
+  async settings(): Promise<App> {
+    const host = new NodeHost(SERVO!, this.world.env, join(this.world.home, "app"));
+    const shell = new Shell(host);
+    shell.look = this.shell.look;
+    this.shell.windows.push(shell);
+    shell.windows = this.shell.windows;
+    const url = await shell.open();
+    // A driver has one window.
+    const driver = await Driver.start();
+    const it = new App(this.world, shell, await driver.browser(), host, url);
+    this.beside.push(async () => {
+      await it.close();
+      driver.stop();
+    });
+    await it.page.go(`${url}?settings=`);
+    await it.box('[aria-label="Settings pages"]');
+    return it;
+  }
+  private readonly beside: (() => Promise<void>)[] = [];
   async close() {
+    for (const end of this.beside) await end();
     await this.page.close().catch(() => {});
     await this.host.close();
     await this.host.gone;

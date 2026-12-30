@@ -131,6 +131,8 @@ export class Shell {
   /** What the page asked the system for, such as `open_link https://getservo.dev`. */
   readonly asked: string[] = [];
   look: Look = { glass: true, lights: "monotone", theme: "system" };
+  /** The windows of the app, which all hear of a change of its look. */
+  windows: Shell[] = [this];
   /** What the owner picks in a dialog of the system. */
   chosen: string | null = null;
   files: string[] = [];
@@ -229,7 +231,11 @@ export class Shell {
       case "look": return this.look;
       case "prefer":
         this.look = Object.fromEntries(Object.entries({ ...this.look, ...args.change }).filter(([, it]) => it !== null)) as unknown as Look;
-        return this.emit("look", this.look);
+        for (const it of this.windows) {
+          it.look = this.look;
+          it.emit("look", this.look);
+        }
+        return;
       case "fonts": return { text: ["Helvetica"], code: ["Menlo"] };
       case "open_link": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit":
         this.asked.push([name, ...Object.values(args ?? {})].join(" "));
