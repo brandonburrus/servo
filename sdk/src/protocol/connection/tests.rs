@@ -576,6 +576,11 @@ fn slash_commands_and_what_they_show_have_their_shapes() {
         assert_eq!(serde_json::to_value(&picked).unwrap(), says);
         assert_eq!(serde_json::from_value::<ModelPicked>(says).unwrap(), picked);
     }
+    called(&SetUpProvider::default(), "ui.provider", json!({}));
+    for (name, says) in [(None, json!({})), (Some("acme"), json!({"name": "acme"}))] {
+        let chosen = ProviderChosen::new(name.map(str::to_owned));
+        assert_eq!(serde_json::to_value(&chosen).unwrap(), says);
+    }
 }
 
 #[test]

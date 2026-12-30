@@ -62,7 +62,7 @@ interface Edit {
 }
 
 export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask; count: number; focus: number }) {
-  const [picked, setPicked] = useState<string[]>([]);
+  const [picked, setPicked] = useState<string[]>(ask.question?.picked ?? []);
   const [edits, setEdits] = useState<Edit[]>(() =>
     ask.rules.map((it) => ({ glob: it.pattern.pattern, isChecked: true, objection: null })),
   );
@@ -125,7 +125,10 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
                           <span className={`bx ${isOn ? "on" : ""}`} style={{ marginTop: 0 }}>{isOn && <Icon of="TICK" />}</span>
                         </span>
                       )}
-                      <span style={{ flex: 1 }}>{spelled(it)}</span>
+                      <span style={{ flex: 1 }}>
+                        {spelled(it)}
+                        {question.notes[n] && <span style={{ display: "block", color: "var(--dim)", fontSize: 12.5, lineHeight: "18px" }}>{question.notes[n]}</span>}
+                      </span>
                       {!question.takesSeveral && <Icon of="CHEV" />}
                     </button>
                   );

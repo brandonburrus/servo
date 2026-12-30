@@ -107,6 +107,7 @@ fn the_manifest_is_the_config_key_and_says_what_a_project_may_only_lower() {
             ("limits.tokens", NarrowCheck::Limit, None),
             ("limits.cost", NarrowCheck::Limit, None),
             ("allow_unenforced_read_only", NarrowCheck::UserOnly, None),
+            ("critic_model", NarrowCheck::UserOnly, None),
             ("global_dirs", NarrowCheck::UserOnly, None),
         ]
     );
@@ -117,7 +118,7 @@ fn a_trusted_project_adds_its_definitions_to_the_users() {
     let workspace = Workspace::new();
     let contributions = register(&workspace.config(true, json!({}))).unwrap();
     assert_eq!(commands(&contributions), ["agent"]);
-    assert_eq!(slash_commands(&contributions), ["agents"]);
+    assert_eq!(slash_commands(&contributions), ["agents", "critic"]);
     let block = block(&contributions).unwrap();
     assert!(block.contains("- mine: The mine one."), "{block}");
     assert!(block.contains("- ours: The ours one."), "{block}");

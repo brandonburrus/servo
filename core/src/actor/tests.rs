@@ -2934,7 +2934,12 @@ mod through_a_driver {
             driver: driven.driver.upgrade().expect("it runs"),
         };
         let files = vec![crate::Attachment::new("what.bin", vec![0, 1, 2])];
-        assert!(started.tell("listen", files).await.expect("it is told"));
+        assert!(
+            started
+                .tell(Input::new("listen").with_attachments(files))
+                .await
+                .expect("it is told")
+        );
         driven.session.wait_idle().await.expect("it answers");
         assert_eq!(latest_user_text(&provider.requests()[0]), "listen");
         let closed = driven.closer.close(EndReason::Completed).await;

@@ -1208,6 +1208,13 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   in the prose tone. `j`/`k` and the arrow keys move the choice. Choices are clamped to
   their row and scroll around the current one. A multi-select submit with nothing checked
   stays in the box with the alert `Select at least one choice.` when there is room.
+- **Choices can stand in groups.** A dim heading stands above each group, and a blank row sets it apart from the choices
+  before it and from those after it that have none. The headings take no cursor and scroll with the choices.
+- **What is said of the current choice** stands below the choices, dim, after a blank row when there is room. It takes as many
+  rows as the longest one needs, so the box keeps its height as the selection moves, and it stays in view while the choices
+  scroll.
+- **Choices can start checked** in a multi-select question, as the ones do that a [critic](tech/critic.md) found and the model
+  agrees with.
 - **A choice question offers an optional context field.** Below the choices and
   alert, separated by a blank row, when the body can hold them, that row, and a
   context row, it shows no label and a dim placeholder
