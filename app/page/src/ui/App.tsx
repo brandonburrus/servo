@@ -105,7 +105,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       search: () => setFinding((it) => !it), sessions: () => place.openAll(),
       settings: () => desk.takeSettings(),
       find: () => findText(place.view), "find-next": () => place.view?.find.go(1), "find-previous": () => place.view?.find.go(-1),
-      terminal: () => desk.toggleTerminal(), active: () => {
+      active: () => {
         desk.readSettings();
         place.conversation?.changes.touch();
         place.conversation?.files.touch();

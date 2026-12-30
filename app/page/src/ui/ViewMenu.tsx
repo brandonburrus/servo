@@ -58,10 +58,8 @@ export function ViewMenu({ desk, isOpen, close }: { desk: Desk; isOpen: boolean;
     { id: "group", name: "Group by", icon: "layers", says: GROUPS.find(([it]) => it === view.group)![1], picks: one(GROUPS, view.group, (group) => desk.arrange({ group })) },
     { id: "sort", name: "Sort by", icon: "arrow-up-down", says: SORTS.find(([it]) => it === view.sort)![1], picks: one(SORTS, view.sort, (sort) => desk.arrange({ sort })) },
     {
-      id: "show", name: "Show", icon: "eye", says: "", picks: [
-        ...SHOWS.map(([key, name]): Pick => ({ name, isOn: view[key], pick: () => desk.arrange({ [key]: !view[key] }) })),
-        { name: "Terminal Sessions", isOn: desk.showsTerminal, pick: () => desk.toggleTerminal() },
-      ],
+      id: "show", name: "Show", icon: "eye", says: "",
+      picks: SHOWS.map(([key, name]): Pick => ({ name, isOn: view[key], pick: () => desk.arrange({ [key]: !view[key] }) })),
     },
     { id: "status", name: "Status", icon: "message-circle", says: says(states), picks: states },
     { id: "branch", name: "Branch", icon: "git-branch", says: says(branches), picks: branches },

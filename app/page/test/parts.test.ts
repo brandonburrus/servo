@@ -2,7 +2,7 @@ import type * as Servo from "servo-protocol";
 import { describe, expect, test } from "vitest";
 import { askOf } from "../src/model/ask";
 import { Desk, type Own, ownLists, ownSpaces } from "../src/model/desk";
-import type { Look, LookChange } from "../src/model/look";
+import type { Look } from "../src/model/look";
 import { DOTS, FRONT, SIDE, SWAY_TIME, TURN_TIME, facesAt } from "../src/model/mark";
 import { type Tag, namedIn } from "../src/model/html";
 import { alertOf, destination, isTitle, parse, plain, settled } from "../src/model/rich";
@@ -104,13 +104,11 @@ describe("the sidebar", () => {
     ]);
   });
 
-  test("a terminal's sessions come and go with the switch, wherever it was changed", async () => {
+  test("a terminal's sessions come and go with the switch in the settings", async () => {
     const host = new NodeHost("/bin/sh", {}, "/tmp");
     const heard: ((look: Look) => void)[] = [];
-    const kept: LookChange[] = [];
     Object.assign(host, {
       look: async (it: (look: Look) => void) => (heard.push(it), { ...LOOK, terminal: true }),
-      prefer: async (it: LookChange) => void kept.push(it),
     });
     const desk = new Desk(host);
     desk.server.start = async () => {};
@@ -121,10 +119,8 @@ describe("the sidebar", () => {
     expect(ids()).toEqual(["mine", "terminal"]);
     heard.forEach((it) => it(LOOK));
     expect(ids()).toEqual(["mine"]);
-    desk.toggleTerminal();
+    heard.forEach((it) => it({ ...LOOK, terminal: true }));
     expect(ids()).toEqual(["mine", "terminal"]);
-    desk.toggleTerminal();
-    expect(kept).toEqual([{ terminal: true }, { terminal: null }]);
   });
 
   test("lists only what the app set up", () => {

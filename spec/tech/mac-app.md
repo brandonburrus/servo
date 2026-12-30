@@ -120,7 +120,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   is at its bottom left.
 - **It shows what belongs to the app**: the workspaces that the owner opened in it, and in those the sessions that were started or
   continued there, or by an [automation](automations.md). A folder is opened with `Open folder…`, on the first start, or by `servo app`.
-- **The terminal's sessions are hidden at first.** `Show terminal sessions` in the [settings](#settings), `Terminal Sessions` under `Show` below, and the menu `View` are one switch that shows them in the same
+- **The terminal's sessions are hidden at first.** `Show terminal sessions` in the [settings](#settings) shows them in the same
   workspaces. Nothing else in the app says that there are some. What is hidden is also left out
   of `Needs you`, [all sessions](#all-sessions), the search, the menu bar, and notifications. One that the owner
   continues in the app is shown from then on. A session whose [source](rpc.md#about-sessions) is `run`, or that has none, counts as the terminal's.
@@ -150,7 +150,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   merged, closed, or none), and where a session was started: the app, an automation, or, when they are shown, a terminal. Each filter takes several
   choices, such as draft and open. The same menu closes or opens every group, and marks everything as read. These choices
   belong to the app, not to Servo.
-- **`Show` in that menu adds to every row**: the repository and the branch, on a second line, and the time. It also has `Archived` and `Terminal Sessions`, which add those.
+- **`Show` in that menu adds to every row**: the repository and the branch, on a second line, and the time. It also has `Archived`, which adds those.
 - **A context menu** on a session pins, renames, stops, exports, marks as seen, archives, and
   deletes it, copies its ID, and opens its pull request. Pinning is only there, and not on the row. Keeping a session whole is on
   the page for [storage](#storage).

@@ -56,7 +56,7 @@ export class Desk extends Store implements Listener {
   /** Hears which project the first start ended in. */
   settled: (root: string) => void = () => {};
   own: Own = { roots: [], sessions: [], closed: [] };
-  /** Whether sessions of a terminal are listed too. The settings have it as well. */
+  /** Whether sessions of a terminal are listed too, as the settings say. */
   showsTerminal = false;
 
   private rows = new Map<string, Servo.SessionRow>();
@@ -465,10 +465,6 @@ export class Desk extends Store implements Listener {
     if (shows === this.showsTerminal) return;
     this.showsTerminal = shows;
     this.regroup();
-  }
-  toggleTerminal() {
-    this.withTerminal(!this.showsTerminal);
-    void this.host.prefer({ terminal: this.showsTerminal || null });
   }
 
   get all() {
