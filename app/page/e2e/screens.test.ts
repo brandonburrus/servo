@@ -1,13 +1,13 @@
 import { existsSync } from "node:fs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { look, wait } from "./app";
-import { covered, crooked } from "./level";
+import { covered, crooked, unlike } from "./level";
 import { scenes } from "./shell";
 import { type Browser, Driver } from "./webkit";
 
 /**
  * Every screen of the app, played by the scenes of the design, measured for what the eye finds at once: an icon that is
- * lower than its words, and a button that something lies over. A new screen or menu needs a line here.
+ * lower than its words, buttons side by side that have two shapes, and a button that something lies over. A new screen or menu needs a line here.
  */
 let driver: Driver;
 let page: Browser;
@@ -39,7 +39,12 @@ async function click(css: string, text: string | null = null, count = 1) {
 }
 async function isLevel(name: string, isOpen = false) {
   await wait(250);
+  // What still slides, on a slow machine, lies over others for that long.
+  const giveUp = Date.now() + 5_000;
+  const slides = () => document.getAnimations().some((it) => it.playState === "running" && it.effect?.getTiming().iterations !== Infinity);
+  while ((await page.run(slides)) && Date.now() < giveUp) await wait(50);
   expect(await page.run(crooked), name).toEqual([]);
+  expect(await page.run(unlike), name).toEqual([]);
   // What is open lies over the others, as it should.
   if (!isOpen) expect(await page.run(covered), name).toEqual([]);
 }
@@ -143,8 +148,45 @@ test("the tabs of open files, and the list of all", async () => {
 });
 
 test("each page of the settings", async () => {
-  for (const name of ["general", "look", "models", "providers", "permissions", "budgets"]) {
+  for (const name of ["general", "look", "models", "providers", "permissions", "budgets", "provider/", "provider/anthropic"]) {
     await open(`settings=${name}`);
     await isLevel(name);
+  }
+  await click(".wsp");
+  await isLevel("a workspace");
+});
+
+/** Open the menu of one of the sessions in the sidebar. */
+const menuOf = (n: number) =>
+  page.run((n) => {
+    const it = document.querySelectorAll("nav [data-id]")[n]!;
+    const { left, top } = it.getBoundingClientRect();
+    it.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: left + 40, clientY: top + 10 }));
+  }, n);
+
+test("each dialog", async () => {
+  await open("scene=thought");
+  await click('button[aria-label="New"]');
+  await click("button", "New Project…");
+  await isLevel("a new project", true);
+  // One that works can't be deleted, so its menu has no such line.
+  for (const [name, n] of [["Export…", 0], ["Delete…", 1]] as const) {
+    await open("scene=thought");
+    await menuOf(n);
+    await isLevel("the menu of a session", true);
+    await click("button", name);
+    await wait(300);
+    expect(await page.run(look, "dialog[open] .sbtns", null, false), name).toBeTruthy();
+    await isLevel(name, true);
+  }
+  for (const name of ["memory", "goal", "usage"]) {
+    await open("scene=thought");
+    await click('[aria-label="Message"]');
+    await page.type(`/${name}`);
+    await wait(200);
+    await page.press("Enter");
+    await wait(500);
+    expect(await page.run(look, "dialog[open]", null, false), name).toBeTruthy();
+    await isLevel(`/${name}`, true);
   }
 });

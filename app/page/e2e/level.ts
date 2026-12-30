@@ -3,26 +3,51 @@
  * words of one line have their middles at one height. It runs in the page, so it can use nothing from outside of it.
  */
 export function crooked(): string[] {
-  /** How far a middle may be off, in points. The words of two sizes are a little apart by themselves. */
-  const MOST = 1.25;
+  /** How far an icon may be off its words, in points: from its middle to that of a capital letter. */
+  const MOST = 0.5;
+  /**
+   * The same in the lines for finished work and at the end of a turn. Linux puts words of 13 points half a point higher in
+   * a line of 20 than macOS does, where these icons were measured at most 0.25 points low.
+   */
+  const MOST_IN_WORK = 0.75;
+  const WORK = ".fold,.fin";
+  /** The same for the boxes of two words, or of two icons. Words of two sizes are a little apart by themselves. */
+  const MOST_ALIKE = 1.25;
+  /** What an icon is measured against is at most so far from it, in points. */
+  const NEAR = 40;
   /** What is higher than this has more than one line, or is no row. */
   const TALL = 60;
-  type Atom = { name: string; middle: number; left: number; right: number; top: number; bottom: number; isIcon: boolean };
+  type Atom = { name: string; middle: number; /** As it is drawn, where `middle` is as it is laid out. */ seen: number; /** What words stand on. */ ground?: number; most: number; left: number; right: number; top: number; bottom: number; isIcon: boolean };
   const isSeen = (it: Element) => it.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !it.closest("[inert]");
   const inView = ({ left, right, top, bottom, width, height }: DOMRect) => width > 1 && height > 1 && right > 0 && bottom > 0 && left < innerWidth && top < innerHeight;
+  const pen = document.createElement("canvas").getContext("2d")!;
+  /** The middle of the capital letters of a line of words, whose box starts at `top`, and what they stand on. */
+  const capitals = (of: Element, top: number) => {
+    const { fontStyle, fontWeight, fontSize, fontFamily } = getComputedStyle(of);
+    const size = parseFloat(fontSize);
+    // It answers in whole points, so a large letter says it better.
+    pen.font = `${fontStyle} ${fontWeight} ${size * 100}px ${fontFamily}`;
+    const { fontBoundingBoxAscent, actualBoundingBoxAscent } = pen.measureText("H");
+    const ground = top + Math.round(fontBoundingBoxAscent / 100);
+    return { seen: ground - actualBoundingBoxAscent / 200, ground };
+  };
   const atomsOf = (root: Element): Atom[] => {
     const all: Atom[] = [];
     const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (it) => (it.parentElement?.closest("svg") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
     for (let it = walk.nextNode(); it; it = walk.nextNode()) {
       if (it instanceof SVGSVGElement) {
         const box = it.getBoundingClientRect();
-        if (inView(box) && isSeen(it)) all.push({ name: "an icon", middle: box.top + box.height / 2, left: box.left, right: box.right, top: box.top, bottom: box.bottom, isIcon: true });
+        // WebKit draws an icon from a whole point on, so one of 17 points in 32 is half a point lower than its box says.
+        // One that is turned is drawn where it stands.
+        const { rotate, transform } = getComputedStyle(it);
+        const top = rotate === "none" && transform === "none" ? Math.round(box.top) : box.top;
+        if (inView(box) && isSeen(it)) all.push({ name: "an icon", middle: box.top + box.height / 2, seen: top + box.height / 2, left: box.left, right: box.right, top: box.top, bottom: box.bottom, isIcon: true, most: it.closest(WORK) ? MOST_IN_WORK : MOST });
       } else if (it instanceof Text && it.data.trim() && isSeen(it.parentElement!)) {
         const range = document.createRange();
         range.selectNodeContents(it);
         const boxes = [...range.getClientRects()];
         const box = range.getBoundingClientRect();
-        if (boxes.length && inView(box)) all.push({ name: `"${it.data.trim().slice(0, 24)}"`, middle: box.top + box.height / 2, left: box.left, right: box.right, top: box.top, bottom: box.bottom, isIcon: false });
+        if (boxes.length && inView(box)) all.push({ name: `"${it.data.trim().slice(0, 24)}"`, middle: box.top + box.height / 2, ...capitals(it.parentElement!, box.top), left: box.left, right: box.right, top: box.top, bottom: box.bottom, isIcon: false, most: MOST });
       }
     }
     return all;
@@ -43,9 +68,14 @@ export function crooked(): string[] {
     if (words.some((a) => a.bottom - a.top > 30 || words.some((b) => a.bottom <= b.top + 2))) continue;
     for (const a of atoms)
       for (const b of atoms) {
-        if (b.middle - a.middle <= MOST) continue;
+        // Words of two sizes can also stand on one line.
+        if (a.ground !== undefined && b.ground !== undefined && Math.abs(a.ground - b.ground) <= 0.5) continue;
+        // Nobody sees half a point between an icon and words that are far from it.
+        if (a.isIcon !== b.isIcon && Math.max(a.left, b.left) - Math.min(a.right, b.right) > NEAR) continue;
+        const by = a.isIcon === b.isIcon ? b.middle - a.middle : b.seen - a.seen;
+        if (by <= (a.isIcon === b.isIcon ? MOST_ALIKE : Math.max(a.most, b.most))) continue;
         const where = `${it.getAttribute("aria-label") ?? it.innerText.trim().replace(/\s+/g, " ").slice(0, 40)}`;
-        const said = `${b.name} is ${(b.middle - a.middle).toFixed(1)} lower than ${a.name}`;
+        const said = `${b.name} is ${by.toFixed(2)} lower than ${a.name}`;
         if (![...found.values()].includes(said)) found.set(`${it.tagName.toLowerCase()}.${it.className} ${where}`, said);
       }
   }
@@ -70,4 +100,31 @@ export function covered(): string[] {
     if (it.closest(".read") && hit?.closest("header,.dock")) return [];
     return hit && (it.contains(hit) || hit.contains(it)) ? [] : [`${it.getAttribute("aria-label") ?? it.innerText} is under ${hit?.outerHTML.slice(0, 80)}`];
   });
+}
+
+/**
+ * Buttons with words that stand side by side and differ in their height, or in how round they are. Only what has a ground
+ * or a border of its own shows its shape. It runs in the page too.
+ */
+export function unlike(): string[] {
+  const isClear = (color: string) => /^transparent$|,\s*0\)$|\/\s*0\)$/.test(color);
+  const all = [...document.querySelectorAll<HTMLElement>("button,a,[role=button]")].flatMap((it) => {
+    const box = it.getBoundingClientRect();
+    const style = getComputedStyle(it);
+    const hasShape = !isClear(style.backgroundColor) || style.backgroundImage !== "none" || style.boxShadow !== "none" || (parseFloat(style.borderTopWidth) > 0 && !isClear(style.borderTopColor));
+    if (!hasShape || !it.innerText?.trim() || !box.width || it.closest("[inert]") || !it.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return [];
+    const round = Math.min(parseFloat(style.borderTopLeftRadius) * (style.borderTopLeftRadius.endsWith("%") ? box.height / 100 : 1), box.height / 2);
+    return [{ it, box, round, name: `"${it.innerText.trim().replace(/\s+/g, " ").slice(0, 24)}"` }];
+  });
+  return all.flatMap((a) =>
+    all.flatMap((b) => {
+      const gap = b.box.left - a.box.right;
+      const isBeside = gap >= 0 && gap < 32 && a.box.top < b.box.bottom && b.box.top < a.box.bottom;
+      // Two groups that happen to meet, such as the top strip and the side panel, can differ.
+      const isOneGroup = a.it.parentElement!.contains(b.it) || b.it.parentElement!.contains(a.it);
+      if (!isBeside || !isOneGroup) return [];
+      const height = Math.abs(a.box.height - b.box.height);
+      if (height <= 0.5 && Math.abs(a.round - b.round) <= 0.5) return [];
+      return [`${a.name} is ${a.box.height} high with corners of ${a.round}, and ${b.name} beside it ${b.box.height} with ${b.round}`];
+    }));
 }
