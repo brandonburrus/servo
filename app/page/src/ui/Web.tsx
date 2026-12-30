@@ -15,7 +15,7 @@ import { MenuItem, useMenuKeys } from "./RowMenu";
 /** So long after something happened the place of the page can still move, as when the panel slides. */
 const MOVES_FOR = 500;
 /** What covers the page waits at most so long for a picture of it. A large page needs a while. */
-const PICTURE_WITHIN = 1000;
+const PICTURE_WITHIN = 2000;
 /** So long after its place was given back the page is surely there. */
 const BACK_WITHIN = 250;
 /** Far from any window. A view that is hidden instead can't be drawn. */
@@ -165,8 +165,11 @@ function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | nu
   return null;
 }
 
+/** What a picture takes from its frame to the screen, since WebKit draws it in a process of its own, in milliseconds. */
+const PAINTS_FOR = 60;
+
 /** Once what was drawn last is on the screen. */
-const afterPaint = (then: () => void) => requestAnimationFrame(() => requestAnimationFrame(then));
+const afterPaint = (then: () => void) => requestAnimationFrame(() => requestAnimationFrame(() => window.setTimeout(then, PAINTS_FOR)));
 
 /**
  * The place of the page. Its view lies over the app, so while something else is to be seen there a picture of
@@ -216,7 +219,7 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
         if (mine !== turn) return it.close();
         setPicture(it);
         afterPaint(away);
-      }, () => {});
+      }, away);
     };
     const comes = () => {
       is = "here";
