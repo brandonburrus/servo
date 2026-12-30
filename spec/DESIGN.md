@@ -1218,7 +1218,13 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   paste, wrapping, scrolling, and `Shift+Enter` newline. Editing keys do nothing
   while the choices are focused. `Enter` submits from either focus, carrying any
   non-blank context with the chosen choices.
-- **The status line carries the keys.** Free-form teaches `Enter Submit`,
+- **A secret is typed in a masked field.** The box of a plugin's question for a [key](tech/web-search.md#key) shows `32 characters`
+  in place of the text, and `Paste it here` in the dim tone while it is empty. The field is one line: a line break in a paste
+  becomes a space, and `Shift+Enter` does nothing.
+- **An answer that did not do is asked for again.** Why stands on a line of its own below the question, in the alert tone, and the
+  field is empty.
+- **The status line carries the keys.** A plugin's question can have its own words for the keys that answer and refuse, such as
+  `Enter Check` and `Esc Back`. Otherwise free-form teaches `Enter Submit`,
   `Shift+Enter Newline`, and `Esc Decline`; single-select choices teach
   `↑↓ Move`, `Enter Choose`, `Tab Context`, and `Esc Decline`; multi-select
   choices teach `↑↓ Move`, `Space Toggle`, `Enter Submit`, `Tab Context`, and
@@ -1863,6 +1869,7 @@ page's box and its rules hold here, with these of its own:
   `started <N> agents`, and `<N> agents completed`, each component singular at one.
   Memories follow the skills, as `loaded <N> memories`, `saved <N> memories`, and the other words of
   [memory](tech/memory.md#in-the-transcript); a lone one says what the memory holds.
+  A question with keys of its own, such as those that [set web search up](tech/web-search.md), is a step of its command and is not counted.
   Two components join with `and` (`Thought for 1.5s and ran 2 commands`) and more
   run on as a list (`Thought for 10.0s, ran 4 commands, started 2 background
   jobs, asked 2 questions, loaded 2 skills`); the first word is a capital when

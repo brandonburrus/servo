@@ -1037,6 +1037,10 @@ impl Hosting {
         }
     }
 
+    fn is_offline(&self) -> bool {
+        self.place.offline.load(Ordering::SeqCst)
+    }
+
     /// The automation that it works for: the one whose run is at work in it, or else the one
     /// that started it.
     fn automation(&self) -> Option<AutomationRun> {
@@ -1352,6 +1356,10 @@ impl SessionRef for CurrentSession {
         self.lineage.hosting.posture()
     }
 
+    fn is_offline(&self) -> bool {
+        self.lineage.hosting.is_offline()
+    }
+
     fn read_denied(&self) -> Option<Vec<PathBuf>> {
         self.lineage.hosting.read_denied()
     }
@@ -1598,6 +1606,22 @@ impl SessionOps for CurrentSession {
         own.ask(question, &self.lineage.emitter, &redaction).await
     }
 
+    async fn plugin_settings(
+        &self,
+        plugin: &str,
+    ) -> Result<serde_json::Map<String, serde_json::Value>> {
+        self.lineage.hosting.place.own.plugin_settings(plugin).await
+    }
+
+    async fn save_plugin_settings(
+        &self,
+        plugin: &str,
+        settings: Vec<(Vec<String>, serde_json::Value)>,
+    ) -> Result<PathBuf> {
+        let own = &self.lineage.hosting.place.own;
+        own.save_plugin_settings(plugin, settings).await
+    }
+
     fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
         self.lineage.hosting.place.own.tell_owner(news);
     }
@@ -1728,6 +1752,10 @@ impl SessionRef for ChildSession {
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.lineage.hosting.posture()
+    }
+
+    fn is_offline(&self) -> bool {
+        self.lineage.hosting.is_offline()
     }
 
     fn read_denied(&self) -> Option<Vec<PathBuf>> {

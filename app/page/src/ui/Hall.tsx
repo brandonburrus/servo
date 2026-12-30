@@ -225,15 +225,16 @@ function Card(it: RowProps) {
     setAnswered(true);
     void desk.manage.answer(item.id, quick[choice]);
   };
+  const end = <><span className="num">{ago(item.used)}</span><Check {...it} /></>;
   return (
     <article ref={own} className={`hcd ${it.isPicked ? "on" : ""}`} aria-label={item.name}>
       <button type="button" className="hop" aria-label={`Open ${item.name}`} onClick={open} onContextMenu={it.menu} />
-      <div className="hct">
-        {it.showsSpace && <Where item={item} desk={desk} size={14} />}
-        <span style={{ flex: 1 }} /><span className="num">{ago(item.used)}</span><Check {...it} />
+      {it.showsSpace && <div className="hct"><Where item={item} desk={desk} size={14} /><span style={{ flex: 1 }} />{end}</div>}
+      <div className="hcn">
+        {rename ? <div style={{ position: "relative", display: "flex", flex: 1 }}><NameField name={item.name} label="Name of the session" done={rename} /></div>
+        : <h4 className="cut">{item.name}</h4>}
+        {!it.showsSpace && <div className="hct">{end}</div>}
       </div>
-      {rename ? <div style={{ position: "relative", display: "flex" }}><NameField name={item.name} label="Name of the session" done={rename} /></div>
-      : <h4 className="cut">{item.name}</h4>}
       <div className="hcs" style={{ color: needs ? "var(--need)" : "inherit" }}><span className="st">{item.mark && MARKS[item.mark][0]}</span><span className="cut" title={about.state}>{about.state}</span></div>
       {about.command && <code className={`cmd ${quick ? "all" : "clamp"}`}>{about.command}</code>}
       {about.text && <p className="hcp">{spelled(about.text)}</p>}
