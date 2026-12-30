@@ -21,7 +21,7 @@ use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -517,7 +517,7 @@ fn project_files_within(
     limit: usize,
     threads: Threads,
 ) -> Result<Vec<String>, TrustError> {
-    let worktrees = linked_worktrees(root);
+    let worktrees = Worktrees::of(root);
     files_below(root, limit, threads, &|directory, files| {
         read_directory(root, directory, &worktrees, files)
     })
@@ -527,7 +527,7 @@ fn project_files_within(
 fn opened_files(root: &Path, cwd: &Path) -> Result<Vec<String>, TrustError> {
     let cwd = fs::canonicalize(cwd).map_err(|error| content_error(cwd, error))?;
     let cwd = cwd.strip_prefix(root).unwrap_or(Path::new(""));
-    let worktrees = linked_worktrees(root);
+    let worktrees = Worktrees::of(root);
     files_below(
         root,
         MAX_PROJECT_DIRS,
@@ -887,6 +887,27 @@ fn read_git_pointer(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
+/// The linked worktrees of the repository at a root, read once something is in a place where
+/// one could be.
+struct Worktrees {
+    root: PathBuf,
+    registered: OnceLock<BTreeSet<PathBuf>>,
+}
+
+impl Worktrees {
+    fn of(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            registered: OnceLock::new(),
+        }
+    }
+
+    fn contains(&self, canonical: &Path) -> bool {
+        let registered = self.registered.get_or_init(|| linked_worktrees(&self.root));
+        registered.contains(canonical)
+    }
+}
+
 /// The canonical roots of the linked worktrees registered with the repository at
 /// `root`. A registry that cannot be read names none, so the walk covers more.
 fn linked_worktrees(root: &Path) -> BTreeSet<PathBuf> {
@@ -901,14 +922,39 @@ fn linked_worktrees(root: &Path) -> BTreeSet<PathBuf> {
     let Ok(registered) = fs::read_dir(common.join("worktrees")) else {
         return BTreeSet::new();
     };
-    registered
-        .filter_map(|entry| {
-            let admin = entry.ok()?.path();
-            let back = read_git_pointer(&admin.join("gitdir"))?;
-            fs::canonicalize(admin.join(back.trim()).parent()?).ok()
-        })
-        .collect()
+    let admins: Vec<PathBuf> = registered
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .collect();
+    let checkout = &|admin: &PathBuf| {
+        let back = read_git_pointer(&admin.join("gitdir"))?;
+        fs::canonicalize(admin.join(back.trim()).parent()?).ok()
+    };
+    // Each takes a few reads of the disk, and a project can have dozens.
+    let threads =
+        thread::available_parallelism().map_or(1, |runs| runs.get().min(MAX_WALK_THREADS));
+    let share = admins.len().div_ceil(threads).max(WORKTREES_PER_THREAD);
+    thread::scope(|scope| {
+        let mut shares = admins.chunks(share);
+        let own = shares.next().unwrap_or_default();
+        let others: Vec<_> = shares
+            .map(|share| {
+                let read = move || share.iter().filter_map(checkout).collect::<Vec<_>>();
+                (share, thread::Builder::new().spawn_scoped(scope, read).ok())
+            })
+            .collect();
+        let mut checkouts: BTreeSet<PathBuf> = own.iter().filter_map(checkout).collect();
+        for (share, reading) in others {
+            match reading.map(thread::ScopedJoinHandle::join) {
+                Some(Ok(read)) => checkouts.extend(read),
+                _ => checkouts.extend(share.iter().filter_map(checkout)),
+            }
+        }
+        checkouts
+    })
 }
+
+/// How many linked worktrees one thread reads before another helps.
+const WORKTREES_PER_THREAD: usize = 8;
 
 /// The main checkout of the repository that has `root` as a registered linked
 /// worktree. `None` for anything else: a main checkout, a submodule, a worktree of
@@ -1096,7 +1142,7 @@ fn is_skipped_worktree(
     path: &Path,
     relative: &Path,
     canonical: &Path,
-    worktrees: &BTreeSet<PathBuf>,
+    worktrees: &Worktrees,
 ) -> bool {
     let under_worktrees_dir = relative
         .ancestors()
@@ -1205,7 +1251,7 @@ impl Directory {
 fn read_directory(
     root: &Path,
     directory: &Arc<Directory>,
-    worktrees: &BTreeSet<PathBuf>,
+    worktrees: &Worktrees,
     files: &mut Vec<String>,
 ) -> Result<Vec<Arc<Directory>>, TrustError> {
     let path = root.join(&directory.relative);
