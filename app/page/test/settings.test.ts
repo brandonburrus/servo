@@ -131,9 +131,12 @@ describe.skipIf(!SERVO)("Servo's settings", { timeout: 30_000 }, () => {
       const price = { input_micros: 1, output_micros: 1, conversation_micros: 0 };
       await settings.readModels();
       settings.reviewers = [
-        { model: "anthropic/small", title: "Small", provider: "Anthropic", fallback: true, price, receives: ["Anthropic"] },
+        { model: "anthropic/small", title: "The small model beside yours", provider: "Anthropic", fallback: true, price, receives: ["Anthropic"] },
         { model: "typesafe/jev-1.16", title: "Jev 1.16", provider: "TypeSafe", decides: true, price, receives: ["TypeSafe"] },
       ];
+      settings.offers = {
+        providers: [{ name: "anthropic", state: { is: "listed" }, models: [{ id: "small", display_name: "Small" }] }],
+      } as never;
       const row = rowOf(pages(), "model.permissions");
       if (row.control?.is !== "menu") throw new Error("not a menu");
       expect(row.control.choices.map((it) => [it.name, it.head])).toEqual([
@@ -143,6 +146,17 @@ describe.skipIf(!SERVO)("Servo's settings", { timeout: 30_000 }, () => {
       row.control.set("typesafe/jev-1.16");
       expect(rowOf(pages(), "model.permissions").help).toMatch(/^It sees .*gives no reason\. They are sent to TypeSafe/);
       await until("it is kept", () => configOf(world).model?.permissions === "typesafe/jev-1.16");
+    }));
+
+  test("a provider goes by the name that the owner gave it", () =>
+    inWorld(async (settings, _, pages) => {
+      await settings.readModels();
+      const kind = { api: "chat", key: "", title: "llama.cpp", preset: "llamacpp" };
+      settings.providers = [{ ...kind, name: "localwork" }, { ...kind, name: "llamacpp" }, { ...kind, name: "third" }, { api: "chat", key: "", name: "own" }];
+      const offered = (name: string, display_name: string) => ({ name, display_name, state: { is: "listed" }, models: [] });
+      settings.offers = { providers: [offered("localwork", "llama.cpp"), offered("third", "Third one")] } as never;
+      const labels = settings.providers.map((it) => rowOf(pages(), `provider/${it.name}`).label);
+      expect(labels).toEqual(["localwork", "llama.cpp", "Third one", "own"]);
     }));
 
   test("the search finds settings on every page", () =>

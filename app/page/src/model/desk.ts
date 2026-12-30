@@ -209,6 +209,8 @@ export class Desk extends Store implements Listener {
       for (const row of this.rows.values()) if (row.archived && !all.has(row.id)) all.set(row.id, row);
       this.rows = all;
       for (const row of running) this.put(row);
+      // One may have been named while it was read.
+      for (const it of this.conversations.values()) if (it.handle && it.title) this.marksTitle(it);
       this.workspaces = workspaces;
       this.problem = null;
       this.isListed = true;
@@ -244,8 +246,10 @@ export class Desk extends Store implements Listener {
   private put(running: Servo.RunningRow): boolean {
     const row = this.rows.get(running.id);
     if (!row) return false;
+    // An open session says its new name about a second before the list has it.
+    const open = this.conversations.get(running.id);
     this.rows.set(running.id, {
-      ...row, running: running.running, title: running.title ?? row.title ?? null, cwd: running.cwd,
+      ...row, running: running.running, title: (open?.handle ? open.title : null) ?? running.title ?? row.title ?? null, cwd: running.cwd,
       root: running.root ?? row.root ?? null,
       // Going on in one brings it back, and what it came to before is no news any more.
       archived: false, ended: null,
@@ -271,10 +275,21 @@ export class Desk extends Store implements Listener {
     for (const row of change.changed) {
       const shown = this.conversations.get(row.id);
       if (!shown) continue;
-      if (row.title) shown.named(row.title);
+      if (row.title && !(shown.handle && shown.title)) shown.named(row.title);
       // It was started elsewhere, such as in a terminal.
       if (shown.viewers > 0 && shown.stage.is === "stored") shown.look();
     }
+  }
+
+  /** An open session has another name. */
+  named(it: Conversation) {
+    if (this.marksTitle(it)) this.regroup();
+  }
+  private marksTitle(it: Conversation): boolean {
+    const row = it.session && this.rows.get(it.session);
+    if (!row || row.title === it.title) return false;
+    this.rows.set(row.id, { ...row, title: it.title });
+    return true;
   }
 
   private regroupSoon() {
