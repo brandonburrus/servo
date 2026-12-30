@@ -8,7 +8,7 @@ import { useLight } from "./App";
 import { Icon, Line, Logo, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
 import { Lights } from "./Sidebar";
-import { More, Search } from "./Under";
+import { Heading, More, Search, useLit } from "./menus";
 
 const isPage = (name: string): name is PageId => (PAGES as readonly string[]).includes(name);
 /** A page that can be asked for, or the first. */
@@ -260,6 +260,7 @@ function Menu({ control, label, isFixed }: { control: Listed; label: string; isF
   const search = useRef<HTMLInputElement>(null);
   const [words, setWords] = useState("");
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const { lit, setLit, lights } = useLit();
   const hasSearch = wantsSearch(control.choices);
   const lines = linesOf(control.choices, words, opened);
   const now = control.choices.find((it) => it.id === control.at);
@@ -269,6 +270,7 @@ function Menu({ control, label, isFixed }: { control: Listed; label: string; isF
     button.current?.focus();
   };
   const open = () => {
+    setLit(null);
     setWords("");
     setOpened(new Set());
     const it = button.current!.getBoundingClientRect();
@@ -315,13 +317,22 @@ function Menu({ control, label, isFixed }: { control: Listed; label: string; isF
       {isOpen && <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed" }} onClick={close} />}
       <div
         className={`glass pop fmenu ${spot?.isBelow === false ? "brt" : "tr"} ${isOpen ? "on" : ""}`} role="group" aria-label={label}
-        inert={!isOpen} style={{ width: hasSearch ? 260 : 220, zIndex: 9, ...spot?.style }} onKeyDown={keys}
+        inert={!isOpen} style={{ width: hasSearch ? 260 : 220, zIndex: 9, ...spot?.style }} onMouseLeave={() => setLit(null)} onKeyDown={keys}
       >
-        {hasSearch && <Search field={search} label={label} words={words} set={setWords} />}
-        <div ref={list} className="opts scroll">
+        {hasSearch && <Search field={search} label={label} words={words} set={(to) => { setWords(to); setLit(null); }} />}
+        <div ref={list} className="opts lit1 scroll">
           {lines.map((line) => "more" in line
-            ? <More key={`more ${line.of}`} count={line.more} open={() => setOpened(new Set([...opened, line.of]))} />
-            : <Option key={line.it.id} it={line.it} group={line.group} isOn={line.it.id === control.at} pick={() => { close(); if (line.it.id !== control.at) control.set(line.it.id); }} />)}
+            ? (
+              <More
+                key={`more ${line.of}`} count={line.more} isLit={lit === `more ${line.of}`} lights={lights(`more ${line.of}`)}
+                open={() => setOpened(new Set([...opened, line.of]))}
+              />
+            ) : (
+              <Option
+                key={line.it.id} it={line.it} group={line.group} isOn={line.it.id === control.at} isLit={lit === line.it.id} lights={lights(line.it.id)}
+                pick={() => { close(); if (line.it.id !== control.at) control.set(line.it.id); }}
+              />
+            ))}
           {!lines.length && <p className="fhd">Nothing is called that</p>}
         </div>
       </div>
@@ -329,12 +340,13 @@ function Menu({ control, label, isFixed }: { control: Listed; label: string; isF
   );
 }
 
-const Option = ({ it, group, isOn, pick }: { it: Choice; group: string | undefined; isOn: boolean; pick: () => void }) => (
+const Option = ({ it, group, isOn, isLit, lights, pick }: {
+  it: Choice; group: string | undefined; isOn: boolean; isLit: boolean; lights: ReturnType<ReturnType<typeof useLit>["lights"]>; pick: () => void;
+}) => (
   <>
-    {group && <span className="fhd">{group}</span>}
-    <button type="button" className="opt" aria-pressed={isOn} style={{ fontFamily: it.face }} onClick={pick}>
-      <span style={{ width: 14, flex: "none", display: "flex" }}>{isOn && <Icon of="TICK" />}</span>
-      {it.provider && <Logo provider={it.provider} size={15} />}
+    {group && <Heading name={group} provider={it.provider} />}
+    <button type="button" className={`opt ${isLit ? "hov" : ""}`} aria-pressed={isOn} style={{ fontFamily: it.face }} {...lights} onClick={pick}>
+      <span style={{ width: 15, flex: "none", display: "flex" }}>{isOn && <Icon of="TICK" />}</span>
       <span className="cut">{it.name}</span>
     </button>
   </>
