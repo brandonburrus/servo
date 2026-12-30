@@ -257,12 +257,52 @@ pub(super) fn topics(docs: Vec<CommandDoc>, clean: &dyn Fn(&str) -> String) -> V
     if !other.items.is_empty() {
         commands.push(other);
     }
+    // What a command says of a person's own things, and the commands that use them, are one
+    // topic when they have one name.
+    let mut own = vec![skills];
+    for topic in sections.into_iter().chain(kinds) {
+        match own.iter_mut().find(|own| own.name == topic.name) {
+            Some(own) => join(own, topic),
+            None => own.push(topic),
+        }
+    }
+    // The skills are last.
+    own.rotate_left(1);
+    commands.extend(own);
     commands
-        .into_iter()
-        .chain(sections)
-        .chain(kinds)
-        .chain([skills])
-        .collect()
+}
+
+/// Add what `more` lists to `topic`. An entry and the command that uses it are one item.
+fn join(topic: &mut Topic, more: Topic) {
+    if topic.about.is_empty() {
+        topic.about = more.about;
+    }
+    if topic.empty.is_empty() {
+        topic.empty = more.empty;
+    }
+    for item in more.items {
+        let same = topic.items.iter_mut().find(|own| {
+            own.command != item.command
+                && own.name.trim_start_matches('/') == item.name.trim_start_matches('/')
+        });
+        let Some(own) = same else {
+            topic.items.push(item);
+            continue;
+        };
+        let (command, entry) = match item.command {
+            true => (item, std::mem::take(own)),
+            false => (std::mem::take(own), item),
+        };
+        *own = Item {
+            facts: entry.facts,
+            // The command's help says what it consists of, when it has any.
+            text: match command.details.is_empty() {
+                true => entry.text,
+                false => String::new(),
+            },
+            ..command
+        };
+    }
 }
 
 /// `text` on one line.
