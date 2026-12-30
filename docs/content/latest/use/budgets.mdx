@@ -88,7 +88,9 @@ anything to what the model reads next.
 Servo prices a model from your config when you state a price, and otherwise from
 the [models.dev](https://models.dev) catalog it keeps cached. State prices under
 a provider or one model in US dollars per million tokens. Both input and output
-rates are required, and `0` is valid for a free model.
+rates are required, and `0` is valid for a free model. Models that run on Ollama,
+LM Studio, or llama.cpp are free unless you state a price, so they never use up a
+`cost` limit.
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -108,8 +110,8 @@ models that have none of their own. A price you state replaces the catalog
 entirely for that model. Pricing is yours alone. A project file cannot set it,
 trusted or not, so a repository cannot switch your cost cap off.
 
-A model has no known price when you have not priced it and the catalog does not
-list it, or no catalog is cached on the machine. With a `cost` limit set, Servo
+Any other model has no known price when you have not priced it and the catalog does
+not list it, or no catalog is cached on the machine. With a `cost` limit set, Servo
 will not spend against a cap it cannot calculate. It stops the turn before any
 request is sent, and `servo run` exits `4`:
 

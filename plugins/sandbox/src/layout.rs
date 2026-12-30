@@ -2,6 +2,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use crate::ahead::Followed;
 use crate::caches::Caches;
 use servo_agent_sdk::{
     AUTOMATIONS_CHECKS, CHATS_DIR, CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED,
@@ -389,10 +390,15 @@ fn push_entry_with_ancestors(entries: &mut Vec<PathBuf>, path: &Path) {
 
 impl Layout {
     pub(crate) fn from_context(context: &ExecutorContext) -> Self {
+        Self::after(context, &Followed::take())
+    }
+
+    /// The same, with the paths that were followed before.
+    fn after(context: &ExecutorContext, ahead: &Followed) -> Self {
         let servo_home = resolved_servo_home(context);
         let mut links = Vec::new();
         let mut follow = |path: &Path| {
-            let (path, on_the_way) = follow_links(path);
+            let (path, on_the_way) = ahead.follow(path);
             links.extend(on_the_way);
             path
         };

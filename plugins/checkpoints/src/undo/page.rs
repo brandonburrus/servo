@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use servo_agent_sdk::changes::AROUND;
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     ChangeStatus, ChangedFile, FileDiff, LineCounts, Page, PageAction, PageKey, PagePart, Role,
@@ -371,7 +372,7 @@ impl Restored {
     }
 
     fn diff(&self, file: &ChangedFile) -> Vec<PagePart> {
-        match self.shadow.hunks(file) {
+        match self.shadow.hunks(file, AROUND) {
             Ok(FileDiff::Hunks { hunks }) if hunks.is_empty() => {
                 let why = match file.status {
                     ChangeStatus::Added => "The file that comes back is empty.",
@@ -384,6 +385,7 @@ impl Restored {
                 PagePart::Diff {
                     path: file.path.clone(),
                     diff,
+                    file: Some(Box::new(file.clone())),
                 },
                 PagePart::text(""),
                 PagePart::note("- goes away, + comes back"),
@@ -391,6 +393,7 @@ impl Restored {
             Ok(diff) => vec![PagePart::Diff {
                 path: file.path.clone(),
                 diff,
+                file: None,
             }],
             Err(refusal) => vec![PagePart::text(refusal.to_string())],
         }
@@ -416,7 +419,7 @@ impl BrowserSource for Restored {
     /// The files whose name or changed lines say `text`.
     fn find(&self, text: &str) -> Vec<usize> {
         let text = text.to_lowercase();
-        let lines = |file| match self.shadow.hunks(file) {
+        let lines = |file| match self.shadow.hunks(file, AROUND) {
             Ok(FileDiff::Hunks { hunks }) => hunks
                 .iter()
                 .flat_map(|hunk| &hunk.lines)

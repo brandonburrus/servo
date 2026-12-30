@@ -198,7 +198,8 @@ pub fn load_prompt_config_report(
 }
 
 /// Every price and cache rate the providers state, at the provider and at the
-/// model, over the models.dev cache's prices for a model nothing states one for.
+/// model, over zero for a local server and the models.dev cache's prices for any other
+/// model nothing states one for.
 pub(super) fn price_table(
     providers: &BTreeMap<String, ProviderConfig>,
     catalog: PriceCatalog,
@@ -208,6 +209,10 @@ pub(super) fn price_table(
         table = table.with_catalog_name(name, provider.catalog_name(name));
         if let Some(pricing) = &provider.pricing {
             table = table.with_provider(name, pricing.clone());
+        } else if provider.is_free()
+            && let Ok(free) = Pricing::per_mtok(0.0, 0.0)
+        {
+            table = table.with_provider(name, free);
         } else {
             // By its address, because the price is of whoever is there.
             let jev = provider.url_for(SYSTEMONE_API).and_then(Preset::at);

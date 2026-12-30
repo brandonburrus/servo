@@ -1,5 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type Diff, type Line, type Picked, type Row, blockAt, isPicked, reach } from "../model/diff";
+import { type Diff, type Fold, type Line, type Picked, type Row, blockAt, isPicked, reach } from "../model/diff";
+import { spelled } from "../model/seen";
+import { useStore } from "../model/store";
+import { Ui } from "./icons";
 
 /** The height of a row, as `.ln` has it. All are the same, so that only those near the view are drawn. */
 const HEIGHT = 21;
@@ -12,6 +15,8 @@ const BESIDE = 78;
 type Side = "before" | "after";
 const SIDES: Side[] = ["before", "after"];
 
+const WAYS = { up: "chevron-up", down: "chevron-down", both: "chevrons-up-down" } as const;
+
 const lineOf = (row: Row, column: Side | null): Line | null =>
   row.kind === "line" ? row.line : row.kind === "pair" ? row[column!] : null;
 
@@ -19,8 +24,10 @@ const lineOf = (row: Row, column: Side | null): Line | null =>
 const LineView = memo(function LineView({ row, diff, column, isOn, isNew }: {
   row: Row; diff: Diff; column: Side | null; isOn: boolean; isNew: boolean;
 }) {
-  if (row.kind === "gap")
-    return <div className="ln gap"><span className="n">{column === "after" ? "" : "⋯"}</span><span className="k" /><span className="cut">{column === "after" ? "" : row.name}</span></div>;
+  if (row.kind === "gap") {
+    if (row.fold) return <Folded fold={row.fold} diff={diff} column={column} />;
+    return <div className="ln gap"><span className="n">{column === "after" ? "" : "⋯"}</span><span className="k" /><span className="cut">{column === "after" ? "" : spelled(row.name)}</span></div>;
+  }
   const line = lineOf(row, column);
   if (!line) return <div className="ln lack" />;
   const n = column === "before" ? line.old : line.n;
@@ -36,6 +43,23 @@ const LineView = memo(function LineView({ row, diff, column, isOn, isNew }: {
   );
 });
 
+/** A row that stands for unchanged lines, and shows them. In two columns the second one only continues it. */
+function Folded({ fold, diff, column }: { fold: Fold; diff: Diff; column: Side | null }) {
+  const count = fold.to - fold.from + 1;
+  const isSecond = column === "after";
+  return (
+    <button type="button" className="ln gap more" tabIndex={isSecond ? -1 : 0} aria-hidden={isSecond || undefined} onClick={() => diff.unfold(fold)}>
+      {!isSecond && (
+        <span className="unfl">
+          <span className="n"><Ui of={WAYS[diff.wayOf(fold)]} size={13} /></span><span className="k" />
+          <span>{count.toLocaleString()} unchanged {count === 1 ? "line" : "lines"}</span>
+          {fold.name && <span className="cut fn">{spelled(fold.name)}</span>}
+        </span>
+      )}
+    </button>
+  );
+}
+
 /**
  * How a file differs, in one column or with both sides beside each other. With `pick`, the owner can pick lines, and
  * `children` stand under the last picked one.
@@ -49,7 +73,7 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState({ from: 0, to: 2 * STEP });
-  const rows = diff.rows(columns);
+  const rows = useStore(diff).rows(columns);
   const see = () => {
     const it = box.current!;
     const first = Math.floor(it.scrollTop / HEIGHT / STEP) - 1;

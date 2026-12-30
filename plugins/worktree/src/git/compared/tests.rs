@@ -45,7 +45,7 @@ impl World {
             .iter()
             .find(|file| file.path == path)
             .expect("changed");
-        match self.compared().hunks(file).expect("hunks") {
+        match self.compared().hunks(file, 3).expect("hunks") {
             FileDiff::Hunks { hunks } => hunks
                 .into_iter()
                 .flat_map(|hunk| hunk.lines)
@@ -268,7 +268,7 @@ fn a_file_can_still_be_read_as_it_was_after_it_changed_again() {
     let files = world.compared().uncommitted().unwrap().files;
     world.write("README", "hello\nsecond\n");
     assert_eq!(world.uncommitted(), ["M README +1 -0"]);
-    let FileDiff::Hunks { hunks } = world.compared().hunks(&files[0]).unwrap() else {
+    let FileDiff::Hunks { hunks } = world.compared().hunks(&files[0], 3).unwrap() else {
         panic!("lines");
     };
     assert_eq!(hunks[0].lines[1].text, "first");
@@ -377,7 +377,7 @@ fn an_agent_is_compared_with_where_it_started_in_its_worktree_and_after() {
     assert_eq!(found.from, From::Agent { there: true });
     assert_eq!(found.root.as_deref(), Some(&*path), "its own copy");
     assert!(matches!(
-        compared.hunks(&found.files[0]),
+        compared.hunks(&found.files[0], 3),
         Ok(FileDiff::Hunks { .. })
     ));
 
