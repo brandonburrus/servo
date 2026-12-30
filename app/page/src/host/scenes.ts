@@ -1,6 +1,22 @@
+import { Problem } from "../model/server";
 import type * as Servo from "servo-protocol";
-import type { Host, StoreFile } from "../model/host";
-import { MODELS, ROOTS, ROWS, SCENES, SPACES, type Scene } from "./scene-data";
+import type { Chromium } from "../model/browser/views";
+import type { Host, Standing, StoreFile } from "../model/host";
+import type { Look, LookChange } from "../model/look";
+import { agents } from "./scene-agents";
+import { changes } from "./scene-changes";
+import { files } from "./scene-files";
+import { manage } from "./scene-manage";
+import { commands } from "./scene-commands";
+import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TESTED, TRUST, type Scene } from "./scene-data";
+import { tree } from "./scene-tree";
+import { SETTINGS } from "./scene-settings";
+
+interface Asked {
+  id?: string;
+  name?: string;
+  answer?: unknown;
+}
 
 /**
  * A stand-in for `servo rpc` that plays the scenes of the design, so that a browser can draw the page
@@ -11,7 +27,12 @@ export class SceneHost implements Host {
   private readonly at = new URLSearchParams(location.search);
   private readonly scene: Scene;
 
+  /** Whoever draws the scene can lend a browser. */
+  readonly chromium = (window as { chromium?: Chromium }).chromium!;
+
   constructor() {
+    // A test can say anything that `servo rpc` could.
+    Object.assign(window, { ask: this.ask, tell: (method: string, params: unknown) => this.tell(method, params) });
     this.scene = SCENES[this.at.get("scene") ?? "thought"] ?? SCENES.thought!;
     localStorage.setItem("session", this.scene.session);
   }
@@ -27,19 +48,32 @@ export class SceneHost implements Host {
   }
 
   send(line: string) {
-    const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: { id?: string } };
-    if (id === undefined || this.scene.isSilent) return;
+    const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: Asked };
+    if (id === undefined || !method || this.scene.isSilent) return;
     queueMicrotask(() => {
-      this.say({ id, result: this.answer(method, params) });
-      if (method === "session.view.open") this.play();
+      try {
+        const result = this.answer(method, params);
+        // What has to wait, such as a page that is open, is not answered.
+        if (result !== undefined) this.say({ id, result });
+      } catch (error) {
+        this.say({ id, error: { code: -32000, message: (error as Error).message, data: { message: (error as Error).message, ...(error instanceof Problem ? { code: error.code } : {}) } } });
+      }
+      if (method === "session.view.open" && !(params as { params: { agent?: string } }).params.agent) this.play();
     });
   }
 
-  private answer(method: string, params: { id?: string }): unknown {
+  private answer(method: string, params: Asked): unknown {
     const { scene } = this;
+    // The scenes have other providers than the window for the settings.
+    if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
+    const inSession = (params as { params?: { agent?: string } }).params ?? {};
+    const other = scene.hasOthers && this.others.answer(method.replace(/^session\./, ""), inSession);
+    if (other) return other;
+    const managed = manage(method, params as Record<string, unknown>);
+    if (managed) return managed;
     switch (method) {
-      case "hello": return { home: "/Users/sam", protocol: 1, version: "0.0.0" } satisfies Servo.Welcome;
-      case "config.app": return { bash_verbosity: "command", transcript_verbosity: "compact" };
+      case "hello": return { home: "/Users/sam/.servo", user_home: "/Users/sam", protocol: 1, version: "0.0.0" } satisfies Servo.Welcome;
+      case "config.app": return SETTINGS[method];
       case "workspaces.list": return { workspaces: SPACES };
       case "sessions.watch": return { sessions: [] };
       case "sessions.list": return { more: false, sessions: ROWS } satisfies Servo.SessionList;
@@ -50,24 +84,61 @@ export class SceneHost implements Host {
         return { blocks: scene.blocks, position: 0, queue: scene.queue ?? [] } satisfies Servo.ViewMoment;
       case "session.spending.totals": return { totals: { cost: scene.cost ?? 0, messages: {} } };
       case "session.context.use": return { used: scene.full ?? 0, window: 100 } satisfies Servo.ContextUse;
-      case "models.list":
+      case "models.list": if (scene.hasNoModel) return { conversation_tokens: 0, current: "", providers: [] } satisfies Servo.ModelOffers;
+      // falls through
       case "session.session.models": return MODELS;
+      case "folders.open": return { root: TRUST.root } satisfies Servo.FolderRoot;
+      case "folders.trust": return (params.answer ? {} : { needs: TRUST }) satisfies Servo.FolderTrust;
+      case "providers.presets": return CHOICES;
+      case "providers.list": return scene.isFirst || scene.hasNoModel ? { needs_setup: true, providers: [] } : CONFIGURED;
+      case "providers.check":
+        return { models: MODELS.providers.find((it) => it.name === params.name)?.models ?? [] } satisfies Servo.ProviderChecked;
+      case "providers.set_key": return { models: [] } satisfies Servo.ProviderChecked;
+      case "providers.reviewers": return REVIEWERS;
+      case "browser.proxy": return { address: "127.0.0.1:9", password: "p", profile: "scene" } satisfies Servo.BrowserAdmitted;
+      case "session.browser.offer": return { waits_for_reload: !!this.scene.waitsForReload } satisfies Servo.BrowserOffered;
       case "session.permission.covers": return { covers: true };
-      default: return {};
+      case "session.output.read": {
+        const { offset = 0 } = (params as { params?: { offset?: number } }).params ?? {};
+        const next = TESTED.indexOf("\n", offset + 20_000) + 1;
+        return { bytes: TESTED.length, text: TESTED.slice(offset, next || undefined), ...(next ? { next } : {}) } satisfies Servo.OutputPart;
+      }
+      default: {
+        const name = method.replace(/^session\./, "");
+        const given = ((params as { params?: object }).params ?? params) as { name?: string; path?: string; branch?: string };
+        if (name === "slash.run") this.isUndoing = given.name === "undo";
+        return this.tree(method, given) ?? files(method, given) ?? (this.isUndoing || name.startsWith("changes") ? this.changes : this.commands)(name, given);
+      }
     }
   }
+  private isUndoing = false;
+  private get tree() {
+    return (this.madeTree ??= tree(ROWS.find((it) => it.id === this.scene.session)?.branch ?? null, this.at.has("linked"), this.at.has("meanwhile")));
+  }
+  private madeTree: ReturnType<typeof tree> | null = null;
+  private asked = 0;
+  private ask = (method: string, params: unknown) => {
+    this.asked -= 1;
+    this.say({ id: this.asked, method: `session.${method}`, params: { handle: "h", params } });
+  };
+  private changes = changes(this.ask);
+  private others = agents((method, params) => this.tell(method, params));
+  private commands = commands((method, params) => this.tell(method, params), this.ask);
 
   private play() {
     const { scene } = this;
     const row = ROWS.find((it) => it.id === scene.session);
     this.tell("state", {
       activity: { phase: scene.isWorking ? "working" : "idle" },
+      commands: COMMANDS,
       model: {
         name: "anthropic/claude-opus-5-6",
         reasoning: { effort: "high", supported: ["low", "medium", "high", "xhigh", "max"] },
       },
-      permissions: { files_enforced: false, mode: "auto", mode_source: "default" },
+      permissions: { files_enforced: false, mode: "auto", mode_source: "default", ...(scene.sites ? { sites: scene.sites } : {}) },
+      ...(scene.ports ? { ports: scene.ports } : {}),
       session: { id: scene.session, branch: row?.branch ?? null },
+      ...(scene.hasOthers ? this.others.state() : {}),
     } satisfies Servo.State);
     const { later } = scene;
     if (!later) return;
@@ -80,16 +151,65 @@ export class SceneHost implements Host {
   kill() {}
   async read(file: StoreFile) {
     if (file === "drafts") return JSON.stringify({ [this.scene.session]: this.at.get("text") ?? "" });
-    return JSON.stringify({ roots: ROOTS, sessions: ROWS.map((it) => it.id), showsTerminal: false, closed: [] });
+    if (this.scene.isFirst || file === "edits") return null;
+    return JSON.stringify({ roots: ROOTS, sessions: ROWS.map((it) => it.id), closed: [] });
   }
   async write() {}
   async chooseFolder() {
-    return null;
+    return this.scene.isFirst ? TRUST.root : null;
+  }
+  async chooseSave(name: string) {
+    return `/Users/sam/Desktop/${name}`;
+  }
+  async chooseFiles() {
+    return [];
+  }
+  async copiedFiles() {
+    return [];
+  }
+  drops(_: (paths: string[]) => void, over: (isOver: boolean) => void) {
+    (window as { drag?: unknown }).drag = over;
+    return () => {};
   }
   openLink() {}
   reveal() {}
+  edit() {}
   picks(heard: (name: string) => void) {
     (window as { pick?: unknown }).pick = heard;
   }
+  fills(heard: (isFull: boolean) => void) {
+    (window as { fill?: unknown }).fill = heard;
+  }
+  async look(heard: (look: Look) => void) {
+    let look: Look = { glass: false, lights: "monotone", theme: "system", ...(JSON.parse(localStorage.getItem("look") ?? "{}") as Partial<Look>) };
+    addEventListener("storage", (it) => it.key === "look" && heard(JSON.parse(it.newValue!) as Look));
+    this.prefer = async (change) => {
+      look = Object.fromEntries(Object.entries({ ...look, ...change }).filter(([, it]) => it != null)) as unknown as Look;
+      localStorage.setItem("look", JSON.stringify(look));
+    };
+    return look;
+  }
+  async prefer(_: LookChange) {}
+  async fonts() {
+    return { text: ["Avenir Next", "Charter", "Helvetica Neue", "Verdana"], code: ["Fira Code", "Menlo", "Monaco"] };
+  }
+  openSettings(page = "") {
+    open(`?settings=${encodeURIComponent(page)}`, "settings", "width=940,height=780");
+  }
+  async notifying() {
+    return (this.at.get("notices") ?? "on") as Standing;
+  }
+  async allowNotices() {
+    return "on" as const;
+  }
+  noticeSettings() {}
+  notify() {}
+  withdraw() {}
+  acted() {}
+  fronts(heard: (isFront: boolean) => void) {
+    heard(true);
+  }
+  show() {}
+  settingsChanged() {}
   quit() {}
 }

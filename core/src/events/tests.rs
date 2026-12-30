@@ -1855,6 +1855,7 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
                 attachments: Vec::new(),
                 expand: Vec::new(),
                 excerpts: Vec::new(),
+                beside: Vec::new(),
                 steering: false,
                 front: false,
                 from: None,

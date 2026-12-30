@@ -387,6 +387,7 @@ tasks:
   mac:page:
     desc: Install the packages of the Mac app's page, check its types, and build it (needs Node)
     dir: app/page
+    run: once
     cmds:
       - npm ci --no-audit --no-fund
       - npm run build
@@ -407,6 +408,14 @@ tasks:
       - cargo build -p servo-agent --locked
       - SERVO_BIN={{.ROOT_DIR}}/target/debug/servo npm --prefix app/page test
 
+  mac:e2e:
+    desc: Use the Mac app's page in a real WebKit as an owner would (needs Linux, `webkitgtk-webdriver`, and `xvfb`)
+    deps: [mac:page]
+    cmds:
+      - npm --prefix app/page run build:scenes
+      - cargo build -p servo-agent --locked
+      - SERVO_BIN={{.ROOT_DIR}}/target/debug/servo npm --prefix app/page run test:e2e -- {{.CLI_ARGS}}
+
   mac:test:
     desc: Run every check of the Mac app (needs a Mac)
     cmds:
@@ -421,6 +430,7 @@ tasks:
       - mkdir -p app/shell/helpers
       - cp target/dist/servo app/shell/helpers/servo
       - cd app/shell && ../page/node_modules/.bin/tauri build --bundles app -- --locked
+      - python3 scripts/app-chromium.py app/shell/target/release/bundle/macos/Servo.app app/shell/target/release
 
   invariants:
     desc: Run the cheap invariant checks that gate pull requests

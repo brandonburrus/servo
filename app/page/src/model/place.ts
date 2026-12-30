@@ -1,32 +1,107 @@
-import type { Conversation } from "./conversation";
+import type { Conversation, Tab } from "./conversation";
 import type { Desk } from "./desk";
+import { Hall } from "./hall";
+import { runsHere } from "./own";
+import { NewProject } from "./project";
 import { Problem } from "./server";
+import { itemsOf } from "./sidebar";
 import { Store } from "./store";
 
-type Spot = { root: string } | { session: string };
+/**
+ * `agent` is the one of the session that was entered. A page with all sessions is known by its number, since it goes
+ * on as it was left.
+ */
+type Spot = { root: string } | { session: string; agent?: string } | { hall: number };
 const same = (a: Spot | null, b: Spot | null) => JSON.stringify(a) === JSON.stringify(b);
 
 /** What the window shows, and what it showed before. */
 export class Place extends Store {
   conversation: Conversation | null = null;
+  /** The agent of it that was entered, whose conversation stands in its place. */
+  agent: Conversation | null = null;
+  areJobsOpen = false;
+  /** The page with all sessions, which is in the place of a conversation. */
+  hall: Hall | null = null;
+  /** Goes to where a search found something in a conversation, by the number of its event. */
+  finds: (at: Conversation, seq: number, text: string) => void = () => {};
+  /** Show a file of the project at `root`: beside the conversation, and without one in the owner's editor. */
+  showsFile(root: string, path: string) {
+    const at = this.conversation;
+    if (at?.root !== root) return this.desk.host.edit(`${root}/${path}`);
+    at.files.reveal(path);
+    at.showPanel(true, "Files");
+  }
   /** Changes when the field should get the keyboard, or the card. */
   fieldCalls = 0;
   cardCalls = 0;
   endCalls = 0;
+  /** The menu under the field that a command opens. */
+  menu: { kind: "Model" | "Effort"; calls: number } | null = null;
+  /** Changes when the menu of the branch button should open. */
+  branchCalls = 0;
+  /** The new project that the owner is asked about. */
+  project: NewProject | null = null;
+  quits: () => void = () => {};
   private past: Spot[] = [];
   private at = -1;
+  private halls: Hall[] = [];
+  /** The workspace that was in view last. */
+  private last: string | null = null;
 
   constructor(readonly desk: Desk) {
     super();
+    desk.settled = (root) => this.new(root);
+    desk.shown = (next, at) => {
+      if (this.conversation === at && next.session) this.open(next.session);
+    };
+    desk.manage.leaves = (ids) => this.leave(ids);
+    desk.manage.opens = (id) => this.open(id);
+    desk.runs = (at, name, args) => {
+      if (!runsHere(this, at, name, args)) void at.slash.run(name, args);
+    };
   }
 
   private get spot(): Spot | null {
     const it = this.conversation;
-    return it && (it.session ? { session: it.session } : { root: it.root });
+    if (this.hall) return { hall: this.halls.indexOf(this.hall) };
+    if (!it?.session) return it && { root: it.root };
+    return { session: it.session, ...(this.agent ? { agent: this.agent.inside!.id } : {}) };
   }
 
-  open(session: string) {
+  /** What is in view: the conversation, or that of its agent. */
+  get view(): Conversation | null {
+    return this.agent ?? this.conversation;
+  }
+
+  /** Enter an agent of the session that is in view, or go back to the session. */
+  enter(agent: string | null) {
+    const session = this.conversation?.session;
+    if (session) this.go({ session, ...(agent ? { agent } : {}) });
+  }
+
+  /** Show the session, at the event `found` when a search led there. */
+  open(session: string, found?: { seq: number; text: string }) {
     this.go({ session });
+    if (found && this.conversation?.session === session) this.finds(this.conversation, found.seq, found.text);
+  }
+  /** Show the page with all sessions, or only those of one workspace. */
+  openAll(root: string | null = null) {
+    if (this.hall?.root === root) return;
+    this.halls.push(new Hall(this.desk, root));
+    this.go({ hall: this.halls.length - 1 });
+  }
+  /** The workspace that is in view. */
+  get root(): string | null {
+    return this.conversation?.root ?? this.hall?.root ?? this.last ?? this.desk.lists.groups[0]?.root ?? null;
+  }
+
+  /** What is in view when these are gone: the session used last, or a new one. */
+  private leave(ids: string[]) {
+    const now = this.conversation;
+    if (!now?.session || !ids.includes(now.session)) return;
+    const next = itemsOf(this.desk.lists).find((it) => !ids.includes(it.id) && !it.isArchived);
+    if (next) this.open(next.id);
+    else this.new(now.root);
   }
   new(root: string) {
     this.go({ root });
@@ -34,18 +109,21 @@ export class Place extends Store {
 
   /** A new session in the workspace that is in view, or else in the one used last. */
   newHere() {
-    const root = this.conversation?.root ?? this.desk.lists.groups[0]?.root;
+    const { root } = this;
     if (root) this.new(root);
     else void this.chooseFolder();
   }
 
   private go(spot: Spot) {
     this.settle();
+    const { renames } = this.desk.manage;
+    // The title that it was typed in may go away.
+    if (renames?.at === "title") void this.desk.manage.renamed(renames.id, null);
     const next = same(spot, this.spot) ? null : this.find(spot);
     if (next) {
       this.past = [...this.past.slice(0, this.at + 1), spot];
       this.at = this.past.length - 1;
-      this.show(next);
+      this.show(next, spot);
     }
     this.toField();
   }
@@ -57,14 +135,36 @@ export class Place extends Store {
   }
 
   private find = (spot: Spot) =>
-    "root" in spot ? this.desk.newConversation(spot.root) : this.desk.conversation(spot.session);
+    "hall" in spot ? (this.halls[spot.hall] ?? null)
+    : "root" in spot ? this.desk.newConversation(spot.root) : this.desk.conversation(spot.session);
 
-  private show(next: Conversation) {
+  private show(next: Conversation | Hall, spot: Spot) {
     const old = this.conversation;
-    if (next === old) return;
-    this.conversation = next;
-    this.desk.shows(next);
-    if (old) this.desk.leaves(old);
+    const { agent: left } = this;
+    const at = next instanceof Hall ? null : next;
+    const agent = (at && "agent" in spot && spot.agent && at.agent(spot.agent)) || null;
+    if (next === (old ?? this.hall) && agent === left) return;
+    this.last = this.root;
+    this.hall = next instanceof Hall ? next : null;
+    this.conversation = at;
+    this.agent = agent;
+    if (at !== old) {
+      this.areJobsOpen = false;
+      if (at) this.desk.shows(at);
+    }
+    if (agent && agent !== left) this.desk.shows(agent);
+    if (left && agent !== left) this.desk.leaves(left);
+    if (old && at !== old) this.desk.leaves(old);
+    this.changed();
+  }
+
+  /** Show a part of the side panel. */
+  toTab(tab: Tab) {
+    this.conversation?.showPanel(true, tab);
+    this.changed();
+  }
+  toJobs(are = true) {
+    this.areJobsOpen = are;
     this.changed();
   }
 
@@ -86,7 +186,17 @@ export class Place extends Store {
     const next = this.step(by);
     if (next === null) return;
     this.at = next;
-    this.show(this.find(this.past[next]!)!);
+    this.show(this.find(this.past[next]!)!, this.past[next]!);
+  }
+
+  toMenu(kind: "Model" | "Effort") {
+    this.menu = { kind, calls: (this.menu?.calls ?? 0) + 1 };
+    this.changed();
+  }
+
+  toBranches() {
+    this.branchCalls += 1;
+    this.changed();
   }
 
   toField() {
@@ -104,16 +214,31 @@ export class Place extends Store {
 
   /** Start in a folder that the owner picks. */
   async chooseFolder() {
+    const { first } = this.desk;
+    if (first) return void (first.from || first.choose());
     try {
       const folder = await this.desk.host.chooseFolder();
       if (!folder) return;
-      const root = await this.desk.add(folder);
-      const now = this.conversation;
-      // What was typed for a new session goes along.
-      if (now?.isNew && now.draft) now.chooseRoot(root);
-      else this.new(root);
+      await this.starts(folder);
     } catch (error) {
       this.conversation?.say(Problem.of(error));
     }
+  }
+
+  /** Take the folder into the sidebar, with a new session there. */
+  async starts(folder: string) {
+    const root = await this.desk.add(folder);
+    const now = this.conversation;
+    // What was typed for a new session goes along.
+    if (now?.isNew && now.draft) now.chooseRoot(root);
+    else this.new(root);
+  }
+
+  /** Ask about a new project, or stop asking. */
+  projects(asks: boolean) {
+    // The first start shows its own page.
+    if (asks && (this.project || this.desk.first)) return;
+    this.project = asks ? new NewProject(this) : null;
+    this.changed();
   }
 }

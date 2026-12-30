@@ -57,7 +57,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1,"client":{"name":"servo-mac","version":"0.15.0"}}}
-{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo"}}
+{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo","user_home":"/Users/me"}}
 ```
 
 - **The number changes only when it must**, by the rule of [versions and
@@ -93,12 +93,14 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 
 | Method | Params | Answer |
 |---|---|---|
-| `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, `archived`, `kept`, `ended`, what its work came to until the owner has seen it, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due, and `attended`, whether any surface has it in view |
+| `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, `archived`, `kept`, `ended`, what its work came to until the owner has seen it, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due while no surface had it in view, and `attended`, whether any surface has it in view |
 | `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | `blocks`, `older`, and `newer`, as [below](#the-conversation-as-blocks), from the log of the session. It starts no host, asks no trust, and runs nothing. What the log of a session that nobody has open leaves unfinished is shown as stopped |
-| `sessions.open` | `id`, or `new` {`cwd` or `chat: true`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
+| `sessions.blob` | `id`, `blob`, `offset?` | A part of a file that was sent in the session, as `blob.read` answers it, from the store. It starts no host |
+| `sessions.open` | `id`, or `new` {`cwd` or `chat: true`, `model?`, `effort?`, `mode?`, `worktree?`, `base?`}, `as?`, `browser?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
 | `folders.list` | `path?` | The `folders` inside one, at most 1,000, and which are repositories. Without a path, the listed projects and the home folder. It lists no files, no hidden folders, and nothing in a folder that may not be read. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
+| `sessions.tell` | `on` | `{}`. While it is on, and until this process ends, the app tells the owner what running sessions want of them, and [hosts show no notification of the system](detached-sessions.md#while-nobody-is-attached). `event` of `sessions.watch` has what to tell |
 | `sessions.close` | `handle`, `end?` | `{}`. Leaves it running, as `/detach` does. With `end`, it ends when no other surface has it open, and otherwise only its turn is interrupted |
 | `sessions.stop` | `id` | `{}` |
 | `sessions.search` | `text`, `project?`, `since?`, `limit?` (50) | `sessions`, each with its row as `session`, its `matches`, and how many `more`, and the `skipped`. Another search ends the one before, which answers what it found with `cut: true` |
@@ -157,6 +159,12 @@ Also for the [Mac app](mac-app.md):
 - **`sessions.pin`** takes `id` and `pinned`, and a row says `pinned`. It is only for
   showing: `keep` is what protects a session from [trimming](storage.md). It is kept beside the log, as
   `keep` is, so pinning does not count as using a session.
+- **`base` of `new`** is the branch that a new worktree starts from, in place of the one that the project is on. It is refused with
+  `invalid` when the session gets no new worktree.
+- **`sessions.move_to_worktree`** takes the `id` of a stored session, and answers the `root` of its new worktree, the `cwd` in it, its `branch`,
+  and `notes`. The worktree starts at the same commit and gets [what is not committed](fork-worktrees.md), the session goes on there under the same `id`, and the folder that it leaves
+  stays as it is. An app that has it open gets `sessions.moved`. It is refused with `busy` while a turn or job runs, and with `invalid` for a chat,
+  for a session that is in a worktree of its own already, and for one without a message. After a failure nothing has changed.
 - **`sessions.fork`** takes `id`, `turn?`, `files?` (`turn` or `now`), and `here?`. The answer's `kind` is `made`, with the new `id`, its `worktree`,
   `branch`, which `files` it has, and `notes`, or `choose`. That comes when the files differ and `files` is left out: nothing is made, and it
   has what `changed`, each path with its lines, or why the files of that turn are `unknown`. This is the question of [`/fork`](fork-worktrees.md#which-files-it-starts-with).
@@ -171,7 +179,7 @@ Also for the [Mac app](mac-app.md):
   [sessions screen](sessions-screen.md), or its folder.
 - **`sessions.card`** takes `id`, and answers what [the card about a session](mac-app.md#a-card-about-a-session) needs beyond its row: `text` {`from`, `text`}, the start
   of the last answer or message with who said it (`user` or `assistant`), `model` as `provider/model`, `effort`, `context` as a percentage, `cost`, `changes` {`files`,
-  `added`, `removed`}, and `jobs`, how many run. What is not known is left out, and `changes` is only known of a session that runs. It reads the log, asks the host if there is one, starts none, and does not mark the session as seen.
+  `added`, `removed`}, and `jobs`, how many run. What is not known is left out, and `changes` is only known of a session that runs. It counts the files that a command of the session is known to have changed, not what others did in the same folder. What a running command changes counts once it ends. It reads the log, asks the host if there is one, starts none, and does not mark the session as seen.
 - **A row has `source`**: `app`, `terminal`, `run`, or `automation`, from the session's `session.created`. It
   is left out for a session that was made before.
 
@@ -193,6 +201,13 @@ A workspace is such a `root` with what the owner calls it.
 - **`workspaces.create`** makes the folder, runs `git init` there when `git` is `true`, without a commit, and trusts it, since
   it is empty. It refuses what is there already with `exists`, and a path in the Servo home or in a folder that may not be read with `denied`.
   Without `git` it refuses a path inside a repository, since the trust would be for that repository.
+- **`workspaces.branches`** takes `folder` and `changes`. It answers the `root` that the calls [about files](#about-files) take, whether there is a `repository`,
+  whether the checkout is a `linked` worktree, the `current` branch, and the other `branches`, the newest commit first, each with its `name`, `age`, and whether it
+  is only `remote`. One that another worktree is on is left out. With `changes` it also has how many files are `changed`, for a trusted project.
+- **`workspaces.switch`** takes `folder` and `branch`, and `new` to make it first. It answers what `workspaces.branches` does. A new branch keeps what is not committed, and a switch is refused
+  when something is not. It is refused with `untrusted` for a project that is not trusted, since its hooks run, and with `busy` while a session is at work in that checkout.
+- **`workspaces.references`** takes `root` and the `typed` digits, and answers what `complete` does in a session for a `#`, for a message that starts one. It answers at once with
+  what is known, and an app asks again while `reading` is there. A project that is not trusted has none.
 - **`workspaces.pulls`** takes `root` and answers `pulls`, the newest one of each branch: `branch`, `number`, `title`,
   `state` (`draft`, `open`, `merged`, or `closed`), and `url`. The [`github` plugin](github.md#pull-requests-by-branch) looks them up. It is empty when
   the plugin is inactive there. The answer also has `repository`, as `owner/name`, and with no pull requests `why`: `off`, `untrusted`,
@@ -211,24 +226,27 @@ A workspace is such a `root` with what the owner calls it.
 
 ### About files
 
-These read a workspace for the owner, also before a session exists. They ask no trust,
+These read a workspace for the owner, and save what they edit in it, also before a session exists. They ask no trust,
 because nothing of the project runs or reaches a model.
 
 | Method | Params | Answer |
 |---|---|---|
 | `folders.open` | `path`, which the owner chose in the app | `root`, good for the calls below in this process |
+| `folders.trust` | `path`, and the owner's `answer` to what the call before asked | `needs`, as [`sessions.open`](#about-sessions) has it for `trust`. Without it, a session there does not ask. It opens none, so the [first start](mac-app.md#how-it-looks-and-moves) can ask before there is a model |
 | `files.list` | `root`, `path?`, `after?` | One folder's `entries`, at most 1,000, folders first, and `more`. Each has `name`, `kind` (`file`, `folder`, or `link`), `bytes`, and `ignored` or `denied` when it is. `after` is the name that the last page ended with |
 | `files.find` | `root`, `text` | At most 100 `paths` that match, best first, without hidden and ignored ones |
+| `files.attach` | `folder`, `path` | A file for a message, as `name`, `path`, and the `content` that `files.read` has. The path is absolute, begins with `~/`, or starts at `folder`, where the session works or would. It answers for any file that its owner names, since the app is theirs, but not for one that [may not be read](terminal-attachments.md#which-paths-may-be-read), and it opens nothing else to the app. A text from outside the folder goes with a message as [lines](terminal-attachments.md#lines-of-a-file), because a session reads none from there. `path` is from the folder on when the file is in it |
 | `files.read` | `root`, `path` | `kind` and `bytes`. For a `text`, UTF-8 of at most 4 MiB, also `text`, `lines`, and `sha256`. For a `picture` of at most 32 MiB, `data_b64`, `media_type`, and `sha256`. Else it is `large` or `other` |
+| `files.write` | `root`, `path`, `text` of at most 4 MiB, `sha256?` | Saves what the owner edited and answers its new `sha256`. The one given is that of the text that was edited: when the file has another by now, it stays as it is and the answer is `changed`. Without one there may be no file yet. The whole text takes the place of the file at once, with the same permissions |
 | `files.watch` | `root`, `paths`, the open folders and file, at most 200. Each call replaces the last | Then `files.changed` with those that changed, within a second. No `paths` ends it |
 
-- **`root` has to be the root of a listed workspace, one of its worktrees, or a folder from
-  `folders.open`.** A worktree counts only when its own `.git` points back at the repository, since a
+- **`root` has to be the root of a listed workspace, a folder from `folders.open`, or a worktree of
+  either.** A worktree counts only when its own `.git` points back at the repository, since a
   repository can name any folder as its worktree. Any other is refused with `denied`.
-- **Nothing outside `root` is read.** All four open each folder on the way, from the top of the disk, one at a time and
+- **Nothing outside `root` is read or written.** All of them open each folder on the way, from the top of the disk, one at a time and
   through no link. A link is listed and not followed.
 - **What an attachment [may not name](terminal-attachments.md#which-paths-may-be-read) is `denied`** and
-  cannot be read here either. The opened file is what is checked. Without a session the list is that of
+  cannot be read or written here either. The opened file is what is checked. Without a session the list is that of
   the owner's config, with the project's own `sandbox.read_deny` added, which can only deny more. When that config cannot be
   read, nothing of the project can.
 - **No `git` runs**, since a repository's config can name a program for it to start. Servo reads the
@@ -288,6 +306,17 @@ refuses these calls from a page, so a phone that is signed in cannot turn on thi
 - **No sign-in without a place for it.** `github.sign_in` looks at the secret store first, and is refused with `not_available` and the reason.
 - **No token is in an answer, an event, or a log.**
 
+### The browser
+
+For an app that has a [browser](browser.md#how-it-is-held-to-this), whose requests all go through a proxy in this process.
+
+| Method | Takes | Answers |
+|---|---|---|
+| `browser.proxy` | A profile: `project`, or a `server` of a `session`, such as `localhost:5173`. What it may reach: `allow`, `deny`, and the `ports` of the session's jobs, each with its `pid`. `address?`, where an earlier process had the proxy | The name of the `profile`, the `address` of the proxy, which is the same for all, and the `password` by which it knows the profile |
+
+A second call for a profile takes the place of the first, and its password stays. `browser.refused` says that a page of a `profile` was kept
+from a `site`, and `why`: `not_allowed`, `denied`, `nearby`, `not_the_job`, or `chromium`. It comes once for each site, until what the profile may reach changes.
+
 ### About agents
 
 The [definitions](subagents.md#definition-files) of the owner and of a project, for a settings page.
@@ -341,9 +370,9 @@ Each takes `cwd` where the answer depends on the project.
 | Method | What it does |
 |---|---|
 | `config.list` | Every setting as `/config` has it: `about`, `kind`, `default`, what the owner's config has `set`, what it is `overridden` by, and when a change applies. A config of the project at `cwd` that cannot be read is in `warnings`, and one that is not trusted is left out |
-| `config.app` | How much of a conversation the owner wants apps to show: `bash_verbosity` and `transcript_verbosity` |
+| `config.app` | How much of a conversation the owner wants apps to show: `bash_verbosity` and `transcript_verbosity`. With `cwd`, also the `permission_mode` that a new session there starts in |
 | `config.set`, `config.unset` | Take a `key`, and a JSON `value` to set. Nothing is written that Servo would refuse to read |
-| `providers.list`, `providers.presets`, `providers.check`, `providers.add`, `providers.remove`, `providers.test` | As [provider setup](provider-setup.md). `check` tries a provider and saves nothing. The key is `"none"`, `{"env": name}`, or `{"given": key}`. A given key goes to the keychain, and is in no log and no answer, a refusal of malformed parameters included |
+| `providers.list`, `providers.presets`, `providers.check`, `providers.add`, `providers.set_key`, `providers.reviewers`, `providers.remove`, `providers.test` | As [provider setup](provider-setup.md). `check` tries a provider and saves nothing. `set_key` gives the configured provider `name` another `key`, and keeps it only once the provider takes it. `reviewers` lists the models that [could check commands](provider-setup.md#who-checks-commands), with who would receive them: for a `setup` that is not added yet, or beside the default model. The key is `"none"`, `{"env": name}`, or `{"given": key}`. A given key goes to the keychain, and is in no log and no answer, a refusal of malformed parameters included |
 | `models.list`, `models.set_default` | Each provider's models, asked for again with `refresh`, and the model of new sessions, saved as `provider/model` with its effort. A provider that is not configured is refused |
 | `prompts.list`, `prompts.add` | The prompt history that the terminal shares, at most 1,000, the newest last |
 | `usage` | What sessions used, by day and model, for all of them or the project at `cwd`. It reads every log, so it can take seconds |
@@ -427,6 +456,7 @@ shows the same conversation.
   has ended is read from its log. `session.agent.closed` says that nothing more changes, right after the answer for one that has
   ended. Its blocks can be read until the app closes them, and it is opened again when it is put back to work.
   A `user` block there is its task or a message to it, from the session that started it or from the owner.
+  `session.output.read` takes the `agent` too, since `saved` is an event of that agent's log.
 - **A change to an agent's blocks has a notification of its own**, since a block of the session can name an `agent` itself.
 - **A change to a block that a client has not loaded is ignored** by the client: its `order` is
   before the oldest it has. The block arrives as it is then when the client pages back.
@@ -462,17 +492,17 @@ shows the same conversation.
 | `excerpts?` in `send` and `steer` | [Lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
 | `servers.give` | `servers`, the MCP servers of this client, in place of the ones given before. The answer has `waits` when a turn has to end first, and what came of each: its `command`, or why it is left out |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
+| `jobs.list`, `jobs.log`, `jobs.stop` | The commands that run in the background, the end of what one printed, and an end to it. The terminal has `/jobs` for the same, which is a page and shows a job and its log apart |
 | `warnings` in the answer to `open` | What startup had to say. `sessions.open` gives the same ones for a session that it starts, so an app shows them once |
 
-`output.read`, `blob.read`, `present`, `send_id`, `servers.give`, `turn.retry`, `permission.covers`, answers in the owner's own words, `excerpts`, `budget.set`, and `warnings` are built. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
+`output.read`, `blob.read`, `present`, `send_id`, `servers.give`, `turn.retry`, `permission.covers`, answers in the owner's own words, `excerpts`, `budget.set`, `jobs.*`, and `warnings` are built. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
 what changed and what it cost, and `ui.progress` says how far something is.
 
 A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`,
 `ui.page`, `ui.aside`, `ui.switch`, `ui.submit`, and `ui.progress`.
 
 The [canvases](canvases.md#how-it-fits-together) add calls of their own to the session connection, a block of the kind
-`canvas`, and for the [browser](browser.md#how-it-is-held-to-this) `wants` in the rows of `sessions.watch` and
-`browser.proxy`. They come with `F68` and `F164`.
+`canvas`, and `wants` in the rows of `sessions.watch`. They come with `F68`.
 
 ## Security
 
@@ -525,6 +555,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 | Process | `bye`, a closed input, and a kill, each with a turn running; two apps and a terminal on one session; refused for the agent; over a pipe that is slow |
 | Sessions | List, watch, read, open, new, close, stop; a first prompt that moves the session, with calls under way; an answer from a preview leaves `on_ask_detached` running; each `needs` and its reply; a project that changes between the question and the reply; a delete with an old token; an archived session |
 | Forks and exports | Each answer of `sessions.fork`; `sessions.take` shown, confirmed, refused after a change, and undone; an `out` that exists |
+| Branches | Listed for a folder that may be read; switched and made; refused without trust, with changes, and while a session works there; a session moved with what is not committed |
 | Workspaces | Named, renamed, and back; two processes; an unknown icon; a folder that is gone; a command that tries to write the file |
 | Files | A folder of 100,000; ignored and denied; a link out, and a file swapped for one while it is read; a root that nobody chose; not UTF-8; watching while Git switches a branch |
 | Records | Each sheet against the terminal's `/inspect`; a session that runs; a hash that does not match |

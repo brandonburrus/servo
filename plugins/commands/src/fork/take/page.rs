@@ -310,6 +310,7 @@ impl New {
             Ok(diff) => PagePart::Diff {
                 path: file.path.clone(),
                 diff,
+                file: None,
             },
             Err(error) => PagePart::note(Error::message(&error)),
         });

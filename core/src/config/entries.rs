@@ -282,6 +282,35 @@ pub fn set_default_model<E: From<ConfigError>>(
     write::edit_keys_if(user_file(sources)?, &edits, |_, after| check(after))
 }
 
+/// Have the provider called `name` take its key from the variable `variable`, or without one
+/// from the secret `secret`, when `check` accepts the whole file that makes.
+///
+/// # Errors
+///
+/// The file cannot be read or written, or `check` refused.
+pub fn set_provider_key<E: From<ConfigError>>(
+    sources: &Sources,
+    name: &str,
+    key: &KeySource,
+    check: impl FnOnce(&Value) -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    let (variable, secret) = match key {
+        KeySource::Env(variable) => (Some(variable), None),
+        KeySource::Secret(secret) => (None, Some(secret)),
+        KeySource::Unneeded => (None, None),
+    };
+    let user = read_user_config(sources)?;
+    let mut edits = Vec::new();
+    for (field, value) in [("api_key_env", variable), ("api_key_secret", secret)] {
+        let path = ["providers", name, field].map(str::to_owned).to_vec();
+        // Taking out what is not there would leave empty blocks behind.
+        if value.is_some() || user.get(&path).is_some() {
+            edits.push((path, value.map(|value| json!(value))));
+        }
+    }
+    write::edit_keys_if(user_file(sources)?, &edits, |_, after| check(after))
+}
+
 /// Take the provider called `name` out of the user config, with everything set under
 /// it, when `check` accepts the whole file that makes.
 ///

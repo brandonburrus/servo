@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 
 use serde_json::{Value, json};
 use servo_agent_core::host::HostState;
+use servo_agent_e2e::common::agents::to;
 
 use super::moving::Moving;
 use super::terminal::Terminal;
@@ -444,6 +445,62 @@ fn an_app_reads_all_that_a_command_printed() {
     assert_eq!(parts, 3);
     let none = app.refused("session.output.read", within(&handle, json!({"seq": 1})));
     assert_eq!(none["data"]["code"], "invalid", "{none}");
+    app.call("sessions.stop", json!({"id": id}));
+    app.bye();
+}
+
+/// The log of an agent is not the session's, so the same number is another event there.
+#[test]
+fn an_app_reads_all_that_a_command_of_an_agent_printed() {
+    let home = Home::new();
+    let mock = Mock::start(vec![
+        to("lead it", calls("agent start 'count for me'")),
+        to("count for me", calls("seq 1 20000")),
+        Reply {
+            delay_ms: 2_000,
+            ..to("count for me", says("counted"))
+        },
+        to("lead it", says("it is on its way")),
+        to("lead it", says("all is counted")),
+    ]);
+    let mut app = App::start(&home, &mock);
+    let (handle, id) = app.open(json!({"new": {"cwd": home.path()}}));
+    app.ask(&handle, "view.open", json!({}));
+    app.ask(&handle, "send", json!({"text": "lead it"}));
+    let agents = |said: &Value| said["params"]["params"]["agents"]["list"][0]["state"].clone();
+    app.next("the agent", |said| {
+        (agents(said) == "running").then_some(())
+    });
+
+    app.ask(&handle, "view.open", json!({"agent": "1"}));
+    // It can have ended before the agent was opened.
+    let mut output = Value::Null;
+    eventually("its command has ended", || {
+        let page = app.ask(&handle, "view.history", json!({"agent": "1"}));
+        let blocks = page["blocks"].as_array().expect("blocks");
+        let saved = |it: &&Value| it["output"]["saved"].is_u64();
+        output = blocks
+            .iter()
+            .find(saved)
+            .map_or(Value::Null, |it| it["output"].clone());
+        !output.is_null()
+    });
+    let numbers: String = (1..=20_000).map(|n| format!("{n}\n")).collect();
+    let read_all = |app: &mut App| {
+        let (mut all, mut offset) = (String::new(), json!(0));
+        while !offset.is_null() {
+            let asked = json!({"agent": "1", "seq": output["saved"], "offset": offset});
+            let part = app.ask(&handle, "output.read", asked);
+            all.push_str(part["text"].as_str().expect("text"));
+            offset = part["next"].clone();
+        }
+        all
+    };
+    assert!(read_all(&mut app) == numbers, "while it works");
+    app.next("its end", |said| {
+        (said["method"] == "session.agent.closed").then_some(())
+    });
+    assert!(read_all(&mut app) == numbers, "after it ended");
     app.call("sessions.stop", json!({"id": id}));
     app.bye();
 }

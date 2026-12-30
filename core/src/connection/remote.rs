@@ -843,7 +843,8 @@ impl SessionDriver for RemoteSession {
             .with_excerpts(input.excerpts)
             .with_from(input.from)
             .with_typed(input.typed)
-            .with_send_id(input.send_id);
+            .with_send_id(input.send_id)
+            .with_beside(input.beside);
         let steered = message
             .hand_over(first, steered, |steered| &steered.turn_id)
             .await?;
@@ -966,7 +967,8 @@ impl SessionDriver for RemoteSession {
         Ok(Input::new(taken.text)
             .with_attachments(files)
             .with_expand(taken.expand)
-            .with_excerpts(taken.excerpts))
+            .with_excerpts(taken.excerpts)
+            .with_beside(taken.beside))
     }
 
     async fn drop_queued(&self, id: &QueueId) -> Result<()> {
@@ -1105,13 +1107,14 @@ impl SessionDriver for RemoteSession {
         }
     }
 
-    async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {
+    async fn file_changes(&self, set: &ChangeSet, file: usize, around: u32) -> Result<FileDiff> {
         let Some(set) = set.only(file) else {
             return Err(Error::Invalid(
                 "there is no such file in the set".to_owned(),
             ));
         };
-        self.call(ReadFileChanges::new(set)).await
+        self.call(ReadFileChanges::new(set).with_around(around))
+            .await
     }
 
     async fn system_prompt(&self) -> Result<PromptReport> {

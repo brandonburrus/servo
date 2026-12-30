@@ -1,0 +1,244 @@
+import type * as Servo from "servo-protocol";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import type { Branches } from "../src/model/branches";
+import type { Conversation } from "../src/model/conversation";
+import { Files, Shown, linked } from "../src/model/files";
+import type { Server } from "../src/model/server";
+import { type Reply, SERVO, World, linesOf, until } from "./world";
+
+/** A project by its paths. What ends with `!` is ignored by git, and with `?` kept from being read. */
+const world = (paths: string[]) => {
+  const at = { root: "/w", paths, texts: {} as Record<string, string>, asked: [] as string[], watched: [] as string[] };
+  const ask = async (method: string, params: { path: string; paths: string[] }) => {
+    if (method === "files.read") {
+      at.asked.push(params.path);
+      const text = at.texts[params.path] ?? params.path;
+      return { bytes: 1, kind: "text", text, sha256: text } satisfies Servo.FileContent;
+    }
+    const top = params.path ? `${params.path}/` : "";
+    const entries = new Map<string, Servo.FileEntry>();
+    for (const it of at.paths) {
+      const path = it.replace(/[!?]$/, "");
+      if (!path.startsWith(top)) continue;
+      const [name, ...rest] = path.slice(top.length).split("/");
+      entries.set(name!, { name: name!, kind: rest.length ? "folder" : "file", ignored: it.endsWith("!"), denied: it.endsWith("?") });
+    }
+    if (!entries.size) throw new Error("there is no such folder");
+    return { entries: [...entries.values()] } satisfies Servo.FileList;
+  };
+  const server = { ask, call: (_: string, params: { paths: string[] }) => (at.watched = params.paths) } as unknown as Server;
+  const branches = { problem: null, read: async () => ({ root: at.root }) } as unknown as Branches;
+  return { at, it: new Files(() => server, branches) };
+};
+const rows = (it: Files) => it.nodes.map((one) => `${" ".repeat(one.depth)}${one.name}${one.kind === "folder" ? "/" : ""}${one.isDim ? " dim" : ""}`);
+
+describe("the files of a project", () => {
+  test("begin shut, with what the project says of itself", async () => {
+    const { at, it } = world(["src/ui/deep/a.ts", "src/ui/deep/b.ts", "target/x!", ".env?", "Cargo.toml", "README.md"]);
+    it.watch();
+    await until("a file is there", () => it.content !== null);
+    expect(rows(it)).toEqual(["src/", "target/ dim", ".env dim", "Cargo.toml", "README.md"]);
+    expect(it.path).toBe("README.md");
+    expect(at.watched).toEqual(["README.md", ""]);
+    await it.fold("src");
+    await it.fold("src/ui");
+    expect(rows(it).slice(0, 4)).toEqual(["src/", " ui/", "  deep/", "target/ dim"]);
+    expect(at.watched).toEqual(["README.md", "", "src", "src/ui"]);
+    await it.fold("src");
+    expect(at.watched).toEqual(["README.md", "", "src/ui"]);
+  });
+
+  test("are read again when Servo says so, and only what is different", async () => {
+    const { at, it } = world(["a.ts", "b.ts"]);
+    const leave = it.watch();
+    await until("a file is there", () => it.content !== null);
+    it.pick({ a: 0, b: 0, side: null });
+    it.hears({ root: "/w", paths: ["a.ts"] });
+    await until("it is read again", () => at.asked.length === 2);
+    await new Promise((done) => setTimeout(done, 5));
+    // The same text keeps the lines that are picked.
+    expect(it.picked).not.toBeNull();
+    at.texts["a.ts"] = "other";
+    it.hears({ root: "/other", paths: ["a.ts"] });
+    expect(at.asked).toHaveLength(2);
+    it.hears({ root: "/w", paths: ["a.ts"] });
+    await until("it has the new text", () => it.content?.is === "text" && it.content.text === "other");
+    expect(it.picked).toBeNull();
+    at.paths.push("c.ts");
+    it.hears({ root: "/w", paths: [""] });
+    await until("the new file is there", () => it.nodes.length === 3);
+    leave();
+    expect(at.watched).toEqual([]);
+    it.touch();
+    await new Promise((done) => setTimeout(done, 5));
+    expect(at.asked).toHaveLength(4);
+  });
+
+  test("are others when the session works in another folder", async () => {
+    const { at, it } = world(["src/a.ts", "a.ts"]);
+    it.watch();
+    await until("they are read", () => it.isRead);
+    await it.fold("src");
+    Object.assign(at, { root: "/v", paths: ["src/b.ts", "b.ts"] });
+    it.touch();
+    await until("the other root is there", () => it.root === "/v" && it.path === "b.ts");
+    expect(rows(it)).toEqual(["src/", "b.ts"]);
+  });
+
+  test("show the file that was asked for, with its folders open", async () => {
+    const { it } = world(["a.ts", "src/ui/b.ts", "src/c.ts"]);
+    it.reveal("src/ui/b.ts");
+    it.watch();
+    await until("it is there", () => it.contentPath === "src/ui/b.ts");
+    expect(rows(it)).toEqual(["src/", " ui/", "  b.ts", " c.ts", "a.ts"]);
+    it.reveal("a.ts");
+    await until("the other one is there", () => it.contentPath === "a.ts");
+  });
+
+  test("have the pictures of a Markdown file from the project alone", async () => {
+    const links = ["b.png", "./b.png?raw=true", "../c%20d.png#x", "/top.svg", "../../../etc/x.png", "https://x.y/b.png", "//x.y/b.png", "data:image/png;base64,AA", "file:///etc/x.png", "#gh-dark-mode-only", "%"];
+    expect(links.map((it) => linked("docs/a/README.md", it))).toEqual(
+      ["docs/a/b.png", "docs/a/b.png", "docs/c d.png", "top.svg", null, null, null, null, null, null, "docs/a/%"]);
+    const asked: string[] = [];
+    const shown = new Shown("docs/README.md", async (path) => {
+      asked.push(path);
+      if (path === "docs/gone.png") throw new Error("there is no such file");
+      return path.endsWith(".png") ? { bytes: 1, kind: "picture", media_type: "image/png", data_b64: "AA==" } : { bytes: 1, kind: "text", text: "<svg/>" };
+    });
+    const found = await Promise.all(["a.png", "a.png", "b.svg", "c.html", "gone.png", "https://x.y/z.png"].map((it) => shown.of(it)));
+    expect(found.map((it) => !!it)).toEqual([true, true, true, false, false, false]);
+    expect(asked).toEqual(["docs/a.png", "docs/b.svg", "docs/c.html", "docs/gone.png"]);
+    shown.forget();
+  });
+
+  test("hold a folder that went away", async () => {
+    const { at, it } = world(["src/a.ts", "a.ts"]);
+    it.watch();
+    await until("they are read", () => it.isRead);
+    await it.fold("src");
+    at.paths = ["a.ts"];
+    it.hears({ root: "/w", paths: [""] });
+    await until("it is gone", () => it.nodes.length === 1);
+    expect(it.problem).toBeNull();
+  });
+});
+
+/** Against a real `servo rpc`, in a Git repository. */
+describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => {
+  const inRepository = (replies: Reply[], run: (world: World, git: (...args: string[]) => string) => Promise<void>) =>
+    World.with(replies, "all", async (world) => {
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+          cwd: world.project, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+          env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+        }).trim();
+      git("init", "-b", "main");
+      writeFileSync(join(world.project, "README.md"), "# Work\n\nOne.\n");
+      git("add", ".");
+      git("commit", "-m", "start");
+      await run(world, git);
+    });
+  const work = async (it: Conversation, text: string) => {
+    const ends = () => linesOf(it).filter((line) => line === "end: completed").length;
+    const before = ends();
+    it.write(text);
+    it.send();
+    await until("Servo asks, or goes on", () => it.stage.is === "needs" || it.stage.is === "open");
+    if (it.stage.is === "needs") {
+      const { need } = it.stage as { need: Servo.NeedTrust };
+      it.again({ trust: { accept: true, digest: need.digest } });
+    }
+    await until("the turn ends", () => ends() > before, 15_000);
+  };
+  const begin = async (world: World) => {
+    const desk = await world.desk();
+    const it = desk.newConversation(await desk.add(world.project));
+    desk.shows(it);
+    await it.branches.read(true);
+    return it;
+  };
+
+  test("shows its files before it begins, and hears of new ones", () =>
+    inRepository([], async (world) => {
+      const it = await begin(world);
+      expect(it.panelTab).toBe("Files");
+      const leave = it.files.watch();
+      await until("a file is there", () => it.files.content?.is === "text");
+      expect(it.files.path).toBe("README.md");
+      writeFileSync(join(world.project, "new.txt"), "new\n");
+      await until("the new file is there", () => it.files.nodes.some((one) => one.path === "new.txt"));
+      leave();
+      expect(it.isNew).toBe(true);
+    }));
+
+  test("goes to another branch, and says why it does not", () =>
+    inRepository([{ run: ["touch began; while [ ! -e go ]; do sleep 0.02; done; rm began go"] }, { text: "Hello." }, { text: "Hello again." }], async (world, git) => {
+      git("branch", "other");
+      const it = await begin(world);
+      expect(it.branchLabel).toBe("main");
+      expect(it.branches.now?.branches?.map((one) => one.name)).toEqual(["other"]);
+      const done = work(it, "Hello");
+      await until("it works", () => existsSync(join(world.project, "began")), 15_000);
+      await it.chooseBranch("other");
+      expect(it.notice?.message).toContain("is at work in");
+      expect(git("branch", "--show-current")).toBe("main");
+      writeFileSync(join(world.project, "go"), "");
+      await done;
+      // It is done as soon as it says so.
+      await it.chooseBranch("other");
+      expect(git("branch", "--show-current")).toBe("other");
+      expect(it.branchLabel).toBe("other");
+      // The next turn is shorter, and its end is told before Servo has let go of it.
+      await work(it, "Hello again");
+      it.say(null);
+      await it.chooseBranch("main");
+      expect([it.notice, git("branch", "--show-current")]).toEqual([null, "main"]);
+      await it.chooseBranch("mine", true);
+      expect(git("branch", "--show-current")).toBe("mine");
+      writeFileSync(join(world.project, "README.md"), "other\n");
+      await it.chooseBranch("main");
+      expect(git("branch", "--show-current")).toBe("mine");
+      expect(it.branchLabel).toBe("mine");
+      expect(it.notice?.message).toBeTruthy();
+    }));
+
+  test("begins in a new worktree, from the branch that was chosen", () =>
+    inRepository([{ run: ["cat which.txt > got.txt"] }, { text: "Done." }], async (world, git) => {
+      git("checkout", "-b", "other");
+      writeFileSync(join(world.project, "which.txt"), "other\n");
+      git("add", ".");
+      git("commit", "-m", "other");
+      git("checkout", "main");
+      const it = await begin(world);
+      it.toggleWorktree();
+      expect(it.branchLabel).toBe("New worktree from main");
+      await it.chooseBranch("other");
+      expect(it.branchLabel).toBe("New worktree from other");
+      expect(git("branch", "--show-current")).toBe("main");
+      await work(it, "Which is it?");
+      await until("it knows where it is", () => it.cwd !== world.project);
+      expect(readFileSync(join(it.cwd, "got.txt"), "utf8")).toBe("other\n");
+      expect(existsSync(join(world.project, "got.txt"))).toBe(false);
+      await until("its branch is known", () => it.branches.now?.linked === true);
+      expect(it.canMove).toBe(false);
+    }));
+
+  test("moves to a worktree with what is not committed, and goes on there", () =>
+    inRepository([{ text: "Hello." }, { run: ["cat README.md > got.txt"] }, { text: "Done." }], async (world, git) => {
+      const it = await begin(world);
+      await work(it, "Hello");
+      writeFileSync(join(world.project, "README.md"), "mine\n");
+      expect(it.canMove).toBe(true);
+      await it.moveToWorktree();
+      expect(it.notice?.code).toBe("done");
+      expect(it.cwd).not.toBe(world.project);
+      await work(it, "Go on");
+      expect(readFileSync(join(it.cwd, "got.txt"), "utf8")).toBe("mine\n");
+      expect(git("branch", "--show-current")).toBe("main");
+      expect(it.branchLabel).toBe(it.branches.now?.current);
+      expect(it.canMove).toBe(false);
+    }));
+});

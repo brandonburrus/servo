@@ -1,10 +1,15 @@
 import type * as Servo from "servo-protocol";
+import { Views } from "./browser/views";
 import { Conversation } from "./conversation";
+import { Edits } from "./edits";
 import type { Host, StoreFile } from "./host";
+import { Notices } from "./notices";
 import type { Detail } from "./rows";
 import { setHome } from "./seen";
 import { type Listener, Problem, Server } from "./server";
-import { type Lists, heldAs, listsOf, nameOf, rootOf } from "./sidebar";
+import { type Item, type Lists, VIEW, type View, byUse, heldAs, isAgent, itemOf, listsOf, nameOf, rootOf } from "./sidebar";
+import { Manage } from "./manage";
+import { Start } from "./start";
 import { Store } from "./store";
 
 /**
@@ -14,16 +19,19 @@ import { Store } from "./store";
 export interface Own {
   roots: string[];
   sessions: string[];
-  /** Whether sessions of a terminal are listed too, in these workspaces. */
-  showsTerminal: boolean;
   closed: string[];
+  /** How the sidebar is grouped, ordered, and filtered. */
+  view?: Partial<View>;
+  /** The folder that the last new project went into. */
+  projects?: string;
 }
 
-export const ownLists = (own: Own, row: Servo.SessionRow) =>
-  own.roots.includes(rootOf(row)) && (own.showsTerminal || own.sessions.includes(row.id));
+export const ownLists = (own: Own, row: Servo.SessionRow, showsTerminal: boolean) =>
+  own.roots.includes(rootOf(row)) &&
+  (showsTerminal || own.sessions.includes(row.id) || row.source === "automation");
 
 /** The workspaces, with what Servo knows of them. */
-export const ownSpaces = (own: Own, known: Servo.Workspace[]): Servo.Workspace[] =>
+export const ownSpaces = (own: Pick<Own, "roots">, known: Servo.Workspace[]): Servo.Workspace[] =>
   own.roots.map((root) => known.find((it) => it.root === root) ?? { name: nameOf(root), root });
 
 const draftOfNew = (root: string) => `new:${root}`;
@@ -33,16 +41,31 @@ const MOST_KEPT = 6;
 /** All that the app knows: the sessions there are, and those it has open. */
 export class Desk extends Store implements Listener {
   readonly server: Server;
-  lists: Lists = { waiting: [], groups: [] };
+  readonly notices: Notices;
+  /** What the owner does with sessions beside working in them. */
+  readonly manage: Manage;
+  /** The browser of the app, where it has one. */
+  readonly views: Views | null;
+  lists: Lists = { waiting: [], pinned: [], groups: [], sections: [] };
+  /** Whether what the app kept is read. */
+  isRead = false;
   isListed = false;
   problem: Problem | null = null;
-  own: Own = { roots: [], sessions: [], showsTerminal: false, closed: [] };
+  /** What the owner is asked before they can work, while they are asked it. */
+  first: Start | null = null;
+  /** Hears which project the first start ended in. */
+  settled: (root: string) => void = () => {};
+  own: Own = { roots: [], sessions: [], closed: [] };
+  /** Whether sessions of a terminal are listed too, as the settings say. */
+  showsTerminal = false;
 
   private rows = new Map<string, Servo.SessionRow>();
   private workspaces: Servo.Workspace[] = [];
   private seen = new Map<string, number>();
   private whole = new Set<string>();
   private drafts: Record<string, string> = {};
+  /** What the owner typed into files of a project and did not save. */
+  readonly edits = new Edits(() => this.server, () => this.keep("edits"));
   private saving = new Map<StoreFile, ReturnType<typeof setTimeout>>();
   private regrouping: ReturnType<typeof setTimeout> | null = null;
   private listing = 0;
@@ -50,6 +73,7 @@ export class Desk extends Store implements Listener {
   private detail: Detail = { commands: "command", folds: true };
   private conversations = new Map<string, Conversation>();
   private fresh = new Map<string, Conversation>();
+  private commands = new Map<string, Servo.SlashState[]>();
   /** The conversation that was shown last is at the end. */
   private recent: Conversation[] = [];
 
@@ -57,6 +81,9 @@ export class Desk extends Store implements Listener {
     super();
     this.server = new Server(host);
     this.server.listener = this;
+    this.notices = new Notices(this, host);
+    this.manage = new Manage(this);
+    this.views = host.chromium ? new Views(host.chromium, () => this.server) : null;
   }
 
   async start() {
@@ -68,16 +95,64 @@ export class Desk extends Store implements Listener {
       }
     };
     this.drafts = await read("drafts", {});
+    this.edits.load(await read("edits", {}));
     this.own = await read("workspaces", this.own);
+    this.showsTerminal = (await this.host.look((it) => this.withTerminal(!!it.terminal))).terminal ?? false;
+    this.asksFirst();
+    void this.notices.start();
     await this.server.start();
   }
 
   async leave() {
-    await Promise.all([...this.saving.keys()].map((file) => this.save(file)));
+    this.notices.leave();
+    await this.edits.save();
+    await this.saveAll();
     await this.server.leave();
+    // A message that was not sent comes back as a draft meanwhile.
+    await this.saveAll();
+  }
+
+  // The first start
+
+  /** Without any workspace there is nothing to show, so the owner chooses one. */
+  private asksFirst() {
+    if (!this.own.roots.length) this.first ??= new Start(this);
+    this.isRead = true;
+    this.changed();
+  }
+
+  /** Whether a model was looked for since the app started. The owner can leave the question. */
+  private hasLooked = false;
+  /** With workspaces and no model, such as after the config was cleared, only the model is set up. */
+  private async asksModel() {
+    if (this.hasLooked) return;
+    const found = await this.server.ask("providers.list", {}).catch(() => null);
+    if (!found || this.hasLooked) return;
+    this.hasLooked = true;
+    if (!found.needs_setup) return;
+    this.first ??= new Start(this, "model");
+    this.changed();
+  }
+
+  /** Set up a provider for a session that needs one. */
+  setUp(from: Conversation) {
+    this.first ??= new Start(this, from);
+    this.changed();
+  }
+
+  /** The setup is over: with the project at `root`, or for a session that waited, or it was left. */
+  hasSetUp(root: string | null, from: Conversation | null) {
+    this.first = null;
+    if (root) this.settled(root);
+    this.changed();
+    if (from?.stage.is === "needs") from.again();
   }
 
   // What the app keeps
+
+  private saveAll() {
+    return Promise.all([...this.saving.keys()].map((file) => this.save(file)));
+  }
 
   private keep(file: StoreFile) {
     if (!this.saving.has(file)) this.saving.set(file, setTimeout(() => void this.save(file), 300));
@@ -86,7 +161,7 @@ export class Desk extends Store implements Listener {
   private async save(file: StoreFile) {
     clearTimeout(this.saving.get(file));
     this.saving.delete(file);
-    await this.host.write(file, JSON.stringify(file === "drafts" ? this.drafts : this.own));
+    await this.host.write(file, JSON.stringify(file === "drafts" ? this.drafts : file === "edits" ? this.edits.unsaved : this.own));
   }
 
   draftOf = (key: string) => this.drafts[key] ?? "";
@@ -107,7 +182,10 @@ export class Desk extends Store implements Listener {
   // Listing
 
   isReady() {
-    if (this.server.state.is === "ready") setHome(this.server.state.welcome.home);
+    if (this.server.state.is === "ready") setHome(this.server.state.welcome.user_home ?? "");
+    this.notices.takeOver();
+    // The owner chose these before. Servo only knows those that a session worked in.
+    for (const path of this.own.roots) this.server.call("folders.open", { path }, () => {});
     void this.list();
     this.readSettings();
     for (const it of this.recent) {
@@ -134,11 +212,23 @@ export class Desk extends Store implements Listener {
     });
   }
 
+  /** The owner changed Servo's settings here, so what is open takes them over, after its turn if it works. */
+  takeSettings() {
+    this.readSettings();
+    for (const one of this.recent)
+      if (one.handle) this.server.callIn(one.handle, "apply", {}, () => {});
+    this.changes += 1;
+    this.changed();
+  }
+  /** Counts how often the settings changed, for what was read from them. */
+  changes = 0;
+
   private async list() {
     const mine = (this.listing += 1);
     try {
       const spaces = this.server.ask("workspaces.list", {});
       spaces.catch(() => {});
+      const model = this.asksModel();
       const running = (await this.server.ask("sessions.watch", {})).sessions;
       const all = new Map<string, Servo.SessionRow>();
       let after: string | null = null;
@@ -155,12 +245,20 @@ export class Desk extends Store implements Listener {
       } while (after !== null);
       const { workspaces } = await spaces;
       if (mine !== this.listing) return;
+      // No session is shown first and then the question, unless the answer takes long.
+      await Promise.race([model, new Promise((done) => setTimeout(done, 500))]);
+      if (mine !== this.listing) return;
+      // The archived ones are listed apart, when the owner wants to see them.
+      for (const row of this.rows.values()) if (row.archived && !all.has(row.id)) all.set(row.id, row);
       this.rows = all;
       for (const row of running) this.put(row);
+      // One may have been named while it was read.
+      for (const it of this.conversations.values()) if (it.handle && it.title) this.marksTitle(it);
       this.workspaces = workspaces;
       this.problem = null;
       this.isListed = true;
       this.regroup();
+      if (this.view.archived) void this.listArchived();
     } catch (error) {
       const problem = Problem.of(error);
       if (problem.code === "gone" || mine !== this.listing) return;
@@ -169,13 +267,35 @@ export class Desk extends Store implements Listener {
     }
   }
 
+  private async listArchived() {
+    const all = new Map<string, Servo.SessionRow>();
+    let after: string | null = null;
+    try {
+      do {
+        const page: Servo.SessionList = await this.server.ask("sessions.list", { after, archived: true });
+        for (const row of page.sessions) all.set(row.id, row);
+        after = page.more ? (page.sessions.at(-1)?.id ?? null) : null;
+      } while (after !== null);
+    } catch {
+      // They are listed again with the others.
+      return;
+    }
+    for (const row of [...this.rows.values()]) if (row.archived && !all.has(row.id)) this.rows.delete(row.id);
+    for (const [id, row] of all) if (!this.rows.get(id)?.running) this.rows.set(id, row);
+    this.regroup();
+  }
+
   /** Whether the row is known. One that is not has to be listed. */
   private put(running: Servo.RunningRow): boolean {
     const row = this.rows.get(running.id);
     if (!row) return false;
+    // An open session says its new name about a second before the list has it.
+    const open = this.conversations.get(running.id);
     this.rows.set(running.id, {
-      ...row, running: running.running, title: running.title ?? row.title ?? null, cwd: running.cwd,
+      ...row, running: running.running, title: (open?.handle ? open.title : null) ?? running.title ?? row.title ?? null, cwd: running.cwd,
       root: running.root ?? row.root ?? null,
+      // Going on in one brings it back, and what it came to before is no news any more.
+      archived: false, ended: null,
     });
     return true;
   }
@@ -188,17 +308,31 @@ export class Desk extends Store implements Listener {
       // It was used until now.
       const since = row.running?.since ?? "";
       const updated_at = row.updated_at > since ? row.updated_at : since;
-      this.rows.set(id, { ...row, updated_at, running: null });
+      // What it came to is told until the owner has seen it.
+      const event = row.running?.event;
+      const isSeen = !event || Date.parse(event.at) <= (this.seen.get(id) ?? -Infinity) || this.isShown(id);
+      this.rows.set(id, { ...row, updated_at, running: null, ended: isSeen ? null : event });
     }
     if (isAllKnown) this.regroupSoon();
     else void this.list();
     for (const row of change.changed) {
       const shown = this.conversations.get(row.id);
       if (!shown) continue;
-      if (row.title) shown.named(row.title);
+      if (row.title && !(shown.handle && shown.title)) shown.named(row.title);
       // It was started elsewhere, such as in a terminal.
       if (shown.viewers > 0 && shown.stage.is === "stored") shown.look();
     }
+  }
+
+  /** An open session has another name. */
+  named(it: Conversation) {
+    if (this.marksTitle(it)) this.regroup();
+  }
+  private marksTitle(it: Conversation): boolean {
+    const row = it.session && this.rows.get(it.session);
+    if (!row || row.title === it.title) return false;
+    this.rows.set(row.id, { ...row, title: it.title });
+    return true;
   }
 
   private regroupSoon() {
@@ -208,18 +342,102 @@ export class Desk extends Store implements Listener {
   private regroup() {
     if (this.regrouping) clearTimeout(this.regrouping);
     this.regrouping = null;
-    const inView = new Set<string>();
-    for (const [id, it] of this.conversations) if (it.viewers > 0) inView.add(id);
     const next = listsOf(
-      [...this.rows.values()].filter((row) => ownLists(this.own, row)),
+      [...this.rows.values()].filter(this.isOwn),
       ownSpaces(this.own, this.workspaces),
       {
-        seen: this.seen, inView, whole: this.whole,
+        ...this.known, view: this.view, whole: this.whole,
         held: this.holds ? new Set(this.lists.waiting.map((it) => it.id)) : undefined,
       },
     );
     this.lists = this.holds ? heldAs(next, this.lists) : next;
     this.changed();
+    this.notices.look();
+  }
+
+  private get known() {
+    const inView = new Set([...this.conversations.keys()].filter(this.isShown));
+    return { seen: this.seen, inView, own: new Set(this.own.sessions) };
+  }
+
+  /** How the sidebar is. */
+  get view(): View {
+    return { ...VIEW, ...this.own.view };
+  }
+  arrange(change: Partial<View>) {
+    this.owns({ view: { ...this.own.view, ...change } });
+    if (change.archived) void this.listArchived();
+  }
+
+  /** Every session that the app shows, the latest first, whatever the sidebar is filtered by. */
+  items(): Item[] {
+    const { known, view } = this;
+    return [...this.rows.values()]
+      .filter((row) => !isAgent(row) && this.isOwn(row) && (!row.archived || view.archived))
+      .map((row) => itemOf(row, known)).sort(byUse);
+  }
+  item(id: string): Item | null {
+    const row = this.rows.get(id);
+    return row ? itemOf(row, this.known) : null;
+  }
+  row = (id: string) => this.rows.get(id);
+  /** The branches there are to filter by. */
+  get branches(): string[] {
+    return [...new Set(this.items().flatMap((it) => it.branch ?? []))].sort((a, b) => a.localeCompare(b));
+  }
+
+  /** Say what is different about a session before Servo lists it again. */
+  marks(id: string, change: Partial<Servo.SessionRow>) {
+    if (typeof change.title === "string") this.conversations.get(id)?.named(change.title);
+    const row = this.rows.get(id);
+    if (!row) return;
+    this.rows.set(id, { ...row, ...change });
+    this.regroup();
+  }
+  /** It is deleted. */
+  drops(id: string) {
+    this.rows.delete(id);
+    const it = this.conversations.get(id);
+    it?.browser?.end();
+    this.conversations.delete(id);
+    this.recent = this.recent.filter((one) => one !== it);
+    this.keepDraft(id, "");
+    if (this.own.sessions.includes(id)) this.owns({ sessions: this.own.sessions.filter((one) => one !== id) });
+    else this.regroup();
+  }
+  /** The owner has seen what it came to. */
+  read(id: string) {
+    this.seen.set(id, Date.now());
+    const row = this.rows.get(id);
+    if (row?.ended) this.rows.set(id, { ...row, ended: null });
+    this.server.call("sessions.seen", { id }, () => {});
+    this.regroupSoon();
+  }
+  /** The conversation of the session, if it is open here. */
+  openHere = (id: string) => {
+    const it = this.conversations.get(id);
+    return it?.handle ? it : null;
+  };
+
+  /** What the owner calls a workspace, and how it looks. */
+  space = (root: string): Servo.Workspace =>
+    this.workspaces.find((it) => it.root === root) ?? { name: nameOf(root), root };
+  /** Change that. An empty text is what it is by itself. */
+  async dress(root: string, change: { name?: string; icon?: string; color?: string }) {
+    const before = this.workspaces;
+    const now = this.space(root);
+    const next = {
+      ...now, ...change, name: change.name === undefined ? now.name : change.name.trim() || nameOf(root),
+    };
+    this.workspaces = [...before.filter((it) => it.root !== root), next];
+    this.regroup();
+    try {
+      await this.server.ask("workspaces.set", { root, ...change });
+    } catch (error) {
+      this.workspaces = before;
+      this.regroup();
+      throw error;
+    }
   }
 
   /** While the pointer is over the sidebar, nothing in it moves. */
@@ -243,12 +461,32 @@ export class Desk extends Store implements Listener {
     });
   }
 
-  toggleTerminal() {
-    this.owns({ showsTerminal: !this.own.showsTerminal });
+  private withTerminal(shows: boolean) {
+    if (shows === this.showsTerminal) return;
+    this.showsTerminal = shows;
+    this.regroup();
   }
 
+  get all() {
+    return [...this.rows.values()];
+  }
+  isOwn = (row: Servo.SessionRow) => ownLists(this.own, row, this.showsTerminal);
+  /** Whether this window shows the session. */
+  isShown = (id: string) => (this.conversations.get(id)?.viewers ?? 0) > 0;
+  /** Whether the app counts as one of those that have the session open. */
+  hasOpen = (id: string) => this.conversations.get(id)?.handle != null;
+  leftAt = (id: string) => this.conversations.get(id)?.leftAt ?? -Infinity;
+
   isRunning = (id: string) => this.rows.get(id)?.running != null;
-  nameOf = (root: string) => this.workspaces.find((it) => it.root === root)?.name ?? nameOf(root);
+  nameOf = (root: string) => this.space(root).name;
+
+  /** Fold every workspace, or open them all when none is open. */
+  toggleAll() {
+    this.owns({ closed: this.areClosed ? [] : [...this.own.roots] });
+  }
+  get areClosed() {
+    return this.own.roots.every((root) => !this.isOpen(root));
+  }
 
   /** Take a folder that the owner chose. It gives back the project it belongs to. */
   async add(folder: string): Promise<string> {
@@ -257,9 +495,15 @@ export class Desk extends Store implements Listener {
     return root;
   }
 
+  /** The next new project goes into the same folder. */
+  keepsProjectsIn(folder: string) {
+    this.owns({ projects: folder });
+  }
+
   /** Take a workspace out of the sidebar. Nothing of it is deleted. */
   remove(root: string) {
     this.owns({ roots: this.own.roots.filter((it) => it !== root) });
+    this.asksFirst();
   }
 
   /** The session goes on here, so it is the app's from now on, wherever it was started. */
@@ -280,6 +524,32 @@ export class Desk extends Store implements Listener {
     const it = Conversation.stored(row, this);
     this.conversations.set(id, it);
     return it;
+  }
+
+  /** Do what a command does in the app itself, or have Servo run it. The window sets this. */
+  runs = (at: Conversation, name: string, args: string) => void at.slash.run(name, args);
+  /** Show the session that `at` goes on in. */
+  shown: (next: Conversation, at: Conversation) => void = () => {};
+
+  /** The session that a command changes to, once it is open. */
+  async switches(at: Conversation, to: Servo.SwitchTo): Promise<Conversation> {
+    let next: Conversation | null | undefined;
+    if (to.type === "stored") {
+      const find = () => [...this.rows.keys()].find((id) => id.startsWith(to.id));
+      if (!find()) await this.list();
+      const id = find();
+      next = id ? this.conversation(id) : null;
+    } else {
+      const cwd = to.cwd ?? at.cwd;
+      const { root } = cwd === at.cwd ? at : await this.server.ask("folders.open", { path: cwd });
+      next = Conversation.begun(root, cwd, to.worktree ?? null, this);
+    }
+    if (!next) throw new Problem("That session is not there any more");
+    await next.open();
+    if (next.session) this.takes(next.session);
+    this.shown(next, at);
+    void this.list();
+    return next;
   }
 
   /** The session that is being written for the project at `root`. */
@@ -304,7 +574,7 @@ export class Desk extends Store implements Listener {
     this.sees(it);
     it.closeIfIdle();
     const left = this.recent.filter(
-      (one) => one.viewers === 0 && one.stage.is !== "open" && one.stage.is !== "opening",
+      (one) => one.viewers === 0 && one.stage.is !== "open" && one.stage.is !== "opening" && !one.holdsFiles && !one.browser?.leaves.length,
     );
     for (const old of left.slice(0, -MOST_KEPT)) {
       this.recent = this.recent.filter((one) => one !== old);
@@ -314,8 +584,29 @@ export class Desk extends Store implements Listener {
 
   private sees(it: Conversation) {
     if (!it.session) return;
+    if (this.rows.get(it.session)?.ended) return this.read(it.session);
     this.seen.set(it.session, Date.now());
     this.regroupSoon();
+    this.tellsWhoIsSeen();
+  }
+
+  /** Tell each open session whether the owner has it in view, which decides if they are to be told of it. */
+  tellsWhoIsSeen() {
+    for (const [id, it] of this.conversations) it.isInView(this.notices.sees(id));
+  }
+
+  /** Do something in a session that the owner is not in front of. */
+  async within<T>(id: string, run: (handle: string) => Promise<T>): Promise<T> {
+    const open = this.conversations.get(id)?.handle;
+    if (open) return run(open);
+    const opening = await this.server.ask("sessions.open", { id, as: "preview" });
+    if (!("opened" in opening)) throw new Problem("Open the session first");
+    const { handle } = opening.opened;
+    try {
+      return await run(handle);
+    } finally {
+      this.server.call("sessions.close", { handle }, () => {});
+    }
   }
 
   opened(it: Conversation, id: string) {
@@ -334,11 +625,25 @@ export class Desk extends Store implements Listener {
     if (from && this.own.sessions.includes(from)) this.takes(to);
   }
 
-  draftKey = (it: Conversation) => it.session ?? draftOfNew(it.root);
+  /** What can be run in it. Before it is open, that is what its project had last. */
+  commandsFor = (it: Conversation) => it.commands ?? this.commands.get(it.root) ?? null;
+  learns(root: string, commands: Servo.SlashState[]) {
+    this.commands.set(root, commands);
+  }
+
+  draftKey = (it: Conversation): string =>
+    it.inside ? `${this.draftKey(it.inside.of)}/${it.inside.id}` : (it.session ?? draftOfNew(it.root));
+
+  private as = (handle: string) => [...this.conversations.values()].find((it) => it.handle === handle);
+
+  asked(method: string, params: unknown, answer: (reply: object | Problem) => void): boolean {
+    if (!method.startsWith("session.")) return false;
+    const { handle, params: asked } = params as Servo.InSession<unknown>;
+    return this.as(handle)?.asked(method.slice("session.".length), asked, answer) ?? false;
+  }
 
   told(method: string, params: unknown) {
-    const as = (handle: string) =>
-      [...this.conversations.values()].find((it) => it.handle === handle);
+    const { as } = this;
     if (method.startsWith("session.")) {
       const { handle, params: said } = params as Servo.InSession<unknown>;
       return as(handle)?.told(method.slice("session.".length), said);
@@ -359,6 +664,13 @@ export class Desk extends Store implements Listener {
           this.workspaces = it.workspaces;
           this.regroup();
         });
+      case "files.changed": {
+        for (const it of this.recent) it.files.hears(params as Servo.FilesChanged);
+        return;
+      }
+      case "browser.refused":
+        for (const it of this.conversations.values()) it.browser?.wasRefused(params as Servo.BrowserRefused);
+        return;
       // The app asks for none of the others yet.
       default:
     }
@@ -373,7 +685,7 @@ export class Desk extends Store implements Listener {
         const now = row.running;
         if (!now || now.state === "idle") return false;
         const isOpenHere = this.conversations.get(row.id)?.handle != null;
-        return (isOpenHere || ownLists(this.own, row)) && now.surfaces <= (isOpenHere ? 1 : 0);
+        return (isOpenHere || this.isOwn(row)) && now.surfaces <= (isOpenHere ? 1 : 0);
       })
       .map((row) => ({ id: row.id, name: row.title ?? "New session" }))
       .sort((a, b) => a.name.localeCompare(b.name));

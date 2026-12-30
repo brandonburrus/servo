@@ -5,10 +5,17 @@
 @font-face{font-family:Geist;font-weight:600;font-style:italic;src:url(/fonts/Geist-SemiBoldItalic.ttf)}
 @font-face{font-family:Geist;font-weight:650;src:url(/fonts/Geist-Strong.ttf)}
 @font-face{font-family:Geist;font-weight:650;font-style:italic;src:url(/fonts/Geist-StrongItalic.ttf)}
+/* Without an italic of its own, so that a letter keeps its width when the message field leans it. */
+@font-face{font-family:"Geist Upright";font-weight:400;src:url(/fonts/Geist-Regular.ttf)}
+@font-face{font-family:"Geist Upright";font-weight:650;src:url(/fonts/Geist-Strong.ttf)}
 @font-face{font-family:"JetBrains Mono";font-weight:400;src:url(/fonts/JetBrainsMono-Regular.ttf)}
 @font-face{font-family:"JetBrains Mono";font-weight:400;font-style:italic;src:url(/fonts/JetBrainsMono-Italic.ttf)}
 @font-face{font-family:"JetBrains Mono";font-weight:600;src:url(/fonts/JetBrainsMono-SemiBold.ttf)}
 @font-face{font-family:"JetBrains Mono";font-weight:600;font-style:italic;src:url(/fonts/JetBrainsMono-SemiBoldItalic.ttf)}
+
+/* Corners have one center: the outer radius is the inner one and the gap between them. macOS rounds a window
+   with a toolbar by 26 at any zoom, and the shell gives it an empty one. The panels are 8 inside it, and what fills them another 8. */
+.sv{--win:calc(26px/var(--zoom));--corner:calc(var(--win) - 8px);--inner:max(4px,calc(var(--corner) - 8px))}
 
 /* What the canvas leaves open. Both are read by the page, so they change in one place. */
 :root{--row:30px;--think:16px;--think-line:26px}
@@ -20,9 +27,9 @@ html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-be
 .solid>.win>.base{--ba:1}
 .col>*,.ask,.notice{user-select:text;-webkit-user-select:text}
 .col button,.ask button{user-select:none;-webkit-user-select:none}
-.thk{font-size:var(--think);line-height:var(--think-line)}
+.thk{font-size:calc(var(--think)*var(--tz,1));line-height:calc(var(--think-line)*var(--tz,1))}
 /* The icon was placed for a line of 20. */
-:has(+.thw){transform:translateY(calc((var(--think-line) - 20px) / 2))}
+:has(+.thw){transform:translateY(calc((var(--think-line)*var(--tz,1) - 20px) / 2))}
 .gone{opacity:.6}
 .kid.on{flex-direction:column;gap:6px}
 .kidb{display:flex!important;align-items:flex-start;gap:8px;width:100%;font-size:13px!important;line-height:20px!important;color:var(--dim)!important}
@@ -35,8 +42,11 @@ html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-be
 .out b{display:block;font:12.5px/20px var(--code);color:var(--ink);padding-left:16px;text-indent:-16px}
 .out b+span{display:block;margin-top:6px}
 .line1{display:block;margin:3px 0 0 42px;color:var(--dim)}
-.notice{display:flex;align-items:flex-start;gap:9px;margin:0 0 8px;padding:10px 8px 10px 14px;border-radius:14px;background:var(--paper);line-height:20px}
-.notice svg{margin-top:3px;color:var(--need);flex:none}
+.notice{display:flex;align-items:flex-start;gap:9px;margin:0 0 8px;padding:10px 8px 10px 14px;border-radius:14px;line-height:20px}
+/* What stands over the conversation lets nothing of it through. */
+.glass:is(.toend,.agents,.ask){background:linear-gradient(180deg,var(--g1),var(--g2)),var(--sheet)}
+.notice,.saidl,.waits{background:linear-gradient(var(--paper),var(--paper)),var(--sheet);box-shadow:inset 0 0 0 .75px var(--hair)}
+.notice>svg{margin-top:2px;color:var(--need);flex:none}
 .notice .tx{margin:-4px 0}
 .page{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:30px;text-align:center}
 .page h2{margin:0;font-size:20px;line-height:28px;font-weight:600}
@@ -61,15 +71,165 @@ header>.narrow{display:none!important}
 @media (max-width:760px){header>.narrow{display:flex!important}}
 .mcard.up.down{top:0;bottom:auto}
 .told{flex:1;min-width:0;display:grid;grid-template-columns:auto 1fr;gap:0 7px;overflow-wrap:anywhere}.told b{font-weight:600}.told .hint{color:var(--dim)}
-.opts{padding:6px;max-height:min(60vh,520px,var(--room));overflow-y:auto;border-radius:16px}
+.opts{box-sizing:border-box;padding:6px;max-height:min(60vh,520px,var(--room));overflow-y:auto;border-radius:16px}
 /* HTML that a reply may have. */
 .mdin2{display:flex;flex-direction:column;gap:.6em;min-width:0}
 .md :is(sub,sup){font-size:.75em;line-height:0}
 .md kbd{padding:.1em .42em;border-radius:5px;background:var(--fill2);box-shadow:inset 0 -1px 0 var(--rim),inset 0 0 0 .75px var(--rim);font:.82em var(--code)}
 .md mark{color:inherit}.md :is(ins,u){text-decoration:underline;text-underline-offset:2px}
+.md img{max-width:100%;vertical-align:middle}
 .md details{border-radius:12px;box-shadow:inset 0 0 0 1px var(--hair);padding:7px 14px}
 .md summary{display:flex;align-items:baseline;gap:8px;list-style:none;font-weight:600;cursor:pointer}.md summary::-webkit-details-marker{display:none}
 .md details[open]>summary{margin-bottom:.5em}.md details[open]>summary>.chev{transform:rotate(90deg)}
 .md :is(ul,ol){margin:0;padding-left:24px}.md dl{margin:0}.md dt{font-weight:600}.md dd{margin:0 0 .4em 22px}
 .md :is(td,th).center{text-align:center}.md caption{padding:6px;color:var(--dim)}
 .fnotes{display:flex;flex-direction:column;gap:4px;margin-top:18px;padding-top:12px;border-top:1px solid var(--hair);font-size:.84em;line-height:1.55;color:var(--dim)}.fnotes .mdin2{flex:0 1 auto}
+/* The settings are a window of their own, which macOS draws the edge of. */
+.setw.whole{position:absolute;inset:0;display:flex;background:none;animation:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
+.setw .row.pg:hover:not(.on){background:var(--hov)}
+.sets{flex:1;min-height:0;overflow:auto;padding:4px 26px 26px;display:flex;flex-direction:column;gap:22px}
+.sets h3{margin:0 14px;font-size:13px;font-weight:600}
+.sets section{display:flex;flex-direction:column;gap:8px}
+.srow .lb{display:block;font-size:14px;line-height:20px;overflow-wrap:anywhere}
+.srow .lb.cd{font:13px/20px var(--code);font-variant-ligatures:none}
+.srow .hp{display:block;font-size:12px;line-height:17px;color:var(--dim);text-wrap:pretty}
+.srow .bd{color:var(--bad)}
+.srow :is(.sw2,.sg,.ch,input):disabled{opacity:.5}
+.setw .srow .ch.lt{display:flex;align-items:center;gap:6px;max-width:260px}
+.setw .srow .ib{margin-right:-6px;color:var(--dim)}.setw .srow .ib:hover{color:var(--ink)}
+.fmenu{position:fixed;border-radius:16px;box-sizing:border-box}
+.fmenu .opts{border-radius:16px}
+.setw .srow .fld{font-variant-ligatures:none;flex:0 1 240px;width:auto!important}
+.srow.adds{flex-wrap:wrap;gap:8px}.srow.adds .fld{flex:1 1 160px}
+.sets .none{margin:40px auto;color:var(--dim)}
+/* The first start, as the design's `desk.css` has it. */
+.sv{--card:rgba(255,255,255,.06)}.sv.light{--card:rgba(255,255,255,.6)}
+.setup{flex:1;min-width:0;overflow-y:auto;scrollbar-width:none;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:max(var(--strip) - 4px,30px) minmax(max-content,1fr) max-content}
+.steps{display:flex;align-items:center;gap:7px;font-size:14px;line-height:20px;height:max(var(--strip) - 4px,30px);padding:0 20px 0 26px}.steps button:disabled{opacity:1}
+.steps [aria-current]{color:var(--ink)!important;font-weight:600!important}
+.big1{margin:0;font-size:28px;line-height:36px;font-weight:700;letter-spacing:-.01em;text-wrap:balance}.lead{margin:10px 0 0;font-size:15px;line-height:23px;color:var(--dim);text-wrap:balance}
+.pick1{display:flex!important;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 14px!important;box-sizing:border-box;border-radius:14px;background:var(--card)!important;text-align:left;transition:background-color calc(var(--t)*90ms) linear}.pick1:hover{background:var(--hov)!important}.pick1.on{box-shadow:inset 0 0 0 2px var(--accent)}
+.pick1:disabled{opacity:.55}
+.p1{display:block;font-size:14px;font-weight:600;line-height:20px}.p2{display:block;font-size:12px;line-height:18px;color:var(--dim)}.found{color:var(--ok)}
+.rad1{width:16px;height:16px;box-sizing:border-box;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--dim);flex:none}.rad1.on{box-shadow:inset 0 0 0 5px var(--accent)}
+.next1{padding:0 0 26px;text-align:center;color:var(--dim);display:flex;justify-content:center;gap:8px;align-items:center;min-height:20px}
+.sv input.well.in1{height:38px;width:100%;box-sizing:border-box;border:0;border-radius:12px;padding:0 14px;font:inherit;color:inherit}
+.sv input.well.in1[type]:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.says{display:flex;align-items:flex-start;gap:8px;margin:14px 2px 0;line-height:20px;color:var(--dim)}.says>svg,.says>.dot{margin-top:3px}
+.ch.lg{height:34px;font-size:13px!important;padding:0 20px!important}.ch.go:disabled{opacity:.45}
+.foot1{display:flex;align-items:center;gap:8px;margin-top:20px;color:var(--dim)}.foot1>:first-child{flex:1}.foot1 .ch:not(.go){color:var(--ink)}
+.chkh{margin:0;font-size:12.5px;line-height:18px;font-weight:600;color:var(--dim)}.chkr+.chkr{border-top:1px solid var(--hair)}
+.sv .chkb{display:flex;align-items:center;gap:12px;width:100%;min-height:58px;padding:8px 0;box-sizing:border-box;text-align:left}
+.chk1{display:flex;align-items:baseline;gap:9px;font-size:14px;line-height:20px;font-weight:600}.chk3{font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.rec{font-size:12px;font-weight:500;color:var(--ok)}
+.jv{padding:0 0 14px 28px;display:flex;flex-direction:column;gap:12px}.jv p{margin:0;font-size:13px;line-height:20px;color:var(--dim);text-wrap:pretty}.jv b{font-weight:600;color:var(--ink)}
+.mlist{max-height:min(46vh,420px);overflow-y:auto}
+.quit.fix{width:440px}.quit .says{margin:12px 2px 0}
+.card2 button.srow{width:100%}
+/* A few icons of files can't be seen on a light ground, and have another one there. */
+.sv.light .in-dark,.sv:not(.light) .in-light{display:none}
+/* The lines of a file. Each side of a change scrolls by itself, and both go together. */
+.half{flex:1;min-width:0;overflow-x:auto;overflow-y:hidden}.half.after{border-left:1px solid var(--hair)}
+.ln.gap{color:var(--dim);cursor:default;background:var(--well)}.ln.gap .n{cursor:default}.ln.gap .n:hover{color:var(--dim)}
+.ln.gap.more{width:100%;box-sizing:border-box;height:21px;border-radius:0;text-align:left;cursor:pointer;background:color-mix(in srgb,var(--c2) 13%,transparent)}.ln.gap.more:hover,.ln.gap.more:focus-visible{color:var(--ink);background:color-mix(in srgb,var(--c2) 22%,transparent)}
+.unfl{position:sticky;left:0;display:flex;min-width:0;max-width:100%}.unfl .n{display:flex!important;align-items:center;justify-content:flex-end;cursor:pointer!important;color:inherit!important}.unfl>*{white-space:nowrap}.unfl>:not(.fn){flex:none}.unfl .fn{min-width:0;margin-left:1.5em;opacity:.75}
+.ln.lack{height:21px;background:var(--well);opacity:.6;cursor:default}
+.ln .n{height:21px;padding:0;user-select:none;-webkit-user-select:none}
+.ln{-webkit-user-select:none}.ln.s{box-shadow:none}
+span.tx.why:hover{background:none}
+.panel.wide{z-index:3}
+/* The bar beside a selection. The box around it is where the bar may be while the selection scrolls. */
+.ln .sl{background:var(--sel)}::highlight(picked){background-color:var(--sel)}.doc:has(>.beside-pick) .bk ::selection{background:none}
+.doc .bk{user-select:text;-webkit-user-select:text;cursor:auto}.doc .bk :is(button,.mk,.cbh){user-select:none;-webkit-user-select:none}
+.beside-pick{position:absolute;right:0;z-index:3;display:flex;align-items:flex-end;pointer-events:none}.beside-pick.over{align-items:flex-start}
+.beside-pick>.selbar{position:sticky;bottom:5px;left:auto;margin:5px 8px;max-width:calc(100% - 16px);box-sizing:border-box;pointer-events:auto}.beside-pick.over>.selbar{bottom:auto;top:5px}
+.selbar :is(.ch,.tx){flex:none;white-space:nowrap}.stx{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.selbar input{height:26px;background:none;border:0;outline:none;color:inherit;font-family:inherit}
+.ch:disabled{opacity:.5;pointer-events:none}
+/* The menu of the branch button. */
+.fldb{display:flex;align-items:center;gap:7px;height:28px;padding:0 9px;margin:0 0 6px;border-radius:10px;color:var(--dim)}
+.fldb input,.sv input.bare{flex:1;min-width:0;height:26px;padding:0;background:none;border:0;outline:none;color:var(--ink);font:inherit}
+.br:disabled{opacity:.7}.row.nd:disabled{cursor:default}
+/* A part of the way is always laid out as a row, which would keep it when there is no room. */
+@container (max-width:520px){main .crumb.hide-s{display:none!important}}
+/* Each folder stands further in than the one around it. The design's own rule for these rows would undo that. */
+.row.nd{padding-left:calc(4px + var(--depth,0)*16px)!important}
+.drophere{position:absolute;left:50%;bottom:calc(100% + 12px);transform:translateX(-50%);display:flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:16px;font-size:13px;white-space:nowrap;z-index:4;pointer-events:none;visibility:hidden;opacity:0}
+.drophere[data-on]{visibility:visible;opacity:1;transition:opacity calc(var(--t)*90ms) linear}
+/* The window itself never scrolls, also not to bring what gets the keyboard into view: the shut panel stands beside it. */
+.sv,.win>.in{overflow:clip!important}
+/* The themes, each as a small window in its own colors. */
+.themes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:14px!important}
+.theme{display:flex;flex-direction:column;align-items:center;gap:9px;border-radius:12px;font-size:13px;line-height:18px;color:var(--dim)}
+.shot1{position:relative;width:100%;height:112px;border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px var(--hair)}.theme:hover .shot1{box-shadow:0 0 0 1px var(--fill2)}
+.theme.on{color:var(--ink);font-weight:600}.theme.on .shot1{box-shadow:0 0 0 2px var(--base2),0 0 0 4px var(--accent)}
+.shot1 .half2{position:absolute;inset:0;clip-path:polygon(0 0,58% 0,42% 100%,0 100%)}
+.sv.tiny{position:absolute;inset:0;height:112px;min-height:0;display:flex;--ba:1;background:var(--base)}
+.tiny i{display:block;border-radius:50%;flex:none}.tiny b{display:block;height:4px;border-radius:2px;background:var(--ink);opacity:.34}
+.tside{height:102px;width:31%;margin:5px 0 5px 5px;padding:7px 6px;box-sizing:border-box;border-radius:5px;background:var(--g1);box-shadow:inset 0 0 0 .5px var(--rim);display:flex;flex-direction:column;gap:3px}
+.tl3{display:flex;gap:2.5px;margin-bottom:5px}.tl3 i{width:4px;height:4px;background:#ff5f57}.tl3 i:nth-child(2){background:#febc2e}.tl3 i:nth-child(3){background:#28c840}
+.trow{display:flex;align-items:center;gap:4px;height:11px;padding:0 4px;border-radius:4px}.trow.on{background:var(--fill)}.trow i{width:4px;height:4px}.trow b{height:3px}
+.tmain{flex:1;min-width:0;box-sizing:border-box;height:112px;padding:12px 12px 8px;display:flex;flex-direction:column;gap:6px}.tiny .tme{align-self:flex-end;flex:none;width:46%;height:13px;border-radius:6.5px;background:var(--msg);opacity:1;margin-bottom:3px}
+.tfield{margin-top:auto;flex:none;height:17px;border-radius:8.5px;display:flex;align-items:center;justify-content:space-between;padding:0 3px 0 8px;background:var(--g1);box-shadow:inset 0 0 0 .5px var(--rim)}.tfield b{width:38%;opacity:.2}.tfield i{width:11px;height:11px;background:var(--accent)}
+/* Long menus */
+.mfind{display:flex;align-items:center;gap:7px;height:30px;margin:8px 8px 0;padding:0 10px;border-radius:10px}.mfind svg{color:var(--dim);flex:none}
+.mfind input{flex:1;min-width:0;width:100%;border:0;outline:0;background:none;color:inherit;font:inherit;font-size:13px}
+.mfind+.opts{max-height:min(60vh,476px,calc(var(--room) - 38px))}.opt.more1{color:var(--dim)}
+/* One row of a menu is lit, by the mouse or by the keys. Models stand in from the logo of their provider. */
+.lit1 .opt:hover{background:none}.lit1 .opt.hov{background:var(--fill)}.lit1 .opt.in{padding-left:32px!important}.opt.more1 svg{width:15px;flex:none}
+.lit1 h3.mh{display:flex;align-items:center;gap:8px;margin:0;padding:8px 9px 5px;font-size:11px;line-height:16px}.lit1 .mh svg{color:var(--ink)}
+/* Numbers and the slider */
+.numb{display:flex;align-items:center;gap:6px}.numb label{display:flex;align-items:center;gap:3px;height:28px;width:112px;padding:0 10px;box-sizing:border-box;border-radius:8px;cursor:text}
+.numb label:focus-within{box-shadow:0 0 0 2px var(--accent)}.numb .wrong,.numb .wrong:focus-within{box-shadow:0 0 0 2px var(--bad)}.numb i{font-style:normal;color:var(--dim)}
+.numb input{flex:1;min-width:0;width:100%;border:0;outline:0;background:none;color:inherit;font:inherit;font-size:13px;text-align:right;font-variant-numeric:tabular-nums}.numb input::placeholder{color:var(--dim)}
+.numb:has(.steps2) label{width:72px}.steps2{display:flex;flex-direction:column;width:20px;height:28px;border-radius:8px;overflow:hidden}
+.steps2 button{flex:1;display:flex;align-items:center;justify-content:center}.steps2 button:hover{background:var(--hov)}.steps2 button:disabled{opacity:.35}
+.slide{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}.slide>span{width:36px;text-align:right}
+.slide input{-webkit-appearance:none;appearance:none;width:190px;height:20px;margin:0;background:none}
+.slide input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--accent) calc(10px + (100% - 20px)*var(--at)),var(--fill2) 0)}
+.slide input::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-8px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.slide input:focus-visible{outline:none}.slide input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 3px var(--accent)}
+/* The sample of the fonts */
+.codes{margin-top:10px;padding:8px 0;border-radius:12px;background:var(--sheet);box-shadow:inset 0 0 0 1px var(--hair);overflow:hidden}.fsm .codes .ln{margin:0;white-space:pre;cursor:default}
+/* Quiet text nears the ink as the window's ground goes away. From its usual ground on it is as drawn. */
+.sv{--fades:calc((1 - min(1,var(--ba)/.45))*70%);--dim:color-mix(in srgb,var(--ink) var(--fades),#aaa6b2)}.sv.light{--dim:color-mix(in srgb,var(--ink) var(--fades),#655f66)}
+/* The window's own buttons don't zoom: they start 26 points from the left, their middle is 30 from the top,
+   and what is beside them starts at 90. So the strip that they are in is 60 points high at any zoom,
+   and what else is in it grows with the zoom only as far as it has room there. */
+.sv{--strip:calc(60px/var(--zoom));--clear:max(90px/var(--zoom) - 8px,12px)}
+.strip>:is(.ib,.cap,.segs,.tx,nav,.br,h2){zoom:min(1,1.125/var(--zoom),(60/var(--zoom) - 16)/32)}
+/* macOS takes the buttons away in full screen, and the shell says so. */
+.full .tls{display:none}.full .sv{--clear:12px}
+.tls{display:flex;flex:none;width:max(90px/var(--zoom) - 38px,0px);height:0;align-items:center;gap:calc(8px/var(--zoom))}
+.tls .tl{flex:none;width:calc(12px/var(--zoom));height:calc(12px/var(--zoom));position:relative;left:calc(26px/var(--zoom) - 26px)}
+/* How many agents work, over the message field */
+.agents{position:absolute;right:24px;top:-36px;display:flex!important;align-items:center;gap:7px;height:28px;padding:0 12px 0 11px!important;border-radius:14px;font-size:12.5px!important;line-height:18px!important;color:var(--dim)!important;visibility:hidden;opacity:0;transition:opacity calc(var(--t)*120ms) linear,visibility 0s calc(var(--t)*120ms)}.agents[data-on=true]{visibility:visible;opacity:1;transition-delay:0s}.agents b{color:var(--ink);font-weight:600}.dock:has(.lst.open) .agents{visibility:hidden;opacity:0}
+/* `.crumb` says how it is laid out, which would keep the project's name in a narrow conversation, where the title needs the room. */
+@container (max-width:520px){.crumb.hide-s{display:none!important}}@media (max-width:760px){.crumb.hide-s{display:none!important}}
+/* In dark what is chosen, and a button that is not the one to press next, are gray, as in the settings. */
+.sv{--fill:rgba(255,255,255,.12);--hov:rgba(255,255,255,.06);--thumb:rgba(255,255,255,.22)}
+/* Replies are as bright as the owner's messages. */
+.p,.md{color:var(--ink)}
+/* The buttons over the conversation have a soft ground without a rim, so that the message field stands out. */
+header .glass:is(.cap,.br){background:var(--msg);box-shadow:none}header button.br:is(:hover,.on,[aria-expanded=true]){background:var(--fill)}
+/* The time takes its room from a session's name only while it shows. */
+.rw .tm{display:none}.rw .tm.on,.rw:hover .tm,.rw .row:focus-visible .tm{display:block}
+/* In the sidebar icons start at 10 and names at 35, also while a name is typed. */
+.wfo{padding-left:10px!important}.wsh .renm{margin-left:-3px}
+/* What is on a card keeps to one edge at each side. */
+.ask .rule{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 10px;align-items:center;padding:0}.ask .rule label{display:contents}.ask .rule p{grid-column:2;padding:0}.ask .ports{padding:0}
+/* A box in a list is in the middle of its line. */
+.li .bx{margin-top:calc((1lh - 15px)/2)}
+/* The editor of a file. Its rows look like those of a change. */
+.unsv{width:8px;height:8px;border-radius:4px;background:var(--accent);flex:none}.row.nd .unsv{margin-left:auto}.row.nd .unsv+.nm2{margin-left:0}.nm2>.dot{margin-left:auto}
+.edb{flex:none;white-space:nowrap;height:26px!important;font-size:12px!important;padding:0 11px!important}
+.edn{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0;padding:9px 8px 9px 14px;border-radius:12px;background:var(--fill);font-size:13px;line-height:18px}.edn>p{margin:0;flex:1 1 100%}
+.cme{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;border-radius:var(--inner);display:flex;flex-direction:column}.cme>div{position:relative;flex:1 0 auto;display:flex;flex-direction:column}.cme .cm-editor{flex:1 0 auto}.cme .cm-editor,.cme .cm-content{outline:none!important}
+.cme .cm-editor .cm-scroller{flex:1;font-family:var(--code);font-size:12px;line-height:21px;font-variant-ligatures:none;overflow-y:hidden}
+.cme .cm-editor .cm-content{align-self:stretch;min-height:0;padding:10px 0 44px;caret-color:var(--accent);user-select:text;-webkit-user-select:text;cursor:text}.cme .cm-editor .cm-line{padding:0 14px 0 0}
+.pane .cme .cm-editor .cm-gutters{background:var(--sheet)}.cme .cm-editor .cm-gutters{background:var(--paper);border:0;color:var(--dim);user-select:none;-webkit-user-select:none}.cme .cm-editor .cm-lineNumbers .cm-gutterElement{width:40px;min-width:0;box-sizing:border-box;padding:0;text-align:right;cursor:pointer}.cme .cm-lineNumbers .cm-gutterElement:hover{color:var(--ink)}
+.cme .cm-editor .cm-news{width:24px}.cme .cm-news .m{margin-left:8px;box-shadow:inset 3px 0 0 var(--ok)}
+.cme .cm-editor .cm-activeLine{background:none}.cme .cm-editor.cm-focused .cm-activeLine{background:var(--hov)}.cme .cm-editor:has(.cm-selectionBackground) .cm-activeLine{background:none!important}.cme .cm-editor .cm-cursor{border-left:2px solid var(--accent);margin-left:-1px}
+.cme .cm-editor .cm-scroller .cm-selectionLayer .cm-selectionBackground{background:var(--sel)!important}.cme .cm-hid{color:var(--dim)}
+/* Over the veil that its own menu lies on. */
+.fbox:has(.plus .pop.on){z-index:4}

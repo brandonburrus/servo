@@ -9,6 +9,7 @@
 //! recording the answer, and refusing are the session's
 //! (`core/src/session/permission.rs`). The contract is `spec/tech/permissions.md`.
 
+mod asking;
 mod builtins;
 pub(crate) mod charset;
 mod covering;
@@ -37,6 +38,7 @@ mod reader;
 mod refused;
 mod runs;
 mod scripts;
+mod sites;
 mod state;
 mod suggest;
 mod tools;
@@ -63,6 +65,7 @@ pub(crate) use line::LineInput;
 pub use lineage::Lineage;
 pub(crate) use policy::{Allowed, Policy};
 pub(crate) use refused::{Refused, sort as sort_refused};
+pub(crate) use sites::files_to_give;
 pub use state::Permissions;
 pub(crate) use state::Remembered;
 pub(crate) use state::plain_error;

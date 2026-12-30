@@ -70,7 +70,8 @@ impl GithubState {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Excerpt {
-    /// The file, inside the folder the session works in.
+    /// The file, inside the folder the session works in. Absolute for a text from outside of it
+    /// that the person gave whole.
     pub path: String,
     /// The number of the first line, from 1.
     pub first: u64,
@@ -81,6 +82,10 @@ pub struct Excerpt {
     /// Whether a change removed them, so that the file does not have them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub old: bool,
+    /// Whether `text` is only a part of those lines, in the words that the person saw. A
+    /// formatted file shows them without its marks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub part: bool,
 }
 
 impl Excerpt {
@@ -93,10 +98,14 @@ impl Excerpt {
             last,
             text: text.into(),
             old: false,
+            part: false,
         }
     }
 
-    with_fields!(with_old => old: bool);
+    with_fields!(
+        with_old => old: bool,
+        with_part => part: bool,
+    );
 }
 
 /// Which lines of a file a message carried, when a person selected them.
@@ -113,6 +122,9 @@ pub struct LineRange {
     /// Whether the file no longer had them there when the message was sent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub changed: bool,
+    /// Whether the message carried only a part of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub part: bool,
 }
 
 impl LineRange {
@@ -128,12 +140,15 @@ impl LineRange {
     with_fields!(
         with_old => old: bool,
         with_changed => changed: bool,
+        with_part => part: bool,
     );
 }
 
 impl From<&Excerpt> for LineRange {
     fn from(excerpt: &Excerpt) -> Self {
-        Self::new(excerpt.first, excerpt.last).with_old(excerpt.old)
+        Self::new(excerpt.first, excerpt.last)
+            .with_old(excerpt.old)
+            .with_part(excerpt.part)
     }
 }
 

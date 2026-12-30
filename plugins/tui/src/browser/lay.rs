@@ -161,12 +161,18 @@ fn ready(parts: Vec<PagePart>, path: &mut Vec<usize>, read: &mut Read) -> Vec<Pa
     for (at, part) in parts.into_iter().enumerate() {
         path.push(at);
         made.push(match part {
-            PagePart::Diff { path: file, diff } => {
+            PagePart::Diff {
+                path: file, diff, ..
+            } => {
                 read.bodies
                     .insert(path.clone(), Arc::new(Body::of(&file, diff)));
                 // The lines are in the body now.
                 let diff = FileDiff::Hunks { hunks: Vec::new() };
-                PagePart::Diff { path: file, diff }
+                PagePart::Diff {
+                    path: file,
+                    diff,
+                    file: None,
+                }
             }
             PagePart::Fold {
                 name,

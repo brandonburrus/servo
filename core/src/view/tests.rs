@@ -7,7 +7,8 @@ use servo_agent_sdk::view::{
     BlockKind, BlockPart, BlockState, CommandBlock, CommandState, NoteAbout, ReplyBlock,
 };
 use servo_agent_sdk::{
-    ErrorKind, EventPayload, MemoryDid, MemoryTouch, TurnReason, WorkflowState, memory_annotation,
+    ErrorKind, EventPayload, GrantRequest, MemoryDid, MemoryTouch, TurnReason, WorkflowState,
+    memory_annotation,
 };
 
 use super::*;
@@ -1359,7 +1360,7 @@ fn a_port_a_job_wants_is_asked_about_and_answered() {
     assert_eq!(block.state, BlockState::Done);
     assert!(matches!(
         &block.kind,
-        BlockKind::Grant(it) if it.request.ports() == [5173]
+        BlockKind::Grant(it) if it.request == GrantRequest::listen(vec![5173], "npm run dev")
             && it.answer == Some(servo_agent_sdk::GrantDecision::Session)
             && it.by.is_some()
     ));

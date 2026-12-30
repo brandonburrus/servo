@@ -2,14 +2,18 @@ import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef,
 import type { Desk } from "../model/desk";
 import type { Place } from "../model/place";
 import { short } from "../model/seen";
-import type { Group, Item, Mark } from "../model/sidebar";
+import { nameOf, type Group, type Item, type Mark, SHOWN, SHOWN_IN_ALL, isFiltered } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { ago } from "../model/words";
-import type icons from "../design/ui.json";
+import { useHover } from "./HoverCard";
 import { Icon, SpaceIcon, Ui } from "./icons";
+import { isNaming, NameField } from "./NameField";
+import { MenuItem, RowMenu } from "./RowMenu";
 import { measure, slide, unslide } from "./slide";
+import { NewMenu } from "./NewMenu";
+import { ViewMenu } from "./ViewMenu";
 
-const MARKS: Record<Mark, [icon: ReactNode, words: string]> = {
+export const MARKS: Record<Mark, [icon: ReactNode, words: string]> = {
   needsYou: [<i className="dot" />, "Needs you"],
   working: [<Icon of="SPIN" />, "Working"],
   finished: [<Icon of="CHECK" />, "Finished"],
@@ -23,62 +27,85 @@ const at = (y: number, more?: CSSProperties): CSSProperties => ({
   position: "absolute", top: 0, transform: `translateY(${y}px)`, ...more,
 });
 
-interface Menu {
-  group: Group;
-  x: number;
-  y: number;
+type Menu = { x: number; y: number } & ({ group: Group } | { item: Item });
+
+/** `Servo · main`, as far as the owner wants to see it. */
+function whereOf(item: Item, view: Desk["view"]): string {
+  return [view.repository && nameOf(item.root), view.branch && item.branch].filter(Boolean).join(" · ");
 }
 
 /** Where everything stands. Each part is placed by hand, so that it glides when the order changes. */
 function layOut(desk: Desk, row: number) {
-  const { waiting, groups } = desk.lists;
-  const heads: { name: string; y: number }[] = [];
-  const rows: { item: Item; group: Group | undefined; y: number; h: number; isApart: boolean; isOff: boolean }[] = [];
+  const { waiting, pinned, groups, sections } = desk.lists;
+  const { view } = desk;
+  const heads: { name: string; y: number; opens?: boolean }[] = [];
+  const rows: { item: Item; group: Group | undefined; y: number; h: number; isApart: boolean; isOff: boolean; where: string }[] = [];
   const spaces: { group: Group; y: number; isOpen: boolean }[] = [];
   const texts: { key: string; y: number; text: string; press?: () => void }[] = [];
-  const high = (it: Item) => row + (it.mark === "needsYou" && it.line ? SECOND : 0);
   let y = 0;
-  if (waiting.length) {
-    heads.push({ name: "Needs you", y });
+  const put = (item: Item, group: Group | undefined, isApart: boolean, folded?: number) => {
+    const where = whereOf(item, view);
+    const h = row + (item.mark === "needsYou" && item.line ? SECOND : 0) + (where ? SECOND : 0);
+    rows.push({ item, group, y: folded ?? y, h, isApart, isOff: folded !== undefined, where });
+    if (folded === undefined) y += h + 1;
+  };
+  const apart = (name: string, items: Item[]) => {
+    heads.push({ name, y });
     y += 26;
-    for (const item of waiting) {
-      const group = groups.find((it) => it.root === item.root);
-      rows.push({ item, group, y, h: high(item), isApart: true, isOff: false });
-      y += high(item) + 1;
-    }
+    for (const item of items) put(item, groups.find((it) => it.root === item.root), true);
+  };
+  /** The line that shows the rest of a list, or hides it again. */
+  const rest = (key: string, more: number, shown: number, most: number) => {
+    if (!more && !(desk.isWhole(key) && shown > most)) return;
+    texts.push({ key: `${key} `, y, text: more ? `Show ${more} more` : "Show fewer", press: () => desk.toggleWhole(key) });
+    y += row + 1;
+  };
+  if (waiting.length) {
+    apart("Needs you", waiting);
     y += 12;
   }
-  heads.push({ name: "Sessions", y });
-  y += 26;
-  for (const group of groups) {
+  if (pinned.length) {
+    apart("Pinned", pinned);
+    y += 12;
+  }
+  if (view.group !== "status") {
+    heads.push({ name: "Sessions", y, opens: true });
+    y += 26;
+  }
+  for (const it of sections) {
+    if (it.name) apart(it.name, it.items);
+    else for (const item of it.items) put(item, groups.find((one) => one.root === item.root), true);
+    rest(it.id, it.more, it.items.length, SHOWN_IN_ALL);
+    y += 12;
+  }
+  const isEmpty = view.group === "workspace" ? groups.length > 0 && groups.every((it) => it.isOff) : !sections.length && !pinned.length;
+  if (isEmpty) texts.push({ key: "none", y, text: isFiltered(view) ? "No session matches" : "No sessions yet" });
+  for (const group of view.group === "workspace" ? groups.filter((it) => !it.isOff) : []) {
     const isOpen = desk.isOpen(group.root);
     const head = y;
     spaces.push({ group, y, isOpen });
     y += row + 1;
-    for (const item of group.items) {
-      rows.push({ item, group, y: isOpen ? y : head, h: high(item), isApart: false, isOff: !isOpen });
-      if (isOpen) y += high(item) + 1;
-    }
+    for (const item of group.items) put(item, group, false, isOpen ? undefined : head);
     if (isOpen && !group.items.length) {
       const n = group.waiting;
-      const text = !n ? "No sessions yet" : n === 1 ? "1 needs you" : `${n} need you`;
+      const text = n ? (n === 1 ? "1 needs you" : `${n} need you`) : group.pinned ? `${group.pinned} pinned` : "No sessions yet";
       texts.push({ key: group.root, y: head + row, text });
       y += row + 1;
     }
-    if (isOpen && (group.more || (desk.isWhole(group.root) && group.items.length > 10))) {
-      const text = group.more ? `Show ${group.more} more` : "Show fewer";
-      texts.push({ key: `${group.root} `, y, text, press: () => desk.toggleWhole(group.root) });
-      y += row + 1;
-    }
-    y += 3;
+    if (isOpen) rest(group.root, group.more, group.items.length, SHOWN);
+    y += 12;
   }
   return { heads, rows, spaces, texts, height: y };
 }
 
-export function Sidebar({ desk, place, hide }: { desk: Desk; place: Place; hide: () => void }) {
+export function Sidebar({ desk, place, hide, search }: {
+  desk: Desk; place: Place; hide: () => void; search: () => void;
+}) {
   useStore(desk);
   useStore(place);
-  const [menu, setMenu] = useState<Menu | "view" | null>(null);
+  const manage = useStore(desk.manage);
+  const { view } = desk;
+  const [menu, setMenu] = useState<Menu | "view" | "new" | null>(null);
   const [row] = useState(rowHeight);
   const list = useRef<HTMLDivElement>(null);
   const [, tick] = useState(0);
@@ -91,11 +118,14 @@ export function Sidebar({ desk, place, hide }: { desk: Desk; place: Place; hide:
   const { heads, rows, spaces, texts, height } = layOut(desk, row);
   const now = place.conversation;
   const chosen = rows.find((it) => it.item.id === now?.session);
+  const hover = useHover();
+  const closeMenu = () => setMenu(null);
   const pill = chosen && !chosen.isOff ? chosen : null;
   const last = useRef({ y: 0, h: row });
   if (pill) last.current = pill;
 
   const move = (event: React.KeyboardEvent) => {
+    if ((event.target as Element).matches("input")) return;
     const by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     const seen = rows.filter((it) => !it.isOff).sort((a, b) => a.y - b.y);
     if (!by || !seen.length) return;
@@ -106,35 +136,42 @@ export function Sidebar({ desk, place, hide }: { desk: Desk; place: Place; hide:
   };
 
   return (
+    <>
     <nav
       className="glass" aria-label="Sessions"
       style={{
         position: "absolute", top: 8, bottom: 8, left: 8, width: 264, boxSizing: "border-box",
-        borderRadius: 18, padding: "8px 8px 12px", display: "flex", flexDirection: "column", gap: 18,
+        borderRadius: "var(--corner)", padding: "0 8px 12px", display: "flex", flexDirection: "column", gap: 18,
       }}
     >
-      <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: 28, padding: "0 2px 0 10px" }}>
+      <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: "calc(var(--strip) - 16px)", marginBottom: -8, flex: "none", padding: "0 2px 0 10px" }}>
         <Lights margin={12} />
         <button type="button" className="ib" aria-label="Hide the sidebar" title="Hide the sidebar" onClick={hide}>
           <Icon of="SIDE" />
         </button>
         <span style={{ flex: 1 }} data-tauri-drag-region />
-        <button type="button" className="ib" aria-label="New session" title="New session  ⌘N" onClick={() => place.newHere()}>
+        <button type="button" className="ib" aria-label="Search" title="Search  ⌘K" onClick={search}>
+          <Icon of="FINDT" />
+        </button>
+        <button
+          type="button" className={`ib ${menu === "new" ? "on" : ""}`} aria-label="New" title="New session or project"
+          aria-haspopup="menu" aria-expanded={menu === "new"} onClick={() => { hover.hide(); setMenu(menu === "new" ? null : "new"); }}
+        >
           <Icon of="PLUS" />
         </button>
       </div>
       <div style={{ position: "relative", flex: 1, minHeight: 0 }}>
         <button
-          type="button" className={`ib sm ${menu === "view" ? "on" : ""}`} aria-label="What the sidebar shows"
-          aria-expanded={menu === "view"} title="What the sidebar shows"
-          onClick={() => setMenu(menu === "view" ? null : "view")}
+          type="button" className={`ib sm ${menu === "view" || isFiltered(view) ? "on" : ""}`} aria-label="Group, sort and filter"
+          aria-expanded={menu === "view"} title={isFiltered(view) ? "Group, sort and filter. A filter is on" : "Group, sort and filter"}
+          onClick={() => { hover.hide(); setMenu(menu === "view" ? null : "view"); }}
           style={{ position: "absolute", right: 4, top: -4, zIndex: 2 }}
         >
           <Icon of="FILTER" />
         </button>
         <div
           ref={list} className="scroll" onKeyDown={move}
-          onMouseEnter={() => desk.holdOrder(true)} onMouseLeave={() => desk.holdOrder(false)}
+          onMouseEnter={() => desk.holdOrder(true)} onMouseLeave={() => desk.holdOrder(false)} onScroll={hover.hide}
           style={{ position: "absolute", inset: 0, overflowX: "hidden", overflowY: "auto" }}
         >
           <div style={{ height }} />
@@ -147,14 +184,17 @@ export function Sidebar({ desk, place, hide }: { desk: Desk; place: Place; hide:
               key={it.name} className="glide"
               style={at(it.y, { left: 10, margin: 0, fontSize: 12, fontWeight: 600, lineHeight: "18px", color: "var(--dim)" })}
             >
-              {it.name}
+              {it.opens ? (
+                <button type="button" className="hgo" title="See all sessions  ⇧⌘A" onClick={() => place.openAll()}>{it.name}<Icon of="CHEV" /></button>
+              ) : it.name}
             </h3>
           ))}
           {spaces.map(({ group, y, isOpen }) => (
             <Space
               key={group.root} {...{ group, y, isOpen, desk, place }}
               isAlert={!isOpen && group.waiting > 0}
-              openMenu={(x, top) => setMenu({ group, x, y: top })}
+              isChosen={place.hall?.root === group.root}
+              openMenu={(x, top) => { hover.hide(); setMenu({ group, x, y: top }); }}
             />
           ))}
           {texts.map((it) => {
@@ -170,7 +210,16 @@ export function Sidebar({ desk, place, hide }: { desk: Desk; place: Place; hide:
           })}
           {[...rows].sort((a, b) => (a.item.id < b.item.id ? -1 : 1)).map((it) => (
             <Session
-              key={it.item.id} {...it} isChosen={it === chosen} open={() => place.open(it.item.id)}
+              key={it.item.id} {...it} isChosen={it === chosen} showsTime={view.time}
+              open={() => { hover.hide(); place.open(it.item.id); }}
+              openMenu={(x, top) => { hover.hide(); setMenu({ item: it.item, x, y: top }); }}
+              over={(row) => hover.over(it.item.id, row)} out={hover.out} hide={hover.hide}
+              beginName={() => { hover.hide(); manage.rename(it.item.id); }}
+              rename={manage.renames?.id === it.item.id && manage.renames.at === "sidebar" ? (name) => {
+                const isByKey = isNaming();
+                void manage.renamed(it.item.id, name);
+                if (isByKey) requestAnimationFrame(() => place.toField());
+              } : null}
             />
           ))}
           {desk.problem && (
@@ -180,43 +229,48 @@ export function Sidebar({ desk, place, hide }: { desk: Desk; place: Place; hide:
           )}
         </div>
       </div>
-      {menu && <button type="button" className="veil" aria-label="Close" onClick={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null); }} />}
-      <div
-        className={`glass pop tr ${menu === "view" ? "on" : ""}`} role="group" aria-label="What the sidebar shows"
-        style={{ position: "absolute", top: 76, left: 34, width: 236, boxSizing: "border-box", borderRadius: 14, padding: 6 }}
-      >
-        <button
-          type="button" className="opt" aria-pressed={desk.own.showsTerminal}
-          onClick={() => { desk.toggleTerminal(); setMenu(null); }}
-        >
-          <Ui of="square-terminal" size={15} stroke={1.4} color="var(--dim)" />
-          <span className="cut" style={{ flex: 1, textAlign: "left" }}>Terminal Sessions</span>
-          {desk.own.showsTerminal && <Icon of="TICK" />}
+      <div style={{ display: "flex", alignItems: "center" }}>
+        <button type="button" className="tx t13" style={{ gap: 9, marginLeft: 2 }} title="Settings  ⌘," onClick={() => desk.host.openSettings()}>
+          <Ui of="settings" stroke={1.4} />Settings
         </button>
       </div>
-      <SpaceMenu menu={menu === "view" ? null : menu} close={() => setMenu(null)} desk={desk} place={place} />
+      {manage.toast && (
+        <div key={manage.toast.text} className="toast in" role="status">
+          <span className="cut" style={{ flex: 1 }} title={manage.toast.text}>{manage.toast.text}</span>
+          {manage.toast.act && <button type="button" className="tx tink" onClick={manage.toast.act.does}>{manage.toast.act.name}</button>}
+        </div>
+      )}
     </nav>
+    {menu && <button type="button" className="veil" aria-label="Close" onClick={closeMenu} onContextMenu={(e) => { e.preventDefault(); closeMenu(); }} />}
+    <NewMenu place={place} isOpen={menu === "new"} close={closeMenu} className="tr" style={{ top: "calc(var(--strip) - 12px)", left: 64 }} />
+    <ViewMenu desk={desk} isOpen={menu === "view"} close={closeMenu} />
+    {menu && typeof menu !== "string" && ("item" in menu
+      ? <RowMenu desk={desk} item={menu.item} x={menu.x} y={menu.y} at="sidebar" close={closeMenu} />
+      : <SpaceMenu menu={menu} close={closeMenu} desk={desk} place={place} />)}
+    {hover.card(desk)}
+    </>
   );
 }
 
-/** The room of the window's own buttons, which macOS draws there. In a browser they are drawn here. */
+/** The room of the window's own buttons, which macOS draws there, in one size at any zoom. In a browser they are drawn here. */
 export const Lights = ({ margin }: { margin: number }) => (
-  <span aria-hidden data-tauri-drag-region style={{ display: "flex", gap: 8, marginRight: margin }}>
+  <span aria-hidden data-tauri-drag-region className="tls" style={{ marginRight: margin }}>
     {["#ff5f57", "#febc2e", "#28c840"].map((it) => (
       <i key={it} className="tl" style={{ background: "isTauri" in window ? "none" : it }} />
     ))}
   </span>
 );
 
-function Space({ group, y, isOpen, isAlert, desk, place, openMenu }: {
-  group: Group; y: number; isOpen: boolean; isAlert: boolean; desk: Desk; place: Place;
+function Space({ group, y, isOpen, isAlert, isChosen, desk, place, openMenu }: {
+  group: Group; y: number; isOpen: boolean; isAlert: boolean; isChosen: boolean; desk: Desk; place: Place;
   openMenu: (x: number, y: number) => void;
 }) {
   const { root, name, isMissing } = group;
   const toggle = () => desk.toggleOpen(root);
+  const [renames, setRenames] = useState(false);
   return (
     <div
-      className={`glide wsh ${isMissing ? "gone" : ""}`} style={at(y, { left: 0, right: 0 })}
+      className={`glide wsh ${isMissing ? "gone" : ""} ${isChosen ? "sel" : ""}`} style={at(y, { left: 0, right: 0 })}
       title={isMissing ? `${root} is not there any more` : short(root)}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -229,12 +283,31 @@ function Space({ group, y, isOpen, isAlert, desk, place, openMenu }: {
           <span className="b"><span className={`chev ${isOpen ? "on" : ""}`}><Icon of="CHEV" /></span></span>
         </span>
       </button>
-      <button type="button" className="wsn" onClick={toggle}>
-        <span className="cut">{name}</span>
-        {isAlert && <i className="dot" />}
-      </button>
-      {!isMissing && (
+      {renames ? (
+        <NameField
+          name={name} label="Name of the workspace" allowsNone
+          done={(next) => {
+            setRenames(false);
+            if (next !== null && next !== name) desk.dress(root, { name: next }).catch((error: unknown) => desk.manage.fails(error));
+          }}
+        />
+      ) : (
+        <button
+          type="button" className="wsn" aria-current={isChosen ? "page" : undefined} title="Open its sessions. Double-click to rename"
+          onClick={() => place.openAll(root)} onDoubleClick={() => setRenames(true)}
+        >
+          <span className="cut">{name}</span>
+          {isAlert && <i className="dot" />}
+        </button>
+      )}
+      {!isMissing && !renames && (
         <span className="acts">
+          <button
+            type="button" className="ib sm" data-tip="Workspace settings" aria-label={`Settings for ${name}`}
+            onClick={() => desk.host.openSettings(`workspace/${root}`)}
+          >
+            <Icon of="WSET" />
+          </button>
           <button
             type="button" className="ib sm" data-tip="New session" aria-label={`New session in ${name}`}
             onClick={() => place.new(root)}
@@ -247,23 +320,49 @@ function Space({ group, y, isOpen, isAlert, desk, place, openMenu }: {
   );
 }
 
-function Session({ item, group, y, h, isApart, isOff, isChosen, open }: {
-  item: Item; group: Group | undefined; y: number; h: number; isApart: boolean; isOff: boolean;
-  isChosen: boolean; open: () => void;
+function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime, open, openMenu, over, out, hide, beginName, rename }: {
+  item: Item; group: Group | undefined; y: number; h: number; where: string; isApart: boolean; isOff: boolean;
+  isChosen: boolean; showsTime: boolean; open: () => void; openMenu: (x: number, y: number) => void;
+  over: (row: Element) => void; out: () => void; hide: () => void; beginName: () => void; rename: ((name: string | null) => void) | null;
 }) {
   const title = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     if (title.current) measure(title.current);
-  }, [item.name, item.mark]);
-  const over = () => slide(title.current);
-  const out = () => unslide(title.current);
+  }, [item.name, item.mark, showsTime]);
+  // The time comes in and leaves less room for the name.
+  const glide = () => {
+    if (title.current) measure(title.current);
+    slide(title.current);
+  };
+  const enter = (event: React.SyntheticEvent) => {
+    glide();
+    over(event.currentTarget);
+  };
+  const leave = () => {
+    unslide(title.current);
+    if (title.current) measure(title.current);
+    out();
+  };
+  if (rename)
+    return (
+      <div className={`glide rw ${isOff ? "off" : ""}`} style={at(y, { left: 0, right: 0, height: h, display: "flex", padding: "2px 4px 0 28px", boxSizing: "border-box" })}>
+        <NameField name={item.name} label="Name of the session" done={rename} />
+      </div>
+    );
   return (
     <div
-      className={`glide rw ${isOff ? "off" : ""}`} onMouseEnter={over} onMouseLeave={out}
+      className={`glide rw ${isOff ? "off" : ""}`} onMouseEnter={enter} onMouseLeave={leave}
       style={at(y, { left: 0, right: 0, height: h })}
     >
       <button
-        type="button" className="row" data-id={item.id} aria-current={isChosen} onClick={open} onFocus={over} onBlur={out}
+        type="button" className="row" data-id={item.id} aria-current={isChosen} onClick={open} onDoubleClick={beginName} onBlur={leave}
+        // Only the keyboard asks for the card this way. A click opens the session.
+        onFocus={(event) => (event.currentTarget.matches(":focus-visible") ? enter(event) : glide())}
+        onKeyDown={(event) => event.key === "Escape" && hide()}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          openMenu(event.clientX, event.clientY);
+        }}
         aria-label={[item.name, isApart && group && `in ${group.name}`, item.mark && MARKS[item.mark][1]].filter(Boolean).join(", ")}
         style={{
           width: "100%", height: "100%", boxSizing: "border-box", borderRadius: 9, padding: "calc((var(--row) - 18px) / 2) 10px",
@@ -271,38 +370,38 @@ function Session({ item, group, y, h, isApart, isOff, isChosen, open }: {
         }}
       >
         <span className="st" style={{ width: 16 }}>
-          {isApart && <SpaceIcon icon={group?.icon ?? null} color={group?.color ?? null} size={15} />}
+          {isApart && <SpaceIcon icon={group?.icon ?? null} color={group?.color ?? null} />}
         </span>
         <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
-          <span ref={title} className="ttl" style={{ lineHeight: "18px", color: "var(--ink)" }}>
+          <span ref={title} className="ttl" style={{ lineHeight: "18px", color: item.isArchived ? "var(--dim)" : "var(--ink)" }}>
             <span><span>{item.name}</span><span aria-hidden>{item.name}</span></span>
           </span>
           {item.mark === "needsYou" && item.line && (
             <span className="cut" style={{ fontSize: 12, lineHeight: "16px", color: "var(--need)" }}>{item.line}</span>
           )}
+          {where && <span className="cut" style={{ fontSize: 12, lineHeight: "16px", color: "var(--dim)" }}>{where}</span>}
         </span>
-        <span className="tm">{ago(item.used)}</span>
+        <span className={`tm ${showsTime ? "on" : ""}`}>{ago(item.used)}</span>
         {item.mark && <span className="st">{MARKS[item.mark][0]}</span>}
       </button>
     </div>
   );
 }
 
-function SpaceMenu({ menu, close, desk, place }: { menu: Menu | null; close: () => void; desk: Desk; place: Place }) {
-  if (!menu) return null;
-  const { root, isMissing } = menu.group;
-  const act = (name: string, icon: keyof typeof icons, does: () => void) => (
-    <button type="button" className="opt" onClick={() => { close(); does(); }}>
-      <Ui of={icon} size={15} stroke={1.4} color="var(--dim)" />
-      <span style={{ flex: 1, textAlign: "left" }}>{name}</span>
-    </button>
+function SpaceMenu({ menu, close, desk, place }: {
+  menu: { group: Group; x: number; y: number }; close: () => void; desk: Desk; place: Place;
+}) {
+  const { root, name, isMissing } = menu.group;
+  const act = (what: string, icon: React.ComponentProps<typeof MenuItem>["icon"], does: () => void) => (
+    <MenuItem name={what} icon={icon} pick={() => { close(); does(); }} />
   );
   return (
     <div
-      className="glass pop tl2 on" role="group" aria-label={menu.group.name}
-      style={{ position: "absolute", left: Math.min(menu.x - 8, 60), top: Math.min(menu.y - 8, innerHeight - 130), width: 196, boxSizing: "border-box", borderRadius: 14, padding: 6 }}
+      className="glass pop tl2 on" role="menu" aria-label={name}
+      style={{ position: "absolute", left: menu.x, top: Math.min(menu.y, innerHeight - 170), width: 196, boxSizing: "border-box", borderRadius: 16, padding: 6 }}
     >
       {!isMissing && act("New Session", "plus", () => place.new(root))}
+      {!isMissing && act("Workspace Settings…", "settings", () => desk.host.openSettings(`workspace/${root}`))}
       {!isMissing && act("Show in Finder", "folder", () => desk.host.reveal(root))}
       {!isMissing && <div className="sepl" />}
       {act("Remove from Sidebar", "panel-left", () => desk.remove(root))}

@@ -1,5 +1,7 @@
 //! What the owner may grant a running session for something the sandbox keeps
-//! out of reach: today, a job listening on a local port.
+//! out of reach, such as a job listening on a local port, or a site in an app's browser.
+
+use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +27,20 @@ pub enum GrantRequest {
         /// The job's command, as it is shown to the owner, already redacted.
         command: String,
     },
+    /// The model may read, click, and type on this site in the browser of an app.
+    #[non_exhaustive]
+    Site {
+        /// The host, with its port when that is not the usual one.
+        site: String,
+        /// Where the model wants to go there.
+        address: String,
+    },
+    /// The model may run this script in a page of this site.
+    #[non_exhaustive]
+    Script { site: String, script: String },
+    /// The model may give these files to a page of this site.
+    #[non_exhaustive]
+    Upload { site: String, files: Vec<String> },
 }
 
 impl GrantRequest {
@@ -37,34 +53,109 @@ impl GrantRequest {
         }
     }
 
-    /// The ports this request asks for.
+    /// A request to go to `address`, which is on `site`.
     #[must_use]
-    pub fn ports(&self) -> &[u16] {
-        let Self::Listen { ports, .. } = self;
-        ports
+    pub fn site(site: impl Into<String>, address: impl Into<String>) -> Self {
+        Self::Site {
+            site: site.into(),
+            address: address.into(),
+        }
+    }
+
+    /// A request to run `script` in a page of `site`.
+    #[must_use]
+    pub fn script(site: impl Into<String>, script: impl Into<String>) -> Self {
+        Self::Script {
+            site: site.into(),
+            script: script.into(),
+        }
+    }
+
+    /// A request to give `files` to a page of `site`.
+    #[must_use]
+    pub fn upload(site: impl Into<String>, files: Vec<String>) -> Self {
+        Self::Upload {
+            site: site.into(),
+            files,
+        }
     }
 
     /// The question a surface shows the owner.
     #[must_use]
     pub fn question(&self) -> String {
-        let Self::Listen { ports, .. } = self;
-        match ports.as_slice() {
-            [one] => format!("Let this job listen on port {one}?"),
-            many => format!(
-                "Let this job listen on ports {}?",
-                many.iter()
-                    .map(u16::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+        match self {
+            Self::Listen { ports, .. } => match ports.as_slice() {
+                [one] => format!("Let this job listen on port {one}?"),
+                many => format!(
+                    "Let this job listen on ports {}?",
+                    many.iter()
+                        .map(u16::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            },
+            Self::Site { site, .. } => format!("Open {site} in the browser?"),
+            Self::Script { site, .. } => format!("Run this script in the page of {site}?"),
+            Self::Upload { site, files } if files.len() == 1 => {
+                format!("Give this file to {site}?")
+            }
+            Self::Upload { site, .. } => format!("Give these files to {site}?"),
         }
     }
 
     /// The detail line a surface shows below the question, when there is one.
     #[must_use]
-    pub fn detail(&self) -> Option<&str> {
+    pub fn detail(&self) -> Option<Cow<'_, str>> {
+        Some(match self {
+            Self::Listen { command, .. } => Cow::Borrowed(command),
+            Self::Site { address, .. } => Cow::Borrowed(address),
+            Self::Script { script, .. } => Cow::Borrowed(script),
+            Self::Upload { files, .. } => Cow::Owned(files.join(", ")),
+        })
+    }
+
+    /// The same request with each text that came from the model or a page passed through `redact`.
+    /// What the answer is kept by, a port or a site, stays as it is.
+    #[must_use]
+    pub fn redacted(self, redact: impl Fn(&str) -> String) -> Self {
         match self {
-            Self::Listen { command, .. } => Some(command),
+            Self::Listen { ports, command } => Self::listen(ports, redact(&command)),
+            Self::Site { site, address } => Self::site(site, redact(&address)),
+            Self::Script { site, script } => Self::script(site, redact(&script)),
+            Self::Upload { site, files } => {
+                Self::upload(site, files.iter().map(|file| redact(file)).collect())
+            }
+        }
+    }
+
+    /// What a run without anybody to ask was refused, for a list of such things.
+    #[must_use]
+    pub fn wanted(&self) -> String {
+        match self {
+            Self::Listen { ports, .. } => {
+                let noun = if ports.len() == 1 { "port" } else { "ports" };
+                let ports: Vec<String> = ports.iter().map(u16::to_string).collect();
+                format!("listening on {noun} {}", ports.join(", "))
+            }
+            Self::Site { site, .. } => format!("opening {site}"),
+            Self::Script { site, .. } => format!("running a script on {site}"),
+            Self::Upload { site, .. } => format!("giving files to {site}"),
+        }
+    }
+
+    /// The answers there are, from the narrowest to the widest. What is asked each time cannot be
+    /// allowed for longer.
+    #[must_use]
+    pub fn choices(&self) -> &'static [GrantDecision] {
+        const ALL: [GrantDecision; 4] = [
+            GrantDecision::Deny,
+            GrantDecision::Once,
+            GrantDecision::Session,
+            GrantDecision::Project,
+        ];
+        match self {
+            Self::Listen { .. } | Self::Site { .. } => &ALL,
+            Self::Script { .. } | Self::Upload { .. } => &ALL[..2],
         }
     }
 }

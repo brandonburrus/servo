@@ -40,6 +40,7 @@ call these:
 | `sessions.open` | Opens a stored session or starts a new one, and gives it a handle |
 | `session.*` | Passes a message to an open session, named by its handle |
 | `sessions.present` | Says whether you are at a session and have it in view |
+| `sessions.tell` | Says that the app tells you what sessions want of you, so that Servo shows no system notifications of its own meanwhile |
 | `sessions.close` | Leaves a session, which goes on running. With `end`, stops it unless something else has it open |
 | `sessions.stop` | Stops a session |
 
@@ -99,6 +100,8 @@ An app can set Servo up without a terminal. These calls do the same as
 | `providers.presets` | Lists the providers that can be added |
 | `providers.check` | Tries a provider and its key, and saves nothing |
 | `providers.add` | Checks a provider, then saves it |
+| `providers.set_key` | Checks another key for a configured provider, then saves it |
+| `providers.reviewers` | Lists the models that can check commands, and who would receive them |
 | `providers.remove` | Removes a provider that nothing uses |
 | `providers.test` | Tests a configured provider |
 | `models.list` | Lists the models of each provider |
@@ -138,12 +141,14 @@ has a `root`, the project it belongs to. All worktrees of a repository belong to
 | `pulls.read` | Reads one pull request: its text, checks, reviews, comments, commits, and files |
 | `folders.list` | Lists the folders inside a folder, for an app without a file dialog |
 | `folders.open` | Lets the app read a folder that you chose |
+| `folders.trust` | Says what a folder needs your trust for, and saves your answer |
 | `files.list` | Lists one folder of a project |
 | `files.find` | Finds files by name |
 | `files.read` | Reads a text file up to 4 MiB or a picture up to 32 MiB |
+| `files.write` | Saves a text file that you edited in the app, unless it changed since the app read it |
 | `files.watch` | Reports when files or folders change |
 
-These calls only read, except for `workspaces.set` and `workspaces.create`. Except for the three that read pull requests, they never follow a link or run `git` on a project.
+These calls only read, except for `files.write`, `workspaces.set`, and `workspaces.create`. Except for the three that read pull requests, they never follow a link or run `git` on a project.
 Those three only ask GitHub about a project you trust.
 A file that [the sandbox protects](/reference/built-in-plugins/sandbox) is listed, but an app can't read it.
 A hidden project comes back when you start a session there.
@@ -175,6 +180,16 @@ An app can do what [`/auto-merge`](/reference/slash-commands/auto-merge/) does, 
 | `session.auto_merge.merge` | Merges a pull request, if its newest commit is still the one you saw |
 
 `start` turns nothing on until the app has shown you what you agree to.
+
+## Background jobs
+
+An app can do what [`/jobs`](/reference/slash-commands/jobs/) does, for an open session:
+
+| Method | What it does |
+|---|---|
+| `session.jobs.list` | Lists the commands that run in the background and those that have ended |
+| `session.jobs.log` | Reads the end of what a job printed, at most 2,000 lines |
+| `session.jobs.stop` | Stops a job, and answers once it has ended |
 
 ## Agent Plugins and MCP servers
 

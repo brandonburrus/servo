@@ -87,6 +87,10 @@ def _run(args: argparse.Namespace) -> int:
         said=lambda text: print(text, flush=True),
     )
     _report(args.out)
+    try:
+        print(allowance.month_used())
+    except OSError as error:
+        print(f"The subscription's meter did not answer: {error}")
     if stopped:
         print(f"Stopped early: {stopped}. The same command goes on from here.")
         return 3

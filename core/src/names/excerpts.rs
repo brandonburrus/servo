@@ -2,6 +2,9 @@
 //!
 //! The surface sends what the person saw, so nothing is read here for the model. The file
 //! is opened only to say if it has other lines there by now.
+//!
+//! A person can send a text from outside the workspace too, such as one that they dropped on
+//! a window. It has an absolute path, and the file itself is never opened here.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -35,7 +38,8 @@ pub(super) fn check(excerpts: &[Excerpt], folder: &Folder) -> Result<()> {
         if excerpt.first == 0 || excerpt.last < excerpt.first {
             return refused("the first line is 1, and the last is not before the first");
         }
-        if excerpt.text.lines().count() as u64 > excerpt.last - excerpt.first + 1 {
+        // A formatted file can show one line as several.
+        if !excerpt.part && excerpt.text.lines().count() as u64 > excerpt.last - excerpt.first + 1 {
             return refused("there are more of them than their numbers say");
         }
         total += excerpt.text.len();
@@ -62,7 +66,10 @@ pub(super) fn blocks(excerpts: &[Excerpt], root: Option<&Path>, protected: &[Pat
         if let Some(Ok(label)) = place {
             named.path = label;
         }
-        let there = excerpt.old || root.is_some_and(|root| still_has(root, excerpt, protected));
+        let is_elsewhere = Path::new(&named.path).is_absolute();
+        let there = excerpt.old
+            || is_elsewhere
+            || root.is_some_and(|root| still_has(root, excerpt, protected));
         out.push_str(&excerpt_block(&named, !there));
     }
     out
@@ -99,6 +106,10 @@ fn place_of(root: &Path, path: &str, protected: &[PathBuf]) -> Result<String, Re
     if canonical == root {
         return Err(Refused::Directory);
     }
+    // Only the whole path of a file is one outside of the workspace, and never a link.
+    if asked == canonical && !canonical.starts_with(root) {
+        return files::allowed(Path::new(""), &canonical, protected);
+    }
     files::allowed(root, &canonical, protected)
 }
 
@@ -114,12 +125,31 @@ fn still_has(root: &Path, excerpt: &Excerpt, protected: &[PathBuf]) -> bool {
         .skip(whole(excerpt.first - 1))
         .take(count)
         .collect();
+    if excerpt.part {
+        return now.len() == count && has_part(&now.join("\n"), &excerpt.text);
+    }
     let mut seen: Vec<&str> = excerpt.text.lines().collect();
     // The last of them can be empty, which a text does not tell from its end.
     if seen.len() < count {
         seen.push("");
     }
     now.len() == count && now == seen
+}
+
+/// Whether `lines` still say `part`: as it is, or else with its words in the same order, since
+/// a person who reads a formatted file doesn't see its marks and addresses.
+fn has_part(lines: &str, part: &str) -> bool {
+    if lines.contains(part) {
+        return true;
+    }
+    let mut left = words(lines);
+    // The first and the last can be cut.
+    words(part).all(|word| left.any(|it| it.contains(word)))
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
 }
 
 #[cfg(test)]

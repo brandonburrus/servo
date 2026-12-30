@@ -7,12 +7,12 @@ use servo_agent_core::{
     LoadedConfig, PendingSearch, ProjectWalk, SessionStore, StoreError, chats_folder,
 };
 use servo_agent_sdk::protocol::rpc::{
-    Answers, Holder, Need, OldHost, OpenSession, OpenedSession, Opening, PresentSession, Shown,
-    StartSession, TrustAnswer, TrustNeed, Which,
+    Answers, FolderTrust, Holder, Need, OldHost, OpenSession, OpenedSession, Opening,
+    PresentSession, Shown, StartSession, TrustAnswer, TrustFolder, TrustNeed, Which,
 };
 use servo_agent_sdk::{
-    EmptyResult, Error, ErrorCode, GivenServers, ProviderAdmin as _, RpcError, SessionId,
-    SessionLibrary as _, SessionSource, Warning, WorktreeChoice,
+    BrowserLink, EmptyResult, Error, ErrorCode, GivenServers, ProviderAdmin as _, RpcError,
+    SessionId, SessionLibrary as _, SessionSource, Warning, WorktreeChoice,
 };
 
 use super::passing::{Raw, Stance};
@@ -98,6 +98,7 @@ impl App {
             };
             // For a host that starts. One that runs is given them by the app.
             start.given.servers = GivenServers::from(servers.clone());
+            start.given.browser = BrowserLink::from(asked.browser);
             let reached = match hosts.open_as::<Raw>(&start, false).await {
                 Ok(reached) if reached.session.0.is_compatible() => {
                     break (reached, warning, search);
@@ -205,10 +206,13 @@ impl App {
                 Err(need) => return Ok(Err(Need::Trust(need))),
             },
         };
-        let StartSession { effort, mode, .. } = new.unwrap_or_default();
+        let StartSession {
+            effort, mode, base, ..
+        } = new.unwrap_or_default();
         let start = Start {
             effort,
             permissions: mode,
+            base,
             source: Some(SessionSource::App),
             walk,
             ..self.library.start_in(session, dir.as_deref())
@@ -221,6 +225,10 @@ impl App {
         match (&new.cwd, new.chat) {
             (None, true) if matches!(new.worktree, WorktreeChoice::New(_)) => {
                 Err(Error::Invalid("a chat cannot have a worktree".to_owned()))
+            }
+            _ if new.base.is_some() && !matches!(new.worktree, WorktreeChoice::New(_)) => {
+                let problem = "only a new worktree has a base".to_owned();
+                Err(Error::Invalid(problem))
             }
             (None, true) => Ok(chats_folder(&self.home)),
             (Some(cwd), false) if cwd.is_absolute() && cwd.is_dir() => Ok(cwd.clone()),
@@ -284,6 +292,16 @@ impl App {
             _ => Err(refusal(error)),
         }
     }
+}
+
+/// Ask about the project of a folder as opening a session there does, and open none.
+pub(super) async fn trust(app: Arc<App>, asked: TrustFolder) -> Result<FolderTrust> {
+    if !asked.path.is_absolute() || !asked.path.is_dir() {
+        let problem = format!("{} is not a whole path of a folder", asked.path.display());
+        return Err(refusal(Error::Invalid(problem)));
+    }
+    let settled = app.trusted(&asked.path, asked.answer).await?;
+    Ok(FolderTrust::new(settled.err()))
 }
 
 pub(super) async fn present(app: Arc<App>, asked: PresentSession) -> Result<EmptyResult> {

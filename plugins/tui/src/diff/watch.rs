@@ -7,6 +7,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
+use servo_agent_sdk::changes::AROUND;
 use servo_agent_sdk::{AgentInfo, ChangeSet, ChangeView, Error, Result, SessionHandle};
 
 use super::comments::{Check, Checked, look_for};
@@ -154,7 +155,7 @@ fn asked(want: Want, session: Arc<dyn SessionHandle>) -> BoxFuture<'static, News
 }
 
 async fn body(session: &dyn SessionHandle, set: Arc<ChangeSet>, file: usize) -> Result<Body> {
-    let diff = session.file_changes(&set, file).await?;
+    let diff = session.file_changes(&set, file, AROUND).await?;
     tokio::task::spawn_blocking(move || Body::of(&set.files[file].path, diff))
         .await
         .map_err(|error| Error::Other(format!("the file could not be shown: {error}")))

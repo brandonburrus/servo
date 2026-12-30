@@ -215,9 +215,14 @@ impl Shadow {
     }
 
     /// How one of the files that [`compare`](Self::compare) found differs.
-    pub(crate) fn hunks(&self, file: &ChangedFile) -> Result<FileDiff, Refusal> {
+    pub(crate) fn hunks(&self, file: &ChangedFile, around: u32) -> Result<FileDiff, Refusal> {
         let _guard = self.guard();
-        compare::hunks(|args, stdin| self.repo.output(args, stdin)?.bytes(), file).map_err(refused)
+        compare::hunks(
+            |args, stdin| self.repo.output(args, stdin)?.bytes(),
+            file,
+            around,
+        )
+        .map_err(refused)
     }
 
     /// The files as they are now, for [`restore`](Self::restore) to compare with.

@@ -185,7 +185,7 @@ mode, after row 4 of the table and before the rows that let it run. It is asked 
 write the workflow first. It does not count as an entry, so in the mode `all` lines are still not read. An `allow` entry or an answer settles it, and a project cannot allow it.
 `/permissions` lists it among the entries as built in. The question shows [the workflow](workflows.md#when-the-model-starts-one) in place of the line.
 
-**A command that only the model's own line can use** (`F166`, `F131`; `browser` will use it when built, `F164`). `job start`
+**A command that only the model's own line can use** (`F166`, `F131`, `F164`). `job start`
 with `--port` reaches further than the sandbox that a script runs in, so a script must not be able to use it. Such a
 command says so (`Command::model_only`), and then:
 

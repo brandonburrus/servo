@@ -9,6 +9,7 @@
 //! See `spec/adr/0036-session-owned-background-jobs.md`.
 
 mod agents;
+mod app;
 mod command;
 mod hooks;
 mod manager;
@@ -63,6 +64,7 @@ impl Plugin for Jobs {
             Arc::new(JobsSlash),
             SlashCommandOptions::new().topic(HelpTopic::Background),
         );
+        registry.jobs(Arc::new(app::App));
         registry.prompt_adornment(Arc::new(timer::Readout::default()));
         for hook in hooks::all(settings) {
             registry.register(hook);

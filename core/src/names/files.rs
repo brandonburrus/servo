@@ -6,7 +6,7 @@ use super::MESSAGE_LIMIT;
 
 /// The most one file may be, in bytes. A mention is for a file read in full, and a
 /// file past this is one the model should be reading in pieces with a command.
-pub(super) const FILE_LIMIT: u64 = 256 * 1024;
+pub(crate) const FILE_LIMIT: u64 = 256 * 1024;
 
 /// How much of a file is looked at to decide it is text.
 const SNIFF: usize = 8 * 1024;

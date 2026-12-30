@@ -337,7 +337,7 @@ which terminals read as a progress report. A semicolon in a title becomes a comm
 would end the title.
 
 With no terminal attached, [detached sessions](detached-sessions.md#while-nobody-is-attached) says
-how the owner is told. Otherwise, native macOS notifications wait for the desktop app. A
+how the owner is told, and the [Mac app](mac-app.md#notifications) has notifications of its own. A
 command-line program cannot send them under its own name.
 
 ## Headless runs
@@ -446,7 +446,7 @@ pub trait ChangeSource: Send + Sync {
     async fn views(&self, session: &dyn SessionOps) -> Vec<ChangeView>;      // to offer now
     async fn has(&self, session: &dyn SessionOps, view: &ChangeView) -> bool; // also an agent's
     async fn files(&self, session: &dyn SessionOps, view: &ChangeView) -> Result<ChangeSet>;
-    async fn hunks(&self, session: &dyn SessionOps, set: &ChangeSet, file: usize) -> Result<FileDiff>;
+    async fn hunks(&self, session: &dyn SessionOps, set: &ChangeSet, file: usize, around: u32) -> Result<FileDiff>;
     async fn causes(&self, session: &dyn SessionOps, paths: &[String])       // oldest first
         -> Option<Vec<Option<Vec<ChangeCause>>>>;                            // None: not known
 }
@@ -490,7 +490,8 @@ pub struct SpendingMessage { pub id: MsgId, pub text: String }
 - A surface reads them with `change_views`, `changes`, and `file_changes` of `SessionDriver`, and over a
   [connection](detached-sessions.md) with `changes.views`, `changes`, and `changes.file`. All of them
   answer while a turn runs. A set that comes back from a surface is checked: a name in it that
-  git did not give never reaches git.
+  git did not give never reaches git. Three unchanged lines come before and after each change, or as many as
+  `around` says, up to the whole file for a surface that folds them itself.
 - `Registry::spending_source` registers one that keeps count, and the first by plugin priority is asked.
   A surface reads it with `spending_report` of `SessionDriver`, and over a connection with `spending`.
   `spending_totals` and `spending.totals` give `SpendingTotals`, its sums alone (`cost`, `cost_limit`, and `messages`), which
