@@ -334,3 +334,24 @@ async fn neither_side_runs_or_starts_work_before_the_session_is_set_up() {
         assert!(error.contains("has not started yet"), "{error}");
     }
 }
+
+/// A session of an embedder has no git worktrees to give, and says so to both sides.
+#[tokio::test]
+async fn a_host_without_worktrees_says_so() {
+    let top = Top::new().await;
+    let refused = [
+        top.session.start_worktree("convert").await.map(drop),
+        top.model.start_worktree("convert").await.map(drop),
+    ];
+    for refused in refused {
+        let error = refused.expect_err("there are none").to_string();
+        assert!(error.contains("makes no worktrees"), "{error}");
+    }
+    let gone = servo_agent_sdk::AgentWorktree::new("/nowhere", "agents/convert", "abc", None);
+    for left in [
+        top.session.end_worktree(&gone).await,
+        top.model.end_worktree(&gone).await,
+    ] {
+        assert_eq!(left, servo_agent_sdk::WorktreeLeft::default());
+    }
+}
