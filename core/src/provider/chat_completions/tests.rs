@@ -2507,6 +2507,21 @@ async fn a_silent_endpoint_times_out_waiting_for_headers() {
     server.abort();
 }
 
+/// An endpoint sends nothing, headers included, until a whole reply is written.
+#[tokio::test]
+async fn a_whole_reply_may_keep_its_headers_waiting_for_as_long_as_it_may_take() {
+    let (base_url, server) = hanging_response(String::new(), None).await;
+    let mut provider = served(&base_url);
+    provider.timeouts = short_timeouts();
+    let mut request = request();
+    request.params.insert("stream".to_owned(), json!(false));
+    let wire = provider.encode(&request).expect("encodes");
+    let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+    assert!(matches!(error, Error::Timeout(_)), "{error:?}");
+    assert!(format!("{error}").contains("within 120ms"), "{error}");
+    server.abort();
+}
+
 #[tokio::test]
 async fn a_stream_that_goes_idle_between_chunks_times_out_retryably() {
     let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
