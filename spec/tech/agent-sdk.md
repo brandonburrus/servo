@@ -52,12 +52,12 @@ let agent = Agent::new("anthropic/claude-sonnet-5-6")
     }));
 
 let mut session = agent.session().await?;
-let answer = session.run("Where is order A-1001?").await?;
+let answer = session.ask("Where is order A-1001?").await?;
 ```
 
 - **An agent is a description**, and a session is one conversation of it. Many sessions can run at once.
-- **`run` gives the final answer.** `stream` gives the events on the way.
-- **`run_as::<T>`** gives an answer in the shape of a type, held to its JSON Schema.
+- **`ask` gives the final answer.** `start` gives the events on the way. Both are on the agent too, for a conversation of one message.
+- **`ask_for::<T>`** gives an answer in the shape of a type, held to its JSON Schema.
 - **`interrupt`** stops the turn, and with it the tool that runs.
 
 ## The developer's own tools
