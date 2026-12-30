@@ -10626,21 +10626,48 @@ extension Servo {
 
     /// Find files and folders of a project by their names.
     public struct FindFiles: Codable, Hashable, Sendable {
+        /// Find files alone, hidden ones too, first by their own names and then by those of
+        /// their folders.
+        public var byName: Swift.Bool
+        /// Also find what git ignores, after the rest.
+        public var ignored: Swift.Bool
         /// As `ListFiles::root`.
         public var root: Swift.String
         public var text: Swift.String
 
         public init(
+            byName: Swift.Bool = false,
+            ignored: Swift.Bool = false,
             root: Swift.String,
             text: Swift.String
         ) {
+            self.byName = byName
+            self.ignored = ignored
             self.root = root
             self.text = text
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case byName = "by_name"
+            case ignored
             case root
             case text
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            byName = try box.decodeIfPresent(Swift.Bool.self, forKey: .byName) ?? false
+            ignored = try box.decodeIfPresent(Swift.Bool.self, forKey: .ignored) ?? false
+            root = try box.decode(Swift.String.self, forKey: .root)
+            text = try box.decode(Swift.String.self, forKey: .text)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if byName != false { try box.encode(byName, forKey: .byName) }
+            if ignored != false { try box.encode(ignored, forKey: .ignored) }
+            try box.encode(root, forKey: .root)
+            try box.encode(text, forKey: .text)
         }
     }
 
@@ -11607,18 +11634,35 @@ extension Servo {
 
     /// Paths, from the root of the project on, the best match first.
     public struct FoundFiles: Codable, Hashable, Sendable {
-        /// At most 100, each folder with a `/` at its end. What is hidden or ignored is not
-        /// among them, and in a very large project not every file is looked at.
+        /// Those of `paths` that git ignores.
+        public var ignored: [Swift.String]
+        /// At most 100, each folder with a `/` at its end. What is hidden or ignored is only
+        /// among them when asked for, and in a very large project not every file is looked at.
         public var paths: [Swift.String]
 
         public init(
+            ignored: [Swift.String] = [],
             paths: [Swift.String]
         ) {
+            self.ignored = ignored
             self.paths = paths
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case ignored
             case paths
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            ignored = try box.decodeIfPresent([Swift.String].self, forKey: .ignored) ?? []
+            paths = try box.decode([Swift.String].self, forKey: .paths)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if ignored != [] { try box.encode(ignored, forKey: .ignored) }
+            try box.encode(paths, forKey: .paths)
         }
     }
 

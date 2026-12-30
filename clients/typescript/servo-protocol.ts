@@ -3788,6 +3788,13 @@ export interface FilledInputs {
 
 /** Find files and folders of a project by their names. */
 export interface FindFiles {
+  /**
+   * Find files alone, hidden ones too, first by their own names and then by those of
+   * their folders.
+   */
+  by_name?: boolean;
+  /** Also find what git ignores, after the rest. */
+  ignored?: boolean;
   /** As `ListFiles::root`. */
   root: string;
   text: string;
@@ -4133,9 +4140,11 @@ export interface FormSwitch {
 
 /** Paths, from the root of the project on, the best match first. */
 export interface FoundFiles {
+  /** Those of `paths` that git ignores. */
+  ignored?: string[];
   /**
-   * At most 100, each folder with a `/` at its end. What is hidden or ignored is not
-   * among them, and in a very large project not every file is looked at.
+   * At most 100, each folder with a `/` at its end. What is hidden or ignored is only
+   * among them when asked for, and in a very large project not every file is looked at.
    */
   paths: string[];
 }
