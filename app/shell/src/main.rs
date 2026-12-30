@@ -4,6 +4,7 @@
 mod commands;
 mod look;
 mod menu;
+mod notices;
 mod servo;
 mod shell_env;
 
@@ -35,9 +36,14 @@ fn main() {
             commands::settings_changed,
             commands::show,
             commands::notice_settings,
+            notices::notifying,
+            notices::allow_notices,
+            notices::notify,
+            notices::withdraw,
             commands::quit,
         ])
         .setup(|app| {
+            std::thread::spawn(notices::clear);
             let look = look::Look::load(app.handle());
             menu::set(app.handle(), &look)?;
             let window = look::window(app.handle())?;

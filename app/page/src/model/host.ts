@@ -71,8 +71,6 @@ export interface Notice {
   id: string;
   title: string;
   body: string;
-  /** What stands there while macOS hides what notices say. */
-  hidden: string;
   isLoud: boolean;
   acts: NoticeAct[];
 }

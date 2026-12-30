@@ -42,8 +42,6 @@ interface Given {
   /** When its event was, which tells one event from the next. */
   at: string;
   kind: Servo.LastEventKind;
-  /** Its fixed line, which says nothing of what is in the session. */
-  hidden: string;
   /** What the session did or waited for, in a line. */
   line: string | null;
   posted: number;
@@ -255,14 +253,14 @@ export class Notices extends Store {
     if (event.kind === "needs_you" && row.running.state !== "needs_you") return;
     this.withdraw(session);
     const said = saidOf({ title: row.title ?? null, running: row.running }, event, ask, this.showsText);
-    const given: Given = { at: event.at, kind: event.kind, hidden: event.line, line: row.running.line ?? null, posted: this.now(), said };
+    const given: Given = { at: event.at, kind: event.kind, line: row.running.line ?? null, posted: this.now(), said };
     this.given.set(session, given);
     this.post(session, given, event.kind === "needs_you");
   }
 
-  private post(session: string, { said, at, hidden }: Given, isLoud: boolean) {
+  private post(session: string, { said, at }: Given, isLoud: boolean) {
     const notice: Notice = {
-      id: nameOf(session, at), title: said.title, body: said.body, hidden, isLoud, acts: said.acts.map(({ deed: _, ...it }) => it),
+      id: nameOf(session, at), title: said.title, body: said.body, isLoud, acts: said.acts.map(({ deed: _, ...it }) => it),
     };
     this.host.notify(notice);
   }
@@ -279,8 +277,8 @@ export class Notices extends Store {
     const session = name.split(" ")[0]!;
     const given = this.given.get(session);
     const isThis = given && nameOf(session, given.at) === name;
-    const deed: Deed | undefined = act === null ? open.deed : given?.said.acts.find((it) => it.id === act)?.deed;
-    if (act === null || deed?.does === "open") {
+    const deed: Deed | undefined = act === null || act === open.id ? open.deed : given?.said.acts.find((it) => it.id === act)?.deed;
+    if (deed?.does === "open") {
       if (isThis) this.withdraw(session);
       this.host.show();
       return this.opens(session);
@@ -327,7 +325,7 @@ export class Notices extends Store {
   }
   private says(session: string, body: string) {
     const title = cut(oneLine(this.desk.row(session)?.title ?? ""), MOST_TITLE) || "New session";
-    this.host.notify({ id: nameOf(session, "said"), title, body, hidden: "Servo", isLoud: false, acts: [] });
+    this.host.notify({ id: nameOf(session, "said"), title, body, isLoud: false, acts: [{ id: open.id, name: open.name }] });
   }
 
   /** Take every notice away, because nothing would hear an answer. */

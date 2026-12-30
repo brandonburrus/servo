@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notifying"
+description = "Enables the notifying command without any pre-configured scope."
+commands.allow = ["notifying"]
+
+[[permission]]
+identifier = "deny-notifying"
+description = "Denies the notifying command without any pre-configured scope."
+commands.deny = ["notifying"]

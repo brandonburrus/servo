@@ -102,7 +102,7 @@ describe.skipIf(!SERVO)("a notice", { timeout: 30_000, concurrent: true }, () =>
     }));
 
   test("goes away once it was answered elsewhere, and a late answer changes nothing", () =>
-    inWorld(ASKS, async ({ host, it }) => {
+    inWorld(ASKS, async ({ desk, host, it }) => {
       host.comes(false);
       const asked = await only(host, "it asks");
       await reads();
@@ -110,6 +110,10 @@ describe.skipIf(!SERVO)("a notice", { timeout: 30_000, concurrent: true }, () =>
       await until("it goes away", () => !host.notices.has(asked.id));
       host.answers(asked.id, "choice-0");
       await until("it says so", () => host.said.includes("This was answered already, so your answer changed nothing."));
+      const opened: string[] = [];
+      desk.notices.opens = (session) => opened.push(session);
+      host.answers([...host.notices.keys()].find((id) => id.endsWith(" said"))!, "open");
+      expect(opened).toEqual([it.session]);
       await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
       expect(JSON.stringify(it.transcript.rows)).not.toContain('"The same"]');
     }));
