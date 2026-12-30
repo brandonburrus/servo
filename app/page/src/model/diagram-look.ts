@@ -11,7 +11,7 @@ function over(one: string, ground: string, share: number): string {
 }
 
 /**
- * How mermaid draws. The colors of lines, boxes, and texts are the variables that `app.css` sets on `.dia`, so they
+ * How mermaid draws. The colors of lines, boxes, and texts are the variables that `reading.css` sets on `.dia`, so they
  * follow the page. Its lists of colors can't be variables, so they are given for light or dark.
  */
 export function lookOf(isLight: boolean): InitializeConfig {

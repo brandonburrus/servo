@@ -123,8 +123,8 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
 
         const said = it.transcript.rows.flatMap((row) => (row.kind === "block" && row.block.kind === "user" ? [row.block] : []));
         expect(said[0]!.message).toBe("Compare @notes.md:2-3 with @shot.png @pasted-1.png");
-        // The same bytes go once.
-        expect(said.map((one) => one.attachments?.length ?? 0)).toEqual([1, 0, 1]);
+        // Both are named, so both go, also when they are the same picture.
+        expect(said.map((one) => one.attachments?.length ?? 0)).toEqual([2, 0, 1]);
         expect(said[0]!.files?.[0]).toMatchObject({ path: "notes.md", range: { first: 2, last: 3 } });
         expect(said[1]!.files?.[0]).toMatchObject({ path: "notes.md", lines: 3 });
         const { blob, media_type } = said[0]!.attachments![0]!;
@@ -140,6 +140,25 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
       },
     ));
 
+  test("takes any file that is dropped, from wherever it is", () =>
+    inWorld([{ text: "Seen." }], async (world) => {
+      writeFileSync(`${world.home}/my notes.md`, "one\ntwo\n");
+      writeFileSync(`${world.home}/a.zip`, new Uint8Array([80, 75, 3, 4, 0, 0]));
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      desk.shows(it);
+      it.attach([{ path: `${world.home}/my notes.md` }, { path: `${world.home}/a.zip` }]);
+      await until("they are named", () => !it.isAttaching);
+      expect(it.draft).toBe(`@"my notes.md" \`${world.home}/a.zip\` `);
+      expect(it.attached.map((one) => one.is)).toEqual(["text"]);
+      it.send();
+      await ends(it);
+      const [said] = it.transcript.rows.flatMap((row) => (row.kind === "block" && row.block.kind === "user" ? [row.block] : []));
+      expect(said!.files).toHaveLength(1);
+      expect(said!.files![0]!.path).toMatch(/^\/.*\/my notes\.md$/);
+      expect(said!.files![0]!.range).toMatchObject({ first: 1, last: 2 });
+    }));
+
   test("gives a message back with its files when it was not sent", () =>
     inWorld([], async (world) => {
       const desk = await world.desk();
@@ -154,8 +173,12 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
 
       it.attach([{ name: "", bytes: PNG }]);
       await until("it is attached", () => it.attachedCount === 1);
+      await until("the reason is gone", () => it.notice === null);
+      it.attach([{ path: "gone.png" }]);
+      await until("it says why again", () => it.notice !== null);
       await it.set({ model: "nobody/nothing" });
       it.send();
+      expect(it.notice).toBeNull();
       await until("it is back", () => it.draft === "see @pasted-1.png");
       expect(it.attachedCount).toBe(1);
     }));
