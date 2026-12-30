@@ -233,8 +233,11 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
       const it = desk.newConversation(await desk.add(world.project));
       desk.shows(it);
       await work(it, "Make a file");
-      writeFileSync(join(world.project, "mine.txt"), "mine\n");
+      // Servo records what a command changed just after it ends, and a file saved before that counts as the command's.
       const leave = it.changes.watch();
+      await until("the command's file is recorded", () => !!it.changes.set?.files[0]?.causes?.at(-1)?.call);
+      writeFileSync(join(world.project, "mine.txt"), "mine\n");
+      it.changes.touch();
       await until("both are there", () => it.changes.set?.files.length === 2);
       it.changes.choose("mine.txt");
       expect(it.changes.file!.causes?.at(-1)?.label).toBe("");
