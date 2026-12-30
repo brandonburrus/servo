@@ -451,13 +451,17 @@ How these pages work:
 - **A reply has a button that copies it.**
 - **When a backup model answers**, a line above the field names both models, with a button that tries the first one again.
 - **Markdown is styled while it is typed**, with the marks kept and dimmed: emphasis, code, headings, lists, and quotes. No letter moves sideways when a style begins or ends, and code looks like code from its first mark on. What is sent is what was typed.
-- **Files are attached** by dropping or pasting them, or with a button. An attachment is [a mention in the text](surfaces.md), in its color and where the
-  owner put it, such as `@limit.rs:22-26` or `@latency.png`, with a small picture of the code or the image over the field. Removing either removes the
-  other, and a typed mention of a file that exists gets its picture too. Two files of one name are told apart by their folder. The limits and the paths that are never read are those of [terminal
+- **Files are attached** by dropping or pasting them, or with a button. An attachment is [a mention in the text](surfaces.md), where the owner put it. The limits and the paths that are never read are those of [terminal
   attachments](terminal-attachments.md). A name stands for a file only where it was typed or attached, so a pasted text that has one stays a text.
   Any file can be dropped, pasted, or chosen, also from outside the project. One that no message can carry, such as an archive, is named by its path in the text. Two files with the same
   bytes both go, because the text names both. While files are over the window, `Drop to attach` is over the field. Why a file was refused is said until others are attached or the message is sent. An answer to a question
   and a line for the shell carry no files.
+- **A mention is drawn as the icon and the name of the file**, in blue, with its lines, such as `limit.rs:22-26`. A folder has a folder's icon. The text stays `@src/limit.rs:22-26`, and the `@` and the folders in it are not seen.
+  On hover the name is underlined on a blue ground, and the path stands over it at once, such as `src/limit.rs, lines 22 to 26`. It looks the same in the field, in a sent message, and in one that waits.
+  While a name is typed at the end of a line it stays text, and it turns once something follows. The caret goes around a mention. `⌫` behind it takes all of it, and a letter typed right beside it gets a space between.
+- **A click on a mention opens it in `Files`**, in the slanted tab. The lines that it names have a blue ground until something is picked or typed, and are in view. A folder opens in the tree. A file from outside the project opens to
+  be read, with its whole path over it, and what was pasted opens from the message.
+- **Only pictures stand over the field**, each as nothing but its preview. A click opens it in `Files`, and `×` shows on hover. Removing the preview removes the mention, and the reverse.
 - **A file has the icon of its kind**, from the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) under the MIT license, and a folder the open or closed one of the app's own icons.
 - **A sent message shows its pictures** over its words, each in a box of one size so that nothing moves when it arrives. A click shows one large.
 - **Lines of a file are attached** from `Files` or `Changes`, with `Attach as context`. They are
@@ -1127,7 +1131,7 @@ macOS itself (the windows, the menu bar, the Finder, a drop, notifications) is t
 | Files are always a tree, left of the code | The owner's choice. They have to be seen in the structure that they have in the project. The tree can be folded when the code needs the width |
 | The terminal's sessions are hidden until the owner asks for them | The owner's choice. The app starts with what was opened in it, and a long history from the terminal would bury that |
 | No message stays pinned over the conversation | The owner's choice, after using it. It covered text and felt awkward |
-| An attachment is a mention in the text | The owner's choice. The sentence says what the file is for, and its picture over the field says what it is |
+| An attachment is a mention in the text | The owner's choice. The sentence says what the file is for. Only a picture stands over the field too, because its name does not say what it shows |
 | A pull request's activity is newest first | The owner's choice. What changed last is what they came for |
 | Terminals in the panel, several for each session | The owner's choice. A quick look or a server needs no second app |
 | Servo cannot see a terminal | It is the owner's, with their keys and without a sandbox. A session that could type there would have neither rules nor a sandbox |

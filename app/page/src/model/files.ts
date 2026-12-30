@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import type { Branches } from "./branches";
-import type { Picked } from "./diff";
+import { Diff, type Picked, languageOf } from "./diff";
 import { type Edit, Edits } from "./edits";
 import { bytesOf } from "./pictures";
 import { destination } from "./rich";
@@ -11,7 +11,10 @@ import { type Node, inOrder } from "./tree";
 /** What stands beside the tree. */
 export type Content =
   | { is: "text"; edit: Edit; text: string }
-  | { is: "picture"; url: string }
+  /** One that is lent is in use elsewhere too. */
+  | { is: "picture"; url: string; isLent?: boolean }
+  /** A text from outside of the project, to read. */
+  | { is: "lines"; diff: Diff }
   | { is: "words"; text: string }
   | { is: "failed"; problem: Problem };
 
@@ -21,6 +24,23 @@ export interface Spot {
   left: number;
   height: number;
 }
+
+/** A whole path without `.` and `..` in it. */
+export function plainPath(path: string): string {
+  const names: string[] = [];
+  for (const name of path.split("/")) {
+    if (name === "..") names.pop();
+    else if (name && name !== ".") names.push(name);
+  }
+  return `/${names.join("/")}`;
+}
+
+/** What is not in the project: a file elsewhere, by its whole path, or something that only a message has. */
+export const isElsewhere = (path: string) => path.startsWith("/");
+const HELD = "//";
+/** Whether it has no place on the disk. */
+export const isHeld = (path: string) => path.startsWith(HELD);
+
 const newSpot = (): Spot => ({ top: 0, left: 0, height: 0 });
 
 /** A file that is open. */
@@ -131,8 +151,15 @@ export class Files extends Store {
   private open = new Set<string>();
   private isWatched = false;
   private isStale = true;
-  /** A file to show once the folder is read. */
-  private wanted: string | null = null;
+  /** What to show once the folder is read. */
+  private wanted: { path: string; lines?: [first: number, last: number] | null; isFolder?: boolean } | null = null;
+  /** The lines of a file that a message names, for the editor to show once. */
+  hit: { path: string; lines: [first: number, last: number]; isShown: boolean } | null = null;
+  /** The row that the tree brings into view. */
+  toRow: { path: string; isFolder: boolean } | null = null;
+  /** What messages have that is on no disk, by the paths that stand for it here. */
+  private readonly held = new Map<string, { id: object | string; read: () => Promise<Content> }>();
+  private lastHeld = 0;
   private reading = 0;
   private contentOf = 0;
   private hash: string | null = null;
@@ -181,13 +208,7 @@ export class Files extends Store {
       this.open.clear();
       this.forget();
     }
-    if (this.wanted !== null) {
-      const { wanted } = this;
-      this.wanted = null;
-      const names = wanted.split("/");
-      names.slice(0, -1).forEach((_, at) => this.open.add(names.slice(0, at + 1).join("/")));
-      if (this.path !== wanted) this.turnTo(wanted);
-    }
+    if (this.wanted) this.find(this.wanted);
     try {
       const wanted = ["", ...this.open];
       const next = new Map<string, Folder>();
@@ -213,6 +234,22 @@ export class Files extends Store {
     if (this.path) await this.show();
   }
 
+  private find({ path: whole, lines, isFolder = false }: NonNullable<Files["wanted"]>) {
+    this.wanted = null;
+    const path = whole.startsWith(`${this.root}/`) ? whole.slice(this.root!.length + 1) : whole;
+    if (!isElsewhere(path)) {
+      const names = path.split("/");
+      (isFolder ? names : names.slice(0, -1)).forEach((_, at) => this.open.add(names.slice(0, at + 1).join("/")));
+      this.toRow = { path, isFolder };
+    }
+    if (isFolder) return;
+    if (this.path !== path) this.turnTo(path);
+    if (!lines) return;
+    this.hit = { path, lines, isShown: false };
+    // Only the source has them.
+    if (isMarkdown(path)) this.asSource.set(path, true);
+  }
+
   private forget() {
     const { tabs } = this;
     this.tabs = [];
@@ -225,6 +262,7 @@ export class Files extends Store {
   private leave(path: string) {
     const { root } = this;
     this.spots.delete(path);
+    this.held.delete(path);
     // The editor is gone a moment later.
     if (root !== null) setTimeout(() => (this.root !== root || !this.tabs.some((it) => it.path === path)) && this.edits.leave(root, path), 1000);
   }
@@ -349,7 +387,21 @@ export class Files extends Store {
 
   /** Show the file at `path`, with the folders around it open. */
   reveal(path: string) {
-    this.wanted = path;
+    this.wanted = { path };
+    this.touch();
+  }
+
+  /** Show what a message names, by its whole path. A folder opens in the tree. */
+  goTo(path: string, lines: [number, number] | null, isFolder: boolean) {
+    this.wanted = { path, lines, isFolder };
+    this.touch();
+  }
+
+  /** Show something that has no path. The same `id` is the same thing. */
+  hold(name: string, id: object | string, read: () => Promise<Content>) {
+    let path = [...this.held].find(([, it]) => it.id === id)?.[0];
+    if (!path) this.held.set((path = `${HELD}${(this.lastHeld += 1)}/${name}`), { id, read });
+    this.wanted = { path };
     this.touch();
   }
 
@@ -378,6 +430,7 @@ export class Files extends Store {
     const mine = (this.contentOf += 1);
     const { path, root } = this;
     if (path === null || root === null) return;
+    if (isElsewhere(path)) return this.showOther(root, path, mine);
     let next: Content;
     let hash: string | null = null;
     const steps = this.edits.of(root, path)?.steps;
@@ -396,24 +449,47 @@ export class Files extends Store {
       next = edit ? { is: "text", text: "", edit } : { is: "failed", problem };
     }
     if (next.is === "text") next.edit.isAtWork = this.isAtWork;
-    const old = this.content;
+    this.put(path, next, hash);
+  }
+
+  /** What is elsewhere is read when it is opened, and only to look at. */
+  private async showOther(root: string, path: string, mine: number) {
+    if (this.contentPath === path && this.content?.is !== "failed") return;
+    let next: Content;
+    try {
+      const held = this.held.get(path);
+      if (held) next = await held.read();
+      else {
+        const { content } = await this.server().ask("files.attach", { folder: root, path });
+        next = content.kind === "text" ? { is: "lines", diff: Diff.whole(content.text ?? "", languageOf(path)) } : contentOf(content);
+      }
+    } catch (error) {
+      const problem = Problem.of(error);
+      if (problem.code === "gone") return;
+      next = { is: "failed", problem };
+    }
+    if (mine === this.contentOf) this.put(path, next, null);
+  }
+
+  private put(path: string, next: Content, hash: string | null) {
+    const { root, content: old } = this;
     this.content = next;
     this.contentPath = path;
     this.hash = hash;
     const oldPictures = this.pictures;
-    this.pictures = isMarkdown(path) ? new Shown(path, (one) => this.server().ask("files.read", { root, path: one })) : null;
+    this.pictures = isMarkdown(path) && !isElsewhere(path) ? new Shown(path, (one) => this.server().ask("files.read", { root: root!, path: one })) : null;
     // The picked lines are others now.
     this.picked = null;
     this.changed();
     setTimeout(() => {
-      if (old?.is === "picture") URL.revokeObjectURL(old.url);
+      if (old?.is === "picture" && !old.isLent) URL.revokeObjectURL(old.url);
       oldPictures?.forget();
     }, 1000);
   }
 
   /** Have Servo say when what is shown changes. It watches for one window at a time. */
   private hear() {
-    const paths = this.isWatched && this.root && this.isRead ? [...(this.path ? [this.path] : []), "", ...this.open].slice(0, WATCHED_MOST) : [];
+    const paths = this.isWatched && this.root && this.isRead ? [...(this.path && !isElsewhere(this.path) ? [this.path] : []), "", ...this.open].slice(0, WATCHED_MOST) : [];
     const said = JSON.stringify([this.root, paths]);
     if (said === this.watched || (!paths.length && !this.watched)) return;
     this.watched = paths.length ? said : "";

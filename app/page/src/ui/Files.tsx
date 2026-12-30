@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import { Diff, excerptOf } from "../model/diff";
 import { NONE, type Edit } from "../model/edits";
-import { type Spot, apart, isMarkdown } from "../model/files";
+import { type Spot, apart, isElsewhere, isHeld, isMarkdown } from "../model/files";
 import type { Host } from "../model/host";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
@@ -23,7 +23,7 @@ import { Segments } from "./Segments";
 const CHANGED: Mark = { letter: "M", title: "Changed", color: "var(--need)" };
 const ADDED: Mark = { letter: "A", title: "Added", color: "var(--ok)" };
 /** The folders of a file, up to the last slash, and its name. */
-const split = (path: string): [folder: string, name: string] => [path.slice(0, path.lastIndexOf("/") + 1), path.slice(path.lastIndexOf("/") + 1)];
+const split = (path: string): [folder: string, name: string] => [isHeld(path) ? "" : path.slice(0, path.lastIndexOf("/") + 1), path.slice(path.lastIndexOf("/") + 1)];
 const NO_LINES: ReadonlySet<number> = new Set();
 
 /** The files of the folder that a session works in, which can be read and edited here. */
@@ -45,6 +45,19 @@ export function Files({ at, host, isOpen, opensFormatted }: { at: Conversation; 
   const [own, isAbove] = useAbove();
   const [hasTree, flipTree] = useTree();
 
+  // A folder that a message names is seen in the tree, and a file has its row in view.
+  useEffect(() => {
+    const { toRow } = it;
+    if (!toRow || !isOpen || !it.isRead) return;
+    if (toRow.isFolder && !hasTree) return flipTree();
+    const row = [...own.current!.parentElement!.querySelectorAll<HTMLElement>(".nd")].find((one) => one.title === toRow.path);
+    if (!row) return;
+    it.toRow = null;
+    const tree = row.closest<HTMLElement>(".fl")!;
+    const [box, at] = [tree.getBoundingClientRect(), row.getBoundingClientRect()];
+    if (toRow.isFolder || at.top < box.top || at.bottom > box.bottom) tree.scrollTop += ((at.top - box.top) * tree.offsetHeight) / box.height - tree.clientHeight / 3;
+  });
+
   const { set } = changes;
   const changed = new Map(set?.root === it.root ? set?.files.map((one) => [one.path, one]) : []);
   const paths = [...changed.keys()];
@@ -61,7 +74,7 @@ export function Files({ at, host, isOpen, opensFormatted }: { at: Conversation; 
     const [folder, name] = split(path);
     return {
       id: path, name, icon: <FileIcon path={path} size={15} />, ...(telling[n] ? { apart: telling[n] } : {}), where: folder.slice(0, -1),
-      tip: `${spelled(path)}${isUnsaved ? ", not saved" : ""}`, isOn: path === it.path, isLoose: !it.isKept(one), isUnsaved,
+      tip: `${spelled(isHeld(path) ? name : path)}${isUnsaved ? ", not saved" : ""}`, isOn: path === it.path, isLoose: !it.isKept(one), isUnsaved,
       pick: () => it.choose(path), keep: () => it.keep(path), close: () => it.close(path),
     };
   });
@@ -109,10 +122,10 @@ function File({ at, host, opensFormatted, change }: {
   const shown = last.current?.content ?? null;
   const shownPath = last.current?.path ?? path;
   const [folder, name] = split(path);
-  const canFormat = isMarkdown(path);
+  const canFormat = isMarkdown(path) && !isElsewhere(path);
   const text = shown?.is === "text" ? shown : null;
   const isDoc = canFormat && !!text?.edit.text && isMarkdown(shownPath) && !(files.asSource.get(path) ?? !opensFormatted);
-  const whole = `${files.root}/${path}`;
+  const whole = isElsewhere(path) ? path : `${files.root}/${path}`;
   // Servo takes only files in the folder that the session works in.
   const inside = whole.startsWith(`${at.cwd}/`) ? whole.slice(at.cwd.length + 1) : null;
   const marked = shownPath !== path ? undefined : change ? changes.newLinesOf(path) : NO_LINES;
@@ -125,7 +138,7 @@ function File({ at, host, opensFormatted, change }: {
   return (
     <div className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 6 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, height: 28, padding: "0 4px 0 8px", flex: "none" }}>
-        <span className="cut" title={path} style={{ direction: "rtl", textAlign: "left", fontWeight: 500 }}><bdi><span style={{ color: "var(--dim)", fontWeight: 400 }}>{spelled(folder)}</span>{spelled(name)}</bdi></span>
+        <span className="cut" title={isHeld(path) ? name : path} style={{ direction: "rtl", textAlign: "left", fontWeight: 500 }}><bdi><span style={{ color: "var(--dim)", fontWeight: 400 }}>{spelled(folder)}</span>{spelled(name)}</bdi></span>
         {!!change?.counts?.added && <span style={{ color: "var(--ok)", fontVariantNumeric: "tabular-nums" }}>+{change.counts.added.toLocaleString()}</span>}
         {!!change?.counts?.removed && <span style={{ color: "var(--bad)", fontVariantNumeric: "tabular-nums" }}>−{change.counts.removed.toLocaleString()}</span>}
         <span style={{ flex: 1 }} />
@@ -141,7 +154,7 @@ function File({ at, host, opensFormatted, change }: {
         {inside && (
           <button type="button" className="ib sm" aria-label="Attach this file" title="Attach this file" onClick={() => at.attach([{ path: inside }])}><Icon of="CLIP" /></button>
         )}
-        <button type="button" className="ib sm" aria-label="Open in your editor" title="Open in your editor" onClick={() => host.edit(whole)}><Icon of="OUT" /></button>
+        {!isHeld(path) && <button type="button" className="ib sm" aria-label="Open in your editor" title="Open in your editor" onClick={() => host.edit(whole)}><Icon of="OUT" /></button>}
       </div>
       {isThere && edit.theirs && (
         <Meanwhile
@@ -173,9 +186,11 @@ function File({ at, host, opensFormatted, change }: {
         </div>
       ) : text ? (
         <Editor
-          key={shownPath} edit={text.edit} label={`The text of ${shownPath}`} marked={marked} typed={() => files.keep(shownPath)} spot={files.spotOf(shownPath, false)}
+          key={shownPath} edit={text.edit} label={`The text of ${shownPath}`} marked={marked} hit={files.hit?.path === shownPath ? files.hit : null} typed={() => files.keep(shownPath)} spot={files.spotOf(shownPath, false)}
           bar={(from, to, clear) => <PickedBar key={`${from} ${to}`} at={at} canAttach={!!inside} of={text.edit.excerpt(from, to, inside ?? path)} clear={clear} />}
         />
+      ) : shown?.is === "lines" ? (
+        <Lines key={shownPath} diff={shown.diff} columns={1} label={`The text of ${shownPath}`} />
       ) : (
         <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex", overflow: "hidden" }}>
           {shown?.is === "picture" ? (

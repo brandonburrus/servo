@@ -100,6 +100,11 @@ function spansOf(line: string, from: number, caret?: number): Typed[] {
   return parts;
 }
 
+/** The spaces before and after `words` that keep them out of a mention that they are typed right behind or before. The end of a sentence can stand right behind one. */
+export function apartFrom(words: string, isBehind: boolean, isBefore: boolean): [before: string, after: string] {
+  return [isBehind && /^[^\s.,;:!?)\]}'"]/.test(words) ? " " : "", isBefore && /\S$/.test(words) ? " " : ""];
+}
+
 /** What is left of `was`, where the field reads `now` after some of it was deleted. Deleting adds nothing, so a break more is one that the browser put there. */
 export function leftOf(was: string, now: string): string {
   if (!now.endsWith("\n")) return now;

@@ -6,12 +6,13 @@ import { Branches } from "./branches";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
 import { Changes } from "./changes";
 import type { Desk } from "./desk";
-import { Files } from "./files";
+import { Files, isElsewhere, plainPath } from "./files";
 import { Find } from "./find";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import { Jobs } from "./jobs";
-import type { How, Name } from "./names";
+import { type Mention, type Said, saidIn } from "./mention";
+import type { How } from "./names";
 import { type Named, namedOf } from "./mentions";
 import { fitting } from "./offers";
 import { FullOutput } from "./output";
@@ -321,7 +322,7 @@ export class Conversation extends Store {
     this.changed();
     // A name that is still being typed is not asked for.
     clearTimeout(this.looking);
-    this.looking = setTimeout(() => this.lookUp(), 200);
+    this.looking = setTimeout(() => this.lookUp(), /\s$/u.test(text) ? 0 : 200);
   }
   private lookUp() {
     if (this.server.state.is === "ready") void this.attachments.look(this.draft);
@@ -1022,12 +1023,19 @@ export class Conversation extends Store {
     if (without !== this.draft) this.write(without);
     this.browser?.marks.drop(it);
   }
-  /** What the draft names, to color it. */
-  namedIn = (text: string): Name[] => {
+  /** Show what a message names in `Files`: the file, its lines, or the folder. */
+  opens({ path, lines, isFolder, name, held }: Mention) {
+    const home = this.inside?.of ?? this;
+    if (held) home.files.hold(name, held.id, held.read);
+    else if (path !== null) home.files.goTo(isElsewhere(path) ? path : plainPath(`${this.cwd}/${path}`), lines, isFolder);
+    home.showPanel(true, "Files");
+  }
+  /** What the draft names, to draw it. */
+  namedIn = (text: string): Said[] => {
     const marks = this.browser?.marks.named(text) ?? [];
     const names = this.attachments.named(text);
     if (!marks.length) return names;
-    return [...names, ...marks.map((it): Name => ({ ...it, end: it.to, sign: "#", path: text.slice(it.from + 1, it.to), lines: null, isMark: true }))].sort((a, b) => a.from - b.from);
+    return [...names, ...marks.map((it): Said => ({ ...it, path: text.slice(it.from + 1, it.to), isMark: true }))].sort((a, b) => a.from - b.from);
   };
   /** Files are being read for the draft. */
   get isAttaching() {
@@ -1282,6 +1290,10 @@ export class Conversation extends Store {
 
   /** What was sent and may still be taken back, by the ID of its message. */
   private sent = new Map<string, Letter>();
+  /** What a message that waits names. */
+  namedByWaiting({ id, text, excerpts = [] }: Servo.QueuedInput): Said[] {
+    return saidIn(text, this.sent.get(id)?.attached.of(text) ?? [], { files: excerpts });
+  }
   readonly pictures = new Pictures((asked) => this.server.ask("sessions.blob", { id: this.session!, ...asked }));
 
   /** Give Servo the files of a message. It takes them once, so each time that it is sent they go again. */

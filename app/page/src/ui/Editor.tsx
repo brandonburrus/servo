@@ -77,6 +77,25 @@ const news = StateField.define<RangeSet<GutterMarker>>({
   },
 });
 
+const hitLines = StateEffect.define<readonly [first: number, last: number]>();
+const isHit = Decoration.line({ class: "hit1" });
+/** The lines that a message names, until something is typed or selected here. */
+const hits = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(marks, { docChanged, effects, state, selection }) {
+    if (docChanged || selection) marks = Decoration.none;
+    for (const it of effects) {
+      if (!it.is(hitLines)) continue;
+      const [first, last] = it.value;
+      const lines: number[] = [];
+      for (let n = Math.max(first, 1); n <= Math.min(last, state.doc.lines); n += 1) lines.push(state.doc.line(n).from);
+      marks = Decoration.set(lines.map((from) => isHit.range(from)));
+    }
+    return marks;
+  },
+  provide: (it) => EditorView.decorations.from(it),
+});
+
 /** The lines around `number` up to an empty one, for a double click on it. */
 function blockOf({ doc }: EditorState, number: number): [number, number] {
   const goes = (n: number) => n >= 1 && n <= doc.lines && doc.line(n).text.trim() !== "";
@@ -169,7 +188,7 @@ const tab = {
 
 const extensions = (edit: Edit, label: string, unit: string): Extension => [
   edit.separator === null ? [] : EditorState.lineSeparator.of(edit.separator),
-  history(), drawSelection(), highlightActiveLine(), news,
+  history(), drawSelection(), highlightActiveLine(), news, hits,
   lineNumbers({ domEventHandlers: { mousedown: (view, line, event) => pickLines(view, line.from, event as MouseEvent) } }),
   gutter({ class: "cm-news", markers: (view) => view.state.field(news) }),
   highlightSpecialChars({
@@ -185,10 +204,12 @@ const extensions = (edit: Edit, label: string, unit: string): Extension => [
 ];
 
 /** The text of a file, to read, to select from, and to type in. `bar` stands beside what is selected. */
-export function Editor({ edit, label, marked, bar, typed, spot }: {
+export function Editor({ edit, label, marked, hit, bar, typed, spot }: {
   edit: Edit; label: string;
   /** The numbers of lines that are others than before, in the file on the disk, once they are known. */
   marked: ReadonlySet<number> | undefined;
+  /** Lines to bring into view once. */
+  hit: { lines: [first: number, last: number]; isShown: boolean } | null;
   bar: (from: number, to: number, clear: () => void) => ReactNode;
   /** The owner changed the text. */
   typed: () => void;
@@ -256,6 +277,22 @@ export function Editor({ edit, label, marked, bar, typed, spot }: {
   useEffect(() => {
     if (marked && !edit.isUnsaved) view.current!.dispatch({ effects: newLines.of(marked) });
   }, [edit, marked]);
+  useEffect(() => {
+    if (!hit || hit.isShown) return;
+    hit.isShown = true;
+    const it = view.current!;
+    it.dispatch({ effects: hitLines.of(hit.lines) });
+    const show = () => {
+      const { doc } = it.state;
+      const from = it.lineBlockAt(doc.line(Math.min(Math.max(hit.lines[0], 1), doc.lines)).from);
+      const outer = box.current;
+      if (outer) outer.scrollTop = Math.max(0, it.documentPadding.top + from.top - outer.clientHeight / 3);
+    };
+    show();
+    // The lines get their real height a moment later.
+    const frame = requestAnimationFrame(show);
+    return () => cancelAnimationFrame(frame);
+  }, [edit, hit]);
   const clear = () => {
     const it = view.current!;
     it.dispatch({ selection: { anchor: it.state.selection.main.head } });

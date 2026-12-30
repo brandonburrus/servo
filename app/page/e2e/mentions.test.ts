@@ -1,0 +1,178 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { type App, FIELD, inApp, wait } from "./app";
+
+/** Files that a message names: how they look, and that they open in `Files`. */
+const CODE = Array.from({ length: 80 }, (_, n) => `const value${n + 1} = ${n + 1};`).join("\n") + "\n";
+const FILES = { "src/limit.ts": CODE, "src/deep/inner.ts": "one\n", "notes.md": "# Hello\n" };
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const IN = `${FIELD} .fm`;
+
+/** The mentions that `css` names, by the words of them that are seen. */
+const seen = (app: App, css: string) =>
+  app.page.run((css) => [...document.querySelectorAll<HTMLElement>(css)].map((it) => {
+    const clone = it.cloneNode(true) as HTMLElement;
+    for (const one of clone.querySelectorAll(".hid")) one.remove();
+    return clone.textContent;
+  }), css);
+const isSeen = (app: App, css: string, names: string[]) => expect.poll(() => seen(app, css), { timeout: 5000 }).toEqual(names);
+/** A picture in the project, and one elsewhere. */
+function pictures({ world }: App) {
+  mkdirSync(join(world.project, "docs"), { recursive: true });
+  writeFileSync(join(world.project, "docs/shot.png"), PNG);
+  const other = join(world.home, "other.png");
+  writeFileSync(other, PNG);
+  return other;
+}
+const drops = (app: App, ...paths: string[]) => app.shell.emit("tauri://drag-drop", { paths });
+const tabs = (app: App) => app.page.run(() => [...document.querySelectorAll<HTMLElement>('[aria-label="Open files"] .tbn')].map((it) => it.innerText.trim()));
+
+test("a file turns into its icon and name once the text goes on, with its path on hover", () =>
+  inApp({ files: FILES }, async (app) => {
+    const { page } = app;
+    const { height } = await app.field();
+    await page.type("See @src/limit.ts:22-26");
+    await wait(600);
+    expect(await seen(app, IN), "while it is typed").toEqual([]);
+    await page.type(" now");
+    await isSeen(app, IN, ["limit.ts:22-26"]);
+    expect(await app.field()).toMatchObject({ text: "See @src/limit.ts:22-26 now", height, hasFocus: true });
+    const styleOf = () => page.run((css) => {
+      const it = document.querySelector(css)!;
+      return { line: getComputedStyle(it).textDecorationLine, icon: getComputedStyle(it, "::before").backgroundImage };
+    }, IN);
+    const { line, icon } = await styleOf();
+    expect(line).toBe("none");
+    expect(icon).toMatch(/^url\(/);
+    await app.hover(IN);
+    await app.box(".ftip", "src/limit.ts, lines 22 to 26");
+    expect((await styleOf()).line).toBe("underline");
+    await page.move({ x: 700, y: 100 });
+    await app.gone(".ftip");
+  }));
+
+test("a mention is one thing for the caret and the keys", () =>
+  inApp({ files: FILES }, async (app) => {
+    const { page } = app;
+    const text = async () => (await app.field()).text;
+    await page.type("a @notes.md b");
+    await isSeen(app, IN, ["notes.md"]);
+    // To right behind the mention, where no list opens for it.
+    await page.press("Backspace");
+    await page.press("Backspace");
+    expect(await text()).toBe("a @notes.md");
+    expect(await seen(app, IN)).toEqual(["notes.md"]);
+    await wait(300);
+    expect(await app.isThere(".lst.open .lrow")).toBe(false);
+    await page.type("x");
+    expect(await text()).toBe("a @notes.md x");
+    await page.press("Left");
+    await page.press("Left");
+    await page.type(",");
+    expect(await text()).toBe("a @notes.md, x");
+    await page.press("Left");
+    await page.press("Left");
+    await page.type("y");
+    expect(await text(), "a letter right before it").toBe("a y @notes.md, x");
+    await page.press("Right");
+    await page.press("Right");
+    await page.press("Backspace");
+    expect(await text(), "all of it goes").toBe("a y , x");
+    app.shell.menu("undo");
+    await wait(100);
+    expect(await text()).toBe("a y @notes.md, x");
+    await isSeen(app, IN, ["notes.md"]);
+    await page.press("Control", "a");
+    await page.press("Backspace");
+    expect(await text()).toBe("");
+  }));
+
+test("a click opens the file at its lines, in the tab that nobody kept", () =>
+  inApp({ files: FILES }, async (app) => {
+    const { page } = app;
+    app.shell.menu("files");
+    // Not while the panel still slides in.
+    await app.click(".nd", "notes.md", 2);
+    await page.run((css) => document.querySelector<HTMLElement>(css)!.focus(), FIELD);
+    await page.type("See @src/limit.ts:42-44 and @src/deep/ and @notes.md ok");
+    await isSeen(app, IN, ["limit.ts:42-44", "deep", "notes.md"]);
+    await app.click(IN);
+    const first = await app.box(".hit1", "const value42 =");
+    const pane = await app.box(".cme");
+    expect(first.top).toBeGreaterThan(pane.top);
+    expect(first.bottom).toBeLessThan(pane.bottom);
+    expect(await page.run(() => [...document.querySelectorAll<HTMLElement>(".hit1")].map((it) => it.innerText))).toEqual([42, 43, 44].map((n) => `const value${n} = ${n};`));
+    expect(await tabs(app)).toEqual(["notes.md", "limit.ts"]);
+    // The caret is where it was.
+    expect((await app.field()).hasFocus).toBe(true);
+    // A folder opens in the tree, and the file stays.
+    await app.click(`${IN}.fd`);
+    await app.box(".nd", "inner.ts");
+    expect(await tabs(app)).toEqual(["notes.md", "limit.ts"]);
+    // One that has a tab is shown in it.
+    await app.click(`${IN}:nth-last-of-type(1)`);
+    await app.box(".md.doc", "Hello");
+    expect(await tabs(app)).toEqual(["notes.md", "limit.ts"]);
+    // The lines are marked until something is picked.
+    await app.click('[aria-label="Open files"] .tbn', "limit.ts");
+    await app.box(".hit1");
+    await app.click(".cm-line", "const value40 =");
+    await app.gone(".hit1");
+  }));
+
+test("only a picture stands over the field, which goes with its mention", () =>
+  inApp({ files: FILES }, async (app) => {
+    const { page } = app;
+    const other = pictures(app);
+    drops(app, join(app.world.project, "notes.md"));
+    await isSeen(app, IN, ["notes.md"]);
+    expect(await app.isThere(".apv")).toBe(false);
+    drops(app, join(app.world.project, "docs/shot.png"), other);
+    await isSeen(app, IN, ["notes.md", "shot.png", "other.png"]);
+    await wait(400);
+    expect(await app.box(".apv")).toMatchObject({ width: 96, height: 56 });
+    expect(await app.isThere(".apx")).toBe(false);
+    await app.hover(".apb", "Show other.png");
+    await app.click(".apx", "Remove other.png");
+    await isSeen(app, IN, ["notes.md", "shot.png"]);
+    await app.click(".apb", "Show shot.png");
+    await app.until("the picture is shown", () => [...document.querySelectorAll<HTMLImageElement>("aside .paper img")].some((it) => it.naturalWidth === 1));
+    await app.box(".nd.on", "shot.png");
+    await app.click(FIELD);
+    await page.press("Down");
+    await page.press("Backspace");
+    await page.press("Backspace");
+    await isSeen(app, IN, ["notes.md"]);
+    await app.gone(".apv");
+    // One from elsewhere has a tab with its path, and no place in the tree.
+    drops(app, other);
+    await isSeen(app, IN, ["notes.md", "other.png"]);
+    await app.click(".apb", "Show other.png");
+    await app.box("aside .codec bdi", other);
+    expect(await app.isThere(".nd.on")).toBe(false);
+  }));
+
+test("a sent message and one that waits show files the same way", () =>
+  inApp({ files: FILES, replies: [{ text: "One.", pause: 1.5 }, { text: "Two." }] }, async (app) => {
+    const { page } = app;
+    pictures(app);
+    await page.type("Look at @src/limit.ts:22-26 and @docs/shot.png please");
+    await isSeen(app, IN, ["limit.ts:22-26", "shot.png"]);
+    await page.press("Enter");
+    await isSeen(app, ".me .fm", ["limit.ts:22-26", "shot.png"]);
+    await page.type("Then @notes.md too");
+    await isSeen(app, IN, ["notes.md"]);
+    await page.press("Meta", "Enter");
+    await app.box(".waits", "Next");
+    await isSeen(app, ".waits .fm", ["notes.md"]);
+    await app.says("Two.");
+    await isSeen(app, ".me .fm", ["limit.ts:22-26", "shot.png", "notes.md"]);
+    await app.hover(".me .fm");
+    await app.box(".ftip", "src/limit.ts, lines 22 to 26");
+    await app.click(".me .fm");
+    await app.box(".hit1", "const value22 =");
+    // It is the picture that was sent.
+    await page.run(() => document.querySelectorAll<HTMLElement>(".me .fm")[1]!.click());
+    await app.until("the picture is shown", () => [...document.querySelectorAll<HTMLImageElement>("aside .paper img")].some((it) => it.naturalWidth === 1));
+  }));
