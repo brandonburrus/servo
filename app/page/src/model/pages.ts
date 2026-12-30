@@ -373,7 +373,10 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
   // Permissions
 
   const mode = String(it.value("permissions.mode") ?? "auto");
-  const network = String(it.value("sandbox.network.mode") ?? "off");
+  // While no mode is set, hosts that are listed limit the network, whatever the default says.
+  const hasHosts = ["allow", "deny"].some((list) => (it.value(`sandbox.network.${list}`) as string[] | undefined)?.length);
+  const hasMode = it.own("sandbox.network.mode") !== undefined || it.decidedBy("sandbox.network.mode") !== undefined;
+  const network = String(hasMode ? it.value("sandbox.network.mode") : hasHosts ? "allowlist" : "open");
   const isConfined = it.value("sandbox.mode") !== NONE;
   const permissions: Group[] = [
     {
@@ -410,7 +413,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     {
       name: "Sandbox", rows: [
         {
-          ...kept("sandbox.mode", "Run commands in the sandbox", "They can write only to the workspace"),
+          ...kept("sandbox.mode", "Run commands in the sandbox", "They can write only to the workspace and package caches"),
           control: { is: "switch", on: isConfined, set: (on) => it.set("sandbox.mode", on ? null : NONE) },
         },
         ...(isConfined ? [{

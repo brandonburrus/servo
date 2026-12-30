@@ -94,8 +94,10 @@ export class Desk extends Store implements Listener {
 
   async leave() {
     this.notices.leave();
-    await Promise.all([...this.saving.keys()].map((file) => this.save(file)));
+    await this.saveAll();
     await this.server.leave();
+    // A message that was not sent comes back as a draft meanwhile.
+    await this.saveAll();
   }
 
   // The first start
@@ -122,6 +124,10 @@ export class Desk extends Store implements Listener {
   }
 
   // What the app keeps
+
+  private saveAll() {
+    return Promise.all([...this.saving.keys()].map((file) => this.save(file)));
+  }
 
   private keep(file: StoreFile) {
     if (!this.saving.has(file)) this.saving.set(file, setTimeout(() => void this.save(file), 300));

@@ -96,6 +96,8 @@ describe.skipIf(!SERVO)("a command with the real Servo", { timeout: 60_000 }, ()
       await until("the turn begins", () => linesOf(it).some((line) => line.startsWith("user:")));
       expect(linesOf(it)[0]).toBe("user: It works");
       expect(it.slash.sheets).toEqual([]);
+      // Servo reports a failure when it stops a session in the middle of a goal's turn.
+      await until("the goal rests", () => !it.isWorking && linesOf(it).at(-1)?.startsWith("end") === true);
     }));
 
   test("runs a skill and shows what was typed", () =>

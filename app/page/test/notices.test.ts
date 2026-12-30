@@ -94,7 +94,7 @@ test("who else has a session open is known only once the list has caught up with
 });
 
 /** The app against a real `servo rpc`, with a stand-in for the system. */
-describe.skipIf(!SERVO)("a notice", { timeout: 30_000, concurrent: true }, () => {
+describe.skipIf(!SERVO)("a notice", { timeout: 30_000 }, () => {
   interface At { desk: Desk; host: NodeHost; it: Conversation; world: World }
   const inWorld = (replies: Reply[], run: (at: At) => Promise<void>, mode = "all") =>
     World.with(replies, mode, async (world) => {

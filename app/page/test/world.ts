@@ -20,6 +20,8 @@ export interface Reply {
 /** A host that runs `servo rpc` as a child, as the Tauri shell does. */
 export class NodeHost implements Host {
   child: ChildProcess | null = null;
+  /** Settles when the program that was started last has ended. */
+  gone: Promise<void> = Promise.resolve();
   /** What the owner picks in the dialog of the system. */
   chosen: string | null = null;
   constructor(private readonly program: string, private readonly env: NodeJS.ProcessEnv, readonly folder: string) {
@@ -32,7 +34,8 @@ export class NodeHost implements Host {
     child.stderr.on("data", (it) => (said = (said + it).slice(-4096)));
     child.stdin.on("error", () => {});
     createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", (it) => heard([it]));
-    child.on("close", () => over(said.trim()));
+    this.gone = new Promise((done) => child.on("close", () => done()));
+    void this.gone.then(() => over(said.trim()));
   }
   send(line: string) {
     this.child?.stdin?.write(`${line}\n`);
@@ -180,22 +183,28 @@ export class World {
   }
 
   async end() {
-    for (const { desk } of this.desks) {
+    for (const { desk, host } of this.desks) {
       await desk.stop(desk.working.map((it) => it.id));
+      await desk.leave();
+      // Until it is, it can still write to the home that is removed below.
+      await host.gone;
+      // A message that was not sent comes back to the field then, and is saved a moment later.
       await desk.leave();
     }
     if (this.env.HOME)
       execFileSync(SERVO!, ["session", "stop", "--all"], { env: this.env, stdio: "ignore" });
     this.model?.kill();
-    // A host that was stopped can write once more, and `maxRetries` would not see what is new.
-    for (let tries = 1; ; tries += 1) {
+    // Programs that `servo` leaves behind, such as a session's host, make a lock file as they end, also
+    // while the home is being removed. So it is removed until it is gone.
+    await until("the home is removed", () => {
       try {
-        return rmSync(this.home, { recursive: true, force: true });
+        rmSync(this.home, { recursive: true, force: true });
+        return true;
       } catch (error) {
-        if (tries === 50) throw error;
-        await new Promise((done) => setTimeout(done, 50));
+        if ((error as NodeJS.ErrnoException).code === "ENOTEMPTY") return false;
+        throw error;
       }
-    }
+    });
   }
 }
 
