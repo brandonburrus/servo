@@ -8,6 +8,7 @@ use servo_agent_sdk::{
 };
 
 use servo_agent_sdk::palette::Role;
+use servo_agent_sdk::protocol::{WorkflowGiven, WorkflowStart};
 
 use crate::app::permission::tests::{
     Asking, app, choose, command, drawn, event, guarded, manual, press, remembering, settle,
@@ -479,27 +480,113 @@ fn a_question_about_a_named_shell_says_what_its_commands_changed() {
     assert!(!screen.contains("Earlier commands"), "{screen}");
 }
 
-/// A workflow the model starts is asked about as what it is: its steps and limits, and not
-/// the command that starts it.
+/// The question whether the model may start a workflow with every part.
+fn starting() -> PermissionItem {
+    let diagram = "flowchart LR\n  b0[\"Find<br/>agent\"]\n  subgraph g0[\"Improve: up to 3 \
+                   times\"]\n    b1[\"Fix<br/>agent\"]\n    b2{{\"Test<br/>cargo test\"}}\n  \
+                   end\n  b3{\"Sure<br/>asks you\"}\n  b1 --> b2\n  b2 --> b1\n  b0 --> g0\n  \
+                   g0 --> b3";
+    let start = WorkflowStart::new("fix-bug", "Find the cause of a bug and fix it")
+        .with_warning(Some("This workflow is new in this project.".to_owned()))
+        .with_inputs(vec![
+            WorkflowGiven::new("issue", "The cart total is off by one cent", false),
+            WorkflowGiven::new("file", "@src/cart.rs", true),
+        ])
+        .with_steps(vec!["Find".to_owned(), "Improve: up to 3 times".to_owned()])
+        .with_diagram(diagram.to_owned())
+        .with_limits("Stops at $5.00 or after 1h".to_owned())
+        .with_updates(Some("Servo looks in after every 2 steps".to_owned()));
+    let cause =
+        PermissionCause::start_workflow(start.question(), start.lines(), Some(Box::new(start)));
+    let line = "workflow start fix-bug";
+    command(line, line, cause)
+}
+
+/// A workflow the model starts is asked about as what it is, and not as the command that
+/// starts it.
 #[test]
 fn a_start_shows_what_would_begin() {
-    let about = [
-        "Rewrite each file in modern JavaScript",
-        "folder = src",
-        "",
-        "Find",
-        "Convert (for each file in Find, 4 at once)",
-        "  Rewrite",
-        "  Test",
-        "Limits: $5.00",
-    ];
-    let cause = PermissionCause::start(
-        "Start the workflow convert?",
-        about.map(str::to_owned).to_vec(),
-    );
-    let line = "workflow start convert";
+    let asking = || Asking::about("workflow start fix-bug", vec![starting()]);
+    let mut app = standing(asking());
+    insta::assert_snapshot!(boxed(&drawn(&mut app, 100, 50)));
+    assert_eq!(filled(&app, 100, 50), ["Start"]);
+    let (buffer, _) = buffer(&app, 100, 50);
+    let tone = |text: &str, role: Role| {
+        let rows = buffer.content().chunks(100);
+        let mut cells = rows.flat_map(|row| row.windows(text.len()));
+        let shown = cells.find(|cells| {
+            cells
+                .iter()
+                .map(|cell| cell.symbol())
+                .eq(text.split("").filter(|it| !it.is_empty()))
+        });
+        let shown = shown.unwrap_or_else(|| panic!("{text} is shown"));
+        assert_eq!(Some(shown[0].fg), app.palette.style(role).fg, "{text}");
+    };
+    tone("Fix Bug", Role::Workflow);
+    tone("Description", Role::Dim);
+    tone("This workflow is new", Role::Warn);
+    tone("issue", Role::Workflow);
+    tone("@src/cart.rs", Role::Steer);
+    tone("Find  ", Role::Steer);
+    tone("Test", Role::Accent);
+    tone("Sure", Role::Warn);
+    let narrow = boxed(&drawn(&mut app, 40, 60));
+    assert!(narrow.contains("Improve: up to 3 times"), "{narrow}");
+    insta::assert_snapshot!("a_start_in_a_narrow_box", narrow);
+
+    // The answers are there before all of it was on screen.
+    let mut app = standing(asking());
+    let low = drawn(&mut app, 100, 18);
+    assert!(!whole(&app) && low.contains("Lines 1-"), "{low}");
+    assert!(low.contains("Start, and always allow Servo to run this workflow"));
+    assert!(matches!(
+        press(&mut app, KeyCode::Enter),
+        Action::ResolvePermission(_, PermissionAnswer::Once)
+    ));
+}
+
+#[test]
+fn a_start_is_always_allowed_by_its_name_or_cancelled() {
+    let asking = || Asking::about("workflow start fix-bug", vec![starting()]);
+    let mut app = standing(asking());
+    drawn(&mut app, 100, 50);
+    press(&mut app, KeyCode::Down);
+    let Action::ResolvePermission(_, PermissionAnswer::Always(patterns)) =
+        press(&mut app, KeyCode::Enter)
+    else {
+        panic!("it is kept at once");
+    };
+    let patterns: Vec<_> = patterns.iter().map(|each| each.pattern.as_str()).collect();
+    assert_eq!(patterns, ["workflow start fix-bug"]);
+
+    let mut app = standing(asking());
+    drawn(&mut app, 100, 50);
+    press(&mut app, KeyCode::Up);
+    assert_eq!(filled(&app, 100, 50), ["Cancel"]);
+    press(&mut app, KeyCode::Tab);
+    let screen = drawn(&mut app, 100, 50);
+    assert!(screen.contains("Cancel with this"), "{screen}");
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(filled(&app, 100, 50), ["Cancel"]);
+    assert!(matches!(
+        press(&mut app, KeyCode::Enter),
+        Action::ResolvePermission(_, PermissionAnswer::Deny { .. })
+    ));
+}
+
+/// What else a plugin asks about before it does it keeps the answers of a line.
+#[test]
+fn other_work_is_asked_about_in_lines() {
+    let about = ["Limits: $5.00", "Before: $2.00"]
+        .map(str::to_owned)
+        .to_vec();
+    let cause = PermissionCause::start("Raise the limits of the workflow fix?", about);
+    let line = "workflow change";
     let mut app = standing(Asking::about(line, vec![command(line, line, cause)]));
-    insta::assert_snapshot!(boxed(&drawn(&mut app, 80, 30)));
+    let screen = boxed(&drawn(&mut app, 80, 30));
+    assert!(screen.contains("Raise the limits of the workflow fix?"));
+    assert!(screen.contains("Before: $2.00") && screen.contains("No "));
     let narrow = drawn(&mut app, 24, 30);
-    assert!(narrow.contains("Start the workf"), "{narrow}");
+    assert!(narrow.contains("Raise the limit"), "{narrow}");
 }

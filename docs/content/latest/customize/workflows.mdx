@@ -99,7 +99,15 @@ Type its name as a slash command. A running session picks up a new workflow afte
 Leave out an input that it needs, and Servo asks for it in a form. Servo also checks the
 workflow once more. When something would go wrong, such as a `read only` step while the
 sandbox is off, you can run it anyway, have Servo fix it, or cancel. The model can start a
-workflow too. It asks you first and shows the steps and the limits.
+workflow too. It asks you first and shows the inputs, the steps as a diagram, and the limits:
+
+| Answer | Effect |
+|---|---|
+| `Start` | Starts this run. |
+| `Start, and always allow Servo to run this workflow` | Starts it, and does not ask about this workflow again, also after you edit it. `/permissions` takes that back. |
+| `Cancel` | Starts nothing. Press `Tab` first to tell the model why. |
+
+A workflow that was only written to a temporary folder has no second answer.
 
 Your session is free while the workflow runs. It hears by itself when a step needs help and
 when the run ends, and it answers you with the outcome. A session runs one workflow at a time.

@@ -611,8 +611,8 @@ pub trait SessionOps: SessionRef {
         ))
     }
     /// Stop the [hosted job](Self::host_job) `id`, and wait until it has. `false` when no
-    /// hosted job has that number.
-    async fn stop_job(&self, _id: &str) -> Result<bool> {
+    /// hosted job has that number. `by_owner` says who asked: the owner, or else the model.
+    async fn stop_job(&self, _id: &str, _by_owner: bool) -> Result<bool> {
         Ok(false)
     }
 

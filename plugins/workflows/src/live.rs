@@ -546,6 +546,7 @@ impl HostedWork for Hosted {
         match why {
             JobStop::SessionEnded => self.0.let_go("the session ended").await,
             JobStop::Exiting => self.0.let_go(store::EXITED).await,
+            JobStop::ByOwner => self.0.stop_for_owner().await,
             _ => self.0.stop("it was stopped").await,
         }
     }

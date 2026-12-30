@@ -1096,8 +1096,8 @@ impl SessionOps for Driven {
         self.hosted.log_event(plugin, kind, data)
     }
 
-    async fn stop_job(&self, id: &str) -> Result<bool> {
-        self.hosted.stop_job(id).await
+    async fn stop_job(&self, id: &str, by_owner: bool) -> Result<bool> {
+        self.hosted.stop_job(id, by_owner).await
     }
 
     fn leave_note(&self, line: &str) -> Result<()> {

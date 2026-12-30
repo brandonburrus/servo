@@ -158,7 +158,7 @@ impl LineHost {
         let answers = self.gate.permissions.follow_answers();
         let shown = shown(&start.argv);
         let verdict = match self.gate.permissions.policy().start(&start.argv) {
-            PermissionVerdict::Allow if start.keeps => return Ok(()),
+            PermissionVerdict::Allow if start.keeps && !start.asks => return Ok(()),
             PermissionVerdict::Deny => {
                 return Err(Error::Invalid(format!(
                     "`{}` is refused by the user's permission rules",
@@ -168,7 +168,7 @@ impl LineHost {
             _ => PermissionVerdict::Ask,
         };
         let words = start.argv.iter().cloned().map(Some).collect();
-        let cause = PermissionCause::start(start.question, start.about);
+        let cause = PermissionCause::start_workflow(start.question, start.about, start.workflow);
         let mut item = PermissionItem::command(words, verdict, cause);
         // A name with a space or a wildcard in it would be read as something else.
         item.suggested = Some(start.argv.join(" "))
@@ -181,7 +181,7 @@ impl LineHost {
             examined,
             rerun: false,
             around,
-            subject: if start.keeps {
+            subject: if start.keeps && !start.asks {
                 Subject::Start(start.argv)
             } else {
                 Subject::Once

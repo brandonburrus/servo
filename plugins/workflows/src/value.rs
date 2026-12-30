@@ -82,6 +82,12 @@ impl Value {
         }
     }
 
+    /// Whether it is the path of a file or an image.
+    #[must_use]
+    pub fn is_file(&self) -> bool {
+        matches!(self, Self::File(_) | Self::Image(_))
+    }
+
     /// The entries of a list, and the one text of anything else. An entry with fields is a
     /// JSON object.
     #[must_use]

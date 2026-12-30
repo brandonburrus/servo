@@ -56,6 +56,7 @@ impl Hosted {
         let why = match why {
             Stop::ParentEnded => JobStop::SessionEnded,
             Stop::Exiting => JobStop::Exiting,
+            Stop::Owner => JobStop::ByOwner,
             _ => JobStop::Asked,
         };
         self.job.work.stop(why).await;

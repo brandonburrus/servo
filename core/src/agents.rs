@@ -418,14 +418,16 @@ impl AgentTable {
     }
 
     /// Stop hosted job `id`. `false` when there is none by that number.
-    pub(crate) async fn stop_job(&self, id: &str) -> bool {
+    pub(crate) async fn stop_job(&self, id: &str, by_owner: bool) -> bool {
         let hosted = id
             .parse()
             .ok()
             .and_then(|number: u64| self.hosted().get(&number).cloned());
         match hosted {
             Some(hosted) => {
-                hosted.stop(Stop::Owner).await;
+                hosted
+                    .stop(if by_owner { Stop::Owner } else { Stop::Parent })
+                    .await;
                 true
             }
             None => false,

@@ -293,11 +293,16 @@ async fn an_entry_answers_for_the_owner_only_when_it_spells_the_command_out() {
     let bench = allows("workflow start *");
     bench.start(request("fix")).await.expect("spelled out");
     assert!(bench.log.questions().is_empty());
+    // One that is new in a project is asked about, and the answer can still be kept.
+    let new = request("fix").with_asks(true);
+    let (begun, ()) = tokio::join!(bench.start(new), bench.answer(0, PermissionAnswer::Once));
+    begun.expect("the owner said yes");
+    assert!(bench.log.questions()[0].2[0].can_be_always());
     // What is started by its path can be something else the next time.
     let once = request("./fix").with_keeps(false);
-    let (begun, ()) = tokio::join!(bench.start(once), bench.answer(0, PermissionAnswer::Once));
+    let (begun, ()) = tokio::join!(bench.start(once), bench.answer(1, PermissionAnswer::Once));
     begun.expect("the owner said yes");
-    assert!(bench.log.questions()[0].2[0].suggested.is_none());
+    assert!(bench.log.questions()[1].2[0].suggested.is_none());
 
     let bench = allows("workflow *");
     let no = PermissionAnswer::deny(None);

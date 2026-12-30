@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use servo_agent_sdk::protocol::workflow_title;
 use servo_agent_sdk::{
-    BrowserCell, Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramLink, PageAction, PageKey,
-    Role,
+    BrowserCell, Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramKind, DiagramLink,
+    PageAction, PageKey, Role,
 };
 
 use super::{Does, FOLD, OPEN, REDO, SKIP, STOP, Screen, definition, end_of, id, mark, printed};
@@ -265,7 +265,13 @@ impl Chart<'_> {
                 };
                 let notes = notes(step).into_iter().next();
                 let what = notes.filter(|_| step.each.is_some()).unwrap_or(what);
+                let kind = match &step.kind {
+                    Kind::Command { .. } => DiagramKind::Command,
+                    Kind::Ask { .. } => DiagramKind::Question,
+                    _ => DiagramKind::Agent,
+                };
                 DiagramBox::new(own, &step.name)
+                    .with_kind(kind)
                     .with_state(vec![BrowserCell::new(
                         show::brief(&what, KIND_MAX),
                         Role::Dim,

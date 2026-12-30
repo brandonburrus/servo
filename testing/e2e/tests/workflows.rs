@@ -347,9 +347,9 @@ fn a_model_writes_a_workflow_and_starts_it() {
     let mut terminal = workspace.terminal(&mock, &[]);
     terminal.enter("write them");
     for name in ["first", "second"] {
-        terminal.wait_for(&format!("Start the workflow {name}?"));
+        terminal.wait_for(&format!("Start {} workflow?", title(name)));
         std::thread::sleep(std::time::Duration::from_millis(600));
-        terminal.press("\u{1b}[B\r");
+        terminal.press("\r");
         terminal.wait_for(&format!("Started {} workflow", title(name)));
     }
     terminal.wait_for("both are done");

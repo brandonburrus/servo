@@ -97,15 +97,18 @@ async fn the_owner_is_asked_first_and_nothing_is_left_of_a_no() {
     assert_eq!((code, said.as_str()), (2, "error: the owner said no\n"));
     {
         let asked = stage.asked.lock().expect("a lock");
-        assert_eq!(asked[0].question, "Start the workflow two?");
-        assert!(asked[0].keeps);
+        assert_eq!(asked[0].question, "Start Two workflow?");
+        assert!(asked[0].keeps && !asked[0].asks);
+        let start = asked[0].workflow.as_ref().expect("in parts");
+        assert_eq!(start.inputs.len(), 2);
+        assert!(start.diagram.contains("{{\""), "{}", start.diagram);
         let about = asked[0].about.join("\n");
         for part in [
             "Plan it, then try it",
             "what = it",
             "times = 2",
             "    Check: runs",
-            "Limits",
+            "No limit on cost or time",
         ] {
             assert!(about.contains(part), "{part} is not in\n{about}");
         }
@@ -121,7 +124,7 @@ async fn a_workflow_that_is_new_is_trusted_with_the_yes() {
     let (code, _) = stage.workflow(&["start", "two", "what=it"]).await;
     assert_eq!(code, 0);
     let asked = stage.asked.lock().expect("a lock").clone();
-    assert!(!asked[0].keeps);
+    assert!(asked[0].asks && asked[0].keeps);
     assert!(asked[0].about[1].contains("new in this project"));
     assert_eq!(*stage.trusted.lock().expect("a lock"), ["two"]);
 }

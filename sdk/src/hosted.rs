@@ -14,8 +14,10 @@ use crate::{LimitReached, SpendLimits};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum JobStop {
-    /// Somebody asked for it: `job kill`, or the owner.
+    /// The model asked for it.
     Asked,
+    /// The owner asked for it.
+    ByOwner,
     /// The session ended.
     SessionEnded,
     /// Servo is going away.

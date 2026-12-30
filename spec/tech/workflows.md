@@ -653,32 +653,39 @@ that is `read only` by its own words while nothing holds it to that, because the
 hours, and the owner should know before it does.
 
 ```
-  Start the workflow autoresearch?
+  Start Autoresearch workflow?
 
-  Improve a model by running experiments and keeping what works
-  start = 4ac477c
+  Description  Improve a model by running experiments and keeping what works
 
-  Search    up to 100 steps, chosen by next.py
-  Report
-  Limits    20 USD, 8 hours
-  Wake      after every 10 steps, not counted in the limits
+  Inputs       start = 4ac477c
 
-    No
-    Once
-    This session
-    Always
+  Steps        ╭─ Search: up to 100 times ─╮
+               │ ┌────────┐      ╭──────╮ │      ┌────────┐
+               │ │ Change ├─────▶│ Test │ ├─────▶│ Report │
+               │ └────────┘      ╰──────╯ │      └────────┘
+               ╰──────────────────────────╯
+
+  Limits       Stops at $20.00 or after 8h
+
+  Updates      Servo looks in after every 10 steps, which the limits do not count
+
+› Start
+  Start, and always allow Servo to run this workflow
+  Cancel
 ```
 
-- **It is a [permission question](permissions.md#asking-the-owner)** with the same box, answers, and records. `No` is selected first, and a reason
-  can be typed for the model.
+- **It is a [permission question](permissions.md#asking-the-owner)** with the same box and records, and three answers of
+  its own. `Start` is selected first. A reason can be typed for the model, which goes with `Cancel`.
 - **It is asked when the command runs, and not when its line is read.** A line can write a workflow and start it, and then there is nothing to show
   before. So a yes to the whole line does not count for it.
 - **It comes after the check and before anything runs**, `setup` included. So nobody is asked about a workflow that has a mistake.
-- **What was shown is what runs.** Servo copies the workflow before it asks. The box has the description, the inputs, the steps as an outline,
-  the limits, or that there are none, and `wake` when it is set.
-- **"This session" and "always" are for the workflow's name**: `workflow start autoresearch`. A workflow that is started by its path has only `No` and
-  `Once`, because its files can be others the next time. An entry goes by the name alone, so it also covers a workflow of that name in another
-  trusted project.
+- **What was shown is what runs.** Servo copies the workflow before it asks. The box has the description, the inputs, the steps as the diagram
+  that also stands over the start in the conversation, the limits, or that there are none, and when Servo looks in. A box too narrow for the diagram has an outline.
+- **"Always" is for the workflow's name**: `workflow start autoresearch`. Like trust, it goes on when the files of the workflow change. A workflow that is
+  started by its path has only `Start` and `Cancel`, because its files can be others the next time. An entry goes by the name alone, so it also covers a workflow of that name in another
+  project, once that one was started there: one that is new in a project is asked about whatever was said to its name before.
+- **The answers are there at once**, also when the box does not show everything yet. The title names what would start, and each command of a
+  step is held to the owner's rules by itself when it runs.
 - **A yes is for the whole run**, so `change`, `redo`, and `resume` ask later only in the mode `manual`. Raising the limits always asks.
 - **The owner's own starts are not asked about**: `/<name>`, `/workflows start`, `!workflow start`, and `servo run --workflow` in a shell. A request in
   the conversation is, because the model then runs the command and Servo cannot tell why.

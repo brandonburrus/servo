@@ -223,7 +223,7 @@ pub enum WorkflowNews {
         ms: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cost_micros: Option<u64>,
-        /// Whether the owner stopped it.
+        /// Whether the owner stopped it. Otherwise the model did, when it was stopped.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         by_owner: bool,
     },
@@ -565,20 +565,16 @@ impl WorkflowNews {
                     .filter(|cost| *cost > 0)
                     .map(|cost| format!(", {}", crate::format_usd(cost as f64 / 1e6)))
                     .unwrap_or_default();
-                if *by_owner {
-                    let after = format!(" workflow after {took}{cost}");
-                    return vec![plain("You stopped the "), name(workflow), plain(&after)];
-                }
                 let how = match state {
                     WorkflowState::Finished => format!(" workflow finished in {took}{cost}"),
                     WorkflowState::Failed => format!(" workflow failed after {took}{cost}"),
-                    _ => format!(" workflow stopped after {took}{cost}"),
+                    _ => {
+                        let who = if *by_owner { "you" } else { "Servo" };
+                        format!(" workflow stopped by {who} after {took}{cost}")
+                    }
                 };
                 let mut line = vec![name(workflow), plain(&how)];
-                if let Some(reason) = reason
-                    .as_ref()
-                    .filter(|_| *state != WorkflowState::Finished)
-                {
+                if let Some(reason) = reason.as_ref().filter(|_| *state == WorkflowState::Failed) {
                     line.extend([plain(". "), (Wrong, sentence(reason))]);
                 }
                 line
@@ -637,6 +633,109 @@ pub fn workflow_step(step: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// A workflow that would begin, in the parts that a surface lays out for its owner.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct WorkflowStart {
+    /// Its name, as its file has it.
+    pub workflow: String,
+    pub description: String,
+    /// What the owner has to know before a yes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<WorkflowGiven>,
+    /// Its steps, a line each, with those of a group below it and two spaces further in.
+    pub steps: Vec<String>,
+    /// The same steps as a Mermaid flowchart.
+    pub diagram: String,
+    /// What it may use, as a sentence without its full stop.
+    pub limits: String,
+    /// When the session looks in on it, when it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates: Option<String>,
+}
+
+/// An input of a [`WorkflowStart`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct WorkflowGiven {
+    pub name: String,
+    pub value: String,
+    /// Whether the value names files, each as `@path`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_file: bool,
+}
+
+impl WorkflowGiven {
+    #[must_use]
+    pub fn new(name: impl Into<String>, value: impl Into<String>, is_file: bool) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+            is_file,
+        }
+    }
+}
+
+impl WorkflowStart {
+    #[must_use]
+    pub fn new(workflow: impl Into<String>, description: impl Into<String>) -> Self {
+        Self {
+            workflow: workflow.into(),
+            description: description.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_warning => warning: Option<String>,
+        with_inputs => inputs: Vec<WorkflowGiven>,
+        with_steps => steps: Vec<String>,
+        with_diagram => diagram: String,
+        with_limits => limits: String,
+        with_updates => updates: Option<String>,
+    );
+
+    /// What the owner is asked.
+    #[must_use]
+    pub fn question(&self) -> String {
+        format!("Start {} workflow?", workflow_title(&self.workflow))
+    }
+
+    /// The parts as lines, for a surface that lays nothing out.
+    #[must_use]
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![self.description.clone()];
+        lines.extend(self.warning.clone());
+        let given = |given: &WorkflowGiven| format!("{} = {}", given.name, given.value);
+        lines.extend(self.inputs.iter().map(given));
+        lines.push(String::new());
+        lines.extend(self.steps.iter().cloned());
+        lines.push(self.limits.clone());
+        lines.extend(self.updates.clone());
+        lines
+    }
+
+    /// Every text in it, to change it in place.
+    pub fn texts(&mut self) -> impl Iterator<Item = &mut String> {
+        let inputs = self.inputs.iter_mut();
+        [
+            &mut self.workflow,
+            &mut self.description,
+            &mut self.diagram,
+            &mut self.limits,
+        ]
+        .into_iter()
+        .chain(&mut self.warning)
+        .chain(inputs.flat_map(|given| [&mut given.name, &mut given.value]))
+        .chain(&mut self.steps)
+        .chain(&mut self.updates)
+    }
+}
+
 /// The name of a workflow as a person reads it: `review-change` is Review Change.
 #[must_use]
 pub fn workflow_title(name: &str) -> String {
@@ -676,6 +775,10 @@ mod tests {
         {
             *reason = Some("it has reached its limit".to_owned());
             *cost_micros = Some(880_000);
+        }
+        let mut by_model = WorkflowNews::ended("convert", 1, WorkflowState::Stopped, 3_000);
+        if let WorkflowNews::Ended { reason, .. } = &mut by_model {
+            *reason = Some("it was stopped".to_owned());
         }
         let mut stopped = WorkflowNews::ended("convert", 1, WorkflowState::Stopped, 3_000);
         if let WorkflowNews::Ended { by_owner, .. } = &mut stopped {
@@ -737,7 +840,8 @@ mod tests {
                 ended,
                 "Review Change workflow failed after 2m 22s, $0.8800. It has reached its limit",
             ),
-            (stopped, "You stopped the Convert workflow after 3s"),
+            (stopped, "Convert workflow stopped by you after 3s"),
+            (by_model, "Convert workflow stopped by Servo after 3s"),
             (
                 WorkflowNews::ended("convert", 1, WorkflowState::Finished, 60_000),
                 "Convert workflow finished in 1m",

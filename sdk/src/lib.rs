@@ -262,7 +262,7 @@ pub use context::{
     IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
 };
 #[cfg(feature = "plugin")]
-pub use diagram::{Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramLink};
+pub use diagram::{Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramKind, DiagramLink};
 #[cfg(feature = "plugin")]
 pub use dictation::{Dictation, DictationEvent, RecordMode, Recording};
 #[cfg(feature = "protocol")]

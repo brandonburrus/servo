@@ -1493,8 +1493,9 @@ impl SessionOps for CurrentSession {
         crate::agents::host(&self.lineage, job).await
     }
 
-    async fn stop_job(&self, id: &str) -> Result<bool> {
-        Ok(self.lineage.hosting.place().agents.stop_job(id).await)
+    async fn stop_job(&self, id: &str, by_owner: bool) -> Result<bool> {
+        let agents = &self.lineage.hosting.place().agents;
+        Ok(agents.stop_job(id, by_owner).await)
     }
 
     fn leave_note(&self, line: &str) -> Result<()> {
@@ -1866,8 +1867,9 @@ impl SessionOps for ChildSession {
         crate::agents::host(&self.lineage, job).await
     }
 
-    async fn stop_job(&self, id: &str) -> Result<bool> {
-        Ok(self.lineage.hosting.place().agents.stop_job(id).await)
+    async fn stop_job(&self, id: &str, by_owner: bool) -> Result<bool> {
+        let agents = &self.lineage.hosting.place().agents;
+        Ok(agents.stop_job(id, by_owner).await)
     }
 
     fn leave_note(&self, line: &str) -> Result<()> {

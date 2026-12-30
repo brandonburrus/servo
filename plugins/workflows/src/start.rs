@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::WorkflowNews;
+use servo_agent_sdk::protocol::{WorkflowGiven, WorkflowNews, WorkflowStart};
 use servo_agent_sdk::{
     CallId, CancellationToken, Error, HostedJob, JobSpent, Result, SessionOps, StartRequest,
     StepAgent, WorkflowState, WorkflowSupport, format_count, format_usd,
@@ -767,41 +767,58 @@ fn question(
     found: &Found,
     is_new: bool,
 ) -> StartRequest {
-    let mut about = vec![workflow.description.clone()];
-    if is_new {
-        about.push(
-            "It is new in this project. A yes also trusts it, by its name, from here on."
-                .to_owned(),
-        );
-    }
-    for input in &workflow.inputs {
+    let warning = is_new.then(|| {
+        "This workflow is new in this project. Starting it also trusts it from here on.".to_owned()
+    });
+    let given = workflow.inputs.iter().filter_map(|input| {
         let name = &input.field.name;
-        if let Some(value) = inputs.get(name) {
-            let value = value.entries().join(", ");
-            about.push(format!("{name} = {}", show::brief(&value, SHOWN_MAX)));
-        }
-    }
-    about.push(String::new());
-    outline(&workflow.steps, 0, &mut about);
-    about.push(format!("Limits: {}", limits(&workflow.limits)));
-    if let Some(every) = workflow.progress {
-        about.push(format!(
-            "Looks in after every {}, which the limits do not count",
-            show::steps(every)
-        ));
-    }
+        let value = inputs.get(name)?;
+        let is_file = value.is_file();
+        let at = if is_file { "@" } else { "" };
+        let entries = value.entries().into_iter();
+        let entries: Vec<String> = entries.map(|entry| format!("{at}{entry}")).collect();
+        let value = show::brief(&entries.join(", "), SHOWN_MAX);
+        Some(WorkflowGiven::new(name, value, is_file))
+    });
+    let mut steps = Vec::new();
+    outline(&workflow.steps, 0, &mut steps);
+    let updates = workflow.progress.map(|every| {
+        let every = show::steps(every);
+        format!("Servo looks in after every {every}, which the limits do not count")
+    });
+    let start = WorkflowStart::new(&workflow.name, &workflow.description)
+        .with_warning(warning)
+        .with_inputs(given.collect())
+        .with_steps(steps)
+        .with_diagram(crate::page::plan(workflow).mermaid())
+        .with_limits(stops_at(&workflow.limits))
+        .with_updates(updates);
     let argv = vec![
         "workflow".to_owned(),
         "start".to_owned(),
         found.name.clone(),
     ];
-    StartRequest::new(argv, format!("Start the workflow {}?", workflow.name))
-        .with_about(about)
-        .with_keeps(found.scope != Scope::Session && !is_new)
+    // One that is new here is asked about whatever was said to its name in other projects.
+    StartRequest::of_workflow(argv, start)
+        .with_keeps(found.scope != Scope::Session)
+        .with_asks(is_new)
 }
 
-/// What a run may use, or that it has no limits of its own.
-pub(crate) fn limits(limits: &Limits) -> String {
+/// What ends a run early, as the question at a start says it.
+fn stops_at(limits: &Limits) -> String {
+    let spent = spent(limits);
+    let time = limits.time.map(servo_agent_sdk::protocol::time_taken);
+    let time = time.map(|time| format!("after {time}"));
+    let spent = (!spent.is_empty()).then(|| format!("at {}", spent.join(", ")));
+    let parts: Vec<String> = [spent, time].into_iter().flatten().collect();
+    match parts.is_empty() {
+        true => "No limit on cost or time".to_owned(),
+        false => format!("Stops {}", parts.join(" or ")),
+    }
+}
+
+/// What a run may spend, a part for each kind of limit.
+fn spent(limits: &Limits) -> Vec<String> {
     let spend = &limits.spend;
     // Exact enough for a limit that a person wrote.
     #[allow(clippy::cast_precision_loss)]
@@ -810,11 +827,13 @@ pub(crate) fn limits(limits: &Limits) -> String {
         .tokens
         .map(|it| format!("{} tokens", format_count(it)));
     let requests = spend.requests.map(|it| format!("{it} requests"));
-    let time = limits.time.map(servo_agent_sdk::protocol::time_taken);
-    let parts: Vec<String> = [cost, tokens, requests, time]
-        .into_iter()
-        .flatten()
-        .collect();
+    [cost, tokens, requests].into_iter().flatten().collect()
+}
+
+/// What a run may use, or that it has no limits of its own.
+pub(crate) fn limits(limits: &Limits) -> String {
+    let mut parts = spent(limits);
+    parts.extend(limits.time.map(servo_agent_sdk::protocol::time_taken));
     if parts.is_empty() {
         return "none of its own".to_owned();
     }

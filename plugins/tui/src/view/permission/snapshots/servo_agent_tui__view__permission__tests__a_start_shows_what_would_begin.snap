@@ -1,22 +1,30 @@
 ---
 source: plugins/tui/src/view/permission/tests.rs
-expression: "boxed(&drawn(&mut app, 80, 30))"
+expression: "boxed(&drawn(&mut app, 100, 50))"
 ---
-╭─ Start the workflow convert? ──────────────────────────────────────────────╮
-│ Rewrite each file in modern JavaScript                                     │
-│                                                                            │
-│ folder = src                                                               │
-│                                                                            │
-│ Find                                                                       │
-│ Convert (for each file in Find, 4 at once)                                 │
-│   Rewrite                                                                  │
-│   Test                                                                     │
-│ Limits: $5.00                                                              │
-│                                                                            │
-│ No                                                                         │
-│ Once                                                                       │
-│ This session                                                               │
-│ Always                                                                     │
-│                                                                            │
-│ Tab to give the model a reason.                                            │
-╰────────────────────────────────────────────────────────────────────────────╯
+╭─ Start Fix Bug workflow? ──────────────────────────────────────────────────────────────────────╮
+│ Description  Find the cause of a bug and fix it                                                │
+│              This workflow is new in this project.                                             │
+│                                                                                                │
+│ Inputs       issue = The cart total is off by one cent                                         │
+│              file  = @src/cart.rs                                                              │
+│                                                                                                │
+│ Steps                       ╭─ Improve: up to 3 times ──────╮                                  │
+│                             │                               │                                  │
+│              ┌───────┐      │ ┌───────┐      ╭────────────╮ │      ╭──────────╮                │
+│              │ Find  ├─────▶│ │  Fix  ├─────▶│    Test    │ ├─────▶│   Sure   │                │
+│              │ agent │      │ │ agent │◀─────│ cargo test │ │      │ asks you │                │
+│              └───────┘      │ └───────┘      ╰────────────╯ │      ╰──────────╯                │
+│                             │                               │                                  │
+│                             ╰───────────────────────────────╯                                  │
+│                                                                                                │
+│ Limits       Stops at $5.00 or after 1h                                                        │
+│                                                                                                │
+│ Updates      Servo looks in after every 2 steps                                                │
+│                                                                                                │
+│ Start                                                                                          │
+│ Start, and always allow Servo to run this workflow                                             │
+│ Cancel                                                                                         │
+│                                                                                                │
+│ Tab to give the model a reason.                                                                │
+╰────────────────────────────────────────────────────────────────────────────────────────────────╯

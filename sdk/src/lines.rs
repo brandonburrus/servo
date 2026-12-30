@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::ExitStatus;
-use crate::protocol::AgentWorktree;
+use crate::protocol::{AgentWorktree, WorkflowStart};
 
 /// The most bytes of each of its outputs that [`LineRan`] has.
 pub const LINE_OUTPUT_MAX: usize = 1024 * 1024;
@@ -161,9 +161,13 @@ pub struct StartRequest {
     pub question: String,
     /// What would begin, a line each.
     pub about: Vec<String>,
+    /// The workflow that would start, when that is what they are asked.
+    pub workflow: Option<Box<WorkflowStart>>,
     /// Whether an answer can be kept for `argv`. It cannot when the same words can mean
     /// something else the next time.
     pub keeps: bool,
+    /// Whether the owner is asked even when an answer for `argv` was kept.
+    pub asks: bool,
 }
 
 impl StartRequest {
@@ -173,12 +177,23 @@ impl StartRequest {
             argv,
             question: question.into(),
             about: Vec::new(),
+            workflow: None,
             keeps: false,
+            asks: false,
         }
+    }
+
+    /// Whether `workflow` may start.
+    #[must_use]
+    pub fn of_workflow(argv: Vec<String>, workflow: WorkflowStart) -> Self {
+        let mut request = Self::new(argv, workflow.question()).with_about(workflow.lines());
+        request.workflow = Some(Box::new(workflow));
+        request
     }
 
     with_fields!(
         with_about => about: Vec<String>,
         with_keeps => keeps: bool,
+        with_asks => asks: bool,
     );
 }

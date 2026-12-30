@@ -143,8 +143,8 @@ async fn news_without_words_is_one_message() {
 async fn whoever_stops_jobs_stops_it_and_the_end_of_the_session_lets_go_of_it() {
     let top = Top::new().await;
     let (work, post) = hosted(&top).await;
-    assert!(!top.model.stop_job("9").await.unwrap());
-    assert!(top.model.stop_job(&post.id()).await.unwrap());
+    assert!(!top.model.stop_job("9", false).await.unwrap());
+    assert!(top.model.stop_job(&post.id(), false).await.unwrap());
     assert_eq!(work.stops(), [JobStop::Asked]);
     let table = top.agents();
     top.closer
@@ -280,9 +280,9 @@ async fn a_surface_hosts_and_stops_work_as_a_command_does() {
         assert!(notice.contains(note), "{notice}");
     }
 
-    assert!(!top.session.stop_job("9").await.unwrap());
-    assert!(top.session.stop_job(&post.id()).await.unwrap());
-    assert_eq!(work.stops(), [JobStop::Asked]);
+    assert!(!top.session.stop_job("9", false).await.unwrap());
+    assert!(top.session.stop_job(&post.id(), true).await.unwrap());
+    assert_eq!(work.stops(), [JobStop::ByOwner]);
 }
 
 #[tokio::test]
