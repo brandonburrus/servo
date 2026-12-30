@@ -67,6 +67,23 @@ struct Table {
     switches: u64,
 }
 
+/// The connection to a machine as it is now. One that is lost is replaced by the next.
+pub(super) struct Connection(Mutex<Arc<Link>>);
+
+impl Connection {
+    pub(super) fn new(link: Link) -> Self {
+        Self(Mutex::new(Arc::new(link)))
+    }
+
+    pub(super) fn now(&self) -> Arc<Link> {
+        Arc::clone(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub(super) fn is(&self, link: Link) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(link);
+    }
+}
+
 enum Waiting {
     Us(oneshot::Sender<Answer>),
     /// Kept apart, since the pipe has to be there before the next message is read.

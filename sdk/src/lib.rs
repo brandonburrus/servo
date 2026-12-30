@@ -347,9 +347,9 @@ pub use lines::{
 #[cfg(feature = "plugin")]
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked, ListFilter,
-    Listing, OpenOptions, Opened, Placed, PluginAdmin, Presentation, ResumeOpts, ResumeTarget,
-    SessionControl, SessionSurfaces, Sessions, StartupAnswer, StartupQuestion, StartupStep, Taken,
-    ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
+    Listing, OpenOptions, Opened, Placed, PluginAdmin, Presentation, Reconnected, ResumeOpts,
+    ResumeTarget, SessionControl, SessionSurfaces, Sessions, StartupAnswer, StartupQuestion,
+    StartupStep, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 #[cfg(feature = "plugin")]
 pub use manifest::{

@@ -22,6 +22,7 @@ mod clipboard;
 mod commands;
 mod compose;
 mod cost;
+mod cut_off;
 mod daylight;
 mod diagram;
 mod dictation;

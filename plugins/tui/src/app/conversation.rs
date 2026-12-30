@@ -24,6 +24,8 @@ pub(crate) struct Conversation {
     /// The machine that the session works on, when it is not this one. No path that it names
     /// is read here then.
     pub(crate) machine: Option<Arc<Machine>>,
+    /// That nothing reaches it right now, and what is done about that.
+    pub(crate) cut_off: Option<crate::cut_off::CutOff>,
     pub(crate) blocks: Blocks,
     pub(crate) model: String,
     /// The model the owner chose, when the log says.
@@ -230,6 +232,7 @@ impl Conversation {
             canonical: Transcript::default(),
             folder: None,
             machine: None,
+            cut_off: None,
             blocks: Blocks::default(),
             model,
             main_model: None,

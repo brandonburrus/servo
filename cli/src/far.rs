@@ -78,12 +78,12 @@ impl Attached {
         names: ModelNames,
         manager: Arc<Manager>,
     ) -> FrontendHost {
-        let link = self.far.link();
+        let machine = self.far.connection();
         let far = Arc::new(self.far.shown_as(own, presentation, names));
         FrontendHost::new(far.clone())
             .with_control(far.clone())
             .with_surfaces(far)
-            .with_config(Arc::new(Settings::new(link, manager)))
+            .with_config(Arc::new(Settings::new(machine, manager)))
     }
 }
 

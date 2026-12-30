@@ -58,8 +58,20 @@ After `/detach`, Servo prints the command that brings you back:
 Detached. Come back with: servo --on mini -r 01K3TA5V7W9XACDEFGHJKMNPQR
 ```
 
-If the connection drops, the session goes on over there. Run the command again once you are
-online.
+## When the connection drops
+
+The session goes on over there, and Servo connects again by itself:
+
+```text
+▲ Lost the connection to mini. The session goes on there.
+  Trying again in 4s. Enter to try now, or /detach to leave
+```
+
+What you typed stays in the prompt. Once `mini` answers, you see everything the session did in the
+meantime, and you can send your message.
+
+If SSH needs your passphrase for that, Servo tells you instead of trying. Press `Enter`, type the
+passphrase, and you are back in the session. With an SSH agent this does not happen.
 
 ## What happens where
 

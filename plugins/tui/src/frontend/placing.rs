@@ -188,14 +188,9 @@ impl Attended<'_> {
                     "nothing was sent; press Enter to try placing the session again",
                 );
                 // For when the session is gone, and nobody can try that.
-                let machine = self.shared.app().machine.clone();
-                let gone = machine.map_or_else(
-                    || GONE.to_owned(),
-                    |machine| format!("come back to it once {} can be reached", machine.name),
-                );
                 self.fell = Some(Refused {
                     problem: error.to_string(),
-                    hint: crate::error_hint::hint(&error, &gone),
+                    hint: crate::error_hint::hint(&error, GONE),
                 });
                 let mut app = self.shared.app();
                 let Some(outgoing) = outgoing else {
@@ -290,6 +285,9 @@ impl Attended<'_> {
                 self.shared.keep_unshown(next);
                 if let Some(outgoing) = outgoing {
                     self.shared.app().stays_unsent(outgoing.typed());
+                }
+                if self.is_lost_again() {
+                    return Ok(());
                 }
                 return Err(error);
             }

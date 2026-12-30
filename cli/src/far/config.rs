@@ -11,23 +11,24 @@ use servo_agent_sdk::{
     ThemeAdmin, ThemeList,
 };
 
-use super::link::Link;
+use super::link::Connection;
 use crate::manager::Manager;
 
 /// The settings of a terminal that shows another machine: how it looks is set on this one, and
 /// what its sessions do on the other.
 pub(super) struct Settings {
-    link: Arc<Link>,
+    machine: Arc<Connection>,
     here: Arc<Manager>,
 }
 
 impl Settings {
-    pub(super) fn new(link: Arc<Link>, here: Arc<Manager>) -> Self {
-        Self { link, here }
+    pub(super) fn new(machine: Arc<Connection>, here: Arc<Manager>) -> Self {
+        Self { machine, here }
     }
 
     async fn theirs(&self) -> Result<Vec<ConfigSetting>> {
-        Ok(self.link.call(&ListSettings::default()).await?.settings)
+        let link = self.machine.now();
+        Ok(link.call(&ListSettings::default()).await?.settings)
     }
 }
 
@@ -74,14 +75,14 @@ impl ConfigAdmin for Settings {
             return self.here.config_set(key, value).await;
         }
         let asked = SetSetting::new(key, parse_config_value(value));
-        self.link.call(&asked).await
+        self.machine.now().call(&asked).await
     }
 
     async fn config_unset(&self, key: &str) -> Result<ConfigChange> {
         if is_of_the_terminal(key) {
             return self.here.config_unset(key).await;
         }
-        self.link.call(&UnsetSetting::new(key)).await
+        self.machine.now().call(&UnsetSetting::new(key)).await
     }
 
     /// What a session there makes of the change it sees to itself.

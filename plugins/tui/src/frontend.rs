@@ -62,6 +62,7 @@ use contributed::Contributed;
 use dictation::Listening;
 use notifying::Telling;
 use placing::Outgoing;
+use reaching::Reaching;
 
 /// How often the screen catches up with what arrived. A delta is not a reason to
 /// draw: a fast reply sends hundreds of them and the eye sees none of them.
@@ -293,6 +294,9 @@ async fn attend(
         stream,
         over: false,
         followed: false,
+        reaching: Reaching::default(),
+        said_of_it: None,
+        gives_up: false,
         fell: None,
         chosen: None,
         monitor,
@@ -346,6 +350,12 @@ struct Attended<'a> {
     over: bool,
     /// Whether it was asked where the session went, once that said the last it will.
     followed: bool,
+    /// The try to reach the machine of a session that is cut off.
+    reaching: Reaching,
+    /// What the screen says of that.
+    said_of_it: Option<[String; 2]>,
+    /// Whether there is no use in trying again.
+    gives_up: bool,
     /// Why the last command failed, for whoever finds that the session went with it.
     fell: Option<command::Refused>,
     /// The mode chosen while a command, or what puts another session up, was at work.
@@ -463,9 +473,16 @@ impl Attended<'_> {
         loop {
             // First, so that a line that waited for a command is let go by how it ended.
             self.finish()?;
-            if self.over && self.running.is_none() && !self.follows() {
-                break;
+            if self.over && self.running.is_none() {
+                let goes_on = match self.is_cut_off() {
+                    true => !self.gives_up && self.reaches(),
+                    false => self.follows(),
+                };
+                if !goes_on {
+                    break;
+                }
             }
+            self.parts_cut_off();
             self.answer_leaving();
             self.follow_files();
             self.follow_numbers();
@@ -512,6 +529,7 @@ impl Attended<'_> {
                     }
                 },
                 event = self.shared.next_key(), if !holds => match event {
+                    Some(Input::Key(key)) if self.hurried_by(&key).await => {}
                     Some(Input::Key(key)) => {
                         let action = pressed(&self.shared, key);
                         self.act(action).await?;
@@ -658,6 +676,10 @@ impl Attended<'_> {
     /// Send the next line that was held, once it can go, and say whether anything was
     /// done about the lines that wait.
     async fn release(&mut self) -> Result<bool> {
+        // It would be refused, and it can wait.
+        if self.shared.app().cut_off.is_some() {
+            return Ok(false);
+        }
         let idle = self.at_rest();
         let unsaid = self.is_owed_an_ending(idle);
         let ahead = self.ahead();
@@ -1525,7 +1547,9 @@ impl Attended<'_> {
                 }
             }
         }
-        let stays = hosted && !self.session.activity().ended;
+        let stays = hosted
+            && (!self.session.activity().ended
+                || self.is_cut_off() && parting == Parting::Detached);
         if stays && closed.is_none() {
             // What only took the surface away did no harm to the session.
             if failure.is_none() {
@@ -2280,6 +2304,7 @@ mod permission;
 pub(crate) use permission::settle;
 mod placing;
 pub(crate) mod queue;
+mod reaching;
 mod refused;
 
 #[cfg(test)]
