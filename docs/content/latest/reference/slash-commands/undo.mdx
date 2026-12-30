@@ -37,6 +37,9 @@ every file that would change:
 | `+` Re-created | A file that was deleted returns. |
 | `✗` Removed | A file that was created is deleted. |
 
+Files that a `git pull`, a merge, a rebase, or a branch switch brought in since then
+stay as they are. Only edits are undone.
+
 The counts are the lines that come back and go away. They compare the restore
 point with your files as they were when you opened `/undo`.
 
