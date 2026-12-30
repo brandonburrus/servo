@@ -63,13 +63,13 @@ directory instead. No other file outside the workspace is read.
 
 ### Nested files
 
-With `read_nested` on (the default), a context file in a subdirectory is
-attached once per session, to the output of the first command that names a path
-in or below its directory. A session that was
-[moved](/reference/commands/session/#servo-session-move-id-dir) starts over, since
-the same path is now another file. Files between the workspace root and the named path
-all attach, shallowest first, so a deeper file reads as the more specific one.
-They appear after the command's own output:
+With `read_nested` on (the default), a context file in a subdirectory is attached once per
+session, to the output of the first command that names a path in or below its directory. A
+session that was [moved](/reference/commands/session/#servo-session-move-id-dir) starts over,
+since the same path is now another file.
+
+Files between the workspace root and the named path all attach, shallowest first, so a deeper
+file reads as the more specific one. They appear after the command's own output:
 
 ```text
 <output of the command>
@@ -199,12 +199,16 @@ until the project root is trusted.
 
 ## Known limits
 
-- Servo decides which paths a command touches by reading the command text, not
-  by watching what it does, so it is a good guess rather than a guarantee. It
-  understands comments, quoting, `&&` and pipes, `cd`, `pushd`, `popd`, compound
-  command keywords (`then`, `do`, `{`), subshells, `-C dir`-style flags,
-  `--flag=path`, redirections, globs, and heredocs, and it skips URLs, quoted
-  search patterns, and variables other than `$PWD`.
+- Servo decides which paths a command touches by reading the command text, not by watching what
+  it does, so it is a good guess rather than a guarantee.
+
+  | It understands | It skips |
+  |---|---|
+  | Comments, quoting, `&&`, and pipes | URLs |
+  | `cd`, `pushd`, and `popd` | Quoted search patterns |
+  | Compound command keywords (`then`, `do`, `{`) and subshells | Variables other than `$PWD` |
+  | `-C dir`-style flags and `--flag=path` | |
+  | Redirections, globs, and heredocs | |
 
   A wrong guess costs a missing or extra attachment, never a changed command. If
   a file you expected did not attach, naming its directory in a command

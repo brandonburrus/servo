@@ -93,6 +93,10 @@ Load the skill before the work, not after it goes wrong.
 - **Docs describe only what ships.** `docs/content/latest/` never mentions
   planned or unimplemented behavior. Editions under `docs/content/versions/` are
   frozen.
+- **Ask the owner before you change a docs video**, even its title card. They review every
+  video before it goes on a page. `docs/videos/` has a note for each one that says what it
+  shows: search it when a command, key, setting, or screen changes, and name the videos
+  that are now wrong.
 - **Agent access rule.** A command that would trouble the agent (an interactive
   surface) or expose sensitive information is hidden from agent help and refused
   for agent bash calls (`SERVO_BASH`). Sensitive output is redacted before the

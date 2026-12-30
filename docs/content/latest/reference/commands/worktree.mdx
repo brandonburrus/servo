@@ -36,9 +36,11 @@ PATH                                  BRANCH       SERVO  SESSION  DIRTY  UNMERG
 | `DIRTY` | Changes that are not committed. A `+` means at least that many. |
 | `UNMERGED` | Commits on its branch that the main checkout does not have. |
 
-`--json` prints one array with `path`, `branch`, `main`, `created_by_servo`,
-`session`, `pid`, `dirty`, `dirty_is_lower_bound`, and `unmerged`. A value there
-is none of is `null`.
+`--json` prints one array. Each entry has these fields, and a value there is none of is
+`null`:
+
+`path`, `branch`, `main`, `created_by_servo`, `session`, `pid`, `dirty`,
+`dirty_is_lower_bound`, `unmerged`
 
 ## `servo worktree rm <name|path> [--yes]`
 

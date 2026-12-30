@@ -108,13 +108,11 @@ The crate root re-exports four areas:
   made with. `Role` (sixteen, with `Page`) and `Code` (fourteen groups) name
   what a theme colors.
 
-  `Palette::for_terminal(theme)` resolves a theme for the terminal this process
-  talks to, from `COLORTERM` and `NO_COLOR`, and
-  `Palette::new(theme, truecolor, plain)` takes both answers as arguments.
-  `Palette::paint(role)` and `Palette::code(group)` return a `Paint` to turn
-  into a drawing library's style, and `Palette::ansi(role)` the escape for a
-  written stream. `is_theme_name`, `parse_hex`, and `hex` check and spell the
-  names and `#rrggbb` colors a theme file uses.
+  - `Palette::for_terminal(theme)` resolves a theme for the terminal this process talks to, from `COLORTERM` and `NO_COLOR`.
+  - `Palette::new(theme, truecolor, plain)` takes both answers as arguments.
+  - `Palette::paint(role)` and `Palette::code(group)` return a `Paint` to turn into a drawing library's style.
+  - `Palette::ansi(role)` returns the escape for a written stream.
+  - `is_theme_name`, `parse_hex`, and `hex` check and spell the names and `#rrggbb` colors a theme file uses.
 
   The palette reads no environment variable except `COLORTERM` and `NO_COLOR`;
   the theme comes from the host.

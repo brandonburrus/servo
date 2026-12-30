@@ -30,32 +30,40 @@ Content is Markdown/MDX in three collections, defined in `docs/src/content.confi
 | `versioned` | `docs/content/versions/<version>/` | `/v/<version>/<section>/...` mirroring the current routes, with section roots redirecting to the first archived page and the edition overview at `/v/<version>/` |
 | `changelog` | `docs/content/changelog/` | `/changelog/`, `/changelog/#<anchor>`, and `/changelog/<version>/` |
 
-The current content has two content sections plus the changelog area:
+The topbar has five tabs: Get Started, Guides, Customize, Reference, and Changelog. The
+first three split the documentation pages, and each shows only its own sidebar:
 
 - **Documentation** (`start/`, `use/`, `customize/`, `understand/`): gradual
-  guides served at `/docs/<slug>/` for Get started and
-  `/docs/<group>/<slug>/` for the other groups. The reading order is Get
-  started (`start/`), Use Servo (`use/`), Customize Servo (`customize/`), and
-  Understand Servo (`understand/`). The first page in order is
-  `start/what-is-servo`. Archived editions that predate the split keep their
-  `concepts/` and `architecture/` group labels. The landing page and topbar also
-  expose the section as `Documentation`.
+  guides served at `/docs/<slug>/` for `start/` and `/docs/<folder>/<slug>/`
+  for the other folders. `DOC_TABS` in `docs/src/lib/versioning.ts` assigns each
+  page to a tab and a sidebar group, and sets their order. A page that it does
+  not list fails the build. An address follows the folder, never the tab.
+  - **Get Started** has the `start/` pages, starting with `start/what-is-servo`,
+    then prompting, steering, models, and the two session pages from `use/`. Its
+    sidebar ends with links to the first pages of Guides and Customize.
+  - **Guides** has the other `use/` pages, starting with
+    `use/context-management`, then `understand/` as How Servo Works.
+  - **Customize** has the `customize/` pages.
+
+  The links to the previous and next page run through all three tabs. Archived
+  editions keep one sidebar, grouped by folder and ordered by frontmatter, with
+  the older `concepts/` and `architecture/` labels where they have them.
 - **Reference** (`reference/`): manual pages served at
   `/reference/<slug>/`, with nested pages under `reference/architecture/` and
   `reference/configuration/`. The first page in order is
   `reference/architecture`.
-- **Changelog** (`/changelog/`): release notes, linked alongside Documentation
-  and Reference from the landing cards and topbar.
+- **Changelog** (`/changelog/`): release notes. The landing page has cards for
+  Guides, Reference, and Changelog, and its button opens Get Started.
 
 Every entry carries `title` and `description` frontmatter and may set `order`
-(default `100`) and `hidden` (default `false`). In `latest`, `order` follows the
-reading path inside each group: Get started moves from what Servo is through
-installation, provider setup, and a first session; Use Servo covers prompting,
-steering, sessions, models, worktrees, checkpoints, context management,
-background jobs, budgets, and the sandbox; Customize Servo covers choosing an
+(default `100`) and `hidden` (default `false`). In `latest`, `order` sets the
+order of Reference and, once an edition is archived, of its guides. `DOC_TABS` decides
+for the current guides: Get Started moves from what Servo is through
+installation, provider setup, and a first session, then prompting,
+steering, and models; Guides covers sessions, worktrees, checkpoints, context management,
+background jobs, budgets, and the sandbox, then turns, session memory, sandboxing and trust, and plugins; Customize covers choosing an
 approach, skills, custom agents, MCP servers, instructions, hooks, secrets,
-themes, keybinds, the TUI, Harness Built-ins, and configuration and trust; Understand Servo covers turns, session memory,
-sandboxing and trust, and plugins. Reference orders Architecture, Configuration,
+themes, keybinds, the TUI, Harness Built-ins, and configuration and trust. Reference orders Architecture, Configuration,
 Harness Built-ins, CLI Commands, Slash Commands, Servo SDK, Help, Session
 Files, Servo Protocol, and Servo Events. Frozen editions under
 `docs/content/versions/` are never edited after archiving. Changelog entries carry the release
@@ -95,9 +103,13 @@ the current root-relative path.
 ## Markdown pages
 
 Each current page is also published as Markdown beside its address
-(`/docs/use/sessions.md`, `/reference/commands/run.md`), and `/llms.txt` lists
-them by group with each description, following <https://llmstxt.org>. Archived
-editions have neither. The site is static, so there is no content negotiation.
+(`/docs/use/sessions.md`, `/reference/commands/run.md`). `/llms.txt`, following
+<https://llmstxt.org>, does not list them all, because a model that fetches it
+would spend its context on pages it does not need. It lists the parts of the
+manual, and each part has an index at `/llms/<part>.txt` with the title, address,
+and description of its pages: one for each guide tab, and one for each reference
+page that has pages below it (`docs/src/lib/llms.ts`). The few other reference
+pages are in `/llms.txt` itself. Archived editions have none of this. The site is static, so there is no content negotiation.
 
 MDX components are written as what they show by
 `docs/src/lib/plain-markdown.ts`. The CLI embeds the same pages for `servo docs`
@@ -128,6 +140,10 @@ a file over 2 MB.
 | A download has another checksum, or the commit lacks the file | Every build fails |
 | GitHub cannot be reached | `npm run dev` and pull request checks go on without the video, and the page says that it did not load |
 | The same in the `Deploy docs` workflow (`SERVO_DOCS_VIDEOS=required`) | The build fails, so nothing is deployed |
+
+Each video has a note in `docs/videos/` that says what it shows and lists its scenes,
+so that a change can be checked against the videos without playing them.
+The owner reviews every video before it goes on a page, and a new edition of one too.
 
 `doc-videos` is never rewritten or deleted, because releases name its commits. GitHub
 Release assets were the alternative: publishing a release starts a docs deployment.
@@ -205,7 +221,8 @@ entry: it needs no archive and leaves `current` alone.
   `/v/<version>/index.html` for an archived older release;
 - `dist/CNAME` not equal to `getservo.dev`, or a missing sitemap or Pagefind
   index;
-- a missing `llms.txt`, or a link in it to a page that was not built;
+- a missing `llms.txt`, a link in it or in the index of a part to a page that was
+  not built, a current page that no index lists, or an index over 10 KiB;
 - an archived page that is not `noindex`, or one listed in the sitemap;
 - two indexable pages with the same `<title>`. A nested page's `<title>` carries
   its parent's title, which tells the Hooks plugin page from the SDK's, and a
@@ -231,8 +248,8 @@ throughout, with icon tiles using the cyan accent on an accent-soft wash. Area
 cards take a fixed cyan accent outline and a cyan title on hover.
 The site icon and favicon are the Servo mark, a cog with three spokes and nine
 teeth whose master SVGs are in `docs/brand/`. The dark accent is `#31b6a7` so it
-reads deeper on dark glass. The header nav is flat across Documentation,
-Reference, and Changelog, each with its icon. Compact viewports hide the
+reads deeper on dark glass. The header nav is flat across Get Started,
+Guides, Customize, Reference, and Changelog, each with its icon. Compact viewports hide the
 sidebar and the header row, leaving one hamburger menu in the navbar that
 contains the area links and the current section's page index. Secrets pages use
 the Lucide `key-round` icon. The landing page is a clean

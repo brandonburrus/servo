@@ -50,115 +50,203 @@ check the hostname inside the encrypted tunnel. See
 The executor owns sandboxing; the tool never implements it. A different sandbox
 is a different `Executor`, and plugins register executor factories by id.
 
-The default `read_deny` list is:
+### Default read_deny list
 
-`~/.aws`, `~/.azure`, `~/.boto`, `~/.cache/huggingface/token`,
-`~/.cargo/credentials`, `~/.cargo/credentials.toml`, `~/.claude.json`,
-`~/.claude/.credentials.json`, `~/.codex/auth.json`,
-`~/.config/containers/auth.json`, `~/.config/doctl`, `~/.config/gcloud`,
-`~/.config/gh`, `~/.config/git/credentials`, `~/.config/github-copilot`, `~/.config/glab-cli`,
-`~/.config/heroku`, `~/.config/hub`, `~/.config/op`, `~/.config/pip/pip.conf`,
-`~/.config/rclone`, `~/.config/sops`, `~/.config/stripe`, `~/.databrickscfg`,
-`~/.docker/config.json`, `~/.fly/config.yml`, `~/.gem/credentials`,
-`~/.gemini/oauth_creds.json`, `~/.git-credentials`, `~/.kaggle`, `~/.kube`,
-`~/.local/share/opencode/auth.json`, `~/.my.cnf`, `~/.netrc`, `~/.npmrc`,
-`~/.pgpass`, `~/.pypirc`, `~/.s3cfg`, `~/.terraform.d/credentials.tfrc.json`,
-`~/.vault-token`, `~/.bash_history`, `~/.zsh_history`, `~/.zsh_sessions`, `~/.sh_history`,
-`~/.local/share/fish/fish_history`, `~/.irb_history`, `~/.mysql_history`,
-`~/.node_repl_history`, `~/.psql_history`, `~/.python_history`,
-`~/.rediscli_history`, `~/.sqlite_history`, `~/Library/Application Support/Arc`,
-`~/Library/Application Support/BraveSoftware`,
-`~/Library/Application Support/Chromium`, `~/Library/Application Support/Firefox`,
-`~/Library/Application Support/Google/Chrome`, `~/Library/Application Support/Google/Chrome Beta`, `~/Library/Application Support/Google/Chrome Canary`, `~/Library/Application Support/Google/Chrome Dev`,
-`~/Library/Application Support/Microsoft Edge`,
-`~/Library/Application Support/Vivaldi`,
-`~/Library/Application Support/com.operasoftware.Opera`, `~/Library/Cookies`, and
-`~/Library/Safari`.
+| What it holds | Paths |
+|---|---|
+| Cloud and hosting logins | `~/.aws`, `~/.azure`, `~/.boto`, `~/.s3cfg`, `~/.config/doctl`, `~/.config/gcloud`, `~/.config/heroku`, `~/.config/rclone`, `~/.config/stripe`, `~/.databrickscfg`, `~/.fly/config.yml` |
+| Containers and infrastructure | `~/.config/containers/auth.json`, `~/.docker/config.json`, `~/.kube`, `~/.terraform.d/credentials.tfrc.json` |
+| Git and GitHub | `~/.config/gh`, `~/.config/git/credentials`, `~/.config/glab-cli`, `~/.config/hub`, `~/.git-credentials` |
+| Package registries | `~/.cargo/credentials`, `~/.cargo/credentials.toml`, `~/.config/pip/pip.conf`, `~/.gem/credentials`, `~/.npmrc`, `~/.pypirc` |
+| AI tools | `~/.cache/huggingface/token`, `~/.claude.json`, `~/.claude/.credentials.json`, `~/.codex/auth.json`, `~/.config/github-copilot`, `~/.gemini/oauth_creds.json`, `~/.kaggle`, `~/.local/share/opencode/auth.json` |
+| Secret stores | `~/.config/op`, `~/.config/sops`, `~/.vault-token` |
+| Database and network logins | `~/.my.cnf`, `~/.netrc`, `~/.pgpass` |
+| Shell history | `~/.bash_history`, `~/.zsh_history`, `~/.zsh_sessions`, `~/.sh_history`, `~/.local/share/fish/fish_history` |
+| Other history | `~/.irb_history`, `~/.mysql_history`, `~/.node_repl_history`, `~/.psql_history`, `~/.python_history`, `~/.rediscli_history`, `~/.sqlite_history` |
+| Browser data on macOS | `~/Library/Application Support/Arc`, `~/Library/Application Support/BraveSoftware`, `~/Library/Application Support/Chromium`, `~/Library/Application Support/Firefox`, `~/Library/Application Support/Google/Chrome`, `~/Library/Application Support/Google/Chrome Beta`, `~/Library/Application Support/Google/Chrome Canary`, `~/Library/Application Support/Google/Chrome Dev`, `~/Library/Application Support/Microsoft Edge`, `~/Library/Application Support/Vivaldi`, `~/Library/Application Support/com.operasoftware.Opera`, `~/Library/Cookies`, `~/Library/Safari` |
 
-It leaves out `~/.yarnrc.yml`, `~/.m2/settings.xml`, and `~/.gradle/gradle.properties`,
-because a build fails when it finds one that it cannot read. Add them if they hold a login.
+The list leaves out three files, because a build fails when it finds one that it
+cannot read. Add them if they hold a login:
 
-The default `env_allow` list is `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`,
-`LANG`, `LC_*`, `TERM`, `COLORTERM`, `TZ`, `TMPDIR`, `TEMP`, `TMP`, `PWD`,
-`OLDPWD`, `SHLVL`, `CI`, `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR`,
-`CLICOLOR_FORCE`, `CARGO_HOME`, `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN`, `GOPATH`,
-`GOROOT`, `GOMODCACHE`, `GOCACHE`, `GOTOOLCHAIN`, `NVM_DIR`, `NODE_PATH`,
-`PNPM_HOME`, `NPM_CONFIG_PREFIX`, `YARN_CACHE_FOLDER`, `VIRTUAL_ENV`,
-`PYENV_ROOT`, `CONDA_PREFIX`, `CONDA_DEFAULT_ENV`, `JAVA_HOME`,
-`GRADLE_USER_HOME`, `MAVEN_HOME`, `CC`, `CXX`, `AR`, `CFLAGS`, `CXXFLAGS`,
-`LDFLAGS`, `PKG_CONFIG_PATH`, `SDKROOT`, `MACOSX_DEPLOYMENT_TARGET`,
-`XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, and `XDG_DATA_HOME`.
+- `~/.yarnrc.yml`
+- `~/.m2/settings.xml`
+- `~/.gradle/gradle.properties`
 
-In every sandbox mode a command receives only inherited names matching this list, then `bash.env_strip`
-removes named variables, and then Servo sets its own `SESSION`, `SERVO_*`,
-`TMPDIR` (the session's private `tmp/`), pager, and terminal values. Provider
-credentials named by `api_key_env` are always stripped.
+Your list replaces this one, so repeat the entries you want to keep:
+
+```jsonc title="~/.servo/config.json"
+{
+  "sandbox": {
+    "read_deny": [
+      "~/.aws",
+      "~/.config/gh",
+      "~/.netrc",
+      "~/.gradle/gradle.properties"
+    ]
+  }
+}
+```
+
+### Default env_allow list
+
+| For | Variables |
+|---|---|
+| You and your shell | `HOME`, `USER`, `LOGNAME`, `SHELL`, `SHLVL`, `PATH`, `PWD`, `OLDPWD` |
+| Language, time, and temporary files | `LANG`, `LC_*`, `TZ`, `TMPDIR`, `TEMP`, `TMP` |
+| Terminal and color | `TERM`, `COLORTERM`, `CI`, `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE` |
+| Rust and Go | `CARGO_HOME`, `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN`, `GOPATH`, `GOROOT`, `GOMODCACHE`, `GOCACHE`, `GOTOOLCHAIN` |
+| Node.js | `NVM_DIR`, `NODE_PATH`, `PNPM_HOME`, `NPM_CONFIG_PREFIX`, `YARN_CACHE_FOLDER` |
+| Python | `VIRTUAL_ENV`, `PYENV_ROOT`, `CONDA_PREFIX`, `CONDA_DEFAULT_ENV` |
+| Java | `JAVA_HOME`, `GRADLE_USER_HOME`, `MAVEN_HOME` |
+| C, C++, and Apple SDKs | `CC`, `CXX`, `AR`, `CFLAGS`, `CXXFLAGS`, `LDFLAGS`, `PKG_CONFIG_PATH`, `SDKROOT`, `MACOSX_DEPLOYMENT_TARGET` |
+| XDG folders | `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` |
+
+In every sandbox mode, a command's environment is made in this order:
+
+1. The command inherits only the names that match this list.
+2. `bash.env_strip` removes the variables it names.
+3. Servo sets its own `SESSION`, `SERVO_*`, `TMPDIR` (the session's private `tmp/`), pager, and
+   terminal values.
+
+Provider credentials named by `api_key_env` are always stripped.
+
+Your list replaces this one too. A short one for a Node.js project:
+
+```jsonc title="~/.servo/config.json"
+{
+  "sandbox": {
+    "env_allow": ["HOME", "PATH", "LANG", "LC_*", "TERM", "NVM_DIR"]
+  }
+}
+```
 
 ### Network policy
 
-- `off` denies all IP network. In every mode, including `open`, the macOS
-  profile still allows the dispatcher's Unix socket when `SERVO_SOCKET` is set,
-  so command shims can call back.
-- `allowlist` denies direct egress and starts a loopback HTTP/CONNECT broker for
-  the session. Each command receives an ephemeral credential and proxy
-  variables, replacing inherited values and removing every `no_proxy`/`NO_PROXY`
-  variant; the broker never sets `NO_PROXY`.
+| Mode | What a command can reach |
+|---|---|
+| `off` | No IP network. |
+| `allowlist` | The destinations that `allow` names and `deny` does not, through a broker that Servo runs for the session. |
+| `open`, the default | Any IP network, inbound and outbound, with no host filter. |
 
-  The broker rejects missing or wrong credentials with `407`, denies
-  destinations outside `allow` or inside `deny`, caps active handlers at 128
-  (`503` beyond), limits headers to 32 KiB, applies a 30-second handler I/O
-  timeout, and records only metadata (`host`, `port`, `reason`, `command_id`) to
-  the session event log and `<servo_home>/logs/network-denials.jsonl`.
+`open` is user-level only and cannot carry deny rules: `network.mode = "open"`
+with a non-empty `network.deny` is a configuration error.
 
-  Host, reason, and command id are redacted before recording; the audit file is
-  written to a real `0700` directory and `0600` file opened without following
-  symlinks. A failed append emits a `session.warning` event with code `sandbox.audit`
-  carrying a redacted message. Each command's credential is revoked when the
-  command exits or fails to spawn.
+In every mode, the macOS profile still allows the dispatcher's Unix socket when
+`SERVO_SOCKET` is set, so command shims can call back.
 
-  Resolved loopback, link-local, private, shared, unspecified, multicast, and
-  broadcast addresses are denied unless a rule names that IP literal (or
-  `localhost` for loopback). `CONNECT` requires an allow rule with an explicit
-  port and is refused with `403` whenever the policy has any non-IP-literal deny
-  rule, because a tunnel cannot inspect the hostname inside TLS; IP-literal deny
-  rules are checked against every resolved address before connecting. Tunnels
-  close after 30 minutes.
+Two common policies. Commands have no network, but can reach a database on your computer:
 
-  Plain HTTP requests validate and rewrite `Host` to the checked destination,
-  strip hop-by-hop and client proxy headers, forward `Content-Length` or chunked
-  bodies, reject conflicting or unsupported framing, and handle one request per
-  connection with `Connection: close`. Raw non-HTTP egress and DNS from a
-  command are not proxied and fail closed.
+```jsonc title="~/.servo/config.json"
+{
+  "sandbox": {
+    "network": {
+      "mode": "off",
+      "connect": [5432]
+    }
+  }
+}
+```
 
-- `open`, the default, allows direct inbound and outbound IP network with no host filter. It
-  is user-level only and cannot carry deny rules; `network.mode = "open"` with a
-  non-empty `network.deny` is a configuration error.
+Commands can install npm packages and clone from GitHub, and reach nothing else:
+
+```jsonc title="~/.servo/config.json"
+{
+  "sandbox": {
+    "network": {
+      "mode": "allowlist",
+      "allow": [
+        "registry.npmjs.org:443",
+        "github.com:443",
+        "codeload.github.com:443"
+      ]
+    }
+  }
+}
+```
+
+#### The allowlist broker
+
+`allowlist` denies direct egress and starts a loopback HTTP/CONNECT broker for
+the session. Each command receives an ephemeral credential and proxy variables,
+which replace inherited values. Every `no_proxy`/`NO_PROXY` variant is removed,
+and the broker never sets `NO_PROXY`. A command's credential is revoked when it
+exits or fails to spawn.
+
+The broker:
+
+- rejects missing or wrong credentials with `407`;
+- denies destinations outside `allow` or inside `deny`;
+- caps active handlers at 128, and answers `503` beyond that;
+- limits headers to 32 KiB;
+- applies a 30-second handler I/O timeout.
+
+**Local addresses.** Resolved loopback, link-local, private, shared, unspecified,
+multicast, and broadcast addresses are denied unless a rule names that IP literal
+(or `localhost` for loopback).
+
+**HTTPS.** `CONNECT` requires an allow rule with an explicit port. It is refused
+with `403` whenever the policy has any deny rule that is not an IP literal,
+because a tunnel cannot inspect the hostname inside TLS. IP-literal deny rules
+are checked against every resolved address before connecting. Tunnels close after
+30 minutes.
+
+**Plain HTTP.** For each request the broker:
+
+- validates `Host` and rewrites it to the checked destination;
+- strips hop-by-hop and client proxy headers;
+- forwards `Content-Length` or chunked bodies;
+- rejects conflicting or unsupported framing;
+- handles one request per connection, with `Connection: close`.
+
+**Anything else.** Raw non-HTTP egress and DNS from a command are not proxied and
+fail closed.
+
+#### Network audit
+
+The broker records only metadata (`host`, `port`, `reason`, `command_id`), to the
+session event log and `<servo_home>/logs/network-denials.jsonl`. Host, reason, and
+command id are redacted first.
+
+The audit file is written to a real `0700` directory and `0600` file opened
+without following symlinks. A failed append emits a `session.warning` event with
+code `sandbox.audit` carrying a redacted message.
 
 ### Project narrowing
 
 A project `.servo.json` may set `sandbox`, but only to narrow the result of the
-user file and environment. It can replace `mode: "none"` with a confined
-executor, cannot weaken a confined mode to `none` or swap it for another, cannot
-raise `network.mode` (`off` < `allowlist` < `open`), cannot allow a destination
-outside the user's allowlist, and cannot remove a user deny rule.
+user file and environment:
 
-Project network deny entries and `sandbox.read_deny` entries are appended to the
-user's list; a project cannot remove a read deny or replace the base list. A
-project `sandbox.env_allow` may list only names or prefixes covered by the user
-allowlist (with a `PREFIX*` prefix needing a covering user wildcard), and its
-list replaces the base with that narrower subset.
+| Key | A project can | A project cannot |
+|---|---|---|
+| `mode` | Replace `"none"` with a confined executor. | Weaken a confined mode to `none`, or swap it for another. |
+| `network.mode` | Lower it: `off` < `allowlist` < `open`. | Raise it. |
+| `network.allow` | List destinations inside the user's allowlist. | Allow a destination outside it. |
+| `network.deny` | Add entries, which are appended to the user's. | Remove a user deny rule. |
+| `read_deny` | Add entries, which are appended to the user's. | Remove a read deny, or replace the base list. |
+| `env_allow` | Replace the base with a narrower list. A `PREFIX*` entry needs a user wildcard that covers it. | List a name or prefix that the user allowlist does not cover. |
 
-Appending a network deny while
-the user file sets the mode to `open` is a configuration error because open mode cannot
-enforce deny rules. A widening attempt is a configuration error naming the file
-and key.
+A widening attempt is a configuration error naming the file and key. So is a
+network deny added while the user file sets the mode to `open`, because open mode
+cannot enforce deny rules.
 
 Run [`servo sandbox status`](/reference/commands/sandbox/) or `/sandbox` in a
 session to see the resolved policy, writable and protected paths (absent
-paths are still protected), and
-whether hosted commands fall outside containment. An executor that does not
+paths are still protected), and whether hosted commands fall outside containment.
+
+An executor that does not
 override `posture()` reports `open` with empty rules, and `none` reports `open`
 with the workspace and no hosted boundary outside containment.
+
+With your own network open, a project can still ask for less:
+
+```jsonc title=".servo.json"
+{
+  "sandbox": {
+    "network": { "mode": "off" },
+    "read_deny": ["~/.config/acme"]
+  }
+}
+```
 
 ## `permissions`
 
@@ -225,6 +313,23 @@ A `files` key names files:
 - `allow` has no effect of its own on a file, because a file no entry names is
   never asked about. It does not open a path the sandbox protects.
 
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "commands": {
+      "npm run *": "allow",
+      "git push *--force*": "deny",
+      "docker": "ask"
+    },
+    "files": {
+      "src/**/*.sql": "ask",
+      "~/notes/*.md": "deny",
+      "**/.env": { "read": "ask", "write": "deny" }
+    }
+  }
+}
+```
+
 ### How layers combine
 
 The user file and `-c` merge like any other key. A project's entries are added
@@ -236,9 +341,15 @@ wins across files. A project may:
 - add `auto.flag` entries;
 - set `read_only_commands` to `false`.
 
-A project `allow` entry, `auto` as its mode, `all` over a stricter one or over the default, `auto.allow`, or `read_only_commands: true` over your
-`false` is a configuration error that names the file and key, whether or not the
-project is trusted. The restrictions of an untrusted project apply too, unless
+These in a project file are a configuration error that names the file and key,
+whether or not the project is trusted:
+
+- an `allow` entry;
+- `auto` as its mode, or `all` over a stricter one or over the default;
+- `auto.allow`;
+- `read_only_commands: true` over your `false`.
+
+The restrictions of an untrusted project apply too, unless
 you decline trust with `trust.deny_behavior: "no_config"`, which skips all of the
 project's settings.
 
@@ -250,6 +361,17 @@ and stands beside a project's. A mode chosen with `--permissions` or
 An [agent](/reference/built-in-plugins/agents/#permission) follows what decides the
 commands of the session that started it. The config of the directory it works in
 cannot loosen that.
+
+A project that wants more care than you ask for elsewhere:
+
+```jsonc title=".servo.json"
+{
+  "permissions": {
+    "mode": "manual",
+    "commands": { "npm publish": "deny" }
+  }
+}
+```
 
 ### Headless reruns
 
@@ -276,6 +398,17 @@ write each command as a key of `permissions.commands`.
 
 ## `bash`
 
+To give slow builds more time, and keep one variable from every command:
+
+```jsonc title="~/.servo/config.json"
+{
+  "bash": {
+    "default_timeout_s": 300,
+    "env_strip": ["CI"]
+  }
+}
+```
+
 Limits for the single `bash` tool.
 
 {/* config:bash */}
@@ -299,7 +432,9 @@ fails shape validation and `-c` is not narrowed.
 Provider credential variables named by `api_key_env` are always stripped from
 command environments, independently of `env_strip`. One that a `/reload` no
 longer names stays stripped for the rest of the session and in the children it
-spawns. A provider with no key source resolves the default keychain secret
+spawns.
+
+A provider with no key source resolves the default keychain secret
 `provider/<name>` on first use; a missing secret or a disabled/missing `secrets`
 plugin fails that use with an error naming the secret and the plugin.
 

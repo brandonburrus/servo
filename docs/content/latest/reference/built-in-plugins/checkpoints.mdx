@@ -125,11 +125,13 @@ are, and there is nothing to undo until a call changes one.
 
 ## Keeping the history short
 
-The plugin keeps at most `checkpoints.max_history` restore points, 50 by default. When a
-new one is recorded past the cap, the oldest are dropped: they leave the `/undo` list at
-once, and the space only they used is reclaimed when the session ends. The points that
-stay are packed then too, which takes much less space after a long session. A session
-that was killed does both at the end of its next run.
+The plugin keeps at most `checkpoints.max_history` restore points, 50 by default. When a new
+one is recorded past the cap, the oldest are dropped:
+
+- They leave the `/undo` list at once.
+- The space only they used is reclaimed when the session ends. The points that stay are packed
+  then too, which takes much less space after a long session.
+- A session that was killed does both at the end of its next run.
 
 The oldest point that is kept still restores in full. An undo is a point like any other
 and counts toward the cap.
@@ -211,7 +213,7 @@ stay there until Servo
 |---|---|---|
 | `max_history` | `50` | How many restore points to keep, a whole number from 1 to 1000. User config only. A value out of range, or one that is not a whole number, stops startup with an error naming `checkpoints.max_history`. |
 | `max_file_size` | `"50MiB"` | The largest file that is recorded, as a number with `KB`, `MB`, `GB`, `KiB`, `MiB`, or `GiB`. Anything else stops startup naming `checkpoints.max_file_size`. |
-| `exclude` | `[]` | Gitignore-style patterns, relative to the checkout, that a checkpoint skips on top of what git ignores: matching files are neither recorded nor restored, even when your repository tracks them. A `!` rule in a `.gitignore` still wins. Each entry is one non-empty line that does not start with `!` or `#`; anything else stops startup naming `checkpoints.exclude`. |
+| `exclude` | `[]` | Gitignore-style patterns, relative to the checkout, that a checkpoint skips on top of what git ignores. Matching files are neither recorded nor restored, even when your repository tracks them. Each entry is one non-empty line that does not start with `!` or `#`; anything else stops startup naming `checkpoints.exclude`. A `!` rule in a `.gitignore` still wins. |
 
 Any other key stops startup and names it. The host-owned `checkpoints.disabled`
 and `checkpoints.hook_timeout_s` apply. A changed setting applies from the next

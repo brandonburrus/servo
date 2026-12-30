@@ -123,7 +123,7 @@ When a check fires, supply the missing term, stake, consequence, or example from
 - [ ] No sentence narrates a visible label, placeholder, selection default, or status message the reader can already see.
 - [ ] Longer pages and Understand pages end with a concrete recap.
 - [ ] One to three Next links follow the learning path.
-- [ ] Frontmatter `order` matches the intended reading order.
+- [ ] The page is in its tab and group in `DOC_TABS` (`src/lib/versioning.ts`), where a reader would look for it, and frontmatter `order` agrees with that place.
 
 ### Reference page
 

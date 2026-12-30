@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   allReleases,
@@ -14,6 +14,11 @@ import {
   docsRsAvailable,
   docsRsUrl,
   DOC_GROUP_LABELS,
+  DOC_TAB_ORDER,
+  DOC_TABS,
+  docTabNav,
+  docTabOf,
+  onwardNav,
   DOC_GROUP_ORDER,
   docRouteSlug,
   groupNav,
@@ -170,6 +175,51 @@ test('navigation groups current docs first and keeps legacy archived groups last
       ['architecture', 'Architecture'],
     ],
   );
+});
+
+const tabEntries = DOC_TAB_ORDER.flatMap((tab) =>
+  DOC_TABS[tab].groups.flatMap(({ pages }) =>
+    pages.map((slug) => ({ slug, title: slug, description: '', area: tab, order: 1, href: `/docs/${slug}/` })),
+  ),
+);
+
+test('the topbar tabs list every guide page exactly once', () => {
+  const root = new URL('../content/latest/', import.meta.url);
+  const pages = DOC_GROUP_ORDER.flatMap((folder) =>
+    readdirSync(new URL(`${folder}/`, root), { recursive: true })
+      .filter((file) => file.endsWith('.mdx') && !/^hidden: true$/m.test(readFileSync(new URL(`${folder}/${file}`, root), 'utf8')))
+      .map((file) => `${folder}/${file.replace(/\.mdx$/, '')}`),
+  );
+  assert.deepEqual(tabEntries.map(({ slug }) => slug).sort(), pages.sort());
+});
+
+test('a tab shows only its own pages, in the listed order', () => {
+  assert.deepEqual(DOC_TAB_ORDER.map((tab) => DOC_TABS[tab].label), ['Get Started', 'Guides', 'Customize']);
+  const groups = docTabNav([...tabEntries].reverse(), 'start');
+  assert.deepEqual(groups.map(({ label }) => label), ['Getting Started']);
+  assert.equal(docTabNav(tabEntries, 'guides').at(-1).label, 'How Servo Works');
+  assert.equal(sectionLandingHref(groups), '/docs/start/what-is-servo/');
+  assert.equal(docTabOf('understand/how-a-turn-works'), 'guides');
+  assert.equal(docTabOf('use/sessions'), 'start');
+  assert.equal(docTabOf('use/memory'), 'guides');
+  assert.equal(docTabOf('reference/help'), undefined);
+});
+
+test('a page missing from the tabs, or a tab entry without a page, is an error', () => {
+  const extra = { ...tabEntries[0], slug: 'use/new-page' };
+  assert.throws(() => docTabNav([...tabEntries, extra], 'start'), /add use\/new-page to DOC_TABS/);
+  assert.throws(() => docTabNav(tabEntries.slice(1), 'start'), /no visible page/);
+});
+
+test('Get Started ends with links to the first pages of Guides and Customize', () => {
+  assert.deepEqual(
+    onwardNav(tabEntries, 'start').flatMap(({ items }) => items.map(({ title, href }) => [title, href])),
+    [
+      ['Guides', '/docs/use/context-management/'],
+      ['Customize', '/docs/customize/choose-your-approach/'],
+    ],
+  );
+  assert.deepEqual(onwardNav(tabEntries, 'guides'), []);
 });
 
 test('nested navigation nests children under their closest parent in order', () => {
@@ -484,7 +534,7 @@ const referenceNav = [
 ];
 
 test('breadcrumbs lead from the section through the parent to the page', () => {
-  assert.deepEqual(breadcrumbs(referenceNav, 'reference', 'reference/plugin-sdk/hooks'), [
+  assert.deepEqual(breadcrumbs(referenceNav, 'Reference', 'reference/plugin-sdk/hooks'), [
     { name: 'Reference', href: '/reference/architecture/' },
     { name: 'Servo SDK', href: '/reference/plugin-sdk/' },
     { name: 'Hooks', href: '/reference/plugin-sdk/hooks/' },
@@ -493,16 +543,16 @@ test('breadcrumbs lead from the section through the parent to the page', () => {
 
 test('breadcrumbs never list one address twice', () => {
   assert.deepEqual(
-    breadcrumbs(referenceNav, 'reference', 'reference/architecture/agent-loop').map(({ name }) => name),
+    breadcrumbs(referenceNav, 'Reference', 'reference/architecture/agent-loop').map(({ name }) => name),
     ['Architecture', 'Agentic Loop'],
   );
   assert.deepEqual(
-    breadcrumbs(referenceNav, 'reference', 'reference/architecture').map(({ name }) => name),
+    breadcrumbs(referenceNav, 'Reference', 'reference/architecture').map(({ name }) => name),
     ['Architecture'],
   );
 });
 
 test('a page the nav hides has no path and no breadcrumbs', () => {
   assert.deepEqual(navPath(referenceNav, 'reference/help'), []);
-  assert.deepEqual(breadcrumbs(referenceNav, 'reference', 'reference/help'), []);
+  assert.deepEqual(breadcrumbs(referenceNav, 'Reference', 'reference/help'), []);
 });

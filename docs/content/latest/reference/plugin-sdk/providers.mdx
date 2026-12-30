@@ -104,12 +104,12 @@ no list, which is not a failure. The host calls it for
 [`servo provider test`](/reference/commands/provider/) and saves what it returns.
 `ModelListFormat` is `Api` for the API's own format or `OpenRouter` for that gateway's.
 
-Each `ListedModel` has an `id`, the `name` a person reads, and the facts the endpoint
-states: `context_window`,
-`max_output_tokens`, `efforts`, `image_input`, `pdf_input`, `audio_input`, and
-`structured_output`. Set `decides` for a model that only answers questions with
-probabilities. Leave a fact `None` when the endpoint does not state it. An empty
-`efforts` says the model has no levels.
+Each `ListedModel` has an `id`, the `name` a person reads, and the facts the endpoint states:
+
+`context_window`, `max_output_tokens`, `efforts`, `image_input`, `pdf_input`, `audio_input`, `structured_output`
+
+Leave a fact `None` when the endpoint does not state it. An empty `efforts` says the model has no levels. Set `decides` for a
+model that only answers questions with probabilities.
 
 `ModelRequest.messages` holds attachments as references: a user message's
 `ContentPart::Image`, `ContentPart::Document`, or `ContentPart::Audio` names a blob in the session's
@@ -246,13 +246,19 @@ resume.
 A sandbox therefore gives background jobs the same confinement as any other
 command it starts and owns their signals.
 
-Providers are plugin contributions: a plugin registers a `ProviderFactory` under
-an `api` id, and the core refuses duplicate ids. `core` registers
-`ChatCompletionsFactory` for `chat_completions`, `MessagesFactory` for `messages`,
-`ResponsesFactory` for `responses`, `GenerateContentFactory` for `generate_content`, and
-`InteractionsFactory` for `interactions`; an enabled plugin can register another dialect. The host validates every configured `providers.<name>.api`
-against the enabled registrations after plugin load, even when that provider is
-not selected.
+Providers are plugin contributions: a plugin registers a `ProviderFactory` under an `api` id, and the core refuses duplicate
+ids. An enabled plugin can register another dialect beside those of `core`:
+
+| `api` | Factory |
+|---|---|
+| `chat_completions` | `ChatCompletionsFactory` |
+| `messages` | `MessagesFactory` |
+| `responses` | `ResponsesFactory` |
+| `generate_content` | `GenerateContentFactory` |
+| `interactions` | `InteractionsFactory` |
+
+The host validates every configured `providers.<name>.api` against the enabled registrations after plugin load, even when that
+provider is not selected.
 
 The factory receives the resolved `ProviderEndpoint` (base URL, resolved key,
 `extra_body`, and headers) and model name; keys are passed to the factory and

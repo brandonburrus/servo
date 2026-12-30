@@ -15,14 +15,7 @@ can be turned off with `tui.disabled`.
   a prompt:
   - Fenced code is highlighted, and a `diff` or `patch` fence shows added lines in green and
     removed lines in red.
-  - A `mermaid` fence is drawn as a diagram, with a color for each kind of node, for the
-    fields and methods of a class, and for words such as `valid`, `denied`, `GET`, and `404`
-    beside its lines. Flowcharts, sequence, state, class, entity relationship, requirement,
-    C4, block, and architecture diagrams are drawn, and so are Gantt charts, timelines, Git
-    graphs, mindmaps, user journeys, kanban boards, packets, treemaps, and pie, quadrant,
-    Sankey, XY, and radar charts. When the text beside a line does not fit, the line has a
-    number, and the text is listed under the diagram. A diagram is shown as its source when
-    the terminal is too narrow for it, or when Servo does not know a line of it.
+  - A `mermaid` fence is drawn as a [diagram](#diagrams).
   - A web or mail link, and a web address written out, is
     [clickable](/reference/configuration/keybinds/#open-a-link) in a terminal that supports
     OSC 8 links. A link's address is shown beside its words.
@@ -33,12 +26,17 @@ can be turned off with `tui.disabled`.
 - Paste handling: a large paste is held behind one `[Pasted N lines]`
   placeholder and sent whole, and pasted text is never a command, a shell line,
   or a mention.
-- One completion list for slash commands and skills (after a leading `/`) and
-  for agent definitions and workspace files (after a typed `@`), and one for the project's issues and
-  pull requests (after a typed `#`), with its sources named on its top
-  edge. After a command's name and a space it lists what the command offers for
-  its arguments, as `/sessions` and `/help` do. `Tab` moves through the list, and
-  [`Enter`](/reference/configuration/keybinds/#completion) runs a command or puts a name in the line.
+- Completion lists, with their sources named on the top edge:
+
+  | You type | The list offers |
+  |---|---|
+  | A leading `/` | Slash commands and skills |
+  | `@` | Agent definitions and workspace files |
+  | `#` | The project's issues and pull requests |
+  | A command's name and a space | What the command offers for its arguments, as `/sessions` and `/help` do |
+
+  `Tab` moves through the list, and [`Enter`](/reference/configuration/keybinds/#completion) runs a
+  command or puts a name in the line.
 - `@path` mentions: the text of each file you name is read when the turn for the
   line starts and follows it to the model, inside the project folder and outside
   the sandbox's protected paths.
@@ -57,15 +55,17 @@ can be turned off with `tui.disabled`.
   status, and a line starting with `!` turns the prompt outline and send arrow orange. A large
   paste placeholder is pale purple.
 - [Markdown in the prompt](#markdown-in-the-prompt), drawn in the colors of a reply while you type.
-- The slash commands that act on the terminal: `/help`, `/new` (also `/clear`),
-  `/sessions` (also `/resume`), `/detach`, `/copy`, `/keybinds`, `/theme`, `/changelog`, and `/quit`. The ones
-  that act on the session, such as `/model`, come from the
-  [commands plugin](/reference/built-in-plugins/commands/).
-- The [permission question](/docs/use/permissions/#answer-a-permission-question)
-  for a command that an entry, the `manual` mode, or the reviewer of the `auto` mode
-  raises. It shows the whole line
-  with control characters spelled out and marks the part that raised it. While it
-  is up, the activity line says `Waiting for you to allow a command`. Questions wait in
+- The slash commands that act on the terminal:
+
+  `/help`, `/new`, `/sessions`, `/detach`, `/copy`, `/keybinds`, `/theme`, `/changelog`, `/quit`
+
+  `/new` is also `/clear`, and `/sessions` is also `/resume`. The commands that act on the session,
+  such as `/model`, come from the [commands plugin](/reference/built-in-plugins/commands/).
+- The [permission question](/docs/use/permissions/#answer-a-permission-question) for a command that
+  an entry, the `manual` mode, or the reviewer of the `auto` mode raises. It shows the whole line with
+  control characters spelled out and marks the part that raised it.
+
+  While it is up, the activity line says `Waiting for you to allow a command`. Questions wait in
   order, oldest first, and one can come from a background job while no turn runs.
 - The permission questions of [agents](/reference/built-in-plugins/agents/#permission),
   in the same box with an `Agent:` row. The line above the status line counts the agents that wait.
@@ -267,6 +267,20 @@ sandbox is on.
 - A `/` or `!` command, a line that loads a skill, and a message to an agent cannot carry a
   file.
 
+### Diagrams
+
+A `mermaid` fence is drawn as a diagram, with a color for each kind of node, for the fields and
+methods of a class, and for words such as `valid`, `denied`, `GET`, and `404` beside its lines.
+
+| Group | Kinds that are drawn |
+|---|---|
+| Structure | Flowcharts, sequence, state, class, entity relationship, requirement, C4, block, and architecture diagrams |
+| Plans and boards | Gantt charts, timelines, Git graphs, mindmaps, user journeys, kanban boards, and packets |
+| Charts | Treemaps, and pie, quadrant, Sankey, XY, and radar charts |
+
+When the text beside a line does not fit, the line has a number, and the text is listed under the
+diagram. A diagram is shown as its source when the terminal is too narrow for it, or when Servo does
+not know a line of it.
 ### Images in the conversation
 
 Ghostty and kitty draw a sent image under its file name, up to 60 columns wide and 16 rows
@@ -317,6 +331,21 @@ quit they are dropped.
 The `tui` config block is shared with the `servo run` stream. See
 [config.json](/reference/configuration/terminal/#tui) for full types and
 validation rules.
+
+To see everything a turn does, and hear a bell when Servo needs you:
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": {
+    "transcript_verbosity": "full",
+    "bash_verbosity": "output",
+    "notifications": {
+      "method": "bell",
+      "on": ["needs_you", "error"]
+    }
+  }
+}
+```
 
 | Key | Default | Behavior |
 |---|---|---|

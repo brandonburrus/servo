@@ -67,11 +67,13 @@ it:
 1. The project's directories, when the project is trusted.
 2. Your own directories.
 
-By default each list holds a `skills` directory under `.servo`, `.agents`,
-`.claude`, `.pi`, `.codex`, `.gemini`, `.github`, `.copilot`, and `.cursor`, in
-that order. Your own are under your home directory, except Servo's, which is
-under `SERVO_HOME` (`~/.servo` by default). The project's are under the project
-root, the nearest directory holding `.git`.
+By default each list holds a `skills` directory under these folders, in this order:
+
+`.servo`, `.agents`, `.claude`, `.pi`, `.codex`, `.gemini`, `.github`, `.copilot`, `.cursor`
+
+- Your own are under your home directory, except Servo's, which is under `SERVO_HOME` (`~/.servo` by
+  default).
+- The project's are under the project root, the nearest directory holding `.git`.
 
 The same directory reached twice, through a symlink or two listed paths, is one
 skill. A different directory with a name already taken is shadowed: it is not

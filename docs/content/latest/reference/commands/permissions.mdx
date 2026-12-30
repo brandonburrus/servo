@@ -28,11 +28,18 @@ allow    cargo test  mode all
 ask      git push    entry "git push*" (~/.servo/config.json)
 ```
 
-The first line is the verdict for the whole command: `allow`, `review`, `ask`,
-`deny`, or `unreadable` when Servo cannot read it and would hold it back.
-`review` means that `auto` mode would give the command to the reviewing model. It
-makes no request, so it does not say what the reviewer would answer. The table has a row for
-each command in it, each file a rule is about, and each file it redirects to.
+The first line is the verdict for the whole command:
+
+| Verdict | Meaning |
+|---|---|
+| `allow` | It runs. |
+| `review` | `auto` mode would give the command to the reviewing model. Checking makes no request, so it does not say what the reviewer would answer. |
+| `ask` | Servo would ask you first. |
+| `deny` | It is refused. |
+| `unreadable` | Servo cannot read it and would hold it back. |
+
+The table below it has a row for each command in the line, each file a rule is
+about, and each file it redirects to.
 
 | `BECAUSE` | Meaning |
 |---|---|
@@ -49,9 +56,12 @@ if a restore point can take it back. Whether one can is known only in a session.
 project you have not trusted still tightens the rules, as it does in a session:
 its `ask` and `deny` entries count.
 
-`--json` prints one object: `command`, `verdict`, `mode`, and `items`. Each item
-has `command` or `path`, then `access` (`read` or `write` for a file), `verdict`,
-`entry`, and `source`, with `null` where there is none.
+`--json` prints one object: `command`, `verdict`, `mode`, and `items`. Each item has
+these fields, with `null` where there is none:
+
+- `command` or `path`
+- `access`, which is `read` or `write` for a file
+- `verdict`, `entry`, and `source`
 
 The command exits `0` whatever the verdict, since a `deny` is an answer. It exits
 `2` for a usage or config problem.
