@@ -8197,8 +8197,7 @@ fn a_project_file_that_changed_after_its_trust_was_read_is_refused() {
     let mut sources = project_sources(&dir);
     LoadedConfig::read_reviewed(&mut sources).expect("it is trusted");
     std::fs::write(dir.path().join(".servo.json"), r#"{"hello": {"mine": 2}}"#).expect("written");
-    let error = LoadedConfig::read(&sources)
-        .expect_err("it is another file");
+    let error = LoadedConfig::read(&sources).expect_err("it is another file");
     assert!(
         error.to_string().contains("changed while it was read"),
         "{error}"

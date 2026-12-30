@@ -354,6 +354,7 @@ pub use page_actions::{
 };
 #[cfg(feature = "palette")]
 pub use palette::Palette;
+#[cfg(feature = "plugin")]
 pub use paths::{
     AUTOMATIONS_CHECKS, AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, CACHE_DIR, CHATS_DIR, CONFIG_FILE,
     CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE, EDITOR_SETTINGS_FILE,
@@ -472,7 +473,6 @@ pub use telling::{
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};
 #[cfg(feature = "plugin")]
 pub use tokens::{calibration, estimate_tokens, scaled};
-#[cfg(feature = "plugin")]
 #[cfg(all(unix, feature = "files"))]
 pub use unlinked::read_unlinked;
 #[cfg(feature = "plugin")]
