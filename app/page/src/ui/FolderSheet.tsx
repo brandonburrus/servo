@@ -35,7 +35,7 @@ function FolderSheet({ folders, act }: { folders: Folders; act: "Open" | "Save" 
           </span>
         ))}
       </nav>
-      <div className="fl scroll" ref={rows} aria-busy={isReading}>
+      <div className="fds scroll" ref={rows} aria-busy={isReading}>
         {list.map((it) => (
           <button key={it.path} type="button" onClick={() => void folders.go(it.path)}>
             <Ui of="folder" size={16} color="var(--dim)" />

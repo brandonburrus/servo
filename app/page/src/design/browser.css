@@ -4,11 +4,11 @@
 .away .tls{display:none}
 .layer{position:absolute!important;height:0!important}.layer .sheet{left:0}
 .front{position:relative;width:400px;max-width:calc(100% - 48px);height:100%;margin:0 auto;padding-bottom:36px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;font-size:14px}
-.front code,.says code{font-family:var(--code);font-size:.92em}
+.front code{font-family:var(--code);font-size:.92em}
 .sv .codef{width:100%;height:46px;box-sizing:border-box;border-radius:13px;font-size:16px;font-family:var(--code);letter-spacing:.09em;text-transform:uppercase}
 .acts1{display:flex;justify-content:flex-end;margin-top:14px}.acts1 .ch:disabled{opacity:.45}
 .trail{display:flex;align-items:center;flex-wrap:wrap;margin:-4px 0 -6px -8px}
-.fl{height:252px;margin:0 -8px;overflow:auto;overscroll-behavior:contain}.fl p{margin:0;padding:8px;color:var(--dim)}
-.sv .fl button{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 8px;border-radius:9px;font-size:14px}.fl button:hover{background:var(--hov)}
+.fds{height:252px;margin:0 -8px;overflow:auto;overscroll-behavior:contain}.fds p{margin:0;padding:8px;color:var(--dim)}
+.sv .fds button{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 8px;border-radius:9px;font-size:14px}.fds button:hover{background:var(--hov)}
 .flr{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--dim)}
 .sv .codef.pass{font-family:var(--ui);letter-spacing:normal;text-transform:none}
