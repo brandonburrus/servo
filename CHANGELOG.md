@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Agents can ask how to search the web.** When an agent's search needs a service, or the free
   trial has ended, Servo asks you once, for the session and all of its agents. Only the agents that
   search wait. Until now, their searches failed.
+- **Suggestions for your project.** With reflection on, a lesson that everybody in the project needs
+  becomes a suggested line for its instructions, such as `AGENTS.md`. "Never push to main" becomes a
+  suggested rule that denies the command. In `/reflect`, you accept, edit, or decline each one.
+  Nothing in the project changes before you accept.
 
 ### Changed
 
@@ -34,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sessions keep running after you log out of Linux.** Some systems end your programs when you log
   out, and the sessions you left running ended with them. Now they go on, if lingering is on for
   you. `servo doctor` warns you when it is off, and `loginctl enable-linger` turns it on.
+- **Reflection saves fewer memories by itself.** What everybody in the project needs now waits for
+  you as a suggestion. What is about you alone is still saved at once.
 - **Installed plugins with a Copilot manifest.** Servo now goes by that manifest. If it gives an
   installed plugin another name or other parts, the plugin is off, with a warning, until you add it
   again.
@@ -44,6 +50,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a command you ran with `!`, which nothing reviews.
 - **Plugins in a folder of another repository.** When a marketplace named a `path` beside a
   repository, Servo ignored it and would have installed the top folder.
+- **`/voice` follows its plugin.** It leaves an open terminal when you turn the plugin off, and
+  comes back when you turn it on.
+- **A goal you stop early pauses.** One that you stopped just as its turn began stayed on "Working".
+- **Reflection goes on after a quick reopen.** It stopped looking for finished sessions when you
+  left a session and opened it again at once.
+- **No crash in a very narrow terminal.** Typing in a form there could end Servo.
+- **Auto-merge sees every failed check.** When two workflows had a job of the same name, a failure
+  of one could go unnoticed.
+- **Replies with empty fields are read.** Some servers with the `chat_completions` API send `null`
+  for fields such as `tool_calls`, and the whole reply failed.
+- **Cron lines with both day fields.** An automation that runs every day because one of the two
+  covers all days is described as "Every day".
 
 ## [0.28.0] - 2026-12-30
 
