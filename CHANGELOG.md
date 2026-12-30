@@ -7,6 +7,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-30
+
+### Added
+
+- **Workflows that ask you.** A step with `ask` puts a question to you and waits for as long as
+  you need. Steps that don't need the answer go on. Later steps can use your choice and what
+  you typed beside it.
+- **Resume an interrupted workflow.** When Servo exits or a run reaches one of its limits, the
+  finished steps keep their results. `/workflows resume` goes on from there. After a limit,
+  have the session raise it first.
+- **Change a workflow while it runs.** Tell the session what to change, and it applies that to
+  the steps that have not started. `/workflows save` keeps the result for the project, or for
+  every project with `--global`.
+- **Worktrees for workflow steps.** With `worktree`, a step or a group works on a git branch of
+  its own, so that several agents can try the same thing side by side. Servo commits nothing
+  for them, and a worktree with uncommitted files stays.
+- **Files and images as results.** A step can hand a file or an image to later steps. A model
+  that takes images sees the picture.
+- **Workflows inside workflows.** A step with `workflow` runs another workflow and uses its
+  results.
+- **Scripts that decide what comes next.** `next` names a script that starts the steps of a
+  group, up to the number in `at most`. A Python helper, `servo_workflow`, comes with Servo.
+  For completion in your editor, run `pip install servo-workflow`. `setup` names a command
+  that prepares the workflow's folder, and `servo workflow setup` runs it ahead of time.
+- **One agent for every round.** With `keep agent`, a step in a loop goes on with the same
+  agent, which remembers the rounds before.
+- **Run a workflow from a shell.** `servo run --workflow <name> --input <name>=<value>` waits
+  for its end, prints the answer, and exits with `0` only when the workflow finished.
+- **Automations that start a workflow.** Name it with `workflow` in the automation's file, in
+  place of a task. When the workflow changes later, the automation stops until you have
+  looked at it again.
+- **Delete sessions with `x`.** In the `/sessions` list, press `x` and then `Enter`. The next
+  session is then selected, so you can clear out several in a row.
+- **More of `servo rpc` for apps.** An app can now list and stop background jobs, save a file,
+  switch branches, ask for your trust in a folder, and replace the key of a provider.
+
+### Changed
+
+- **Breaking: a newer log format.** Older versions of Servo can neither open a new session
+  nor one that this version has continued. This version still opens older sessions.
+- **Breaking: stricter values in workflow commands.** A `run` step can no longer put a value such
+  as `{{name}}` into an argument of `make`, `export`, `read`, and other commands that treat an
+  argument as more than text, or inside `${ }`. `servo workflow check` names each place. Read
+  the value in a script of the workflow instead.
+- **Breaking: plugins must be rebuilt for 0.27.** Plugins and applications built against
+  `servo-agent-sdk` 0.26 need to depend on 0.27 and be rebuilt to work with this release.
+- **A clearer question before a workflow.** When the model wants to start one, you see its
+  inputs, a diagram of its steps, and its limits. The answers are `Start`, which is selected,
+  `Start, and always allow Servo to run this workflow`, and `Cancel`.
+- **Workflows wait at a limit.** A run that reaches one of its `limits` stops its steps and can
+  be resumed. Before, it ended as failed.
+- **You see who stopped a workflow.** The line at its end says whether you or Servo did.
+- **Forks and moves keep the prompt cache.** A session that you fork into a worktree or move to
+  another folder no longer pays for the whole conversation again. On OpenCode, a fork also
+  uses the cache of the session it came from.
+- **Worktrees share more of the cache.** New sessions and agents in different worktrees of a
+  project send the same start of the system prompt, so the provider can reuse it.
+- **Claude's cache lasts through longer pauses.** At Anthropic itself, a session with at least
+  20,000 input tokens asks for a cache of one hour after its first pause of more than five
+  minutes. Writing to that cache costs more. To keep five minutes, set `caching.ttl` to `"5m"`.
+- **Warnings name why the cache was lost.** The message says what changed, such as a command
+  that was turned on.
+
+### Fixed
+
+- **The model finds `fetch` and `search`.** When it calls one of Servo's commands as a tool, it
+  now learns how to run it. Before, it took the command for missing and used `curl`.
+- **Goals keep their last change.** A goal that changed twice at the same moment could lose one
+  change, or warn that it could not be saved.
+
 ## [0.26.1] - 2026-12-30
 
 ### Fixed
@@ -2456,7 +2526,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.26.1...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/brandonburrus/servo/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/brandonburrus/servo/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/brandonburrus/servo/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/brandonburrus/servo/compare/v0.24.1...v0.25.0
