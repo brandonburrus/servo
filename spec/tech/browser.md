@@ -29,7 +29,6 @@ with the owner on any site, the command, and that the web interface shows only w
 Everything on this page but these is built:
 
 - The mark at the place that the model clicked.
-- What a page shows of an allowed site in a frame. For now, every frame of another site is left out of what the model reads.
 - Downloads, which are refused.
 - The mark for an old Chromium, and the workflow that takes a new one.
 - In the settings: turning it off, and the list of projects with their size, cookies, and sites. A tab's menu clears the
@@ -180,7 +179,9 @@ only what happens there.
   [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached). A session that should
   not wait needs its sites in config.
 - **A site inside a page**, such as a sign-in in a frame, is left out of what the model reads and can
-  click unless it is allowed as well.
+  click unless it is allowed as well. Such a frame has a process of its own in Chromium, which the app talks to apart.
+  A field for a password, a card, or a code in it is the owner's to fill in, also when the page around it is the
+  session's own, and a file is asked about for the frame's site.
 
 **Whose server it is** follows from the job that named the port. Each time a connection is made,
 Servo looks whether that job still runs and whether the program that listens there belongs to it. If

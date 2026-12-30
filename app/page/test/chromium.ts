@@ -15,6 +15,7 @@ export class Chromium {
   private readonly folder = mkdtempSync(join(tmpdir(), "servo-chromium-"));
   private readonly child;
   private readonly heard = new Map<string, Set<(message: string) => void>>();
+  private readonly within = new Map<string, string>();
   private readonly waiting = new Map<number, (it: { result: Record<string, string> }) => void>();
   private last = 1_000_000_000;
 
@@ -38,7 +39,11 @@ export class Chromium {
   private hears(message: string) {
     const { id, sessionId, ...it } = JSON.parse(message);
     if (!sessionId) return this.waiting.get(id)?.(it);
-    for (const listener of this.heard.get(sessionId) ?? []) listener(JSON.stringify({ id, ...it }));
+    // A frame with a process of its own is attached through its tab, which hears what is said there.
+    const tab = this.within.get(sessionId) ?? sessionId;
+    if (it.method === "Target.attachedToTarget") this.within.set(it.params.sessionId, tab);
+    const from = tab === sessionId ? {} : { sessionId };
+    for (const listener of this.heard.get(tab) ?? []) listener(JSON.stringify({ id, ...from, ...it }));
   }
 
   private write(it: object) {
@@ -64,7 +69,7 @@ export class Chromium {
     const all = new Set<(message: string) => void>();
     this.heard.set(sessionId!, all);
     return {
-      send: (message) => this.write({ ...JSON.parse(message), sessionId }),
+      send: (message) => this.write({ sessionId, ...JSON.parse(message) }),
       hear: (listener) => {
         all.add(listener);
         return () => all.delete(listener);

@@ -79,6 +79,13 @@ const PAGES: Record<string, string> = {
     <iframe src="http://127.0.0.1:OTHER/frame" style="left:300px;top:200px;width:200px;height:100px;background:#0f0"></iframe>
     <button style="left:100px;top:1500px;width:300px;height:60px;background:#f00">Low</button>
     <button style="display:none">Gone</button>`,
+  "/shop": `<title>Shop</title><style>body{margin:0;background:#fff}</style><p>Your order</p><button onclick="veil.style.display='block'">Cover</button>
+    <button onclick="pay.src='/frame'">Come home</button>
+    <iframe id=pay src="http://localhost:OTHER/pay" style="position:absolute;left:150px;top:1200px;width:400px;height:300px;border:7px solid red;padding:11px"></iframe>
+    <div id=veil class=veil style="display:none;position:fixed;inset:0"></div>`,
+  "/pay": `<style>body{margin:0;height:900px}*{box-sizing:border-box}</style><iframe srcdoc="<p>Inner text</p>" style="height:60px"></iframe>
+    <p style="margin-top:300px"><button onclick="out.textContent='Paid by ' + n.value; console.log('paid it')">Pay now</button></p>
+    <label>Holder <input id=n></label> <label>Code <input id=c autocomplete=one-time-code></label><p id=out></p>`,
   "/swap": `<div id=x><button>Save</button></div><button onclick="x.innerHTML='<button>Delete all</button>'">Swap</button>
     <button onclick="x.firstChild.textContent='Delete all'">Rename</button>`,
 };
@@ -279,6 +286,37 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
   it("clicks in a frame of the same page", async () => {
     await run("open", `${own}/`);
     expect(await run("click", await ref("In a frame"))).toContain('Clicked "In a frame"');
+  });
+
+  it("reads and uses what an allowed site shows in a frame", async () => {
+    const shop = `localhost:${siteOf(other).split(":")[1]}`;
+    await run("open", `${own}/shop`);
+    const before = await run("read");
+    expect(before).toContain(`[a frame of ${shop}, which is not read]`);
+    expect(before).not.toContain("Pay now");
+    allowed.add(shop);
+    expect(await run("read")).toMatch(/Inner text\n.*button "Pay now" e\d+/s);
+    await run("type", await ref('"Holder"'), "Ada");
+    expect(await run("click", await ref("Pay now"))).toBe('Clicked "Pay now".\n+ Paid by Ada');
+    expect(await run("console")).toContain("paid it");
+    expect(await run("network")).toMatch(/200  GET http:\/\/localhost:\d+\/pay/);
+    // What only the owner types stays theirs, also when the focus gets there by itself.
+    await expect(run("type", await ref('"Code"'), "123456")).rejects.toThrow(/only the owner types/);
+    await run("click", await ref('"Holder"'));
+    await run("press", "Tab");
+    await expect(run("press", "1")).rejects.toThrow(/only the owner types/);
+    // A picture of the frame's button is where the button is.
+    const { shot, said } = await tab.shows({ ref: await ref("Pay now"), full: false });
+    expect(said).toContain('A picture of "Pay now"');
+    expect(shot.box.x).toBe(150 + 7 + 11 - 8);
+    // And the frame has a field for a code, so all of it is covered.
+    expect(shot.covers).toHaveLength(1);
+    const button = await ref("Pay now");
+    await run("click", await ref('"Cover"'));
+    await expect(run("click", button)).rejects.toThrow(/"Pay now" is covered by .*veil/);
+    await run("open", `${own}/shop`);
+    await expect(run("click", button)).rejects.toThrow(/not on the page any more/);
+    expect(await run("click", await ref("Come home"))).toContain('+ button "Foreign"');
   });
 
   it("fills in a form with real keys", async () => {

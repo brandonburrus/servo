@@ -28,6 +28,8 @@ PAGE = b"""<!doctype html><html lang=de><meta charset=utf-8><title>The page</tit
 <form action=/sent><input name=email autocomplete=email><input name=address autocomplete=street-address>
 <input name=cc autocomplete=cc-number><input name=p type=password autocomplete=current-password>
 <textarea name=t spellcheck=true></textarea></form>"""
+# Another site, which the page has in a frame.
+SHOP = "shop.example"
 FAILED = []
 
 
@@ -61,9 +63,9 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         said = self.headers.get("Proxy-Authorization", "")
         password = base64.b64decode(said.removeprefix("Basic ")).decode().partition(":")[2]
         where = self.path if self.command == "CONNECT" else urlsplit(self.path).netloc
-        if not password and where == self.own:
+        if not password and where in (self.own, SHOP):
             self.answer(407, b"", "Proxy-Authenticate", 'Basic realm="servo"')
-        elif where != self.own:
+        elif where not in (self.own, SHOP):
             self.others.append((password, self.path))
             self.answer(403, b"")
         else:
@@ -138,10 +140,11 @@ class App:
         )
         return self.wait(lambda it: it.get("opened", {}).get("tab") == tab)
 
-    def cdp(self, tab: str, method: str, **params: object) -> dict:
+    def cdp(self, tab: str, method: str, frame: str = "", **params: object) -> dict:
         self.last += 1
         number = self.last
-        self.say(do="send", tab=tab, message={"id": number, "method": method, "params": params})
+        message = {"id": number, "method": method, "params": params}
+        self.say(do="send", tab=tab, message=message | ({"sessionId": frame} if frame else {}))
 
         def is_it(it: dict) -> bool:
             said = it.get("said", {})
@@ -259,6 +262,35 @@ def main() -> None:
     check("and keeps its size", app.script("a", "[innerWidth, innerHeight]") == size)
     app.script("a", "document.body.style.cssText = ''")
     app.say(do="place", tab="a", place={"x": 450, "y": 40, "width": 450, "height": 560, "is_shown": True})
+
+    # A frame of another site has a process of its own, and is talked to through its tab.
+    app.cdp("a", "Target.setAutoAttach", autoAttach=True, waitForDebuggerOnStart=False, flatten=True)
+    at = "position:fixed;left:50px;top:200px;width:300px;height:200px;border:0"
+    app.script("a", f"f = document.createElement('iframe'); f.style = '{at}'; f.src = 'http://{SHOP}/'; document.body.append(f); 1")
+
+    def is_frame(it: dict) -> bool:
+        said = json.loads(it.get("said", {}).get("message", "{}"))
+        return said.get("method") == "Target.attachedToTarget" and said["params"]["targetInfo"]["type"] == "iframe"
+
+    attached = app.wait(is_frame, 10)
+    check("a frame of another site can be talked to", attached)
+    if attached:
+        frame = json.loads(attached["said"]["message"])["params"]["sessionId"]
+
+        def place() -> object:
+            said = app.cdp("a", "Runtime.evaluate", frame, expression=f"window.b && {middle}", returnByValue=True)
+            return said.get("result", {}).get("value")
+
+        until = time.monotonic() + 10
+        while not (inside := place()) and time.monotonic() < until:
+            time.sleep(0.3)
+        x, y = inside or (0, 0)
+        for kind in ("mousePressed", "mouseReleased"):
+            app.cdp("a", "Input.dispatchMouseEvent", type=kind, x=x + 50, y=y + 200, button="left", clickCount=1)
+        time.sleep(1)
+        said = app.cdp("a", "Runtime.evaluate", frame, expression="document.title", returnByValue=True)
+        check(f"and a click gets there: {said}", said.get("result", {}).get("value") == "pressed true")
+    app.script("a", "f.remove()")
 
     check("a tab of another profile opens", app.open("b", page, "two", shown=False))
     check("profiles have cookies of their own", app.becomes("b", "document.cookie", "who=two-key"))

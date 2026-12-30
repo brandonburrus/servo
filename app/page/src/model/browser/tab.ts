@@ -1,9 +1,9 @@
-import { Cdp, Refused, type Told, type Wire } from "./cdp";
+import { Cdp, Refused, type Talk, type Told, type Wire } from "./cdp";
 import { PICTURE_MOST, type Shot, bytesOf } from "../pictures";
 import { INSIDE, type Inside, WORLD } from "./inside";
 import type { Box, Pin, Thing } from "./marks";
 import { type Pressed, isOfClipboard, keyFor, pressed } from "./keys";
-import { FILLED, type FrameOf, type Reading, type Row, lineOf, read, siteOf } from "./reading";
+import { FILLED, type FrameOf, type Part, type Reading, type Row, lineOf, nodeIn, partOf, read, siteOf, within } from "./reading";
 import type { Step } from "./step";
 
 /** What the owner is asked about. */
@@ -94,7 +94,13 @@ export class Tab {
   dialog: { type: string; message: string } | null = null;
   private main = "";
   private frames = new Map<string, FrameOf>();
-  private worlds = new Map<string, number>();
+  /** Where Servo's own script runs in each frame. */
+  private worlds = new Map<string, { part: Part; id: number }>();
+  /** The page is the first, and each frame that has a process of its own is another. */
+  private parts = new Map<number, Part>();
+  private counted = 0;
+  /** How many frames are being attached. */
+  private joining = 0;
   /** By element, and the other way round. A name is never used for something else. */
   private refs = new Map<number, string>();
   private named = new Map<string, Row>();
@@ -102,8 +108,8 @@ export class Tab {
   private entries: Entry[] = [];
   private requests = new Map<string, Request>();
   private requested = 0;
-  /** What was asked for and has not come. */
-  private pending = new Set<string>();
+  /** What was asked for and has not come, and for which frame. */
+  private pending = new Map<string, string>();
   /** The site that the owner allowed for this tab alone. */
   private once = "";
   private lines: string[] = [];
@@ -121,6 +127,8 @@ export class Tab {
     this.dialog = null;
     this.frames.clear();
     this.worlds.clear();
+    this.parts.clear();
+    this.joining = 0;
     this.refs.clear();
     this.named.clear();
     this.pending.clear();
@@ -150,9 +158,9 @@ export class Tab {
 
   async start() {
     const { cdp } = this;
-    cdp.on("Page.frameNavigated", ({ frame }) => this.moved(frame));
-    cdp.on("Page.navigatedWithinDocument", ({ frameId, url }) => this.moved({ id: frameId, url, isWithin: true }));
-    cdp.on("Page.frameDetached", ({ frameId }) => this.frames.delete(frameId));
+    const page: Part = { talk: cdp, n: ++this.counted, root: "", above: null };
+    this.parts.set(page.n, page);
+    this.follows(page);
     cdp.on("Page.frameStartedLoading", ({ frameId }) => frameId === this.main && this.loads(true));
     cdp.on("Page.frameStoppedLoading", ({ frameId }) => frameId === this.main && this.loads(false));
     cdp.on("Page.javascriptDialogOpening", ({ type, message }) => {
@@ -164,37 +172,99 @@ export class Tab {
       this.dialog = null;
       this.changed();
     });
-    cdp.on("Runtime.executionContextCreated", ({ context }) => {
-      if (context.name === WORLD) this.worlds.set(context.auxData.frameId, context.id);
-    });
-    cdp.on("Runtime.executionContextDestroyed", ({ executionContextId }) => {
-      for (const [frame, id] of this.worlds) if (id === executionContextId) this.worlds.delete(frame);
-    });
-    cdp.on("Runtime.executionContextsCleared", () => this.worlds.clear());
     cdp.on("Target.targetInfoChanged", ({ targetInfo }) => {
       if (targetInfo.targetId !== this.main) return;
       this.title = targetInfo.title;
       this.changed();
     });
-    this.record();
+    this.record(cdp, () => true);
     cdp.on("Fetch.requestPaused", (it) => void this.leaves(it).catch(() => {}));
     await cdp.send("Page.enable");
     const { frameTree } = await cdp.send("Page.getFrameTree");
     this.main = frameTree.frame.id;
-    const all = (it: Told) => {
-      this.moved(it.frame);
-      it.childFrames?.forEach(all);
-    };
-    all(frameTree);
+    page.root = this.main;
+    this.knows(page, frameTree);
     await Promise.all([
-      cdp.send("Runtime.enable"), cdp.send("Network.enable"), cdp.send("Log.enable"), cdp.send("DOM.enable"), cdp.send("Accessibility.enable"),
+      this.readies(page),
       // Every page that the tab itself goes to stops here first, each hop of a redirect included.
       cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }),
-      // What is typed goes to the page, wherever the owner's own focus is.
-      cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
       cdp.send("Target.setDiscoverTargets", { discover: true }).catch(() => {}),
-      cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: INSIDE, worldName: WORLD, runImmediately: true }),
     ]);
+  }
+
+  private knows(part: Part, tree: Told) {
+    this.moved(part, tree.frame);
+    for (const it of tree.childFrames ?? []) this.knows(part, it);
+  }
+
+  /** What `part` needs before it can be read and used. */
+  private async readies({ talk }: Part) {
+    await Promise.all([
+      ...["Runtime", "Network", "Log", "DOM", "Accessibility"].map((it) => talk.send(`${it}.enable`)),
+      // What is typed goes to the page, wherever the owner's own focus is.
+      talk.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
+      talk.send("Page.addScriptToEvaluateOnNewDocument", { source: INSIDE, worldName: WORLD, runImmediately: true }),
+      talk.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "iframe" }] }),
+    ]);
+  }
+
+  /** Keep track of the frames of `part`. */
+  private follows(part: Part) {
+    const { talk } = part;
+    talk.on("Page.frameNavigated", ({ frame }) => this.moved(part, frame));
+    talk.on("Page.navigatedWithinDocument", ({ frameId, url }) => this.moved(part, { id: frameId, url, isWithin: true }));
+    // One that goes on in a process of its own can be known from there already.
+    talk.on("Page.frameDetached", ({ frameId }) => this.frames.get(frameId)?.part === part && this.frames.delete(frameId));
+    talk.on("Runtime.executionContextCreated", ({ context }) => {
+      if (context.name === WORLD) this.worlds.set(context.auxData.frameId, { part, id: context.id });
+    });
+    const forgets = (which: (id: number) => boolean) => {
+      for (const [frame, it] of this.worlds) if (it.part === part && which(it.id)) this.worlds.delete(frame);
+    };
+    talk.on("Runtime.executionContextDestroyed", ({ executionContextId }) => forgets((id) => id === executionContextId));
+    talk.on("Runtime.executionContextsCleared", () => forgets(() => true));
+    const own = new Map<string, Part>();
+    talk.on("Target.attachedToTarget", ({ sessionId, targetInfo }) => {
+      const frame: Part = { talk: this.cdp.within(sessionId), n: ++this.counted, root: targetInfo.targetId, above: part };
+      own.set(sessionId, frame);
+      this.parts.set(frame.n, frame);
+      // Its document came, and the end of that was said where nobody listened yet.
+      for (const [request, it] of this.pending) if (it === frame.root) this.pending.delete(request);
+      void this.joins(frame).catch(() => {});
+    });
+    talk.on("Target.detachedFromTarget", ({ sessionId }) => {
+      const frame = own.get(sessionId);
+      if (!frame) return;
+      own.delete(sessionId);
+      this.cdp.leaves(sessionId);
+      this.drops(frame);
+    });
+  }
+
+  private drops(part: Part) {
+    this.parts.delete(part.n);
+    for (const all of [this.frames, this.worlds]) for (const [frame, it] of all) if (it.part === part) all.delete(frame);
+    for (const it of this.parts.values()) if (it.above === part) this.drops(it);
+  }
+
+  /** A frame of another site has a process of its own, and everything there is asked for apart. */
+  private async joins(part: Part) {
+    const { cdp } = this;
+    const { talk, root } = part;
+    this.joining += 1;
+    try {
+      this.follows(part);
+      this.record(talk, () => {
+        const it = this.frames.get(root);
+        return it?.part === part && this.isReadable(it.address);
+      });
+      await talk.send("Page.enable");
+      const { frameTree } = await talk.send("Page.getFrameTree");
+      if (this.parts.has(part.n)) this.knows(part, frameTree);
+      await this.readies(part);
+    } finally {
+      if (cdp === this.cdp) this.joining -= 1;
+    }
   }
 
   private loads(it: boolean) {
@@ -207,10 +277,10 @@ export class Tab {
     if (this.pinned.length) this.pins(this.pinned);
   }
 
-  private moved({ id, url, urlFragment = "", unreachableUrl, isWithin }: Told) {
+  private moved(part: Part, { id, url, urlFragment = "", unreachableUrl, isWithin }: Told) {
     // What Chromium shows for a page that did not open has an address of its own.
     const address = unreachableUrl || url + urlFragment;
-    this.frames.set(id, { id, address });
+    this.frames.set(id, { id, address, part });
     if (id !== this.main) return;
     if (this.once && siteOf(address) !== this.once) this.once = "";
     // Another site has another icon. That of the same site stays until the next page says which it has.
@@ -259,11 +329,10 @@ export class Tab {
     return new Blob([bytes], { type: /^[\uFEFF\s]*</.test(new TextDecoder().decode(bytes.slice(0, 80))) ? "image/svg+xml" : "image/x-icon" });
   }
 
-  /** Keep what the page says and asks for, but not while the owner has it. */
-  private record() {
-    const { cdp } = this;
+  /** Keep what the page or a frame says and asks for while `isShown`, but not while the owner has it. */
+  private record(cdp: Talk, isShown: () => boolean) {
     const say = (kind: string, text: string) => {
-      if (this.holder === "owner") return;
+      if (this.holder === "owner" || !isShown()) return;
       this.entries.push({ kind, text: cut(text, 1000), isError: kind === "error" });
       if (this.entries.length > KEPT) this.entries.shift();
     };
@@ -275,11 +344,12 @@ export class Tab {
     });
     const icons = new Set<string>();
     cdp.on("Log.entryAdded", ({ entry }) => !icons.has(entry.networkRequestId) && say(entry.level, `${entry.text}${entry.url ? ` (${entry.url})` : ""}`));
-    cdp.on("Network.requestWillBeSent", ({ requestId, request, type, timestamp, redirectResponse }) => {
+    cdp.on("Network.requestWillBeSent", ({ requestId, request, type, timestamp, redirectResponse, frameId }) => {
       const before = this.requests.get(requestId);
       if (before && redirectResponse) before.status = redirectResponse.status;
       if (type === "Image" && this.iconsAsked.delete(request.url)) return void icons.add(requestId);
-      if (!ENDLESS.has(type)) this.pending.add(requestId);
+      if (!isShown()) return;
+      if (!ENDLESS.has(type)) this.pending.set(requestId, frameId);
       if (this.holder === "owner") return;
       if (before) this.requests.set(`${requestId}-${before.n}`, before);
       const { method, url, postData, headers } = request;
@@ -550,7 +620,7 @@ export class Tab {
     if (!siteOf(this.address)) throw new Failed("Nothing is open. Use `browser open <address>`.");
     const row = ref ? await this.row(ref) : null;
     if (row) {
-      await this.cdp.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: row.node }).catch(() => {});
+      await this.to(row.node, "DOM.scrollIntoViewIfNeeded").catch(() => {});
       await sleep(QUIET);
     }
     const { cssVisualViewport: view, cssContentSize: all } = await this.cdp.send("Page.getLayoutMetrics");
@@ -614,20 +684,53 @@ export class Tab {
       const isLeftOut = isForModel && !this.isReadable(address);
       const inside = !isLeftOut && this.worlds.has(id) ? await this.callIn<Box[]>(id, "secrets").catch(() => null) : null;
       if (inside && !inside.length) return [];
-      const { backendNodeId } = await this.cdp.send("DOM.getFrameOwner", { frameId: id });
-      return this.boxesOf(backendNodeId, scrolled);
+      return this.boxesOf(await this.elementOf(id), scrolled);
     }));
     return [...own, ...frames.flat()];
   }
 
   /** Where an element is on the page. One that is not drawn has no place, and is in no picture. */
-  private async boxesOf(backendNodeId: number, [left, top]: [number, number]): Promise<Box[]> {
-    const { quads } = await this.cdp.send("DOM.getContentQuads", { backendNodeId }).catch(() => ({ quads: [] }));
+  private async boxesOf(node: number, [left, top]: [number, number]): Promise<Box[]> {
+    const { quads } = await this.to(node, "DOM.getContentQuads").catch(() => ({ quads: [] }));
+    const above = this.partFor(node);
+    if (quads.length && above.above) {
+      const [x, y] = await this.cornerOf(above);
+      [left, top] = [left + x, top + y];
+    }
     return quads.map((it: number[]) => {
       const [xs, ys] = [0, 1].map((at) => it.filter((_, n) => n % 2 === at)) as [number[], number[]];
       const [x, y] = [Math.min(...xs), Math.min(...ys)];
       return { x: x + left, y: y + top, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
     });
+  }
+
+  private partFor(node: number): Part {
+    const part = this.parts.get(partOf(node));
+    if (!part) throw new Refused("The frame is gone");
+    return part;
+  }
+
+  /** Ask about an element where it is. */
+  private to(node: number, method: string, params: object = {}): Promise<Told> {
+    const part = this.parts.get(partOf(node));
+    return part ? part.talk.send(method, { backendNodeId: within(node), ...params }) : Promise.reject(new Refused("The frame is gone"));
+  }
+
+  /** The element that a frame is in. */
+  private async elementOf(frame: string): Promise<number> {
+    const part = this.frames.get(frame)?.part;
+    const above = part?.root === frame ? part.above : part;
+    if (!above) throw new Refused("The frame is gone");
+    const { backendNodeId } = await above.talk.send("DOM.getFrameOwner", { frameId: frame });
+    return nodeIn(above, backendNodeId);
+  }
+
+  /** Where the content of `part` begins in the window of the page. What a part says of a place is from there. */
+  private async cornerOf(part: Part): Promise<[number, number]> {
+    if (!part.above) return [0, 0];
+    const { model } = await this.to(await this.elementOf(part.root), "DOM.getBoxModel");
+    const [x, y] = await this.cornerOf(part.above);
+    return [x + Math.min(model.content[0], model.content[6]), y + Math.min(model.content[1], model.content[3])];
   }
 
   /** Whether the model may read a frame at `address`. One without a site has what the page put there. */
@@ -652,7 +755,7 @@ export class Tab {
   private async acts(said: string, act: () => Promise<string | void>, isStopped: () => boolean): Promise<string> {
     const before = { address: this.address, title: this.title, lines: this.lines.length ? this.lines : await this.outline() };
     this.refusal = "";
-    const own = new Set(this.pending);
+    const own = new Set(this.pending.keys());
     const wasLoading = this.isLoading;
     this.actedAt = Date.now();
     const more = await act();
@@ -689,10 +792,10 @@ export class Tab {
     const until = Date.now() + PATIENCE;
     await sleep(QUIET / 2);
     while (Date.now() < until && !isStopped()) {
-      const waits = this.isAsking > 0 || !!this.moving || (this.isLoading && !wasLoading) || [...this.pending].some((it) => !own.has(it));
+      const waits = this.isAsking > 0 || this.joining > 0 || !!this.moving || (this.isLoading && !wasLoading) || [...this.pending.keys()].some((it) => !own.has(it));
       if (this.dialog || (this.holder as string) === "owner") return;
       if (!waits) {
-        const quiet = await Promise.race([this.inside<number>(this.main, "quiet").catch(() => 0), sleep(1000).then(() => QUIET)]);
+        const quiet = await Promise.race([this.quiet(), sleep(1000).then(() => QUIET)]);
         if (quiet >= QUIET) return;
         // Something that moves all the time, such as a clock, is not waited for.
         if (Date.now() > until - PATIENCE + 1500 && !this.isLoading) return;
@@ -701,31 +804,47 @@ export class Tab {
     }
   }
 
+  /** How long nothing changed on the page, and in the frames that the model reads. */
+  private async quiet(): Promise<number> {
+    const frames = [...this.frames.values()].filter((it) => it.id !== this.main && this.worlds.has(it.id) && this.isReadable(it.address));
+    const [own, ...all] = await Promise.all([
+      this.callIn<number>(this.main, "quiet").catch(() => 0), ...frames.map((it) => this.callIn<number>(it.id, "quiet").catch(() => Infinity)),
+    ]);
+    return Math.min(own, ...all);
+  }
+
   private callIn<T>(frame: string, name: keyof Inside, ...args: unknown[]): Promise<T> {
-    return this.inside<T>(frame, name, undefined, ...args);
+    return this.inside<T>(this.worlds.get(frame), name, undefined, ...args);
   }
 
   /** Call one of the functions that run beside the page, of `inside.ts`. */
-  private async inside<T>(frame: string, name: keyof Inside, objectId?: string, ...args: unknown[]): Promise<T> {
+  private async inside<T>(world: { part: Part; id: number } | undefined, name: keyof Inside, objectId?: string, ...args: unknown[]): Promise<T> {
+    if (!world) throw new Refused("The frame is gone");
     const call = objectId
       ? {
         objectId, functionDeclaration: `function (...args) { return globalThis.servo[${JSON.stringify(name)}](this, ...args) }`,
         arguments: args.map((it) => (it && typeof it === "object" && "objectId" in it ? it : { value: it })),
       }
       : {
-        executionContextId: this.worlds.get(frame), functionDeclaration: `(...args) => globalThis.servo[${JSON.stringify(name)}](...args)`,
+        executionContextId: world.id, functionDeclaration: `(...args) => globalThis.servo[${JSON.stringify(name)}](...args)`,
         arguments: args.map((value) => ({ value })),
       };
-    const { result, exceptionDetails } = await this.cdp.send("Runtime.callFunctionOn", { ...call, returnByValue: true, awaitPromise: true });
+    const { result, exceptionDetails } = await world.part.talk.send("Runtime.callFunctionOn", { ...call, returnByValue: true, awaitPromise: true });
     if (exceptionDetails) throw new Failed(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   }
 
   /** The element in the world that is Servo's. */
   private async object(node: number): Promise<string> {
-    const frame = this.ofNode.get(node) ?? this.main;
-    const { object } = await this.cdp.send("DOM.resolveNode", { backendNodeId: node, executionContextId: this.worlds.get(frame) });
+    const { object } = await this.to(node, "DOM.resolveNode", { executionContextId: this.worldOf(node)?.id });
     return object.objectId;
+  }
+  private worldOf(node: number) {
+    return this.worlds.get(this.ofNode.get(node) ?? this.partFor(node).root);
+  }
+  /** Ask about an element with one of the functions that run beside the page. */
+  private async about<T>(node: number, name: keyof Inside, ...args: unknown[]): Promise<T> {
+    return this.inside<T>(this.worldOf(node), name, await this.object(node), ...args);
   }
   private ofNode = new Map<number, string>();
 
@@ -738,8 +857,8 @@ export class Tab {
       throw new Failed(`There is no ${JSON.stringify(ref)} on the page. \`browser read\` gives each thing a name such as e1.`);
     }
     try {
-      if (!(await this.inside<boolean>("", "isThere", await this.object(row.node)))) throw gone();
-      const { nodes } = await this.cdp.send("Accessibility.getPartialAXTree", { backendNodeId: row.node, fetchRelatives: false });
+      if (!(await this.about<boolean>(row.node, "isThere"))) throw gone();
+      const { nodes } = await this.to(row.node, "Accessibility.getPartialAXTree", { fetchRelatives: false });
       const now = nodes[0];
       const name = String(now?.name?.value ?? "").replace(/\s+/g, " ").trim();
       if (row.role !== "clickable" && (now?.ignored || now?.role?.value !== row.role || name !== row.name)) throw gone();
@@ -752,11 +871,11 @@ export class Tab {
 
   /** Where to click `row`: its middle, once it stands still and nothing covers it. */
   private async place(row: Row): Promise<[number, number]> {
-    await this.cdp.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: row.node }).catch(() => {
+    await this.to(row.node, "DOM.scrollIntoViewIfNeeded").catch(() => {
       throw new Failed(`${nameOf(row)} is hidden.`);
     });
     const middle = async (): Promise<[number, number] | null> => {
-      const { quads } = await this.cdp.send("DOM.getContentQuads", { backendNodeId: row.node });
+      const { quads } = await this.to(row.node, "DOM.getContentQuads");
       const [x1, y1, x2, y2, x3, y3, x4, y4] = quads.find(([x1, , x2, , , y3, , y4]: number[]) => x1 !== x2 && y3 !== undefined && y4 !== undefined) ?? [];
       return x1 === undefined ? null : [(x1 + x2 + x3 + x4) / 4, (y1 + y2 + y3 + y4) / 4];
     };
@@ -768,18 +887,30 @@ export class Tab {
       at = next;
     }
     if (!at) throw new Failed(`${nameOf(row)} is hidden.`);
-    const { cssVisualViewport: view } = await this.cdp.send("Page.getLayoutMetrics");
-    const hit = await this.cdp.send("DOM.getNodeForLocation", {
-      x: Math.round(at[0] + view.pageX), y: Math.round(at[1] + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: true,
-    }).catch(() => null);
-    if (hit && hit.backendNodeId !== row.node) {
-      const [own, other] = await Promise.all([this.object(row.node), this.object(hit.backendNodeId)]);
-      if (!(await this.inside<boolean>("", "isHit", own, { objectId: other }))) {
-        const what = await this.inside<string>("", "describe", other).catch(() => "something else");
-        throw new Failed(`${nameOf(row)} is covered by ${what}, so the click would go there.`);
-      }
+    // In a frame with a process of its own, the frame has to be uncovered at that place too.
+    let node = row.node;
+    for (;;) {
+      const what = await this.covering(node, at);
+      if (what) throw new Failed(`${nameOf(row)} is covered by ${what}, so the click would go there.`);
+      const part = this.partFor(node);
+      if (!part.above) return at;
+      const [[x, y], [left, top]] = await Promise.all([this.cornerOf(part), this.cornerOf(part.above)]);
+      at = [at[0] + x - left, at[1] + y - top];
+      node = await this.elementOf(part.root);
     }
-    return at;
+  }
+
+  /** What a click at a point of the window of `node` would go to, when that is not `node`. */
+  private async covering(node: number, [x, y]: [number, number]): Promise<string | null> {
+    const part = this.partFor(node);
+    const { cssVisualViewport: view } = await part.talk.send("Page.getLayoutMetrics");
+    const hit = await part.talk.send("DOM.getNodeForLocation", {
+      x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: true,
+    }).catch(() => null);
+    if (!hit || hit.backendNodeId === within(node)) return null;
+    const other = nodeIn(part, hit.backendNodeId);
+    if (await this.about<boolean>(node, "isHit", { objectId: await this.object(other) })) return null;
+    return this.about<string>(other, "describe").catch(() => "something else");
   }
 
   private async mouse(type: string, [x, y]: [number, number], more: object = {}) {
@@ -813,18 +944,25 @@ export class Tab {
   }
 
   private async select(row: Row, option: string) {
-    const it = await this.inside<{ chosen: string } | { all: string[] } | null>("", "choose", await this.object(row.node), option);
+    const it = await this.about<{ chosen: string } | { all: string[] } | null>(row.node, "choose", option);
     if (!it) throw new Failed(`${nameOf(row)} is not a list of the browser's own. Click it, then click the option.`);
     if ("all" in it) throw new Failed(`${nameOf(row)} has no option ${JSON.stringify(option)}. It has: ${it.all.map((it) => JSON.stringify(it)).join(", ")}`);
   }
 
   /** Whether the keys would go to a field that is for the owner alone. */
   private async guards() {
-    if (this.isOwn) return;
-    const all = await Promise.all([...this.worlds.keys()].map((it) => this.inside<boolean>(it, "isFocusSecret").catch(() => true)));
-    if (all.some(Boolean)) {
+    const frames = [...this.worlds.keys()].filter((it) => !this.isOwnFrame(it));
+    const all = await Promise.all(frames.map((it) => this.callIn<boolean>(it, "isFocusSecret").catch(() => this.worlds.has(it))));
+    // Nothing is known yet of one that is being attached.
+    if (this.joining > 0 || all.some(Boolean)) {
       throw new Failed("This field is for a password, a card, or a code, which only the owner types. Ask with `browser hand-over \"...\"`.");
     }
+  }
+
+  /** Whether a frame is of the page's own servers. One without a site has what the page put there. */
+  private isOwnFrame(frame: string): boolean {
+    const address = this.frames.get(frame)?.address ?? "";
+    return siteOf(address) ? this.rules.isOwn(address) : this.isOwn;
   }
 
   private async key(it: Pressed) {
@@ -838,14 +976,13 @@ export class Tab {
 
   private async type(row: Row, { text, clear, enter }: { text: string; clear: boolean; enter: boolean }) {
     if (row.more.includes("disabled")) throw new Failed(`${nameOf(row)} is disabled.`);
-    const own = await this.object(row.node);
-    if (!this.isOwn && (await this.inside<boolean>("", "isSecret", own))) {
+    if (!this.isOwnFrame(this.ofNode.get(row.node) ?? this.main) && (await this.about<boolean>(row.node, "isSecret"))) {
       throw new Failed(`${nameOf(row)} is for a password, a card, or a code, which only the owner types. Ask with \`browser hand-over "..."\`.`);
     }
     // The field gets the pointer first, as a person would do it. One that has no place on the page is only focused.
     await this.point(row, true).catch(() => {});
-    if (!(await this.inside<boolean>("", "enter", own, clear))) throw new Failed(`${nameOf(row)} takes no text.`);
-    if (clear && (await this.inside<boolean>("", "hasText", own))) await this.key(pressed("Backspace"));
+    if (!(await this.about<boolean>(row.node, "enter", clear))) throw new Failed(`${nameOf(row)} takes no text.`);
+    if (clear && (await this.about<boolean>(row.node, "hasText"))) await this.key(pressed("Backspace"));
     for (const { segment } of new Intl.Segmenter().segment(text.replace(/\r\n?/g, "\n"))) {
       if (this.holder === "owner") throw new Failed("The owner took the browser while this was typed.");
       const key = keyFor(segment);
@@ -861,7 +998,7 @@ export class Tab {
   private async scroll(to: string, isStopped: () => boolean): Promise<string> {
     if (to !== "up" && to !== "down") {
       const row = await this.row(to);
-      return this.acts(`Scrolled to ${nameOf(row)}`, () => this.cdp.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: row.node }).then(() => {}), isStopped);
+      return this.acts(`Scrolled to ${nameOf(row)}`, () => this.to(row.node, "DOM.scrollIntoViewIfNeeded").then(() => {}), isStopped);
     }
     return this.acts(`Scrolled ${to}`, async () => {
       const { cssVisualViewport: view } = await this.cdp.send("Page.getLayoutMetrics");
@@ -875,11 +1012,12 @@ export class Tab {
   }
 
   private async upload(row: Row, files: string[]) {
-    const own = await this.object(row.node);
-    if (!(await this.inside<boolean>("", "isFileField", own))) throw new Failed(`${nameOf(row)} takes no files.`);
-    const answer = await this.rules.ask({ kind: "upload", address: this.address, files });
+    if (!(await this.about<boolean>(row.node, "isFileField"))) throw new Failed(`${nameOf(row)} takes no files.`);
+    // The file goes to the site of the frame that the field is in.
+    const frame = this.frames.get(this.ofNode.get(row.node) ?? this.main)?.address ?? "";
+    const answer = await this.rules.ask({ kind: "upload", address: siteOf(frame) ? frame : this.address, files });
     if (!answer.allow) throw new Failed(answer.reason);
-    await this.cdp.send("DOM.setFileInputFiles", { backendNodeId: row.node, files: answer.files ?? files });
+    await this.to(row.node, "DOM.setFileInputFiles", { files: answer.files ?? files });
   }
 
   private async eval(script: string): Promise<string> {
@@ -925,7 +1063,7 @@ export class Tab {
 
   /** What is on the page, a line for each thing. */
   private async rows(): Promise<{ row: Row | null; line: string }[]> {
-    const reading = await read(this.cdp, this.main, this.frames, this.isReadable, (node, frame) => this.ofNode.set(node, frame))
+    const reading = await read(this.main, this.frames, this.isReadable, (node, frame) => this.ofNode.set(node, frame))
       .catch((error) => {
         throw error instanceof Refused ? new Failed("The page changed while it was read. Try again.") : error;
       });
@@ -944,7 +1082,7 @@ export class Tab {
     const drop = new Set<Row>();
     await Promise.all(fields.map(async (it) => {
       // A field that cannot be asked is not shown either.
-      const isSecret = await this.object(it.node).then((own) => this.inside<boolean>("", "isSecret", own)).catch(() => true);
+      const isSecret = await this.about<boolean>(it.node, "isSecret").catch(() => true);
       if (!isSecret) return;
       drop.add(it);
       it.more = [FILLED, ...it.more.filter((it) => !it.startsWith("= "))];
@@ -1022,7 +1160,7 @@ export class Tab {
       if (gone !== undefined) return !(await has(gone));
       if (address !== undefined) return this.address.includes(address);
       if (this.isLoading || this.pending.size) return false;
-      return (await this.inside<number>(this.main, "quiet")) >= 500;
+      return (await this.quiet()) >= 500;
     };
     for (;;) {
       if ((this.holder as string) === "owner") throw new Failed("The owner has the browser now.");
