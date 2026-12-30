@@ -3343,8 +3343,17 @@ export interface EventQuestionRequested {
   type: "question.requested";
   /** What each choice does, in the order of the choices. Empty when they say it themselves. */
   about?: string[];
+  /**
+   * The agent that asks, when it comes from one below the session that
+   * records it.
+   */
+  agent?: AskingAgent | null;
   /** Whether a free-form answer may be empty or whitespace-only. */
   allow_blank?: boolean;
+  /**
+   * The call that asks. For an agent's it is the agent's number and its call, such as
+   * `2/call_7`, which is no call of the session that records it.
+   */
   call_id: CallId;
   choices?: string[];
   /** What the key that refuses does, such as `Back`. */
@@ -7332,6 +7341,8 @@ export interface PullText {
 export interface QuestionBlock {
   /** What each choice does, in the order of the choices. Empty when they say it themselves. */
   about?: string[];
+  /** The agent that asks, when it is not the session itself. */
+  agent?: AskingAgent | null;
   allow_blank?: boolean;
   call_id: CallId;
   choices?: string[];
@@ -7483,18 +7494,14 @@ export interface QuestionReplySecret {
   secret: SecretAnswer;
 }
 
-/**
- * The owner's reply to a pending question.
- *
- * Cancellation and unavailability are errors to the waiting command, not an
- * owner reply.
- */
+/** The owner's reply to a pending question. */
 export type QuestionReply =
   | QuestionReplyAnswered
   | QuestionReplyAnsweredChoices
   | QuestionReplySecret
   | "declined"
-  | "unavailable";
+  | "unavailable"
+  | "cancelled";
 
 /** A part of a `QuestionPage` under a title of its own. */
 export interface QuestionSection {

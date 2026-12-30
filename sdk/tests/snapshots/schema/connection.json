@@ -6474,12 +6474,24 @@
               },
               "type": "array"
             },
+            "agent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AskingAgent"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The agent that asks, when it comes from one below the session that\nrecords it."
+            },
             "allow_blank": {
               "description": "Whether a free-form answer may be empty or whitespace-only.",
               "type": "boolean"
             },
             "call_id": {
-              "$ref": "#/$defs/CallId"
+              "$ref": "#/$defs/CallId",
+              "description": "The call that asks. For an agent's it is the agent's number and its call, such as\n`2/call_7`, which is no call of the session that records it."
             },
             "choices": {
               "items": {
@@ -12726,6 +12738,17 @@
           },
           "type": "array"
         },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingAgent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The agent that asks, when it is not the session itself."
+        },
         "allow_blank": {
           "type": "boolean"
         },
@@ -13012,7 +13035,7 @@
       "type": "object"
     },
     "QuestionReply": {
-      "description": "The owner's reply to a pending question.\n\nCancellation and unavailability are errors to the waiting command, not an\nowner reply.",
+      "description": "The owner's reply to a pending question.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -13078,6 +13101,11 @@
         {
           "const": "unavailable",
           "description": "This surface has no way to put the question to a person. It is not a no: the model is\ntold that it can ask in its reply instead.",
+          "type": "string"
+        },
+        {
+          "const": "cancelled",
+          "description": "The owner stopped the command that asks, and decided nothing. A surface offers it for\nthe question of an agent, whose command it could not stop otherwise.",
           "type": "string"
         }
       ]

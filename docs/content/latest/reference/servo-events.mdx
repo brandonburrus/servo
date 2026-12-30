@@ -1016,7 +1016,7 @@ never answers it. A build that predates these events cannot open a log that hold
 | Field | Meaning |
 |---|---|
 | `question_id` | The question, with a `q_` prefix. |
-| `call_id` | The `bash` call that asks, or an ID of its own when a plugin asks outside of a command. |
+| `call_id` | The `bash` call that asks, or an ID of its own when a plugin asks outside of a command. For an agent it is the agent's number and its call, such as `2/call_7`. |
 | `question` | The question, redacted. |
 | `title?` | The label of the box. Without it, the surface uses `Question`. |
 | `choices?` | One-line choices. Absent for a free-form question. |
@@ -1025,6 +1025,7 @@ never answers it. A build that predates these events cannot open a log that hold
 | `own_words?` | `true` when a choice question can be answered without a choice, in the owner's own words. Each choice question of `ask-user` can. |
 | `warning?` | One line on what is not as usual, which the terminal shows in its warning color. |
 | `only_choices?` | `true` when only a choice answers it, and no text can be added. |
+| `agent?` | `{id, label}`: the agent that asks. The question is in the log of the session that you have open, not in the agent's. |
 
 `title` and `choices` are redacted too. They are trimmed, single-line, and not blank, and
 the choices are distinct. Records from before `title`, `choices`, and `multiple` existed
@@ -1042,7 +1043,7 @@ It has `question_id` and `outcome`, and never the answer:
 |---|---|
 | `answered` | The owner gave a valid answer. |
 | `declined` | The owner declined. |
-| `cancelled` | The turn, call, surface, resume, or fork ended first. |
+| `cancelled` | The turn, call, surface, resume, or fork ended first, or the owner stopped an agent's command. |
 
 The answer reaches the model only as the output of the command that asked, redacted as
 usual. Choices are joined by newlines. Added context follows after a blank line and

@@ -2633,11 +2633,23 @@
             "type": "string"
           }
         },
+        "agent": {
+          "description": "The agent that asks, when it comes from one below the session that\nrecords it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "allow_blank": {
           "description": "Whether a free-form answer may be empty or whitespace-only.",
           "type": "boolean"
         },
         "call_id": {
+          "description": "The call that asks. For an agent's it is the agent's number and its call, such as\n`2/call_7`, which is no call of the session that records it.",
           "$ref": "#/$defs/CallId"
         },
         "choices": {

@@ -273,6 +273,7 @@ fn question() -> CommittedPayload {
         own_words: false,
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
+        agent: None,
     }
 }
 

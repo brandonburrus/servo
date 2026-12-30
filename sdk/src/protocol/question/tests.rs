@@ -14,6 +14,7 @@ fn a_question_records_the_redacted_text_and_its_call() {
         own_words: false,
         look: crate::protocol::QuestionLook::default(),
         page: None,
+        agent: None,
     };
 
     let json = serde_json::to_value(&payload).unwrap();
@@ -47,6 +48,7 @@ fn question_metadata_round_trips_and_stays_optional_on_the_wire() {
         own_words: false,
         look: crate::protocol::QuestionLook::default(),
         page: None,
+        agent: None,
     };
 
     let json = serde_json::to_value(&payload).unwrap();
@@ -86,7 +88,8 @@ fn question_metadata_round_trips_and_stays_optional_on_the_wire() {
             allow_blank: false,
             own_words: false,
             look: crate::protocol::QuestionLook::default(),
-            page: None
+            page: None,
+            agent: None,
         }
     );
 }

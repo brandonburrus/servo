@@ -151,14 +151,14 @@ unless a rule in [`permissions.commands`](/reference/configuration/sandbox-and-p
 | Where | When no service is chosen |
 |---|---|
 | A session in a terminal | Servo asks you whether to use the trial or to set up a service |
-| An [agent](/docs/use/agents/) | The search fails, and the agent says in its answer what it could not look up |
+| An [agent](/docs/use/agents/) of that session | Servo asks you there, by the name of the agent |
 | `servo run`, a [background job](/docs/use/background-jobs/), or an editor | The search fails |
 
 Once a service is chosen, search works in all of them. `Not in this session` stops search in that session, also after a
 resume, until `search.strategy` is set.
 
 When the trial's limit is reached, a session in a terminal waits until you set up a service or continue without web
-search. Everywhere else, that search fails. The same happens when Exa refuses the trial on your network. After
+search, and so does an agent of it, while its session goes on. One answer holds for the session and all of its agents. Everywhere else, that search fails. The same happens when Exa refuses the trial on your network. After
 `Continue without web search in this session`, search stays stopped until `search.strategy` names another service.
 
 ## Failures

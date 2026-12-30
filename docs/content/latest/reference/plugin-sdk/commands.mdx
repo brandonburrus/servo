@@ -14,6 +14,7 @@ with `Registry::command`.
 pub trait Command: Send + Sync {
     fn spec(&self) -> CommandSpec;
     fn requires_owner(&self) -> bool { false }
+    fn asks_for_agents(&self) -> bool { false }
     fn automation_only(&self) -> bool { false }
     fn purpose(&self) -> Option<&str> { None }
     fn available(&self) -> bool { true }
@@ -129,6 +130,13 @@ non-blank context. A request that sets `with_own_words(true)` also accepts
 `AnsweredChoices` with no choice and only context. The core `ask-user` command prints those choices
 joined by newlines and, when context is present, appends a blank line,
 `Additional context:`, and the raw context.
+
+A command that an agent runs has a question host only when its `asks_for_agents` returns
+`true`. The question then goes to the surface that has the agent's top session open,
+under the name of the agent, and the agent gives its slot back while it waits. A command
+that waits for a question another one asked calls `CommandIo::waits_for_answer()` to do
+the same. Ask that way only for what the owner decides for the whole session, and
+keep the answer under `SessionRef::top_id()`.
 
 With no question host, such as a headless session or an invocation outside a
 live model `bash` call, it returns `Error::Invalid`. The answer and context are

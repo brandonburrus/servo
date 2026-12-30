@@ -776,6 +776,8 @@ pub trait SessionRef: Send + Sync {
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>>;
     fn redact_text(&self, text: &str) -> String;
     fn plugin_dir(&self, plugin: &str) -> Option<PathBuf>;
+    fn top_id(&self) -> SessionId;
+    fn top_plugin_dir(&self, plugin: &str) -> Option<PathBuf>;
     fn hooks_active(&self, plugin: &str) -> bool;
     fn sandbox(&self) -> Option<SandboxPosture>;
     fn read_denied(&self) -> Option<Vec<PathBuf>>;
@@ -801,6 +803,7 @@ pub trait SessionOps: SessionRef {
     async fn context(&self) -> Result<ContextInfo>;
     async fn edit_context(&self, edit: ContextEdit) -> Result<()>;
     async fn log_warning(&self, code: &str, warning: &Warning) -> Result<()>;
+    async fn warn_owner(&self, code: &str, warning: &Warning) -> Result<()>;
     async fn context_text(&self, ids: &[MsgId]) -> Result<String>;
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply>;
     fn own_model(&self, choice: &OwnChoice) -> Result<Arc<dyn OwnModel>>;
@@ -931,7 +934,9 @@ host's files, and `plugin_dir(plugin)` is `<dir>/plugins/<plugin>`
 (`PLUGIN_STATE_DIR` is `"plugins"`): where `plugin` keeps this session's state,
 the same path `SessionCtx::plugin_dir()` gives a
 [hook](/reference/plugin-sdk/hooks/). Neither creates anything, so a plugin
-makes the directory, mode `0700`, before it writes.
+makes the directory, mode `0700`, before it writes. `top_id()` and
+`top_plugin_dir(plugin)` are those of the session at the top of the tree, for what holds
+for a session and all of its agents.
 
 A handle that cannot say, such as a test stub, answers `None`, and a child's
 handle names the child's own directory, never its parent's. The `macos` executor
@@ -1124,6 +1129,8 @@ session does not hold, or a summary with no text is refused and commits nothing.
 `log_warning(code, warning)` keeps a warning in the log as a `session.warning`, so
 that a person can look it up later. Use your plugin's id as the `code`. It does not
 answer the person who ran a command: also call `services.warn` for that.
+`warn_owner(code, warning)` does the same in the log of the top session, which is where the
+person sees it when an agent ran the command.
 
 `context_text(ids)` returns the named messages as text a model can read, with
 the calls an assistant message made and their results, each shortened to 4000
@@ -1323,7 +1330,8 @@ once; one is closed by its `permission.resolved`, whoever answered.
 `resolve_question` answers the separate owner question plane, not an approval: a
 frontend that draws a question box answers the `question.requested` event with a
 `QuestionReply` (`Answered`, `AnsweredChoices`, or `Declined`) while the hosted
-command waits.
+command waits. When the event names an `agent`, show which one asks, and offer
+`Cancelled`, which stops the agent's command and decides nothing.
 
 A free-form question accepts only `Answered(String)`, and the answer must be
 non-blank unless the question's `allow_blank` is set. A choice question accepts
