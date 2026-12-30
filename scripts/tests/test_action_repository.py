@@ -25,8 +25,8 @@ class ActionRepositoryTest(unittest.TestCase):
     def test_the_folder_is_the_action_of_this_version(self) -> None:
         (self.folder / ".github").mkdir()
         (self.folder / ".github/update.yml").write_text("own")
-        (self.folder / "old").mkdir()
-        (self.folder / "old/file").write_text("old")
+        (self.folder / "lib").mkdir()
+        (self.folder / "lib/old.py").write_text("old")
         version = MODULE.write(self.folder)
         current = json.loads((ROOT / "docs/versions.json").read_text())["current"]
         self.assertEqual(version, current)
@@ -36,8 +36,15 @@ class ActionRepositoryTest(unittest.TestCase):
             sorted(path.name for path in self.folder.iterdir()),
             [".github", "LICENSE.md", "README.md", "VERSION", "action.yml", "lib", "publish"],
         )
+        self.assertFalse((self.folder / "lib/old.py").exists())
         self.assertTrue((self.folder / "lib/install.sh").is_file())
         self.assertTrue((self.folder / "lib/isolate.sh").is_file())
+
+    def test_another_folder_is_left_alone(self) -> None:
+        (self.folder / "Cargo.toml").write_text("mine")
+        with self.assertRaisesRegex(SystemExit, "Cargo.toml"):
+            MODULE.write(self.folder)
+        self.assertEqual((self.folder / "Cargo.toml").read_text(), "mine")
 
     def test_every_file_that_the_action_starts_is_there(self) -> None:
         MODULE.write(self.folder)

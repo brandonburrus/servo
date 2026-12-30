@@ -1,3 +1,4 @@
+use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
     ApprovalBy, CommittedPayload, PermissionCause, PermissionDecision, PermissionItem,
     PermissionMode, PermissionVerdict, ReviewContext,
@@ -136,4 +137,37 @@ fn a_call_that_waits_for_the_reviewer_says_so() {
     app.reviews.waiting = ago(1100);
     app.permitted(&report(PermissionMode::Manual, None));
     assert!(!drawn(&mut app, 100, 24).contains("Reviewing the command"));
+}
+
+/// Nothing reviews what the person runs with `!`, and no call of the model's follows it.
+#[test]
+fn a_command_of_the_persons_is_not_one_the_reviewer_looks_at() {
+    let started = || {
+        event(CommittedPayload::ShellStarted {
+            shell_id: "shell_1".into(),
+            command: "ls".to_owned(),
+            timeout_s: 120,
+        })
+    };
+    let finished = || {
+        event(CommittedPayload::ShellFinished {
+            shell_id: "shell_1".into(),
+            msg_id: "msg_1".into(),
+            command: "ls".to_owned(),
+            outcome: ExecOutcome::new(4, String::new()).with_exit_code(Some(0)),
+        })
+    };
+    let mut app = in_auto();
+    app.apply(started());
+    app.apply(finished());
+    assert!(app.reviews.waiting.is_none(), "nothing is up for review");
+
+    let since = Instant::now().checked_sub(Duration::from_millis(1100));
+    app.reviews.waiting = since;
+    app.apply(started());
+    app.apply(finished());
+    assert_eq!(
+        app.reviews.waiting, since,
+        "a call of the model's still waits"
+    );
 }

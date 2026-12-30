@@ -222,18 +222,21 @@ fn serve() -> Result<Option<Answer>, Fail> {
     // The terminal it was started from closes one day, and must not take it along.
     setsid()
         .map_err(|error| failure("the session's process could not leave its terminal", &error))?;
-    prepare();
+    let leaving = prepare();
     let mut asked = Vec::new();
     io::stdin()
         .read_to_end(&mut asked)
         .map_err(|error| failure("the session's process could not read what to open", &error))?;
+    // Before there is a child that would stay behind.
+    let _ = leaving.join();
     let start: Start = serde_json::from_slice(&asked)
         .map_err(|error| failure("the session's process could not read what to open", &error))?;
     crate::driving_runtime()?.block_on(host(start))
 }
 
 /// Do what every session needs, on threads, while this process waits to hear what to open.
-fn prepare() {
+/// The thread it gives back moves the process out of its login where it has to.
+fn prepare() -> std::thread::JoinHandle<()> {
     std::thread::spawn(PatternRedactor::prepare);
     servo_agent_core::read_path_ahead();
     if let Ok(folder) = std::env::current_dir() {
@@ -248,6 +251,7 @@ fn prepare() {
             sources.user_config,
         );
     }
+    std::thread::spawn(crate::login::leave)
 }
 
 fn failure(what: &str, why: &dyn std::fmt::Display) -> Fail {

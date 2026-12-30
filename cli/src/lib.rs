@@ -27,6 +27,7 @@ mod hint;
 mod host;
 mod inspect;
 mod logging;
+mod login;
 mod mac_app;
 mod manager;
 mod mcp;

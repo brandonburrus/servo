@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 
 # GitHub Copilot
 
-**Status**: Built, and all three Fusion tiers were run on a real account. [Some of it](#testing) is still to be seen there (`S1035`) · **Owner**: @brandonburrus
+**Status**: Built, and all three Fusion tiers were run on a real account. [Some of it](#testing) is still to be seen there (`S1064`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F185`) · **Decision**: [ADR-0106](../adr/0106-github-copilot-through-its-own-runtime.md)
 
 A Copilot subscription is a provider like any other: its models are in `/model`, and `fusion` is
@@ -144,7 +144,7 @@ COPILOT_CLI_PATH=/path/to/copilot cargo test -p servo-agent-plugin-copilot -- --
 None of these can run Fusion, which exists only on GitHub's side. The owner asked a question on Fusion
 Standard, High, and Max with a real account on 2026-12-26. Each was answered in one reply without a command, and High and
 Max chose the Single pattern, as their logs say. On High the owner then had a turn run 8 commands: Single again, and
-Copilot named the one model it used. They ran Standard and Max again and found both good on 2026-12-30. `S1035` is what is
+Copilot named the one model it used. They ran Standard and Max again and found both good on 2026-12-30. `S1064` is what is
 left for a signed-in account to show:
 
 - Cascade and Critique finish a turn that runs commands with `bash` as the only tool, and the commands of the steps that review the
