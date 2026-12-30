@@ -97,6 +97,8 @@ export class App {
   }
   /** Load the page anew, as when the app is opened again. `early` runs before the app shows anything. */
   async again(early?: () => Promise<void>) {
+    // The app writes down what it keeps 0.3 s after a change, or when it quits, which it doesn't do here.
+    await wait(400);
     await this.page.go("about:blank");
     await this.host.close();
     await this.host.gone;
