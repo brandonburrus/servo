@@ -364,6 +364,8 @@ export interface App {
 export interface AppSettings {
   /** How much of a command shows by itself. */
   bash_verbosity: CommandLevel;
+  /** The mode that a new session in the folder starts in, when its config can be read. */
+  permission_mode?: PermissionMode | null;
   /** Whether finished work folds. */
   transcript_verbosity: TranscriptVerbosity;
 }
@@ -7212,6 +7214,8 @@ export interface ReadAgent {
 
 /** Read how much of a conversation the owner wants apps to show. */
 export interface ReadAppSettings {
+  /** The folder of a session that has not begun, to be told the mode it would start in. */
+  cwd?: string | null;
 }
 
 /**
@@ -9763,6 +9767,8 @@ export interface Welcome {
   /** The folder of Servo's files on the machine it runs on. */
   home: string;
   protocol: number;
+  /** The home folder of whoever it runs for, which `~` stands for, when it is known. */
+  user_home?: string | null;
   /** The Servo version. */
   version: string;
 }

@@ -39,7 +39,10 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
   const read = useRef<Reader | null>(null);
   const [isAway, setAway] = useState(false);
   const [offers, setOffers] = useState<Servo.ModelOffers | null>(null);
-  const load = () => void home.offers().then(setOffers, () => {});
+  const load = () => {
+    home.offers().then(setOffers, () => {});
+    home.readUsual();
+  };
   useEffect(load, [at, at.isNew ? at.root : null, desk.changes]);
 
   const need = home.stage.is === "needs" ? home.stage.need : null;

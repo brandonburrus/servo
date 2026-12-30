@@ -80,6 +80,8 @@ export class Conversation extends Store {
   activity: Servo.ActivityState | null = null;
   model: Servo.ModelState | null = null;
   mode: Servo.PermissionMode | null = null;
+  /** The mode that it starts in when the owner chooses none. */
+  usualMode: Servo.PermissionMode | null = null;
   context: Servo.ContextUse | null = null;
   spending: Servo.SpendingTotals | null = null;
   /** What a message does during a turn when nothing else is said. */
@@ -1225,6 +1227,17 @@ export class Conversation extends Store {
       : this.server.ask("models.list", { cwd: this.cwd });
   }
 
+  /** Read what it starts with, as long as it has not begun. */
+  readUsual() {
+    const { cwd } = this;
+    if (!this.isNew) return;
+    this.server.call("config.app", { cwd }, (it) => {
+      if (cwd !== this.cwd) return;
+      this.usualMode = (it instanceof Problem ? null : it.permission_mode) ?? null;
+      this.changed();
+    });
+  }
+
   /** Work in another project, before the first message. */
   chooseRoot(root: string) {
     if (!this.isNew || root === this.root) return;
@@ -1232,6 +1245,7 @@ export class Conversation extends Store {
     this.root = root;
     this.cwd = root;
     this.chosen = {};
+    this.usualMode = null;
     this.attachments.moves();
     if (this.draft) return this.wrote(this.draft);
     this.restore(this.desk.draftOf(this.desk.draftKey(this)));

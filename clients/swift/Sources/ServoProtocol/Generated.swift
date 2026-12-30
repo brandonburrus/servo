@@ -924,19 +924,24 @@ extension Servo {
     public struct AppSettings: Codable, Hashable, Sendable {
         /// How much of a command shows by itself.
         public var bashVerbosity: Servo.CommandLevel
+        /// The mode that a new session in the folder starts in, when its config can be read.
+        public var permissionMode: Servo.PermissionMode?
         /// Whether finished work folds.
         public var transcriptVerbosity: Servo.TranscriptVerbosity
 
         public init(
             bashVerbosity: Servo.CommandLevel,
+            permissionMode: Servo.PermissionMode? = nil,
             transcriptVerbosity: Servo.TranscriptVerbosity
         ) {
             self.bashVerbosity = bashVerbosity
+            self.permissionMode = permissionMode
             self.transcriptVerbosity = transcriptVerbosity
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case bashVerbosity = "bash_verbosity"
+            case permissionMode = "permission_mode"
             case transcriptVerbosity = "transcript_verbosity"
         }
     }
@@ -20836,8 +20841,18 @@ extension Servo {
 
     /// Read how much of a conversation the owner wants apps to show.
     public struct ReadAppSettings: Codable, Hashable, Sendable {
+        /// The folder of a session that has not begun, to be told the mode it would start in.
+        public var cwd: Swift.String?
 
-        public init() {}
+        public init(
+            cwd: Swift.String? = nil
+        ) {
+            self.cwd = cwd
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case cwd
+        }
     }
 
     /// Read how the session's pull requests stand. `AutoMergeStatus` is told from then on,
@@ -27707,22 +27722,27 @@ extension Servo {
         /// The folder of Servo's files on the machine it runs on.
         public var home: Swift.String
         public var `protocol`: Swift.Int
+        /// The home folder of whoever it runs for, which `~` stands for, when it is known.
+        public var userHome: Swift.String?
         /// The Servo version.
         public var version: Swift.String
 
         public init(
             home: Swift.String,
             `protocol`: Swift.Int,
+            userHome: Swift.String? = nil,
             version: Swift.String
         ) {
             self.home = home
             self.protocol = `protocol`
+            self.userHome = userHome
             self.version = version
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case home
             case `protocol`
+            case userHome = "user_home"
             case version
         }
     }

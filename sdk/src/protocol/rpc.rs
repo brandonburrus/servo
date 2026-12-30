@@ -346,6 +346,9 @@ pub struct Welcome {
     pub version: String,
     /// The folder of Servo's files on the machine it runs on.
     pub home: PathBuf,
+    /// The home folder of whoever it runs for, which `~` stands for, when it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_home: Option<PathBuf>,
 }
 
 impl Welcome {
@@ -355,8 +358,11 @@ impl Welcome {
             protocol: PROTOCOL,
             version: version.into(),
             home,
+            user_home: None,
         }
     }
+
+    with_fields!(with_user_home => user_home: Option<PathBuf>);
 }
 
 /// The app goes on purpose: the end of its input after this leaves every session as

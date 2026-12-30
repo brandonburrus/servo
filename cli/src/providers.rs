@@ -391,6 +391,10 @@ pub(crate) fn unanswered(
             .is_some_and(|kind| kind.as_str() == ErrorKind::INVALID_KEY) =>
         {
             match key {
+                KeySource::Unneeded if !configured => {
+                    "the server wants a key: paste one, or name the variable that holds it"
+                        .to_owned()
+                }
                 KeySource::Unneeded => format!(
                     "the server wants a key: name the variable that holds it in \
                      providers.{name}.api_key_env"
