@@ -503,5 +503,7 @@ export const COMMANDS: Servo.SlashState[] = [
   ).split(" ").map((it) => slash(it)),
   slash("create-pr", "Skill", "Open a pull request with a short summary"),
   slash("release-notes", "Skill", "Write the notes from what was merged"),
+  slash("experiment-loop", "Workflow", "Try changes one by one and keep what helps"),
+  slash("improve", "Workflow", "Improve a file until its score is high enough"),
   slash("linear:triage", "MCP prompt", "Sort new issues and find duplicates"),
 ];

@@ -71,6 +71,16 @@ export const drawingOf = (name: string): Drawing =>
 const NEEDS = new Set(["rename", "btw", "effort"]);
 const takesWords = (it: Servo.SlashState) => it.kind != null || !!it.usage?.startsWith("<");
 
+/** Commands that come from elsewhere, each kind under a heading of its own. */
+const SKILLS = { kind: "Skill", group: "Skills", icon: "scroll-text" };
+const KINDS = [
+  SKILLS,
+  { kind: "Workflow", group: "Workflows", icon: "workflow" },
+  { kind: "MCP prompt", group: "MCP prompts", icon: "brand-mcp" },
+];
+/** A kind without a heading, such as a plugin's command, stands with the skills. */
+const kindOf = (it: Servo.SlashState) => KINDS.find((one) => one.kind === it.kind) ?? SKILLS;
+
 /** Every command that can be run here, in the order that the list has them. */
 export function commandOffers(commands: Servo.SlashState[] | null, run: (name: string) => void): Offer[] {
   const offer = (name: string, group: string, more: Partial<Offer>, waits: boolean): Offer => ({
@@ -89,15 +99,16 @@ export function commandOffers(commands: Servo.SlashState[] | null, run: (name: s
   const names = new Set([...known.map((it) => it.name), ...HIDDEN]);
   const others = (commands ?? []).filter((it) => !names.has(it.name));
   const own = others.filter((it) => it.kind == null).map((it) => offer(it.name, "Others", { note: it.summary }, takesWords(it)));
-  const skills = others.filter((it) => it.kind != null).map((it) => {
-    const isPrompt = it.kind === "MCP prompt";
-    return offer(it.name, "Skills", {
-      drawing: drawing(isPrompt ? "brand-mcp" : "scroll-text"), note: it.summary,
-      // A prompt says which server has it.
-      tags: [{ text: isPrompt ? it.name.split(":")[0]! : it.kind! }],
-    }, true);
-  });
-  return [...known, ...own, ...skills];
+  const added = KINDS.flatMap((one) =>
+    others.filter((it) => it.kind != null && kindOf(it) === one).map((it) =>
+      offer(it.name, one.group, {
+        drawing: drawing(one.icon), note: it.summary,
+        // A prompt says which server has it.
+        tags: [{ text: it.kind === "MCP prompt" ? it.name.split(":")[0]! : it.kind! }],
+      }, true),
+    ),
+  );
+  return [...known, ...own, ...added];
 }
 
 /** The names of commands and skills, while a message begins with one. */

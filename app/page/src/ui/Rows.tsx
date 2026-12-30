@@ -306,7 +306,7 @@ function Ran({ it, at, order, isLive, since }: { it: Servo.CommandBlock; at: Con
   return (
     <section className="shl in" aria-label="A command you ran" data-b={order}>
       <header>
-        <span style={{ display: "flex", color: "var(--c8)" }}><Ui of="terminal" size={15} /></span>
+        <span style={{ display: "flex", color: "var(--accent)" }}><Ui of="terminal" size={15} /></span>
         <code className="cut" title={spelled(it.command)}>{spelled(it.command)}</code>
         {said && !isLive && (
           <button type="button" className="ib sm cpy" aria-label="Copy the output" title="Copy the output" onClick={copy}><Icon of={isDone ? "CHECK" : "COPY"} /></button>
