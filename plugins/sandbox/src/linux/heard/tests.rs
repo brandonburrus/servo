@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use super::Heard;
 
 /// The paths of writes and of reads in `said`, however it is cut into pieces.
@@ -95,4 +97,28 @@ fn what_says_nothing_of_a_refusal_names_nothing() {
     // Too far from the words.
     let said = format!("/home/u/x\n{}Read-only file system\n", "line\n".repeat(5));
     assert_eq!(told(&said).0, Vec::<String>::new());
+}
+
+#[test]
+fn a_program_that_names_no_path_meant_what_it_was_given() {
+    let line = "cat /etc/a && mkdir -p '/opt/a b' ~/c; ln -s /etc/a \"$HOME/d\" | /bin/mv x /e";
+    for (said, paths) in [
+        (
+            "mkdir: Read-only file system",
+            &["mkdir", "/opt/a b", "/home/u/c"][..],
+        ),
+        ("ln: Read-only file system", &["ln", "/home/u/d"]),
+        (
+            "mv: Read-only file system (os error 30)",
+            &["mv", "x", "/e"],
+        ),
+        ("cat: Permission denied", &[]),
+        ("touch: '/f': Read-only file system", &["/f", "'/f'"]),
+    ] {
+        let heard = Heard::from_line(line, Path::new("/home/u"));
+        heard.hear(said.as_bytes());
+        let told = heard.take().into_iter().filter(|told| told.is_write);
+        let told: Vec<_> = told.map(|told| told.path).collect();
+        assert_eq!(told, paths, "{said}");
+    }
 }

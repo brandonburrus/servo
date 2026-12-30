@@ -531,6 +531,9 @@ async fn a_linked_worktree_commits_and_leaves_the_other_checkout_alone() {
                   git -c user.name=a -c user.email=a@b.c commit -qm linked";
     let (ok, output) = run(&executor, spec(commit)).await;
     assert!(ok, "{output}");
+    // Else a newer git says after a commit that it could not pack the refs.
+    let (_, tidies) = run(&executor, spec("git config maintenance.auto")).await;
+    assert_eq!(tidies.trim(), "false");
     for line in [
         "echo x > ../work/file",
         "echo x > ../work/.git/HEAD",

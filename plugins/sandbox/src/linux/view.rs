@@ -106,6 +106,12 @@ fn has_only_sockets(folder: &Path) -> bool {
 /// The file in which git keeps many refs together.
 const PACKED_REFS: &str = "packed-refs";
 
+/// Whether `writable` has the packed refs of a repository but not its folder, as for a linked
+/// worktree.
+pub(super) fn keeps_refs_packed(writable: &[PathBuf]) -> bool {
+    writable.iter().any(|path| path.ends_with(PACKED_REFS))
+}
+
 /// Whether `path` is below one of the folders replaced, so that the view has to name it.
 fn is_replaced(path: &Path) -> bool {
     REPLACED

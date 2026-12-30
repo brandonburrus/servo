@@ -53,6 +53,8 @@ struct Lines {
     /// still count.
     after: Option<(bool, usize)>,
     told: Vec<Told>,
+    /// Each command of the line that runs, as its program and what that is given.
+    asked: Vec<(String, Vec<String>)>,
 }
 
 /// What one command has said.
@@ -60,6 +62,16 @@ struct Lines {
 pub(super) struct Heard(Arc<Mutex<Lines>>);
 
 impl Heard {
+    /// Of a command that runs `line`, which says what a program was asked to write when the
+    /// program does not, such as the `mkdir` of Ubuntu 26.04: `mkdir: Read-only file system`.
+    pub(super) fn from_line(line: &str, home: &Path) -> Self {
+        let asked = asked(line, home);
+        Self(Arc::new(Mutex::new(Lines {
+            asked,
+            ..Lines::default()
+        })))
+    }
+
     /// `from`, with what is read of it heard.
     pub(super) fn of<R>(&self, from: R) -> Hearing<R> {
         Hearing {
@@ -111,6 +123,9 @@ impl Lines {
             let program = line.split(':').next().unwrap_or_default().trim();
             if paths.iter().any(|path| path != program) {
                 paths.retain(|path| path != program);
+            } else if is_write {
+                let same = self.asked.iter().filter(|(name, _)| name == program);
+                paths.extend(same.flat_map(|(_, words)| words.clone()));
             }
             self.after = None;
             if paths.is_empty() {
@@ -200,6 +215,65 @@ fn just_before(line: &str) -> Option<String> {
         .find_map(|words| path.strip_prefix(words))
         .unwrap_or(path);
     (!path.is_empty()).then(|| path.to_owned())
+}
+
+/// The commands in `line`, each as its name and the words after it that can be a path it writes.
+///
+/// It is no parser of the shell. A word it gets wrong is a path that the sandbox did not refuse,
+/// or one that the owner is asked about by name.
+fn asked(line: &str, home: &Path) -> Vec<(String, Vec<String>)> {
+    let mut commands: Vec<Vec<String>> = vec![Vec::new()];
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    let mut chars = line.chars();
+    while let Some(next) = chars.next() {
+        match (quote, next) {
+            (Some(open), _) if next == open => quote = None,
+            (Some('\''), _) => word.get_or_insert_default().push(next),
+            (_, '\\') => word.get_or_insert_default().extend(chars.next()),
+            (Some(_), _) => word.get_or_insert_default().push(next),
+            (None, '\'' | '"') => {
+                word.get_or_insert_default();
+                quote = Some(next);
+            }
+            (None, _) if next.is_whitespace() || ";&|()<>".contains(next) => {
+                if let (Some(word), Some(command)) = (word.take(), commands.last_mut()) {
+                    command.push(word);
+                }
+                if next == '\n' || !next.is_whitespace() {
+                    commands.push(Vec::new());
+                }
+            }
+            (None, _) => word.get_or_insert_default().push(next),
+        }
+    }
+    if let (Some(word), Some(command)) = (word, commands.last_mut()) {
+        command.push(word);
+    }
+    let in_home = |word: String| {
+        let below = ["~/", "$HOME/", "${HOME}/"]
+            .iter()
+            .find_map(|start| word.strip_prefix(start));
+        match below {
+            Some(below) => home.join(below).to_string_lossy().into_owned(),
+            None => word,
+        }
+    };
+    let split = commands.into_iter().filter_map(|command| {
+        let mut words = command.into_iter();
+        let program = words.next()?;
+        let name = program.rsplit('/').next().unwrap_or_default().to_owned();
+        let mut paths: Vec<String> = words
+            .filter(|word| !word.starts_with('-'))
+            .map(in_home)
+            .collect();
+        // What a link points to is not written.
+        if name == "ln" && paths.len() > 1 {
+            paths.drain(..paths.len() - 1);
+        }
+        Some((name, paths))
+    });
+    split.collect()
 }
 
 /// The path that a command in `cwd` meant with `told`.
