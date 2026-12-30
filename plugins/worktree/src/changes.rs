@@ -116,6 +116,7 @@ impl ChangeSource for Commits {
         session: &dyn SessionOps,
         set: &ChangeSet,
         file: usize,
+        around: u32,
     ) -> Result<FileDiff> {
         let file = set
             .files
@@ -124,7 +125,7 @@ impl ChangeSource for Commits {
             .ok_or_else(|| Error::Invalid("there is no such file in the set".to_owned()))?;
         let compared = compared(session)
             .ok_or_else(|| Error::Invalid("this folder is not in a git checkout".to_owned()))?;
-        blocking(move || compared.hunks(&file)).await
+        blocking(move || compared.hunks(&file, around)).await
     }
 }
 

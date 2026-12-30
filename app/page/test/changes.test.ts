@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { Changes, changedBy, shownOf } from "../src/model/changes";
+import { Changes, type Shown, changedBy, shownOf } from "../src/model/changes";
 import type { Conversation } from "../src/model/conversation";
 import { Diff, type Line, blockAt, excerptOf, languageOf, reach } from "../src/model/diff";
 import { firstOf, treeOf } from "../src/model/tree";
@@ -55,6 +55,53 @@ describe("a change", () => {
     expect(of("a\r", "b").join("|")).not.toBe("a|b");
     expect(of("\u202Ea\tb")[0]).not.toContain("\u202E");
   });
+  describe("with every line of its file", () => {
+    // Lines 1 to 100 of which 50 and 60 changed.
+    const all = Array.from({ length: 100 }, (_, at) => at + 1)
+      .flatMap((n) => (n === 50 || n === 60 ? [line("before", `old ${n}`), line("after", `new ${n}`)] : [line("both", `${n}`)]));
+    const near = [{ before: 47, after: 47, under: "fn a()", lines: [] }, { before: 57, after: 57, under: "fn b()", lines: [] }];
+    const made = () => new Diff([{ before: 1, after: 1, lines: all }], null, near);
+    const rows = (it: Diff, columns: 1 | 2 = 1) => it.rows(columns).map((row) =>
+      row.kind === "gap" ? `${row.fold!.to - row.fold!.from + 1} ${row.name}`.trim()
+      : row.kind === "line" ? row.line.text : `${row.before?.text}|${row.after?.text}`);
+    const first = (it: Diff) => it.folds[0]!;
+
+    test("folds what is far from a change", () => {
+      const it = made();
+      const around = ["47", "48", "49", "old 50", "new 50", "51", "52", "53"];
+      // Three lines between the two changes are not worth a row.
+      expect(rows(it)).toEqual(["46 fn a()", ...around, "54", "55", "56", "57", "58", "59", "old 60", "new 60", "61", "62", "63", "37"]);
+      expect(rows(it, 2)).toContain("old 50|new 50");
+      expect(it.longest).toBe(6);
+    });
+    test("shows more of a fold beside the changes, and at last all", () => {
+      const it = made();
+      it.unfold(first(it));
+      expect(rows(it).slice(0, 2)).toEqual(["26 fn a()", "27"]);
+      it.unfold(first(it));
+      it.unfold(first(it));
+      expect(rows(it)[0]).toBe("1");
+      it.unfold(first(it));
+      expect(rows(it).slice(-2)).toEqual(["83", "17"]);
+      it.showAll();
+      expect(rows(it)).toHaveLength(102);
+      it.foldAll();
+      expect(it.folds).toHaveLength(2);
+    });
+    test("is picked only as far as it is shown", () => {
+      const it = made();
+      const at = it.lines.find((one) => one.text === "48")!.at;
+      expect(it.lines[reach(it, at, 0, null).b]!.text).toBe("47");
+      expect(it.lines[reach(it, at, it.lines.length - 1, null).b]!.text).toBe("63");
+      expect(it.lines[blockAt(it, at, null).a]!.text).toBe("47");
+      it.showAll();
+      expect(reach(it, at, 0, null).b).toBe(0);
+    });
+    test("has the colors of long files, a piece at a time", () => {
+      const long = new Diff([{ before: 1, after: 1, lines: Array.from({ length: 9000 }, () => line("both", "let a = 1;")) }], "rust");
+      expect(long.colorsOf(long.lines[8999]!)[0]).toEqual({ text: "let", color: "--kk" });
+    });
+  });
   test("says why there are no lines", () => {
     const words = (it: Servo.FileDiff, status: Servo.ChangeStatus = "modified") => {
       const shown = shownOf(it, { path: "a", status });
@@ -97,12 +144,13 @@ describe("what was changed", () => {
     expect(calls).toEqual([]);
     const leave = it.watch();
     await until("its lines are there", () => it.lines?.is === "lines");
-    expect(calls).toEqual(["changes.views", "changes session", "changes.file a"]);
+    // The lines near each change, which have the names of functions, and the whole file.
+    expect(calls).toEqual(["changes.views", "changes session", "changes.file a", "changes.file a"]);
     it.pick({ a: 0, b: 1, side: null });
     at.files = [file("a", "1"), file("b", "2")];
     it.touch();
     it.touch();
-    await until("it is read again", () => calls.length === 5);
+    await until("it is read again", () => calls.length === 6);
     await until("it has the new files", () => it.set!.files[1]!.content[1] === "2");
     // The chosen file is the same, so its lines and what is picked stay.
     expect(it.lines?.is).toBe("lines");
@@ -110,7 +158,7 @@ describe("what was changed", () => {
     leave();
     it.touch();
     await new Promise((done) => setTimeout(done, 450));
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(6);
   });
   test("goes on without checkpoints, and without git", async () => {
     const { it } = world([], [{ kind: "uncommitted" }]);
@@ -201,8 +249,8 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
         expect("files" in undo.outcome! && undo.outcome.files.map((one) => one.path).sort()).toEqual(["kept.txt", "made.txt"]);
         undo.toggle("kept.txt");
         await until("the lines that come back are there", () => undo.diffOf("kept.txt") !== null);
-        const back = undo.diffOf("kept.txt") as Servo.FileDiffHunks;
-        expect(back.hunks[0]!.lines.map((one) => `${one.side} ${one.text}`)).toContain("after two");
+        const back = undo.diffOf("kept.txt") as Shown & { is: "lines" };
+        expect(back.diff.lines.map((one) => `${one.side} ${one.text}`)).toContain("after two");
         // Another point while the lines of this one are up.
         undo.choose(undo.points![0]!);
         undo.toggle("made.txt");
@@ -226,6 +274,31 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
     expect(changedBy([mine, command])?.text).toBe("Changed by “Write a.txt”, just now");
     expect(changedBy([command, mine])?.text).toBe("Changed by “Write a.txt”, just now, and after that by you or another program");
   });
+
+  test("has the whole file, with what is far from the change folded, also in the dialog", () =>
+    inRepository([{ run: ["seq 1 40 | sed 's/^5$/five/' > long.txt"] }, { text: "Done." }], async (world) => {
+      writeFileSync(join(world.project, "long.txt"), Array.from({ length: 40 }, (_, at) => `${at + 1}\n`).join(""));
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      desk.shows(it);
+      await work(it, "Change a line");
+      const leave = it.changes.watch();
+      await until("its lines are there", () => it.changes.lines?.is === "lines");
+      const folded = (shown: Shown | null) => {
+        const { diff } = shown as Shown & { is: "lines" };
+        return [diff.lines.length, diff.rows(1).length, ...diff.folds.map((one) => [diff.lines[one.from]!.text, diff.lines[one.to]!.text])];
+      };
+      expect(folded(it.changes.lines)).toEqual([41, 10, ["9", "40"]]);
+      it.changes.showWhole(true);
+      expect(folded(it.changes.lines)).toEqual([41, 41]);
+      leave();
+      it.openUndo("Change a line");
+      await until("the point is there", () => it.undo?.outcome != null);
+      it.undo!.toggle("long.txt");
+      await until("the lines that come back are there", () => it.undo!.diffOf("long.txt") !== null);
+      expect(folded(it.undo!.diffOf("long.txt"))).toEqual([41, 10, ["9", "40"]]);
+      it.undo!.keep();
+    }));
 
   test("says which files the session did not change", () =>
     inRepository([{ run: ["echo new > made.txt"] }, { text: "Done." }], async (world) => {
