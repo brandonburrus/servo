@@ -16,17 +16,23 @@ pub const SWITCHES: &[&str] = &[
     "no-default-browser-check",
     "no-first-run",
     "no-pings",
+    "optimization-guide-disable-installer",
+];
+
+/// Switches with a value.
+pub const VALUES: &[(&str, &str)] = &[
+    // Three minutes after its start Chromium runs a process that measures whether the computer is fast
+    // enough for a model of its own, and would then fetch one. 8 is the answer "the graphics can't",
+    // so it measures nothing. No feature that is switched off below stops that.
+    ("optimization-guide-performance-class", "8"),
 ];
 
 pub const FEATURES: &[&str] = &[
     "AsyncDns",
     "AutofillServerCommunication",
-    "CertificateTransparencyComponentUpdater",
     "DialMediaRouteProvider",
-    "InterestFeedContentSuggestions",
     "MediaRouter",
     "NetworkTimeServiceQuerying",
-    "OptimizationGuideModelDownloading",
     "OptimizationHints",
     "PushMessaging",
     "SegmentationPlatform",
@@ -40,8 +46,7 @@ pub const FEATURES: &[&str] = &[
     "AimServerRequestOnIdentityChangeEnabled",
     "AimServerRequestOnStartupEnabled",
     "AimUrlNavigationFetchEnabled",
-    // A model on this computer. Three minutes after its start Chromium runs a process that measures
-    // whether the computer is fast enough for one (`LogOnDeviceMetricsOnStartup`), and would then fetch it.
+    // A model on this computer.
     "AIPromptAPI",
     "AIProofreadingAPI",
     "AIRewriterAPI",
@@ -54,8 +59,8 @@ pub const FEATURES: &[&str] = &[
     "OnDeviceModelPerformanceParams",
     "OptimizationGuideManifestBroker",
     "OptimizationGuideModelExecution",
-    "OptimizationGuideOnDeviceModel",
     "TranslationAPI",
+    "cOptGuideOnDeviceModel",
 ];
 
 /// What holds for all of Chromium.

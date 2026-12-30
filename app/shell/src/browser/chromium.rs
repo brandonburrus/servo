@@ -101,6 +101,9 @@ wrap_app! {
             for name in quiet::SWITCHES {
                 line.append_switch(Some(&(*name).into()));
             }
+            for (name, value) in quiet::VALUES {
+                set(name, value);
+            }
             // Or a window of Chrome's own asks for the proxy's password, and the app is never asked.
             line.append_switch(Some(&"disable-chrome-login-prompt".into()));
             // A second value would replace the one that CEF has set and needs.
