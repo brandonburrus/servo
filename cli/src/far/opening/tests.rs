@@ -151,6 +151,29 @@ async fn a_branch_is_asked_for_in_the_background_and_not_each_time() {
 }
 
 #[tokio::test]
+async fn a_branch_is_what_it_was_once_the_connection_is_lost() {
+    let (link, mut mini) = There::greeted("").await;
+    let far = far(link);
+    let folder = Path::new("/app");
+    let known = Branch {
+        name: Some("main".to_owned()),
+        asked: None,
+    };
+    held(&far.branches).insert(folder.to_owned(), known);
+    assert_eq!(far.branch(folder).as_deref(), Some("main"));
+    mini.hears("workspaces.branches").await;
+    drop(mini);
+    while !far.is_cut_off() {
+        tokio::task::yield_now().await;
+    }
+    // Whoever asked has heard that there is no answer.
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(far.branch(folder).as_deref(), Some("main"));
+}
+
+#[tokio::test]
 async fn nothing_of_this_machine_is_listed_or_forked() {
     let (link, _mini) = There::greeted("").await;
     let far = far(link);

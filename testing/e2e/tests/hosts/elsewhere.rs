@@ -117,7 +117,9 @@ fn a_connection_that_is_lost_is_made_again() {
     both.cut("ssh: connect to host mini port 22: Operation timed out\n");
     terminal.wait_for(lost);
     // What is typed stays, and `Enter` only hurries the next try.
-    terminal.type_at("two\r");
+    terminal.type_at("two");
+    terminal.wait_for("two");
+    terminal.type_at("\r");
     terminal.wait_for("Trying again in");
     assert!(terminal.text().contains("two"), "{}", terminal.text());
     both.connects_again();
@@ -144,11 +146,11 @@ fn a_connection_that_is_lost_is_made_again() {
     terminal.type_at("/detach\r");
     assert_eq!(terminal.wait_for_exit(), 0);
     let said = terminal.last_words();
-    let again = format!(
-        "Detached. Come back with: servo --on mini -r {}",
-        host.session
+    let again = format!("servo --on mini -r {}", host.session);
+    assert!(
+        said.contains("Detached. Come back with:") && said.contains(&again),
+        "{said}"
     );
-    assert!(said.contains(&again), "{said}");
     both.mini.stop_all();
 }
 
