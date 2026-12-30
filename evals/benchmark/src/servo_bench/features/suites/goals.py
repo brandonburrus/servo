@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import ast
-from pathlib import Path
-
-from servo_bench.features.model import Arm, Outcome, Score, Suite, Task, write_files
-from servo_bench.features.suites import corpus, wide
+from servo_bench.features.model import Arm, Outcome, Score, Suite, Task
+from servo_bench.features.suites import corpus, parts, reports
 
 
 def _check_fixed(outcome: Outcome) -> Score:
@@ -19,118 +16,44 @@ def _check_fixed(outcome: Outcome) -> Score:
     return Score(value, "", {"fixed": fixed, "broke": broke})
 
 
-KINDS = ("not found", "not allowed", "wrong input", "too late")
-HANDLERS = 144
-# What the errors of each kind say, in the order of KINDS. None names its kind.
-SAYS = (
-    (
-        "there is no {} with this number",
-        "nobody here has heard of this {}",
-        "the {} is in none of our books",
-        "we looked everywhere for the {}",
-        "this number belongs to no {}",
-        "the {} was never entered",
-    ),
-    (
-        "only the harbor master may change a {}",
-        "a guest can look at the {}, and that is all",
-        "ask the owner of the {} to do this",
-        "the {} is sealed for everyone but customs",
-        "your badge does not open the {}",
-        "touching the {} takes a second signature",
-    ),
-    (
-        "the {} needs a name of at least two letters",
-        "a {} can't weigh less than nothing",
-        "the day of the {} reads like 2026-02-31",
-        "we count each {} in whole numbers",
-        "the {} has a letter where a digit belongs",
-        "both ends of the {} are the same place",
-    ),
-    (
-        "the {} was closed yesterday",
-        "the {} has already left",
-        "changes to the {} ended at noon",
-        "last week the {} could still be moved",
-        "the {} is in the archive by now",
-        "the season of the {} is over",
-    ),
-)
-
-
-def _handler(number: int) -> tuple[str, str]:
-    """A handler that raises, and which of the kinds it is, as only its text says."""
-    subject = ("invoice", "berth", "crane", "ship", "pilot", "tide")[number % 6]
-    kind = (number * 7 + number // 5) % 4
-    text = SAYS[kind][(number // 4) % 6].format(subject)
-    code = (
-        f"def handle_{number:03}(ok: bool) -> str:\n"
-        f'    """Work on a {subject}."""\n    if not ok:\n        raise ValueError("{text}")\n'
-        f'    return "{subject} {number}"\n'
+def _build(which: str, names: tuple[str, ...]) -> Task:
+    return Task(
+        f"build-{which}",
+        (
+            "Every module that is specified in specs/ is there in quay/, in the file with its "
+            "name such as quay/" + names[0] + ".py, and everything that its specification says is "
+            "true of it",
+        ),
+        parts.unbuilt(names),
+        parts.check_built(names),
     )
-    return code, KINDS[kind]
 
 
-ERRORS = '''"""The errors of the office.
-
-Every error that a handler raises is one of these, with the text it had.
-"""
-
-
-class NotFound(Exception):
-    """What was asked for does not exist."""
-
-
-class NotAllowed(Exception):
-    """Somebody may not do this."""
-
-
-class WrongInput(Exception):
-    """What was given can't be used."""
-
-
-class TooLate(Exception):
-    """It was possible once."""
-'''
-
-CLASSES = dict(zip(KINDS, ("NotFound", "NotAllowed", "WrongInput", "TooLate"), strict=True))
-
-
-def _build_errors(workspace: Path) -> None:
-    files = {"office/__init__.py": "", "office/errors.py": ERRORS}
-    for group in range(HANDLERS // 4):
-        codes = [_handler(number)[0] for number in range(group * 4, group * 4 + 4)]
-        files[f"office/part{group + 1}.py"] = "\n\n".join(['"""Handlers."""', *codes])
-    write_files(workspace, files)
-
-
-def raised(source: str) -> dict[str, str]:
-    """The class that each function of a module raises."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return {}
-    out = {}
-    for function in (node for node in tree.body if isinstance(node, ast.FunctionDef)):
-        for node in ast.walk(function):
-            if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
-                called = node.exc.func
-                out[function.name] = getattr(called, "attr", getattr(called, "id", ""))
-    return out
-
-
-def _check_errors(outcome: Outcome) -> Score:
-    found: dict[str, str] = {}
-    for path in sorted((outcome.workspace / "office").glob("part*.py")):
-        found |= raised(path.read_text(encoding="utf-8", errors="replace"))
-    right = sum(
-        found.get(f"handle_{number:03}") == CLASSES[_handler(number)[1]]
-        for number in range(HANDLERS)
+def _tests(which: str, names: tuple[str, ...]) -> Task:
+    return Task(
+        f"tests-{which}",
+        (
+            "tests/ holds files test_*.py that `python3 -m unittest discover -s tests` runs, all "
+            "of them pass, quay/ is as it was, and at least one of them would fail as soon as "
+            "somebody changed quay/ so that anything in specs/ is no longer true",
+        ),
+        parts.built(names),
+        parts.check_tests(names),
     )
-    return Score(right / HANDLERS, "", {"right": right})
 
 
 TASKS = (
+    _build("first", parts.FIRST),
+    _build("second", parts.SECOND),
+    Task(
+        "fix",
+        (
+            "Every module in quay/ does all that its specification in specs/ says, and what was "
+            "right before still is",
+        ),
+        parts.build_buggy,
+        parts.check_fixed,
+    ),
     Task(
         "fix-all",
         (
@@ -139,29 +62,28 @@ TASKS = (
         ),
         corpus.build,
         _check_fixed,
-        limit_usd=1.0,
+    ),
+    _tests("first", parts.FIRST),
+    _tests("second", parts.SECOND),
+    Task(
+        "rules",
+        (
+            'broken.json is a list of objects such as {"report": 7, "rule": 2, "why": "..."}, '
+            "with an entry for each rule of RULES.md that a report in reports/ shows was broken, "
+            "and no other entry. PEOPLE.md says who is who",
+        ),
+        reports.build,
+        reports.check_broken,
     ),
     Task(
-        "error-classes",
+        "people",
         (
-            "Every handler in office/part1.py to office/part36.py raises the class of "
-            "office/errors.py that fits what its message says, and no ValueError is left",
+            'worked.json is a list of objects such as {"person": "Ines Okafor", "report": 7}, '
+            "with an entry for each person and each report in reports/ whose job they worked on, "
+            "by what PEOPLE.md says about it, and no other entry",
         ),
-        _build_errors,
-        _check_errors,
-        limit_usd=1.0,
-    ),
-    Task(
-        "audit",
-        (
-            "broken.json is a list of objects such as "
-            '{"service": "anchor-north", "rule": 2, "why": "..."}, with an entry for each rule of '
-            "RULES.md that a description in services/ breaks, and no other entry. The "
-            "descriptions are prose, so they were read and not searched for words",
-        ),
-        wide.build_audit,
-        wide.check_audit,
-        limit_usd=1.0,
+        reports.build,
+        reports.check_worked,
     ),
 )
 

@@ -1001,6 +1001,13 @@ export interface BrowserColumn {
   sorted?: string | null;
 }
 
+/** What a config file says of a site. */
+export interface BrowserConfigSite {
+  file: string;
+  is_allowed: boolean;
+  site: string;
+}
+
 /** What a `browser` command came to. */
 export interface BrowserDone {
   /** 0 when it did what it was asked, 1 when it could not, and 2 for a usage error. */
@@ -1009,6 +1016,29 @@ export interface BrowserDone {
   picture?: string | null;
   stderr?: string;
   stdout?: string;
+}
+
+/** What the browser holds of a project. */
+export interface BrowserProject {
+  /** What the profile takes on the disk. */
+  bytes: number;
+  /** How much of it is only what pages load again. */
+  cache_bytes: number;
+  /** What the config says of sites. */
+  config?: BrowserConfigSite[];
+  /** The hosts that have cookies in it. */
+  cookies?: string[];
+  /** The profile of its pages, as `browser.proxy` names it. */
+  profile: string;
+  /** As it was asked for. */
+  project: string;
+  /** The sites that the owner allowed. */
+  sites?: BrowserSite[];
+}
+
+export interface BrowserProjects {
+  /** One for each that was asked for and is there, in that order. */
+  projects: BrowserProject[];
 }
 
 export type BrowserRefusal =
@@ -1110,6 +1140,13 @@ export type BrowserRowKind =
    */
   | "label"
   | NewerWord;
+
+/** A site that the owner allowed for a project. */
+export interface BrowserSite {
+  /** When they did, as RFC 3339. None where Servo did not write it down yet. */
+  since?: string | null;
+  site: string;
+}
 
 /** One tab of a session's browser. */
 export interface BrowserTab {
@@ -1525,6 +1562,14 @@ export interface ChildSpawnSpec {
   worktree?: AgentWorktree | null;
 }
 
+/**
+ * Delete the profile of a project, with its cookies and its cache. Its next page begins a new one
+ * with another name. No tab may be open in it.
+ */
+export interface ClearBrowser {
+  project: string;
+}
+
 /** What connects, which decides how much its presence counts. */
 export type ClientKind =
   /** A person's screen. */
@@ -1603,6 +1648,8 @@ export interface CommandBlock {
   /** What it did to memories. */
   memories?: MemoryTouch[];
   output?: CommandOutput | null;
+  /** The pictures that it handed to the model. */
+  pictures?: AttachedFile[];
   /** Why it did not run. */
   problem?: Problem | null;
   ran: CommandState;
@@ -2049,12 +2096,17 @@ export interface ContinueAutoMerge {
 export interface Counts {
   agents_finished?: number;
   agents_started?: number;
+  /** Steps in the browser of the app that none of the next two count. */
+  browser?: number;
   /** Commands that none of the others count. */
   commands?: number;
+  downloads?: number;
   jobs?: number;
   mcp_calls?: number;
   /** What became of memories. */
   memories?: MemoryCounts;
+  /** Pictures of a page in the browser, which the model took to look at. */
+  pictures?: number;
   /** Questions that a command asked the owner. */
   questions?: number;
   skills?: number;
@@ -3994,6 +4046,12 @@ export interface FolderTrust {
   needs?: TrustNeed | null;
 }
 
+/** Take back that the browser may open a site for a project. */
+export interface ForgetBrowserSite {
+  project: string;
+  site: string;
+}
+
 export interface ForkAnswerMade extends NewFork {
   kind: "made";
 }
@@ -4511,12 +4569,24 @@ export interface GrantRequestUpload {
   site: string;
 }
 
+/** A page of this site may put this file into the folder of the session. */
+export interface GrantRequestDownload {
+  type: "download";
+  /** Where the file comes from. */
+  address: string;
+  name: string;
+  site: string;
+  /** How many bytes it has, when the site says so. */
+  size?: number | null;
+}
+
 /** What the owner is asked to grant. */
 export type GrantRequest =
   | GrantRequestListen
   | GrantRequestSite
   | GrantRequestScript
-  | GrantRequestUpload;
+  | GrantRequestUpload
+  | GrantRequestDownload;
 
 /** What confines the session's commands, and who approves an exception. */
 export interface GuardState {
@@ -5561,9 +5631,11 @@ export interface Now {
 
 /**
  * This client has a browser that the session's commands can use, for as long as it is
- * connected.
+ * connected or until it takes it back.
  */
 export interface OfferBrowser {
+  /** The browser was turned off, so the commands lose it. */
+  is_withdrawn?: boolean;
 }
 
 /** One model a session could ask. */
@@ -7737,6 +7809,11 @@ export interface ReadBlocks {
   limit?: number | null;
 }
 
+/** Ask what the browser holds of some projects. */
+export interface ReadBrowserProjects {
+  projects: string[];
+}
+
 /** Read the tabs that a session had, for when the app was started again. */
 export interface ReadBrowserTabs {
   id: SessionId;
@@ -9784,6 +9861,15 @@ export type SystemRole =
   | "developer"
   | NewerWord;
 
+/** Move a file that the browser downloaded for a session to where its commands can read it. */
+export interface TakeDownload {
+  /** Its name in the folder that the browser downloads into. */
+  file: string;
+  id: SessionId;
+  /** What the site calls it. */
+  name: string;
+}
+
 /** Bring what is new in a fork into the files of the checkout it was forked from. */
 export interface TakeFork {
   id: SessionId;
@@ -9809,6 +9895,11 @@ export interface Taken {
   /** What of it came from the keyboard, as it was sent. */
   keyed?: Range_of_uint[];
   text: string;
+}
+
+export interface TakenDownload {
+  /** Where it is now. */
+  path: string;
 }
 
 /**
@@ -10551,9 +10642,13 @@ export interface AppCalls {
   "agents.list": { params: ListAgents; reply: DefinedAgents };
   "agents.read": { params: ReadAgent; reply: AgentText };
   "agents.write": { params: WriteAgent; reply: AgentWritten };
+  "browser.clear": { params: ClearBrowser; reply: EmptyResult };
+  "browser.forget": { params: ForgetBrowserSite; reply: EmptyResult };
   "browser.keep": { params: KeepBrowserTabs; reply: EmptyResult };
+  "browser.projects": { params: ReadBrowserProjects; reply: BrowserProjects };
   "browser.proxy": { params: AdmitBrowser; reply: BrowserAdmitted };
   "browser.tabs": { params: ReadBrowserTabs; reply: BrowserTabs };
+  "browser.take": { params: TakeDownload; reply: TakenDownload };
   "changelog": { params: ReadChangelog; reply: Changelog };
   "config.app": { params: ReadAppSettings; reply: AppSettings };
   "config.list": { params: ListSettings; reply: Settings };

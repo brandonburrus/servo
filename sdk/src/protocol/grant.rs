@@ -41,6 +41,17 @@ pub enum GrantRequest {
     /// The model may give these files to a page of this site.
     #[non_exhaustive]
     Upload { site: String, files: Vec<String> },
+    /// A page of this site may put this file into the folder of the session.
+    #[non_exhaustive]
+    Download {
+        site: String,
+        /// Where the file comes from.
+        address: String,
+        name: String,
+        /// How many bytes it has, when the site says so.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<u64>,
+    },
 }
 
 impl GrantRequest {
@@ -80,6 +91,22 @@ impl GrantRequest {
         }
     }
 
+    /// A request to download `name`, which `site` says has `size` bytes, from `address`.
+    #[must_use]
+    pub fn download(
+        site: impl Into<String>,
+        address: impl Into<String>,
+        name: impl Into<String>,
+        size: Option<u64>,
+    ) -> Self {
+        Self::Download {
+            site: site.into(),
+            address: address.into(),
+            name: name.into(),
+            size,
+        }
+    }
+
     /// The question a surface shows the owner.
     #[must_use]
     pub fn question(&self) -> String {
@@ -100,6 +127,7 @@ impl GrantRequest {
                 format!("Give this file to {site}?")
             }
             Self::Upload { site, .. } => format!("Give these files to {site}?"),
+            Self::Download { site, name, .. } => format!("Download {name} from {site}?"),
         }
     }
 
@@ -108,7 +136,7 @@ impl GrantRequest {
     pub fn detail(&self) -> Option<Cow<'_, str>> {
         Some(match self {
             Self::Listen { command, .. } => Cow::Borrowed(command),
-            Self::Site { address, .. } => Cow::Borrowed(address),
+            Self::Site { address, .. } | Self::Download { address, .. } => Cow::Borrowed(address),
             Self::Script { script, .. } => Cow::Borrowed(script),
             Self::Upload { files, .. } => Cow::Owned(files.join(", ")),
         })
@@ -125,6 +153,12 @@ impl GrantRequest {
             Self::Upload { site, files } => {
                 Self::upload(site, files.iter().map(|file| redact(file)).collect())
             }
+            Self::Download {
+                site,
+                address,
+                name,
+                size,
+            } => Self::download(site, redact(&address), redact(&name), size),
         }
     }
 
@@ -140,6 +174,7 @@ impl GrantRequest {
             Self::Site { site, .. } => format!("opening {site}"),
             Self::Script { site, .. } => format!("running a script on {site}"),
             Self::Upload { site, .. } => format!("giving files to {site}"),
+            Self::Download { site, name, .. } => format!("downloading {name} from {site}"),
         }
     }
 
@@ -155,7 +190,7 @@ impl GrantRequest {
         ];
         match self {
             Self::Listen { .. } | Self::Site { .. } => &ALL,
-            Self::Script { .. } | Self::Upload { .. } => &ALL[..2],
+            Self::Script { .. } | Self::Upload { .. } | Self::Download { .. } => &ALL[..2],
         }
     }
 }

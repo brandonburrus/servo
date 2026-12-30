@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import { Profiles } from "./browser/profiles";
 import { Browsers } from "./browsers";
 import { type Own, ownSpaces } from "./desk";
 import type { Host, Standing } from "./host";
@@ -34,6 +35,8 @@ export class Settings extends Store implements Listener {
   notices: Standing | null = null;
   /** Who is signed in, where the page is in a browser. */
   readonly browsers: Browsers | null;
+  /** What the app's browser holds, where the app has one. */
+  readonly profiles: Profiles | null;
   fonts = { text: [] as string[], code: [] as string[] };
 
   private settings = new Map<string, Servo.ConfigSetting>();
@@ -50,6 +53,7 @@ export class Settings extends Store implements Listener {
     this.server = new Server(host);
     this.server.listener = this;
     this.github = new GitHub(this.server, host, () => host.settingsChanged());
+    this.profiles = host.chromium && host.panel ? new Profiles(this.server, host.panel, () => this.changed()) : null;
     this.browsers = host.browsers ? new Browsers(host.browsers, () => this.changed()) : null;
   }
 
@@ -72,6 +76,7 @@ export class Settings extends Store implements Listener {
     if (this.server.state.is === "ready") setHome(this.server.state.welcome.user_home ?? "");
     void this.read();
     if (this.isCounting) this.readUsage();
+    if (this.profiles?.all) void this.profiles.read();
   }
   told(method: string, params: unknown) {
     if (method === "github.signed_in") this.github.told(params as Servo.GitHubSignedIn);

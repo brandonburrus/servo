@@ -43,9 +43,25 @@ fn a_site_is_kept_beside_the_ports_until_it_is_forgotten() {
     }
     assert_eq!(store.sites(&project), ["a.example", "localhost:3000"]);
     assert_eq!(store.listen(&project), [5173]);
+    let home = store.path().parent().expect("a folder");
+    let dated = granted_sites(home).remove(0).1;
+    assert!(
+        dated
+            .iter()
+            .all(|it| it.since.as_ref().is_some_and(|at| at.contains('T')))
+    );
     store.forget_site(&project, "a.example").expect("forget");
     store.forget_site(&project, "b.example").expect("nothing");
-    assert_eq!(store.sites(&project), ["localhost:3000"]);
+    assert_eq!(granted_sites(home).remove(0).1, [dated[1].clone()]);
+
+    // One from before the dates has none, also once another comes to it.
+    let text = fs::read_to_string(store.path()).expect("read");
+    let old = text.replace("site_dates", "forgotten_dates");
+    fs::write(store.path(), old).expect("write");
+    store.add_site(&project, "c.example").expect("add");
+    let dated = granted_sites(home).remove(0).1;
+    assert_eq!(dated[0].since, None);
+    assert!(dated[1].since.is_some());
 }
 
 #[test]
