@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { type ChildProcess, spawn } from "node:child_process";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -239,7 +239,9 @@ export class Shell {
   private terminal(...call: (string | number)[]) {
     if (!this.terminals) {
       if (!existsSync(TERMINALS)) throw new Error("The terminals are not built. Run `cargo build -p servo-agent-app-terminals` in app/shell.");
-      this.terminals = spawn(TERMINALS, { env: { ...this.host.env, PS1: "$ ", BASH_SILENCE_DEPRECATION_WARNING: "1" }, stdio: ["pipe", "pipe", "inherit"] });
+      // The system's own prompt has the computer's name in it, and with a long one a test's command takes two rows.
+      writeFileSync(join(this.host.env.HOME!, ".bash_profile"), `PS1='$ '\n`);
+      this.terminals = spawn(TERMINALS, { env: { ...this.host.env, BASH_SILENCE_DEPRECATION_WARNING: "1" }, stdio: ["pipe", "pipe", "inherit"] });
       createInterface({ input: this.terminals.stdout! }).on("line", (line) => {
         const [id, what, given = ""] = line.split("\t");
         const heard = this.hearing.get(id!);
