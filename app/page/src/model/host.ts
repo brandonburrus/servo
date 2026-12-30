@@ -54,7 +54,7 @@ export interface Host {
   /** Hear whether the window is in front, now and whenever that changes. */
   fronts(heard: (isFront: boolean) => void): void;
   /** The page has something to show, so its window appears. */
-  drawn(isPainted: boolean): void;
+  drawn(): void;
   /** Bring the window to the front. */
   show(): void;
   /** Servo's settings are not what they were, so what shows sessions reads them again. */

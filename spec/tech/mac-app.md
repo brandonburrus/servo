@@ -108,9 +108,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   [session's budget](#cost-and-budget).
 - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
   where it was left. The window is as large as the screen lets it be until the owner gives it another size or place, which is kept.
-- **A window appears with something in it.** The main one waits up to 0.7 s for its sessions and conversation, and then shows the logo. The settings wait up to
-  0.4 s, and then show the shape of their page. One whose page never draws appears after 5 s.
-  Nobody sees a window until its page is painted.
+- **A window appears with something in it.** Until Servo has answered, the settings show the shape of their page.
 - **Closing a window stops nothing.** Quitting while sessions work names them and asks: `Leave them
   working`, which `Return` gives, `Stop them`, or `Cancel`. A session that is also open in a
   terminal is always left. Logging out and restarting for an update leave everything without asking.

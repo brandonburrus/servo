@@ -21,7 +21,6 @@ fn main() {
             "open_settings",
             "settings_changed",
             "show",
-            "drawn",
             "notifying",
             "allow_notices",
             "notify",

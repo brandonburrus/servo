@@ -40,9 +40,8 @@ const LEAST_BLUR: f64 = 0.06;
 /// How far the windows can be zoomed. The page has the steps between.
 const ZOOM: (f64, f64) = (0.75, 2.0);
 
-/// How long a window waits for its page to draw. The page itself opens it sooner, also when it has nothing yet.
-/// This is for one that never does.
-const DRAWS: Duration = Duration::from_secs(5);
+/// How long a window waits for its page to draw.
+const DRAWS: Duration = Duration::from_secs(2);
 
 /// The names of the windows.
 pub const MAIN: &str = "main";
@@ -280,50 +279,36 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     Ok(window)
 }
 
-/// The `NSWindow` with this title, on the main thread.
-fn native(title: &str) -> Option<Retained<NSWindow>> {
-    let windows = NSApplication::sharedApplication(MainThreadMarker::new()?).windows();
-    windows.iter().find(|it| it.title().to_string() == title)
+/// The window's `NSWindow`, on the main thread.
+fn main_window(main: MainThreadMarker) -> Option<Retained<NSWindow>> {
+    let windows = NSApplication::sharedApplication(main).windows();
+    windows.iter().find(|it| it.title().to_string() == TITLE)
 }
 
-fn title(label: &str) -> &'static str {
-    if label == MAIN { TITLE } else { SETTINGS_TITLE }
-}
-
-/// Nobody sees a window that is as faint as this, but macOS counts it as one on the screen, so its page is painted.
-const FAINT: f64 = 0.01;
-
-/// Put a window on the screen for the first time, once its page has something to show or takes too long for
-/// that. WebKit paints nothing while a window is hidden, so it is faint until [`reveal`].
+/// Show a window for the first time, once its page has something to show or takes too long for that.
 pub fn open(window: &WebviewWindow) -> tauri::Result<()> {
-    static IS_OPEN: AtomicBool = AtomicBool::new(false);
-    let is_main = window.label() == MAIN;
-    if (is_main && IS_OPEN.swap(true, Ordering::Relaxed)) || (!is_main && window.is_visible()?) {
+    if window.label() != MAIN {
+        if !window.is_visible()? {
+            window.show()?;
+            window.set_focus()?;
+        }
         return Ok(());
     }
-    let it = window.clone();
+    static IS_OPEN: AtomicBool = AtomicBool::new(false);
+    if IS_OPEN.swap(true, Ordering::Relaxed) {
+        return Ok(());
+    }
+    let app = window.app_handle().clone();
     window.run_on_main_thread(move || {
-        if let Some(window) = native(title(it.label())) {
-            window.setAlphaValue(FAINT);
-            // It gets its size while it is hidden, since macOS would show how it grows. Its button brings
-            // back the size it was made with.
-            if is_main && !window.setFrameUsingName(&NSString::from_str(MAIN)) && !window.isZoomed()
-            {
-                window.zoom(None);
-            }
+        // It gets its size while it is hidden, since macOS would show how it grows. Its button brings back
+        // the size it was made with.
+        if let Some(window) = MainThreadMarker::new().and_then(main_window)
+            && !window.setFrameUsingName(&NSString::from_str(MAIN))
+            && !window.isZoomed()
+        {
+            window.zoom(None);
         }
-        let _ = it.show();
-        let _ = it.set_focus();
-    })
-}
-
-/// Have a window that is on the screen seen, once its page is painted.
-pub fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
-    let label = window.label().to_owned();
-    window.run_on_main_thread(move || {
-        if let Some(window) = native(title(&label)) {
-            window.setAlphaValue(1.0);
-        }
+        front(&app);
     })
 }
 
@@ -333,7 +318,6 @@ fn open_anyway(window: &WebviewWindow) {
     std::thread::spawn(move || {
         std::thread::sleep(DRAWS);
         let _ = open(&window);
-        let _ = reveal(&window);
     });
 }
 
@@ -344,7 +328,7 @@ pub fn remember(app: &AppHandle) -> tauri::Result<()> {
         let Some(main) = MainThreadMarker::new() else {
             return;
         };
-        let Some(window) = native(TITLE) else {
+        let Some(window) = main_window(main) else {
             return;
         };
         if !window.isVisible() || window.styleMask().contains(NSWindowStyleMask::FullScreen) {
