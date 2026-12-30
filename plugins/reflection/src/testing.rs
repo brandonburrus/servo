@@ -341,6 +341,14 @@ impl World {
         self.state.set_session_handle(None);
     }
 
+    /// The session is left, and opened again in the same process.
+    pub(crate) fn reopened(&self) -> SessionCtx {
+        self.state.set_ending(true);
+        let state = SessionState::new();
+        state.set_session_handle(Some(self.session.clone()));
+        state.ctx(&SessionId::from("ses_now"), self.home.path(), crate::ID)
+    }
+
     pub(crate) fn handle(&self) -> Arc<dyn SessionHandle> {
         self.session.clone()
     }

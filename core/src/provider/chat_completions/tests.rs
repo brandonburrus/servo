@@ -4552,6 +4552,42 @@ mod coverage {
         );
     }
 
+    /// SGLang and older LiteLLM write one for every field that has nothing in it.
+    #[tokio::test]
+    async fn a_null_where_a_list_or_a_number_belongs_is_nothing() {
+        let whole = r#"{"choices":[{"message":{"content":"hi","tool_calls":null},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":null}}"#;
+        let chunks = [
+            r#"{"choices":[{"delta":{"content":"hi","tool_calls":null}}]}"#,
+            r#"{"choices":[{"delta":null,"finish_reason":"stop"}]}"#,
+            r#"{"choices":null,"usage":{"prompt_tokens":3,"completion_tokens":null}}"#,
+        ];
+        let folded = both(whole, &chunks).await;
+        assert_eq!(folded.text, "hi");
+        let (reason, usage) = folded.finish.expect("an ending");
+        assert_eq!((reason.as_str(), usage.input_tokens), ("stop", 3));
+    }
+
+    #[tokio::test]
+    async fn an_empty_id_or_name_later_in_a_call_takes_nothing_back() {
+        let chunks = [
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"bash","arguments":""}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"","function":{"name":"","arguments":"{}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        ];
+        let deltas = streamed(&chunks).await;
+        let said = deltas.iter().filter_map(|delta| match delta {
+            ModelDelta::ToolCall { id, name, .. } => Some((id.clone(), name.clone())),
+            _ => None,
+        });
+        assert_eq!(
+            said.collect::<Vec<_>>(),
+            [
+                (Some(CallId::new("c1")), Some("bash".to_owned())),
+                (None, None)
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn an_empty_refusal_is_not_a_refusal() {
         let whole =

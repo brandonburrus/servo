@@ -331,6 +331,9 @@ fn a_quadrant_chart_names_every_point() {
     assert_eq!(rows.matches('●').count(), 6, "{rows}");
     holds(&rows, &["Need to promote", "Low Reach", "High Reach"]);
     assert_eq!(draw("quadrantChart\n  A: [1.5, 0.2]\n", 80), None);
+    for width in 0..20 {
+        assert_eq!(draw(QUADRANT, width), None, "{width} is too narrow");
+    }
 }
 
 #[test]
