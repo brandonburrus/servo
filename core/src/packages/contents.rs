@@ -10,15 +10,29 @@ use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::packages::PackageDialect;
 
 use super::hooks::Hook;
-use super::{PackageError, claude, files, frontmatter, names, standard};
+use super::{PackageError, claude, copilot, files, frontmatter, names, standard};
 
-/// The two formats that a package can be written in.
+/// The variables that Servo fills in: those of every format, then Claude Code's, then those of
+/// GitHub Copilot, which knows the others too.
+pub(crate) const OWN_VARIABLES: [&str; 7] = [
+    "PLUGIN_ROOT",
+    "PLUGIN_DATA",
+    "CLAUDE_PLUGIN_ROOT",
+    "CLAUDE_PLUGIN_DATA",
+    "CLAUDE_PROJECT_DIR",
+    "COPILOT_PLUGIN_ROOT",
+    "COPILOT_PLUGIN_DATA",
+];
+
+/// The formats that a package can be written in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     /// Claude Code's, also for a folder with its layout and no manifest.
     Claude,
     /// The Agent Plugins specification's.
     Standard,
+    /// GitHub Copilot's own, a manifest without the `$schema` of the specification.
+    Copilot,
 }
 
 impl Format {
@@ -28,19 +42,29 @@ impl Format {
         match self {
             Self::Claude => "claude",
             Self::Standard => "agent-plugins",
+            Self::Copilot => "copilot",
         }
     }
 
     /// Whose rules its hooks follow.
     pub(crate) fn dialect(self) -> PackageDialect {
         match self {
-            Self::Claude => PackageDialect::Claude,
+            Self::Claude | Self::Copilot => PackageDialect::Claude,
             Self::Standard => PackageDialect::Standard,
         }
     }
 
+    /// The variables that Servo fills in for it.
+    pub(crate) fn own_variables(self) -> &'static [&'static str] {
+        match self {
+            Self::Claude => &OWN_VARIABLES[..5],
+            Self::Standard => &OWN_VARIABLES[..2],
+            Self::Copilot => &OWN_VARIABLES,
+        }
+    }
+
     pub(crate) fn parse(text: &str) -> Option<Self> {
-        [Self::Claude, Self::Standard]
+        [Self::Claude, Self::Standard, Self::Copilot]
             .into_iter()
             .find(|format| format.as_str() == text)
     }
@@ -62,6 +86,8 @@ pub struct Agent {
     /// Its file, below the root of the package.
     pub path: String,
     pub description: Option<String>,
+    /// Whether it was written for GitHub Copilot, whose names of models are its own.
+    pub for_copilot: bool,
 }
 
 /// A prompt that only the owner sends, as `/<package>:<command>`.
@@ -245,7 +271,9 @@ impl Contents {
     }
 
     /// Add the agent in the file `path`, below `folders` of the folder it was found from.
-    pub(super) fn agent(&mut self, path: &str, folders: &[String], text: &str) {
+    ///
+    /// One `for_copilot` is called what its file is: the name in it is only for display.
+    pub(super) fn agent(&mut self, path: &str, folders: &[String], text: &str, for_copilot: bool) {
         let fields = match frontmatter::split(text) {
             Ok((fields, _)) => fields,
             Err(problem) => return self.skip(path, problem),
@@ -254,7 +282,7 @@ impl Contents {
         if description.is_none() {
             return self.skip(path, "it is no agent, because it has no description");
         }
-        let given = frontmatter::text(&fields, "name");
+        let given = frontmatter::text(&fields, "name").filter(|_| !for_copilot);
         let Some(name) = self.nested(folders, given.as_deref().unwrap_or(stem(path))) else {
             return self.skip(path, "its name cannot be one here");
         };
@@ -269,11 +297,26 @@ impl Contents {
                 );
             }
         }
+        if for_copilot {
+            for (key, why) in [
+                (
+                    "model",
+                    "its models have other names, so it gets the one that you use",
+                ),
+                ("mcp-servers", "Servo does not start a server for one agent"),
+                ("hooks", "Servo does not have hooks for one agent"),
+            ] {
+                if fields.contains_key(key) {
+                    self.skip(format!("{key} of the agent {name}"), why);
+                }
+            }
+        }
         self.warn_of_data(path, text);
         self.agents.push(Agent {
             name,
             path: path.to_owned(),
             description,
+            for_copilot,
         });
     }
 
@@ -512,6 +555,12 @@ pub(super) fn read(
         }
     }
     let claude_manifest = claude::manifest(root)?;
+    // Where a package has both, the parts are the same and Claude Code's rules are known better.
+    if claude_manifest.is_none()
+        && let Some((place, manifest)) = copilot::manifest(root)?
+    {
+        return copilot::read(root, place, manifest, fallback, entry);
+    }
     if let Some(problem) = &passed_over
         && claude_manifest.is_none()
         && entry.is_none()
