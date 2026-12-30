@@ -11,26 +11,37 @@ the site until `main` names the new commit.
 
 ## Files
 
+There is one folder for each section of the docs, with the name it has in
+`docs/content/latest/`:
+
+| Folder | Section |
+|---|---|
+| `start/` | Getting Started |
+| `use/` | Use Servo |
+| `customize/` | Customize Servo |
+
+A video has the name of its page, so the one for `start/install.mdx` is `start/install`.
+
 Each video is two files, cut alike because the player changes between them with the
-site's theme: `<name>-light.mp4` and `<name>-dark.mp4`. The posters and captions are on
-`main`, in `docs/public/videos/`.
+site's theme: `<folder>/<name>-light.mp4` and `<folder>/<name>-dark.mp4`. The posters and captions are on
+`main`, in the same folders under `docs/public/videos/`.
 
 ## Add or change a video
 
-1. Make both files 4:3, the shape of the player, and small. The first ones are 1600 by 1200. Git keeps every edition for good, and the docs refuse a file
-   over 2 MB:
+1. Make both files 4:3, the shape of the player, and small. The first ones are 1600 by
+   1200. Git keeps every edition for good, and the docs refuse a file over 2 MB:
 
    ```sh
    ffmpeg -i in.mp4 -c:v libx264 -preset veryslow -tune animation -crf 28 -g 300 -refs 4 -level 4.1 \
      -pix_fmt yuv420p -c:a aac -b:a 48k -ac 1 -movflags +faststart <name>-light.mp4
    ```
 
-2. Commit them to this branch and push it.
+2. Commit them to this branch, in the folder of their section, and push it.
 3. On a branch from `main`, put the posters (`<name>-light.webp`, `<name>-dark.webp`) and
-   the captions (`<name>.vtt`) in `docs/public/videos/`, and show the video on its page:
+   the captions (`<name>.vtt`) in `docs/public/videos/<folder>/`, and show the video on its page:
 
    ```mdx
-   <Video name="install" title="Installing Servo" length="0:38" />
+   <Video name="start/install" title="Installing Servo" length="0:38" />
    ```
 
 4. In `docs/`, run `npm run videos:pin`. It writes the newest commit of this branch and the
