@@ -12,6 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-27
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0158](0158-a-note-is-followed-and-permits-nothing.md)
 
 ## Context
 

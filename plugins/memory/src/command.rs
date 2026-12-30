@@ -18,9 +18,10 @@ use crate::{Memory, branch, choose, day, pages};
 
 pub(crate) const NAME: &str = "memory";
 
-const SUMMARY: &str = "Use when you learn something that a later session would need, or when a \
-note in the memory list bears on the task: save, read, search, and remove notes that outlast \
-this session.";
+const SUMMARY: &str = "Use when the user tells you something that will still hold next time, even \
+in passing, such as a fact, a preference, or a decision, when you find out something that a \
+later session would need, or when a note in the memory list bears on the task: save, read, \
+search, and remove notes that outlast this session.";
 
 /// The most notes that a search prints.
 const MOST_FOUND: usize = 20;

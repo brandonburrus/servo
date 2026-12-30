@@ -4,7 +4,7 @@
 //! each, and the owner looks through them in `/memory`. They are files in the Servo home,
 //! never in the project, and no sandboxed command can open them.
 //!
-//! A note has no authority. It reaches the model in the role of what nobody vouches for, and
+//! A note permits nothing. It reaches the model in the role of what nobody vouches for, and
 //! only the model's own command line can write one, in a turn that the owner started.
 
 use std::sync::Arc;
