@@ -3014,6 +3014,36 @@ fn marked(messages: Vec<Message>) -> ModelRequest {
     )
 }
 
+/// What sessions in other folders send as well ends at a marker of its own, and a
+/// request that names no such part is written as before.
+#[test]
+fn a_shared_part_of_the_system_prompt_has_a_marker_of_its_own() {
+    let mut req = marked(request().messages);
+    let whole = body(&req);
+    let text = req.system_prompt.clone();
+    req.shared_prompt = Some(4);
+    let split = body(&req);
+
+    let marker = json!({"type": "ephemeral"});
+    assert_eq!(
+        split["messages"][0]["content"],
+        json!([
+            {"type": "text", "text": text[..4], "cache_control": marker},
+            {"type": "text", "text": text[4..], "cache_control": marker},
+        ])
+    );
+    assert_eq!(whole["messages"][0]["content"][0]["text"], text);
+    assert_eq!(
+        whole["messages"][0]["content"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert!(split.to_string().matches("ephemeral").count() <= 4);
+
+    req.cache_markers = false;
+    let plain = body(&req);
+    assert_eq!(plain["messages"][0]["content"], text);
+}
+
 /// The wire indexes that carry a `cache_control` key, whatever the content form.
 fn breakpoints_in(body: &Value) -> Vec<usize> {
     let carries = |message: &Value| {

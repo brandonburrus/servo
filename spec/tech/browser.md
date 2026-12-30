@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 # Browser canvas
 
 **Status**: Approved by the owner on 2026-12-24, and that it is a part of the Mac app only on 2026-12-27. Built but for [what is left](#not-built-yet), and not released · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F164`, `F166`) · **Decisions**: [ADR-0086](../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [ADR-0087](../adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md), [ADR-0112](../adr/0112-the-browser-is-a-part-of-the-mac-app.md), [ADR-0156](../adr/0156-the-mac-app-has-one-crate-with-unsafe-code.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F164`, `F166`) · **Decisions**: [ADR-0086](../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [ADR-0087](../adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md), [ADR-0112](../adr/0112-the-browser-is-a-part-of-the-mac-app.md), [ADR-0157](../adr/0157-the-mac-app-has-one-crate-with-unsafe-code.md)
 
 The model changes a web page and cannot see what came of it. With this it opens the page, clicks
 through it, reads the errors, and the owner watches, or takes the mouse. It is a [canvas](canvases.md)

@@ -4652,6 +4652,21 @@ fn a_fork_is_refused_when_a_persons_command_lost_its_saved_output() {
     ));
 }
 
+/// However often a conversation is forked, each copy can say where it began.
+#[test]
+fn a_fork_of_a_fork_names_the_session_that_the_conversation_began_in() {
+    let (_home, store) = store();
+    let (source, _) = forkable(&store);
+    let fork = store.fork(&source, None).expect("a fork");
+    let second = store.fork(&fork.id, None).expect("a fork of it");
+    let third = store.fork(&second.id, None).expect("a fork of that");
+    assert_eq!(fork.from.first, None);
+    for of in [&fork, &second, &third] {
+        assert_eq!(of.from.began_in(), &source);
+    }
+    assert_eq!(third.from.session_id, second.id);
+}
+
 #[test]
 fn a_fork_is_listed_with_its_lineage_and_opens_on_its_own() {
     let (_home, store) = store();

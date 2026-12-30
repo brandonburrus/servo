@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0156: The Mac app has one crate with unsafe code"
+title: "ADR-0157: The Mac app has one crate with unsafe code"
 description: Chromium needs an application object of a class of its own, which Rust can define only with unsafe code. A small unpublished crate under app/ holds that and nothing else.
 tags: [spec, adr, desktop, browser, security]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 ---
 
-# ADR-0156: The Mac app has one crate with unsafe code
+# ADR-0157: The Mac app has one crate with unsafe code
 
 **Status**: Accepted
 **Date**: 2026-12-30

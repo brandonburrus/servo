@@ -14,6 +14,10 @@ pub(super) fn encode_body(
     req: &ModelRequest,
 ) -> Result<WireRequest> {
     let (body, stream) = super::v1::body(model, extra_body, req)?;
+    write(body, stream, req)
+}
+
+pub(super) fn write(body: Value, stream: bool, req: &ModelRequest) -> Result<WireRequest> {
     wire(body, stream, req, &PLACES)
 }
 

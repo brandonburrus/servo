@@ -2827,6 +2827,12 @@ export interface EventModelRequest {
   /** The effort the request asked for, when one was in force. */
   reasoning_effort?: ReasoningEffort | null;
   req_id: ReqId;
+  /**
+   * How many bytes of the system prompt were marked to be cached on their
+   * own, since sessions in other folders send them too. Recorded only with
+   * `cache_markers`.
+   */
+  shared_prompt?: number | null;
   system_prompt_sha256: Sha256Hex;
   /**
    * A digest of the conversation as sent: the system prompt, the tools,
@@ -4044,6 +4050,8 @@ export type ForkedFiles =
  * gone still resumes.
  */
 export interface ForkedFrom {
+  /** The session the whole line of forks began with, when the source is a fork too. */
+  first?: SessionId | null;
   /** The `seq` of the last record copied from the source. */
   seq: number;
   /** The session the fork was copied from. */

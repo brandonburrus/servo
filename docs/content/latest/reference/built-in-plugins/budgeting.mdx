@@ -201,7 +201,7 @@ ones past its size.
 |---|---|---|
 | Fresh input | `input_tokens` less the cached and written tokens | Input rate. |
 | Cache reads | `usage.cached_tokens`, at most the input | Cache read rate, else the input rate. |
-| Cache writes | `usage.cache_write_tokens`, at most the input left after the reads | Cache write rate, else the input rate. Twice the input rate with `caching.ttl` `"1h"`, unless you state a write rate. |
+| Cache writes | `usage.cache_write_tokens`, at most the input left after the reads | Cache write rate, else the input rate. Twice the input rate for a write kept for an hour, unless you state a write rate. |
 | Output | `output_tokens` | Output rate. |
 
 The cached and written tokens are parts of `input_tokens`, not additions to it,

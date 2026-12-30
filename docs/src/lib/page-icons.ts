@@ -37,6 +37,7 @@ export const pageIcons: Record<string, IconName> = {
   'customize/hooks': 'square-arrow-right-exit',
   'customize/plugins': 'cpu',
   'customize/agent-plugins': 'toy-brick',
+  'customize/github': 'brand-github',
   'customize/secrets': 'key-round',
   'customize/themes': 'palette',
   'customize/keybinds': 'command',
