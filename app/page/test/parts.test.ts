@@ -430,6 +430,6 @@ test("what stands by itself begins with a capital, unless a name does", () => {
 test("a spinner says that a session or a program of it works, and never that something loads", () => {
   const folder = new URL("../src/ui/", import.meta.url);
   const files = readdirSync(folder).filter((it) => readFileSync(new URL(it, folder), "utf8").includes('of="SPIN"'));
-  // What loads has a shape of `Coming.tsx`. The checks of a pull request run on GitHub.
-  expect(files.sort()).toEqual(["JobList.tsx", "PageParts.tsx", "PullParts.tsx", "Pulls.tsx", "Rows.tsx", "Session.tsx", "Side.tsx", "Sidebar.tsx", "Terminal.tsx", "Web.tsx"]);
+  // What loads has a shape of `Coming.tsx`. The checks of a pull request run on GitHub, so their icon is still.
+  expect(files.sort()).toEqual(["JobList.tsx", "PageParts.tsx", "Pulls.tsx", "Rows.tsx", "Session.tsx", "Side.tsx", "Sidebar.tsx", "Terminal.tsx", "Web.tsx"]);
 });

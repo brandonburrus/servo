@@ -16,7 +16,7 @@ import { OpenLink, Rich } from "./Rich";
 /** What the pages of a pull request are made of. */
 
 const TONES: Record<Tone, [name: string, icon: ReactNode, color?: string]> = {
-  ok: ["Passed", <Icon of="CHECK" />, "var(--ok)"], bad: ["Failed", <Icon of="CROSS" />], live: ["Running", <Icon of="SPIN" />], wait: ["Waiting", <Ui of="clock" size={14} />, "var(--dim)"],
+  ok: ["Passed", <Icon of="CHECK" />, "var(--ok)"], bad: ["Failed", <Icon of="CROSS" />], live: ["Running", <Ui of="circle-play" size={14} />, "var(--need)"], wait: ["Waiting", <Ui of="clock" size={14} />, "var(--dim)"],
 };
 export function Stands({ is, name }: { is: Tone; name?: string }) {
   const [own, icon, color] = TONES[is];

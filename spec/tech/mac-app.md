@@ -345,7 +345,7 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 
 - **A spinner says that a session works**, or something that belongs to one, such as a job or a program in a terminal. What loads has a skeleton instead: gray bars in the shape of what comes,
   which fade a little in and out. It shows only after a quarter of a second, so what is there at once doesn't flash, and `Reduce motion` keeps it still. What is read again stays as it is
-  while the arrows of its button fade in and out, and a wait for somebody, such as GitHub's answer to a sign-in, is said in words that do. The checks of a pull request still have a spinner.
+  while the arrows of its button fade in and out, and a wait for somebody, such as GitHub's answer to a sign-in, is said in words that do. The checks of a pull request run on GitHub, so one that runs has a still icon.
 
 **While the app starts**, the window shows Servo's logo in dots with a little depth, as
 [the terminal draws it](../DESIGN.md): white, or in the text's color in light mode, fading to teal at the lower right.
