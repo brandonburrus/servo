@@ -6,7 +6,7 @@ use servo_agent_sdk::HostContext;
 use crate::command::{found_lines, search, whole};
 use crate::note::{By, Important, is_name};
 use crate::page::trouble;
-use crate::store::{Change, Entry, Scope, Store};
+use crate::store::{Entry, Scope, Store};
 
 /// One memory, as a listing has it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -111,7 +111,7 @@ impl Memories {
         };
         let seen = entry.note.digest();
         self.0
-            .change(&entry.key, &Change::Remove, Some(&seen))
+            .drop(&entry.key, &seen)
             .map_err(|problem| trouble(&problem))?;
         Ok(Some(Listed::from(entry)))
     }
@@ -121,7 +121,7 @@ impl Memories {
 mod tests {
     use super::*;
     use crate::note::Note;
-    use crate::store::Key;
+    use crate::store::{Change, Key};
 
     #[test]
     fn the_owner_reads_and_removes_memories_in_a_shell() {

@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use futures::StreamExt as _;
 use futures::stream::BoxStream;
+use serde_json::Value;
 use servo_agent_sdk::{
     CacheTtl, Error, FinishReason, Media, Message, ModelDelta, ModelRef, ModelRequest, Provider,
     ReplyEnd, ReqId, Result, SummarizerReply, SummarizerRequest, Usage, estimate_tokens,
@@ -151,7 +152,7 @@ async fn read(
 }
 
 /// A model that can be asked for a summary.
-type Served = (Arc<dyn Provider>, ModelChoice, ReasoningProfile);
+pub(crate) type Served = (Arc<dyn Provider>, ModelChoice, ReasoningProfile);
 
 /// Ask the summarizer role what `request` says, and record what it used with `meter`.
 /// One that cannot be reached is replaced by the first of its backups that can be, as
@@ -167,7 +168,7 @@ pub(crate) async fn ask_summarizer(
 ) -> Result<SummarizerReply> {
     let started = Instant::now();
     let main = summarizer.providers.resolve_summarizer()?;
-    let asked = ask(&main, summarizer.retry, redaction, meter, &request).await;
+    let asked = ask(&main, summarizer.retry, redaction, meter, (&request).into()).await;
     let (said, choice) = match asked {
         Ok(said) => (said, main.1),
         Err(error) if error.is_retryable() => {
@@ -178,7 +179,7 @@ pub(crate) async fn ask_summarizer(
                 let reply = async {
                     let served = served?;
                     fits(&served, meter, &request)?;
-                    let said = ask(&served, policy, redaction, meter, &request).await?;
+                    let said = ask(&served, policy, redaction, meter, (&request).into()).await?;
                     Ok::<_, Error>((said, served.1))
                 };
                 match reply.await {
@@ -201,19 +202,7 @@ pub(crate) async fn ask_summarizer(
         Err(error) => return Err(error),
     };
 
-    let end = if said.declined() {
-        ReplyEnd::Refused
-    } else if said.finish.as_ref().is_some_and(FinishReason::is_length) {
-        ReplyEnd::Truncated
-    } else if said
-        .finish
-        .as_ref()
-        .is_some_and(|finish| finish.as_str() == FinishReason::ERROR)
-    {
-        ReplyEnd::Interrupted
-    } else {
-        ReplyEnd::Complete
-    };
+    let end = end_of(&said);
     let account = Account {
         meter,
         purpose: &request.purpose,
@@ -221,6 +210,44 @@ pub(crate) async fn ask_summarizer(
     };
     account.answered(&said, started);
     Ok(SummarizerReply::new(said.text, end, said.usage))
+}
+
+/// Why the reply `said` ended.
+pub(crate) fn end_of(said: &Said) -> ReplyEnd {
+    let finish = said.finish.as_ref();
+    if said.declined() {
+        ReplyEnd::Refused
+    } else if finish.is_some_and(FinishReason::is_length) {
+        ReplyEnd::Truncated
+    } else if finish.is_some_and(|finish| finish.as_str() == FinishReason::ERROR) {
+        ReplyEnd::Interrupted
+    } else {
+        ReplyEnd::Complete
+    }
+}
+
+/// What one model is asked, with no tool.
+#[derive(Clone)]
+pub(crate) struct Wanted<'a> {
+    pub(crate) instructions: &'a str,
+    pub(crate) input: &'a str,
+    pub(crate) purpose: &'a str,
+    /// The `response_format`, when the answer is no prose.
+    pub(crate) format: Option<Value>,
+    /// The most tokens of the answer, when that is less than the model may give.
+    pub(crate) most_output: Option<u64>,
+}
+
+impl<'a> From<&'a SummarizerRequest> for Wanted<'a> {
+    fn from(request: &'a SummarizerRequest) -> Self {
+        Self {
+            instructions: &request.instructions,
+            input: &request.input,
+            purpose: &request.purpose,
+            format: None,
+            most_output: None,
+        }
+    }
 }
 
 /// Refuse a backup that could not read `request`, or whose cost nobody could count.
@@ -236,24 +263,25 @@ fn fits((_, choice, profile): &Served, meter: &Meter, request: &SummarizerReques
 }
 
 /// Ask one model, as often as `policy` lets it fail.
-async fn ask(
+pub(crate) async fn ask(
     (provider, choice, profile): &Served,
     policy: RetryPolicy,
     redaction: &RedactionBoundary,
     meter: &Meter,
-    request: &SummarizerRequest,
+    request: Wanted<'_>,
 ) -> Result<Said> {
     let mut params = profile.request.clone();
     // Those the endpoint's `extra_body` sets are left out where the provider is
     // resolved.
     params.remove("tool_choice");
     params.remove("parallel_tool_calls");
-    // The answer is prose, whatever format the endpoint's `extra_body` asks for on
-    // every request: a `null` is what keeps the encoder from merging one in.
-    params.insert("response_format".to_owned(), serde_json::Value::Null);
+    // Whatever format the endpoint's `extra_body` asks for on every request: for prose a
+    // `null` is what keeps the encoder from merging one in.
+    let format = request.format.unwrap_or(Value::Null);
+    params.insert("response_format".to_owned(), format);
     let mut wanted = ModelRequest::new(
-        request.instructions.clone(),
-        vec![Message::user(request.input.clone())],
+        request.instructions.to_owned(),
+        vec![Message::user(request.input)],
         Vec::new(),
         params,
         profile.default.clone(),
@@ -262,11 +290,15 @@ async fn ask(
         Media::default(),
     );
     wanted.dialect = profile.dialect;
-    wanted.max_output_tokens = profile.max_output_tokens;
+    // One that is never told a limit takes what the model gives.
+    wanted.max_output_tokens = match (profile.max_output_tokens, request.most_output) {
+        (Some(most), Some(wanted)) => Some(most.min(wanted)),
+        (most, _) => most,
+    };
 
     let account = Account {
         meter,
-        purpose: &request.purpose,
+        purpose: request.purpose,
         choice,
     };
     // Never cancelled: whoever stops waiting drops this future, which drops the
@@ -293,4 +325,4 @@ async fn ask(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -109,6 +109,8 @@ mod manager;
 #[cfg(feature = "plugin")]
 mod manifest;
 #[cfg(feature = "plugin")]
+mod memory_store;
+#[cfg(feature = "plugin")]
 mod mention;
 #[cfg(feature = "plugin")]
 mod name_source;
@@ -121,9 +123,13 @@ mod opening_text;
 #[cfg(feature = "plugin")]
 mod outside;
 #[cfg(feature = "plugin")]
+mod own_model;
+#[cfg(feature = "plugin")]
 pub mod packages;
 #[cfg(feature = "plugin")]
 mod page_actions;
+#[cfg(feature = "plugin")]
+mod past;
 #[cfg(feature = "plugin")]
 pub mod paths;
 #[cfg(feature = "plugin")]
@@ -350,6 +356,11 @@ pub use manifest::{
     PluginPriority, negotiate_api_version,
 };
 #[cfg(feature = "plugin")]
+pub use memory_store::{
+    KeptMemory, Memories, MemoryBy, MemoryChange, MemoryEdit, MemoryHandle, MemoryMade,
+    MemoryProblem, MemoryStore, MemoryWhat,
+};
+#[cfg(feature = "plugin")]
 pub use mention::{MentionedFile, excerpt_block, mention_block, reference_block, split_mentions};
 #[cfg(feature = "plugin")]
 pub use name_source::{LineName, NameNote, NameSign, NameSource, NamedLine, Reference};
@@ -364,12 +375,16 @@ pub use opening_text::OpeningText;
 #[cfg(feature = "plugin")]
 pub use outside::OutsideSandbox;
 #[cfg(feature = "plugin")]
+pub use own_model::{OwnChoice, OwnModel, OwnReply, OwnRequest};
+#[cfg(feature = "plugin")]
 pub use page_actions::{
     FormField, FormItem, FormLevel, FormSwitch, OpenPage, PageAct, PageAction, PageAnswer,
     PageChoice, PageCode, PageField, PageFilled, PageForm, PageKey, PagePreview, PageQuestion,
 };
 #[cfg(feature = "palette")]
 pub use palette::Palette;
+#[cfg(feature = "plugin")]
+pub use past::{PastCommand, PastPart, PastSession, PastSessions, PastText, PastWhat, PastWords};
 #[cfg(feature = "plugin")]
 pub use paths::{
     AUTOMATIONS_CHECKS, AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, BROWSER_DIR, CACHE_DIR, CHATS_DIR,

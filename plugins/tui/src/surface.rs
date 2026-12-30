@@ -817,6 +817,9 @@ impl Shared {
         if typed {
             self.frames().input();
         }
+        if let Some(breaks) = crate::pace::writes(&event) {
+            self.app().keyed_now(breaks);
+        }
         Some(event)
     }
 

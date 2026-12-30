@@ -3941,6 +3941,7 @@ dependencies = [
  "servo-agent-plugin-jobs",
  "servo-agent-plugin-mcp",
  "servo-agent-plugin-memory",
+ "servo-agent-plugin-reflection",
  "servo-agent-plugin-reviewer",
  "servo-agent-plugin-sandbox",
  "servo-agent-plugin-search",
@@ -4310,6 +4311,17 @@ dependencies = [
 [[package]]
 name = "servo-agent-plugin-reflection"
 version = "0.27.0"
+dependencies = [
+ "async-trait",
+ "jiff 1.1.1",
+ "nix 0.32.0",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "tempfile",
+ "tokio",
+]
 
 [[package]]
 name = "servo-agent-plugin-reviewer"

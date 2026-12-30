@@ -2596,6 +2596,12 @@ export interface EventSessionReadOnly {
 export interface EventUserMessage {
   type: "user.message";
   content: ContentPart[];
+  /**
+   * Which bytes of `typed`, or of the text when that is absent, came from the owner's
+   * keyboard or from Servo's own voice input. Absent for a message of a program and in
+   * a log from before this was kept, and then nothing says that the words are theirs.
+   */
+  keyed?: Range_of_uint[];
   msg_id: MsgId;
   /**
    * What the message was queued as, when `message.queued` recorded it. It is no
@@ -2657,6 +2663,8 @@ export interface EventMessageQueued {
   from?: string | null;
   /** It went ahead of the turns that waited, rather than behind them. */
   front?: boolean;
+  /** What came from the keyboard, as in `user.message`. */
+  keyed?: Range_of_uint[];
   queue_id: QueueId;
   /**
    * The turn that was to read it, when its sender chose the `queue_id`. A sender that
@@ -3268,6 +3276,8 @@ export interface EventPermissionResolved {
   type: "permission.resolved";
   answer: PermissionDecision;
   by: ApprovalBy;
+  /** Which bytes of `reason` came from the owner's keyboard, as in `user.message`. */
+  keyed?: Range_of_uint[];
   permission_id: PermissionId;
   /** Why it was refused, in the words of whoever refused it. */
   reason?: string | null;
@@ -6342,6 +6352,11 @@ export type PermissionAccess =
 /** Do not run it, and tell the model why when there is a reason. */
 export interface PermissionAnswerDeny {
   deny: {
+    /**
+     * Which bytes of `reason` came from the owner's keyboard: see
+     * `Input::keyed`.
+     */
+    keyed?: Range_of_uint[];
     reason?: string | null;
   };
 }
@@ -8457,6 +8472,11 @@ export interface SendInput {
    */
   front?: boolean;
   /**
+   * Which bytes of what the person typed came from their keyboard: see
+   * `Input::keyed`. A client that cannot tell sends none.
+   */
+  keyed?: Range_of_uint[];
+  /**
    * A name of the client's own for this message: see
    * `Input::send_id`. A client that heard no answer sends the
    * same message again with the same name, and it is sent once.
@@ -9312,6 +9332,8 @@ export interface SteerInput {
   expand?: Range_of_uint[];
   /** As for `SendInput::from`. */
   from?: string | null;
+  /** As for `SendInput::keyed`. */
+  keyed?: Range_of_uint[];
   /** As for `SendInput::send_id`. */
   send_id?: QueueId | null;
   text: string;
@@ -9584,6 +9606,8 @@ export interface Taken {
   excerpts?: Excerpt[];
   /** Where in `text` its names are, as they were sent. */
   expand?: Range_of_uint[];
+  /** What of it came from the keyboard, as it was sent. */
+  keyed?: Range_of_uint[];
   text: string;
 }
 

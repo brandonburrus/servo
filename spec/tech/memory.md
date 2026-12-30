@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Memory
 
-**Status**: Built, without the parts that wait for [reflection](reflection.md) · **Owner**: @brandonburrus
+**Status**: Built, without the points and the mark that wait for a later part of [reflection](reflection.md) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F131`) · **Decisions**: [ADR-0123](../adr/0123-memory-is-the-owners-and-the-model-keeps-it.md)
 
 A memory is one short note that a later session is better off knowing, such as the port that staging listens on. The model keeps its
@@ -119,6 +119,7 @@ A run that a stranger can start could otherwise be asked to list the owner's not
     used.json               # when each note was last read and listed, those of everywhere/
                             # included, and with reflection which sessions needed it
     changes.jsonl           # what each change replaced
+    declined.jsonl          # what the owner undid, declined, or removed
     waiting/                # with memory.approve: what waits for the owner
 ```
 
@@ -213,13 +214,13 @@ cannot show that it is needed. What fits in no group's room is left out, the las
 
 The points, the 60 days, and the two shares of the room are first guesses, to be set with real sessions.
 
-Points, marks of reflection, and the reasons that speak of them wait for [reflection](reflection.md). Until then rows are listed by when they were read or changed.
+Points, marks of reflection, and the reasons that speak of them wait for a later part of [reflection](reflection.md). Until then rows are listed by when they were read or changed.
 
 ## Configuration
 
 ```jsonc
 "memory": {
-  "approve": "none"   // or "model"; "reflection" and "both" come with reflection
+  "approve": "none"   // or "model", "reflection", "both"
 }
 ```
 
@@ -338,8 +339,15 @@ from a `bash` call, where `memory` is.
 | A page that opens a text of several lines in the editor, and an action that waits until its end was on screen | `PageField::lines` and `PageAction::read_first` |
 | What a `memory` call did, in the log | An annotation on `tool.finished`, read with `memory_touches` |
 
-Planned with [reflection](reflection.md): `MemoryStore` in the SDK, to list, read, write, mark, and remove, with who did it, and what a session needed. It tells reflection when the owner undid,
-declined, or removed a note. The `memory` plugin registers it, commands and pages reach it through the session, and it is absent when the plugin is off. It is no wall between built-in plugins.
+**`MemoryStore` in the SDK lets another plugin read and change notes.** The `memory` plugin registers it with `Registry::memory_store`, and others find it through `HostContext::memories`, which is empty when the plugin is off.
+It is no wall between built-in plugins.
+
+- **`read`** gives the notes, the changes that wait, and what the owner declined.
+- **`edit`** makes one change with `by: reflection`, or has it wait, and names the session that it rests on. It refuses a note that is the owner's, one that changed since it was read, one that the owner declined, and an eleventh that would wait.
+- **`undo`** takes back the last change to a note, when that was reflection's.
+- **What the owner undid, declined, or removed is in `declined.jsonl`** next to `changes.jsonl`, and is kept for good. The same words for the same change are refused.
+
+Planned with a later part of [reflection](reflection.md): the mark, and what a session needed.
 
 ## Out of scope
 

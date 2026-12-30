@@ -640,6 +640,10 @@ pub struct SendInput {
     /// none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expand: Vec<Range<usize>>,
+    /// Which bytes of what the person typed came from their keyboard: see
+    /// [`Input::keyed`](crate::Input::keyed). A client that cannot tell sends none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keyed: Vec<Range<usize>>,
     /// Lines of files that the person selected: see
     /// [`Input::excerpts`](crate::Input::excerpts). An agent takes none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -681,6 +685,7 @@ impl SendInput {
             text: text.into(),
             attachments: Vec::new(),
             expand: Vec::new(),
+            keyed: Vec::new(),
             excerpts: Vec::new(),
             front: false,
             from: None,
@@ -694,6 +699,7 @@ impl SendInput {
     with_fields!(
         with_attachments => attachments: Vec<AttachmentId>,
         with_expand => expand: Vec<Range<usize>>,
+        with_keyed => keyed: Vec<Range<usize>>,
         with_excerpts => excerpts: Vec<Excerpt>,
         with_front => front: bool,
         with_from => from: Option<String>,
@@ -790,6 +796,9 @@ pub struct SteerInput {
     /// As for [`SendInput::expand`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expand: Vec<Range<usize>>,
+    /// As for [`SendInput::keyed`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keyed: Vec<Range<usize>>,
     /// As for [`SendInput::excerpts`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excerpts: Vec<Excerpt>,
@@ -815,6 +824,7 @@ impl SteerInput {
             text: text.into(),
             attachments: Vec::new(),
             expand: Vec::new(),
+            keyed: Vec::new(),
             excerpts: Vec::new(),
             from: None,
             typed: None,
@@ -826,6 +836,7 @@ impl SteerInput {
     with_fields!(
         with_attachments => attachments: Vec<AttachmentId>,
         with_expand => expand: Vec<Range<usize>>,
+        with_keyed => keyed: Vec<Range<usize>>,
         with_excerpts => excerpts: Vec<Excerpt>,
         with_from => from: Option<String>,
         with_typed => typed: Option<String>,
@@ -889,6 +900,9 @@ pub struct Taken {
     /// Where in `text` its names are, as they were sent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expand: Vec<Range<usize>>,
+    /// What of it came from the keyboard, as it was sent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keyed: Vec<Range<usize>>,
     /// The lines of files that went with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excerpts: Vec<Excerpt>,
@@ -904,6 +918,7 @@ impl Taken {
             text: text.into(),
             attachments,
             expand: Vec::new(),
+            keyed: Vec::new(),
             excerpts: Vec::new(),
             beside: Vec::new(),
         }
@@ -911,6 +926,7 @@ impl Taken {
 
     with_fields!(
         with_expand => expand: Vec<Range<usize>>,
+        with_keyed => keyed: Vec<Range<usize>>,
         with_excerpts => excerpts: Vec<Excerpt>,
         with_beside => beside: Vec<OutsideText>,
     );

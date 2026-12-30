@@ -427,8 +427,12 @@ impl Attended<'_> {
             Outgoing::Turns { turns, line } => {
                 // Only one has a place: each goes ahead of the one before it.
                 let front = std::mem::take(&mut self.shared.app().front) && turns.len() == 1;
+                let keyed = self.shared.app().keyed(&line);
                 for turn in turns {
-                    let input = Input::new(turn).with_front(front).typed_as(&*line);
+                    let input = Input::new(turn)
+                        .with_front(front)
+                        .typed_as(&*line)
+                        .with_keyed(keyed.clone());
                     let ticket = self.shared.app().sent_by_command(&line, &input);
                     if !self.starts(ticket, input) {
                         break;
