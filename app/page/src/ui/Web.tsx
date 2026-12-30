@@ -6,7 +6,7 @@ import type { Host } from "../model/host";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import type icons from "../design/ui.json";
-import { MarkList, Marking, Tools, countOf } from "./Annotate";
+import { MarkList, Marking, Picture, Tools, countOf } from "./Annotate";
 import { Icon, Ui } from "./icons";
 import { zoomAt } from "./zoom";
 import { MenuItem, useMenuKeys } from "./RowMenu";
@@ -169,7 +169,7 @@ function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | nu
 /** The place of the page. Its view lies over the app, so it goes away while something else is to be seen there. */
 function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser: Browser; leaf: Leaf | null; isInView: boolean; tool: Tool | null }) {
   const own = useRef<HTMLDivElement>(null);
-  const [picture, setPicture] = useState<string | null>(null);
+  const [picture, setPicture] = useState<ImageBitmap | null>(null);
   const hasPage = !!leaf?.view && !!leaf.address && !leaf.hasCrashed && !leaf.problem;
   const view = leaf?.view ?? null;
   // While the owner marks something, a picture of the page is here and the page is drawn where nobody sees it.
@@ -196,7 +196,7 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
       if (covers && !isCovered && leaf.tab) {
         isHeld = true;
         hold = window.setTimeout(lets, PICTURE_WITHIN);
-        void leaf.tab.picture().then((it) => isCovered && setPicture(it), () => {}).then(() => isHeld && lets());
+        void leaf.tab.picture().then(createImageBitmap).then((it) => (isCovered ? setPicture(it) : it.close()), () => {}).then(() => isHeld && lets());
       }
       if (!covers && isCovered) setPicture(null);
       isCovered = covers;
@@ -238,7 +238,7 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
   return (
     <div ref={own} className="scroll wscr">
       {hasPage && tool && isInView ? <Marking key={leaf!.id} at={at} browser={browser} leaf={leaf!} tool={tool} isReady={() => setAway(true)} />
-      : hasPage ? picture && <img src={picture} alt="" />
+      : hasPage ? picture && <Picture of={picture} />
       : leaf?.hasCrashed ? <Says text="This page crashed" act="Load it again" press={() => void browser.steps("reload")} />
       : leaf?.problem ? <Says text={spelled(leaf.problem)} {...(leaf.address ? { act: "Try again", press: () => void browser.goes(leaf.address) } : {})} />
       : leaf?.was ? <Says text={`${spelled(leaf.was)} was closed when Servo started again`} act="Open it again" press={() => void browser.steps("reload")} />
