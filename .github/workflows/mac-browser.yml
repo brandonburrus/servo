@@ -1,0 +1,94 @@
+name: Mac app browser
+# Chromium inside of the Mac app, on a Mac: it starts, stays in its sandbox, and asks nobody for anything
+# that no page wanted. A new Chromium can bring a new service to switch off.
+on:
+  pull_request:
+    paths:
+      - app/shell/**
+      - app/page/src/ui/Web.tsx
+      - app/page/src/ui/Annotate.tsx
+      - app/page/src/ui/Panel.tsx
+      - app/page/src/host/tauri.ts
+      - scripts/app-chromium.py
+      - .github/workflows/mac-browser.yml
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mac-browser-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    name: Browser in the app
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      CEF_PATH: ${{ github.workspace }}/cef
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          cache-workspaces: app/shell
+      - name: Build it
+        run: |
+          command -v ninja || brew install --quiet ninja
+          mkdir -p app/page/dist && echo > app/page/dist/index.html
+          cargo build --manifest-path app/shell/Cargo.toml --release --locked --example browser --bin chromium-helper
+      - name: Put Chromium into an app
+        run: |
+          mkdir -p Try.app/Contents/MacOS
+          cp app/shell/target/release/examples/browser Try.app/Contents/MacOS/Try
+          python3 - <<'END'
+          import pathlib, plistlib
+          about = {"CFBundleName": "Try", "CFBundleIdentifier": "dev.getservo.try", "CFBundleExecutable": "Try",
+                   "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "0.0.0", "CFBundleVersion": "1",
+                   "LSMinimumSystemVersion": "26.0", "NSHighResolutionCapable": True}
+          pathlib.Path("Try.app/Contents/Info.plist").write_bytes(plistlib.dumps(about))
+          END
+          python3 scripts/app-chromium.py Try.app app/shell/target/release
+      - name: Hold it to what was promised
+        run: python3 app/shell/test/browser.py Try.app 300
+
+  # The app itself, as its owner builds and uses it. What its page may load and how it lies under and over
+  # Chromium's views shows only here.
+  app:
+    name: Browser in Servo.app
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+      # Nothing of the shell is kept from an earlier run, so this also shows that a first build works.
+      - name: Build it
+        run: |
+          command -v ninja || brew install --quiet ninja
+          npm ci --prefix app/page
+          npm --prefix app/page run build
+          cargo build -p servo-agent --locked
+          mkdir -p app/shell/helpers
+          cp target/debug/servo app/shell/helpers/servo
+          cd app/shell
+          ../page/node_modules/.bin/tauri build --bundles app -- --locked
+      - name: Put Chromium into it
+        run: python3 scripts/app-chromium.py app/shell/target/release/bundle/macos/Servo.app app/shell/target/release
+      - name: Use it
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --quiet pyobjc-framework-Quartz==13.1 pyobjc-framework-ApplicationServices==13.1 pillow==13.0.0
+          "$RUNNER_TEMP/python/bin/python" app/shell/test/app.py app/shell/target/release/bundle/macos/Servo.app

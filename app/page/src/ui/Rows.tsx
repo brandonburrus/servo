@@ -1,11 +1,19 @@
 import type * as Servo from "servo-protocol";
-import { type ReactNode, memo, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, memo, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { Attached } from "../model/attach";
 import type { Conversation } from "../model/conversation";
 import { type Remedy, remedyName } from "../model/failed";
-import { type Row, kindOf, opens, tookOf } from "../model/rows";
+import { namesOf } from "../model/names";
+import { type Pictures, urlOf } from "../model/pictures";
+import { FROM, readBeside, split, tagsIn } from "../model/browser/marks";
+import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
+import { endedAs, printed } from "../model/said";
 import { output, spelled } from "../model/seen";
 import { type Part, clock, ended, took } from "../model/words";
-import { Icon, WorkIcon } from "./icons";
+import { Picture, StoredPicture } from "./Attached";
+import { FullOutputDialog } from "./FullOutputDialog";
+import { Icon, Ui, WorkIcon } from "./icons";
 import { Grow, Pane, useCopy } from "./Parts";
 import { Rich } from "./Rich";
 
@@ -71,7 +79,7 @@ const isBad = (it: Servo.Block) =>
   (it.kind === "command" || it.kind === "shell") && (it.ran === "failed" || it.ran === "refused");
 
 /** What a block has more to show of. */
-function Inside({ block, level }: { block: Servo.Block; level: Servo.CommandLevel }): ReactNode {
+function Inside({ block, level, at }: { block: Servo.Block; level: Servo.CommandLevel; at: Conversation }): ReactNode {
   switch (block.kind) {
     case "thought": return <Thought text={block.markdown} isLive={block.state === "live"} />;
     case "agent":
@@ -79,7 +87,7 @@ function Inside({ block, level }: { block: Servo.Block; level: Servo.CommandLeve
     case "hook": return <div className="out">{spelled(output(block.message))}</div>;
     case "command":
     case "shell": {
-      const paper = <div className="out"><b>$ {spelled(block.command)}</b><Said it={block} /></div>;
+      const paper = <div className="out"><b>$ {spelled(block.command)}</b><Printed it={block} at={at} hasEnd /></div>;
       return level === "output"
         ? <div style={{ position: "relative" }}><Pane most={240} followsEnd>{paper}</Pane></div> : paper;
     }
@@ -95,18 +103,48 @@ const Thought = ({ text, isLive }: { text: string; isLive: boolean }) => (
   </div>
 );
 
-function Said({ it }: { it: Servo.CommandBlock }) {
-  const parts: string[] = [];
-  if (it.output?.binary) parts.push("It printed data that is not text");
-  else if (it.output) {
-    const start = it.output.start ? `${output(it.output.start)}\n\n…\n\n` : "";
-    parts.push((start + output(it.output.end)).replace(/^\n+|\n+$/g, ""));
-  }
-  if (it.problem) parts.push(it.problem.message);
-  if (it.exit_code) parts.push(`Exit code ${it.exit_code}`);
-  const said = parts.filter(Boolean).join("\n");
-  return said ? <span>{spelled(said)}</span> : null;
+/** What a command printed, with a way to all of it where the middle was left out. */
+function Printed({ it, at, hasEnd = false }: { it: Servo.CommandBlock; at: Conversation; hasEnd?: boolean }) {
+  const { start, end } = printed(it);
+  const last = hasEnd ? endedAs(it) : (it.problem?.message ?? "");
+  const isCut = !!it.output?.more || !!start;
+  return (
+    <>
+      {start && <span>{spelled(start)}</span>}
+      {isCut && <LeftOut it={it} at={at} shown={start} />}
+      {end && <span>{spelled(end)}</span>}
+      {last && <span>{spelled(last)}</span>}
+    </>
+  );
 }
+
+function LeftOut({ it, at, shown }: { it: Servo.CommandBlock; at: Conversation; shown: string }) {
+  const [isOpen, setOpen] = useState(false);
+  const saved = it.output?.saved;
+  const lines = it.output?.lines;
+  if (saved == null) return <span aria-label="Some lines are left out">⋯</span>;
+  return (
+    <>
+      <button type="button" className="lout" onClick={() => setOpen(true)}>
+        <span>{lines ? `Show all ${lines.toLocaleString("en-US")} lines` : "Show all of it"}</span>
+      </button>
+      {isOpen && <AllOf it={it} at={at} saved={saved} skipped={shown ? shown.split("\n").length : 0} close={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function AllOf({ it, at, saved, skipped, close }: { it: Servo.CommandBlock; at: Conversation; saved: number; skipped: number; close: () => void }) {
+  const from = useMemo(() => at.outputOf(saved), [at, saved]);
+  const win = document.querySelector(".win");
+  const facts = [failedAs(it), it.took_ms != null ? took(it.took_ms) : null].filter((one) => one !== null);
+  // A dot would end the title.
+  const title = spelled(it.description || it.command.split("\n")[0]!).replace(/ · /g, ", ");
+  return win && createPortal(<FullOutputDialog title={title} facts={facts} from={from} skipped={skipped} close={close} />, win);
+}
+
+const failedAs = (it: Servo.CommandBlock) =>
+  it.timed_out ? "Took too long" : it.signal ? `Signal ${it.signal}` : it.exit_code ? `Exit code ${it.exit_code}`
+  : it.ran === "failed" || it.ran === "refused" ? "Failed" : null;
 
 const firstLine = (it: Servo.Block) =>
   it.kind === "command" || it.kind === "shell" ? spelled(it.command.trim().split("\n")[0]!) : null;
@@ -127,7 +165,7 @@ function FoldRow({ row, inside, at }: { row: Folded; inside: Blocked[]; at: Conv
             const kind = kindOf(block);
             // The thought is what the owner opened the line for.
             if (block.kind === "thought" && block.markdown.trim()) {
-              return <div key={it.id} className="kid"><WorkIcon kind="thought" /><Thought text={block.markdown} isLive={false} /></div>;
+              return <div key={it.id} className="kid" data-b={block.order}><WorkIcon kind="thought" /><Thought text={block.markdown} isLive={false} /></div>;
             }
             const time = tookOf(block);
             const line = (
@@ -139,11 +177,11 @@ function FoldRow({ row, inside, at }: { row: Folded; inside: Blocked[]; at: Conv
             );
             const can = opens(block);
             return (
-              <div key={it.id} style={{ display: "flex", flexDirection: "column" }}>
+              <div key={it.id} data-b={block.order} style={{ display: "flex", flexDirection: "column" }}>
                 {can ? (
                   <button type="button" className="kidb" aria-expanded={it.isOpen} onClick={() => at.transcript.toggle(it.id)}>{line}</button>
                 ) : <div className="kidb">{line}</div>}
-                {can && <Grow show={it.isOpen}><div className="more" style={{ paddingTop: 6 }}><Inside block={block} level={level} /></div></Grow>}
+                {can && <Grow show={it.isOpen}><div className="more" style={{ paddingTop: 6 }}><Inside block={block} level={level} at={at} /></div></Grow>}
               </div>
             );
           })}
@@ -177,28 +215,57 @@ function Live({ row, at }: { row: Blocked; at: Conversation }) {
     </>
   );
   return (
-    <div className="in" style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+    <div className="in" data-b={block.order} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
       {opens(block) ? (
         <button type="button" className={`now ${isThought ? "thinks" : ""}`} aria-expanded={row.isOpen} onClick={() => at.transcript.toggle(row.id)} style={{ display: "flex" }}>{line}</button>
       ) : <div className={`now ${isThought ? "thinks" : ""}`}>{line}</div>}
       {command && !row.isOpen && level !== "description" && <code className="cmd cut">{command}</code>}
-      {opens(block) && <Grow show={row.isOpen}><div style={{ padding: "5px 0 0 24px" }}><Inside block={block} level={level} /></div></Grow>}
+      {opens(block) && <Grow show={row.isOpen}><div style={{ padding: "5px 0 0 24px" }}><Inside block={block} level={level} at={at} /></div></Grow>}
     </div>
   );
 }
 
-export function Message({ text, files }: { text: string; files: string[] }) {
-  const [isDone, copy] = useCopy(() => text);
+/** What the owner said. `sent` is on its way, and `block` is what Servo has of it. */
+export function Message({ text: whole, sent = [], block, order, pictures, undo, nameOf }: {
+  text: string; nameOf?: ((tag: string) => string | undefined) | undefined; order?: number; sent?: Attached[]; block?: Servo.UserBlock; pictures?: Pictures; undo?: (() => void) | undefined;
+}) {
+  const { text, notes } = useMemo(() => split(whole), [whole]);
+  const files = block?.attachments ?? [];
+  const images = files.filter((it) => it.media_type.startsWith("image/"));
+  const known = [
+    ...sent.map((it) => it.tag.replace(/^@"?|"?(:[\d-]+)?$/g, "")), ...files.flatMap((it) => it.name ?? []),
+    ...(block?.files ?? []).map((it) => it.path.replace(/^#/, "")),
+  ];
+  const names = [
+    ...namesOf(text).filter((it) => known.some((path) => path === it.path || path.endsWith(`/${it.path}`))).map((it) => ({ ...it, isMark: false })),
+    ...tagsIn(text).filter((it) => nameOf?.(it.tag)).map((it) => ({ ...it, path: it.tag, isMark: true })),
+  ].sort((a, b) => a.from - b.from);
+  // The text says the others.
+  const rest = files.filter((it) => !images.includes(it) && !names.some((name) => it.name === name.path || it.name?.endsWith(`/${name.path}`)));
+  const [isDone, copy] = useCopy(() => whole);
   return (
-    <div className="mew">
+    <div className="mew" data-b={order}>
       <span className="mact">
+        {undo && (
+          <button type="button" className="ib sm" data-tip="Undo from here" aria-label="Undo from here" title="Undo from here" onClick={undo}>
+            <Icon of="UNDO" />
+          </button>
+        )}
         <button type="button" className="ib sm" data-tip="Copy" aria-label="Copy the message" onClick={copy}>
           <Icon of={isDone ? "CHECK" : "COPY"} />
         </button>
       </span>
-      <div className="me">
-        {files.length > 0 && <span style={{ display: "block", fontSize: 13, lineHeight: "20px", color: "var(--dim)" }}>{files.join(", ")}</span>}
-        {spelled(text)}
+      <div className="mec">
+        {sent.filter((it) => it.is === "picture" && it.data).map((it) => <Picture key={it.tag} name={spelled(it.name)} url={urlOf(it)} />)}
+        {pictures && images.map((it, n) => <StoredPicture key={n} file={it} pictures={pictures} />)}
+        <div className="me">
+          {notes.map((it) => <span key={it.n} className="tagf"><span className="wnum">{it.n}</span><b>{spelled(nameOf?.(it.tag) ?? it.tag)}</b> {spelled(it.note)}</span>)}
+          {rest.map((it, n) => <span key={n} className="tagf"><b>{spelled(it.name ?? "File")}</b></span>)}
+          {names.map((it, n) => (
+            <Fragment key={n}>{spelled(text.slice(names[n - 1]?.to ?? 0, it.from))}<span className={it.isMark ? "at onpage" : "at"}>{spelled(text.slice(it.from, it.to))}</span></Fragment>
+          ))}
+          {spelled(text.slice(names.at(-1)?.to ?? 0))}
+        </div>
       </div>
     </div>
   );
@@ -219,8 +286,8 @@ function End({ it, cost, reply }: { it: Servo.TurnEndBlock; cost: string | null;
   );
 }
 
-const Note = ({ text, hint, isWarning = false }: { text: string; hint?: string | null | undefined; isWarning?: boolean }) => (
-  <div style={{ display: "flex", gap: 9, fontSize: 13, lineHeight: "20px", color: isWarning ? "var(--ink)" : "var(--dim)" }}>
+const Note = ({ text, hint, order, isWarning = false }: { text: string; hint?: string | null | undefined; order?: number; isWarning?: boolean }) => (
+  <div data-b={order} style={{ display: "flex", gap: 9, fontSize: 13, lineHeight: "20px", color: isWarning ? "var(--ink)" : "var(--dim)" }}>
     {isWarning && <i className="dot" style={{ marginTop: 6 }} />}
     {isWarning ? <Told text={text} hint={hint} /> : spelled(text)}
   </div>
@@ -235,66 +302,90 @@ export const Told = ({ text, hint, isError = false }: { text: string; hint?: str
   </span>
 );
 
+/** A command that the owner ran, with what it printed. */
+function Ran({ it, at, order, isLive, since }: { it: Servo.CommandBlock; at: Conversation; order: number; isLive: boolean; since: string | null | undefined }) {
+  const said = it.output?.end || it.output?.start || it.output?.binary || it.problem;
+  const [isDone, copy] = useCopy(() => output([it.output?.start, it.output?.end].filter(Boolean).join("\n\n…\n\n")));
+  const failed = failedAs(it);
+  return (
+    <section className="shl in" aria-label="A command you ran" data-b={order}>
+      <header>
+        <span style={{ display: "flex", color: "var(--c8)" }}><Ui of="terminal" size={15} /></span>
+        <code className="cut" title={spelled(it.command)}>{spelled(it.command)}</code>
+        {said && !isLive && (
+          <button type="button" className="ib sm cpy" aria-label="Copy the output" title="Copy the output" onClick={copy}><Icon of={isDone ? "CHECK" : "COPY"} /></button>
+        )}
+        {failed && !isLive && <span style={{ color: "var(--bad)" }}>{failed}</span>}
+        {isLive ? <><Icon of="SPIN" /><Clock since={since} /></> : it.took_ms != null && <span className="t">{took(it.took_ms)}</span>}
+      </header>
+      {said && <div style={{ position: "relative" }}><Pane most={240} isCommand followsEnd label="What it printed"><div className="shp"><Printed it={it} at={at} /></div></Pane></div>}
+    </section>
+  );
+}
+
 export const RowView = memo(
-  function RowView({ whole, at, cost, remedies, reply }: {
-    whole: Whole; at: Conversation; cost: string | null; remedies: Remedy[]; reply: () => string; level: string;
+  function RowView({ whole, at, cost, remedies, next, reply, canUndo }: {
+    /** Whether something ran after this message that can have changed files. */
+    canUndo: boolean; whole: Whole; at: Conversation; cost: string | null; remedies: Remedy[]; next: Remedy | null; reply: () => string; level: string;
   }): ReactNode {
     if ("inside" in whole) return <FoldRow row={whole.row} inside={whole.inside} at={at} />;
     const { row } = whole;
     const { block } = row;
     const isLive = block.state === "live";
     switch (block.kind) {
-      case "user": return <Message text={block.message} files={(block.attachments ?? []).map((it) => spelled(it.name ?? "Image"))} />;
+      case "user": return <Message text={typedIn(block.message)} nameOf={(tag) => at.markedAs(tag, row.order)} block={block} order={block.order} pictures={at.pictures} undo={canUndo ? () => at.openUndo(block.message) : undefined} />;
       case "reply":
         return (
           <>
-            {block.markdown && <Rich text={block.markdown} isLive={isLive} />}
+            {block.markdown && <Rich text={block.markdown} isLive={isLive} order={block.order} />}
             {block.cut && !isLive && <Note text={block.cut === "interrupted" ? "Stopped here" : `Cut short: ${block.cut}`} />}
           </>
         );
       case "turn_end": return <End it={block} cost={cost} reply={reply} />;
       case "failure":
         return (
-          <section className="fail" aria-label="The turn failed">
+          <section className="fail" aria-label="The turn failed" data-b={block.order}>
             <span className="fi"><Icon of="CROSS" /></span>
             <Told isError text={block.text} hint={block.hint} />
             {remedies.length > 0 && (
               <span className="fb">
-                {remedies.map((it) => <button key={it} type="button" className="ch sml" onClick={() => void at.take(it)}>{remedyName(it)}</button>)}
+                {remedies.map((it) => <button key={it} type="button" className={`ch ${it === next ? "go" : "sml"}`} style={it === next ? { height: 30 } : undefined} onClick={() => void at.take(it)}>{remedyName(it)}</button>)}
               </span>
             )}
           </section>
         );
-      case "warning": return <Note text={block.text} hint={block.hint} isWarning />;
+      case "warning": return <Note text={block.text} hint={block.hint} order={block.order} isWarning />;
+      case "shell": return <Ran it={block} at={at} order={block.order} isLive={isLive} since={block.at} />;
       case "thought":
       case "command":
-      case "shell":
       case "agent":
       case "hook":
       case "skill":
       case "question":
       case "outside": {
+        // What a page says about the annotations of the message before it, which that names already.
+        if (block.kind === "outside" && block.from === FROM && at.isBeside(row.order) && readBeside(block.message)) return null;
         if (isLive && !(block.kind === "command" && block.ran === "job")) return <Live row={row} at={at} />;
         const can = opens(block);
         const line = firstLine(block);
         const level = at.transcript.detail.commands;
         return (
-          <div style={{ display: "flex", flexDirection: "column" }}>
+          <div data-b={block.order} style={{ display: "flex", flexDirection: "column" }}>
             <Work
               parts={[{ kind: kindOf(block) ?? "agent", text: nameOf(block) }]} time={tookOf(block)}
               isOpen={can ? row.isOpen : null} isBad={isBad(block)} press={() => at.transcript.toggle(row.id)}
             />
             {line && !row.isOpen && !row.isFold && level !== "description" && <code className="cmd cut line1">{line}</code>}
-            {can && <Grow show={row.isOpen}><div style={{ padding: "8px 0 0 20px" }}><Inside block={block} level={level} /></div></Grow>}
+            {can && <Grow show={row.isOpen}><div style={{ padding: "8px 0 0 20px" }}><Inside block={block} level={level} at={at} /></div></Grow>}
           </div>
         );
       }
-      default: return <Note text={block.text} />;
+      default: return <Note text={block.text} order={block.order} />;
     }
   },
   (one, other) =>
-    one.cost === other.cost && one.level === other.level && one.at === other.at &&
-    one.remedies.join() === other.remedies.join() && one.whole.row === other.whole.row &&
+    one.canUndo === other.canUndo && one.cost === other.cost && one.level === other.level && one.at === other.at &&
+    one.remedies.join() === other.remedies.join() && one.next === other.next && one.whole.row === other.whole.row &&
     ("inside" in one.whole ? one.whole.inside : []).every((it, n) => it === ("inside" in other.whole ? other.whole.inside[n] : null)) &&
     ("inside" in one.whole ? one.whole.inside.length : 0) === ("inside" in other.whole ? other.whole.inside.length : 0),
 );

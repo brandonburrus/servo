@@ -204,7 +204,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 13,
+          "default": 14,
           "minimum": 0
         },
         "servo_version": {
@@ -634,6 +634,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/ContentPart"
+          }
+        },
+        "beside": {
+          "description": "What came with it and is not its sender's, redacted. Each is an\n`outside.message` once the message is read.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
           }
         },
         "excerpts": {
@@ -2563,7 +2570,7 @@
       "type": "object",
       "properties": {
         "port": {
-          "description": "Absent when every session grant was taken back.",
+          "description": "Absent, as `site` is then, when every session grant was taken back.",
           "type": [
             "integer",
             "null"
@@ -2571,6 +2578,12 @@
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0
+        },
+        "site": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "type": {
           "type": "string",
@@ -4066,8 +4079,12 @@
           "description": "Whether a change removed them, so that the file does not have them.",
           "type": "boolean"
         },
+        "part": {
+          "description": "Whether `text` is only a part of those lines, in the words that the person saw. A\nformatted file shows them without its marks.",
+          "type": "boolean"
+        },
         "path": {
-          "description": "The file, inside the folder the session works in.",
+          "description": "The file, inside the folder the session works in. Absolute for a text from outside of it\nthat the person gave whole.",
           "type": "string"
         },
         "text": {
@@ -4293,6 +4310,74 @@
             "ports",
             "command"
           ]
+        },
+        {
+          "description": "The model may read, click, and type on this site in the browser of an app.",
+          "type": "object",
+          "properties": {
+            "address": {
+              "description": "Where the model wants to go there.",
+              "type": "string"
+            },
+            "site": {
+              "description": "The host, with its port when that is not the usual one.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "site"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "address"
+          ]
+        },
+        {
+          "description": "The model may run this script in a page of this site.",
+          "type": "object",
+          "properties": {
+            "script": {
+              "type": "string"
+            },
+            "site": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "script"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "script"
+          ]
+        },
+        {
+          "description": "The model may give these files to a page of this site.",
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "site": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "upload"
+            }
+          },
+          "required": [
+            "type",
+            "site",
+            "files"
+          ]
         }
       ]
     },
@@ -4436,6 +4521,10 @@
         },
         "old": {
           "description": "Whether a change removed them.",
+          "type": "boolean"
+        },
+        "part": {
+          "description": "Whether the message carried only a part of them.",
           "type": "boolean"
         }
       },
@@ -4620,6 +4709,23 @@
         "plugin",
         "kind",
         "data"
+      ]
+    },
+    "OutsideText": {
+      "description": "Text that goes along with a message and is not its sender's: an issue, say, or what a\ncheck found.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "description": "Where it came from, as in [`Input::from`](crate::Input::from).",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "text"
       ]
     },
     "PermissionAccess": {

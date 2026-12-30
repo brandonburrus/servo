@@ -20,6 +20,8 @@ mod listen;
 mod profile;
 
 pub use ahead::follow_ahead;
+pub use broker::upstream::reserved_address;
+pub use listen::listening;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

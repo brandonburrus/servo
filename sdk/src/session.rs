@@ -537,6 +537,21 @@ pub trait SessionOps: SessionRef {
         ))
     }
 
+    /// Ask whether the model may do what `wants` says in the browser of an app: go to a site,
+    /// run a script, or give a page files.
+    ///
+    /// The configuration and the owner's earlier answers can settle it without a question.
+    async fn ask_browser(
+        &self,
+        _wants: crate::GrantRequest,
+        _call_id: Option<&crate::CallId>,
+        _cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<crate::BrowserAllowed> {
+        Err(crate::Error::Invalid(
+            "this session cannot use a browser".to_owned(),
+        ))
+    }
+
     /// Start a child, run its task, and hand back the handle that drives it.
     ///
     /// The child gets its own log directory, its own command socket, and a prompt
@@ -1332,8 +1347,9 @@ pub trait SessionDriver: SessionOps {
         ))
     }
 
-    /// How the file at index `file` of `set` differs, as it was when the set was made.
-    async fn file_changes(&self, _set: &ChangeSet, _file: usize) -> Result<FileDiff> {
+    /// How the file at index `file` of `set` differs, as it was when the set was made, with
+    /// up to `around` unchanged lines before and after each change.
+    async fn file_changes(&self, _set: &ChangeSet, _file: usize, _around: u32) -> Result<FileDiff> {
         Err(crate::Error::Other(
             "this session handle cannot compare files".to_owned(),
         ))

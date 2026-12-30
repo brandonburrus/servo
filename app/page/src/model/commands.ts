@@ -1,0 +1,171 @@
+import type * as Servo from "servo-protocol";
+import guides from "../design/guides.json";
+import ui from "../design/ui.json";
+import { type Asked, type Drawing, type Offer, type Source, fitting } from "./offers";
+import { capital, effortName } from "./words";
+
+const ICONS: Record<string, string> = { ...ui, ...guides };
+const drawing = (icon: string): Drawing => ({ path: ICONS[icon] ?? ui.slash, isSolid: icon === "brand-mcp" });
+
+interface Known {
+  name: string;
+  icon: string;
+  note: string;
+  keys?: string;
+}
+
+/** The commands in the app's own words, with the icon of their guide in the docs. */
+const KNOWN: [group: string, commands: Known[]][] = [
+  ["This session", [
+    { name: "new", icon: "plus", note: "Start a new session", keys: "⌘N" },
+    { name: "fork", icon: "git-fork", note: "Try another direction in a copy" },
+    { name: "rename", icon: "pencil", note: "Give this session a name" },
+    { name: "goal", icon: "goal", note: "Say what has to be true at the end" },
+    { name: "btw", icon: "messages-square", note: "Ask a side question" },
+    { name: "compact", icon: "arrows-to-axis-dashed-horizontal", note: "Summarize older work to make room" },
+    { name: "copy", icon: "copy", note: "Copy the last reply" },
+  ]],
+  ["Your files", [
+    { name: "diff", icon: "file-diff", note: "Show what changed" },
+    { name: "undo", icon: "undo-2", note: "Go back to before a change" },
+    { name: "branch", icon: "git-branch", note: "Switch to another branch" },
+    { name: "worktree", icon: "folder-git-2", note: "Look through worktrees, or make one" },
+    { name: "auto-merge", icon: "git-merge", note: "Take the pull request to a merge" },
+  ]],
+  ["The model", [
+    { name: "model", icon: "graph-star", note: "Choose the model" },
+    { name: "effort", icon: "signal-high", note: "Choose how hard it thinks" },
+    { name: "provider", icon: "route-arrow-right", note: "Set up or test a provider" },
+  ]],
+  ["What happened", [
+    { name: "cost", icon: "gauge", note: "See what this session cost" },
+    { name: "usage", icon: "chart-column", note: "Tokens and cost by model and day" },
+    { name: "jobs", icon: "monitor-cog", note: "Look through background jobs" },
+    { name: "agents", icon: "bot", note: "Watch the agents at work" },
+    { name: "workflows", icon: "workflow", note: "Look through workflows, or start one" },
+    { name: "inspect", icon: "list-tree", note: "Look through every step" },
+  ]],
+  ["Set up", [
+    { name: "memory", icon: "brain", note: "See what Servo remembers" },
+    { name: "permissions", icon: "check-check", note: "Change what may run" },
+    { name: "sandbox", icon: "scan-box", note: "See what commands can reach" },
+    { name: "mcp", icon: "brand-mcp", note: "MCP servers and what they offer" },
+    { name: "plugin", icon: "cpu", note: "Turn plugins on or off" },
+    { name: "automation", icon: "clock-fading", note: "Tasks that start by themselves" },
+    { name: "github", icon: "git-pull-request", note: "Sign in to GitHub, or out" },
+    { name: "config", icon: "settings", note: "Open the settings" },
+    { name: "storage", icon: "hard-drive", note: "See the disk space it takes" },
+    { name: "reload", icon: "refresh-cw", note: "Read settings and plugins again" },
+    { name: "changelog", icon: "sparkles", note: "See what is new in Servo" },
+  ]],
+];
+
+/** What the app has menus of its own for, or what only a terminal needs. */
+const HIDDEN = new Set(["sessions", "theme", "keybinds", "help", "detach", "quit", "voice", "update"]);
+
+/** The icon beside what a command says. */
+export const drawingOf = (name: string): Drawing =>
+  drawing(KNOWN.flatMap(([, all]) => all).find((it) => it.name === name)?.icon ?? "slash");
+
+/** Commands that need something after their name, so `Return` writes the name and does not run them. */
+const NEEDS = new Set(["rename", "btw", "effort"]);
+const takesWords = (it: Servo.SlashState) => it.kind != null || !!it.usage?.startsWith("<");
+
+/** Every command that can be run here, in the order that the list has them. */
+export function commandOffers(commands: Servo.SlashState[] | null, run: (name: string) => void): Offer[] {
+  const offer = (name: string, group: string, more: Partial<Offer>, waits: boolean): Offer => ({
+    id: name, name, group, drawing: drawing("slash"), put: `/${name} `, ...(waits ? {} : { act: () => run(name) }), ...more,
+  });
+  const has = commands && new Set(commands.map((it) => it.name));
+  const known = KNOWN.flatMap(([group, all]) =>
+    all.filter((it) => !has || has.has(it.name)).map((it) =>
+      offer(
+        it.name, group,
+        { drawing: drawing(it.icon), note: it.note, ...(it.keys ? { tags: [{ text: it.keys }] } : {}) },
+        NEEDS.has(it.name),
+      ),
+    ),
+  );
+  const names = new Set([...known.map((it) => it.name), ...HIDDEN]);
+  const others = (commands ?? []).filter((it) => !names.has(it.name));
+  const own = others.filter((it) => it.kind == null).map((it) => offer(it.name, "Others", { note: it.summary }, takesWords(it)));
+  const skills = others.filter((it) => it.kind != null).map((it) => {
+    const isPrompt = it.kind === "MCP prompt";
+    return offer(it.name, "Skills", {
+      drawing: drawing(isPrompt ? "brand-mcp" : "scroll-text"), note: it.summary,
+      // A prompt says which server has it.
+      tags: [{ text: isPrompt ? it.name.split(":")[0]! : it.kind! }],
+    }, true);
+  });
+  return [...known, ...own, ...skills];
+}
+
+/** The names of commands and skills, while a message begins with one. */
+export const commandsSource = (offers: () => Offer[], none = "No command is called that"): Source => ({
+  label: "Commands and skills",
+  nameWidth: 116,
+  asks(text, at) {
+    const typed = /^\/([\p{L}\p{N}\-_:]*)$/u.exec(text)?.[1];
+    return typed === undefined || at !== text.length ? null : { from: 0, to: at, typed };
+  },
+  find(asked, tell) {
+    const rows = fitting(offers(), asked.typed, (it) => it.name);
+    // Found by its name, a row stands where it fits best, so there are no groups.
+    tell({
+      rows: asked.typed ? rows.map(({ group: _, ...it }) => it) : rows, none,
+    });
+  },
+});
+
+const EFFORTS: Record<string, [icon: string, note: string]> = {
+  low: ["signal-low", "Quick answers"], medium: ["signal-medium", "Everyday work"], high: ["signal-high", "Hard problems"],
+  xhigh: ["signal", "Long and difficult work"], max: ["signal", "No limit on thinking"],
+};
+
+/** What can follow the name of a command. */
+export interface Values {
+  efforts(): { levels: string[]; current: string | null };
+  setEffort(level: string): void;
+  /** Ask Servo. It answers nothing when no session is open. */
+  complete(command: string, typed: string): Promise<Servo.Completions | null>;
+}
+
+export const valuesSource = (values: Values): Source => {
+  const parts = (text: string) => /^\/([\p{L}\p{N}\-_:]+) (.*)$/u.exec(text);
+  let text = "";
+  return {
+    label: "Values",
+    nameWidth: 116,
+    asks(now, at): Asked | null {
+      const found = parts(now);
+      if (!found || at !== now.length) return null;
+      text = now;
+      return { from: now.length - found[2]!.length, to: at, typed: found[2]! };
+    },
+    find(asked, tell) {
+      const command = parts(text)![1]!;
+      if (command === "effort" || command === "thinking") {
+        const { levels, current } = values.efforts();
+        const rows = levels.map((level): Offer => {
+          const [icon, note] = EFFORTS[level] ?? ["signal-medium", ""];
+          return {
+            id: level, name: effortName(level), drawing: drawing(icon), note, group: "How hard it thinks", put: level,
+            isCurrent: level === current, act: () => values.setEffort(level),
+            ...(level === current ? { tags: [{ text: "Current" }] } : {}),
+          };
+        });
+        return tell({ rows: fitting(rows, asked.typed, (it) => it.name), none: "No such effort", isAbsent: !levels.length });
+      }
+      void values.complete(command, asked.typed).then((found) => {
+        const rows = (found?.rows ?? []).filter((it) => it.value !== asked.typed.trim());
+        const own = drawingOf(command);
+        tell({
+          rows: rows.map((it) => ({
+            id: it.value, name: it.label || it.value, drawing: own, put: it.value, ...(it.detail ? { note: capital(it.detail) } : {}),
+          })),
+          none: "", isAbsent: !rows.length, isLoose: true,
+        });
+      });
+    },
+  };
+};

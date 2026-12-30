@@ -18,7 +18,6 @@ fn every_default_key_parses_and_is_written_in_its_own_spelling() {
             KeyAction::SessionsKeep,
             KeyAction::SessionsExport,
             KeyAction::SessionsArchive,
-            KeyAction::SessionsDelete,
         ]
         .contains(&def.action);
         // `Esc` closes an answer, and a second key for it is the person's to give.
@@ -579,7 +578,9 @@ fn a_letter_held_with_ctrl_is_another_key_in_the_list_of_sessions() {
         ('j', ctrl, None),
         ('/', none, Some(KeyAction::SessionsSearch)),
         ('/', KeyModifiers::SHIFT, Some(KeyAction::SessionsSearch)),
-        ('x', none, None),
+        ('x', none, Some(KeyAction::SessionsDelete)),
+        ('x', ctrl, Some(KeyAction::SessionsStop)),
+        ('z', none, None),
     ] {
         let key = press(KeyCode::Char(letter), held);
         assert_eq!(keys.sessions(&key), action, "{letter} {held:?}");

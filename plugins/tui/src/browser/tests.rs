@@ -1010,6 +1010,7 @@ impl BrowserSource for Lines {
         let diff = |hunks| PagePart::Diff {
             path: "src/lib.rs".to_owned(),
             diff: FileDiff::Hunks { hunks },
+            file: None,
         };
         vec![
             diff(vec![Hunk::new(7, 7, "fn total()", lines)]),

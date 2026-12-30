@@ -302,4 +302,18 @@ pub trait ChildHandle: Send + Sync {
             "this agent's conversation cannot be read as blocks".to_owned(),
         ))
     }
+
+    /// What one of its commands printed, as
+    /// [`read_output`](crate::SessionDriver::read_output) gives it, whether or not its session
+    /// is open.
+    async fn read_output(
+        &self,
+        _seq: u64,
+        _offset: u64,
+        _limit: Option<usize>,
+    ) -> Result<crate::protocol::connection::OutputPart> {
+        Err(crate::Error::Invalid(
+            "this agent's saved output cannot be read".to_owned(),
+        ))
+    }
 }

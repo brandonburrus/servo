@@ -701,6 +701,19 @@ const APP: Node = Node::Object(&[
     ),
 ]);
 
+const BROWSER: Node = Node::Object(&[entry(
+    "sites",
+    NarrowOnly,
+    Reload,
+    doc(
+        Unset,
+        "Sites that the model may open in the browser of the Mac app without asking, and sites \
+         that it may never open, such as `{\"*.example.com\": \"allow\", \"ads.example\": \
+         \"deny\"}`. A project file may only deny.",
+    ),
+    Node::Map(&Node::OneOf(&["allow", "deny"])),
+)]);
+
 const TUI: Node = Node::Object(&[
     entry(
         "bash_verbosity",
@@ -1834,6 +1847,16 @@ const ROOTS: &[Entry] = &[
         Reload,
         doc(Unset, "What the conversations of the Mac app show."),
         APP,
+    ),
+    entry(
+        "browser",
+        Project,
+        Reload,
+        doc(
+            Unset,
+            "What the model may open in the browser of the Mac app.",
+        ),
+        BROWSER,
     ),
     // Open by design: `experimental.rs` applies what this build takes of it.
     entry(

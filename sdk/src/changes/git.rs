@@ -98,7 +98,8 @@ pub fn files<E>(
     Ok(files)
 }
 
-/// How `file`, one that [`files`] listed, differs.
+/// How `file`, one that [`files`] listed, differs, with up to `around` unchanged lines
+/// before and after each change.
 ///
 /// # Errors
 ///
@@ -106,6 +107,7 @@ pub fn files<E>(
 pub fn hunks<E>(
     mut run: impl FnMut(&[&str], &[u8]) -> Result<Vec<u8>, E>,
     file: &ChangedFile,
+    around: u32,
 ) -> Result<FileDiff, Problem<E>> {
     let (before, after) = &file.content;
     if [before, after].into_iter().flatten().any(|id| !is_id(id)) {
@@ -153,13 +155,15 @@ pub fn hunks<E>(
         Ok(empty.clone().unwrap_or_default())
     };
     let (from, to) = (blob(before)?, blob(after)?);
+    // No file that is compared has more lines than bytes, and git refuses larger numbers.
+    let around = format!("--unified={}", u64::from(around).min(MOST_BYTES));
     let printed = run(
         &[
             "diff",
             "--no-color",
             "--no-ext-diff",
             "--no-textconv",
-            "--unified=3",
+            &around,
             &from,
             &to,
         ],

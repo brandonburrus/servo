@@ -1,3 +1,6 @@
+import type { Chromium } from "./browser/views";
+import type { Look, LookChange } from "./look";
+
 /**
  * What the page needs from whatever it runs in. The Tauri shell is one, and a page in a browser that
  * reaches `servo rpc` over a socket could be another.
@@ -13,12 +16,68 @@ export interface Host {
   read(file: StoreFile): Promise<string | null>;
   write(file: StoreFile, text: string): Promise<void>;
   chooseFolder(): Promise<string | null>;
+  /** Where the owner wants to save a file that is called `name` at first. Nothing is at that place then. */
+  chooseSave(name: string): Promise<string | null>;
+  chooseFiles(): Promise<string[]>;
+  /** The paths of the files that the owner copied, such as in the Finder. */
+  copiedFiles(): Promise<string[]>;
+  /** Hear of files that are dropped on the window, until the answer is called. */
+  drops(heard: (paths: string[]) => void, over: (isOver: boolean) => void): () => void;
   openLink(url: string): void;
   reveal(path: string): void;
+  /** Open a file in the app that the owner uses for text. It never runs it. */
+  edit(path: string): void;
   /** Hear what the owner picks in the menus of the app, by the names in `App.tsx`. */
   picks(heard: (name: string) => void): void;
+  /** How the app looks now, and from then on whenever that changes. */
+  look(heard: (look: Look) => void): Promise<Look>;
+  /** Hear when the window begins and ends to fill the screen, where macOS hides its buttons. */
+  fills(heard: (isFull: boolean) => void): void;
+  /** Keep a change of it, where `null` takes a value back to what it is by itself. */
+  prefer(change: LookChange): Promise<void>;
+  /** The font families there are, for text and for code. */
+  fonts(): Promise<{ text: string[]; code: string[] }>;
+  /** Open the settings, on `page` if there is one. */
+  openSettings(page?: string): void;
+  /** Whether macOS lets the app show notices. `null` when the app can't show any. */
+  notifying(): Promise<Standing | null>;
+  /** Have macOS ask the owner for that. It does so once, and later only its settings change it. */
+  allowNotices(): Promise<Standing | null>;
+  /** Open the place where macOS keeps that. */
+  noticeSettings(): void;
+  /** Show a notice, outside of the window. */
+  notify(notice: Notice): void;
+  withdraw(id: string): void;
+  /** Hear what the owner does with one. `act` is null for a click on the notice itself. */
+  acted(heard: (id: string, act: string | null, text?: string) => void): void;
+  /** Hear whether the window is in front, now and whenever that changes. */
+  fronts(heard: (isFront: boolean) => void): void;
+  /** Bring the window to the front. */
+  show(): void;
+  /** Servo's settings are not what they were, so what shows sessions reads them again. */
+  settingsChanged(): void;
+  /** The Chromium of the app, where it has one. */
+  readonly chromium?: Chromium;
   /** The page is ready to leave. */
   quit(): void;
 }
 
-export type StoreFile = "drafts" | "workspaces";
+/** `off` when the owner said no, or turned it off later. */
+export type Standing = "unasked" | "on" | "off";
+
+export interface NoticeAct {
+  id: string;
+  name: string;
+  /** What stands in the field that it opens, and on the button beside that. */
+  hint?: string;
+  send?: string;
+}
+export interface Notice {
+  id: string;
+  title: string;
+  body: string;
+  isLoud: boolean;
+  acts: NoticeAct[];
+}
+
+export type StoreFile = "drafts" | "edits" | "workspaces";

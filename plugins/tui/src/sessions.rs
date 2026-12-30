@@ -82,6 +82,7 @@ pub(crate) enum Ask {
     },
     /// Delete what was agreed to.
     Delete {
+        id: SessionId,
         title: String,
         deletion: Box<Deletion>,
     },
@@ -127,6 +128,10 @@ pub(crate) enum Mode {
     Search(Hit),
     /// The question whether to stop a session.
     Confirm,
+    /// What goes with a session is being read, to ask whether to delete it.
+    Reading,
+    /// The question whether to delete one, on the line under the list.
+    Delete,
     /// The list of everything else that can be done.
     More,
     /// The new name of a session.
@@ -175,6 +180,12 @@ enum Over {
     More {
         picker: Picker,
         acts: Vec<Act>,
+    },
+    /// What goes with a session is being read. It takes the keys at once, or an `Enter` that
+    /// was meant for the question would open the session.
+    Reading {
+        id: SessionId,
+        title: String,
     },
     /// The question whether to delete a session.
     Delete(Box<Question>),
@@ -268,6 +279,9 @@ pub(crate) struct Screen {
     compose: Option<Compose>,
     /// The session that was just started, which gets the cursor once it is listed.
     started: Option<SessionId>,
+    /// The sessions whose deletion was agreed to. They leave the list at once, or the next key
+    /// would act on one that is about to go.
+    gone: Vec<SessionId>,
     over: Option<Over>,
     notice: Option<Notice>,
     /// How the surface draws and edits, for the preview.
@@ -305,6 +319,7 @@ impl Screen {
             preview: None,
             compose: None,
             started: None,
+            gone: Vec::new(),
             over: None,
             notice: None,
             look: Look::of(app),
@@ -339,6 +354,8 @@ impl Screen {
             }),
             None => Mode::List { any },
             Some(Over::Confirm { .. }) => Mode::Confirm,
+            Some(Over::Reading { .. }) => Mode::Reading,
+            Some(Over::Delete(question)) if question.is_short() => Mode::Delete,
             Some(Over::More { .. } | Over::Delete(_)) => Mode::More,
             Some(Over::Rename { .. }) => Mode::Rename,
             Some(Over::Opening(_)) => Mode::Opening {
@@ -433,6 +450,12 @@ impl Screen {
         self.rows.get(self.picked)
     }
 
+    /// Whether the session under the cursor is one that can be deleted now.
+    pub(crate) fn can_delete(&self) -> bool {
+        self.selected()
+            .is_some_and(|row| !row.runs && !self.is_current(&row.id))
+    }
+
     fn is_current(&self, id: &SessionId) -> bool {
         self.current.as_ref() == Some(id)
     }
@@ -510,6 +533,12 @@ impl Screen {
                 }
                 Outcome::Stay
             }
+            Some(Over::Reading { .. }) => {
+                if keymap.sessions(key) == Some(KeyAction::SessionsClose) {
+                    self.over = None;
+                }
+                Outcome::Stay
+            }
             Some(Over::Delete(question)) => match question.key(keymap, key) {
                 deleting::Answer::None => Outcome::Stay,
                 deleting::Answer::No => {
@@ -517,10 +546,18 @@ impl Screen {
                     Outcome::Stay
                 }
                 deleting::Answer::Yes(deletion) => {
-                    let title = question.title().to_owned();
+                    let (id, title) = (question.id().clone(), question.title().to_owned());
                     self.over = None;
                     self.say(format!("Deleting {title}"));
-                    Outcome::Ask(Ask::Delete { title, deletion })
+                    self.gone.push(id.clone());
+                    // The cursor stays where it is, which is on the next session then.
+                    self.moved = true;
+                    self.arrange();
+                    Outcome::Ask(Ask::Delete {
+                        id,
+                        title,
+                        deletion,
+                    })
                 }
             },
             Some(Over::Rename { id, name, .. }) => {
@@ -771,7 +808,7 @@ impl Screen {
         if row.is_some() {
             acts.extend([Act::Rename, Act::Keep, Act::Export]);
         }
-        if row.is_some_and(|row| !row.runs && !self.is_current(&row.id)) {
+        if self.can_delete() {
             acts.extend([Act::Archive, Act::Delete]);
         }
         acts.push(Act::Scope);
@@ -865,7 +902,10 @@ impl Screen {
                 return Outcome::Ask(Ask::Archive { id, archived });
             }
             Act::Delete => {
-                self.say(format!("Reading what goes with {title}"));
+                self.over = Some(Over::Reading {
+                    id: id.clone(),
+                    title: title.clone(),
+                });
                 return Outcome::Ask(Ask::Deletion { id, title });
             }
             Act::Scope => {}
@@ -873,14 +913,29 @@ impl Screen {
         Outcome::Stay
     }
 
-    /// Ask whether to delete the session called `title`, unless the person has gone on to
-    /// something else.
+    /// Ask whether to delete the session called `title` that a command named, unless the person
+    /// has gone on to something else. It is in a box, since the cursor is on another session.
     pub(crate) fn asks_to_delete(&mut self, title: String, deletion: Deletion) {
         self.notice = None;
         if self.over.is_none() && self.preview.is_none() {
-            let question = Question::new(title, deletion);
+            let question = Question::new(deletion.id.clone(), title, deletion).in_a_box();
             self.over = Some(Over::Delete(Box::new(question)));
         }
+    }
+
+    /// Take what goes with the session `id`, and ask whether to delete it, unless the person
+    /// has gone back meanwhile.
+    fn asks_with(&mut self, id: SessionId, title: String, deletion: Result<Deletion>) {
+        if !matches!(&self.over, Some(Over::Reading { id: read, .. }) if *read == id) {
+            return;
+        }
+        self.over = match deletion {
+            Ok(deletion) => Some(Over::Delete(Box::new(Question::new(id, title, deletion)))),
+            Err(error) => {
+                self.refuse(&format!("It can't be deleted: {}", why(&error)));
+                None
+            }
+        };
     }
 
     pub(crate) fn paste(&mut self, text: &str) {
@@ -1049,6 +1104,7 @@ impl Screen {
     fn arrange(&mut self) {
         let held = self.selected().map(|row| row.id.clone());
         self.rows = rows::of(self);
+        self.rows.retain(|row| !self.gone.contains(&row.id));
         let place = |id: &SessionId| self.rows.iter().position(|row| row.id == *id);
         let started = self.started.as_ref().and_then(place);
         let kept = held.filter(|_| self.moved).as_ref().and_then(place);
@@ -1125,11 +1181,16 @@ impl Screen {
             Told::Archived(false, Err(error)) => {
                 self.refuse(&format!("It is still archived: {}", why(&error)));
             }
-            Told::Deletion(title, Ok(deletion)) => self.asks_to_delete(title, deletion),
-            Told::Deletion(_, Err(error)) => {
-                self.refuse(&format!("It can't be deleted: {}", why(&error)));
-            }
-            Told::Deleted(title, Ok(deleted)) => {
+            Told::Deletion {
+                id,
+                title,
+                deletion,
+            } => self.asks_with(id, title, deletion),
+            Told::Deleted {
+                title,
+                deleted: Ok(deleted),
+                ..
+            } => {
                 let mut said = vec![format!("Deleted {title}")];
                 said.extend(deleted.kept.iter().map(|kept| {
                     format!(
@@ -1146,8 +1207,15 @@ impl Screen {
                 }
                 self.say(said.join(". "));
             }
-            Told::Deleted(_, Err(error)) => {
-                self.refuse(&format!("It was not deleted: {}", why(&error)));
+            Told::Deleted {
+                id,
+                title,
+                deleted: Err(error),
+            } => {
+                self.gone.retain(|gone| *gone != id);
+                self.arrange();
+                // The cursor is on another one by now.
+                self.refuse(&format!("{title} was not deleted: {}", why(&error)));
             }
             Told::Seen(Ok(())) => {}
             Told::Seen(Err(error)) => {

@@ -2,10 +2,13 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use servo_agent_core::{ProjectConfigPolicy, SessionStore, copy_files, is_chat};
 use servo_agent_sdk::protocol::rpc::MakeProject;
-use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError, SessionId, SessionRef as _};
+use servo_agent_sdk::{
+    EmptyResult, Error, ErrorCode, RpcError, SessionDriver as _, SessionId, SessionRef as _,
+};
 
 use super::workspaces::{NewProject, Places, Result, beside};
 use super::{App, failure, refusal};
@@ -59,21 +62,35 @@ pub(super) async fn make(app: Arc<App>, asked: MakeProject) -> Result<EmptyResul
 }
 
 /// Fail when something still works in the session `id`.
-async fn refuse_busy(app: &App, id: &SessionId) -> Result<()> {
-    let hosts = app.hosts.for_preview();
-    let Some(session) = hosts.running(id).await.map_err(refusal)? else {
-        return Ok(());
-    };
-    let is_empty = session.standing().empty;
-    let _ = session.leave().await;
-    match is_empty {
-        true => Ok(()),
-        false => Err(RpcError::of(
+pub(super) async fn refuse_busy(app: &App, id: &SessionId) -> Result<()> {
+    match is_at_work(app, id).await? {
+        false => Ok(()),
+        true => Err(RpcError::of(
             ErrorCode::Busy,
             format!("session {id} is still at work"),
             "wait until its turn and its jobs are done",
         )),
     }
+}
+
+/// How long a session has to settle after a turn whose end was told.
+const SETTLES: Duration = Duration::from_secs(1);
+
+/// Whether something works in the session `id`, by its own word: what its host writes down
+/// about it comes a moment later.
+pub(super) async fn is_at_work(app: &App, id: &SessionId) -> Result<bool> {
+    let hosts = app.hosts.for_preview();
+    let Some(session) = hosts.running(id).await.map_err(refusal)? else {
+        return Ok(false);
+    };
+    if !session.standing().empty {
+        // The end of a turn is told before the session stops counting it, so a client that
+        // acts on that end can ask in between. It does not matter how the turn went.
+        let _ = tokio::time::timeout(SETTLES, session.wait_idle()).await;
+    }
+    let is_empty = session.standing().empty;
+    let _ = session.leave().await;
+    Ok(!is_empty)
 }
 
 /// Make `project` with a copy of the files in `chat`, and move the session there. Until it is

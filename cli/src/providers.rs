@@ -157,15 +157,25 @@ pub(crate) async fn check(
         .provider
         .endpoint()
         .map_err(|error| Error::Invalid(error.to_string()))?;
-    let key = match &adding.key {
+    check_at(sources, plugins, &endpoint, adding.key.as_ref()).await
+}
+
+/// The same for a provider at `endpoint`, with `key` or the one that its config names.
+async fn check_at(
+    sources: &Sources,
+    plugins: &PluginSet,
+    endpoint: &Endpoint,
+    key: Option<&SecretValue>,
+) -> Result<ProviderCheck, Error> {
+    let key = match key {
         Some(key) => key.clone(),
         None => servo_agent_core::resolve_key(
-            &endpoint,
+            endpoint,
             &sources.env,
             plugins.secret_store().as_deref(),
         )?,
     };
-    servo_agent_core::check_provider(&factories(plugins), &endpoint, &key).await
+    servo_agent_core::check_provider(&factories(plugins), endpoint, &key).await
 }
 
 /// Store the key, then write the entry. A write that fails takes the key back out.
@@ -220,6 +230,33 @@ fn put_back(store: &dyn SecretStore, name: &str, before: Option<SecretValue>) {
         Some(value) => store.set(name, &value),
         None => store.remove(name).map(|_| ()),
     };
+}
+
+/// Keep `key` for the configured provider called `name`, and have the config say where it is.
+/// A write that fails takes the key back out.
+pub(crate) fn set_key(
+    sources: &Sources,
+    plugins: &PluginSet,
+    name: &str,
+    source: &KeySource,
+    key: Option<&SecretValue>,
+) -> Result<(), Fail> {
+    let mut undo = None;
+    if let (Some(key), KeySource::Secret(secret)) = (key, source) {
+        let store = secrets::store_of(plugins)?;
+        let before = store.get(secret).map_err(secrets::store_error)?;
+        store.set(secret, key).map_err(secrets::store_error)?;
+        undo = Some((store, secret, before));
+    }
+    let written = servo_agent_core::set_provider_key(sources, name, source, |candidate| {
+        config::validate(sources, &config::user_path(sources)?, candidate)
+    });
+    if written.is_err()
+        && let Some((store, secret, before)) = undo
+    {
+        put_back(store.as_ref(), secret, before);
+    }
+    written.map(|_| ())
 }
 
 /// What removing a provider did.
@@ -354,6 +391,10 @@ pub(crate) fn unanswered(
             .is_some_and(|kind| kind.as_str() == ErrorKind::INVALID_KEY) =>
         {
             match key {
+                KeySource::Unneeded if !configured => {
+                    "the server wants a key: paste one, or name the variable that holds it"
+                        .to_owned()
+                }
                 KeySource::Unneeded => format!(
                     "the server wants a key: name the variable that holds it in \
                      providers.{name}.api_key_env"

@@ -9,6 +9,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use servo_agent_sdk::changes::AROUND;
 use servo_agent_sdk::changes::git::{self as changes, Problem};
 use servo_agent_sdk::{ChangedFile, FileDiff};
 
@@ -44,7 +45,7 @@ pub(super) fn compare(
     let files = changes::files(run, &before, &after).map_err(said)?;
     let compared = files.into_iter().enumerate().map(|(at, file)| {
         let diff = match at < MOST {
-            true => Some(changes::hunks(run, &file).map_err(said)?),
+            true => Some(changes::hunks(run, &file, AROUND).map_err(said)?),
             false => None,
         };
         Ok(Compared { file, diff })

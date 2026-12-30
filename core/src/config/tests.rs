@@ -3118,6 +3118,51 @@ fn what_an_app_shows_is_its_owners_and_only_under_experimental() {
 }
 
 #[test]
+fn the_sites_of_the_browser_are_the_owners_and_a_project_can_only_deny() {
+    let layer = |scope, value: serde_json::Value| files::LayerSource {
+        scope,
+        shared: false,
+        path: "file.json".into(),
+        value,
+        origins: files::Origins::new(),
+    };
+    let sites = |value: serde_json::Value| json!({ "browser": { "sites": value } });
+    let own = sites(json!({"*.a.test": "allow", "ads.test": "deny"}));
+    let read = permissions::extract(&[
+        layer(ConfigScope::User, own),
+        layer(ConfigScope::Project, sites(json!({"b.test": "deny"}))),
+    ]);
+    let mut config = read.expect("it reads");
+    let rule = |site: &str, is_allowed| servo_agent_sdk::SiteRule::new(site, is_allowed);
+    assert_eq!(
+        config.sites,
+        [
+            rule("*.a.test", true),
+            rule("ads.test", false),
+            rule("b.test", false)
+        ]
+    );
+    for wrong in [json!({"a b": "allow"}), json!({"a.test": "ask"})] {
+        let error = permissions::extract(&[layer(ConfigScope::User, sites(wrong))]);
+        assert!(error.is_err());
+    }
+    let source = Path::new("file.json");
+    let refused =
+        narrow_project_permissions(&sites(json!({"a.test": "allow"})), &json!({}), source);
+    let refused = refused.expect_err("only the owner allows").to_string();
+    assert!(refused.contains("browser.sites"), "{refused}");
+
+    // Another project's entries only take away.
+    let other = PermissionsConfig {
+        sites: vec![rule("c.test", true), rule("d.test", false)],
+        ..PermissionsConfig::default()
+    };
+    config.narrow(other);
+    assert_eq!(config.sites.len(), 4);
+    assert_eq!(config.sites[3], rule("d.test", false));
+}
+
+#[test]
 fn a_lost_terminal_leaves_its_session_running_unless_the_user_says_not_to() {
     assert_eq!(SessionConfig::default().on_disconnect, OnDisconnect::Detach);
     for (word, wanted) in [

@@ -206,8 +206,15 @@ Delete "Rate limiter for the API"?
   would lose the only copy of some work.
 - Several IDs are shown and confirmed together.
 
-- **In `/sessions`**, `Delete` is in the list of `Ctrl+K`, and `/sessions rm [title]` asks over the same
-  list. Keeping, exporting, archiving, and deleting have no key until the owner binds one.
+- **In `/sessions`**, `x` deletes, and so does `Delete` in the list of `Ctrl+K`, which works in a search too.
+  When nothing stays, the session is not kept, and no work is lost with it, the question is one line under
+  the list: `Enter` deletes and `Esc` keeps. Otherwise it is the box above. `/sessions rm [title]` always asks in
+  the box, because the cursor is on another session.
+- **`x` never answers its own question**, because a terminal can send a held key as presses, and one held key
+  would go through the list.
+- **A session leaves the list as soon as its deletion is agreed to**, and the cursor is on the next one. It
+  comes back, with the reason, when it could not be deleted.
+- Keeping, exporting, and archiving have no key until the owner binds one.
 - **It is refused when anything changed since the question**, so nobody agrees to what they did not see.
 - **The `worktree_remove` hooks are asked before a worktree goes** ([outside a session](plugin-system.md)). One that blocks keeps
   the worktree for good: the session is still deleted, and `servo session rm` and `/sessions` name the worktree and the reason. Deleting [for space](storage.md) asks nobody, so a worktree stays there while such a hook is configured.

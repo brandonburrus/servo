@@ -1,0 +1,21 @@
+/* Managing sessions, where the canvas's own classes in `window.css` leave something open. */
+.renm{border:0;outline:none;color:inherit;font:600 13px/18px var(--ui);padding:0 7px;min-width:0;box-sizing:border-box}
+.sv .renm:focus-visible{outline:1.5px solid var(--accent);outline-offset:-1px}
+.rw .renm{height:26px!important;font-weight:400!important}
+.hcd .renm,.hrw .renm{z-index:1;position:relative;width:100%}
+/* A command that can be allowed here is there with every letter. */
+.hcd .cmd.all{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+.cmd.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere}
+.lines3{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.hcf>span{white-space:nowrap}
+.opt.sub:disabled{opacity:.45;background:none}.opt.sub .v{max-width:104px}
+.pal.over{position:absolute;top:14%;left:50%;width:min(620px,calc(100% - 40px));margin-left:calc(min(620px,100% - 40px)/-2);border-radius:20px;padding:8px;box-sizing:border-box;z-index:6}
+.pal.over input{flex:1;min-width:0;border:0;outline:none;background:none;color:inherit;font-family:inherit}
+.sv .pal.over input:focus-visible{outline:none!important}
+.hbar .veil{z-index:4}.hm:has(.pop.on){z-index:5}
+.only{margin:0;padding:10px 14px;border-radius:12px;background:color-mix(in srgb,var(--bad) 14%,transparent);font-size:13.5px;line-height:20px}
+.toast .tx{flex:none}
+.icos{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:2px;height:134px;overflow:auto;align-content:start}
+.snote{flex:1;min-width:0;align-self:center;font-size:12px;line-height:17px;color:var(--dim);padding-right:12px}
+/* On the page of one workspace nothing stands over the name, so the time is beside it. */
+.hcn{display:flex;align-items:center;gap:12px;min-width:0}.hcn h4{flex:1;min-width:0}.hcn .hct{flex:none}

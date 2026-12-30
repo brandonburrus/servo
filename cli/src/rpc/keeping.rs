@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt as _;
+use servo_agent_core::host::Teller;
 use servo_agent_core::{SessionStore, storage};
 use servo_agent_sdk::protocol::rpc::{
     ArchiveSession, DeleteSession, ExportSession, ForkAnswer, ForkSession, ForkTaken, FoundRow,
     FoundSessions, KeepSession, NewFork, PinSession, ReadDeletion, ReadForkChanges, ReadForkFile,
     RenameSession, SearchSessions, SeeSession, SessionExported, SessionRenamed, TakeFork,
-    UntakeFork,
+    TellOwner, UntakeFork,
 };
 use servo_agent_sdk::{
     Deleted, Deletion, EmptyResult, Error, ErrorCode, ExportRequest, FileDiff, ForkChanges,
@@ -85,6 +86,25 @@ pub(super) async fn rename(app: Arc<App>, asked: RenameSession) -> Result<Sessio
 
 pub(super) async fn seen(app: Arc<App>, asked: SeeSession) -> Result<EmptyResult> {
     done(app.library.mark_seen(&asked.id).await)
+}
+
+pub(super) async fn tell(app: Arc<App>, asked: TellOwner) -> Result<EmptyResult> {
+    beside(move || {
+        // Held over the wait for the disk, so that two calls are done in turn.
+        let mut teller = app.teller.lock().unwrap_or_else(PoisonError::into_inner);
+        if !asked.on {
+            *teller = None;
+        } else if teller.is_none() {
+            let begun = Teller::begin(&app.home);
+            *teller = Some(begun.map_err(|error| {
+                refusal(Error::Other(format!(
+                    "the sessions could not be told that an app is there: {error}"
+                )))
+            })?);
+        }
+        Ok(EmptyResult::new())
+    })
+    .await
 }
 
 pub(super) async fn keep(app: Arc<App>, asked: KeepSession) -> Result<EmptyResult> {

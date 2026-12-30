@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use servo_agent_sdk::changes::AROUND;
 use servo_agent_sdk::changes::git::{self as compare, Problem};
 use servo_agent_sdk::{ChangedFile, FileDiff, PROJECT_FILES};
 
@@ -88,9 +89,11 @@ pub struct Since<'a> {
 /// The checkout is gone, or git no longer has what the file held.
 pub fn hunks(fork: &Path, file: &ChangedFile) -> Result<FileDiff, Refusal> {
     let repo = Repo::at(&checkout_of(fork)?.root)?;
-    compare::hunks(|args, stdin| repo.answer(args, stdin), file).map_err(|problem| match problem {
-        Problem::Git(refusal) => refusal,
-        _ => Refusal::new("git could not compare the file"),
+    compare::hunks(|args, stdin| repo.answer(args, stdin), file, AROUND).map_err(|problem| {
+        match problem {
+            Problem::Git(refusal) => refusal,
+            _ => Refusal::new("git could not compare the file"),
+        }
     })
 }
 

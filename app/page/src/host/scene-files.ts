@@ -1,0 +1,61 @@
+import type * as Servo from "servo-protocol";
+
+export const CODE = `/// How many requests a key has left.
+pub struct Bucket {
+    left: f64,
+    filled: Instant,
+}
+
+impl Bucket {
+    /// Take one, or say how long to wait for it.
+    pub fn take(&mut self, now: Instant) -> Result<(), Duration> {
+        self.refill(now);
+        if self.left >= 1.0 {
+            self.left -= 1.0;
+            return Ok(());
+        }
+        Err(Duration::from_secs_f64((1.0 - self.left) / RATE))
+    }
+}
+`;
+
+export const CHART = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="528" viewBox="0 0 240 132"><rect width="240" height="132" fill="#f4f7fa"/>
+<rect x="14" y="13" width="82" height="6" rx="3" fill="#8fa1b1"/><path d="M14 114H226" stroke="#c4d0da" stroke-width="1.5"/>
+<g fill="#9db4c8"><rect x="20" y="102" width="22" height="12" rx="2"/><rect x="56" y="97" width="22" height="17" rx="2"/><rect x="92" y="105" width="22" height="9" rx="2"/>
+<rect x="164" y="100" width="22" height="14" rx="2"/><rect x="200" y="106" width="22" height="8" rx="2"/></g><rect x="128" y="30" width="22" height="84" rx="2" fill="#c2452d"/></svg>`;
+
+const PATHS = [
+  "src/ratelimit.rs", "src/main.rs", "src/api.rs", "src/requests.rs", "src/", "tests/ratelimit.rs", "docs/limits.md", "requests.png", "Cargo.toml",
+  "web/routes.ts", "web/README.md", ".github/workflows/release.yml", "docs/",
+];
+const AGENTS = [["review", "Reviews a change and says what is wrong"], ["research", "Reads the code and reports back"]] as const;
+const NUMBERS = [
+  ["214", "Limit requests for each API key", "PR", "open"], ["209", "Retry failed webhooks for longer", "merged PR", "merged"],
+  ["211", "Read the config again without a restart", "draft PR", "draft"], ["398", "One client can take all the workers", "issue", "open"],
+  ["377", "Webhooks give up too early", "closed issue", "completed"],
+] as const;
+
+/** What a stand-in for Servo says of the files, agents, and issues that a message can name. */
+export function files(method: string, params: Record<string, unknown>): object | null {
+  const typed = String(params.typed ?? params.text ?? "").toLowerCase();
+  switch (method) {
+    case "files.attach": {
+      const path = String(params.path);
+      if (!PATHS.includes(path) || path.endsWith("/")) throw new Error(`there is no ${path}`);
+      const picture = { bytes: CHART.length, kind: "picture", media_type: "image/svg+xml", data_b64: btoa(CHART) } as const;
+      const content: Servo.FileContent = path.endsWith(".png") ? picture : { bytes: CODE.length, kind: "text", text: CODE };
+      return { name: path.split("/").at(-1)!, path, content } satisfies Servo.FileToAttach;
+    }
+    case "sessions.blob": return { data_b64: btoa(CHART), bytes: CHART.length } satisfies Servo.BlobPart;
+    case "files.find": return { paths: PATHS.filter((it) => it.toLowerCase().includes(typed)) } satisfies Servo.FoundFiles;
+    case "workspaces.references":
+    case "session.complete":
+      if (params.kind === "file") {
+        const agents = AGENTS.filter(([name]) => name.startsWith(typed)).map(([value, detail]) => ({ value, detail, kind: "agent" }) as const);
+        return { rows: [...agents, ...PATHS.filter((it) => it.toLowerCase().includes(typed)).map((value) => ({ value }))] } satisfies Servo.Completions;
+      }
+      if (params.kind === "arguments") return null;
+      return { rows: NUMBERS.map(([value, title, detail, state]) => ({ value, label: `#${value}: ${title}`, detail, state })) } satisfies Servo.Completions;
+    default: return null;
+  }
+}

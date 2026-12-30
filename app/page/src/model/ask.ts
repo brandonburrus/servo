@@ -43,6 +43,10 @@ export interface Ask {
   question?: Question;
   rules: Rule[];
   ports?: number[];
+  /** The folder that it runs in. */
+  dir?: string;
+  /** The sandbox stopped it, and it wants to run again with more access. */
+  isRerun?: boolean;
 }
 
 type Ran = (call: Servo.CallId) => Servo.CommandBlock | undefined;
@@ -54,7 +58,7 @@ export function askOf(block: Servo.Block, ran: Ran): Ask | null {
     case "question": return asked(block);
     case "permission": return permission(block, call(block.call_id));
     case "sandbox": return rerun(block, call(block.call_id));
-    case "grant": return listens(block, call(block.call_id));
+    case "grant": return grant(block, call(block.call_id));
     default: return null;
   }
 }
@@ -143,7 +147,10 @@ function permission(
   const { reasons } = ask;
   if (it.agent) reasons.push(`Agent ${spelled(it.agent.id)} (${spelled(it.agent.label)})`);
   const dir = it.shell?.dir ?? it.agent?.dir ?? call?.dir;
-  if (dir) reasons.push(`In ${spelled(short(dir))}`);
+  if (dir) {
+    ask.dir = dir;
+    reasons.push(`In ${spelled(short(dir))}`);
+  }
   if (it.shell) reasons.push(`In the shell ${spelled(it.shell.name)}`);
   if (it.unreadable) reasons.push(`Servo could not read all of it: ${spelled(it.unreadable)}`);
   for (const item of items) {
@@ -234,19 +241,54 @@ export function because(cause: Servo.PermissionCause): string {
   }
 }
 
-function listens(
+function grant(
   it: Servo.BlockCommon & Servo.GrantBlock, call: Servo.CommandBlock | undefined,
 ): Ask {
+  const { request } = it;
   const choice = (kind: Choice["kind"], name: string, decision: Servo.GrantDecision): Choice => ({
     kind, name, answer: { decision, grant_id: it.grant_id },
   });
   const no = choice("no", "No", "deny");
-  if (it.request.type !== "listen") {
-    // What it lets happen is not known, so nobody can allow it here.
-    const ask = empty(it.order, "Something that this app is too old to show");
-    return { ...ask, reasons: ["Answer it in a terminal, or update the app"], choices: [no] };
+  const once = choice("once", "Once", "once");
+  const lasting = [
+    no, choice("always", "Always in this project", "project"), choice("session", "This session", "session"), once,
+  ];
+  switch (request.type) {
+    case "listen": return listens(it, request, call, lasting);
+    case "site": {
+      const ask = empty(it.order, `Open ${spelled(request.site)}?`);
+      ask.command = spelled(request.address);
+      ask.reasons = ["Servo can read, click and type there. What it reads goes to your model."];
+      ask.choices = lasting;
+      return ask;
+    }
+    case "script": {
+      const ask = empty(it.order, `Run a script on ${spelled(request.site)}?`);
+      ask.command = spelled(request.script);
+      ask.reasons = ["It can do there whatever you can do on the page, with your sign-ins."];
+      ask.choices = [no, once];
+      return ask;
+    }
+    case "upload": {
+      const { files } = request;
+      const ask = empty(it.order, `Give ${files.length === 1 ? "a file" : `${files.length} files`} to ${spelled(request.site)}?`);
+      ask.command = files.map((file) => spelled(short(file))).join("\n");
+      ask.reasons = ["The site can keep what it is given."];
+      ask.choices = [no, once];
+      return ask;
+    }
+    default: {
+      // What it lets happen is not known, so nobody can allow it here.
+      const ask = empty(it.order, "Something that this app is too old to show");
+      return { ...ask, reasons: ["Answer it in a terminal, or update the app"], choices: [no] };
+    }
   }
-  const { ports, command } = it.request;
+}
+
+function listens(
+  it: Servo.BlockCommon & Servo.GrantBlock, { ports, command }: Extract<Servo.GrantRequest, { type: "listen" }>,
+  call: Servo.CommandBlock | undefined, choices: Choice[],
+): Ask {
   const named =
     ports.length > 1
       ? `ports ${ports.slice(0, -1).join(", ")} and ${ports.at(-1)}`
@@ -258,10 +300,7 @@ function listens(
   const dir = it.agent?.dir ?? call?.dir;
   if (dir) ask.reasons.push(`In ${spelled(short(dir))}`);
   ask.reasons.push("Programs on this Mac can then connect to it");
-  ask.choices = [
-    no, choice("always", "Always in this project", "project"),
-    choice("session", "This session", "session"), choice("once", "Once", "once"),
-  ];
+  ask.choices = choices;
   return ask;
 }
 
@@ -274,6 +313,7 @@ function rerun(
 ): Ask {
   const { detail } = it;
   const ask = empty(it.order, call?.description ? spelled(call.description) : "Run a command");
+  ask.isRerun = true;
   if (call) ask.command = spelled(call.command);
   if (call?.dir) ask.reasons.push(`In ${spelled(short(call.dir))}`);
   if (detail.denials.length || detail.exit_code != null) {

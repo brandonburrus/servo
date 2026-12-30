@@ -1,0 +1,26 @@
+.web{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;padding:0 8px 8px;position:relative}
+.wad{display:flex;align-items:center;gap:2px;height:32px;flex:none}.wad .ib:disabled{opacity:.35}
+.wurl{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:30px;border-radius:15px;padding:0 12px;margin:0 4px}.sv .wurl input[type=text]{font-size:13px}
+.wcm{gap:6px!important;font-size:13px!important;height:30px!important;border-radius:15px!important;padding:0 10px!important}.sv .wcm.on{background:#0c8478!important;color:#fff!important}.sv .wcm.on:hover{background:#0a766b!important}
+.wmid{flex:1;min-height:0;display:flex;gap:8px}
+.wview{flex:1;min-width:0;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px var(--hair);background:var(--sheet)}
+.wscr{flex:1;min-height:0;overflow:auto;position:relative}
+/* The page itself is a view of Chromium's over this place, and its last picture is here while something of the app covers it. */
+.wscr>.wpic{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;object-position:left top}
+.wbar{display:flex;align-items:center;gap:10px;min-height:46px;box-sizing:border-box;flex:none;padding:6px 8px 6px 14px;font-size:13px;border-top:1px solid var(--hair)}
+.wbar:has(.segs){padding-left:8px}.wbar .ch{height:30px;font-size:13px!important;padding:0 14px!important;flex:none}.wbar.need{background:color-mix(in srgb,var(--need) 12%,transparent)}
+.wnew{max-width:420px;margin:0 auto;padding:64px 16px 24px;box-sizing:border-box}.wnew .mh{margin-top:14px}.wnew .lrow .lnm{flex:0 0 190px}
+.wsays{padding:64px 24px 0;text-align:center;color:var(--dim);line-height:20px;text-wrap:pretty}
+/* Annotating: a picture of the page with what is marked over it. */
+.wmk{--pa:#0c8478;position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:0 0;overflow:hidden;outline:none!important;user-select:none;-webkit-user-select:none}.wmk.area,.wmk.draw{cursor:crosshair}.wmk>.wpic{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+.whov{position:absolute;pointer-events:none;border-radius:7px;box-shadow:0 0 0 2px var(--pa);background:rgba(12,132,120,.09);z-index:2}.whov span{position:absolute;left:-2px;bottom:calc(100% + 5px);background:var(--pa);color:#fff;font-size:12px;line-height:20px;padding:0 8px;border-radius:6px;white-space:pre}.whov.low span{bottom:auto;top:calc(100% + 5px)}
+.wdrag{position:absolute;box-sizing:border-box;border-radius:7px;border:1.5px dashed var(--pa);background:rgba(12,132,120,.07);pointer-events:none;z-index:2}
+.wink{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:2;fill:none;stroke:var(--pa);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.sv .wdot{position:absolute;z-index:3;border-radius:11px;background:none}
+.wbox{position:absolute;z-index:5;box-sizing:border-box;border-radius:18px;padding:8px;color:var(--ink);background:var(--pop,linear-gradient(var(--g1),var(--g1)),var(--sheet))!important;box-shadow:0 0 0 1px var(--hair),0 14px 34px -8px rgba(0,0,0,.45)!important;font-size:13px;cursor:default}
+.wbh{display:flex;align-items:center;gap:7px;padding:0 0 0 8px;color:var(--dim);height:24px}.sv .wbox input[type=text]{font-size:14px;padding:7px 8px 9px;width:100%;box-sizing:border-box}
+.wbf{display:flex;align-items:center;gap:6px}.wbf .tx{padding:0 9px!important;gap:6px}
+.wcl{width:290px;flex:none;display:flex;flex-direction:column;gap:8px}.wcl .scroll{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:2px}.wcn{display:flex;align-items:flex-start;gap:10px;padding:9px 4px 9px 8px;font-size:13px;line-height:19px}.wcn b{display:block;font-weight:600}.wcn b+span{color:var(--dim);text-wrap:pretty;overflow-wrap:anywhere}.pri2{text-align:center!important;flex:none}
+.wnum{display:flex;align-items:center;justify-content:center;min-width:20px;height:20px;border-radius:10px;background:#0c8478;color:#fff;font-size:12px;font-weight:650;line-height:20px;flex:none;font-variant-numeric:tabular-nums}.att .wnum{margin-left:5px}
+.tagf b{font-weight:600;color:var(--ink);margin-right:3px}.tagf:has(.wnum){font-size:13px;line-height:24px}.tagf .wnum{display:inline-flex;min-width:18px;height:18px;margin-right:7px;font-size:11px}
+.at.onpage{color:var(--accent)}

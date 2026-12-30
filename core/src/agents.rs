@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use async_trait::async_trait;
+use servo_agent_sdk::protocol::connection::OutputPart;
 use servo_agent_sdk::{
     AgentInfo, AgentOutcome, AgentSent, AgentState, AskingAgent, Assignment, BackgroundEntry,
     ChildHandle, ChildSpawnSpec, ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream,
@@ -35,7 +36,7 @@ pub(crate) use hosted::host;
 pub(crate) use mail::{Directed, Doorbell, Mail, Report, directions};
 use record::{Owed, Recorded};
 
-use crate::actor::{OwnWork, Settled, Started};
+use crate::actor::{OwnWork, Settled, Started, printed};
 use crate::attention::Moment;
 use crate::background::Background;
 use crate::child::{
@@ -1833,6 +1834,28 @@ impl ChildHandle for AgentHandle {
         tokio::task::spawn_blocking(read)
             .await
             .map_err(|error| Error::Other(format!("the log could not be read: {error}")))?
+    }
+
+    async fn read_output(&self, seq: u64, offset: u64, limit: Option<usize>) -> Result<OutputPart> {
+        let (open, session) = {
+            let cell = self.agent.cell();
+            (cell.open.clone(), cell.session.clone())
+        };
+        let session = session.ok_or_else(|| {
+            Error::Invalid(format!("agent {} has not run a command yet", self.id))
+        })?;
+        let host = Arc::clone(&self.host);
+        let read = move || {
+            let events = match open {
+                Some(open) => open.fanout.history(seq.saturating_add(1), 1).events,
+                None => host.stored(&session)?,
+            };
+            let file = |path: &str| host.saved_output(&session, path);
+            printed(&events, file, seq, offset, limit)
+        };
+        tokio::task::spawn_blocking(read)
+            .await
+            .map_err(|error| Error::Other(format!("the output could not be read: {error}")))?
     }
 }
 

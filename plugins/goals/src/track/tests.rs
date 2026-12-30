@@ -480,6 +480,27 @@ async fn a_turn_is_called_what_the_model_said_last() {
 }
 
 #[tokio::test]
+async fn changes_at_the_same_time_keep_the_last_one() {
+    let world = World::new();
+    let track = world.set(wish("x")).await;
+    let started = world.goal().started;
+    std::thread::scope(|threads| {
+        for _ in 0..4 {
+            threads.spawn(|| {
+                for _ in 0..50 {
+                    track.update(|state| state.goal.as_mut().expect("a goal").started += 1);
+                }
+            });
+        }
+    });
+    let warned = world.warned.lock().unwrap().clone();
+    assert!(warned.is_empty(), "{warned:?}");
+    let home = track.ctx.plugin_dir().expect("a stored session");
+    let kept = read(&home.join(FILE)).expect("kept");
+    assert_eq!(kept.goal.expect("a goal").started, started + 200);
+}
+
+#[tokio::test]
 async fn a_goal_that_cannot_be_kept_is_worked_on_all_the_same() {
     let world = World::new();
     std::fs::write(world.temp.path().join("session"), "no folder").expect("written");

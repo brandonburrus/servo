@@ -242,6 +242,25 @@ fn dirty_files_count_untracked_files_only_when_asked() {
     );
 }
 
+/// Git writes what it learned about the files back to the index, under a lock that makes
+/// a switch of branches fail meanwhile, unless it is told not to.
+#[test]
+fn dirty_files_leave_the_index_alone() {
+    let (_temp, repo, _) = tree();
+    let file = fs::File::options()
+        .write(true)
+        .open(repo.join("README"))
+        .unwrap();
+    let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    file.set_modified(earlier).unwrap();
+    let index = repo.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    assert!(dirty_files(&repo, true).unwrap().is_empty());
+    assert_eq!(fs::read(&index).unwrap(), before);
+    run(&repo, &["status"]);
+    assert_ne!(fs::read(&index).unwrap(), before, "git would have");
+}
+
 #[test]
 fn list_reads_a_path_with_a_space_without_quoting_it() {
     let (_temp, repo, root) = tree();

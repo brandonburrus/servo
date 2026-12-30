@@ -1,8 +1,34 @@
 import type * as Servo from "servo-protocol";
 
-/** What the sidebar shows: the sessions that wait for the owner, and the others by workspace. */
+/** What the sidebar shows: the sessions that wait for the owner, those they pinned, and the others in groups. */
 
 export type Mark = "needsYou" | "working" | "finished" | "failed";
+export type State = "needsYou" | "working" | "finished" | "idle";
+export const STATES: Record<State, string> = {
+  needsYou: "Needs you", working: "Working", finished: "Finished", idle: "Idle",
+};
+/** Where a session was started, or goes on. */
+export type From = "app" | "terminal" | "automation";
+
+/** How the owner has the sidebar. It belongs to the app, not to Servo. */
+export interface View {
+  group: "workspace" | "status" | "none";
+  sort: "used" | "name" | "status";
+  /** What each row says beside its name. */
+  repository: boolean;
+  branch: boolean;
+  time: boolean;
+  archived: boolean;
+  /** What a session has to be to be shown. Without any, all are. */
+  states: State[];
+  branches: string[];
+  from: From[];
+}
+export const VIEW: View = {
+  group: "workspace", sort: "used", repository: false, branch: false, time: false, archived: false,
+  states: [], branches: [], from: [],
+};
+export const isFiltered = (view: View) => view.states.length + view.branches.length + view.from.length > 0;
 
 export interface Item {
   id: Servo.SessionId;
@@ -14,6 +40,11 @@ export interface Item {
   /** Since when it is as it is, while it runs. */
   since?: number;
   root: string;
+  state: State;
+  branch: string | null;
+  from: From;
+  isPinned: boolean;
+  isArchived: boolean;
 }
 
 export interface Group {
@@ -28,88 +59,151 @@ export interface Group {
   more: number;
   /** How many of its sessions are not here, because they wait for the owner. */
   waiting: number;
+  /** How many are not here, because they are pinned. */
+  pinned: number;
+  /** Nothing in it is what the owner looks for. */
+  isOff: boolean;
+}
+
+/** Sessions of every workspace under one heading, when they aren't grouped by workspace. */
+export interface Section {
+  id: State | "all";
+  name: string;
+  items: Item[];
+  more: number;
 }
 
 export interface Lists {
   waiting: Item[];
+  pinned: Item[];
+  /** Every workspace. They have their sessions when these are grouped by workspace. */
   groups: Group[];
+  sections: Section[];
 }
 
-/** How many sessions of a workspace are shown before the owner asks for the rest. */
-const SHOWN = 10;
+export const itemsOf = (lists: Lists): Item[] =>
+  [lists.waiting, lists.pinned, ...lists.groups.map((it) => it.items), ...lists.sections.map((it) => it.items)].flat();
+
+/** How many sessions of a workspace are shown before the owner asks for the rest, and of all together. */
+export const SHOWN = 10;
+export const SHOWN_IN_ALL = 40;
 
 export const nameOf = (root: string) => root.split("/").findLast(Boolean) ?? root;
 export const rootOf = (row: Servo.SessionRow) => row.root ?? row.cwd;
 
-const descending = (a: Item, b: Item) => b.used - a.used || (a.id < b.id ? 1 : -1);
+/** The latest first. */
+export const byUse = (a: Item, b: Item) => b.used - a.used || (a.id < b.id ? 1 : -1);
+const RANK: State[] = ["needsYou", "working", "finished", "idle"];
+const ORDERS: Record<View["sort"], (a: Item, b: Item) => number> = {
+  used: byUse,
+  name: (a, b) => a.name.localeCompare(b.name) || byUse(a, b),
+  status: (a, b) => RANK.indexOf(a.state) - RANK.indexOf(b.state) || byUse(a, b),
+};
+
+/** What is known of the sessions beside their rows. */
+export interface Known {
+  seen: Map<string, number>;
+  inView: Set<string>;
+  /** The ones that go on in the app. */
+  own?: Set<string>;
+}
 
 export function listsOf(
   rows: Iterable<Servo.SessionRow>,
   workspaces: Servo.Workspace[],
-  now: {
-    seen: Map<string, number>;
-    inView: Set<string>;
+  now: Known & {
     whole: Set<string>;
+    view?: View;
     /** The sessions that waited when the pointer came. No other row goes there or leaves. */
     held?: Set<string> | undefined;
   },
 ): Lists {
-  const byRoot = new Map<string, Servo.SessionRow[]>();
+  const view = now.view ?? VIEW;
+  const byRoot = new Map<string, Item[]>();
   for (const it of workspaces) byRoot.set(it.root, []);
   for (const row of rows) {
-    // An agent's session is part of the one that started it.
-    if (row.parent_id != null || row.depth || row.archived) continue;
-    const all = byRoot.get(rootOf(row));
-    if (all) all.push(row);
-    else byRoot.set(rootOf(row), [row]);
+    if (isAgent(row) || (row.archived && !view.archived)) continue;
+    const item = itemOf(row, now);
+    const all = byRoot.get(item.root);
+    if (all) all.push(item);
+    else byRoot.set(item.root, [item]);
   }
   const waits = (it: Item) => now.held?.has(it.id) ?? it.mark === "needsYou";
+  const fits = (it: Item) => {
+    const has = <T>(chosen: T[], value: T | null) => !chosen.length || (value !== null && chosen.includes(value));
+    return has(view.states, it.state) && has(view.branches, it.branch) && has(view.from, it.from);
+  };
+  const order = ORDERS[view.sort];
+  const cut = (all: Item[], key: string, most: number) => {
+    const latest = all.sort(byUse);
+    const shown = now.whole.has(key) ? latest : firstOf(latest, most);
+    return { items: [...shown].sort(order), more: all.length - shown.length };
+  };
   const waiting: Item[] = [];
-  const groups = [...byRoot].map(([root, own]) => {
-    const all = own.map((row) => itemOf(row, now.seen, now.inView)).sort(descending);
-    const items = all.filter((it) => !waits(it));
+  const pinned: Item[] = [];
+  const others: Item[] = [];
+  const groups = [...byRoot].map(([root, all]) => {
+    const calm = all.filter((it) => !waits(it));
+    const pins = calm.filter((it) => it.isPinned);
+    const rest = calm.filter((it) => !it.isPinned && fits(it));
     waiting.push(...all.filter(waits));
-    const shown = now.whole.has(root) ? items : firstOf(items);
+    pinned.push(...pins.filter(fits));
+    others.push(...rest);
     const known = workspaces.find((it) => it.root === root);
     const group: Group = {
       root, name: known?.name ?? nameOf(root), icon: known?.icon ?? null,
-      color: known?.color ?? null, isMissing: known?.missing ?? false, items: shown,
-      more: items.length - shown.length, waiting: all.length - items.length,
+      color: known?.color ?? null, isMissing: known?.missing ?? false,
+      ...(view.group === "workspace" ? cut(rest, root, SHOWN) : { items: [], more: 0 }),
+      waiting: all.length - calm.length, pinned: pins.length, isOff: isFiltered(view) && !rest.length,
     };
-    return { group, used: all[0]?.used ?? -Infinity };
+    return { group, used: all.reduce((latest, it) => Math.max(latest, it.used), -Infinity) };
   });
   waiting.sort((a, b) => (a.since ?? a.used) - (b.since ?? b.used) || (a.id < b.id ? -1 : 1));
   groups.sort((a, b) => (a.used === b.used ? (a.group.root < b.group.root ? -1 : 1) : b.used - a.used));
-  return { waiting, groups: groups.map((it) => it.group) };
+  const section = (id: Section["id"], name: string, all: Item[]): Section => ({ id, name, ...cut(all, id, SHOWN_IN_ALL) });
+  const sections =
+    view.group === "workspace" ? []
+    : view.group === "none" ? [section("all", "", others)]
+    : RANK.map((state) => section(state, STATES[state], others.filter((it) => it.state === state))).filter((it) => it.items.length);
+  return { waiting, pinned: pinned.sort(order), groups: groups.map((it) => it.group), sections };
 }
 
+/** An agent's session is part of the one that started it. */
+export const isAgent = (row: Servo.SessionRow) => row.parent_id != null || !!row.depth;
+
 /** The latest ones, with those that work or need the owner always among them. */
-function firstOf(items: Item[]): Item[] {
-  if (items.length <= SHOWN) return items;
+function firstOf(items: Item[], most: number): Item[] {
+  if (items.length <= most) return items;
   const isBusy = (it: Item) => it.mark === "needsYou" || it.mark === "working";
-  let room = Math.max(SHOWN - items.filter(isBusy).length, 0);
+  let room = Math.max(most - items.filter(isBusy).length, 0);
   return items.filter((it) => isBusy(it) || room-- > 0);
 }
 
-function itemOf(row: Servo.SessionRow, seen: Map<string, number>, inView: Set<string>): Item {
+export function itemOf(row: Servo.SessionRow, known: Known): Item {
   const item: Item = {
     id: row.id, name: row.title ?? "New session", used: Date.parse(row.updated_at) || 0,
-    root: rootOf(row),
+    root: rootOf(row), state: "idle", branch: row.branch ?? null,
+    from: row.source === "automation" ? "automation" : !known.own || known.own.has(row.id) ? "app" : "terminal",
+    isPinned: row.pinned === true, isArchived: row.archived === true,
   };
   const now = row.running;
-  if (!now) return item;
-  item.since = Date.parse(now.since) || item.used;
-  item.used = Math.max(item.used, item.since);
-  if (now.state === "needs_you") {
-    item.mark = "needsYou";
+  if (now) {
+    item.since = Date.parse(now.since) || item.used;
+    item.used = Math.max(item.used, item.since);
+  }
+  if (now?.state === "needs_you") {
+    item.mark = item.state = "needsYou";
     item.line = now.line ?? now.event?.line;
-  } else if (now.state === "working") {
-    item.mark = "working";
-  } else if (now.event && !inView.has(row.id)) {
+  } else if (now?.state === "working") {
+    item.mark = item.state = "working";
+  } else {
     // It is news until the owner has looked.
-    if (Date.parse(now.event.at) > (seen.get(row.id) ?? -Infinity)) {
-      if (now.event.kind === "finished") item.mark = "finished";
-      else if (now.event.kind === "error") item.mark = "failed";
+    const event = now ? now.event : row.ended;
+    const isNews = event && !known.inView.has(row.id) && Date.parse(event.at) > (known.seen.get(row.id) ?? -Infinity);
+    if (isNews && (event.kind === "finished" || event.kind === "error")) {
+      item.mark = event.kind === "error" ? "failed" : "finished";
+      item.state = "finished";
+      item.line = event.line;
     }
   }
   return item;
@@ -125,8 +219,11 @@ export function heldAs(next: Lists, shown: Lists): Lists {
     ];
   };
   const before = new Map(shown.groups.map((it) => [it.root, it.items]));
+  const parts = new Map(shown.sections.map((it) => [it.id, it.items]));
   return {
     waiting: ordered(next.waiting, shown.waiting, (it) => it.id),
+    pinned: ordered(next.pinned, shown.pinned, (it) => it.id),
+    sections: next.sections.map((it) => ({ ...it, items: ordered(it.items, parts.get(it.id) ?? [], (one) => one.id) })),
     groups: ordered(next.groups, shown.groups, (it) => it.root).map((group) => ({
       ...group, items: ordered(group.items, before.get(group.root) ?? [], (it) => it.id),
     })),

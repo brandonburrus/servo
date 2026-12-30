@@ -61,8 +61,8 @@ asked and no more.";
 const SUMMARY: &str =
     " In your last message, say what changed and name anything you could not finish or check.";
 
-const INDEX_INTRODUCTION: &str = "The commands below are installed on PATH for this session. Run `<name> --help`\n\
-before first use.";
+const INDEX_INTRODUCTION: &str = "The commands below are installed on PATH for this session. Run them with the `bash` tool,\n\
+and run `<name> --help` before first use.";
 
 const CLOSING: &str = "Prefer plain language (ISO 24495-1:2023) in GFM markdown, with mermaid diagrams \
 where they help. Mermaid is rendered automatically.";
