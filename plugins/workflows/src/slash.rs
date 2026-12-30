@@ -350,7 +350,8 @@ impl SlashCommand for Manage {
             let entry = HelpEntry::new(&workflow.name, show::brief(&workflow.description, 200))
                 .with_fact("From", found.scope.as_str())
                 .with_text(details(workflow))
-                .with_insert(format!("/{} ", workflow.name));
+                // A skill or a command that has its name keeps `/<name>`.
+                .with_insert(format!("/workflows start {} ", workflow.name));
             Some(match workflow.inputs.is_empty() {
                 true => entry,
                 false => entry.with_fact("Inputs", show::inputs(workflow)),

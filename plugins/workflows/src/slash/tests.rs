@@ -181,6 +181,7 @@ async fn workflows_are_listed_and_explained() {
     }
     let section = manage.help_section().unwrap();
     assert_eq!(section.entries.len(), 1);
+    assert_eq!(section.entries[0].insert, "/workflows start fix ");
     assert_eq!(manage.subcommands().len(), VERBS.len());
     let start = named(&stage);
     assert_eq!(start.usage(), "file, goal");

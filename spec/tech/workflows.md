@@ -897,7 +897,8 @@ box says `workflow`.
 - **While a run is current it is refused**, as `workflow start` is.
 - **It gives way** to a command of Servo or a plugin with that name, as a skill does. **A skill keeps its name before a workflow**, because typing it
   is the only way a person loads a skill, and a workflow has `/workflows start`. A warning at the start names each that gave way.
-- `/help` lists workflows in a section of their own.
+- `/help` lists workflows in a section of their own, each once: as `/<name>`, with where it is from, its inputs, and its steps. One that gave way is listed by its name, and choosing
+  it writes `/workflows start <name>`.
 
 **From the shell:**
 
