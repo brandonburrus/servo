@@ -1,3 +1,4 @@
+import type { Given } from "./attach";
 import type { Chromium } from "./browser/views";
 import type { Look, LookChange } from "./look";
 
@@ -6,6 +7,8 @@ import type { Look, LookChange } from "./look";
  * reaches `servo rpc` over a socket could be another.
  */
 export interface Host {
+  /** Set in a browser: nothing can open on the computer that Servo runs on, and there is no window of its own. */
+  readonly isAway?: boolean;
   /** Start a `servo rpc`. `heard` gets its lines, and `over` what it wrote to its standard error. */
   start(heard: (lines: string[]) => void, over: (said: string) => void): Promise<void>;
   send(line: string): void;
@@ -18,11 +21,11 @@ export interface Host {
   chooseFolder(): Promise<string | null>;
   /** Where the owner wants to save a file that is called `name` at first. Nothing is at that place then. */
   chooseSave(name: string): Promise<string | null>;
-  chooseFiles(): Promise<string[]>;
+  chooseFiles(): Promise<Given[]>;
   /** The paths of the files that the owner copied, such as in the Finder. */
   copiedFiles(): Promise<string[]>;
   /** Hear of files that are dropped on the window, until the answer is called. */
-  drops(heard: (paths: string[]) => void, over: (isOver: boolean) => void): () => void;
+  drops(heard: (files: Given[]) => void, over: (isOver: boolean) => void): () => void;
   openLink(url: string): void;
   reveal(path: string): void;
   /** Open a file in the app that the owner uses for text. It never runs it. */

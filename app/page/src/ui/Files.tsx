@@ -121,7 +121,7 @@ function File({ at, host, hasTree, opensFormatted, status }: {
         {inside && (
           <button type="button" className="ib sm" aria-label="Attach this file" title="Attach this file" onClick={() => at.attach([{ path: inside }])}><Icon of="CLIP" /></button>
         )}
-        <button type="button" className="ib sm" aria-label="Open in your editor" title="Open in your editor" onClick={() => host.edit(whole)}><Icon of="OUT" /></button>
+        {!host.isAway && <button type="button" className="ib sm" aria-label="Open in your editor" title="Open in your editor" onClick={() => host.edit(whole)}><Icon of="OUT" /></button>}
       </div>
       {isThere && edit.theirs && (
         <Meanwhile

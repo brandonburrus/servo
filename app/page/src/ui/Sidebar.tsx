@@ -402,7 +402,7 @@ function SpaceMenu({ menu, close, desk, place }: {
     >
       {!isMissing && act("New Session", "plus", () => place.new(root))}
       {!isMissing && act("Workspace Settings…", "settings", () => desk.host.openSettings(`workspace/${root}`))}
-      {!isMissing && act("Show in Finder", "folder", () => desk.host.reveal(root))}
+      {!isMissing && !desk.host.isAway && act("Show in Finder", "folder", () => desk.host.reveal(root))}
       {!isMissing && <div className="sepl" />}
       {act("Remove from Sidebar", "panel-left", () => desk.remove(root))}
     </div>

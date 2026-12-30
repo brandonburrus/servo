@@ -481,6 +481,8 @@ export class Conversation extends Store {
     try {
       const what: Servo.OpenSession = {
         ...(answers ? { answers } : {}), ...(this.browser ? { browser: true } : {}),
+        // A tab that closed and a connection that broke look the same from there.
+        ...(this.desk.host.isAway ? { on_lost: "detach" } : {}),
         ...(this.session
           ? { id: this.session }
           : {
@@ -1081,8 +1083,7 @@ export class Conversation extends Store {
   private sendsThen: Way | null = null;
 
   async chooseFiles() {
-    const paths = await this.desk.host.chooseFiles().catch(() => []);
-    this.attach(paths.map((path) => ({ path })));
+    this.attach(await this.desk.host.chooseFiles().catch(() => []));
   }
 
   /** The files and agents that `typed` can be a name of, also before a session is open. */

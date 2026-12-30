@@ -37,7 +37,7 @@ const PART_MOST: usize = 1024 * 1024;
 const SENT_MOST: usize = 64 * 1024;
 
 /// Only the page's own files, and only from here.
-const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; \
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; \
     img-src 'self' blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; \
     base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 

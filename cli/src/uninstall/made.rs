@@ -91,7 +91,9 @@ const FOLDERS: &[Folder] = &[
     (BROWSER_DIR, |name| name == "chromium"),
     ("mcp", |name| name == "pids"),
     ("models", |name| name == "voice"),
-    (WEB_DIR, |name| of_any(name, &["browsers.json"])),
+    (WEB_DIR, |name| {
+        name == "control.sock" || of_any(name, &["browsers.json"])
+    }),
 ];
 
 fn is_session(name: &str) -> bool {

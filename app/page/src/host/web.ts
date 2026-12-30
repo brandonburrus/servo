@@ -1,0 +1,291 @@
+import type { Folders } from "../model/folders";
+import type { Host, StoreFile } from "../model/host";
+import type { Given } from "../model/attach";
+import type { Look, LookChange } from "../model/look";
+import { Problem } from "../model/server";
+import { type Asked, connects, forget, keep, kept, type Kept, signsIn } from "./key";
+import { nameOfBrowser, pickOf } from "./browser";
+
+type Answer = { welcome: { browser: string } } | { refused: Refused };
+export type Refused = "code" | "browser" | "unreadable" | "failed" | "full";
+
+/** How long to wait before each try to reach Servo again. The last one goes on. */
+const WAITS = [0, 1000, 2000, 5000, 10_000];
+/** A try that hangs is given up. */
+const HANGS = 10_000;
+/** The most that goes in one message. */
+const PART = 1024 * 1024;
+const LOOK: Look = { glass: false, lights: "monotone", theme: "system" };
+
+/** Servo let this page in, or why not. */
+export class Out extends Error {
+  constructor(readonly why: Refused | "away") {
+    super(why);
+  }
+}
+
+/** A browser, which reaches Servo through `servo web` on a connection that it signs. */
+export class WebHost implements Host {
+  readonly isAway = true;
+  /** Asks the owner for a folder of the computer that Servo runs on. */
+  folders: Folders | null = null;
+
+  private readonly address = location.origin;
+  private known: Kept | undefined;
+  /** The connection that signing in made, until `start` takes it. */
+  private ready: WebSocket | null = null;
+  private socket: WebSocket | null = null;
+  private readonly told = new BroadcastChannel("servo");
+
+  /**
+   * Take what this browser is known by, or use the code of the link. It answers whether it is in, and
+   * a page has to ask for a code otherwise.
+   */
+  async enter(): Promise<{ isIn: boolean; hadLink: boolean }> {
+    const code = codeIn(location.hash);
+    // Neither the history nor a picture of the window should have it.
+    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+    this.known = await kept();
+    if (this.known) {
+      try {
+        this.ready = await this.reach();
+        return { isIn: true, hadLink: !!code };
+      } catch (error) {
+        if (!(error instanceof Out) || error.why !== "browser") throw error;
+      }
+    }
+    if (!code) return { isIn: false, hadLink: false };
+    try {
+      await this.signIn(code);
+      return { isIn: true, hadLink: true };
+    } catch (error) {
+      if (!(error instanceof Out) || error.why !== "code") throw error;
+      return { isIn: false, hadLink: true };
+    }
+  }
+
+  async signIn(code: string) {
+    let key: CryptoKey | undefined;
+    const [socket, asked, browser] = await this.greet(async (asked) => {
+      const made = await signsIn(asked, this.address, code, nameOfBrowser(navigator.userAgent));
+      key = made.key;
+      return made.says;
+    });
+    this.known = { browser, servo: asked.servo, key: key! };
+    await keep(this.known);
+    this.ready = socket;
+  }
+
+  private async reach() {
+    const known = this.known!;
+    const [socket] = await this.greet((asked) => {
+      // It signs for no other Servo, which could pass the signature on.
+      if (asked.servo !== known.servo) throw new Out("browser");
+      return connects(asked, this.address, known);
+    });
+    return socket;
+  }
+
+  /** Open a connection, answer what it asks, and wait to be let in. */
+  private greet(answer: (asked: Asked) => Promise<object>): Promise<[WebSocket, Asked, string]> {
+    return new Promise((done, fail) => {
+      const socket = new WebSocket(`${this.address.replace(/^http/, "ws")}/connect`);
+      socket.binaryType = "arraybuffer";
+      const fails = (error: unknown) => {
+        clearTimeout(hangs);
+        socket.onmessage = socket.onclose = null;
+        socket.close();
+        fail(error);
+      };
+      const hangs = setTimeout(() => fails(new Out("away")), HANGS);
+      let asked: Asked | null = null;
+      socket.onclose = () => fails(new Out("away"));
+      socket.onmessage = ({ data }) => {
+        const said = JSON.parse(data as string) as Asked | Answer;
+        if (!asked) {
+          asked = said as Asked;
+          void (async () => socket.send(JSON.stringify(await answer(asked))))().catch(fails);
+        } else if ("welcome" in said) {
+          clearTimeout(hangs);
+          socket.onmessage = socket.onclose = null;
+          done([socket, asked, said.welcome.browser]);
+        } else fails(new Out((said as { refused: Refused }).refused));
+      };
+    });
+  }
+
+  async start(heard: (lines: string[]) => void, over: (said: string) => void) {
+    let socket = this.ready;
+    this.ready = null;
+    for (let tried = 0; !socket || socket.readyState !== WebSocket.OPEN; tried += 1) {
+      await new Promise((done) => setTimeout(done, WAITS[Math.min(tried, WAITS.length - 1)]));
+      try {
+        socket = await this.reach();
+      } catch (error) {
+        if (!(error instanceof Out)) throw error;
+        if (error.why === "browser") {
+          // It was signed out, so what this page still shows is not for whoever sits here now.
+          await forget();
+          location.reload();
+          return new Promise<void>(() => {});
+        }
+        if (error.why === "full") throw new Problem("Too many pages are open", "Close Servo in another tab, then try again.");
+      }
+    }
+    this.socket = socket;
+    const decoder = new TextDecoder();
+    let rest = "";
+    socket.onmessage = ({ data }) => {
+      const lines = (rest + (typeof data === "string" ? data : decoder.decode(data as ArrayBuffer, { stream: true }))).split("\n");
+      rest = lines.pop()!;
+      if (lines.length) heard(lines);
+    };
+    socket.onclose = () => over("");
+  }
+  send(line: string) {
+    // When it can't be sent, the connection has ended, and `over` says so.
+    if (this.socket?.readyState !== WebSocket.OPEN) return;
+    const text = `${line}\n`;
+    if (text.length * 3 <= PART) return this.socket.send(text);
+    const bytes = new TextEncoder().encode(text);
+    for (let at = 0; at < bytes.length; at += PART) this.socket.send(bytes.subarray(at, at + PART));
+  }
+  async close() {
+    // What was sent goes first by itself.
+    this.socket?.close();
+  }
+  kill() {
+    this.socket?.close();
+  }
+
+  // What the app keeps is kept in this browser, for all of its tabs.
+  async read(name: StoreFile) {
+    return localStorage.getItem(`servo.${name}`);
+  }
+  async write(name: StoreFile, text: string) {
+    localStorage.setItem(`servo.${name}`, text);
+  }
+  async look(heard: (look: Look) => void) {
+    window.addEventListener("storage", (it) => {
+      if (it.key === "servo.look") heard(this.looks());
+    });
+    this.hearLook = heard;
+    return this.looks();
+  }
+  private hearLook: (look: Look) => void = () => {};
+  private looks(): Look {
+    let own: Partial<Look> = {};
+    try {
+      own = JSON.parse(localStorage.getItem("servo.look") ?? "{}") as Partial<Look>;
+    } catch {
+      // It is as it is by itself then.
+    }
+    // There is no desktop behind the page, and the browser has its own zoom.
+    const { zoom: _, ...look } = { ...LOOK, ...own };
+    return { ...look, solid: 100 };
+  }
+  async prefer(change: LookChange) {
+    const next: Record<string, unknown> = { ...this.looks(), ...change };
+    for (const name of Object.keys(next)) if (next[name] == null) delete next[name];
+    localStorage.setItem("servo.look", JSON.stringify(next));
+    this.hearLook(this.looks());
+  }
+
+  async chooseFolder() {
+    return (await this.folders?.ask()) ?? null;
+  }
+  async chooseSave(name: string) {
+    const folder = await this.folders?.ask("Save");
+    return folder ? `${folder === "/" ? "" : folder}/${name}` : null;
+  }
+  chooseFiles() {
+    return new Promise<Given[]>((done) => {
+      const field = Object.assign(document.createElement("input"), { type: "file", multiple: true });
+      field.onchange = () => void givenOf(field.files!).then(done);
+      field.oncancel = () => done([]);
+      field.click();
+    });
+  }
+  async copiedFiles() {
+    return [];
+  }
+  drops(heard: (files: Given[]) => void, over: (isOver: boolean) => void) {
+    const stops = new AbortController();
+    const hasFiles = (it: DragEvent) => !!it.dataTransfer?.types.includes("Files");
+    const on = (name: "dragover" | "dragleave" | "drop", does: (it: DragEvent) => void) =>
+      window.addEventListener(name, (it) => {
+        if (!hasFiles(it)) return;
+        // The browser would open the file in place of the page.
+        it.preventDefault();
+        does(it);
+      }, { signal: stops.signal });
+    on("dragover", () => over(true));
+    on("dragleave", (it) => it.relatedTarget === null && over(false));
+    on("drop", (it) => {
+      over(false);
+      void givenOf(it.dataTransfer!.files).then(heard);
+    });
+    return () => stops.abort();
+  }
+
+  openLink(url: string) {
+    if (/^(https?|mailto):/i.test(url)) window.open(url, "_blank", "noopener,noreferrer");
+  }
+  picks(heard: (name: string) => void) {
+    const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
+    // The settings have no menu but the browser's.
+    const isSettings = new URLSearchParams(location.search).has("settings");
+    window.addEventListener("keydown", (it) => {
+      const name = isSettings ? undefined : pickOf(it, isMac);
+      if (!name) return;
+      it.preventDefault();
+      it.stopPropagation();
+      heard(name);
+    }, true);
+    window.addEventListener("focus", () => heard("active"));
+    this.told.onmessage = () => heard("active");
+  }
+  settingsChanged() {
+    this.told.postMessage("settings");
+  }
+  openSettings(page = "") {
+    // One tab for all of them, as the app has one window.
+    window.open(`/?settings=${encodeURIComponent(page)}`, "servo-settings");
+  }
+  fronts(heard: (isFront: boolean) => void) {
+    window.addEventListener("focus", () => heard(true));
+    window.addEventListener("blur", () => heard(false));
+    heard(document.hasFocus());
+  }
+  async fonts() {
+    return { text: [], code: [] };
+  }
+  /** Notices come with the push service later. */
+  async notifying() {
+    return null;
+  }
+  async allowNotices() {
+    return null;
+  }
+
+  // What only an app on the same computer can do.
+  fills() {}
+  reveal() {}
+  edit() {}
+  noticeSettings() {}
+  notify() {}
+  withdraw() {}
+  acted() {}
+  show() {
+    window.focus();
+  }
+  quit() {}
+}
+
+const codeIn = (hash: string) => {
+  const code = hash.slice(1);
+  return code.replace(/[^0-9a-z]/gi, "").length === 12 ? code : null;
+};
+
+const givenOf = (files: FileList): Promise<Given[]> =>
+  Promise.all([...files].map(async (it) => ({ name: it.name, bytes: new Uint8Array(await it.arrayBuffer()) })));

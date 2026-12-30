@@ -3947,6 +3947,7 @@ dependencies = [
  "servo-agent-plugin-secrets",
  "servo-agent-plugin-skills",
  "servo-agent-plugin-voice",
+ "servo-agent-plugin-web",
  "servo-agent-plugin-workflows",
  "servo-agent-plugin-worktree",
  "servo-agent-sdk",
@@ -4417,6 +4418,7 @@ name = "servo-agent-plugin-web"
 version = "0.26.1"
 dependencies = [
  "axum",
+ "flate2",
  "futures",
  "getrandom 0.4.4",
  "ring",

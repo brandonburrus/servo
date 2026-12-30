@@ -1,0 +1,90 @@
+import { createRoot, type Root } from "react-dom/client";
+import { Out, type WebHost } from "./host/web";
+import { Folders } from "./model/folders";
+import type { Looks } from "./model/look";
+import type { Place } from "./model/place";
+import type { Server } from "./model/server";
+import { FolderLayer } from "./ui/FolderSheet";
+import { SignIn, Stopped } from "./ui/SignIn";
+
+/** What a browser does beside the page that it shares with the Mac app. */
+
+const WRONG = "This code doesn’t work. Run `servo web` for a new one.";
+const OLD = "This link no longer works. Run `servo web` for a new one.";
+
+/** Goes on once Servo has let this browser in. */
+export async function enters(host: WebHost, looks: Looks, root: Root) {
+  document.documentElement.classList.add("away");
+  const stops = (title: string, text: string) => {
+    root.render(<Stopped looks={looks} title={title} text={text} />);
+    return new Promise<never>(() => {});
+  };
+  if (!crypto.subtle || !("indexedDB" in window))
+    return stops("This browser can’t sign in", "Servo needs a current version of Chrome, Edge, Firefox or Safari, and an address that begins with localhost.");
+  try {
+    const { isIn, hadLink } = await host.enter();
+    if (isIn) return;
+    await new Promise<void>((done) => {
+      const enter = async (code: string) => {
+        try {
+          await host.signIn(code);
+          done();
+          return null;
+        } catch (error) {
+          return error instanceof Out ? SAID[error.why] : String(error);
+        }
+      };
+      root.render(<SignIn looks={looks} first={hadLink ? OLD : null} enter={enter} />);
+    });
+  } catch (error) {
+    if (!(error instanceof Out)) return stops("This browser can’t sign in", "It keeps no data for this page. A private window or a setting can be the reason.");
+    if (error.why === "full") return stops("Too many pages are open", "Close Servo in another tab, then try again.");
+    return stops("Servo isn’t there", "Run servo web on the computer that Servo is on, then try again.");
+  }
+}
+
+const SAID: Record<Out["why"], string> = {
+  code: WRONG, browser: WRONG, unreadable: WRONG,
+  failed: "Servo couldn’t write down this browser. Look at what `servo web` says in the terminal.",
+  full: "Too many pages are open. Close Servo in another tab, then try again.",
+  away: "Servo isn’t there. Run `servo web`, then try again.",
+};
+
+/** The dialog for a folder, which is over whatever is shown. */
+export function beside(host: WebHost, looks: Looks, server: Server) {
+  host.folders = new Folders(server);
+  const at = document.body.appendChild(document.createElement("div"));
+  createRoot(at).render(<FolderLayer folders={host.folders} looks={looks} />);
+}
+
+const SESSION = /^\/s\/([0-9A-Z]{26})$/;
+
+/** Give each session an address of its own, and open the one that the address names. */
+export function follows(place: Place) {
+  const { desk } = place;
+  const asked = SESSION.exec(location.pathname)?.[1];
+  let isOpen = !asked;
+  if (asked) {
+    const stop = desk.subscribe(() => {
+      if (!desk.isListed) return;
+      stop();
+      isOpen = true;
+      place.open(asked);
+    });
+  }
+  const show = () => {
+    const at = place.conversation;
+    const path = at?.session && !at.isBlank ? `/s/${at.session}` : "/";
+    if (isOpen && location.pathname !== path) history.replaceState(null, "", path);
+  };
+  let stops = () => {};
+  let last = place.conversation;
+  place.subscribe(() => {
+    if (place.conversation !== last) {
+      stops();
+      last = place.conversation;
+      stops = last?.subscribe(show) ?? (() => {});
+    }
+    show();
+  });
+}

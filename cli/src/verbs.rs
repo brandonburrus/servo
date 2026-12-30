@@ -66,6 +66,7 @@ pub(crate) enum Denial {
     Completions,
     Rpc,
     Acp,
+    Web,
     Update,
     Uninstall,
     Undocumented,
@@ -224,6 +225,10 @@ impl Denial {
             Self::Acp => Fail::new(
                 "servo acp is not available from a bash tool call",
                 "use servo run <task> for a headless task",
+            ),
+            Self::Web => Fail::new(
+                "servo web is not available from a bash tool call",
+                "ask the user to run it; its link signs a browser in as them",
             ),
             Self::Rpc => Fail::new(
                 "servo rpc is not available from a bash tool call",
@@ -1157,6 +1162,18 @@ pub(crate) const VERBS: &[Verb] = &[
     },
     Verb {
         parent: HelpTopic::Root,
+        name: "web",
+        aliases: &[],
+        topic: HelpTopic::Web,
+        access: denied(Denial::Web),
+        parse: args::web_args,
+        help: args::WEB_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[], &[always(&["--port"], Value::Text)]),
+    },
+    Verb {
+        parent: HelpTopic::Root,
         name: "update",
         aliases: &[],
         topic: HelpTopic::Update,
@@ -2037,13 +2054,14 @@ pub(crate) fn resolve(parent: HelpTopic, word: &str) -> Option<&'static Verb> {
         .find(|verb| verb.parent == parent && (verb.name == word || verb.aliases.contains(&word)))
 }
 
-/// The commands that Servo's own apps start and no person types. Neither the index nor
-/// a shell completion offers them, though they run and `--help` after one opens its page.
-const FOR_APPS: &[HelpTopic] = &[HelpTopic::Rpc];
+/// The command that Servo's own apps start and no person types, and the web interface until all
+/// that its spec asks for is there. Neither the index nor a shell completion offers them, though
+/// they run and `--help` after one opens its page.
+const UNLISTED: &[HelpTopic] = &[HelpTopic::Rpc, HelpTopic::Web];
 
 /// Whether `verb` belongs on the page of its parent.
 pub(crate) fn is_listed(verb: &Verb) -> bool {
-    !FOR_APPS.contains(&verb.topic)
+    !UNLISTED.contains(&verb.topic)
 }
 
 /// The verb whose page is `topic`.

@@ -273,12 +273,12 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
         font("code", "mono", "Code", "Lists fixed-width fonts only"), size("codeSize", "Code size", "In files, changes and commands"),
       ],
     },
-    {
+    ...(it.host.isAway ? [] : [{
       name: "Window", rows: [{
         id: "solid", label: "Background", help: "How solid the windows are. At 0 the desktop shows through",
         control: { is: "range", at: solidOf(look), from: 0, to: 100, set: (solid) => prefer({ solid }) },
       }],
-    },
+    } satisfies Group]),
     {
       name: "Message field", rows: [{
         id: "lights", label: "Lights on its edge", help: "They move while there is text, and faster while Servo works",

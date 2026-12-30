@@ -19,6 +19,8 @@ const FORGOTTEN: u64 = 90 * 24 * 60 * 60;
 const EXACT: u64 = 60;
 const NAME_MOST: usize = 60;
 const FILE: &str = "browsers.json";
+/// Held for as long as the browsers are open, since another process would write over them.
+const LOCK: &str = "browsers.json.lock";
 
 /// A browser that was let in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +51,7 @@ struct Kept {
 #[derive(Debug)]
 pub struct Browsers {
     folder: PathBuf,
+    _lock: File,
     kept: Mutex<Kept>,
     servo: String,
 }
@@ -59,9 +62,11 @@ impl Browsers {
     /// # Errors
     ///
     /// When the folder cannot be made, or the file cannot be read or is not one of these. It
-    /// is never replaced by an empty one, which would sign everyone out without a word.
+    /// is never replaced by an empty one, which would sign everyone out without a word. It is
+    /// [`io::ErrorKind::WouldBlock`] when another process has them open.
     pub fn open(folder: &Path) -> io::Result<Self> {
         make_folder(folder)?;
+        let lock = lock(&folder.join(LOCK))?;
         let kept = match fs::read(folder.join(FILE)) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::from)?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -78,6 +83,7 @@ impl Browsers {
         let servo = kept.servo.clone();
         Ok(Self {
             folder: folder.to_owned(),
+            _lock: lock,
             kept: Mutex::new(kept),
             servo,
         })
@@ -259,6 +265,16 @@ fn make_folder(folder: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).create(folder)
 }
 
+fn lock(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(path)?;
+    file.try_lock()?;
+    Ok(file)
+}
+
 fn create(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -269,7 +285,7 @@ fn create(path: &Path) -> io::Result<File> {
 
 /// Put `kept` in the place of the file, whole or not at all.
 fn write(folder: &Path, kept: &Kept) -> io::Result<()> {
-    let next = folder.join(format!("{FILE}.{}", id()?));
+    let next = folder.join(format!("{FILE}.tmp{}", id()?));
     let written = create(&next).and_then(|mut file| {
         file.write_all(&serde_json::to_vec_pretty(kept)?)?;
         file.sync_all()?;
@@ -304,9 +320,14 @@ mod tests {
         let folder = home.path().join("web");
         let browsers = Browsers::open(&folder).expect("a new one");
         let id = add(&browsers, "Safari on iPhone", None);
+        let known = browsers.list(at(0));
+        let servo = browsers.servo().to_owned();
+        let error = Browsers::open(&folder).expect_err("they are open already");
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        drop(browsers);
         let again = Browsers::open(&folder).expect("the same");
-        assert_eq!(again.servo(), browsers.servo());
-        assert_eq!(again.list(at(0)), browsers.list(at(0)));
+        assert_eq!(again.servo(), servo);
+        assert_eq!(again.list(at(0)), known);
         assert_eq!(
             again.find(&id, at(0)).expect("known").name,
             "Safari on iPhone"
@@ -319,7 +340,8 @@ mod tests {
             assert_eq!(mode(&folder), 0o700);
             assert_eq!(mode(&folder.join(FILE)), 0o600);
         }
-        assert_eq!(fs::read_dir(&folder).expect("readable").count(), 1);
+        // The file and its lock, and nothing that a write left.
+        assert_eq!(fs::read_dir(&folder).expect("readable").count(), 2);
     }
 
     #[test]

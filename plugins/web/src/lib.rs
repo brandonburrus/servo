@@ -8,13 +8,19 @@
 mod base64;
 mod browsers;
 mod code;
+#[cfg(unix)]
+mod control;
 mod door;
 mod listen;
+mod page;
 mod rooms;
 mod server;
 mod signed;
 
 pub use browsers::{Browser, Browsers};
+#[cfg(unix)]
+pub use control::{Control, Link, ask};
 pub use door::{Answer, Asked, Refused};
 pub use listen::{Listeners, listen};
+pub use page::PAGE;
 pub use server::{File, Pipe, Web};

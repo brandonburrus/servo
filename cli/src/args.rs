@@ -86,6 +86,10 @@ pub(crate) enum Command {
     Acp {
         setup: bool,
     },
+    /// The web interface, at `port` when one was named.
+    Web {
+        port: Option<u16>,
+    },
     Update(UpdateArgs),
     Uninstall(UninstallArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
@@ -1081,6 +1085,7 @@ pub(crate) enum HelpTopic {
     Completions,
     Rpc,
     Acp,
+    Web,
     Update,
     Uninstall,
     Docs,
@@ -1834,6 +1839,27 @@ pub(crate) fn acp_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         }
     }
     Ok(Command::Acp { setup })
+}
+
+/// `servo web [--port N]`.
+pub(crate) fn web_args(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut port = None;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("port") => {
+                let value = line.parser.value()?;
+                port = Some(value.to_str().and_then(|it| it.parse().ok()).ok_or_else(|| {
+                    Fail::new(
+                        format!("{} is no port", value.display()),
+                        "servo web --port takes a number up to 65535, or 0 for any free one",
+                    )
+                })?);
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Web { port })
 }
 
 /// `servo trust revoke [<path>]`.
@@ -4592,6 +4618,24 @@ Options:
                          this when there is none
 
 Exits 2 when the editor sends something that is not JSON-RPC.
+";
+
+pub(crate) const WEB_HELP: &str = "\
+Usage: servo web [options]
+
+Show Servo in a browser on this computer, until Ctrl+C. It prints a link that signs
+one browser in, once, within 5 minutes. After that the browser is known, and
+http://localhost:5470 is enough. Sessions go on when this ends.
+
+While it runs, `servo web` in another terminal prints a new link.
+
+It listens on this computer only. Whoever is signed in can run commands as you.
+
+Options:
+      --port <N>         Listen on this port instead of 5470. A browser signs in for
+                         one port. 0 takes any free one
+
+Exits 1 when the port is taken.
 ";
 
 pub(crate) const COMPLETIONS_HELP: &str = "\
