@@ -156,7 +156,7 @@ function Choose({ name, label, icon, isSet = false, isOpen, flip, clear, options
       {isOpen && <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed" }} onClick={flip} />}
       <span
         {...keys} className={`glass pop tl2 scroll ${isOpen ? "on" : ""}`} role="group" aria-label={name} inert={!isOpen}
-        style={{ position: "absolute", top: 38, left: 0, width: 196, maxHeight: "60vh", overflowY: "auto", borderRadius: 14, padding: 6, zIndex: 5, boxSizing: "border-box", outline: "none" }}
+        style={{ position: "absolute", top: 38, left: 0, width: 196, maxHeight: "60vh", overflowY: "auto", borderRadius: 16, padding: 6, zIndex: 5, boxSizing: "border-box", outline: "none" }}
       >
         {options.map((it, n) => (
           <button key={n} type="button" className="opt" aria-pressed={it.isOn} onClick={() => { flip(); it.pick(); }}>

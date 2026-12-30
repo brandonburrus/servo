@@ -34,16 +34,21 @@ const UNDER_DOCK = 14;
 
 export function Session({ at, desk, place }: { at: Conversation; desk: Desk; place: Place }) {
   useStore(at);
+  // What waits for the owner belongs to the session, also when one of its agents asks.
+  const home = useStore(at.inside?.of ?? at);
   const [dock, setDock] = useState<HTMLDivElement | null>(null);
   const read = useRef<Reader | null>(null);
   const [isAway, setAway] = useState(false);
   const [offers, setOffers] = useState<Servo.ModelOffers | null>(null);
-  const load = () => void at.offers().then(setOffers, () => {});
+  const load = () => {
+    home.offers().then(setOffers, () => {});
+    home.readUsual();
+  };
   useEffect(load, [at, at.isNew ? at.root : null, desk.changes]);
 
-  const need = at.stage.is === "needs" ? at.stage.need : null;
-  const ask = need ? null : (at.asks[0] ?? null);
-  const crash = at.stage.is === "crashed" ? (at.stage.problem ?? new Problem("This session stopped without a word")) : null;
+  const need = home.stage.is === "needs" ? home.stage.need : null;
+  const ask = need ? null : (home.asks[0] ?? null);
+  const crash = home.stage.is === "crashed" ? (home.stage.problem ?? new Problem("This session stopped without a word")) : null;
 
   return (
     <>
@@ -62,15 +67,16 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
             </svg>
           </button>
           <Grow show={!!(need || ask)} className="card">
-            {need ? <NeedCard at={at} need={need} />
-            : ask && <AskCard key={ask.order} at={at} ask={ask} count={at.asks.length} focus={place.cardCalls} />}
+            {need ? <NeedCard at={home} need={need} />
+            : ask && <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />}
           </Grow>
-          {crash && <Notice problem={crash} act="Open again" press={() => at.again()} />}
+          {crash && <Notice problem={crash} act="Open again" press={() => home.again()} />}
+          {home !== at && home.notice && <Notice problem={home.notice} act="Close" press={() => home.say(null)} />}
           {at.notice && <Notice problem={at.notice} act="Close" press={() => at.say(null)} />}
-          {at.unsent.map((it) => <Waiting key={it.id} what="Not sent" text={it.text} act="Send" press={() => at.sendUnsent(it.id)} />)}
+          {!at.inside && at.unsent.map((it) => <Waiting key={it.id} what="Not sent" text={it.text} act="Send" press={() => at.sendUnsent(it.id)} />)}
           {[
             ...at.queue.map((it) => (
-              <Waiting key={it.id} what={it.steering ? "Now" : "Next"} text={it.text} act="Take back" press={() => at.takeBack(it.id)} />
+              <Waiting key={it.id} what={it.steering ? "Now" : "Next"} text={it.text} {...(at.inside ? {} : { act: "Take back", press: () => at.takeBack(it.id) })} />
             )),
             ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} what={it.waits} text={it.text} />] : [])),
           ]}
@@ -81,13 +87,13 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
               </h2>
             </div>
           )}
-          <SaidLine at={at} />
+          <SaidLine at={home} />
           <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || ask)} />
           <Under at={at} desk={desk} place={place} offers={offers} load={load} />
         </div>
       </div>
-      {at.fixes && <FixKey at={at} server={desk.server} />}
-      <Sheets at={at} desk={desk} offers={offers} />
+      {home.fixes && <FixKey at={home} server={desk.server} />}
+      <Sheets at={home} desk={desk} offers={offers} />
     </>
   );
 }
@@ -193,7 +199,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
             const cost = block?.kind === "turn_end" && spending ? at.costOf(block) : null;
             const view = (
               <RowView
-                key={row.id} whole={it} at={at} canUndo={n < lastWork} cost={cost === null ? null : Words.cost(cost)}
+                key={row.id} whole={it} at={at} canUndo={n < lastWork && !at.inside} cost={cost === null ? null : Words.cost(cost)}
                 remedies={failed?.order === row.order ? failed.remedies : NONE}
                 next={at.hasNewKey && failed?.order === row.order ? "tryAgain" : null} level={transcript.detail.commands}
                 reply={() => replyBefore(all, n)}
@@ -251,16 +257,18 @@ function Box({ at, desk, place, offers, isAsking }: {
   const [isOver, setOver] = useState(false);
   const [pick, setPick] = useState(() => Math.floor(Math.random() * 1000));
   const { isWorking, draft } = at;
-  const isBang = isShell(draft);
+  const home = at.inside?.of ?? at;
+  const isBang = isShell(draft) && !at.inside;
   const isEmpty = !draft.trim() || draft.trim() === "!";
-  const answers = at.answering;
+  const answers = home.answering;
   // Waiting for the owner is not work.
   const mode = (isWorking || (at.sending.length > 0 && at.stage.is !== "crashed")) && !isAsking ? "working" : null;
   const now = useRef({ mode, isEmpty, offers });
   now.current = { mode, isEmpty, offers };
   // What can be named in a message. Each kind of thing is a source of its own.
   const [finder] = useState(() => new Finder([
-    commandsSource(() => commandOffers(desk.commandsFor(at), (name) => at.run(name))),
+    // An agent is only told words, so no command runs from here.
+    commandsSource(() => (at.inside ? [] : commandOffers(desk.commandsFor(at), (name) => at.run(name))), at.inside ? "Commands run in the session, not in an agent" : undefined),
     filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers()),
     valuesSource({
       efforts: () => at.efforts(now.current.offers), setEffort: (effort) => void at.set({ effort }),
@@ -302,18 +310,23 @@ function Box({ at, desk, place, offers, isAsking }: {
   const hour = new Date();
   const hint =
     answers ? (answers.choices.length ? "Or answer in your own words" : "Answer")
+    : at.inside ? `Message ${spelled(at.title ?? "the agent")}`
     : at.isBlank ? Words.opener(hour.getHours(), hour.getDay() % 6 === 0, pick)
     : Words.nudge(isWorking, pick);
   const stops = isWorking && !isAsking && isEmpty;
   const send = (way?: "steer" | "queue") => {
     if (isEmpty) return;
-    if (answers) return at.replyWith(answers, draft);
+    if (answers) {
+      home.replyWith(answers, draft);
+      if (home !== at) at.write("");
+      return;
+    }
     at.send(way);
   };
   const help =
-    stops ? "Stop  ⌘."
+    stops ? (at.inside ? "Stop this agent  ⌘." : "Stop  ⌘.")
     : isBang ? "Run  ⏎"
-    : !isWorking || answers ? "Send  ⏎"
+    : !isWorking || answers || at.inside ? "Send  ⏎"
     : at.usualWay === "steer" ? "Send into this turn  ⏎, or after it  ⌘⏎"
     : "Send after this turn  ⏎, or into it  ⌘⏎";
   return (
@@ -359,7 +372,7 @@ function Box({ at, desk, place, offers, isAsking }: {
             }}
           />
           <button
-            type="button" className={`send ${stops ? "stop" : isEmpty ? "quiet" : ""}`} aria-label={stops ? "Stop the turn" : "Send"}
+            type="button" className={`send ${stops ? "stop" : isEmpty ? "quiet" : ""}`} aria-label={stops ? (at.inside ? "Stop this agent" : "Stop the turn") : "Send"}
             title={help} aria-disabled={isEmpty && !stops} onClick={() => (stops ? at.stop() : send())}
           >
             <span className="i1"><Icon of="UP" /></span><span className="i2"><Icon of="STOP" /></span>
@@ -391,13 +404,14 @@ function Plus({ at, field }: { at: Conversation; field: React.RefObject<FieldHan
   const isFree = !draft.trim();
   const type = (text: string) => () => field.current?.write(text, text.length);
   const space = draft && !/\s$/.test(draft) ? " " : "";
-  const items: { name: string; icon: React.ComponentProps<typeof Ui>["of"]; act: () => void; isOff?: boolean }[] = [
+  const all: { name: string; icon: React.ComponentProps<typeof Ui>["of"]; act: () => void; isOff?: boolean }[] = [
     { name: "File or image", icon: "paperclip", act: () => void at.chooseFiles() },
     { name: "Mention a file or agent", icon: "at-sign", act: type(`${draft}${space}@`) },
     { name: "Use a skill", icon: "book-open", act: type("/"), isOff: !isFree },
     { name: "Run a shell command", icon: "square-terminal", act: type("!"), isOff: !isFree },
     { name: "Ask a side question", icon: "message-circle-question-mark", act: type("/btw "), isOff: !isFree },
   ];
+  const items = at.inside ? all.filter((it) => it.icon === "at-sign") : all;
   return (
     <>
       {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setOpen(false)} />}

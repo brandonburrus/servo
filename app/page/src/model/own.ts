@@ -34,7 +34,23 @@ export function runsHere(place: Place, at: Conversation, name: string, args: str
       place.toMenu("Effort");
       return true;
     case "diff":
-      at.showPanel(true);
+      place.toTab("Changes");
+      return true;
+    case "agents":
+      place.toTab("Agents");
+      return true;
+    case "jobs":
+      // A session that is not open has not said what it has.
+      void (at.jobs.isEmpty ? at.jobs.read() : Promise.resolve()).then(() => {
+        if (at.jobs.isEmpty) at.slash.sayOf(name, "No background jobs in this session");
+        else if (place.conversation === at) place.toJobs();
+      });
+      return true;
+    case "branch":
+    case "worktree":
+      // Without a repository Servo says why there is neither.
+      if (at.branchLabel === null) return false;
+      place.toBranches();
       return true;
     case "undo":
       at.openUndo();

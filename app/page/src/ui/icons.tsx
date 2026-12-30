@@ -71,9 +71,13 @@ export const WorkIcon = ({ kind }: { kind: Kind }) => (
   </svg>
 );
 
+/** In place of a logo that there is none of. */
+export const NoLogo = ({ size = 14 }: { size?: number }) => <Ui of="server" size={size} stroke={1.4} color="var(--dim)" />;
+
+/** The logo of a provider, or the stand-in for one that has none. */
 export function Logo({ provider, size = 14 }: { provider: string; size?: number }) {
   const found = Object.entries(logos).find(([name]) => provider.toLowerCase().startsWith(name.toLowerCase()));
-  if (!found) return null;
+  if (!found) return provider ? <NoLogo size={size} /> : null;
   return (
     <svg
       aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd"

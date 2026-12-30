@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 
-const CODE = `/// How many requests a key has left.
+export const CODE = `/// How many requests a key has left.
 pub struct Bucket {
     left: f64,
     filled: Instant,
@@ -19,7 +19,7 @@ impl Bucket {
 }
 `;
 
-const CHART = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="528" viewBox="0 0 240 132"><rect width="240" height="132" fill="#f4f7fa"/>
+export const CHART = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="528" viewBox="0 0 240 132"><rect width="240" height="132" fill="#f4f7fa"/>
 <rect x="14" y="13" width="82" height="6" rx="3" fill="#8fa1b1"/><path d="M14 114H226" stroke="#c4d0da" stroke-width="1.5"/>
 <g fill="#9db4c8"><rect x="20" y="102" width="22" height="12" rx="2"/><rect x="56" y="97" width="22" height="17" rx="2"/><rect x="92" y="105" width="22" height="9" rx="2"/>
 <rect x="164" y="100" width="22" height="14" rx="2"/><rect x="200" y="106" width="22" height="8" rx="2"/></g><rect x="128" y="30" width="22" height="84" rx="2" fill="#c2452d"/></svg>`;

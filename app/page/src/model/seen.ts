@@ -83,6 +83,8 @@ export const setHome = (path: string) => {
   home = path;
 };
 
+export const homeFolder = () => home;
+
 /** `path` with `~` for the home folder. */
 export const short = (path: string) =>
   home && path === home ? "~" : home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;

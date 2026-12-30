@@ -21,6 +21,8 @@ export interface Own {
   closed: string[];
   /** How the sidebar is grouped, ordered, and filtered. */
   view?: Partial<View>;
+  /** The folder that the last new project went into. */
+  projects?: string;
 }
 
 export const ownLists = (own: Own, row: Servo.SessionRow) =>
@@ -102,6 +104,19 @@ export class Desk extends Store implements Listener {
     this.changed();
   }
 
+  /** Whether a model was looked for since the app started. The owner can leave the question. */
+  private hasLooked = false;
+  /** With workspaces and no model, such as after the config was cleared, only the model is set up. */
+  private async asksModel() {
+    if (this.hasLooked) return;
+    const found = await this.server.ask("providers.list", {}).catch(() => null);
+    if (!found || this.hasLooked) return;
+    this.hasLooked = true;
+    if (!found.needs_setup) return;
+    this.first ??= new Start(this, "model");
+    this.changed();
+  }
+
   /** Set up a provider for a session that needs one. */
   setUp(from: Conversation) {
     this.first ??= new Start(this, from);
@@ -146,7 +161,7 @@ export class Desk extends Store implements Listener {
   // Listing
 
   isReady() {
-    if (this.server.state.is === "ready") setHome(this.server.state.welcome.home);
+    if (this.server.state.is === "ready") setHome(this.server.state.welcome.user_home ?? "");
     void this.list();
     this.readSettings();
     for (const it of this.recent) {
@@ -189,6 +204,7 @@ export class Desk extends Store implements Listener {
     try {
       const spaces = this.server.ask("workspaces.list", {});
       spaces.catch(() => {});
+      const model = this.asksModel();
       const running = (await this.server.ask("sessions.watch", {})).sessions;
       const all = new Map<string, Servo.SessionRow>();
       let after: string | null = null;
@@ -204,6 +220,9 @@ export class Desk extends Store implements Listener {
         }
       } while (after !== null);
       const { workspaces } = await spaces;
+      if (mine !== this.listing) return;
+      // No session is shown first and then the question, unless the answer takes long.
+      await Promise.race([model, new Promise((done) => setTimeout(done, 500))]);
       if (mine !== this.listing) return;
       // The archived ones are listed apart, when the owner wants to see them.
       for (const row of this.rows.values()) if (row.archived && !all.has(row.id)) all.set(row.id, row);
@@ -445,6 +464,11 @@ export class Desk extends Store implements Listener {
     return root;
   }
 
+  /** The next new project goes into the same folder. */
+  keepsProjectsIn(folder: string) {
+    this.owns({ projects: folder });
+  }
+
   /** Take a workspace out of the sidebar. Nothing of it is deleted. */
   remove(root: string) {
     this.owns({ roots: this.own.roots.filter((it) => it !== root) });
@@ -556,7 +580,8 @@ export class Desk extends Store implements Listener {
     this.commands.set(root, commands);
   }
 
-  draftKey = (it: Conversation) => it.session ?? draftOfNew(it.root);
+  draftKey = (it: Conversation): string =>
+    it.inside ? `${this.draftKey(it.inside.of)}/${it.inside.id}` : (it.session ?? draftOfNew(it.root));
 
   private as = (handle: string) => [...this.conversations.values()].find((it) => it.handle === handle);
 
@@ -588,6 +613,10 @@ export class Desk extends Store implements Listener {
           this.workspaces = it.workspaces;
           this.regroup();
         });
+      case "files.changed": {
+        for (const it of this.recent) it.files.hears(params as Servo.FilesChanged);
+        return;
+      }
       // The app asks for none of the others yet.
       default:
     }

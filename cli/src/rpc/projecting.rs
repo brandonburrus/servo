@@ -59,21 +59,27 @@ pub(super) async fn make(app: Arc<App>, asked: MakeProject) -> Result<EmptyResul
 }
 
 /// Fail when something still works in the session `id`.
-async fn refuse_busy(app: &App, id: &SessionId) -> Result<()> {
-    let hosts = app.hosts.for_preview();
-    let Some(session) = hosts.running(id).await.map_err(refusal)? else {
-        return Ok(());
-    };
-    let is_empty = session.standing().empty;
-    let _ = session.leave().await;
-    match is_empty {
-        true => Ok(()),
-        false => Err(RpcError::of(
+pub(super) async fn refuse_busy(app: &App, id: &SessionId) -> Result<()> {
+    match is_at_work(app, id).await? {
+        false => Ok(()),
+        true => Err(RpcError::of(
             ErrorCode::Busy,
             format!("session {id} is still at work"),
             "wait until its turn and its jobs are done",
         )),
     }
+}
+
+/// Whether something works in the session `id`, by its own word: what its host writes down
+/// about it comes a moment later.
+pub(super) async fn is_at_work(app: &App, id: &SessionId) -> Result<bool> {
+    let hosts = app.hosts.for_preview();
+    let Some(session) = hosts.running(id).await.map_err(refusal)? else {
+        return Ok(false);
+    };
+    let is_empty = session.standing().empty;
+    let _ = session.leave().await;
+    Ok(!is_empty)
 }
 
 /// Make `project` with a copy of the files in `chat`, and move the session there. Until it is

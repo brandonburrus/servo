@@ -33,6 +33,7 @@ use crate::frontend::{
     PromptAdornmentSpan, SwitchTo, Switched,
 };
 use crate::inputs::{FilledInputs, InputForm};
+use crate::jobs::{JobList, JobLog, ReadJobLog, ReadJobs, StopJob};
 use crate::manager::Presentation;
 use crate::offers::{ModelOffers, ModelPick};
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
@@ -216,6 +217,9 @@ methods! {
         StopAutoMerge => "auto_merge.stop" -> EmptyResult,
         ContinueAutoMerge => "auto_merge.continue" -> EmptyResult,
         MergePull => "auto_merge.merge" -> EmptyResult,
+        ReadJobs => "jobs.list" -> JobList,
+        ReadJobLog => "jobs.log" -> JobLog,
+        StopJob => "jobs.stop" -> EmptyResult,
         ReadOutput => "output.read" -> OutputPart,
         ReadBlob => "blob.read" -> BlobPart,
         Present => "present" -> EmptyResult,
@@ -262,6 +266,7 @@ methods! {
             SendInput => "send" -> AgentTold,
             SteerInput => "steer" -> AgentTold,
             Interrupt => "interrupt" -> AgentInfo,
+            ReadOutput => "output.read" -> OutputPart,
         }
         tells {
             StreamItem => "event",
@@ -279,7 +284,8 @@ methods! {
 /// [`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the
 /// message before its next model request, and one that has ended goes on with it. They
 /// carry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its
-/// jobs and everything it started, and is answered when it has.
+/// jobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of
+/// its commands printed, whether or not it is open.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]

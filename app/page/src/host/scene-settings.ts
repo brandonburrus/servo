@@ -11,9 +11,14 @@ const used = (before: number, dollars: number): Servo.UsageRow => ({
   estimated: { requests: 0 }, usage: { input_tokens: 400_000, output_tokens: 20_000 },
 });
 
+const COPILOT: Servo.ProviderOffers = {
+  name: "copilot", display_name: "GitHub Copilot", state: { is: "listed" },
+  models: Array.from({ length: 20 }, (_, n) => ({ id: `gpt-${n}`, display_name: `GPT ${(7 - n / 10).toFixed(1)}`, featured: n < 4 })),
+};
+
 /** What the settings show in a browser, by the call that asks for it. */
 export const SETTINGS: Record<string, unknown> = {
-  "config.app": { bash_verbosity: "command", transcript_verbosity: "condensed" } satisfies Servo.AppSettings,
+  "config.app": { bash_verbosity: "command", transcript_verbosity: "condensed", permission_mode: "auto" } satisfies Servo.AppSettings,
   "config.list": {
     settings: [
       setting("tui.submit_while_running", { default: "steer", apply: "next_session" }),
@@ -42,12 +47,13 @@ export const SETTINGS: Record<string, unknown> = {
       { name: "anthropic", title: "Anthropic", preset: "anthropic", api: "messages", key: "", base_url: "https://api.anthropic.com" },
       { name: "ollama", title: "Ollama", preset: "ollama", api: "chat", key: "", base_url: "http://localhost:11434/v1" },
       { name: "localwork", title: "llama.cpp", preset: "llamacpp", api: "chat", key: "", base_url: "http://localhost:8080/v1" },
+      { name: "copilot", title: "GitHub Copilot", preset: "copilot", api: "responses", key: "", base_url: "https://api.githubcopilot.com" },
       { name: "openrouter", title: "OpenRouter", preset: "openrouter", api: "chat", key: "", base_url: "https://openrouter.ai/api/v1" },
     ],
   } satisfies Servo.ProviderList,
   "models.list": {
     ...MODELS,
-    providers: [...MODELS.providers, { name: "openrouter", display_name: "OpenRouter", state: { is: "key_refused", key: "$OPENROUTER_API_KEY" }, models: [] }],
+    providers: [...MODELS.providers, { name: "openrouter", display_name: "OpenRouter", state: { is: "key_refused", key: "$OPENROUTER_API_KEY" }, models: [] }, COPILOT],
   } satisfies Servo.ModelOffers,
   "providers.reviewers": REVIEWERS,
   usage: { sessions: 212, deleted: 0, unplaced: 0, rows: [used(12, 52.65), used(1, 25.19), used(0, 6.21)] } satisfies Servo.UsageReport,

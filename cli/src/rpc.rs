@@ -12,6 +12,7 @@
 //! The records behind a session are in `inspecting.rs`, and voice input is in `voicing.rs`.
 
 mod agents;
+mod branching;
 mod card;
 mod files;
 mod inspecting;
@@ -51,16 +52,17 @@ use servo_agent_sdk::protocol::rpc::{
     CancelMcpSignIn, ChangePackage, CheckMcpServer, CheckProvider, CloseRecords, CloseSession,
     CreateWorkspace, DeleteAgent, DeleteSession, ExportSession, FindFiles, FindPackage,
     FindPackageUpdate, FindRecords, FindReferences, ForkSession, Hello, IN_SESSION, InSession,
-    KeepSession, ListAgents, ListChoices, ListFiles, ListFolders, ListMcpServers, ListModels,
-    ListOpenPulls, ListPackages, ListPrompts, ListProviders, ListPulls, ListReviewers,
-    ListSessions, ListSettings, ListWorkspaces, MakeProject, OpenFolder, OpenRecords, OpenSession,
-    PROTOCOL, PinSession, PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog,
-    ReadDeletion, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords,
-    ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer,
-    RemovePackage, RemoveProvider, RenameSession, RunDoctor, SaveMcpServer, SearchSessions,
-    SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWorkspace, SignInToGitHub,
-    SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StopSession, TakeFork, TestProvider, TrustFolder,
-    UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent,
+    KeepSession, ListAgents, ListBranches, ListChoices, ListFiles, ListFolders, ListMcpServers,
+    ListModels, ListOpenPulls, ListPackages, ListPrompts, ListProviders, ListPulls, ListReviewers,
+    ListSessions, ListSettings, ListWorkspaces, MakeProject, MoveToWorktree, OpenFolder,
+    OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession, ReadAgent, ReadAppSettings,
+    ReadCard, ReadChangelog, ReadDeletion, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub,
+    ReadPull, ReadRecords, ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice,
+    RemoveMcpServer, RemovePackage, RemoveProvider, RenameSession, RunDoctor, SaveMcpServer,
+    SearchSessions, SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWorkspace,
+    SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StopSession, SwitchBranch,
+    TakeFork, TestProvider, TrustFolder, UnsetSetting, UntakeFork, WatchFiles, WatchSessions,
+    Welcome, WriteAgent,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -362,6 +364,7 @@ impl App {
             ReadDeletion::METHOD => self.run(id, params, keeping::deletion),
             DeleteSession::METHOD => self.run(id, params, keeping::delete),
             MakeProject::METHOD => self.run(id, params, projecting::make),
+            MoveToWorktree::METHOD => self.run(id, params, branching::relocate),
             ExportSession::METHOD => self.run(id, params, keeping::export),
             ForkSession::METHOD => self.run(id, params, keeping::fork),
             ReadForkChanges::METHOD => self.run(id, params, keeping::fork_changes),
@@ -389,6 +392,8 @@ impl App {
             SignInToGitHub::METHOD => self.run(id, params, signing::sign_in),
             CancelGitHubSignIn::METHOD => self.run(id, params, signing::cancel),
             SignOutOfGitHub::METHOD => self.run(id, params, signing::sign_out),
+            ListBranches::METHOD => self.run(id, params, branching::list),
+            SwitchBranch::METHOD => self.run(id, params, branching::switch),
             ListFolders::METHOD => self.run(id, params, workspaces::folders),
             OpenFolder::METHOD => self.run(id, params, workspaces::open),
             TrustFolder::METHOD => self.run(id, params, opening::trust),
@@ -464,7 +469,8 @@ impl App {
         *self.greeting.lock().unwrap_or_else(PoisonError::into_inner) = greeting;
         #[cfg(feature = "voice")]
         self.voicing.greet(hello.local_voice);
-        Ok(Welcome::new(SERVO_VERSION, self.home.clone()))
+        let user = std::env::home_dir().filter(|home| home.is_absolute());
+        Ok(Welcome::new(SERVO_VERSION, self.home.clone()).with_user_home(user))
     }
 
     /// Read what a call is given, and have `work` answer it in a task of its own.
@@ -573,7 +579,7 @@ fn refusal(error: Error) -> RpcError {
 
 /// `fail` with its hint, which an [`Error`] would lose.
 fn failure(fail: &Fail) -> RpcError {
-    RpcError::of(ErrorCode::Other, fail.message(), fail.hint())
+    RpcError::of(ErrorCode::Other, fail.problem(), fail.hint())
 }
 
 #[cfg(test)]

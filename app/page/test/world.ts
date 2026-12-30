@@ -15,6 +15,8 @@ export interface Reply {
   pause?: number;
   /** The status of an answer that refuses, such as 401. */
   refuse?: number;
+  /** Words of the first message of the session that it is for, such as an agent's task. */
+  to?: string;
 }
 
 /** A host that runs `servo rpc` as a child, as the Tauri shell does. */
@@ -62,7 +64,7 @@ export class NodeHost implements Host {
   async look() {
     return { glass: false, lights: "monotone" as const, theme: "system" as const };
   }
-  prefer() {}
+  async prefer() {}
   async fonts() {
     return { text: [], code: [] };
   }

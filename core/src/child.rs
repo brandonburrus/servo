@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -207,6 +208,13 @@ pub trait ChildHost: Send + Sync {
     /// The conversation of a session in the store, as blocks.
     fn conversation(&self, session: &SessionId) -> Result<StoredConversation> {
         Err(Error::Other(format!("the log of {session} cannot be read")))
+    }
+
+    /// The saved output of a session in the store that a result says is at `path`.
+    fn saved_output(&self, session: &SessionId, _path: &str) -> Result<File> {
+        Err(Error::Other(format!(
+            "the saved output of {session} cannot be read"
+        )))
     }
 }
 

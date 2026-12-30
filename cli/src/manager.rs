@@ -2096,6 +2096,22 @@ impl SessionSurfaces for Manager {
         installed.auto_merge.clone()
     }
 
+    fn jobs(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn servo_agent_sdk::SessionJobs>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        installed.jobs.clone()
+    }
+
     fn dictations(
         &self,
         session: &Arc<dyn SessionHandle>,

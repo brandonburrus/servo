@@ -29,9 +29,10 @@ use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange, ViewM
 use servo_agent_sdk::{
     Attachment, AttachmentKind, AutoMerge, AutoMergeStatus, ContinueAutoMerge, Delivery,
     EmptyResult, EndReason, Error, ErrorCode, EventStream, ForkTake, FrontendHost, Input,
-    MergePull, Moment, ReadAutoMerge, Result, RpcError, SessionHandle, SessionId, SetAutoMerge,
-    StartAutoMerge, StopAutoMerge, StoredSession, StreamItem, SwitchTo, ViewItem, ViewPages,
-    ViewStream, Viewed, WarnParams, Warning, WatchFrom, Watched,
+    MergePull, Moment, ReadAutoMerge, ReadJobLog, ReadJobs, Result, RpcError, SessionHandle,
+    SessionId, SessionJobs, SetAutoMerge, StartAutoMerge, StopAutoMerge, StopJob, StoredSession,
+    StreamItem, SwitchTo, ViewItem, ViewPages, ViewStream, Viewed, WarnParams, Warning, WatchFrom,
+    Watched,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
@@ -1369,6 +1370,15 @@ impl Served {
             MergePull::METHOD => self.steer(id, params, |it, session, asked| async move {
                 it.merge(session, asked).await.map(|()| EmptyResult::new())
             }),
+            ReadJobs::METHOD => self.on_jobs(id, params, |it, session, _: ReadJobs| async move {
+                it.list(session).await
+            }),
+            ReadJobLog::METHOD => self.on_jobs(id, params, |it, session, asked| async move {
+                it.log(session, asked).await
+            }),
+            StopJob::METHOD => self.on_jobs(id, params, |it, session, asked| async move {
+                it.stop(session, asked).await.map(|()| EmptyResult::new())
+            }),
             Present::METHOD => {
                 let answer = parsed::<Present>(params).map(|present| self.present(present));
                 Some(answered::<Present>(id, answer))
@@ -1479,6 +1489,13 @@ impl Served {
             Interrupt::METHOD => self.run(id, params, |_: ForAgent<Interrupt>| {
                 agents::stop(shared, agent)
             }),
+            ReadOutput::METHOD => self.run(id, params, |asked: ForAgent<ReadOutput>| async move {
+                let agent = agents::find(shared, agent).await?;
+                let ReadOutput {
+                    seq, offset, limit, ..
+                } = asked.call;
+                agent.read_output(seq, offset, limit).await
+            }),
             // Not done to the session instead, which is not what was asked.
             _ => Some(refused(
                 id,
@@ -1582,10 +1599,38 @@ impl Served {
         C: Call,
         F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
     {
-        let ready = parsed::<C>(params).and_then(|asked| Ok((merges(&self.shared)?, asked)));
-        match ready {
-            Ok((merges, asked)) => {
-                let work = work(merges, Arc::clone(&self.shared.session), asked);
+        self.with_plugin(id, params, merges(&self.shared), work)
+    }
+
+    /// Have the plugin that knows the background jobs do what is asked. Stopping one goes on when
+    /// the client leaves.
+    fn on_jobs<C, F>(
+        &mut self,
+        id: u64,
+        params: &RawValue,
+        work: impl FnOnce(Arc<dyn SessionJobs>, Arc<dyn SessionHandle>, C) -> F,
+    ) -> Option<Done>
+    where
+        C: Call,
+        F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
+    {
+        self.with_plugin(id, params, jobs(&self.shared), work)
+    }
+
+    fn with_plugin<P, C, F>(
+        &mut self,
+        id: u64,
+        params: &RawValue,
+        plugin: std::result::Result<P, RpcError>,
+        work: impl FnOnce(P, Arc<dyn SessionHandle>, C) -> F,
+    ) -> Option<Done>
+    where
+        C: Call,
+        F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
+    {
+        match parsed::<C>(params).and_then(|asked| Ok((plugin?, asked))) {
+            Ok((plugin, asked)) => {
+                let work = work(plugin, Arc::clone(&self.shared.session), asked);
                 self.own::<C, F>(id, work)
             }
             Err(error) => Some(answered::<C>(id, Err(error))),
@@ -1916,6 +1961,19 @@ fn merges(shared: &Shared) -> std::result::Result<Arc<dyn AutoMerge>, RpcError> 
             ErrorCode::NotAvailable,
             "auto-merge is not there in this session",
             "turn the auto_merge plugin on in the config",
+        )
+    })
+}
+
+/// What knows the session's background jobs.
+fn jobs(shared: &Shared) -> std::result::Result<Arc<dyn SessionJobs>, RpcError> {
+    let surfaces = shared.frontend.surfaces();
+    let jobs = surfaces.and_then(|surfaces| surfaces.jobs(&shared.session));
+    jobs.ok_or_else(|| {
+        RpcError::of(
+            ErrorCode::NotAvailable,
+            "background jobs are not there in this session",
+            "turn the jobs plugin on in the config",
         )
     })
 }

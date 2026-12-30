@@ -1,0 +1,101 @@
+import type * as Servo from "servo-protocol";
+import { CHART, CODE } from "./scene-files";
+import { LIMIT, TESTS } from "./scene-changes";
+
+const README = `# api
+
+The service that takes payments for the shop. Each request carries a key, and each key can make **100 requests a minute**.
+
+## Run it
+
+\`\`\`sh
+cargo run -- --port 8080
+\`\`\`
+
+It reads its settings from \`config.toml\`:
+
+| Setting | What it does |
+| --- | --- |
+| \`rate\` | How many requests a key can make each minute |
+| \`burst\` | How many of them can come at once |
+
+## When a key has none left
+
+- The answer is \`429\`, and \`Retry-After\` says how long to wait.
+- The key is not locked, and the next request that has room goes through.
+
+> Webhooks are not counted.
+`;
+
+/** The project of the scenes. A folder is what ends with a slash. */
+const TEXTS: Record<string, string> = {
+  "docs/guides/limits.md": "# Limits\n\nEach key can make 100 requests a minute.\n",
+  "src/auth.rs": CODE, "src/limit.rs": LIMIT, "src/main.rs": CODE, "src/rate.rs": CODE,
+  "src/router.rs": `use crate::auth::ApiKey;
+use crate::limit::Limits;
+use crate::reject::Reject;
+
+pub struct Guard<S> {
+    limits: Limits,
+    inner: S,
+}
+
+impl<S> Guard<S> {
+    pub fn new(inner: S, limits: Limits) -> Self {
+        Self { limits, inner }
+    }
+}
+
+impl<S: Service> Service for Guard<S> {
+    type Error = Reject;
+
+    async fn call(&self, req: Request) -> Reply {
+        let key = ApiKey::of(&req)?;
+        match self.limits.take(&key, now()) {
+            Ok(()) => self.inner.call(req).await,
+            Err(wait) => Err(Reject::too_many(wait)),
+        }
+    }
+}
+`,
+  "target/debug/api": "", "tests/limits.rs": TESTS, ".env": "", ".gitignore": "/target\n",
+  "Cargo.toml": '[package]\nname = "api"\nversion = "1.4.0"\nedition = "2024"\n', "README.md": README, "requests.png": "",
+};
+
+/** Answers for the calls about a project's files and branches. */
+export function tree(branch: string | null, isLinked: boolean) {
+  let current = branch ?? "main";
+  const branches = new Map([["main", "2 hours ago"], ["rate-limiter", "8 minutes ago"], ["csv-export", "yesterday"], ["webhook-retries", "3 days ago"]]);
+  const now = (): Servo.Branches => ({
+    root: "/Users/sam/api", repository: true, linked: isLinked, current, changed: 3,
+    branches: [...branches].filter(([name]) => name !== current).map(([name, age]) => ({ name, age, remote: name === "webhook-retries" })),
+  });
+  return (method: string, params: { path?: string; branch?: string }): object | null => {
+    switch (method) {
+      case "workspaces.branches": return now();
+      case "workspaces.switch":
+        current = params.branch!;
+        if (!branches.has(current)) branches.set(current, "now");
+        return now();
+      case "sessions.move_to_worktree":
+        return { root: "/Users/sam/.servo/worktrees/api-1", cwd: "/Users/sam/.servo/worktrees/api-1", branch: "servo/rate-limiter", notes: [] } satisfies Servo.MovedToWorktree;
+      case "files.watch": return {};
+      case "files.list": {
+        const top = params.path ? `${params.path}/` : "";
+        const names = Object.keys(TEXTS).filter((it) => it.startsWith(top)).map((it) => it.slice(top.length).split("/"));
+        const entries = new Map<string, Servo.FileEntry>();
+        for (const [name, ...rest] of names)
+          entries.set(name!, { name: name!, kind: rest.length ? "folder" : "file", ignored: name === "target", denied: name === ".env" });
+        return { entries: [...entries.values()] } satisfies Servo.FileList;
+      }
+      case "files.read": {
+        const path = params.path!;
+        if (path.endsWith(".png")) return { bytes: CHART.length, kind: "picture", media_type: "image/svg+xml", data_b64: btoa(CHART), sha256: path } satisfies Servo.FileContent;
+        const text = TEXTS[path];
+        if (text === undefined) throw new Error(`there is no ${path}`);
+        return { bytes: text.length, kind: "text", text, sha256: path } satisfies Servo.FileContent;
+      }
+      default: return null;
+    }
+  };
+}

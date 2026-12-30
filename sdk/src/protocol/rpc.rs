@@ -29,6 +29,7 @@ use crate::view::{BlockPage, ReadBlocks};
 use crate::warning::Warning;
 
 mod agents;
+mod branches;
 mod github;
 mod inspecting;
 mod library;
@@ -42,6 +43,9 @@ mod workspaces;
 pub use agents::{
     AgentText, AgentWritten, DefinedAgent, DefinedAgents, DeleteAgent, ListAgents, ReadAgent,
     WriteAgent,
+};
+pub use branches::{
+    BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch,
 };
 pub use github::{
     CancelGitHubSignIn, GitHubCode, GitHubSignInProblem, GitHubSignedIn, GitHubStanding, GitHubVia,
@@ -172,6 +176,7 @@ methods! {
         ReadDeletion => "sessions.deletion" -> Deletion,
         DeleteSession => "sessions.delete" -> Deleted,
         MakeProject => "sessions.make_project" -> EmptyResult,
+        MoveToWorktree => "sessions.move_to_worktree" -> MovedToWorktree,
         ExportSession => "sessions.export" -> SessionExported,
         ForkSession => "sessions.fork" -> ForkAnswer,
         ReadForkChanges => "sessions.fork_changes" -> ForkChanges,
@@ -192,6 +197,8 @@ methods! {
         SetWorkspace => "workspaces.set" -> EmptyResult,
         CreateWorkspace => "workspaces.create" -> FolderRoot,
         ListPulls => "workspaces.pulls" -> BranchPulls,
+        ListBranches => "workspaces.branches" -> Branches,
+        SwitchBranch => "workspaces.switch" -> Branches,
         ListOpenPulls => "pulls.list" -> OpenPulls,
         ReadPull => "pulls.read" -> PullAnswer,
         FindReferences => "workspaces.references" -> Completions,
@@ -346,6 +353,9 @@ pub struct Welcome {
     pub version: String,
     /// The folder of Servo's files on the machine it runs on.
     pub home: PathBuf,
+    /// The home folder of whoever it runs for, which `~` stands for, when it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_home: Option<PathBuf>,
 }
 
 impl Welcome {
@@ -355,8 +365,11 @@ impl Welcome {
             protocol: PROTOCOL,
             version: version.into(),
             home,
+            user_home: None,
         }
     }
+
+    with_fields!(with_user_home => user_home: Option<PathBuf>);
 }
 
 /// The app goes on purpose: the end of its input after this leaves every session as
@@ -714,6 +727,10 @@ pub struct StartSession {
     pub mode: Option<PermissionMode>,
     #[serde(default)]
     pub worktree: WorktreeChoice,
+    /// The branch or commit that a new worktree starts from, which is where the folder's
+    /// checkout is when nothing is said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 impl StartSession {
@@ -739,6 +756,7 @@ impl StartSession {
         with_effort => effort: Option<ReasoningEffort>,
         with_mode => mode: Option<PermissionMode>,
         with_worktree => worktree: WorktreeChoice,
+        with_base => base: Option<String>,
     );
 }
 
@@ -1106,8 +1124,8 @@ impl MakeProject {
 }
 
 /// An open session goes on in another folder: a new one that got a worktree for its first
-/// message, as another session, or a chat that was made a project, under the same `id`. The
-/// handle is now that one's, and the app joins it anew.
+/// message, as another session, or a chat that was made a project or one that was moved to a
+/// worktree, under the same `id`. The handle is now that one's, and the app joins it anew.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]

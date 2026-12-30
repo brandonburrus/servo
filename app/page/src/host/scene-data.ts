@@ -11,8 +11,12 @@ export interface Scene {
   isSilent?: boolean;
   /** Nothing is set up yet. */
   isFirst?: boolean;
+  /** There are workspaces, and no provider. */
+  hasNoModel?: boolean;
   needs?: Servo.Need;
   queue?: Servo.QueuedInput[];
+  /** It has agents and background jobs. */
+  hasOthers?: boolean;
   cost?: number;
   full?: number;
 }
@@ -61,11 +65,11 @@ const block = <Kind extends Servo.Block["kind"]>(
   last += 1;
   return { id: `${last}.0`, order: last * 4096, state: "done", text: "", kind, ...it, ...common } as unknown as Servo.Block;
 };
-const user = (message: string, more: Partial<Said<"user">> = {}) => block("user", { message, ...more });
-const reply = (markdown: string) => block("reply", { markdown });
+export const user = (message: string, more: Partial<Said<"user">> = {}) => block("user", { message, ...more });
+export const reply = (markdown: string) => block("reply", { markdown });
 const thought = (ms: number, markdown: string) =>
   block("thought", { markdown, took_ms: ms }, { folds: true, counts: { thought_ms: ms }, text: "Thought" });
-const command = (description: string, line: string, more: Partial<Servo.CommandBlock> = {}, common: Partial<Servo.BlockCommon> = {}) =>
+export const command = (description: string, line: string, more: Partial<Servo.CommandBlock> = {}, common: Partial<Servo.BlockCommon> = {}) =>
   block(
     "command", { command: line, description, ran: "ok", ...more },
     { folds: true, counts: { commands: 1 }, text: description, ...common },
@@ -258,6 +262,7 @@ const tested = TESTED.split("\n");
 
 export const SCENES: Record<string, Scene> = {
   first: { session: "none", blocks: [], isFirst: true },
+  nomodel: { session: "none", blocks: [], hasNoModel: true },
   refused: {
     session: "hooks",
     blocks: [
@@ -328,6 +333,10 @@ export const SCENES: Record<string, Scene> = {
       reply("Each key now gets 100 requests a minute. A call over the limit is answered with `429` and says in `Retry-After` how long to wait."),
       end(64_000),
     ],
+  },
+  agents: {
+    session: "rate", cost: 1.84e12, full: 38, isWorking: true, hasOthers: true,
+    blocks: [...RATE, command("Running the integration tests", "cargo test -p api --test limits", { ran: "running" }, { state: "live", folds: false, at: ago(0.7) })],
   },
   thinking: {
     session: "rate", cost: 1.84e12, full: 38, isWorking: true,
@@ -436,6 +445,7 @@ export const CHOICES: Servo.ProviderChoices = {
     provider("openai", "OpenAI"), provider("google", "Google"), provider("openrouter", "OpenRouter"),
     provider("ollama", "Ollama", { local: true, running: true, key_env: [], base_url: "http://localhost:11434/v1" }),
     provider("xai", "xAI"), provider("mistral", "Mistral"), provider("deepseek", "DeepSeek"),
+    provider("moonshot", "Moonshot AI"), provider("zai", "Z.ai"), provider("zai-coding", "Z.ai Coding Plan"),
     provider("groq", "Groq"), provider("typesafe", "TypeSafe"),
     provider("acme", "Acme AI", { preset: null, untested: true, api: "chat_completions", base_url: "https://${ACME_REGION}.acme.example/v1", key_env: ["ACME_REGION", "ACME_KEY"] }),
   ],

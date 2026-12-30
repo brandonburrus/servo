@@ -116,6 +116,8 @@ async fn an_agent_is_read_and_then_followed_to_its_end() {
     assert_eq!(read, theirs.logged(), "each once, in order");
 
     // Its session is closed: there is nothing to follow, and all of it to read.
+    // The refusal is the agent's own: it did not save anything with its first event.
+    invalid(handle.read_output(1, 0, None).await.map(drop), "event 1");
     invalid(handle.subscribe(None).await.map(drop), "agent 1");
     invalid(
         handle.watch(WatchFrom::Newest(1)).await.map(drop),

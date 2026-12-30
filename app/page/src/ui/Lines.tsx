@@ -16,8 +16,8 @@ const lineOf = (row: Row, column: Side | null): Line | null =>
   row.kind === "line" ? row.line : row.kind === "pair" ? row[column!] : null;
 
 /** One row of a column. */
-const LineView = memo(function LineView({ row, diff, column, isOn }: {
-  row: Row; diff: Diff; column: Side | null; isOn: boolean;
+const LineView = memo(function LineView({ row, diff, column, isOn, isNew }: {
+  row: Row; diff: Diff; column: Side | null; isOn: boolean; isNew: boolean;
 }) {
   if (row.kind === "gap")
     return <div className="ln gap"><span className="n">{column === "after" ? "" : "⋯"}</span><span className="k" /><span className="cut">{column === "after" ? "" : row.name}</span></div>;
@@ -26,7 +26,7 @@ const LineView = memo(function LineView({ row, diff, column, isOn }: {
   const n = column === "before" ? line.old : line.n;
   const kind = line.side === "after" ? "a" : line.side === "before" ? "d" : "";
   return (
-    <div className={`ln ${kind} ${isOn ? "s" : ""}`} data-at={line.at}>
+    <div className={`ln ${kind} ${isNew ? "m" : ""} ${isOn ? "s" : ""}`} data-at={line.at}>
       <button type="button" className="n" aria-label={`Select line ${n}`} aria-pressed={isOn}>{n}</button>
       <span className="k">{kind === "a" ? "+" : kind === "d" ? "−" : ""}</span>
       <span style={{ whiteSpace: "pre", tabSize: 4 }}>
@@ -40,7 +40,9 @@ const LineView = memo(function LineView({ row, diff, column, isOn }: {
  * How a file differs, in one column or with both sides beside each other. With `pick`, the owner can pick lines, and
  * `children` stand under the last picked one.
  */
-export function Lines({ diff, columns, picked = null, pick, most, label, children }: {
+export function Lines({ diff, columns, picked = null, pick, most, label, marked, children }: {
+  /** The numbers of lines that are others than before, in a file that is shown as it is. */
+  marked?: ReadonlySet<number> | undefined;
   diff: Diff; columns: 1 | 2; picked?: Picked | null; pick?: (it: Picked | null) => void;
   /** How high it gets, when it does not fill what it is in. */
   most?: number; label: string; children?: React.ReactNode;
@@ -125,7 +127,7 @@ export function Lines({ diff, columns, picked = null, pick, most, label, childre
   return (
     <div
       ref={box} className="paper scroll" role="group" aria-label={label} onScroll={see}
-      style={{ ...(most ? { maxHeight: most } : { flex: 1, minHeight: 0 }), borderRadius: 12, overflowX: "hidden", overflowY: "auto" }}
+      style={{ ...(most ? { maxHeight: most } : { flex: 1, minHeight: 0 }), borderRadius: most ? 12 : "var(--inner)", overflowX: "hidden", overflowY: "auto" }}
       {...(pick ? { onMouseDown: down, onMouseOver: over, onClick: press } : {})}
     >
       <div style={{ position: "relative", display: "flex", minHeight: "100%", boxSizing: "border-box", height: rows.length * HEIGHT + 2 * EDGE + (children ? 44 : 0) }}>
@@ -137,7 +139,7 @@ export function Lines({ diff, columns, picked = null, pick, most, label, childre
             <div className="ln" style={{ display: "block", padding: `${EDGE + near.from * HEIGHT}px 0 0`, minWidth: `max(100%, calc(${diff.longest}ch + ${BESIDE}px))`, width: "min-content" }}>
               {own.map((row, at) => {
                 const line = lineOf(row, side);
-                return <LineView key={near.from + at} row={row} diff={diff} column={side} isOn={!!line && isPicked(line, picked, side)} />;
+                return <LineView key={near.from + at} row={row} diff={diff} column={side} isOn={!!line && isPicked(line, picked, side)} isNew={!!line && !!marked?.has(line.n)} />;
               })}
             </div>
           </div>

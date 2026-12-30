@@ -1,8 +1,9 @@
 /** One row of a tree of files. */
 export type Node =
   /** `path` is that of the innermost folder, when several share the row. */
-  | { kind: "folder"; path: string; name: string; depth: number; isShut: boolean }
-  | { kind: "file"; path: string; name: string; depth: number };
+  | { kind: "folder"; path: string; name: string; depth: number; isShut: boolean; isDim?: boolean }
+  /** `shut` says why one can't be opened. */
+  | { kind: "file"; path: string; name: string; depth: number; isDim?: boolean; shut?: string };
 
 interface Folder {
   folders: Map<string, Folder>;
@@ -10,6 +11,10 @@ interface Folder {
 }
 
 const byName = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
+/** What is in a folder as the tree has it: folders first, then the rest, each by name. */
+export const inOrder = <It extends { name: string; kind: string }>(all: It[]): It[] =>
+  [...all].sort((a, b) => Number(b.kind === "folder") - Number(a.kind === "folder") || byName.compare(a.name, b.name));
 
 /**
  * The files at `paths` as they are in the project: folders first, then files, each by name. A folder that holds
