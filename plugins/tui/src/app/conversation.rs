@@ -1871,7 +1871,7 @@ impl Conversation {
             if !said.is_empty() {
                 self.push_block(Block::Failure {
                     problem: said.to_owned(),
-                    hint: "fix the call's arguments, then run it again".into(),
+                    hint: "nothing to do: the model was told, and can correct its call".into(),
                 });
             }
             self.after_command(person);

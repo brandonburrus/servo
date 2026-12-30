@@ -239,6 +239,8 @@ Rules:
 - Names match `^[a-z][a-z0-9-]{1,31}$`.
 - Index order is plugin priority, then name. The index is rendered into the system prompt after a sentence that introduces it, as `- <name>: <summary>`.
 
+A model sometimes calls a command as if it were a tool, as `fetch` with a `url`. Nothing runs, and the result says that it is a command and how to run it through `bash`. It is not run on the model's behalf: the arguments are ones the model made up, and the conversation would keep an example of a second tool ([ADR-0001](../adr/0001-single-bash-tool-progressive-disclosure.md)). Any other unknown name is answered with the name of the one tool there is.
+
 The `mcp` plugin adapts MCP servers: one command per server with tools as subcommands, so the index grows per server, not per tool ([MCP client](mcp.md)). `@tool` functions are a planned adapter. See [plugin-system.md](plugin-system.md#adapters).
 
 ## System prompt
