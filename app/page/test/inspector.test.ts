@@ -57,6 +57,8 @@ test("a review says who answered and what came of it", () => {
   expect(verdictOf([heading("Result")])).toBeNull();
   const { model, sent } = reviewOf([field("Model", "Jev"), heading("What it was shown"), { type: "text", text: "x" }, heading("How it was told to answer"), { type: "text", text: "y" }]);
   expect([model, sent.map((it) => it.role)]).toEqual(["Jev", ["Shown", "System"]]);
+  const asked = reviewOf([heading("What it was asked"), { type: "fold", name: "Publishes", preview: "Does it?", size: "harm.publishes", parts: [] }]).sent[0]!;
+  expect(asked.parts).toEqual([{ type: "fold", name: "Publishes", preview: "Does it?", parts: [] }]);
 });
 
 const listed = (it: Inspector) => it.steps.map((step) => step.text);
