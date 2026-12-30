@@ -50,6 +50,7 @@ fn a_check_stands_as_github_says() {
 fn a_job_that_ran_again_counts_once() {
     let run = |job: Option<u64>, stands| Check {
         name: "tests".to_owned(),
+        workflow: None,
         stands,
         job,
         says: String::new(),
@@ -62,6 +63,21 @@ fn a_job_that_ran_again_counts_once() {
     assert_eq!(once, [run(Some(2), Stands::Passed)]);
     let two = vec![run(None, Stands::Failed), run(None, Stands::Passed)];
     assert_eq!(checks_once(two.clone()), two);
+
+    // Workflows often name their jobs alike, and one of them says nothing of the other.
+    let job = |id: u64, workflow: &str, conclusion: &str| {
+        check_of(json!({
+            "name": "tests", "status": "COMPLETED", "conclusion": conclusion, "databaseId": id,
+            "checkSuite": {
+                "app": { "slug": "github-actions" },
+                "workflowRun": { "event": "push", "workflow": { "name": workflow } },
+            },
+        }))
+    };
+    let other = vec![job(1, "Linux", "FAILURE"), job(2, "macOS", "SUCCESS")];
+    assert_eq!(checks_once(other.clone()), other);
+    let again = checks_once(vec![job(1, "Linux", "FAILURE"), job(2, "Linux", "SUCCESS")]);
+    assert_eq!(again, [job(2, "Linux", "SUCCESS")]);
 }
 
 #[tokio::test]

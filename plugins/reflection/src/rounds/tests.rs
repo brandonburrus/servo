@@ -114,8 +114,11 @@ fn info() -> SessionInfo {
 }
 
 async fn starts(rounds: &Rounds, world: &World) {
-    let ctx = world.ctx();
-    let start = SessionStartHook::call(rounds, SessionStartInput::new(info()), &ctx);
+    starts_with(rounds, &world.ctx()).await;
+}
+
+async fn starts_with(rounds: &Rounds, ctx: &SessionCtx) {
+    let start = SessionStartHook::call(rounds, SessionStartInput::new(info()), ctx);
     assert!(matches!(start.await, Ok(SessionStartAnswer::Continue)));
 }
 
@@ -150,6 +153,22 @@ async fn rounds_start_a_minute_after_the_first_message_and_end_with_the_session(
     ends(&rounds, &world).await;
     passes(FIRST * 2).await;
     assert!(world.reflection.hub.lock().timed.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_that_is_left_and_opened_again_at_once_has_rounds() {
+    let world = World::new();
+    nothing(&world, 9);
+    world.had("a", 4 * HOUR, work());
+    let rounds = Rounds(Arc::clone(&world.reflection));
+    starts(&rounds, &world).await;
+    passes(FIRST / 2).await;
+
+    ends(&rounds, &world).await;
+    // What is left of the first time still waits for its minute to pass.
+    starts_with(&rounds, &world.reopened()).await;
+    passes(FIRST * 2).await;
+    assert_eq!(read(&world), ["a"]);
 }
 
 #[tokio::test(start_paused = true)]

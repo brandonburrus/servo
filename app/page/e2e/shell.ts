@@ -154,6 +154,8 @@ export class Shell {
   /** What the owner picks in a dialog of the system. */
   chosen: string | null = null;
   files: string[] = [];
+  /** The folders that wait for the page, as from `servo app`. */
+  opened: string[] = [];
   private readonly server: Server;
   private readonly listens = new Map<string, number[]>();
   /** The line to the page. What is said before there is one waits. */
@@ -235,6 +237,12 @@ export class Shell {
     this.emit("picked", name);
   }
 
+  /** Open a folder in the app that runs, as `servo app` does. */
+  opens(folder: string) {
+    this.opened.push(folder);
+    this.menu("opened");
+  }
+
   private prefers(change: object) {
     this.look = Object.fromEntries(Object.entries({ ...this.look, ...change }).filter(([, it]) => it !== null)) as unknown as Look;
     for (const it of this.windows) {
@@ -306,6 +314,7 @@ export class Shell {
       case "write": return host.write(args.name as StoreFile, args.text);
       case "choose_folder": case "choose_save": return this.chosen;
       case "choose_files": return this.files;
+      case "opened": return this.opened.splice(0);
       case "copied_files": return [];
       case "look": return this.look;
       case "prefer": return this.prefers(args.change);

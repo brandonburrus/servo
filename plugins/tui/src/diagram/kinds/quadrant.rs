@@ -71,7 +71,7 @@ pub(super) fn draw(mut source: Source, width: usize) -> Rows {
     // An odd number of columns has one in the middle for the line.
     let columns = width.checked_sub(left)?.min(WIDEST).saturating_sub(1) | 1;
     let columns = if left + columns > width {
-        columns - 2
+        columns.checked_sub(2)?
     } else {
         columns
     };

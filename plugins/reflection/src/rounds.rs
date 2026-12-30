@@ -57,8 +57,9 @@ impl SessionStartHook for Rounds {
         }
         let hub = &self.0.hub;
         hub.put(id.clone(), Arc::clone(&self.0));
-        if hub.lock().timed.insert(id.to_string()) {
-            tokio::spawn(rounds(Arc::clone(hub), id, ctx.clone()));
+        let before = hub.lock().timed.insert(id.clone(), ctx.clone());
+        if before.is_none() {
+            tokio::spawn(rounds(Arc::clone(hub), id));
         }
         go_on
     }
@@ -77,21 +78,23 @@ impl SessionEndHook for Rounds {
     }
 }
 
-async fn rounds(hub: Arc<Hub>, id: SessionId, ctx: SessionCtx) {
+async fn rounds(hub: Arc<Hub>, id: SessionId) {
     let mut changes = hub.changes();
     sleep(FIRST).await;
     loop {
         changes.mark_unchanged();
         let open = {
             let mut inner = hub.lock();
-            let open = inner.open.get(&id).cloned();
-            let open = open.filter(|_| !ctx.session_ending());
+            // It can have been left and opened again since the last look.
+            let ctx = inner.timed.get(&id).filter(|ctx| !ctx.session_ending());
+            let session = ctx.and_then(SessionCtx::session);
+            let open = inner.open.get(&id).cloned().zip(session);
             if open.is_none() {
-                inner.timed.remove(id.as_str());
+                inner.timed.remove(&id);
             }
             open
         };
-        let (Some(reflection), Some(session)) = (open, ctx.session()) else {
+        let Some((reflection, session)) = open else {
             return;
         };
         let wait = reflection.until_next();

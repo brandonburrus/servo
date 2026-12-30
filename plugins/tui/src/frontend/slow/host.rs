@@ -379,6 +379,10 @@ impl SessionSurfaces for SlowHost {
         shows_the_mode()
     }
 
+    fn reloaded(&self, session: &Arc<dyn SessionHandle>) {
+        lock(&self.did).push(format!("reloaded {}", session.id()));
+    }
+
     fn slash_commands(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<SlashCommandEntry>>> {
         Some(lock(&self.commands).clone())
     }

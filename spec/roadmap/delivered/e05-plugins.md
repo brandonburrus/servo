@@ -196,3 +196,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S809** — Show the current run and every workflow to the owner on `/workflows`, start one with `/<name>` and `servo run --workflow`, keep past runs with their results, and print the graph as JSON.
   - [x] **S811** — Start a workflow from an automation that names it, without a model (after `F100`).
   - [x] **S158** — Prove the workflow is removable and does not introduce a second agent loop.
+- [x] **F215 — Agent Plugins for GitHub Copilot** (P3) (after `F183`) ([spec](../../tech/agent-plugins.md))
+  - [x] **S1035** — Read Copilot's plugin lists and its own manifest, and load the agents and commands that a package has for it, naming what is skipped. ([reader](../../../core/src/packages/copilot.rs))
+  - [x] **S1036** — Run the hooks that a package has for Copilot by Copilot's rules, where they can refuse and never approve (after `S1035`). ([rules](../../../plugins/hooks/src/packaged/copilot.rs))
