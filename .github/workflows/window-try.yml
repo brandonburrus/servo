@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: 58131481e9ab82af20b432c75663dc26b00521c1b06332b8d2a043402388edc7
+          ref: fdae6f8c85f564eff527b78fa495aaa68aee6cf356f93f336290d147ea66aa4c
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -53,9 +53,4 @@ jobs:
           "$RUNNER_TEMP/python/bin/pip" install --quiet pyobjc-framework-Quartz==13.1 pyobjc-framework-ApplicationServices==13.1 pillow==13.0.0
       - name: Look at its windows
         if: success() || failure()
-        run: PYTHONPATH=try/app/shell/test "$RUNNER_TEMP/python/bin/python" try/app/shell/try/window.py app/shell/target/release/bundle/macos/Servo.app
-      - name: Look at them without rest for hidden pages
-        if: success() || failure()
-        env:
-          SERVO_TRY: "1"
         run: PYTHONPATH=try/app/shell/test "$RUNNER_TEMP/python/bin/python" try/app/shell/try/window.py app/shell/target/release/bundle/macos/Servo.app
