@@ -1,12 +1,15 @@
 //! The question whether to delete a session for good, which says what goes with it and what
 //! stays.
+//!
+//! It is one line under the list for a session that is all there is to it, so that many can be
+//! cleared out. What the person has to weigh, such as work that would be lost, gets a box.
 
 use crossterm::event::{KeyEvent, KeyEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Deletion, PickItem, readable_size};
+use servo_agent_sdk::{Deletion, PickItem, SessionId, readable_size};
 
 use super::draw::plain_row;
 use crate::app::plain;
@@ -22,8 +25,11 @@ const WIDEST: u16 = 68;
 
 /// The question, and which answer the cursor is on.
 pub(super) struct Question {
+    id: SessionId,
     title: String,
     deletion: Deletion,
+    /// Whether it is one line under the list.
+    short: bool,
     answers: Picker,
 }
 
@@ -35,13 +41,52 @@ pub(super) enum Answer {
 }
 
 impl Question {
-    pub(super) fn new(title: String, deletion: Deletion) -> Self {
+    pub(super) fn new(id: SessionId, title: String, deletion: Deletion) -> Self {
+        // Nothing of it stays, nobody keeps it, and no work is lost with it.
+        let short = !deletion.kept && !deletion.only_copy && deletion.stays.is_empty();
         let answers = ["No", "Yes, delete it for good"].map(PickItem::new);
         Self {
+            id,
             title,
             deletion,
+            short,
             answers: Picker::new("", answers.into(), 2),
         }
+    }
+
+    pub(super) fn id(&self) -> &SessionId {
+        &self.id
+    }
+
+    /// The same question, in a box whatever goes with the session.
+    pub(super) fn in_a_box(mut self) -> Self {
+        self.short = false;
+        self
+    }
+
+    /// Whether it is asked on the line under the list.
+    pub(super) fn is_short(&self) -> bool {
+        self.short
+    }
+
+    /// The question on one line.
+    pub(super) fn line(&self, now_ms: u64) -> String {
+        format!("Delete {} for good? {}", self.title, self.goes(now_ms))
+    }
+
+    /// What goes with it.
+    fn goes(&self, now_ms: u64) -> String {
+        let deletion = &self.deletion;
+        let agents = match deletion.agents {
+            0 => String::new(),
+            agents => format!("{}, ", counted(agents, "agent")),
+        };
+        format!(
+            "{}, {agents}{}, last used {}",
+            counted(deletion.messages, "message"),
+            readable_size(deletion.bytes),
+            ago(&deletion.last_used, now_ms)
+        )
     }
 
     pub(super) fn title(&self) -> &str {
@@ -49,6 +94,18 @@ impl Question {
     }
 
     pub(super) fn key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Answer {
+        if self.short {
+            return match keymap.sessions(key) {
+                Some(KeyAction::SessionsClose) => Answer::No,
+                // Another key than the one that asks, because a terminal can send a held key
+                // as presses, and one that is held must not go through the list. A repeat is
+                // no answer either.
+                Some(KeyAction::SessionsOpen) if key.kind == KeyEventKind::Press => {
+                    Answer::Yes(Box::new(self.deletion.clone()))
+                }
+                _ => Answer::None,
+            };
+        }
         if let Some(scroll) = keymap.scroll(key, Context::Picker) {
             self.answers.scroll(scroll);
             return Answer::None;
@@ -139,16 +196,7 @@ impl Question {
             let lost = "The only copy of some uncommitted work may go with it.";
             said.extend(wrapped(lost, Role::Warn));
         }
-        let agents = match deletion.agents {
-            0 => String::new(),
-            agents => format!("{}, ", counted(agents, "agent")),
-        };
-        let goes = format!(
-            "{}, {agents}{}, last used {}. Its cost stays in servo usage.",
-            counted(deletion.messages, "message"),
-            readable_size(deletion.bytes),
-            ago(&deletion.last_used, now_ms)
-        );
+        let goes = format!("{}. Its cost stays in servo usage.", self.goes(now_ms));
         said.extend(wrapped(&goes, Role::Prose));
         let stays: Vec<Vec<(String, Role)>> = deletion
             .stays

@@ -79,7 +79,10 @@ async fn what_is_left_or_refused_says_so() {
     surface.library.refuses("it has changed");
     surface.press(KeyCode::Down);
     surface.press(KeyCode::Enter);
-    surface.until("It was not deleted: it has changed").await;
+    surface
+        .until("Theme colors was not deleted: it has changed")
+        .await;
+    goes_to(&mut surface, "new");
 
     let left = "the worktree /w: git said no".to_owned();
     surface
@@ -119,12 +122,15 @@ async fn a_worktree_that_a_hook_kept_is_named_with_the_reason() {
 async fn the_question_does_not_come_up_over_something_else() {
     let mut surface = over(all()).await;
     surface.does("Delete");
-    surface.ctrl('k');
+    assert_eq!(surface.screen().mode(), Mode::Reading);
+    assert_eq!(surface.press(KeyCode::Enter), None, "it opens nothing");
+    surface.press(KeyCode::Esc);
     for _ in 0..4 {
         surface.turn().await;
     }
     let frame = surface.frame(80, 24);
     assert!(!frame.contains("These stay:"), "{frame}");
+    assert_eq!(surface.screen().mode(), Mode::List { any: true });
 }
 
 #[tokio::test(start_paused = true)]
@@ -137,7 +143,7 @@ async fn a_running_session_or_the_open_one_is_not_offered() {
     }
 }
 
-/// They have no key until the person gives them one, which `Ctrl+K` then shows.
+/// All but deleting have no key until the person gives them one, which `Ctrl+K` then shows.
 #[tokio::test(start_paused = true)]
 async fn each_action_can_have_a_key() {
     let mut surface = over(all()).await;
@@ -188,4 +194,69 @@ async fn a_click_marks_the_answer_and_deletes_nothing() {
     surface.press(KeyCode::Enter);
     surface.until("Deleted Theme colors").await;
     assert!(deleted(&surface));
+}
+
+fn plain_one(id: &str) -> Deletion {
+    Deletion::new(SessionId::new(id), "2026-12-24T11:00:00.000Z")
+        .with_messages(41)
+        .with_bytes(12 * 1024 * 1024)
+}
+
+/// With nothing to weigh it is one line, and the cursor is on the next session after it.
+#[tokio::test(start_paused = true)]
+async fn x_clears_out_one_session_after_another() {
+    let mut surface = over(plain_one("new")).await;
+    let before: Vec<String> = surface.ids().iter().map(|id| (*id).to_owned()).collect();
+    let at = surface.screen().picked;
+    surface.press(KeyCode::Char('x'));
+    surface.until("Delete Theme colors for good?").await;
+    assert_eq!(surface.screen().mode(), Mode::Delete);
+    insta::assert_snapshot!("one_line", surface.frame(80, 24));
+
+    // Neither the key that asked nor a held one answers.
+    for _ in 0..3 {
+        surface.press(KeyCode::Char('x'));
+    }
+    let held = KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Repeat);
+    surface.app.key(held);
+    assert_eq!(surface.screen().mode(), Mode::Delete);
+    surface.press(KeyCode::Esc);
+    assert!(surface.ids().contains(&"new") && !deleted(&surface));
+
+    surface.press(KeyCode::Char('x'));
+    surface.until("Delete Theme colors for good?").await;
+    surface.press(KeyCode::Enter);
+    // It is out of the list before the host has answered.
+    assert!(!surface.ids().contains(&"new"));
+    assert_eq!(surface.screen().picked, at);
+    assert_eq!(surface.picked(), before[at + 1]);
+    surface.until("Deleted Theme colors").await;
+    assert!(deleted(&surface));
+    for _ in 0..3 {
+        surface.turn().await;
+    }
+    assert_eq!(surface.picked(), before[at + 1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_that_was_not_deleted_is_in_the_list_again() {
+    let mut surface = over(plain_one("new")).await;
+    surface.press(KeyCode::Char('x'));
+    surface.until("Delete Theme colors for good?").await;
+    surface.library.refuses("it has changed");
+    surface.press(KeyCode::Enter);
+    assert!(!surface.ids().contains(&"new"));
+    surface
+        .until("Theme colors was not deleted: it has changed")
+        .await;
+    assert!(surface.ids().contains(&"new"));
+}
+
+/// In a search it is a letter.
+#[tokio::test(start_paused = true)]
+async fn x_is_text_in_a_search() {
+    let mut surface = over(plain_one("new")).await;
+    surface.finds("x");
+    assert_eq!(surface.screen().search.text(), "x");
+    assert!(matches!(surface.screen().mode(), Mode::Search(_)));
 }
