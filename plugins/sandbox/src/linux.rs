@@ -13,6 +13,7 @@ mod places;
 mod view;
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::os::fd::AsRawFd as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -285,9 +286,22 @@ impl Executor for LinuxExecutor {
             self.layout.caches.name_in(&mut spec.env);
         }
         let filter = confine::handed_over(&self.filter)?;
+        let mut shown = view.args(online);
+        // Open until the command has started.
+        let mut copies = Vec::new();
+        for path in view::included_by_ssh() {
+            if view.nearest(&path).is_none()
+                && let Ok(text) = std::fs::read(&path)
+            {
+                let copy = confine::handed_over(&text)?;
+                shown.extend(["--perms", "0444", "--ro-bind-data"].map(OsString::from));
+                shown.extend([copy.as_raw_fd().to_string().into(), path.into()]);
+                copies.push(copy);
+            }
+        }
         let mut args = Vec::new();
         let cwd = ["--chdir".into(), spec.cwd.clone().into_os_string()];
-        for arg in view.args(online).into_iter().chain(cwd) {
+        for arg in shown.into_iter().chain(cwd) {
             args.extend(arg.as_encoded_bytes());
             args.push(0);
         }

@@ -264,6 +264,26 @@ fn is_there(path: &Path) -> bool {
     path.symlink_metadata().is_ok()
 }
 
+/// The files that the system's configuration of `ssh` includes, on Debian and on Fedora.
+///
+/// `ssh` takes these only from root or from the user it runs as. In a user namespace, what
+/// root owns belongs to nobody, so a command is shown copies of its own.
+pub(super) fn included_by_ssh() -> Vec<PathBuf> {
+    let folder = Path::new("/etc/ssh/ssh_config.d");
+    let policy = PathBuf::from("/etc/crypto-policies/back-ends/openssh.config");
+    let mut files: Vec<PathBuf> = names_in(folder)
+        .into_iter()
+        .filter(|name| name.ends_with(".conf"))
+        .map(|name| folder.join(name))
+        .chain([policy])
+        // A mount goes where a link leads.
+        .filter_map(|path| path.canonicalize().ok())
+        .collect();
+    files.sort();
+    files.dedup();
+    files
+}
+
 /// The sockets with a name in the file system that a program has open.
 pub(super) fn named_sockets() -> Vec<PathBuf> {
     let listed = std::fs::read("/proc/net/unix").unwrap_or_default();

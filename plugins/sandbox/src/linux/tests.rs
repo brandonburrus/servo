@@ -31,6 +31,7 @@ fn can_run() -> bool {
 /// A home with a project, a session, and things to protect.
 struct Home {
     _dir: tempfile::TempDir,
+    _turn: std::fs::File,
     root: PathBuf,
 }
 
@@ -47,12 +48,29 @@ impl AuditSink for Said {
 
 impl Home {
     fn new() -> Self {
+        Self::taking(std::fs::File::lock_shared)
+    }
+
+    /// One whose sockets come and go while no other test starts a command, which would fail
+    /// if a socket that it covers went away at that moment.
+    fn with_sockets() -> Self {
+        Self::taking(std::fs::File::lock)
+    }
+
+    fn taking(turn: fn(&std::fs::File) -> std::io::Result<()>) -> Self {
+        let file = std::env::temp_dir().join("servo-linux-sandbox-tests.lock");
+        let file = std::fs::File::create(file).expect("a lock file");
+        turn(&file).expect("a turn");
         let dir = tempfile::Builder::new()
             .prefix(".servo-linux-")
             .tempdir_in(std::env::var_os("HOME").expect("HOME"))
             .expect("a folder");
         let root = std::fs::canonicalize(dir.path()).expect("canonical");
-        let home = Self { _dir: dir, root };
+        let home = Self {
+            _dir: dir,
+            _turn: file,
+            root,
+        };
         for (path, text) in [
             (".ssh/id_ed25519", "secret key"),
             (".ssh/id_ed25519.pub", "public key"),
@@ -213,7 +231,7 @@ async fn a_command_works_in_its_project() {
         "mktemp && test $(id -u) = $(stat -c %u file)",
         "echo x > /dev/null && head -c1 /dev/urandom > /dev/null",
         "ps aux > /dev/null && test -r /proc/self/status",
-        "ssh -G example > /dev/null || ! command -v ssh",
+        "! command -v ssh || ssh -G example > /dev/null",
         "(sleep 0.1 & wait) && echo done | cat",
     ];
     assert_each(&home, &home.executor(), true, &lines).await;
@@ -281,7 +299,7 @@ async fn a_command_reaches_no_other_program() {
     if !can_run() {
         return;
     }
-    let home = Home::new();
+    let home = Home::with_sockets();
     let _named = UnixListener::bind(home.at("other/agent.sock")).expect("socket");
     let _in_project = UnixListener::bind(home.at("work/agent.sock")).expect("socket");
     let connect =
