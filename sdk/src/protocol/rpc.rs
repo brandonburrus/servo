@@ -70,9 +70,10 @@ pub use packages::{
     PackageFinding, PackageUpdateFinding, RemovePackage, SeenPackage, SeenPackageUpdate,
 };
 pub use pulls::{
-    CheckState, ClosedIssue, CommentPlace, ListOpenPulls, OpenPull, OpenPulls, Pull, PullAnswer,
-    PullCheck, PullChecks, PullComment, PullCommit, PullFile, PullFileState, PullLabel,
-    PullLeftOut, PullReview, PullText, ReadPull, ReviewState,
+    ChangePull, CheckLog, CheckState, ClosedIssue, CommentPlace, ListOpenPulls, ListPullChoices,
+    NewPullText, OpenPull, OpenPulls, Pull, PullAnswer, PullArtifact, PullCheck, PullChecks,
+    PullChoices, PullComment, PullCommit, PullFile, PullFileState, PullLabel, PullLeftOut,
+    PullReview, PullText, ReadCheckLog, ReadPull, RerunCheck, ReviewState,
 };
 pub use settings::{
     AddPrompt, AppSettings, Changelog, CheckStatus, DoctorCheck, DoctorReport, ListPrompts,
@@ -205,6 +206,10 @@ methods! {
         SwitchBranch => "workspaces.switch" -> Branches,
         ListOpenPulls => "pulls.list" -> OpenPulls,
         ReadPull => "pulls.read" -> PullAnswer,
+        ListPullChoices => "pulls.choices" -> PullChoices,
+        ChangePull => "pulls.change" -> EmptyResult,
+        ReadCheckLog => "pulls.log" -> CheckLog,
+        RerunCheck => "pulls.rerun" -> EmptyResult,
         FindReferences => "workspaces.references" -> Completions,
         ReadGitHub => "github.status" -> GitHubStanding,
         SignInToGitHub => "github.sign_in" -> GitHubCode,

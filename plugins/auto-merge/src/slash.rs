@@ -418,7 +418,7 @@ impl Run<'_> {
         if !self.track.has_work().await {
             return Err("There is no pull request, and nothing to open one with".to_owned());
         }
-        self.track.prepare(way, settings).await?;
+        self.track.prepare(way, Some(settings), false).await?;
         self.services.done();
         Ok(())
     }
