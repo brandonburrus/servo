@@ -62,4 +62,4 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S1039** — Load agents from `.cursor/agents`, commands from `.claude/commands`, and servers from `.cursor/mcp.json`, each behind the project's trust.
   - [ ] **S1040** — Copy the ignored files that a trusted project's `.worktreeinclude` lists into each new worktree, and leave them out of what keeps an unused one.
 - [ ] **F218 — Critic (proposed)** (M21) (P5) (after `F54`) ([spec](../../tech/critic.md))
-  - [ ] **S1041** — Look for problems in a plan or a change with `/critique`, in a read-only agent on a model from another company, which only the owner starts.
+  - [ ] **S1041** — Look for problems in a plan or a change with `/critic`, in a read-only agent on a model from another company, which only the owner starts.

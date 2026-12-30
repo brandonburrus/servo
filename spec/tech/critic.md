@@ -16,17 +16,24 @@ A model rarely finds its own mistakes. One from another company makes different 
 that with an agent definition of their own. This ships one.
 
 ```
-/critique [what to look at]
+/critic [what to look at]
 ```
 
 Without words it looks at the last plan or answer, and the changes of the session.
 
 - **It is an agent**, with a definition named `critic` that is built in: `read_only`, no agents of its own, at most 20 requests. A definition of the owner with that name wins.
-- **Its model** is `agents.critic_model`. Only the owner's own config sets it, never a project's. Without one, the first use asks: it proposes the default model of another provider that is set up, names the company
-  that would get the code, and keeps the answer. With only one maker it says so and offers the session's own model.
+- **Its model** is `agents.critic_model`. Only the owner's own config sets it, never a project's. Without one, the first use [asks](#which-model), and keeps the answer.
 - **Only the owner starts it.** The definition is not in the list that the model reads, so it costs nothing until it is used.
 - **It gets** the task in the owner's words, what to look at, and the project. It doesn't get the conversation, which would bring the same assumptions along.
 - **Its answer** comes back as [every agent's result](subagents.md#results). The session's model checks each point and asks which to fix, with those it accepts ticked. It changes nothing before the answer. For a plan or an answer it says what it would change and asks in words. With nothing found it says that in a line.
+
+## Which model
+
+The first use lists the models of every other provider that is set up, grouped by company, with each provider's default model first. Under the list it names the company that would get the code. The session's own model comes last, because it tends to miss the same things. The last row sets up another provider.
+
+When only one provider is set up, it says so and offers to set up another first, or to use the session's own model. Setting one up takes the steps of [`/provider add`](provider-setup.md#setup) and comes back to the list with the new models in it.
+
+## Its instructions
 
 The proposed text of the definition, all of it new:
 
@@ -43,4 +50,4 @@ one line. Don't praise, don't restate the work, and don't suggest style.
 
 **Left out**: starting by itself after a plan or an edit, several critics at once, and a model that steps into a running turn.
 
-**Tests**: two makers, one maker, a configured model without a key, the owner's own `critic`, no changes to look at, an attempt to write.
+**Tests**: several providers, one provider, a provider set up on the way and one given up, a configured model without a key, the owner's own `critic`, no changes to look at, an attempt to write.
