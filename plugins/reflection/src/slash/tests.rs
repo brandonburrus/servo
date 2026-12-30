@@ -1,10 +1,14 @@
 use std::sync::atomic::Ordering;
 
 use serde_json::json;
-use servo_agent_sdk::{MemoryBy, MemoryHandle};
+use servo_agent_sdk::{
+    BrowserRow, ContextSourcesHandle, MemoryBy, MemoryHandle, PageContent, Sheet,
+};
 
 use super::*;
-use crate::testing::{Does, HOUR, Screen, World, typed};
+use crate::kept::Shown;
+use crate::suggest::{self, Does as Does2};
+use crate::testing::{Does, HOUR, Screen, World, drawn, lines, typed};
 
 async fn runs(slash: &ReflectSlash, args: &str, screen: &Screen, world: &World) {
     let done = slash.run(args, screen, world.handle()).await;
@@ -53,6 +57,147 @@ async fn the_page_shows_what_was_learned_and_undoes_it() {
         screen.told(),
         ["Undid it. Reflection does not change staging-port that way again"]
     );
+}
+
+/// Have two suggestions wait, from a session that is there.
+fn offered(world: &World) -> Vec<String> {
+    let kept = &world.reflection.kept;
+    let said = Shown::Said(vec!["use pnpm, hunter2".to_owned()]);
+    let line = Does2::Line {
+        line: "Use pnpm".to_owned(),
+        folder: None,
+        instead_of: None,
+    };
+    let rule = Does2::Rule {
+        pattern: "git push".to_owned(),
+        denies: false,
+    };
+    let both = [(0, line), (1, rule)].map(|(at, does)| suggest::new("one", at, does, &said));
+    let ids = both.iter().map(|one| one.id.clone()).collect();
+    let past = world.had("one", 5 * HOUR, vec![typed(1, "use pnpm")]);
+    let mut about = kept.about(&past.id);
+    let offered = both.iter().map(|one| suggest::Offered {
+        id: one.id.clone(),
+        says: one.says(),
+        from: said.clone(),
+    });
+    about.passes = vec![crate::kept::Pass {
+        at: crate::kept::now(),
+        model: "a/b".to_owned(),
+        cost_micros: None,
+        outcomes: Vec::new(),
+        offered: offered.collect(),
+        marked: None,
+        dropped: Vec::new(),
+    }];
+    kept.keep(&past.id, &mut about).unwrap();
+    let project = &world.reflection.project;
+    kept.change_suggestions(project, |there| there.extend(both))
+        .unwrap();
+    ids
+}
+
+fn act(what: &'static str, id: &str) -> Does {
+    Does::Act(what, format!("suggestion:{id}").leak())
+}
+
+#[tokio::test]
+async fn a_suggestion_is_edited_and_accepted_or_declined() {
+    let world = suggest::tests::world("- Be kind\n");
+    let ids = offered(&world);
+    let screen = Screen::doing([
+        act(page::EDIT, &ids[0]),
+        Does::Types("Use pnpm 9"),
+        act(page::EDIT, &ids[0]),
+        Does::Back,
+        act(page::ACCEPT, &ids[0]),
+        act(page::DECLINE, &ids[1]),
+        act(page::TAKE_BACK, &ids[1]),
+        act(page::ACCEPT, &ids[1]),
+        Does::Back,
+    ]);
+    runs(&on(&world), "", &screen, &world).await;
+    let pages: Vec<String> = screen
+        .shown
+        .pages
+        .lock()
+        .unwrap()
+        .iter()
+        .map(drawn)
+        .collect();
+    let session = "\nSessions it read\n- Work on one: 2 suggestions";
+    let has = |at: usize, rows: &str| assert_eq!(pages[at], format!("{rows}{session}"));
+    has(
+        0,
+        "To decide\n- Use pnpm: instructions\n- Ask before git push: permission",
+    );
+    has(
+        1,
+        "To decide\n- Use pnpm 9: instructions\n- Ask before git push: permission",
+    );
+    has(
+        2,
+        "To decide\n- Ask before git push: permission\nAccepted\n- Use pnpm 9: instructions",
+    );
+    has(
+        3,
+        "Accepted\n- Use pnpm 9: instructions\nDeclined\n- Ask before git push: permission",
+    );
+    has(
+        5,
+        "Accepted\n- Ask before git push: permission\n- Use pnpm 9: instructions",
+    );
+    let file = world.reflection.root.clone().unwrap().join("AGENTS.md");
+    let text = std::fs::read_to_string(file).unwrap();
+    assert_eq!(text, "- Be kind\n- Use pnpm 9\n");
+    assert_eq!(screen.set.rules.lock().unwrap()[0].pattern, "git push");
+    assert_eq!(screen.told().len(), 5);
+}
+
+#[tokio::test]
+async fn one_that_cannot_be_written_stays() {
+    let world = suggest::tests::world("- Be kind\n");
+    let ids = offered(&world);
+    let screen = Screen::doing([act(page::ACCEPT, &ids[1]), Does::Back]);
+    screen.set.refuses.store(true, Ordering::SeqCst);
+    runs(&on(&world), "", &screen, &world).await;
+    assert_eq!(screen.told(), ["Nothing was accepted: the project changed"]);
+    assert_eq!(world.reflection.suggestions()[1].state, State::Waits);
+}
+
+#[tokio::test]
+async fn a_suggestion_shows_its_whole_change_and_what_speaks_for_it() {
+    let world = suggest::tests::world("- Be kind\n");
+    let ids = offered(&world);
+    let screen = Screen::doing([Does::Back]);
+    runs(&on(&world), "", &screen, &world).await;
+    let pages = screen.shown.pages.lock().unwrap();
+    let PageContent::Browser { browser, sheets } = &pages[0].content else {
+        panic!("rows are shown");
+    };
+    let read = |id: &str| {
+        let is_it = |row: &BrowserRow| row.id == format!("suggestion:{id}");
+        let at = browser.rows.iter().position(is_it).unwrap();
+        lines(sheets.read(at, Sheet::default()))
+    };
+    let line = read(&ids[0]);
+    let start = ["# AGENTS.md", " - Be kind\n+- Use pnpm", "# You said"];
+    assert_eq!(line[..3], start);
+    assert_eq!(line[3], "\"use pnpm, [redacted]\"");
+    assert!(
+        line.last()
+            .unwrap()
+            .starts_with("Project: AGENTS.md 1 lines"),
+        "{line:?}"
+    );
+    let rule = read(&ids[1]);
+    assert_eq!(
+        rule[..3],
+        ["# /work/shop/.servo.json", "A new file", "+git push"]
+    );
+    assert!(rule[3].contains("first rule"), "{rule:?}");
+    let accept = &browser.rows[1].actions[0];
+    assert!(accept.read_first && accept.id == page::ACCEPT);
 }
 
 #[tokio::test]
@@ -116,6 +261,8 @@ async fn what_it_cannot_show_is_said() {
         project: String::new(),
         settings: world.reflection.settings.clone(),
         memories: MemoryHandle::default(),
+        root: None,
+        context: ContextSourcesHandle::default(),
         hub: Arc::default(),
     };
     let without = ReflectSlash::On(Arc::new(without));

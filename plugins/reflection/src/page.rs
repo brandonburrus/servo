@@ -1,21 +1,32 @@
 //! What `/reflect` shows: what reflection made of the sessions that it read.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, Memories,
-    MemoryBy, Page, PageAction, PageKey, PagePart, PastSession, PromptAdornmentSpan, Role, Sheet,
+    MemoryBy, Page, PageAction, PageKey, PagePart, PastSession, PromptAdornmentSpan, Role,
+    SessionId, Sheet, display_safe,
 };
 
 use crate::kept::{Did, Outcome, Pass, Shown};
 use crate::pass::{Reflection, Running, title};
+use crate::settings::Change;
+use crate::suggest::{self, Draft, Maker, State, Suggestion};
 
 pub(crate) const SETUP: &str = "setup";
 pub(crate) const UNDO: &str = "undo";
 pub(crate) const OPEN: &str = "open";
+pub(crate) const ACCEPT: &str = "accept";
+pub(crate) const EDIT: &str = "edit";
+pub(crate) const DECLINE: &str = "decline";
+pub(crate) const TAKE_BACK: &str = "take-back";
+
+/// The most accepted and declined suggestions that are listed, the latest.
+const DECIDED: usize = 20;
 
 pub(crate) type Redact = dyn Fn(&str) -> String + Send + Sync;
 
@@ -31,12 +42,22 @@ enum Stands {
     Was,
 }
 
+/// A suggestion as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Offer {
+    pub(crate) suggestion: Suggestion,
+    /// What it would write now. `None` for one that was decided.
+    pub(crate) draft: Option<Draft>,
+}
+
 /// What a row is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Of {
     Reading(PastSession, &'static str),
     Lesson(PastSession, Outcome, Stands, i64),
     Session(PastSession, Pass),
+    /// With the session that it is from, and what it rests on while that session is there.
+    Offer(PastSession, Box<Offer>, Option<Shown>),
 }
 
 /// The page as it stands.
@@ -47,7 +68,57 @@ pub(crate) struct Look {
     spent: (u64, u64),
     /// What there is to know when less was read than there is.
     held: Option<String>,
+    /// How many suggestions follow once some are decided.
+    later: usize,
+    /// The top of the checkout, which paths are shown from.
+    root: Option<PathBuf>,
+    /// What the project keeps its instructions in.
+    files: Option<String>,
     redact: Arc<Redact>,
+}
+
+/// The suggestions of a project, for the page.
+#[derive(Default)]
+pub(crate) struct Offers {
+    pub(crate) shown: Vec<Offer>,
+    pub(crate) later: usize,
+    pub(crate) files: Option<String>,
+}
+
+impl Offers {
+    /// What there is now, with the change that each would make.
+    pub(crate) async fn read(reflection: &Reflection, maker: &Maker) -> Self {
+        let (mut waits, decided): (Vec<_>, Vec<_>) = reflection
+            .suggestions()
+            .into_iter()
+            .partition(|one| one.state == State::Waits);
+        waits.sort_by_key(|one| (one.rank, one.at));
+        let mut offers = Self::default();
+        for suggestion in waits {
+            if offers.shown.len() == suggest::MOST {
+                offers.later += 1;
+                continue;
+            }
+            let draft = maker.draft(&suggestion.does).await;
+            // Somebody did it already, or it holds on this branch.
+            if draft != Draft::There {
+                let draft = Some(draft);
+                offers.shown.push(Offer { suggestion, draft });
+            }
+        }
+        if let Some(project) = maker.project.clone().filter(|_| !offers.shown.is_empty()) {
+            let find = move || suggest::in_words(&project.sources.find(&project.root));
+            offers.files = tokio::task::spawn_blocking(find).await.ok().flatten();
+        }
+        for state in [State::Accepted, State::Declined] {
+            let some = decided.iter().rev().filter(|one| one.state == state);
+            offers.shown.extend(some.take(DECIDED).map(|one| Offer {
+                suggestion: one.clone(),
+                draft: None,
+            }));
+        }
+        offers
+    }
 }
 
 /// How `outcome` stands, by what the notes say now.
@@ -84,6 +155,7 @@ impl Look {
         reflection: &Reflection,
         sessions: &[PastSession],
         memories: &Memories,
+        offers: Offers,
         redact: Arc<Redact>,
     ) -> Self {
         let mut all = Vec::new();
@@ -97,6 +169,18 @@ impl Look {
             read.extend(passes.map(|pass| (session, pass)));
         }
         read.sort_by_key(|(_, pass)| std::cmp::Reverse(pass.at));
+        for offer in offers.shown {
+            let id = &offer.suggestion.id;
+            let of = read.iter().find_map(|(session, pass)| {
+                let one = pass.offered.iter().find(|one| one.id == *id)?;
+                Some(((*session).clone(), Some(one.from.clone())))
+            });
+            let (session, from) = of.unwrap_or_else(|| {
+                let gone = SessionId::from(offer.suggestion.session.as_str());
+                (PastSession::new(gone, None, ""), None)
+            });
+            all.push(Of::Offer(session, Box::new(offer), from));
+        }
         // What a later pass made of a memory is what counts.
         let mut told = BTreeSet::new();
         for (session, pass) in &read {
@@ -119,12 +203,19 @@ impl Look {
             all,
             spent: (reflection.kept.spent(), reflection.settings.day_micros),
             held: held(reflection),
+            later: offers.later,
+            root: reflection.root.clone(),
+            files: offers.files,
             redact,
         }
     }
 
     pub(crate) fn is_same(&self, other: &Self) -> bool {
-        self.all == other.all && self.spent == other.spent && self.held == other.held
+        self.all == other.all
+            && self.spent == other.spent
+            && self.held == other.held
+            && self.files == other.files
+            && self.later == other.later
     }
 
     fn says(&self, text: &str) -> String {
@@ -133,7 +224,17 @@ impl Look {
 
     /// The session that the row `id` is of.
     pub(crate) fn session(&self, id: &str) -> Option<&PastSession> {
-        self.all.iter().find(|of| of.id() == id).map(Of::session)
+        let of = self.all.iter().find(|of| of.id() == id)?;
+        let is_there = !matches!(of, Of::Offer(_, _, None));
+        is_there.then(|| of.session())
+    }
+
+    /// The suggestion that the row `id` is of.
+    pub(crate) fn offer(&self, id: &str) -> Option<&Offer> {
+        self.all.iter().find_map(|of| match of {
+            Of::Offer(_, offer, _) if of.id() == id => Some(&**offer),
+            _ => None,
+        })
     }
 
     /// The memory that the row `id` is of.
@@ -169,6 +270,28 @@ impl Look {
                 let undo = (*stands == Stands::Is).then(|| letter(UNDO, 'u', "Undo"));
                 let actions = undo.into_iter().chain([open]).collect();
                 (outcome.name.clone(), says, tone, actions)
+            }
+            Of::Offer(_, offer, from) => {
+                let says = match (&offer.draft, offer.suggestion.kind()) {
+                    (Some(Draft::Not(_)), _) => "has no place",
+                    (_, Change::Permissions) => "permission",
+                    _ => "instructions",
+                };
+                let mut actions = Vec::new();
+                match offer.suggestion.state {
+                    State::Waits => {
+                        if !matches!(offer.draft, Some(Draft::Not(_)) | None) {
+                            let accept = PageAction::new(ACCEPT, Some(PageKey::Enter), "Accept");
+                            actions.push(accept.with_read_first(true));
+                        }
+                        actions.push(letter(EDIT, 'e', "Edit"));
+                        actions.push(letter(DECLINE, 'd', "Decline"));
+                    }
+                    State::Declined => actions.push(letter(TAKE_BACK, 'u', "Take it back")),
+                    State::Accepted => {}
+                }
+                actions.extend(from.is_some().then_some(open));
+                (offer.suggestion.says(), says, Role::Dim, actions)
             }
             Of::Session(session, pass) => {
                 let says = kept_count(pass);
@@ -218,7 +341,8 @@ impl Look {
             ),
             PagePart::text(""),
             PagePart::note(
-                "What it learns becomes a memory. You can undo each one here or in /memory.",
+                "What it learns becomes a memory, or a suggestion for the project that you decide \
+                 on here.",
             ),
         ];
         if let Some(held) = &self.held {
@@ -329,8 +453,82 @@ impl Look {
                 parts.push(PagePart::field("From", self.says(&from)));
             }
             Of::Session(_, pass) => self.pass(&mut parts, pass),
+            Of::Offer(session, offer, from) => self.offered(&mut parts, session, offer, from),
         }
         parts
+    }
+
+    /// The whole change, and then what speaks for it.
+    fn offered(
+        &self,
+        parts: &mut Vec<PagePart>,
+        session: &PastSession,
+        offer: &Offer,
+        from: &Option<Shown>,
+    ) {
+        let suggestion = &offer.suggestion;
+        let waits = suggestion.state == State::Waits;
+        let warn = |text: &str| PagePart::Spans {
+            spans: vec![PromptAdornmentSpan::new(self.says(text), Role::Warn)],
+        };
+        if !waits {
+            parts.push(PagePart::text(self.says(&suggestion.says())));
+            parts.push(PagePart::text(""));
+        }
+        for edit in offer.draft.iter().flat_map(Draft::edits) {
+            let inside = self.root.as_ref().map(|root| edit.file.strip_prefix(root));
+            let path = match inside {
+                Some(Ok(inside)) => inside,
+                _ => edit.file.as_path(),
+            };
+            let path = display_safe(&path.to_string_lossy()).into_owned();
+            parts.push(PagePart::heading(self.says(&path)));
+            if edit.old.is_none() {
+                parts.push(PagePart::note("A new file"));
+            }
+            parts.push(PagePart::Diff {
+                diff: suggest::diff(&edit),
+                path,
+                file: None,
+            });
+        }
+        match &offer.draft {
+            Some(Draft::Not(why)) => {
+                parts.push(PagePart::text(self.says(&suggestion.says())));
+                parts.push(PagePart::text(""));
+                parts.push(warn(why));
+            }
+            Some(Draft::Rule(rule)) if rule.is_first => parts.push(warn(
+                "This is the first rule for commands here. Servo then also asks about a command \
+                 line that it cannot read.",
+            )),
+            _ => {}
+        }
+        match from {
+            Some(from) => self.evidence(parts, from),
+            None => parts.push(PagePart::note("The session that it came from was deleted.")),
+        }
+        if matches!(from, Some(Shown::Reply(_))) && waits {
+            parts.push(PagePart::note("Only the model said this. You did not."));
+        }
+        parts.push(PagePart::text(""));
+        if waits {
+            parts.push(PagePart::note(
+                "It works from the next session on, or after /reload. Nothing is committed.",
+            ));
+        }
+        if from.is_some() {
+            let from = format!("{}, {}", title(session), day(suggestion.at));
+            parts.push(PagePart::field("From", self.says(&from)));
+        }
+        if suggestion.kind() == Change::ContextFiles && waits {
+            let files = self.files.iter();
+            parts.extend(files.map(|files| PagePart::field("Project", self.says(files))));
+        }
+        if waits && self.later > 0 {
+            let later = format!("{} more, once you have decided on some", self.later);
+            parts.push(PagePart::field("Later", later));
+        }
     }
 
     fn evidence(&self, parts: &mut Vec<PagePart>, from: &Shown) {
@@ -374,7 +572,11 @@ impl Look {
             };
             parts.push(PagePart::text(self.says(&came)));
         }
-        if pass.outcomes.is_empty() {
+        for offered in &pass.offered {
+            let says = format!("It suggested: {}", offered.says);
+            parts.push(PagePart::text(self.says(&says)));
+        }
+        if pass.outcomes.is_empty() && pass.offered.is_empty() {
             parts.push(PagePart::text("Nothing that a later session would need."));
         }
         if !pass.dropped.is_empty() {
@@ -402,13 +604,23 @@ fn reading(running: Running, picked: Option<&PastSession>) -> Of {
     Of::Reading(session, running.doing)
 }
 
-/// `2 memories`, for the row of a session.
+/// `2 memories, 1 suggestion`, for the row of a session.
 fn kept_count(pass: &Pass) -> String {
     let theirs = |outcome: &&Outcome| outcome.did != Did::Theirs;
-    match pass.outcomes.iter().filter(theirs).count() {
-        0 => "nothing to keep".to_owned(),
-        1 => "1 memory".to_owned(),
-        many => format!("{many} memories"),
+    let counted = |count: usize, one: &str, many: &str| match count {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        count => Some(format!("{count} {many}")),
+    };
+    let notes = pass.outcomes.iter().filter(theirs).count();
+    let kept = [
+        counted(notes, "memory", "memories"),
+        counted(pass.offered.len(), "suggestion", "suggestions"),
+    ];
+    let kept: Vec<String> = kept.into_iter().flatten().collect();
+    match kept.is_empty() {
+        true => "nothing to keep".to_owned(),
+        false => kept.join(", "),
     }
 }
 
@@ -437,24 +649,33 @@ fn day_and_time(at: i64) -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {
     Reading,
+    Decide,
+    Accepted,
     Changed,
     Waits,
     Theirs,
+    Declined,
     Sessions,
 }
 
 impl Group {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 8] = [
         Self::Reading,
+        Self::Decide,
+        Self::Accepted,
         Self::Changed,
         Self::Waits,
         Self::Theirs,
+        Self::Declined,
         Self::Sessions,
     ];
 
     fn title(self) -> &'static str {
         match self {
             Self::Reading => "Reading",
+            Self::Decide => "To decide",
+            Self::Accepted => "Accepted",
+            Self::Declined => "Declined",
             Self::Changed => "Memory it changed",
             Self::Waits => "Waits in /memory",
             Self::Theirs => "Speaks against a memory of yours",
@@ -471,6 +692,11 @@ impl Of {
             Self::Lesson(_, _, Stands::Theirs, _) => Group::Theirs,
             Self::Lesson(..) => Group::Changed,
             Self::Session(..) => Group::Sessions,
+            Self::Offer(_, offer, _) => match offer.suggestion.state {
+                State::Waits => Group::Decide,
+                State::Accepted => Group::Accepted,
+                State::Declined => Group::Declined,
+            },
         }
     }
 
@@ -479,12 +705,15 @@ impl Of {
             Self::Reading(session, _) => format!("reading:{}", session.id),
             Self::Lesson(_, outcome, ..) => format!("memory:{}", outcome.name),
             Self::Session(session, _) => format!("session:{}", session.id),
+            Self::Offer(_, offer, _) => format!("suggestion:{}", offer.suggestion.id),
         }
     }
 
     fn session(&self) -> &PastSession {
-        let (Self::Reading(session, _) | Self::Lesson(session, ..) | Self::Session(session, _)) =
-            self;
+        let (Self::Reading(session, _)
+        | Self::Lesson(session, ..)
+        | Self::Session(session, _)
+        | Self::Offer(session, ..)) = self;
         session
     }
 
@@ -499,6 +728,7 @@ impl Of {
                     || has(&title(session))
             }
             Self::Reading(session, _) | Self::Session(session, _) => has(&title(session)),
+            Self::Offer(session, offer, _) => has(&offer.suggestion.says()) || has(&title(session)),
         }
     }
 }

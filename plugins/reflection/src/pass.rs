@@ -2,21 +2,23 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    Memories, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore,
-    ModelRef, OwnChoice, OwnModel, OwnRequest, PastSession, ReplyEnd, SessionCtx, SessionId,
-    SessionMemory, SessionOps,
+    ContextSourcesHandle, Memories, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed,
+    MemoryProblem, MemoryStore, ModelRef, NoDraft, OwnChoice, OwnModel, OwnRequest, PastSession,
+    ReplyEnd, SessionCtx, SessionId, SessionMemory, SessionOps,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::kept::{About, Did, Kept, Outcome, Pass, now};
+use crate::kept::{About, Did, Kept, Outcome, Pass, Shown, now};
 use crate::observe::{self, Lesson};
-use crate::settings::Settings;
+use crate::settings::{Change, Settings};
+use crate::suggest::{self, Does, Offered, Project, Suggestion};
 use crate::text::Text;
-use crate::write::{self, Kind};
+use crate::write::{self, Asks, Kind};
 
 /// What the requests are for, in the reports of what was used.
 const PURPOSE: &str = "reflection";
@@ -134,6 +136,9 @@ pub(crate) struct Reflection {
     pub(crate) project: String,
     pub(crate) settings: Settings,
     pub(crate) memories: MemoryHandle,
+    /// The top of the checkout that is open.
+    pub(crate) root: Option<PathBuf>,
+    pub(crate) context: ContextSourcesHandle,
     pub(crate) hub: Arc<Hub>,
 }
 
@@ -200,21 +205,162 @@ fn observing(text: &Text, memories: &Memories, start: &[SessionMemory]) -> OwnRe
         .with_max_output_tokens(ANSWER)
 }
 
-fn writing(kind: Kind, input: String) -> OwnRequest {
-    OwnRequest::new(PURPOSE, kind.instructions(), input)
-        .with_schema(Some(kind.schema()))
+fn placing(input: String) -> OwnRequest {
+    OwnRequest::new(PURPOSE, suggest::INSTRUCTIONS, input)
+        .with_schema(Some(suggest::schema()))
+        .with_max_output_tokens(ANSWER)
+}
+
+fn writing(kind: Kind, asks: Asks, input: String) -> OwnRequest {
+    OwnRequest::new(PURPOSE, kind.instructions(asks), input)
+        .with_schema(Some(kind.schema(asks)))
         .with_max_output_tokens(ANSWER)
 }
 
 /// The most that a whole pass costs that starts with `first`. `None` without a known price.
-fn most(model: &dyn OwnModel, first: &OwnRequest) -> Option<u64> {
+fn most(model: &dyn OwnModel, first: &OwnRequest, asks: Asks) -> Option<u64> {
     let evidence = "x".repeat(EVIDENCE);
-    let later = Kind::ALL.map(|kind| model.most(&writing(kind, evidence.clone())));
+    let later = Kind::ALL.map(|kind| model.most(&writing(kind, asks, evidence.clone())));
     let later: Option<u64> = later.into_iter().sum();
-    Some(model.most(first)? + later?)
+    let places = match asks.everybody {
+        true => model.most(&placing("x".repeat(EVIDENCE + suggest::CONTEXT)))?,
+        false => 0,
+    };
+    Some(model.most(first)? + later? + places)
+}
+
+/// What a session's lessons became.
+#[derive(Default)]
+struct Sorted {
+    /// Those that are for a memory.
+    notes: Vec<Outcome>,
+    suggested: Vec<(Suggestion, Offered)>,
+    dropped: Vec<&'static str>,
+}
+
+impl Sorted {
+    fn suggest(&mut self, session: &SessionId, does: Does, from: &Shown) {
+        let suggestion = suggest::new(session.as_str(), self.suggested.len(), does, from);
+        let offered = Offered {
+            id: suggestion.id.clone(),
+            says: suggestion.says(),
+            from: from.clone(),
+        };
+        self.suggested.push((suggestion, offered));
+    }
 }
 
 impl Reflection {
+    pub(crate) fn may(&self, change: Change) -> bool {
+        self.settings.changes.contains(&change)
+    }
+
+    /// The project's context files, when lines in them may be suggested.
+    pub(crate) fn project(&self) -> Option<Project> {
+        let sources = self.context.sources();
+        let sources = sources.filter(|_| self.may(Change::ContextFiles))?;
+        let root = self.root.clone()?;
+        Some(Project { root, sources })
+    }
+
+    fn asks(&self) -> Asks {
+        Asks {
+            everybody: self.project().is_some(),
+            stops: self.may(Change::Permissions),
+        }
+    }
+
+    /// The suggestions that there are, of the kinds that are on.
+    pub(crate) fn suggestions(&self) -> Vec<Suggestion> {
+        let mut there = self.kept.suggestions(&self.project);
+        there.retain(|one| self.may(one.kind()));
+        there
+    }
+
+    /// Settle what each of `outcomes` becomes: a rule, a memory, or a line in the context files,
+    /// which are given apart.
+    fn sort(&self, session: &SessionId, outcomes: Vec<Outcome>) -> (Sorted, Vec<Outcome>) {
+        let (mut sorted, mut lines) = (Sorted::default(), Vec::new());
+        let has_files = self.project().is_some();
+        for outcome in outcomes {
+            let rule = suggest::rule_of(&outcome);
+            let rule = rule.filter(|_| self.may(Change::Permissions) && suggest::is_new(&outcome));
+            match rule {
+                Some(rule) => sorted.suggest(session, rule, &outcome.from),
+                None if has_files && suggest::is_for_everybody(&outcome) => lines.push(outcome),
+                None => sorted.notes.push(outcome),
+            }
+        }
+        (sorted, lines)
+    }
+
+    /// The question where `lines` go. `None` without any.
+    async fn placing(&self, lines: &[Outcome]) -> Result<Option<OwnRequest>, NotRead> {
+        let Some(project) = self.project().filter(|_| !lines.is_empty()) else {
+            return Ok(None);
+        };
+        let texts: Vec<String> = lines.iter().map(suggest::line_of).collect();
+        let input = tokio::task::spawn_blocking(move || project.input(&texts));
+        Ok(Some(placing(input.await.map_err(failed)?)))
+    }
+
+    /// Put `lines` where `said` says.
+    async fn place(
+        &self,
+        session: &SessionId,
+        lines: Vec<Outcome>,
+        said: String,
+        sorted: &mut Sorted,
+    ) -> Result<(), NotRead> {
+        let Some(project) = self.project() else {
+            return Ok(());
+        };
+        let texts: Vec<String> = lines.iter().map(suggest::line_of).collect();
+        let placed = tokio::task::spawn_blocking(move || {
+            let place = |place: Result<Does, &'static str>| {
+                let does = place?;
+                match project.drafts(&does) {
+                    Err(NoDraft::Said) => Err(suggest::SAID),
+                    // One that no file can take is still a memory.
+                    drafts => Ok(drafts.is_ok().then_some(does)),
+                }
+            };
+            let places = project.places(&said, &texts)?;
+            Some(places.into_iter().map(place).collect::<Vec<_>>())
+        });
+        let placed = placed.await.map_err(failed)?.ok_or(NotRead::NoUse)?;
+        for (outcome, place) in lines.into_iter().zip(placed) {
+            match place {
+                Ok(Some(does)) => sorted.suggest(session, does, &outcome.from),
+                Ok(None) => sorted.notes.push(outcome),
+                Err(why) => sorted.dropped.push(why),
+            }
+        }
+        Ok(())
+    }
+
+    /// Keep `suggested`, but for what is there already or was declined.
+    fn keep_suggested(
+        &self,
+        suggested: Vec<(Suggestion, Offered)>,
+        dropped: &mut Vec<&'static str>,
+    ) -> Result<Vec<Offered>, NotRead> {
+        if suggested.is_empty() {
+            return Ok(Vec::new());
+        }
+        let kept = self.kept.change_suggestions(&self.project, |there| {
+            let mut offered = Vec::new();
+            for (suggestion, one) in suggested {
+                match suggest::put(there, suggestion) {
+                    Ok(()) => offered.push(one),
+                    Err(why) => dropped.push(why),
+                }
+            }
+            offered
+        });
+        kept.map_err(|error| failed(format!("a suggestion could not be written down: {error}")))
+    }
+
     /// The model that reads `past`. Its provider has had the text already, unless the owner
     /// named another.
     fn model(
@@ -273,7 +419,8 @@ impl Reflection {
         about: &About,
     ) -> Result<(Pass, u64), NotRead> {
         // One for each session, however often it is read.
-        let may_mark = about.passes.iter().all(|pass| pass.marked.is_none());
+        let may_mark =
+            self.may(Change::Memory) && about.passes.iter().all(|pass| pass.marked.is_none());
         let model = self.model(session, past)?;
         let model = model.as_ref();
         let sessions = session.past_sessions().map_err(failed)?;
@@ -284,9 +431,12 @@ impl Reflection {
             return Err(NotRead::Nothing);
         }
         let memories = store.read().await.map_err(failed)?;
+        let memories = suggest::with_known(&memories, &self.kept.suggestions(&self.project));
+        let asks = self.asks();
         let start = store.at_start(&past.id).await.map_err(failed)?;
         let first = observing(&text, &memories, &start);
-        let most = most(model, &first).ok_or_else(|| NotRead::NoPrice(named(&model.model())))?;
+        let most =
+            most(model, &first, asks).ok_or_else(|| NotRead::NoPrice(named(&model.model())))?;
         if most > self.left() {
             return Err(NotRead::Limit);
         }
@@ -309,7 +459,7 @@ impl Reflection {
             costly,
             ..
         } = needed;
-        if !needs.is_empty() {
+        if !needs.is_empty() && self.may(Change::Memory) {
             store.needed(&past.id, needs).await.map_err(failed)?;
         }
         shows.doing("checks and words them");
@@ -325,17 +475,34 @@ impl Reflection {
             let Some(input) = write::input(kind, &lessons, &memories) else {
                 continue;
             };
-            let said = ask(writing(kind, input)).await?;
+            let said = ask(writing(kind, asks, input)).await?;
             let written = write::read(kind, &said, &lessons, &memories, &mut taken);
             let (outcomes, more) = written.ok_or(NotRead::NoUse)?;
             wanted.extend(outcomes);
             dropped.extend(more);
         }
 
+        let (mut sorted, lines) = self.sort(&past.id, wanted);
+        if let Some(request) = self.placing(&lines).await? {
+            let said = ask(request).await?;
+            self.place(&past.id, lines, said, &mut sorted).await?;
+        }
+        let Sorted {
+            notes,
+            suggested,
+            dropped: more,
+        } = sorted;
+        dropped.extend(more);
+        let offered = self.keep_suggested(suggested, &mut dropped)?;
+
         let mut outcomes = Vec::new();
-        for mut outcome in wanted.into_iter().take(MOST_CHANGES) {
+        for mut outcome in notes.into_iter().take(MOST_CHANGES) {
             if outcome.did == Did::Theirs {
                 outcomes.push(outcome);
+                continue;
+            }
+            if !self.may(Change::Memory) {
+                dropped.push("memories are not among what it may change");
                 continue;
             }
             match edit(store, &past.id, &outcome).await {
@@ -365,6 +532,7 @@ impl Reflection {
             model: named(&model.model()),
             cost_micros: cost,
             outcomes,
+            offered,
             marked,
             dropped: counted(&dropped),
         };
