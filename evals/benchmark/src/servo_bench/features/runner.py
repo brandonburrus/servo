@@ -71,7 +71,7 @@ def git(work: Path, *args: str) -> None:
 
 
 def prepare(trial: Trial, place: Place, config: Mapping[str, Any]) -> None:
-    for folder in (place.work, place.home, place.root / "user"):
+    for folder in (place.work, place.home, place.user):
         folder.mkdir(parents=True)
     (place.home / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     write_files(place.home, trial.arm.home)

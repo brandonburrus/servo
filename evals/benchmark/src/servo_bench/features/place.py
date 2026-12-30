@@ -36,6 +36,10 @@ class Place:
     def home(self) -> Path:
         return self.root / "home"
 
+    @property
+    def user(self) -> Path:
+        return self.root / "user"
+
     def _env(self) -> dict[str, str]:
         root = INSIDE if self.image else str(self.root)
         return {
@@ -59,7 +63,9 @@ class Place:
         command += ["--security-opt", "no-new-privileges", "--memory", "3g", "--pids-limit", "512"]
         if self.network:
             command += ["--network", self.network]
-        command += ["--volume", f"{self.root}:{INSIDE}"]
+        # Not the whole folder: what the other files say about the trial would give it away.
+        for folder in (self.work, self.home, self.user):
+            command += ["--volume", f"{folder}:{INSIDE}/{folder.name}"]
         command += ["--volume", f"{self.servo}:/usr/local/bin/servo:ro"]
         command += ["--workdir", f"{INSIDE}/work"]
         for name, value in self._env().items():

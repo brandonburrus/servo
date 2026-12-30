@@ -330,7 +330,7 @@ that feature is delivered.
   - `evals/benchmark/tests/test_public.py::test_each_task_runs_as_often_with_both_agents`
   - `evals/benchmark/tests/test_public.py::test_both_agents_get_the_same_model_time_and_effort`
 - "Results include per-task"
-  - `evals/benchmark/tests/test_public.py::test_harbor_runs_both_agents`
+  - `evals/benchmark/tests/test_public.py::test_harbor_runs_both_agents_at_once`
   - `evals/benchmark/tests/test_features.py::test_a_clear_difference_is_told_and_a_single_run_is_not`
 - "Edge cases"
   - `evals/benchmark/tests/test_public.py::test_only_what_the_agent_did_is_graded`
