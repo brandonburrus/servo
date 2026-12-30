@@ -100,6 +100,9 @@ export class NodeHost implements Host {
   show() {
     this.shown += 1;
   }
+  async chooseSave() {
+    return this.chosen;
+  }
   async chooseFiles() {
     return [];
   }

@@ -104,6 +104,31 @@ pub async fn choose_folder(app: AppHandle) -> Option<String> {
     .flatten()
 }
 
+/// Where the owner wants to save a file that is called `name` at first. The panel of macOS has asked them
+/// before it lets them take the place of another file, and Servo writes only where there is none.
+#[tauri::command]
+pub async fn choose_save(app: AppHandle, name: String) -> Answer<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let panel = app.dialog().file().set_can_create_directories(true);
+        let Some(chosen) = panel.set_file_name(name).blocking_save_file() else {
+            return Ok(None);
+        };
+        let path = chosen.into_path().map_err(|error| error.to_string())?;
+        make_room(&path).map_err(|error| error.to_string())?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Take away the file that the owner chose to replace. A folder stays, and Servo refuses it.
+fn make_room(path: &std::path::Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(it) if !it.is_dir() => fs::remove_file(path),
+        _ => Ok(()),
+    }
+}
+
 /// The files that the owner chooses for a message.
 #[tauri::command]
 pub async fn choose_files(app: AppHandle) -> Vec<String> {
@@ -262,7 +287,20 @@ pub async fn quit(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::path_of;
+    use super::{make_room, path_of};
+
+    #[test]
+    fn only_a_file_makes_room() {
+        let folder = std::env::temp_dir().join(format!("servo-room-{}", std::process::id()));
+        let file = folder.join("a.md");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&file, "old").unwrap();
+        make_room(&file).unwrap();
+        make_room(&file).unwrap();
+        make_room(&folder).unwrap();
+        assert!(!file.exists() && folder.is_dir());
+        std::fs::remove_dir(folder).unwrap();
+    }
 
     #[test]
     fn a_copied_file_is_named_by_its_path() {

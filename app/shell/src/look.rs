@@ -175,11 +175,10 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
         window.unminimize()?;
         return window.set_focus();
     }
-    let page = page.unwrap_or_default();
     WebviewWindowBuilder::new(
         app,
         SETTINGS,
-        WebviewUrl::App(format!("index.html?settings={page}").into()),
+        WebviewUrl::App(address(page.unwrap_or_default()).into()),
     )
     .title("Settings")
     .inner_size(940.0, 780.0)
@@ -195,10 +194,30 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The settings on `page`, which can hold the path of a folder.
+fn address(page: &str) -> String {
+    let mut query = String::new();
+    for byte in page.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'/' => query.push(byte.into()),
+            _ => query.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    format!("index.html?settings={query}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_folder_of_any_name_reaches_the_settings() {
+        assert_eq!(
+            address("workspace/a b&c#ü"),
+            "index.html?settings=workspace/a%20b%26c%23%C3%BC"
+        );
+    }
 
     fn of(value: Value) -> Map<String, Value> {
         serde_json::from_value(value).unwrap()

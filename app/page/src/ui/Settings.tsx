@@ -4,13 +4,15 @@ import { type Adding, type Choice, type Control, type Group, type Listed, PAGES,
 import type { Settings } from "../model/settings";
 import { useStore } from "../model/store";
 import { useLight } from "./App";
-import { Icon, Line, Logo, Ui } from "./icons";
+import { Icon, Line, Logo, SpaceIcon, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
 import { Lights } from "./Sidebar";
+import { Workspace } from "./Workspace";
 
 const isPage = (name: string): name is PageId => (PAGES as readonly string[]).includes(name);
+const WORKSPACE = "workspace/";
 /** A page that can be asked for, or the first. */
-const known = (name: string) => (isPage(name) || name.startsWith("provider/") ? name : "general");
+const known = (name: string) => (isPage(name) || name.startsWith("provider/") || name.startsWith(WORKSPACE) ? name : "general");
 
 /** The window for the settings: its pages at the left, and the one that is chosen beside them. */
 export function SettingsWindow({ settings, looks, first }: { settings: Settings; looks: Looks; first: string }) {
@@ -45,8 +47,9 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
   const pages = pagesOf(settings, look, (change) => looks.set(change));
   const isSearch = text.trim() !== "";
   const provider = at.startsWith("provider/") ? at.slice("provider/".length) : null;
-  const page = pages.find((it) => it.id === (provider === null ? at : "providers"))!;
-  const root = rootOf(look, isLight);
+  const root = at.startsWith(WORKSPACE) ? at.slice(WORKSPACE.length) : null;
+  const page = root === null ? pages.find((it) => it.id === (provider === null ? at : "providers"))! : null;
+  const looked = rootOf(look, isLight);
   const problem = server.state.is === "failed" ? server.state.problem : settings.problem;
 
   const keys = (event: KeyboardEvent) => {
@@ -56,7 +59,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
     event.preventDefault();
   };
   return (
-    <div className={root.className} style={root.style as CSSProperties} onKeyDown={keys}>
+    <div className={looked.className} style={looked.style as CSSProperties} onKeyDown={keys}>
       <div className="setw whole">
         <nav
           className="glass scroll" aria-label="Settings pages"
@@ -81,6 +84,23 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
               );
             })}
           </div>
+          {settings.spaces.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+              <h3 className="mh">Workspaces</h3>
+              {settings.spaces.map((it) => {
+                const isOn = !isSearch && it.root === root;
+                return (
+                  <button
+                    key={it.root} type="button" className={`row pg wsp ${isOn ? "on" : ""}`} aria-current={isOn ? "page" : undefined}
+                    onClick={() => go(WORKSPACE + it.root)}
+                  >
+                    <span className="tile wst"><SpaceIcon icon={it.icon ?? null} color={it.color ?? null} size={17} /></span>
+                    <span className="cut">{it.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </nav>
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <header data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 12, height: 60, flex: "none", padding: "0 26px" }}>
@@ -88,7 +108,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
               <button type="button" className="ib" aria-label="Back" title="Back" style={{ margin: "0 -4px 0 -8px" }} onClick={() => go("providers")}><Icon of="BACK" /></button>
             )}
             <h2 data-tauri-drag-region style={{ margin: 0, fontSize: 18, fontWeight: 650 }}>
-              {isSearch ? "Results" : provider === null ? page.name : titleOf(settings, provider)}
+              {isSearch ? "Results" : page === null ? settings.spaces.find((it) => it.root === root)?.name ?? "Workspace" : provider === null ? page.name : titleOf(settings, provider)}
             </h2>
           </header>
           <div ref={body} className="sets scroll">
@@ -100,6 +120,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
             )}
             {isSearch ? <Groups groups={found(pages, text)} go={go} none="No setting matches." />
             : provider !== null ? <Provider key={provider} settings={settings} name={provider} leave={() => go("providers")} />
+            : page === null ? <Workspace key={at} settings={settings} root={root!} />
             : settings.isRead || page.id === "look" ? (
               <>
                 {page.id === "look" && <Themes at={look.theme} set={(theme) => looks.set({ theme })} />}

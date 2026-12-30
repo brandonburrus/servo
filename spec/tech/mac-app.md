@@ -40,16 +40,18 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, commands (`S1017`, built) | The list of commands behind the message field, every slash command with its pages and forms, and shell commands with `!` |
 | 2, files in a message (`S188`, built) | Files, folders, agents, issues, and pull requests after `@` and `#`; files that are dropped, pasted, or chosen; pictures in sent messages |
 | 2, notifications (`S724`, the page is built) | What the owner is told and with which words and answers, their settings, and the offer in the window. The shell does not show them yet, so the hosts still do |
+| 3, finding and managing sessions (`S1022`, `S979`, `S872`, built) | Pinning, renaming, archiving, exporting, and deleting a session, how the sidebar is grouped, sorted, and filtered, the card beside a row, the page with all sessions, `⌘K`, and a workspace's name, icon, and color |
 | 2, everyday work | A command's full output, worktrees, `servo app` |
-| 3, files and workspaces | The files of a workspace, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
+| 3, files and workspaces | The files of a workspace, agents and jobs, chats, new projects |
 | 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, and `Notifications` are built, and signing in to GitHub with pull requests in the sidebar |
 | 5, outside the window | Approving a command from a notification, the menu bar, the quick window, and dictation |
-| 6, everything else | The inspector, cost and budgets, forks, side questions, archive, export, delete, storage, what is new, and diagrams |
+| 6, everything else | The inspector, cost and budgets, forks, side questions, storage, what is new, and diagrams |
 
 Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
 The first start has no `New project…`, `Just chat`, or GitHub step yet. They come with what they lead to.
 Until the rest of the settings, the inspector, forks, and storage have their own places, each of their commands opens its page in a dialog, and so do `/branch` and `/worktree`.
 Of the changes, pictures side by side are not there, nor what a pull request's reviewers wrote, nor the way from a file to the step that changed it. A file opens in the editor at its start.
+Of the sidebar, `Create from…` is not there, nor anything about pull requests: no icon, order, filter, or entry in the context menu. A file that `⌘K` finds opens in the editor, and a match in a conversation opens the session at its end. A workspace's page in the settings has its look and its folder.
 A turn that failed offers `Try again`, `Compact and try again` when the conversation no longer fits the model, or `Fix key…` when the provider refused the key. That one opens the provider's form over the session. The other buttons that lead to the settings come with them.
 
 ## The window
@@ -198,7 +200,7 @@ or in the toolbar, with only the sessions of that one, and from the heading `Ses
 - **At the top are a search**, in names and messages, the workspace, the state, and the grouping: by state, workspace, or date. The workspace it was
   opened from is one of these filters, with a button that takes it away.
 - **`Needs you` and `Working` are cards**, with what the session does or asks, the last message, and what [its card](#a-card-about-a-session) says. A
-  command can be allowed with `Once` or refused there, under the rules of [the card in the conversation](#being-asked). Any other question opens the session.
+  command can be allowed with `Once` or refused there, under the rules of [the card in the conversation](#being-asked), when it is one short line that Servo asks about as a whole. Any other question opens the session.
 - **`Finished` and `Idle` are rows**, with the workspace, the branch or pull request, the changes, the cost, and the time. A click opens one, and the
   context menu is that of the sidebar.
 - **Several can be selected**, to stop, archive, export, or delete them. Deleting says once what goes and what stays, for all of them.
@@ -275,8 +277,8 @@ own shortcuts. Each new session shows the next one, and a setting turns them off
 
 `⌘K`, or the button over the sidebar, opens a field over the window that finds sessions, files of
 the workspace in view, commands, and settings. With nothing typed it lists the sessions that need the
-owner and those used last. What was said in a session is searched once `F23` ships, and a match shows its line and
-opens the session there. The arrows and
+owner and those used last. From three letters on it also finds what was said in a session, and a match shows its line and
+opens the session there. `Return` never takes a result of what stood in the field before. The arrows and
 `Return` choose, and `Esc` closes it.
 
 ### How it looks and moves
