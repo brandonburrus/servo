@@ -128,6 +128,7 @@ fn says(what: &MemoryWhat) -> (&str, bool) {
     match what {
         MemoryWhat::Save { about, .. } => (about, false),
         MemoryWhat::Remove { about } => (about, true),
+        _ => ("something else", false),
     }
 }
 

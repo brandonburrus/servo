@@ -189,6 +189,7 @@ impl SessionOps for Session {
                 ModelRef::new(provider, model)
             }
             OwnChoice::Beside(model) => ModelRef::new(&model.provider, "small"),
+            _ => unreachable!("reflection asks for no other"),
         };
         Ok(Arc::new(Asked(Arc::clone(&self.reader), model)))
     }

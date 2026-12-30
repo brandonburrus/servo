@@ -91,6 +91,7 @@ impl PastPart {
 
 /// What a [`PastPart`] is.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PastWhat {
     /// A message of the owner's, without the files and skills that it named.
     Owner(PastWords),

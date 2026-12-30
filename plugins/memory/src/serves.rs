@@ -55,6 +55,10 @@ impl MemoryStore for Serves {
                     Change::Save(noted(about, details, &session)?)
                 }
                 MemoryWhat::Remove { .. } => Change::Remove,
+                _ => {
+                    let no = "this change is not known here";
+                    return Err(MemoryProblem::Invalid(no.to_owned()));
+                }
             };
             store.reflect(&Reflected {
                 name,

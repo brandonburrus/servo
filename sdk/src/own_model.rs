@@ -38,6 +38,7 @@ pub trait OwnModel: Send + Sync {
 
 /// Which model [`SessionOps::own_model`](crate::SessionOps::own_model) gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum OwnChoice {
     /// The one that the owner names, as `provider/model`.
     Named(String),

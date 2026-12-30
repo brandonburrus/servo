@@ -1444,6 +1444,7 @@ impl Providers for ConfiguredProviders {
                 };
                 self.config.beside(of, &self.env)
             }
+            _ => return Err(Error::Invalid("this model cannot be chosen".to_owned())),
         };
         if self.decides(&model) {
             return Err(Error::Invalid(format!(

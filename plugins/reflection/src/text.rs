@@ -156,6 +156,7 @@ fn part_of(part: &PastPart) -> Value {
             json!({ "n": n, "user_said_no_to": line, "why": why })
         }
         PastWhat::Undone { files } => json!({ "n": n, "user_undid_changes_to": files }),
+        _ => json!({ "n": n }),
     }
 }
 

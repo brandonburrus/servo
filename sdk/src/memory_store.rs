@@ -98,6 +98,7 @@ pub struct MemoryChange {
 
 /// What a [`MemoryChange`] does.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MemoryWhat {
     /// It says this from now on.
     Save { about: String, details: String },
