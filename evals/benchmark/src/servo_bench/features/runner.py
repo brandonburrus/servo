@@ -185,7 +185,7 @@ def run_goal(
             try:
                 app.call("sessions.stop", {"id": session})
             except RpcError:
-                set_aside(place)
+                pass
         app.close()
         place.stop()
 
