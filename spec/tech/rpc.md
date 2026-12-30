@@ -57,7 +57,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1,"client":{"name":"servo-mac","version":"0.15.0"}}}
-{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo"}}
+{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo","user_home":"/Users/me"}}
 ```
 
 - **The number changes only when it must**, by the rule of [versions and
@@ -343,7 +343,7 @@ Each takes `cwd` where the answer depends on the project.
 | Method | What it does |
 |---|---|
 | `config.list` | Every setting as `/config` has it: `about`, `kind`, `default`, what the owner's config has `set`, what it is `overridden` by, and when a change applies. A config of the project at `cwd` that cannot be read is in `warnings`, and one that is not trusted is left out |
-| `config.app` | How much of a conversation the owner wants apps to show: `bash_verbosity` and `transcript_verbosity` |
+| `config.app` | How much of a conversation the owner wants apps to show: `bash_verbosity` and `transcript_verbosity`. With `cwd`, also the `permission_mode` that a new session there starts in |
 | `config.set`, `config.unset` | Take a `key`, and a JSON `value` to set. Nothing is written that Servo would refuse to read |
 | `providers.list`, `providers.presets`, `providers.check`, `providers.add`, `providers.set_key`, `providers.reviewers`, `providers.remove`, `providers.test` | As [provider setup](provider-setup.md). `check` tries a provider and saves nothing. `set_key` gives the configured provider `name` another `key`, and keeps it only once the provider takes it. `reviewers` lists the models that [could check commands](provider-setup.md#who-checks-commands), with who would receive them: for a `setup` that is not added yet, or beside the default model. The key is `"none"`, `{"env": name}`, or `{"given": key}`. A given key goes to the keychain, and is in no log and no answer, a refusal of malformed parameters included |
 | `models.list`, `models.set_default` | Each provider's models, asked for again with `refresh`, and the model of new sessions, saved as `provider/model` with its effort. A provider that is not configured is refused |
