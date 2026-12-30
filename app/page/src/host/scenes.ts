@@ -97,7 +97,7 @@ export class SceneHost implements Host {
       case "providers.set_key": return { models: [] } satisfies Servo.ProviderChecked;
       case "providers.reviewers": return REVIEWERS;
       case "browser.proxy": return { address: "127.0.0.1:9", password: "p", profile: "scene" } satisfies Servo.BrowserAdmitted;
-      case "session.browser.offer": return { waits_for_reload: !!this.scene.waitsForReload } satisfies Servo.BrowserOffered;
+      case "session.browser.offer": return {};
       case "session.permission.covers": return { covers: true };
       case "session.output.read": {
         const { offset = 0 } = (params as { params?: { offset?: number } }).params ?? {};
@@ -152,7 +152,7 @@ export class SceneHost implements Host {
   kill() {}
   async read(file: StoreFile) {
     if (file === "drafts") return JSON.stringify({ [this.scene.session]: this.at.get("text") ?? "" });
-    if (this.scene.isFirst || file === "edits") return null;
+    if (this.scene.isFirst || file === "edits" || file === "tabs") return null;
     return JSON.stringify({ roots: ROOTS, sessions: ROWS.map((it) => it.id), closed: [] });
   }
   async write() {}
@@ -212,5 +212,6 @@ export class SceneHost implements Host {
   }
   show() {}
   settingsChanged() {}
+  drawn() {}
   quit() {}
 }

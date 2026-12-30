@@ -345,6 +345,7 @@ export class WebHost implements Host {
   notify() {}
   withdraw() {}
   acted() {}
+  drawn() {}
   show() {
     window.focus();
   }

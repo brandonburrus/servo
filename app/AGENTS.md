@@ -27,6 +27,6 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 - `npm run dev` in `page/` opens it without Servo, and `?settings=<page>` the settings. `?scene=<name>` picks one of `src/host/scene-data.ts`, such as `gfm`.
 - `task mac:test` runs every check. `task mac:build` puts `Servo.app` under `shell/target/release/bundle/macos/`.
 - `task mac:e2e` uses the built page in WebKit on Linux with real clicks and keys, against a real `servo rpc` (`page/e2e/`). A failed test leaves a picture in
-  `page/e2e/failed/`. A bug that the owner found gets a test there. `screens.test.ts` measures whether icons and words in a line are level and whether each button
-  can be clicked: a new screen or menu gets a line in it.
+  `page/e2e/failed/`. A bug that the owner found gets a test there. `screens.test.ts` measures whether icons and words in a line are level, whether buttons side by
+  side have one shape, and whether each button can be clicked: a new screen, menu or dialog gets a line in it.
 - To try a build without your own sessions, start the program inside `Servo.app` with another `HOME`. `open` starts it in yours.

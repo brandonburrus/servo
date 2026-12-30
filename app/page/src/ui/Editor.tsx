@@ -7,6 +7,11 @@ import {
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Edit } from "../model/edits";
 import { HIDDEN_ONES, spelled } from "../model/seen";
+import type { Spot } from "../model/files";
+import type { FindInFile } from "../model/find-in-file";
+import { useStore } from "../model/store";
+import { ROOM, bringAcross, useSought } from "./FindInFile";
+import { useSpot } from "./spot";
 import { Beside } from "./PickedBar";
 
 /** The colors are read again when nothing was typed for this long. */
@@ -74,6 +79,62 @@ const news = StateField.define<RangeSet<GutterMarker>>({
     return marks;
   },
 });
+
+const hitLines = StateEffect.define<readonly [first: number, last: number]>();
+const isHit = Decoration.line({ class: "hit1" });
+/** The lines that a message names, until something is typed or selected here. */
+const hits = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(marks, { docChanged, effects, state, selection }) {
+    if (docChanged || selection) marks = Decoration.none;
+    for (const it of effects) {
+      if (!it.is(hitLines)) continue;
+      const [first, last] = it.value;
+      const lines: number[] = [];
+      for (let n = Math.max(first, 1); n <= Math.min(last, state.doc.lines); n += 1) lines.push(state.doc.line(n).from);
+      marks = Decoration.set(lines.map((from) => isHit.range(from)));
+    }
+    return marks;
+  },
+  provide: (it) => EditorView.decorations.from(it),
+});
+
+/** What the search found, in order, and which of them is shown. */
+interface Hits { all: { from: number; to: number }[]; now: number }
+const newHits = StateEffect.define<Hits>();
+const [found, foundNow] = ["fnd", "fnw"].map((it) => Decoration.mark({ class: it })) as [Decoration, Decoration];
+const sought = StateField.define<Hits>({
+  create: () => ({ all: [], now: 0 }),
+  update(hits, { changes, effects }) {
+    for (const it of effects) if (it.is(newHits)) return it.value;
+    if (changes.empty || !hits.all.length) return hits;
+    // They are looked for again once the owner stops typing.
+    return { ...hits, all: hits.all.map((it) => ({ from: changes.mapPos(it.from, 1), to: changes.mapPos(it.to, -1) })) };
+  },
+});
+/** Only those near the view are marked, since there can be very many. */
+const marksFound = ViewPlugin.fromClass(class {
+  decorations: DecorationSet;
+  constructor(view: EditorView) {
+    this.decorations = this.read(view);
+  }
+  update(update: ViewUpdate) {
+    if (update.viewportChanged || update.startState.field(sought) !== update.state.field(sought)) this.decorations = this.read(update.view);
+  }
+  private read({ state, viewport }: EditorView): DecorationSet {
+    const { all, now } = state.field(sought);
+    const made = new RangeSetBuilder<Decoration>();
+    let [low, high] = [0, all.length];
+    while (low < high) {
+      const at = (low + high) >> 1;
+      if (all[at]!.to < viewport.from) low = at + 1;
+      else high = at;
+    }
+    for (let at = low; at < all.length && all[at]!.from <= viewport.to; at += 1)
+      if (all[at]!.from < all[at]!.to) made.add(all[at]!.from, all[at]!.to, at === now ? foundNow : found);
+    return made.finish();
+  }
+}, { decorations: (it) => it.decorations });
 
 /** The lines around `number` up to an empty one, for a double click on it. */
 function blockOf({ doc }: EditorState, number: number): [number, number] {
@@ -167,7 +228,7 @@ const tab = {
 
 const extensions = (edit: Edit, label: string, unit: string): Extension => [
   edit.separator === null ? [] : EditorState.lineSeparator.of(edit.separator),
-  history(), drawSelection(), highlightActiveLine(), news,
+  history(), drawSelection(), highlightActiveLine(), news, hits, sought, Prec.high(marksFound),
   lineNumbers({ domEventHandlers: { mousedown: (view, line, event) => pickLines(view, line.from, event as MouseEvent) } }),
   gutter({ class: "cm-news", markers: (view) => view.state.field(news) }),
   highlightSpecialChars({
@@ -183,15 +244,24 @@ const extensions = (edit: Edit, label: string, unit: string): Extension => [
 ];
 
 /** The text of a file, to read, to select from, and to type in. `bar` stands beside what is selected. */
-export function Editor({ edit, label, marked, bar }: {
+export function Editor({ edit, label, marked, hit, bar, typed, spot, find }: {
   edit: Edit; label: string;
   /** The numbers of lines that are others than before, in the file on the disk, once they are known. */
   marked: ReadonlySet<number> | undefined;
+  /** Lines to bring into view once. */
+  hit: { lines: [first: number, last: number]; isShown: boolean } | null;
   bar: (from: number, to: number, clear: () => void) => ReactNode;
+  /** The owner changed the text. */
+  typed: () => void;
+  /** Where the view was left. */
+  spot: Spot;
+  find: FindInFile;
 }) {
   const own = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
   const [picked, setPicked] = useState<{ from: number; to: number; top: number; bottom: number } | null>(null);
+  /** Changes a moment after the text did, for the search. */
+  const [version, setVersion] = useState(0);
   useLayoutEffect(() => {
     let state = edit.state;
     if (!state) {
@@ -206,6 +276,7 @@ export function Editor({ edit, label, marked, bar }: {
     if (edit.wantsFocus) edit.toText();
     let isDown = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let again: ReturnType<typeof setTimeout> | undefined;
     const settle = () => {
       const { main } = it.state.selection;
       if (main.empty) return setPicked(null);
@@ -215,6 +286,11 @@ export function Editor({ edit, label, marked, bar }: {
     };
     edit.hears = (update) => {
       edit.saw(update.state);
+      if (update.docChanged && edit.isUnsaved) typed();
+      if (update.docChanged && find.isOpen) {
+        clearTimeout(again);
+        again = setTimeout(() => setVersion((n) => n + 1), REST);
+      }
       if (!update.docChanged && !update.selectionSet) return;
       clearTimeout(timer);
       setPicked(null);
@@ -235,24 +311,68 @@ export function Editor({ edit, label, marked, bar }: {
     settle();
     return () => {
       clearTimeout(timer);
+      clearTimeout(again);
       window.removeEventListener("mouseup", up);
+      it.dispatch({ effects: newHits.of({ all: [], now: 0 }) });
       edit.state = it.state;
       edit.dispatch = edit.focus = null;
       edit.hears = null;
       it.destroy();
+      view.current = null;
       void edit.save();
     };
   }, [edit]);
+  // The editor is there by now.
+  const box = useSpot(spot);
+  const { isOpen } = useStore(find);
+  useSought<{ from: number; to: number }>(find, box, version, {
+    all: (pattern) => [...view.current!.state.doc.toString().matchAll(pattern)].map((it) => ({ from: it.index, to: it.index + it[0].length })),
+    at: (it) => it.from,
+    top: () => view.current!.lineBlockAtHeight(Math.max(0, box.current!.scrollTop - ROOM - view.current!.documentPadding.top)).from,
+    mark: (all, now) => view.current?.dispatch({ effects: newHits.of({ all, now }) }),
+    show: ({ from, to }) => {
+      const it = view.current!;
+      const outer = box.current!;
+      const { top, height } = it.lineBlockAt(from);
+      const y = ROOM + it.documentPadding.top + top;
+      if (y < outer.scrollTop + ROOM + 8 || y + height > outer.scrollTop + outer.clientHeight - 24) outer.scrollTop = y - outer.clientHeight / 3;
+      // Where it is in its line is only known once the line is drawn.
+      it.requestMeasure({
+        key: "sought",
+        read: () => [it.coordsAtPos(from, 1), it.coordsAtPos(to, -1)] as const,
+        write: ([a, b]) => {
+          const gutters = it.dom.querySelector<HTMLElement>(".cm-gutters")?.offsetWidth ?? 0;
+          if (a && b) bringAcross(new DOMRect(a.left, a.top, b.right - a.left, a.bottom - a.top), it.scrollDOM, gutters + 8);
+        },
+      });
+    },
+  });
   // Unsaved text has other numbers. The marks go along with what is typed until it is saved and they are read again.
   useEffect(() => {
     if (marked && !edit.isUnsaved) view.current!.dispatch({ effects: newLines.of(marked) });
   }, [edit, marked]);
+  useEffect(() => {
+    if (!hit || hit.isShown) return;
+    hit.isShown = true;
+    const it = view.current!;
+    it.dispatch({ effects: hitLines.of(hit.lines) });
+    const show = () => {
+      const { doc } = it.state;
+      const from = it.lineBlockAt(doc.line(Math.min(Math.max(hit.lines[0], 1), doc.lines)).from);
+      const outer = box.current;
+      if (outer) outer.scrollTop = Math.max(0, it.documentPadding.top + from.top - outer.clientHeight / 3);
+    };
+    show();
+    // The lines get their real height a moment later.
+    const frame = requestAnimationFrame(show);
+    return () => cancelAnimationFrame(frame);
+  }, [edit, hit]);
   const clear = () => {
     const it = view.current!;
     it.dispatch({ selection: { anchor: it.state.selection.main.head } });
   };
   return (
-    <div className="paper scroll cme">
+    <div ref={box} className={`paper scroll cme ${isOpen ? "fnr" : ""}`} data-sought>
       <div>
         <div ref={own} style={{ display: "contents" }} />
         {picked && <Beside top={picked.top} bottom={picked.bottom}>{bar(picked.from, picked.to, clear)}</Beside>}

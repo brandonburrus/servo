@@ -135,13 +135,15 @@ export class Settings extends Store implements Listener {
     this.refusals.delete(key);
     if (change.name !== "") this.spaces = this.spaces.map((it) => (it.root === root ? { ...it, ...change } : it));
     this.changed();
-    this.server.call("workspaces.set", { root, ...change }, (it) => {
+    const set = () => this.server.call("workspaces.set", { root, ...change }, (it) => {
       if (it instanceof Problem) {
         this.refusals.set(key, it);
         this.changed();
       }
       void this.readSpaces();
     });
+    // This window has a Servo of its own, which only knows of a folder without sessions once it is told.
+    this.server.call("folders.open", { path: root }, set);
   }
 
   private standsAs(notices: Standing | null) {

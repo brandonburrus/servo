@@ -68,28 +68,28 @@ struct Run<'a> {
 }
 
 impl BrowserLink {
-    /// One that an app says it has, whether or not it is there yet.
+    /// One that an app is about to have there.
     #[must_use]
     pub fn offered() -> Self {
         Self::from(true)
     }
 
+    /// Whether an app has a browser there, or is about to.
     #[must_use]
     pub fn is_offered(&self) -> bool {
         self.lock().is_offered
     }
 
-    /// Have commands use `surface`. Says too whether a browser was offered before.
-    pub fn attach(&self, surface: Arc<dyn BrowserSurface>) -> (Attached, bool) {
+    /// Have commands use `surface`.
+    pub fn attach(&self, surface: Arc<dyn BrowserSurface>) -> Attached {
         let mut linked = self.lock();
         let id = linked.number();
         linked.surfaces.push((id, surface));
-        let was_offered = std::mem::replace(&mut linked.is_offered, true);
-        let attached = Attached {
+        linked.is_offered = true;
+        Attached {
             link: self.clone(),
             id,
-        };
-        (attached, was_offered)
+        }
     }
 
     /// Run a `browser` command for `session`, until it is over or `cancel` says so.
@@ -159,7 +159,9 @@ impl Attached {
 
 impl Drop for Attached {
     fn drop(&mut self) {
-        self.link.lock().surfaces.retain(|(id, _)| *id != self.id);
+        let mut linked = self.link.lock();
+        linked.surfaces.retain(|(id, _)| *id != self.id);
+        linked.is_offered = !linked.surfaces.is_empty();
     }
 }
 

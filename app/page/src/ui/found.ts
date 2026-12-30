@@ -40,11 +40,11 @@ export function rangesIn(element: Element, pattern: RegExp): Range[] {
   });
 }
 
-/** Light up `all`, and `now` more than the others. */
-export function lightUp(all: Range[], now: Range | null) {
+/** Light up `all`, and `now` more than the others. The side panel has its own `where`, beside the conversation. */
+export function lightUp(all: Range[], now: Range | null, where: "" | "file-" = "") {
   if (!("highlights" in CSS)) return;
-  CSS.highlights.set("found", new Highlight(...all.filter((it) => it !== now)));
-  CSS.highlights.set("found-now", new Highlight(...(now ? [now] : [])));
+  CSS.highlights.set(`${where}found`, new Highlight(...all.filter((it) => it !== now)));
+  CSS.highlights.set(`${where}found-now`, new Highlight(...(now ? [now] : [])));
 }
 export const lightOff = () => lightUp([], null);
 

@@ -6,13 +6,15 @@ import { Branches } from "./branches";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
 import { Changes } from "./changes";
 import type { Desk } from "./desk";
-import { Files } from "./files";
+import { Files, isElsewhere, plainPath } from "./files";
 import { Find } from "./find";
+import { FindInFile } from "./find-in-file";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import { Jobs } from "./jobs";
-import type { How, Name } from "./names";
-import type { Named } from "./mentions";
+import { type Mention, type Said, saidIn } from "./mention";
+import type { How } from "./names";
+import { type Named, namedOf } from "./mentions";
 import { fitting } from "./offers";
 import { FullOutput } from "./output";
 import { Pictures } from "./pictures";
@@ -161,6 +163,9 @@ export class Conversation extends Store {
   readonly find: Find = new Find(this.transcript, (before) =>
     new Promise((done, fail) => this.pageBefore(before, (it) => (it instanceof Problem ? fail(it) : done(it)), PAGE)));
 
+  /** The one in the file that the side panel shows. */
+  readonly inFile = new FindInFile();
+
   handle: string | null = null;
   viewers = 0;
   private storedModel: string | null = null;
@@ -191,7 +196,11 @@ export class Conversation extends Store {
   private constructor(private readonly desk: Desk, public cwd: string, public root: string) {
     super();
     this.draft = "";
-    this.files = new Files(() => this.server, this.branches, desk.edits, () => this.isWorking);
+    this.files = new Files(() => this.server, this.branches, desk.edits, () => this.isWorking, {
+      read: () => (this.session ? desk.tabsOf(this.session) : null),
+      // One that has not begun is gone with the app.
+      write: (it) => this.session && desk.keepTabs(this.session, it),
+    });
     this.browser = desk.views && new Browser(around(this, (isUrgent) => this.showsBrowser(isUrgent)), desk.views, () => this.server);
   }
 
@@ -321,7 +330,7 @@ export class Conversation extends Store {
     this.changed();
     // A name that is still being typed is not asked for.
     clearTimeout(this.looking);
-    this.looking = setTimeout(() => this.lookUp(), 200);
+    this.looking = setTimeout(() => this.lookUp(), /\s$/u.test(text) ? 0 : 200);
   }
   private lookUp() {
     if (this.server.state.is === "ready") void this.attachments.look(this.draft);
@@ -606,6 +615,7 @@ export class Conversation extends Store {
     this.desk.keepDraft(this.desk.draftKey(this), "");
     this.desk.moved(this, this.session, id);
     this.session = id;
+    this.files.keepTabs();
     if (cwd) this.cwd = cwd;
     this.keepDraft();
     this.changed();
@@ -843,9 +853,9 @@ export class Conversation extends Store {
   get isPanelOpen() {
     return this.panel ?? this.hasChanged;
   }
-  /** What the panel shows. Before a session has begun nothing can have changed. */
+  /** What the panel shows: what was chosen here last, and the files before that. */
   get panelTab(): Tab {
-    return this.tab ?? (this.isBlank ? "Files" : "Changes");
+    return this.tab ?? "Files";
   }
   showPanel(is: boolean, tab: Tab | null = null) {
     this.panel = is;
@@ -1024,12 +1034,19 @@ export class Conversation extends Store {
     if (without !== this.draft) this.write(without);
     this.browser?.marks.drop(it);
   }
-  /** What the draft names, to color it. */
-  namedIn = (text: string): Name[] => {
+  /** Show what a message names in `Files`: the file, its lines, or the folder. */
+  opens({ path, lines, isFolder, name, held }: Mention) {
+    const home = this.inside?.of ?? this;
+    if (held) home.files.hold(name, held.id, held.read);
+    else if (path !== null) home.files.goTo(isElsewhere(path) ? path : plainPath(`${this.cwd}/${path}`), lines, isFolder);
+    home.showPanel(true, "Files");
+  }
+  /** What the draft names, to draw it. */
+  namedIn = (text: string): Said[] => {
     const marks = this.browser?.marks.named(text) ?? [];
     const names = this.attachments.named(text);
     if (!marks.length) return names;
-    return [...names, ...marks.map((it): Name => ({ ...it, end: it.to, sign: "#", path: text.slice(it.from + 1, it.to), lines: null, isMark: true }))].sort((a, b) => a.from - b.from);
+    return [...names, ...marks.map((it): Said => ({ ...it, path: text.slice(it.from + 1, it.to), isMark: true }))].sort((a, b) => a.from - b.from);
   };
   /** Files are being read for the draft. */
   get isAttaching() {
@@ -1039,6 +1056,11 @@ export class Conversation extends Store {
   /** Whether files can go with what is in the field. */
   get takesFiles() {
     return !this.inside && !this.answering && !isShell(this.draft);
+  }
+
+  /** The path of `file` in the folder that the session works in. Servo takes no file from elsewhere. */
+  pathIn(file: string): string | null {
+    return file.startsWith(`${this.cwd}/`) ? file.slice(this.cwd.length + 1) : null;
   }
 
   /** Attach what the owner dropped, pasted, or chose. */
@@ -1089,13 +1111,7 @@ export class Conversation extends Store {
   /** The files and agents that `typed` can be a name of, also before a session is open. */
   async findNames(typed: string): Promise<Named> {
     const open = await this.complete({ kind: "file", typed });
-    if (open) {
-      const [agents, files] = [true, false].map((is) => (open.rows ?? []).filter((it) => (it.kind === "agent") === is));
-      return {
-        files: files!.map((it) => it.value), agents: agents!.map((it) => ({ name: it.value, note: it.detail ?? "" })),
-        isReading: !!open.reading,
-      };
-    }
+    if (open) return namedOf(open);
     const agents = this.server.ask("agents.list", { cwd: this.cwd }).then((it) => it.agents, () => []);
     const { paths } = await this.server.ask("files.find", { root: this.root, text: typed });
     const under = this.cwd === this.root ? "" : `${this.cwd.slice(this.root.length + 1)}/`;
@@ -1289,6 +1305,10 @@ export class Conversation extends Store {
 
   /** What was sent and may still be taken back, by the ID of its message. */
   private sent = new Map<string, Letter>();
+  /** What a message that waits names. */
+  namedByWaiting({ id, text, excerpts = [] }: Servo.QueuedInput): Said[] {
+    return saidIn(text, this.sent.get(id)?.attached.of(text) ?? [], { files: excerpts });
+  }
   readonly pictures = new Pictures((asked) => this.server.ask("sessions.blob", { id: this.session!, ...asked }));
 
   /** Give Servo the files of a message. It takes them once, so each time that it is sent they go again. */

@@ -1,13 +1,13 @@
 import { existsSync } from "node:fs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { look, wait } from "./app";
-import { covered, crooked } from "./level";
+import { covered, crooked, unlike } from "./level";
 import { scenes } from "./shell";
 import { type Browser, Driver } from "./webkit";
 
 /**
  * Every screen of the app, played by the scenes of the design, measured for what the eye finds at once: an icon that is
- * lower than its words, and a button that something lies over. A new screen or menu needs a line here.
+ * lower than its words, buttons side by side that have two shapes, and a button that something lies over. A new screen or menu needs a line here.
  */
 let driver: Driver;
 let page: Browser;
@@ -28,18 +28,23 @@ async function open(query: string) {
   await wait(400);
 }
 /** Click on the first `css` in view. It is there soon, or the test fails. */
-async function click(css: string, text: string | null = null) {
+async function click(css: string, text: string | null = null, count = 1) {
   const giveUp = Date.now() + 10_000;
   for (;;) {
     const at = await page.run(look, css, text, true);
-    if (at) return page.click(at);
+    if (at) return page.click(at, count);
     if (Date.now() > giveUp) throw new Error(`never: a click reaches ${css}`);
     await wait(20);
   }
 }
 async function isLevel(name: string, isOpen = false) {
   await wait(250);
+  // What still slides, on a slow machine, lies over others for that long.
+  const giveUp = Date.now() + 5_000;
+  const slides = () => document.getAnimations().some((it) => it.playState === "running" && it.effect?.getTiming().iterations !== Infinity);
+  while ((await page.run(slides)) && Date.now() < giveUp) await wait(50);
   expect(await page.run(crooked), name).toEqual([]);
+  expect(await page.run(unlike), name).toEqual([]);
   // What is open lies over the others, as it should.
   if (!isOpen) expect(await page.run(covered), name).toEqual([]);
 }
@@ -71,6 +76,30 @@ test("each menu, the search, and the page with all sessions", async () => {
   }
 });
 
+test("the list after an @ has files and agents, one heading for each, and one lit row", async () => {
+  await open("scene=thought");
+  await click(".mdin");
+  // Rows come and go, and none may stay behind.
+  for (const typed of ["@", "s", "", "r", "e", ""]) {
+    await (typed ? page.type(typed) : page.press("Backspace"));
+    await wait(250);
+    const { heads, lit, words } = await page.run(() => {
+      const all = (css: string) => [...document.querySelectorAll<HTMLElement>(`.lst.open ${css}`)].map((it) => it.innerText.trim());
+      return { heads: all(".mh"), lit: all(".lrow.on").length, words: all(".lrow").join(" ") };
+    });
+    expect(new Set(heads).size, `headings after ${typed}`).toBe(heads.length);
+    expect(heads).toContain("Files");
+    expect(lit, `lit rows after ${typed}`).toBe(1);
+    expect(words).not.toContain("github:repo");
+  }
+  // The keys and the pointer light the same row.
+  await page.press("Down");
+  const { x, y } = (await page.run(look, ".lst.open .lrow", null, false))!;
+  await page.move({ x, y });
+  await page.move({ x: x + 6, y });
+  expect(await page.run(() => [...document.querySelectorAll(".lst .lrow")].map((it) => it.classList.contains("on")).filter(Boolean).length)).toBe(1);
+});
+
 test("each part of the side panel", async () => {
   for (const scene of ["files", "agents"]) {
     await open(`scene=${scene}`);
@@ -80,6 +109,15 @@ test("each part of the side panel", async () => {
       await click(`aside .segs .sg:nth-of-type(${n})`);
       await isLevel(`part ${n} of the panel in ${scene}`);
     }
+    if (scene !== "files") continue;
+    await click("aside .segs .sg:nth-of-type(1)");
+    await click('aside button[aria-label="More"]');
+    await isLevel("the menu of the files", true);
+    await click("aside .pop .opt:nth-of-type(1)");
+    await isLevel("the search in a file");
+    await click('input[aria-label="Find a file"]');
+    await page.type("r");
+    await isLevel("the files that were found");
   }
 });
 
@@ -95,7 +133,7 @@ test.skipIf(!HAS_BROWSER)("the browser in the side panel", async () => {
   await click('.wad button[aria-label="More"]');
   await isLevel("the menu of a page", true);
   await page.press("Escape");
-  await click(".wad .wcm");
+  await click(".wbar .wcm");
   await isLevel("a page that is annotated");
   await click('aside button[aria-label="New tab"]');
   await isLevel("two tabs");
@@ -103,9 +141,165 @@ test.skipIf(!HAS_BROWSER)("the browser in the side panel", async () => {
   await isLevel("the browser in the whole window");
 });
 
+test.skipIf(!HAS_BROWSER)("the row under a page has its buttons first, and what it says gives way", async () => {
+  /** What is seen in the row, from the left, and how much of the text is cut off. */
+  const row = () => page.run(() => {
+    const row = document.querySelector<HTMLElement>(".wbar")!;
+    const { left, right } = row.getBoundingClientRect();
+    const seen = [...row.querySelectorAll<HTMLElement>("button,.wsaid")].filter((it) => it.checkVisibility({ visibilityProperty: true }) && it.offsetWidth);
+    return {
+      has: seen.map((it) => it.innerText.trim() || it.title),
+      isInside: seen.every((it) => it.getBoundingClientRect().left >= left && it.getBoundingClientRect().right <= right),
+      cut: seen.filter((it) => it.scrollWidth > it.clientWidth + 1).map((it) => it.className),
+      annotate: Math.round(row.querySelector(".wcm")!.getBoundingClientRect().left - left),
+    };
+  });
+  for (const width of [800, 700, 600, 540, 400]) {
+    await open("scene=page");
+    await page.run((width) => localStorage.setItem("panel", String(width)), width);
+    await open("scene=page");
+    await click('button[aria-label="Show the side panel"]');
+    await click("aside .segs .sg", "Browser");
+    await click(".wnew .lrow", "localhost");
+    await wait(400);
+    const before = await row();
+    expect(before.has, `at ${width}`).toEqual(["Share with Servo", "Annotate", "Only you see this tab"]);
+    expect(before.isInside, `at ${width}`).toBe(true);
+    expect(before.cut, `nothing is cut at ${width}`).toEqual([]);
+    await isLevel(`the row under a page at ${width}`);
+    await click(".wbar .wcm");
+    await wait(300);
+    const during = await row();
+    expect(during.isInside, `annotating at ${width}`).toBe(true);
+    expect(during.has.slice(0, 3), `annotating at ${width}`).toEqual([...(width > 550 ? ["Share with Servo"] : []), "Annotate", "Element", "Area"].slice(0, 3));
+    if (width > 550) expect(during.annotate, "it stays under the pointer").toBe(before.annotate);
+    expect(during.has.at(-1)).toBe("Done");
+    expect(during.cut, `nothing is cut at ${width}`).toEqual([]);
+    await isLevel(`the row while annotating at ${width}`);
+  }
+  await page.run(() => localStorage.removeItem("panel"));
+});
+
+const QUESTION = 'aside[aria-label="Side question"]';
+/** Ask one, by the menu of the message field. */
+async function ask() {
+  await click('button[aria-label="Add to the message"]');
+  await click('[role="menuitem"],.plus .opt', "Ask a side question");
+  await wait(400);
+}
+
+test("a side question beside each part of the panel", async () => {
+  await page.size(1600, 900);
+  await open("scene=files");
+  await click('button[aria-label="Show the side panel"]');
+  await ask();
+  for (const name of ["Files", "Changes", "Agents"]) {
+    await click("aside .segs .sg", name);
+    await isLevel(`a side question beside ${name}`);
+  }
+  for (const [width, name] of [[1300, "without the sidebar"], [1100, "over the panel"], [780, "over the conversation"]] as const) {
+    await page.size(width, 900);
+    // What it lies over can't be clicked, as it should.
+    await isLevel(`a side question ${name}`, width < 1200);
+  }
+  await page.size(1440, 900);
+});
+
+test.skipIf(!HAS_BROWSER)("the page of the browser never lies over a side question", async () => {
+  for (const width of [1600, 1300, 1100]) {
+    await page.size(width, 900);
+    await open("scene=page");
+    await click('button[aria-label="Show the side panel"]');
+    await click("aside .segs .sg", "Browser");
+    await click(".wnew .lrow", "localhost");
+    await wait(400);
+    await page.run(() => {
+      const it = window as never as { places: { x: number; width: number; is_shown: boolean }[]; over: number[] };
+      it.over = [];
+      const look = () => {
+        const last = it.places.at(-1)!;
+        const question = document.querySelector<HTMLElement>(".aside")!;
+        if (last.is_shown && question.checkVisibility({ visibilityProperty: true })) {
+          const over = Math.min(innerWidth, last.x + last.width) - question.getBoundingClientRect().left;
+          if (over > 0 && last.x >= 0) it.over.push(Math.round(over));
+        }
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await ask();
+    const last = () => page.run(() => {
+      const { x, width, is_shown } = (window as never as { places: { x: number; width: number; is_shown: boolean }[] }).places.at(-1)!;
+      return { isShown: is_shown && x >= 0, right: x + width };
+    });
+    const { isShown, right } = await last();
+    expect(isShown, `the page is in view at ${width}`).toBe(width > 1168);
+    if (isShown) expect(right).toBeLessThan((await page.run(look, QUESTION, null, false))!.left);
+    await click(`${QUESTION} [data-hide]`);
+    await wait(700);
+    expect((await last()).isShown, "it is there again").toBe(true);
+    expect(await page.run(() => (window as never as { over: number[] }).over), `over the question at ${width}`).toEqual([]);
+  }
+  await page.size(1440, 900);
+});
+
+test("the tabs of open files, and the list of all", async () => {
+  await open("scene=thought");
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg:nth-of-type(1)");
+  await wait(400);
+  await isLevel("one file");
+  for (const name of ["Cargo.toml", ".gitignore", "README.md", "src", "src/router.rs", "src/limit.rs", "src/main.rs", "src/auth.rs"]) {
+    await click(`.nd[title="${name}"]`, null, name === "src" ? 1 : 2);
+  }
+  await isLevel("many files");
+  await page.move((await page.run(look, '.nd[title="src/router.rs"]', null, false))!);
+  await isLevel("a file under the pointer");
+  await click('button[aria-label="All open files"]');
+  await isLevel("the list of all files", true);
+});
+
 test("each page of the settings", async () => {
-  for (const name of ["general", "look", "models", "providers", "permissions", "budgets"]) {
+  for (const name of ["general", "look", "models", "providers", "permissions", "budgets", "provider/", "provider/anthropic"]) {
     await open(`settings=${name}`);
     await isLevel(name);
+  }
+  await click(".wsp");
+  await isLevel("a workspace");
+});
+
+/** Open the menu of one of the sessions in the sidebar. */
+const menuOf = (n: number) =>
+  page.run((n) => {
+    const it = document.querySelectorAll("nav [data-id]")[n]!;
+    const { left, top } = it.getBoundingClientRect();
+    it.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: left + 40, clientY: top + 10 }));
+  }, n);
+
+test("each dialog", async () => {
+  await open("scene=thought");
+  await click('button[aria-label="New"]');
+  await click("button", "New Project…");
+  await isLevel("a new project", true);
+  // One that works can't be deleted, so its menu has no such line.
+  for (const [name, n] of [["Export…", 0], ["Delete…", 1]] as const) {
+    await open("scene=thought");
+    await menuOf(n);
+    await isLevel("the menu of a session", true);
+    await click("button", name);
+    await wait(300);
+    expect(await page.run(look, "dialog[open] .sbtns", null, false), name).toBeTruthy();
+    await isLevel(name, true);
+  }
+  for (const name of ["memory", "goal", "usage"]) {
+    await open("scene=thought");
+    await click('[aria-label="Message"]');
+    await page.type(`/${name}`);
+    await wait(200);
+    await page.press("Enter");
+    await wait(500);
+    expect(await page.run(look, "dialog[open]", null, false), name).toBeTruthy();
+    await isLevel(`/${name}`, true);
   }
 });

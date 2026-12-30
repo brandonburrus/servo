@@ -1,19 +1,68 @@
 import type * as Servo from "servo-protocol";
 import type { Branches } from "./branches";
-import type { Picked } from "./diff";
+import { Diff, type Picked, languageOf } from "./diff";
 import { type Edit, Edits } from "./edits";
 import { bytesOf } from "./pictures";
 import { destination } from "./rich";
 import { Problem, type Server } from "./server";
 import { Store } from "./store";
+import { Named } from "./named";
 import { type Node, inOrder } from "./tree";
 
 /** What stands beside the tree. */
 export type Content =
   | { is: "text"; edit: Edit; text: string }
-  | { is: "picture"; url: string }
+  /** One that is lent is in use elsewhere too. */
+  | { is: "picture"; url: string; isLent?: boolean }
+  /** A text from outside of the project, to read. */
+  | { is: "lines"; diff: Diff }
   | { is: "words"; text: string }
   | { is: "failed"; problem: Problem };
+
+/** How far a view is scrolled, and how high what is in it was then. */
+export interface Spot {
+  top: number;
+  left: number;
+  height: number;
+}
+
+/** A whole path without `.` and `..` in it. */
+export function plainPath(path: string): string {
+  const names: string[] = [];
+  for (const name of path.split("/")) {
+    if (name === "..") names.pop();
+    else if (name && name !== ".") names.push(name);
+  }
+  return `/${names.join("/")}`;
+}
+
+/** The tabs of a session as the app keeps them, so that they are there after its next start. */
+export interface KeptTabs {
+  root: string;
+  files: Open[];
+  /** The one that was shown. */
+  at: string | null;
+}
+/** Where they are kept. */
+export interface TabStore {
+  read(): KeptTabs | null;
+  write(it: KeptTabs): void;
+}
+
+/** What is not in the project: a file elsewhere, by its whole path, or something that only a message has. */
+export const isElsewhere = (path: string) => path.startsWith("/");
+const HELD = "//";
+/** Whether it has no place on the disk. */
+export const isHeld = (path: string) => path.startsWith(HELD);
+
+const newSpot = (): Spot => ({ top: 0, left: 0, height: 0 });
+
+/** A file that is open. */
+export interface Open {
+  path: string;
+  /** Otherwise the next file takes its place. */
+  isKept: boolean;
+}
 
 interface Folder {
   entries: Servo.FileEntry[];
@@ -27,6 +76,20 @@ const ENTRIES_MOST = 4000;
 const WATCHED_MOST = 200;
 
 export const isMarkdown = (path: string) => /\.(md|mdx|markdown)$/i.test(path);
+/** The shortest part of its folder that tells each of `paths` from the others with the same name, and nothing where the name does. */
+export function apart(paths: string[]): string[] {
+  const all = paths.map((path) => path.split("/"));
+  return all.map((own) => {
+    const folder = own.slice(0, -1);
+    const twins = all.filter((it) => it !== own && it.at(-1) === own.at(-1)).map((it) => it.slice(0, -1));
+    if (!twins.length) return "";
+    const end = (it: string[], n: number) => it.slice(-n).join("/");
+    let n = 1;
+    while (n < folder.length && twins.some((it) => end(it, n) === end(folder, n))) n += 1;
+    return end(folder, n) || "/";
+  });
+}
+
 const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 
 /** The file of the project that `link` in the file at `from` is, or `null` for an address and what is outside of it. */
@@ -80,6 +143,9 @@ export class Files extends Store {
   /** The top of the tree, once that is known. */
   root: string | null = null;
   problem: Problem | null = null;
+  /** The files that are open, in the order of their tabs. */
+  tabs: Open[] = [];
+  /** The one of them that is shown. */
   path: string | null = null;
   content: Content | null = null;
   /** The file that `content` is of, while the chosen one is still read. */
@@ -90,12 +156,32 @@ export class Files extends Store {
   /** Whether each Markdown file is shown as its source, where the owner said so. */
   readonly asSource = new Map<string, boolean>();
 
+  /** Where the view of each open file was left. */
+  private spots = new Map<string, [text: Spot, formatted: Spot]>();
+  /** Whether a file to begin with was looked for. */
+  private hasBegun = false;
+
   private folders = new Map<string, Folder>();
   private open = new Set<string>();
   private isWatched = false;
   private isStale = true;
-  /** A file to show once the folder is read. */
-  private wanted: string | null = null;
+  /** What to show once the folder is read. */
+  private wanted: { path: string; lines?: [first: number, last: number] | null; isFolder?: boolean } | null = null;
+  /** The lines of a file that a message names, for the editor to show once. */
+  hit: { path: string; lines: [first: number, last: number]; isShown: boolean } | null = null;
+  /** The row that the tree brings into view. */
+  toRow: { path: string; isFolder: boolean } | null = null;
+  /** The folder that a message named last. It is shown also where Git ignores it. */
+  private named: string | null = null;
+  /** When a message or a search last brought a file up. */
+  shownAt = 0;
+  /** The search for one by its name. */
+  readonly search = new Named((text, ignored) => this.server().ask("files.find", { root: this.root!, text, by_name: true, ignored }));
+  /** What messages have that is on no disk, by the paths that stand for it here. */
+  private readonly held = new Map<string, { id: object | string; read: () => Promise<Content> }>();
+  private lastHeld = 0;
+  /** Tabs from before the start whose files may be gone. */
+  private unsure = new Set<string>();
   private reading = 0;
   private contentOf = 0;
   private hash: string | null = null;
@@ -105,6 +191,7 @@ export class Files extends Store {
     private readonly server: () => Server, private readonly branches: Branches, readonly edits = new Edits(server),
     /** Whether Servo can be who changes a file now. */
     private readonly isAtWork = () => false,
+    private readonly store: TabStore | null = null,
   ) {
     super();
   }
@@ -139,22 +226,14 @@ export class Files extends Store {
     }
     const isOther = place.root !== this.root;
     if (isOther) {
+      const kept = this.root === null ? this.store?.read() : null;
       this.root = place.root;
       this.folders.clear();
       this.open.clear();
       this.forget();
+      if (kept?.root === this.root) this.restore(kept);
     }
-    if (this.wanted !== null) {
-      const { wanted } = this;
-      this.wanted = null;
-      const names = wanted.split("/");
-      names.slice(0, -1).forEach((_, at) => this.open.add(names.slice(0, at + 1).join("/")));
-      if (this.path !== wanted) {
-        this.path = wanted;
-        this.picked = null;
-        this.hash = null;
-      }
-    }
+    if (this.wanted) this.find(this.wanted);
     try {
       const wanted = ["", ...this.open];
       const next = new Map<string, Folder>();
@@ -163,10 +242,21 @@ export class Files extends Store {
           if (path === "") throw error;
           this.open.delete(path);
         })));
+      const gone = await this.gone(next);
       if (mine !== this.reading) return;
+      // One that was opened since is in what was there.
+      for (const path of this.open) {
+        const own = this.folders.get(path);
+        if (own && !next.has(path)) next.set(path, own);
+      }
       this.folders = next;
       this.problem = null;
-      if (this.path === null) this.path = this.first();
+      if (gone.size) this.without(gone);
+      this.unsure.clear();
+      const first = this.hasBegun || this.path !== null ? null : this.first();
+      this.hasBegun = true;
+      if (first !== null) this.turnTo(first);
+      this.keepTabs();
     } catch (error) {
       if (mine !== this.reading) return;
       const problem = Problem.of(error);
@@ -178,19 +268,125 @@ export class Files extends Store {
     if (this.path) await this.show();
   }
 
-  private forget() {
-    this.leave();
-    this.path = null;
-    this.content = null;
-    this.contentPath = null;
-    this.picked = null;
-    this.hash = null;
+  private find({ path: whole, lines, isFolder = false }: NonNullable<Files["wanted"]>) {
+    this.wanted = null;
+    const path = whole.startsWith(`${this.root}/`) ? whole.slice(this.root!.length + 1) : whole;
+    if (!isElsewhere(path)) {
+      const names = path.split("/");
+      (isFolder ? names : names.slice(0, -1)).forEach((_, at) => this.open.add(names.slice(0, at + 1).join("/")));
+      this.toRow = { path, isFolder };
+      if (isFolder) this.named = path;
+    }
+    if (isFolder) return;
+    if (this.path !== path) this.turnTo(path);
+    if (!lines) return;
+    this.hit = { path, lines, isShown: false };
+    // Only the source has them.
+    if (isMarkdown(path)) this.asSource.set(path, true);
   }
 
-  private leave() {
-    const { content } = this;
+  /** The tabs are there at once, and each file is read when it is shown. */
+  private restore({ files, at }: KeptTabs) {
+    this.tabs = files;
+    this.unsure = new Set(files.map((it) => it.path).filter((it) => !isElsewhere(it) && !this.edits.isStuck(this.root, it)));
+    this.path = files.some((it) => it.path === at) ? at : null;
+    // The owner closed all of them.
+    this.hasBegun = !files.length;
+  }
+  /** Which of the unsure files are gone, as their folders say. `known` are those that were just read. */
+  private async gone(known: ReadonlyMap<string, Folder>): Promise<Set<string>> {
+    const above = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+    const folders = new Map(known);
+    await Promise.all([...new Set([...this.unsure].map(above))].filter((it) => !folders.has(it)).map((path) =>
+      this.list(path).then((it) => folders.set(path, it), (error: unknown) => {
+        if (Problem.of(error).code === "not_found") folders.set(path, { entries: [], hasMore: false });
+      })));
+    return new Set([...this.unsure].filter((path) => {
+      const folder = folders.get(above(path));
+      return !!folder && !folder.hasMore && !folder.entries.some((it) => join(above(path), it.name) === path && it.kind === "file");
+    }));
+  }
+  /** Take the tabs of `gone` away. The next one that is left takes the place of the one that was shown. */
+  private without(gone: ReadonlySet<string>) {
+    const at = this.tabs.findIndex((it) => it.path === this.path);
+    const isLeft = (it: Open) => !gone.has(it.path);
+    const next = [...this.tabs.slice(Math.max(0, at)), ...this.tabs.slice(0, Math.max(0, at)).reverse()].find(isLeft);
+    this.tabs = this.tabs.filter(isLeft);
+    if (this.path !== null && gone.has(this.path)) this.turnTo(next?.path ?? null);
+  }
+  /** Have the app keep them. What only a message has is on no disk, so it can't come back. */
+  keepTabs() {
+    if (this.root === null || !this.hasBegun) return;
+    const files = this.tabs.filter((it) => !isHeld(it.path)).map((it) => ({ path: it.path, isKept: this.isKept(it) }));
+    this.store?.write({ root: this.root, files, at: this.path !== null && isHeld(this.path) ? null : this.path });
+  }
+
+  private forget() {
+    this.named = null;
+    this.search.look("", false);
+    const { tabs } = this;
+    this.tabs = [];
+    for (const it of tabs) this.leave(it.path);
+    this.turnTo(null);
+    this.hasBegun = false;
+  }
+
+  /** The file at `path` has no tab any more. Text that is not saved stays, and is there when it is opened again. */
+  private leave(path: string) {
+    const { root } = this;
+    this.spots.delete(path);
+    this.held.delete(path);
     // The editor is gone a moment later.
-    if (content?.is === "text") setTimeout(() => this.content !== content && this.edits.leave(content.edit.root, content.edit.path), 1000);
+    if (root !== null) setTimeout(() => (this.root !== root || !this.tabs.some((it) => it.path === path)) && this.edits.leave(root, path), 1000);
+  }
+
+  /** Show the file at `path`, in a tab of its own or in that of the last one that is not kept. */
+  private turnTo(path: string | null) {
+    if (path !== null && !this.tabs.some((it) => it.path === path)) {
+      const next = { path, isKept: false };
+      const loose = this.tabs.find((it) => !this.isKept(it));
+      this.tabs = loose ? this.tabs.map((it) => (it === loose ? next : it)) : [...this.tabs, next];
+      if (loose) this.leave(loose.path);
+    }
+    this.path = path;
+    this.picked = null;
+    this.hash = null;
+    if (path !== null) return;
+    this.contentOf += 1;
+    this.content = this.contentPath = null;
+  }
+
+  /** What waits for the owner keeps its tab, too. */
+  isKept = (it: Open) => it.isKept || this.edits.isStuck(this.root, it.path);
+
+  /** Let no other file take the tab of this one. */
+  keep(path: string) {
+    if (!this.tabs.some((it) => it.path === path && !it.isKept)) return;
+    this.tabs = this.tabs.map((it) => (it.path === path ? { path, isKept: true } : it));
+    this.keepTabs();
+    this.changed();
+  }
+
+  /** Close the tab, and show the next one when it was in view. */
+  close(path: string) {
+    const at = this.tabs.findIndex((it) => it.path === path);
+    if (at < 0) return;
+    this.tabs = this.tabs.filter((it) => it.path !== path);
+    this.leave(path);
+    const isShown = this.path === path;
+    if (isShown) this.turnTo((this.tabs[at] ?? this.tabs[at - 1])?.path ?? null);
+    this.keepTabs();
+    if (!isShown) return this.changed();
+    this.changed();
+    this.hear();
+    void this.show();
+  }
+
+  /** Where the view of the file was left, which it writes itself. */
+  spotOf(path: string, isDoc: boolean): Spot {
+    let both = this.spots.get(path);
+    if (!both) this.spots.set(path, (both = [newSpot(), newSpot()]));
+    return both[isDoc ? 1 : 0];
   }
 
   /** Take what the disk has in the place of unsaved text. */
@@ -217,19 +413,27 @@ export class Files extends Store {
       page = await this.server().ask("files.list", { root: this.root!, path, after: entries.at(-1)?.name ?? null });
       entries.push(...page.entries);
     } while (page.more && page.entries.length && entries.length < ENTRIES_MOST);
-    return { entries, hasMore: !!page.more };
+    // Git's own folder is nothing to look into. In a worktree and a submodule it is a file.
+    return { entries: entries.filter((it) => it.name !== ".git"), hasMore: !!page.more };
   }
 
   get isRead() {
     return this.folders.has("");
   }
 
-  /** The rows of the tree. */
-  get nodes(): Node[] {
+  /**
+   * The rows of the tree. What Git ignores is among them with `withIgnored`, and without it only a folder that a
+   * message named, and the way to it.
+   */
+  nodes(withIgnored = true): Node[] {
     const rows: Node[] = [];
+    const { named } = this;
+    const isShown = (path: string) => named !== null && (path === named || path.startsWith(`${named}/`) || named.startsWith(`${path}/`));
     const walk = (folder: string, depth: number) => {
       const own = this.folders.get(folder);
-      for (const it of inOrder(own?.entries ?? [])) {
+      const all = inOrder(own?.entries ?? []);
+      const entries = withIgnored ? all : all.filter((it) => !it.ignored || isShown(join(folder, it.name)));
+      for (const it of entries) {
         const path = join(folder, it.name);
         const isDim = !!it.ignored || !!it.denied;
         if (it.kind !== "folder" || it.denied) {
@@ -242,7 +446,8 @@ export class Files extends Store {
         rows.push({ kind: "folder", path, name: it.name, depth, isShut, isDim });
         if (!isShut) walk(path, depth + 1);
       }
-      if (own?.hasMore) rows.push({ kind: "file", path: join(folder, "…"), name: "More files are not shown", depth, isDim: true, shut: "" });
+      if (own?.hasMore) rows.push({ kind: "note", path: join(folder, "…"), name: "More files are not shown", depth, isDim: true });
+      else if (all.length && !entries.length) rows.push({ kind: "note", path: join(folder, "…"), name: "Only gitignored files", depth, isDim: true });
     };
     walk("", 0);
     return rows;
@@ -255,7 +460,9 @@ export class Files extends Store {
     }
     try {
       // It opens with what is in it, so that no row comes later than the others.
-      this.folders.set(folder, await this.list(folder));
+      const own = await this.list(folder);
+      // Only now, because all of them can have been read again since.
+      this.folders.set(folder, own);
       this.open.add(folder);
     } catch (error) {
       this.content = { is: "failed", problem: Problem.of(error) };
@@ -265,17 +472,39 @@ export class Files extends Store {
     this.hear();
   }
 
+  /** What is selected in the editor. */
+  get selected(): string {
+    const state = this.content?.is === "text" ? this.content.edit.state : null;
+    return state ? state.sliceDoc(state.selection.main.from, state.selection.main.to).trim() : "";
+  }
+
   /** Show the file at `path`, with the folders around it open. */
   reveal(path: string) {
-    this.wanted = path;
+    this.shownAt = performance.now();
+    this.wanted = { path };
+    this.touch();
+  }
+
+  /** Show what a message names, by its whole path. A folder opens in the tree. */
+  goTo(path: string, lines: [number, number] | null, isFolder: boolean) {
+    this.shownAt = performance.now();
+    this.wanted = { path, lines, isFolder };
+    this.touch();
+  }
+
+  /** Show something that has no path. The same `id` is the same thing. */
+  hold(name: string, id: object | string, read: () => Promise<Content>) {
+    let path = [...this.held].find(([, it]) => it.id === id)?.[0];
+    if (!path) this.held.set((path = `${HELD}${(this.lastHeld += 1)}/${name}`), { id, read });
+    this.shownAt = performance.now();
+    this.wanted = { path };
     this.touch();
   }
 
   choose(path: string) {
     if (path === this.path) return;
-    this.path = path;
-    this.picked = null;
-    this.hash = null;
+    this.turnTo(path);
+    this.keepTabs();
     this.changed();
     this.hear();
     void this.show();
@@ -298,6 +527,7 @@ export class Files extends Store {
     const mine = (this.contentOf += 1);
     const { path, root } = this;
     if (path === null || root === null) return;
+    if (isElsewhere(path)) return this.showOther(root, path, mine);
     let next: Content;
     let hash: string | null = null;
     const steps = this.edits.of(root, path)?.steps;
@@ -315,26 +545,48 @@ export class Files extends Store {
       const edit = problem.code === "not_found" ? this.edits.gone(root, path, this.isAtWork()) : null;
       next = edit ? { is: "text", text: "", edit } : { is: "failed", problem };
     }
-    if (this.contentPath !== path) this.leave();
     if (next.is === "text") next.edit.isAtWork = this.isAtWork;
-    const old = this.content;
+    this.put(path, next, hash);
+  }
+
+  /** What is elsewhere is read when it is opened, and only to look at. */
+  private async showOther(root: string, path: string, mine: number) {
+    if (this.contentPath === path && this.content?.is !== "failed") return;
+    let next: Content;
+    try {
+      const held = this.held.get(path);
+      if (held) next = await held.read();
+      else {
+        const { content } = await this.server().ask("files.attach", { folder: root, path });
+        next = content.kind === "text" ? { is: "lines", diff: Diff.whole(content.text ?? "", languageOf(path)) } : contentOf(content);
+      }
+    } catch (error) {
+      const problem = Problem.of(error);
+      if (problem.code === "gone") return;
+      next = { is: "failed", problem };
+    }
+    if (mine === this.contentOf) this.put(path, next, null);
+  }
+
+  private put(path: string, next: Content, hash: string | null) {
+    const { root, content: old } = this;
     this.content = next;
     this.contentPath = path;
     this.hash = hash;
     const oldPictures = this.pictures;
-    this.pictures = isMarkdown(path) ? new Shown(path, (one) => this.server().ask("files.read", { root, path: one })) : null;
+    this.pictures = isMarkdown(path) && !isElsewhere(path) ? new Shown(path, (one) => this.server().ask("files.read", { root: root!, path: one })) : null;
     // The picked lines are others now.
     this.picked = null;
     this.changed();
     setTimeout(() => {
-      if (old?.is === "picture") URL.revokeObjectURL(old.url);
+      if (old?.is === "picture" && !old.isLent) URL.revokeObjectURL(old.url);
       oldPictures?.forget();
     }, 1000);
   }
 
   /** Have Servo say when what is shown changes. It watches for one window at a time. */
   private hear() {
-    const paths = this.isWatched && this.root && this.isRead ? [...(this.path ? [this.path] : []), "", ...this.open].slice(0, WATCHED_MOST) : [];
+    const paths = this.isWatched && this.root && this.isRead ? [...(this.path && !isElsewhere(this.path) ? [this.path] : []), "", ...this.open].slice(0, WATCHED_MOST) : [];
     const said = JSON.stringify([this.root, paths]);
     if (said === this.watched || (!paths.length && !this.watched)) return;
     this.watched = paths.length ? said : "";
@@ -349,7 +601,10 @@ export class Files extends Store {
 
   hears({ root, paths }: Servo.FilesChanged) {
     if (root !== this.root || !this.isWatched) return;
-    if (paths.some((it) => it === "" || this.open.has(it))) void this.read();
+    if (paths.some((it) => it === "" || this.open.has(it))) {
+      void this.read();
+      this.search.again();
+    }
     else if (this.path && paths.includes(this.path)) void this.show();
   }
 }

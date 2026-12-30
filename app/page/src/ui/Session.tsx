@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { commandOffers, commandsSource, drawingOf, valuesSource } from "../model/commands";
 import { type Conversation, otherWay } from "../model/conversation";
 import type { Desk } from "../model/desk";
+import { type Said, saidIn } from "../model/mention";
 import { filesSource, numbersSource } from "../model/mentions";
 import { Finder } from "../model/offers";
 import type { Notices } from "../model/notices";
@@ -21,6 +22,7 @@ import { AskCard, NeedCard } from "./Cards";
 import { AttachedRow } from "./Attached";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
+import { SaidText, Tip } from "./Mention";
 import { FindInTalk } from "./FindInTalk";
 import { Icon, Line, Ui } from "./icons";
 import { Offered } from "./Offered";
@@ -79,12 +81,12 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
           {crash && <Notice problem={crash} act="Open again" press={() => home.again()} />}
           {home !== at && home.notice && <Notice problem={home.notice} act="Close" press={() => home.say(null)} />}
           {at.notice && <Notice problem={at.notice} act="Close" press={() => at.say(null)} />}
-          {!at.inside && at.unsent.map((it) => <Waiting key={it.id} what="Not sent" text={it.text} act="Send" press={() => at.sendUnsent(it.id)} />)}
+          {!at.inside && at.unsent.map((it) => <Waiting key={it.id} at={at} what="Not sent" text={it.text} act="Send" press={() => at.sendUnsent(it.id)} />)}
           {[
             ...at.queue.map((it) => (
-              <Waiting key={it.id} what={it.steering ? "Now" : "Next"} text={it.text} {...(at.inside ? {} : { act: "Take back", press: () => at.takeBack(it.id) })} />
+              <Waiting key={it.id} at={at} what={it.steering ? "Now" : "Next"} text={it.text} names={at.namedByWaiting(it)} {...(at.inside ? {} : { act: "Take back", press: () => at.takeBack(it.id) })} />
             )),
-            ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} what={it.waits} text={it.text} />] : [])),
+            ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} at={at} what={it.waits} text={it.text} names={saidIn(it.text, it.files)} />] : [])),
           ]}
           {at.isBlank && (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16, paddingBottom: 26 }}>
@@ -99,6 +101,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
         </div>
       </div>
       {home.fixes && <FixKey at={home} server={desk.server} />}
+      <Tip />
       <Sheets at={home} desk={desk} offers={offers} />
     </>
   );
@@ -153,10 +156,10 @@ function SaidLine({ at }: { at: Conversation }) {
   );
 }
 
-const Waiting = ({ what, text, act, press }: { what: string; text: string; act?: string; press?: () => void }) => (
+const Waiting = ({ at, what, text, names = [], act, press }: { at: Conversation; what: string; text: string; names?: Said[]; act?: string; press?: () => void }) => (
   <div className="waits" style={{ display: "flex", alignItems: "center", gap: 9, margin: "0 0 8px", padding: "4px 8px 4px 14px", borderRadius: 14, fontSize: 13, lineHeight: "26px" }}>
     <span style={{ color: "var(--need)", fontWeight: 600 }}>{what}</span>
-    <span className="cut" style={{ flex: 1 }} title={text}>{text}</span>
+    <span className="cut" style={{ flex: 1 }} title={text}><SaidText text={text} names={names} open={(it) => at.opens(it)} /></span>
     {act && <button type="button" className="tx" onClick={press}>{act}</button>}
   </div>
 );
@@ -234,7 +237,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
               ? [<div key="since" className="since" role="separator"><span>New since {since!.time}</span></div>, view]
               : [view];
           })}
-          {begins.map((it) => <Message key={it.id} text={it.text} sent={it.files} nameOf={(tag) => at.markedAs(tag)} />)}
+          {begins.map((it) => <Message key={it.id} text={it.text} sent={it.files} open={(one) => at.opens(one)} nameOf={(tag) => at.markedAs(tag)} />)}
         </div>
         <div className="past" aria-hidden />
       </div>
@@ -380,7 +383,7 @@ function Box({ at, desk, place, offers, isAsking }: {
           <Field
             handle={field} text={draft} hint={hint}
             list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)}
-            named={at.namedIn} pasted={(data) => pastes(at, desk, data)}
+            named={at.namedIn} open={(it) => at.opens(it)} pasted={(data) => pastes(at, desk, data)}
             change={(text, caret, how) => {
               typedAt.current = performance.now();
               lamp.current?.kick();

@@ -13,6 +13,7 @@ import http.server
 import json
 import queue
 import socketserver
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -67,7 +68,7 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             self.answer(403, b"")
         else:
             self.profiles.add(password)
-            self.answer(200, PAGE, "Set-Cookie", f"who={password}")
+            self.answer(200, PAGE, "Set-Cookie", f"who={password}; Max-Age=9000")
 
     do_GET = do_POST = do_HEAD = do_CONNECT = handle_any  # noqa: N815
 
@@ -186,6 +187,36 @@ def give_a_keychain(home: Path) -> None:
         subprocess.run(["security", *words], check=True, env={"HOME": str(home), "PATH": "/usr/bin:/bin"})
 
 
+def keeps_cookies(path: Path, home: Path, page: str) -> None:
+    """The key is in the keychain under a name of its own, and what it locks can be read by the next start."""
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
+    for name, is_there in (("Servo Safe Storage", True), ("Chromium Safe Storage", False)):
+        asked = subprocess.run(["security", "find-generic-password", "-s", name], env=env, capture_output=True)
+        check(f"the keychain has {'an' if is_there else 'no'} entry “{name}”", (asked.returncode == 0) == is_there)
+    # Chromium marks what it locked with this key with "v11" where its data is not in Chrome's own folder.
+    kept = [
+        row
+        for file in (home / ".servo/browser/chromium").rglob("Cookies")
+        for row in sqlite3.connect(f"file:{file}?mode=ro", uri=True).execute("select value, encrypted_value from cookies")
+    ]
+    check(f"cookies are kept, and encrypted: {[(plain, locked[:3]) for plain, locked in kept]}", kept and all(not plain and locked[:3] == b"v11" for plain, locked in kept))
+    app = App(path, home)
+    app.say(do="start", proxy={"address": serve(Proxy)})
+    app.wait(lambda it: it.get("did") == "start", 40)
+    app.open("again", page, "one")
+    all_of_it = "Network.getAllCookies"
+    is_there = app.becomes("again", "document.title", "The page", 40)
+    check("the next start opens a page, and macOS asks nothing", is_there)
+    names = [it["name"] for it in app.cdp("again", all_of_it).get("cookies", [])] if is_there else []
+    check(f"and still has the cookies: {names}", "who" in names)
+    assert app.process.stdin
+    app.process.stdin.close()
+    try:
+        app.process.wait(20)
+    except subprocess.TimeoutExpired:
+        app.process.kill()
+
+
 def main() -> None:
     path = Path(sys.argv[1]).resolve()
     seconds = int(sys.argv[2]) if len(sys.argv) > 2 else 30
@@ -267,6 +298,7 @@ def main() -> None:
         app.process.kill()
         code = None
     check(f"without a crash: {code}", code == 0)
+    keeps_cookies(path, home, page)
     if FAILED:
         print("\nthe end of Chromium's log:\n" + text[-3000:])
         sys.exit(1)

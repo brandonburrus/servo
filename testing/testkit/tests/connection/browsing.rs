@@ -74,10 +74,10 @@ async fn a_command_runs_in_the_app_that_offered_its_browser_and_can_ask() {
     let mut app = App::connect(&host).await;
     app.call(2, "browser.offer", json!({})).await;
     let offered = app.until(|line| line["id"] == 2).await;
-    assert_eq!(offered["result"], json!({"waits_for_reload": true}));
+    assert_eq!(offered["result"], json!({}));
     app.call(3, "browser.offer", json!({})).await;
     let again = app.until(|line| line["id"] == 3).await;
-    assert_eq!(again["result"], json!({"waits_for_reload": false}));
+    assert_eq!(again["result"], json!({}));
 
     let done = running(&link, &CancellationToken::new());
     let run = app.until(|line| line["method"] == "browser.run").await;
@@ -113,7 +113,7 @@ async fn a_command_that_is_stopped_is_taken_back_and_one_whose_app_left_fails() 
     let mut app = App::connect(&host).await;
     app.call(2, "browser.offer", json!({})).await;
     let offered = app.until(|line| line["id"] == 2).await;
-    assert_eq!(offered["result"], json!({"waits_for_reload": false}));
+    assert_eq!(offered["result"], json!({}));
 
     let cancel = CancellationToken::new();
     let stopped = running(&link, &cancel);

@@ -1,3 +1,4 @@
+import { type ReactNode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "./design/window.css";
 import "./design/app.css";
@@ -34,12 +35,17 @@ await web?.enters(host as WebHost, looks, root);
 /** What a browser needs beside the page, once there is somebody to ask. */
 const beside = (server: Server) => web?.beside(host as WebHost, looks, server);
 
+/** A window appears with what is in it, and not before. */
+function Drawn({ children }: { children: ReactNode }) {
+  useLayoutEffect(() => host.drawn(), []);
+  return children;
+}
 // The window of the settings is the same page, asked for them.
 const page = new URLSearchParams(location.search).get("settings");
 if (page !== null) {
   const settings = new Settings(host);
   beside(settings.server);
-  root.render(<SettingsWindow settings={settings} looks={looks} first={page} />);
+  root.render(<Drawn><SettingsWindow settings={settings} looks={looks} first={page} /></Drawn>);
   void settings.start();
 } else {
   const desk = new Desk(host);
@@ -47,6 +53,6 @@ if (page !== null) {
   beside(desk.server);
   web?.follows(place);
   web?.shares(host as WebHost, desk);
-  root.render(<App desk={desk} place={place} looks={looks} shellAnswered={() => host.shellAnswered ?? true} />);
+  root.render(<Drawn><App desk={desk} place={place} looks={looks} shellAnswered={() => host.shellAnswered ?? true} /></Drawn>);
   void desk.start();
 }

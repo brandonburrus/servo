@@ -42,6 +42,8 @@ describe("the line of the command", () => {
   });
 });
 
+const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>`;
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 const PAGES: Record<string, string> = {
   "/": `<title>Billing</title><h1>Billing</h1><p>Two are <b>overdue</b>, sorry.</p>
     <button onclick="document.querySelector('#out').textContent='Sent'">Send</button> <button disabled>Pay</button>
@@ -49,6 +51,8 @@ const PAGES: Record<string, string> = {
     <p id=out></p><a href="/next">Next page</a> <a href="//localhost:OTHER/">Elsewhere</a>
     <ul><li>One</li><li>Two <button>Edit two</button></li></ul>
     <iframe srcdoc="<button>In a frame</button>"></iframe><iframe src="http://127.0.0.1:OTHER/frame"></iframe>`,
+  "/icons": `<meta http-equiv=content-security-policy content="default-src 'none'; img-src 'self'"><title>Icons</title>
+    <link rel="shortcut icon" sizes=16x16 href=/small.png><link rel=icon type=image/svg+xml href=/icon.svg>`,
   "/next": "<title>Next</title><h1>Next</h1>",
   "/frame": "<button>Foreign</button>",
   "/form": `<title>Form</title><form onsubmit="event.preventDefault(); out.textContent = 'Hello ' + n.value + ' ' + c.value + ' ' + keys">
@@ -98,6 +102,8 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
       const path = request.url!.split("?")[0]!;
       if (path === "/later") return void setTimeout(() => response.end("It came"), 400);
       if (path === "/go") return void response.writeHead(302, { location: `http://localhost:${siteOf(other).split(":")[1]}/next` }).end();
+      if (path === "/icon.svg") return void response.writeHead(200, { "content-type": "image/svg+xml" }).end(SVG);
+      if (path === "/favicon.ico" && request.headers.host === siteOf(other)) return void response.writeHead(200, { "content-type": "image/x-icon" }).end(PNG);
       const page = PAGES[path];
       response.writeHead(page ? 200 : 404, { "content-type": "text/html", "set-cookie": "a=secret-cookie" });
       response.end((page ?? "none").replaceAll("OTHER", siteOf(other).split(":")[1]!));
@@ -123,6 +129,7 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
   });
 
   const run = (...args: string[]) => tab.run(stepOf(args));
+  const until = (is: () => boolean) => vi.waitFor(() => expect(is()).toBe(true), 5000);
   /** The short name of the first line that has `text`. */
   const ref = async (text: string) => {
     const page = await run("read", "--all");
@@ -166,6 +173,24 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
     expect(page).toMatch(/button "In a frame" e\d+/);
     expect(page).not.toContain("Foreign");
     expect(page).toContain(`[a frame of ${siteOf(other)}, which is not read]`);
+  });
+
+  it("has the icon of the site", async () => {
+    const icon = () => tab.icon?.text();
+    await tab.visit(`${own}/icons`);
+    await until(() => tab.icon?.type === "image/svg+xml");
+    expect(await icon()).toBe(SVG);
+    // It is not taken away while the next page of the site comes, which has none here.
+    await tab.visit(`${own}/next`);
+    await until(() => !tab.icon);
+    await tab.visit(`${other}/next`);
+    await until(() => !!tab.icon);
+    expect(new Uint8Array(await tab.icon!.arrayBuffer())).toEqual(new Uint8Array(PNG));
+    // What is loaded for the tab is not what the page asked for.
+    tab.giveBack();
+    allowed.add(siteOf(other));
+    await run("open", `${other}/next`);
+    expect(await run("network")).not.toContain("favicon");
   });
 
   it("clicks, and says what changed", async () => {
