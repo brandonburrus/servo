@@ -1,0 +1,430 @@
+---
+title: TUI
+description: "The terminal built-in plugin: interactive sessions, their slash commands, keybinds, and display settings."
+order: 12
+---
+
+`tui` is the interactive terminal frontend. It is the surface you get when you
+run `servo` without a subcommand. The default build enables it; a build compiled
+without the `tui` feature has no interactive frontend, and a linked `tui` plugin
+can be turned off with `tui.disabled`.
+
+## Contributions
+
+- The interactive terminal frontend with a transcript, streaming replies, tool output, and
+  a prompt:
+  - Fenced code is highlighted, and a `diff` or `patch` fence shows added lines in green and
+    removed lines in red.
+  - A `mermaid` fence is drawn as a diagram, with a color for each kind of node, for the
+    fields and methods of a class, and for words such as `valid`, `denied`, `GET`, and `404`
+    beside its lines. Flowcharts, sequence, state, class, entity relationship, requirement,
+    C4, block, and architecture diagrams are drawn, and so are Gantt charts, timelines, Git
+    graphs, mindmaps, user journeys, kanban boards, packets, treemaps, and pie, quadrant,
+    Sankey, XY, and radar charts. When the text beside a line does not fit, the line has a
+    number, and the text is listed under the diagram. A diagram is shown as its source when
+    the terminal is too narrow for it, or when Servo does not know a line of it.
+  - A web or mail link, and a web address written out, is
+    [clickable](/reference/configuration/keybinds/#open-a-link) in a terminal that supports
+    OSC 8 links. A link's address is shown beside its words.
+  - A turn that carried files shows one dim row per file under its words, naming the kind
+    and the file name (`Image · shot.png`, `PDF · spec.pdf`). A name too long for the
+    terminal is cut with `…`. Ghostty and kitty also
+    [show the image](#images-in-the-conversation).
+- Paste handling: a large paste is held behind one `[Pasted N lines]`
+  placeholder and sent whole, and pasted text is never a command, a shell line,
+  or a mention.
+- One completion list for slash commands and skills (after a leading `/`) and
+  for agent definitions and workspace files (after a typed `@`), and one for the project's issues and
+  pull requests (after a typed `#`), with its sources named on its top
+  edge. After a command's name and a space it lists what the command offers for
+  its arguments, as `/sessions` and `/help` do. `Tab` moves through the list, and
+  [`Enter`](/reference/configuration/keybinds/#completion) runs a command or puts a name in the line.
+- `@path` mentions: the text of each file you name is read when the turn for the
+  line starts and follows it to the model, inside the project folder and outside
+  the sandbox's protected paths.
+- `@agent` mentions: the name of an
+  [agent definition](/reference/built-in-plugins/agents/#mentions) in a message asks your session to
+  give that agent its part.
+- `#123` mentions: the title and text of an issue or a pull request, from the
+  [GitHub plugin](/reference/built-in-plugins/github/).
+- `!command`: a line you type that starts with `!` runs as a shell command
+  through the session's executor between turns, without a model turn, and the
+  model reads it with your next message. Its line is shown like a message of
+  yours, with a green `$`.
+- `Ctrl+E`: write the prompt in `$VISUAL` or `$EDITOR`.
+- Prompt colors: a typed leading `/` command turns cyan, a typed `@` mention
+  of a file turns blue and one of an agent purple, a `#123` takes the color GitHub gives its
+  status, and a line starting with `!` turns the prompt outline and send arrow orange. A large
+  paste placeholder is pale purple.
+- [Markdown in the prompt](#markdown-in-the-prompt), drawn in the colors of a reply while you type.
+- The slash commands that act on the terminal: `/help`, `/new` (also `/clear`),
+  `/sessions` (also `/resume`), `/detach`, `/copy`, `/keybinds`, `/theme`, `/changelog`, and `/quit`. The ones
+  that act on the session, such as `/model`, come from the
+  [commands plugin](/reference/built-in-plugins/commands/).
+- The [permission question](/docs/use/permissions/#answer-a-permission-question)
+  for a command that an entry, the `manual` mode, or the reviewer of the `auto` mode
+  raises. It shows the whole line
+  with control characters spelled out and marks the part that raised it. While it
+  is up, the activity line says `Waiting for you to allow a command`. Questions wait in
+  order, oldest first, and one can come from a background job while no turn runs.
+- The permission questions of [agents](/reference/built-in-plugins/agents/#permission),
+  in the same box with an `Agent:` row. The line above the status line counts the agents that wait.
+  The box opens when the prompt is empty and nothing else is open, or on `Ctrl+Y`.
+- `Ctrl+P` moves the session to its next permission mode, and a note in the
+  conversation says which. Pressed while Servo opens another session, it sets that
+  session's mode too. With `{permission_mode}` on
+  [one of the two lines](/reference/configuration/terminal/#title-line-and-status-line),
+  the mode is always in view and there is no note.
+- One line above the status line for what needs you: agents and sessions that wait for
+  an answer, a permission reviewer that has failed three times in a row, and notices
+  from the start.
+- The approval question for rerunning a command the sandbox refused, and the
+  owner question box for the core `ask-user` command. The box is titled
+  `Question` unless the model supplies one with `-t`. It takes either a
+  multiline free-form answer or one-line choices for single-select or
+  multi-select questions, with an optional free-form context field on choices.
+
+  Move choices with `j`/`k` or the arrows, toggle multi-select options with
+  `Space`, and switch focus between choices and context with `Tab`/`Shift+Tab`.
+  `Enter` submits from either focus, `Shift+Enter` inserts a newline in a
+  free-form answer or context, `Esc` declines, and `Ctrl+C` stops the turn and
+  cancels the question.
+
+  While the box is visible, the activity line above it says
+  `Waiting for your answer` and the turn and total duration timers are hidden.
+  An approval, permission, or startup question takes precedence and hides the box while
+  keeping the draft, chosen options, and context; replay never reopens a
+  resolved or canceled question.
+
+- A plugin's live status takes the activity line above the prompt: the first
+  non-empty status in plugin-priority then registration order is drawn as an
+  accent spinner and dim single-line label, ahead of `Waiting for your answer`
+  and the turn's ordinary status.
+
+  The turn and total duration timers are hidden while it is shown, the spinner
+  keeps ticking on an idle surface, and the line clears when no plugin reports a
+  status. The `secrets` plugin contributes `Waiting for you to unlock the keychain` while an
+  operation waits for the OS keychain to be unlocked or approved.
+
+- A title line and a status line that
+  [you arrange](/reference/configuration/terminal/#title-line-and-status-line).
+- A closing row for each turn: `✓ Completed in 2m 14s`, `■ Stopped after 21s`, or
+  `✗ Failed after 8s`, then what the turn cost and the lines it changed, such as
+  `$0.42 +18 −4`. The cost keeps growing while an agent works for that turn. A cost or a
+  count that Servo does not know is left out.
+
+  On a model that chooses others, such as Copilot Fusion, the row ends with the ones it
+  used: `Fusion used Opus 5.6 and GPT-5.5`.
+- Your question stays on the first row of the conversation, with how many rows up it
+  is, while you read an answer longer than the terminal.
+- Scrolling down goes past the end until one row of the conversation is left.
+  `Ctrl+End` returns to the newest row.
+- A tip in an empty conversation. `tui.tips` turns it off.
+- The Servo mark behind an empty conversation, drawn in faint braille dots that sway and
+  turn slowly. Your first message removes it. It is not drawn with `NO_COLOR` set or in
+  fewer than 12 free rows. `tui.logo` holds it still or turns it off.
+- Warnings from plugins, config, and the prompt budget, shown when the interface
+  opens and until you send your first line to the model. A slash command does
+  not clear them, and `/new` and `/sessions` do not repeat them; they say only
+  what is about that session.
+- Plugin-contributed slash commands, collected from every enabled plugin.
+- Keybinding overrides in `~/.servo/keybinds.json`, read at startup and written
+  by the `/keybinds` screen, which applies a change at once. See
+  [Customize keybinds](/reference/configuration/keybinds/#customize-keybinds).
+
+## The terminal and its session
+
+The interface shows a session that runs in a process of its own. Closing the terminal, or
+[`/detach`](/reference/slash-commands/detach/), leaves that process running, and
+[`servo -r`](/reference/commands/session/#servo-session-resume-session) shows the session
+again.
+
+Several terminals can show one session. All of them can send messages, answer questions, and
+change the queue or the model, and each sees what the others did. The first answer to a
+question counts. The prompt text, the scroll position, the size, and the theme belong to each
+terminal, and a list or page that a slash command opens shows only where it was typed.
+
+When a session that no terminal shows needs you, fails, or finishes, the other open terminals
+show a line above the prompt within a few seconds:
+
+```text
+Update dependencies needs you: permission. Open it with servo session resume 01K3TA...
+```
+
+A run of an [automation](/reference/built-in-plugins/automations/#what-ran-while-you-were-away) shows no
+such line.
+
+## Opening a session
+
+The interface draws before the project is checked, with your theme, the prompt,
+and the folder. The branch, model, and reasoning effort appear once the session
+is open. When you resume a session, its folder appears then too.
+
+A wait of more than 200 ms is named above the prompt: `Checking project trust`,
+then `Opening the session`. An untrusted project gets the
+[trust question](/reference/commands/trust/#prompts-and-denial) in place of the
+prompt.
+
+`Ctrl+C` quits while Servo waits, however long the wait is. If you have typed
+something, the first press clears it and the second quits.
+
+Until the session opens, the slash commands, prompt adornments, and live statuses
+are those your user config enables. The project's own arrive with the session.
+
+A long session opens at its newest messages. Older ones load as you scroll up to
+them, and `Ctrl+Home` loads and shows the first message. If older messages cannot be
+loaded, the top row of the transcript says so, and scrolling up tries again.
+
+## While a command runs
+
+The screen, the prompt, and the transcript keys go on working while a slash command
+runs, and while Servo opens another session or makes a worktree for your first
+prompt. One command runs at a time, and a line you send meanwhile
+[waits for it](#lines-that-wait).
+
+| Key | While a command runs |
+|---|---|
+| `Esc` / `Ctrl+C` | Cancel a command that can be canceled, such as `/compact`. Any other command finishes, and the key does what it does without one. The lines waiting behind the command come back unsent either way. |
+| `Esc` / `Ctrl+C`, while your first prompt waits for its worktree | Put the prompt back in the field, unsent. The worktree is still made, and your next prompt goes there. |
+
+A list, a question, or a page that the command opens takes the keys until it closes.
+`Enter` in one is ignored for the first half second, so a key meant for the prompt
+cannot answer it, and what you were writing is back afterwards.
+
+If you quit while a command that cannot be canceled is at work, Servo asks first,
+gives the terminal back, and waits for the command. After a second it says what it is
+waiting for, and `Ctrl+C` then stops the wait and exits with status 3.
+
+## Messages that wait
+
+What you send while a turn runs is listed above the prompt until the model reads
+it, two messages of each kind and a count of the rest:
+
+| Heading or label | What it holds |
+|---|---|
+| `Not sent` | Messages that still waited when the session last ended, because it was stopped or crashed. Servo never sends one by itself, and they do not count as work when you quit. |
+| `Steering Messages` | Messages for the running turn, which reads them at its next step. |
+| `Queued Messages` | Messages that each get a turn of their own, the next one first. They go out whether or not a terminal shows the session. |
+
+The list belongs to the session, so every terminal that shows it has the same one. A message
+sent with [`servo session send`](/reference/commands/session/#servo-session-send-id-message-)
+is in it too.
+
+[`Alt+Up`, `Alt+Down`, and `Ctrl+X`](/reference/configuration/keybinds/#prompt) edit
+and drop the ones that are not sent or queued. For these keys the oldest unsent
+message is the first and the newest queued message is the last.
+
+While a message is open, the edge of the prompt names it and counts the files it has
+that are not placeholders, such as one named with `@`. `Enter` then does one of these:
+
+| The open message | `Enter` |
+|---|---|
+| Queued | Puts it back at the end it came from, or starts a turn when none runs. |
+| Not sent | Sends it, behind the messages that are queued. |
+| Changed to a `/` or `!` command | Runs the command in its place. The original goes to the input history. |
+| Emptied | Drops it. The original goes to the input history. |
+
+`Esc` and `Ctrl+C` put the message back as it was, and `Alt+Up` and `Alt+Down` put it
+back with your changes before they open another one. Changes that are not sent go to
+the input history. The draft you had returns each time.
+
+A message whose attached file is gone cannot be sent. It opens empty, so that
+`Enter` drops it and `Esc` keeps it.
+
+If you stop a turn that waits for the OS keychain, its message returns to the prompt
+with the ones you sent behind it, in the order you sent them. A message that a
+[hook](/docs/customize/hooks/) refuses returns too, below the reason.
+
+Files attached to an edited message return with it, as placeholders at the start of the
+line. Delete one to send the message without that file. A message goes back only to the
+terminal that sent its files.
+
+## Attached files
+
+A file goes with the next message when it is in the prompt as a placeholder, such as
+`[Image: shot.png]`, or named with a typed `@`.
+
+| Way | What is attached |
+|---|---|
+| [`Ctrl+V`](/reference/configuration/keybinds/#prompt) | The image on the clipboard, as `pasted-1.png`, and so on. Read with `osascript` on macOS, `wl-paste` on Wayland, and `xclip` on X11, which have 5 seconds to answer. Refused over SSH. |
+| A pasted path, or a file dragged onto the terminal | Up to 10 files, when the whole paste is absolute paths, `~/` paths, or `file://` URLs of files that can be attached. Any other paste is text. |
+| `@path` | The file, from any folder. The words stay in the message. In a line recalled from the history or edited with `Ctrl+E`, only a file inside the project folder. |
+| [`servo --attach`](/reference/commands/#open-with-files-attached) | Each file named, at the start of the prompt. |
+
+The [kinds](/reference/commands/run/#attach-files) are those of `servo run --attach`. Each
+file can be at most 32 MiB, and the files of one message at most 128 MiB together. The same
+file twice in a message is sent once.
+
+A pasted path and an `@path` never attach a file from a protected path, such as `~/.ssh`, or
+from one in [`sandbox.read_deny`](/reference/configuration/sandbox-and-permissions/#sandbox), whether or not the
+sandbox is on.
+
+- The cursor crosses a placeholder as one character, and `Backspace` or `Delete` removes it
+  with its file.
+- `Ctrl+E` writes each placeholder as its label. Move or delete the label in your editor to
+  move or drop the file.
+- The input history keeps the text of a message and not its files.
+- A `/` or `!` command, a line that loads a skill, and a message to an agent cannot carry a
+  file.
+
+### Images in the conversation
+
+Ghostty and kitty draw a sent image under its file name, up to 60 columns wide and 16 rows
+high, and never more than half the window's rows. A resumed session shows its images too. An
+animated GIF shows its first frame.
+
+Only the file name is shown in any other terminal, inside tmux, screen, or Zellij, when
+`NO_COLOR` is set, and for an image of more than 64 million pixels.
+
+### The spinner
+
+In Ghostty and kitty the spinner is a turning arc, drawn as an image. Any other terminal shows
+`◜◝◞◟`, as do tmux, screen, Zellij, `NO_COLOR`, and a terminal without 24-bit color.
+
+## Lines that wait
+
+A line you send before the session is open, or while a slash command runs, is held under
+`Queued Messages`, as you typed it. Its `@` files are read, and its skills and commands
+are looked up, when it goes out. Held lines go out in the order you sent them, and a
+line you send while others are still held joins the end.
+
+`/quit` is not held. A line held behind `/new`, or behind `/sessions` with the title or
+ID of a session, goes to the session it opens. With neither, the line comes back to the
+prompt.
+
+Each held line waits for the work ahead of it:
+
+| How the work ahead ends | Held lines |
+|---|---|
+| The turn completes, the `!` command exits 0, or the `/` command does what it was asked | The next one goes out. |
+| The `!` command exits with an error, or a signal you did not send ends it | `!` and `/` lines go to the input history and are not run. Text still goes out. |
+| Anything else, such as a failed turn, a canceled command, a timeout, or a refusal | All of them come back unsent. |
+
+Held lines also come back when you decline to trust the project and
+`trust.deny_behavior` is `no_config`.
+
+A single line that comes back to an empty prompt is there as you typed it.
+Otherwise text returns to the prompt, ahead of what you have typed since, and each
+`!` or `/` line goes to the input history, where `Up` recalls it. A notice says what
+was not sent, why, and where it is.
+
+When Servo cannot start, or you decline to trust the project and it quits, the held
+lines are kept in the input history, and so they are when you leave with `/detach`. When you
+quit they are dropped.
+
+## Settings
+
+The `tui` config block is shared with the `servo run` stream. See
+[config.json](/reference/configuration/terminal/#tui) for full types and
+validation rules.
+
+| Key | Default | Behavior |
+|---|---|---|
+| `bash_verbosity` | `"command"` | How much of a command block appears by default: `description`, `command`, or `output`. Failed commands always show output. `servo run --bash-verbosity LEVEL` overrides this for one run. |
+| `transcript_verbosity` | `"condensed"` | How interactive turns group work: `full` or `condensed`. See [Condensed turns](#condensed-turns). |
+| `thinking_verbosity` | `"line"` | How a thought is shown while the model writes it: `line` shows the start of its newest line, `block` shows its last rows. |
+| `max_width` | `120` | The most columns of the conversation, 60 or more, or `"full"`. In a wider terminal it is in the middle. Pages and other full screens use the whole terminal. User-only. |
+| `max_completions` | `8` | The most rows of the completion list, 1 to 32. `0` turns the list off. User-only. |
+| `key_names` | `"auto"` | How keys are named: `symbols`, such as `⌃O`, or `words`, such as `Ctrl+O`. A key held with Shift is always in words. `auto` is `symbols` on a Mac and `words` elsewhere. User-only. |
+| `tips` | `true` | Whether an empty conversation shows a tip. User-only. |
+| `components` | | What the [title line and the status line](/reference/configuration/terminal/#title-line-and-status-line) show. |
+| `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |
+| `editing_mode` | `"default"` | How the prompt is edited: `default`, or `vim` for INSERT and NORMAL modes. See [Vim editing](/reference/configuration/keybinds/#vim-editing). User-only. |
+| `diff_tint` | `true` | Whether [`/diff`](/reference/slash-commands/diff/) fills added lines with green and removed lines with red. It does only where the terminal has full color. User-only. |
+| `start` | `"new"` | What `servo` with nothing after it opens: `new` starts a session, and `sessions` shows the [list of sessions](/reference/slash-commands/sessions/). With an option such as `-m` or `-p`, Servo still starts a session. User-only. |
+| `notifications.method` | `"auto"` | How the terminal tells you while it is not in front: `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2 and rings the bell in any other, `bell` always rings the bell, `off` does nothing. See [Notifications](/reference/configuration/terminal/#notifications). User-only. |
+| `notifications.on` | `["needs_you", "error", "finished"]` | What you are told of. User-only. |
+| `notifications.min_work_s` | `30` | Seconds the work has to take for `finished` to tell you, unless an agent ran. User-only. |
+| `notifications.detached` | `"system"` | What tells you that a session that no terminal shows needs you, stopped with an error, or finished: `system` shows a notification of the system, `off` shows none. User-only. |
+| `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
+| `disabled` | `false` | Turns off the `tui` plugin. User-only. |
+
+### New since you left
+
+When something arrives while you are in another window, a line such as
+`New since 14:02` stands above the first of it. The line goes when you send
+something. It needs a terminal that reports which window is in front, as Ghostty,
+kitty, and iTerm2 do.
+
+### Condensed turns
+
+With `transcript_verbosity` at `condensed`, one summary row stands for contiguous work, such
+as `Thought for 10.0s, ran 4 commands, read 2 web pages, started 2 background jobs, asked 2 questions, loaded 2 skills, called 2 MCP tools, started 1 agent, 2 agents completed`.
+The current action stays visible until the next arrives. Click a row to open it, or
+[go to it](/reference/configuration/keybinds/#browse-the-conversation) with `Ctrl+O`. What is in it opens too.
+
+These fold into the row:
+
+| Work | What counts |
+|---|---|
+| Thoughts | Pure thoughts. |
+| Commands | Working or succeeded ones. |
+| Web pages | Those that `fetch` read. Each counts as a web page instead of a command. |
+| Background jobs | Those the calls started. A successful `job start` counts as a started background job instead of a command. Failed or unclosed starts do not count. |
+| Questions | Those the calls asked. |
+| Skills | Loaded skills. |
+| Memories | Each one loaded, saved, changed, or removed. A command that did only this does not count as a command. |
+| MCP tool calls | A successful one counts as a called MCP tool instead of a command. Listing, `--grep`, and `--help` are not calls. |
+| Agents | A successful `agent start` counts as a started agent. The answer of an agent that finished counts as a completed one. |
+
+Prose, notes, failures, user turns, and an agent that ended any other way stay visible.
+
+### Markdown in the prompt
+
+Headings, emphasis, inline code, fenced code, links, lists, and quotes that you type take
+the colors they have in a reply, and a message you sent keeps them. The marks, such as `**`,
+stay visible and dim. Code in a fence that names its language is highlighted.
+
+The model gets the line exactly as you typed it. A command, a `!` line, a mention, and a
+paste keep their own colors. These have no Markdown colors:
+
+- a heading underlined with `=` or `-`, and code that is only indented
+- a line over 64 KiB
+- the code past the first 400 lines of a fence, which is not highlighted
+
+### Unknown names
+
+A red line goes under a name in your message that Servo can't find:
+
+- a command at the start, such as `/revew`
+- a file after an `@`, such as `@src/cart.sr`
+
+You can still send the message. Servo doesn't mark a name while you type it.
+
+### Spelling
+
+A gray line goes under an English word that looks misspelled, once you type past it.
+Press `Ctrl+S` or click the word to see corrections, and press `Enter` to take one.
+
+- **Add to my words** keeps the word in `~/.servo/words.txt`, and no session marks it
+  again. You can edit that file, which has one word on each line.
+- Servo skips what looks like code: paths, names such as `to_cents` or `cartTotal`,
+  anything in backticks, and the names of files and folders in your project.
+- Servo skips words with a capital letter inside a sentence, since most are names.
+- A message in another language gets no lines.
+
+The check runs on your computer and sends nothing. To turn it off, set `spelling` to `false`
+under [`tui`](/reference/configuration/terminal/).
+
+The lines are curly in kitty, Ghostty, WezTerm, iTerm2, Alacritty, foot, and VS Code, and
+straight in other terminals. The dictionary comes from
+[SCOWL](http://wordlist.aspell.net/), copyright 2000-2011 by Kevin Atkinson, under
+[its own license](https://github.com/brandonburrus/servo/blob/main/plugins/tui/src/proof/en_US.LICENSE).
+
+### Keys and colors
+
+Keys are not a `tui` setting. They live in their own file,
+`~/.servo/keybinds.json`, which the `/keybinds` screen edits; see
+[Keybinds](/reference/configuration/keybinds/#customize-keybinds).
+
+The colors are not a `tui` setting. The top-level `theme` key chooses them, for
+the terminal interface and the `servo run` stream alike; see
+[Themes](/reference/configuration/themes/).
+
+## Related
+
+- [Customize the TUI](/docs/customize/tui/)
+- [Harness Built-ins](/reference/built-in-plugins/)
+- [Slash commands](/reference/slash-commands/)
+- [Keybinds](/reference/configuration/keybinds/)
+- [Interactive Sessions](/docs/use/steering-and-questions/)

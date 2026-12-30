@@ -1,0 +1,108 @@
+---
+title: servo acp
+description: "Run Servo as an agent inside an editor that speaks the Agent Client Protocol."
+order: 47
+---
+
+`servo acp` runs Servo inside an editor. It speaks version 1 of the
+[Agent Client Protocol](https://agentclientprotocol.com) (ACP) on standard input and
+output. The editor starts it. To set that up, see
+[Using Servo in an editor](/docs/use/editors/).
+
+## Synopsis
+
+```text
+servo acp [--setup]
+```
+
+| Option | Description |
+|---|---|
+| `--setup` | Choose a provider and sign in, then end. An editor that can open a terminal offers this when there is no provider |
+
+It takes [`-c`](/reference/commands/config/#one-run-overrides-with--c) before the command,
+for settings that apply to each session it starts.
+
+## Sessions
+
+| Method | What Servo does |
+|---|---|
+| `session/new` | Starts a session in the editor's folder. It never starts in a new worktree |
+| `session/list` | Lists the saved sessions of that folder, newest first, including those from a terminal |
+| `session/load` | Opens a session and sends its conversation. Of a long one, it sends the newest messages and says how to read the rest |
+| `session/resume` | Opens a session without its conversation |
+| `session/close` | Stops the session, which stays saved. While a terminal has it open, this only interrupts the turn |
+
+Each session runs in a process of its own. When the editor quits, each session follows
+[`session.on_disconnect`](/docs/use/detach/), as for a lost terminal.
+
+## Messages
+
+A message can have text, links to files, the text of files, and images. Servo sees a link
+as its path. Audio is left out, and the conversation says so.
+
+A message that arrives during a turn waits for the next one. `session/cancel` takes back
+the messages that wait and interrupts the turn.
+
+| How a turn ended | `stopReason` |
+|---|---|
+| Done, or stopped by a hook or a limit | `end_turn` |
+| The model reached its limit for one reply | `max_tokens` |
+| Interrupted, or the message was taken back | `cancelled` |
+| Failed | An error with the reason |
+
+## What the editor gets
+
+- Replies and thoughts, as they are written.
+- A tool call for each command, with its output. An editor that supports the `terminal_output` extension gets the
+  output as a terminal.
+- One entry with diffs at the end of a turn that changed files. This needs a Git
+  repository and the [`checkpoints`](/reference/built-in-plugins/checkpoints/) plugin.
+- Menus for the model, the effort, and the permission mode. The models are the ones that
+  [`/model`](/reference/slash-commands/model/) lists.
+- The slash commands that print text or send a message: `/compact`, `/effort`, `/goal`,
+  `/reload`, `/rename`, `/update`, skills, and prompts of MCP servers.
+- The title of the session and how full its context is.
+
+## Questions
+
+Permission and sandbox questions use `session/request_permission`. Any answer that Servo
+did not offer counts as a no.
+
+Project trust and the model's own questions need a form, `elicitation/create`. Without
+forms, an untrusted project is refused with a hint to run
+[`servo trust grant`](/reference/commands/trust/), and the model is told to ask in its
+reply.
+
+Servo runs commands and changes files itself. It does not use the editor's terminal or
+file methods.
+
+## MCP servers
+
+Servers that the editor sends over stdio, HTTP, or SSE become `mcp-<server>` commands of that session.
+They are not written to a config file.
+
+| Rule | Reason |
+|---|---|
+| The name is changed to lowercase letters, digits, and hyphens | It is part of a command |
+| A server in your Servo configuration wins over one with the same name | Its settings are the ones you chose for Servo |
+| A program needs an absolute path or a bare name | A relative path could start a program from the project |
+| A remote server needs `https`, except on this computer | Its headers can hold a key |
+| One that the project's `.zed/settings.json` names needs [`servo mcp approve`](/reference/commands/mcp/) | The project chose it |
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | The editor closed the input |
+| `2` | A usage error, input that is not JSON-RPC, or no home folder to keep sessions in |
+
+## Agent access
+
+A command the model runs through its `bash` tool cannot use `servo acp`, because an
+editor can approve commands.
+
+## Related
+
+- [Using Servo in an editor](/docs/use/editors/)
+- [`servo session`](/reference/commands/session/)
+- [`servo mcp`](/reference/commands/mcp/)

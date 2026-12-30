@@ -1,0 +1,593 @@
+---
+title: config.json
+description: "The config.json and .servo.json schema: layers, precedence, file syntax, an index of every top-level key, the small settings blocks, errors, and defaults."
+order: 10
+---
+
+Servo reads JSONC from a user file and project `.servo.json` files. This page says how
+the files combine, and lists every top-level key the build accepts with a link to its
+settings. Unknown keys are errors rather than ignored settings.
+
+The larger blocks have pages of their own:
+
+| Page | Covers |
+|---|---|
+| [Models and Providers](/reference/configuration/models/) | `model` and `providers` |
+| [Provider APIs](/reference/configuration/provider-apis/) | What each provider API does differently, request settings, retries, and reply warnings |
+| [Sandbox and Permissions](/reference/configuration/sandbox-and-permissions/) | `sandbox`, `permissions`, and `bash` |
+| [Terminal](/reference/configuration/terminal/) | `tui` and `theme` |
+| [Plugin Settings](/reference/configuration/plugin-settings/) | Turning a plugin off, and the block of each plugin |
+
+Where a table has an **Applies** column, it says when a change reaches a running
+`servo`: after `/reload`, in the next session, or after a restart.
+
+## Layers and precedence
+
+Later layers override earlier ones, key by key:
+
+| Order | Source | Applies to |
+|---|---|---|
+| 1 (lowest) | Shared user file: `~/.agents/servo.json`, when it exists | Everything, including user-only keys. |
+| 2 | User file: `~/.servo/config.json` | Everything, including user-only keys. |
+| 3 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` and `permissions` may only narrow the user's policy, plugin blocks apply only when the canonical project root is trusted, and settings a plugin declares narrow-only may only be kept or tightened. Nearer files override farther ones. Outside a repository only the working directory is checked. |
+| 4 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
+| 5 | `-c <key>=<value>` before the command, repeatable | Any key, including user-only keys, for that invocation only; never written to a file. A `-c` of a key beats the environment variable for the same key. See [`servo config`](/reference/commands/config/#one-run-overrides-with--c). |
+| 6 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, `--approve never\|always`, and `--permissions all\|auto\|manual` on `servo run`; the model, effort, and permission options on bare `servo` and `servo session resume` too | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), the headless approval policy, or the permission mode. |
+
+`~/.agents/servo.json` is for settings you share between tools or computers. It counts as
+your own config, so it may set user-only keys. Servo reads it and never writes it, and the
+sandbox protects it as it does the user file. `SERVO_CONFIG` and `SERVO_HOME` do not move
+it.
+
+`SERVO_CONFIG` replaces the user file path. `SERVO_HOME` replaces `~/.servo` for
+config, sessions, history, logs, the project trust store (`trust.json`), user
+[theme files](/reference/configuration/themes/#write-a-theme), and the default
+[`worktree.root`](/reference/configuration/plugin-settings/#worktree), `~/.servo/worktrees`.
+
+[`servo config`](/reference/commands/config/) and
+[`/config`](/reference/slash-commands/config/) read and write the user file key
+by key, keeping its comments and formatting and validating the whole file before
+each write. They never touch a project `.servo.json`.
+
+A resumed session resolves project layers from the session's stored working
+directory, not from where the resume command was typed. The surface it opens
+comes from those same layers.
+
+A session that is running keeps the environment and the `-c` settings it was started with,
+whichever terminal shows it. `/reload` reads the config files again.
+
+Objects merge recursively; scalars and arrays replace the earlier value whole. A
+replacing value drops the old subtree's provenance. Errors name the file that
+supplied the offending value.
+
+## File syntax
+
+Config files are JSONC: `//` and `/* */` comments, trailing commas, and a
+leading UTF-8 BOM are accepted. Single quotes, bare property names, missing
+commas, and non-JSON numbers such as `NaN` are syntax errors that report the
+file and line and column. A comments-only file is an empty object. Session
+records, wire payloads, and plugin payloads remain strict JSON.
+
+## Editor validation
+
+`https://getservo.dev/config.json` is a JSON Schema for `config.json` and
+`.servo.json`. An editor that reads JSON Schema uses it to describe each key and
+to flag a misspelled key, a wrong type, or a value that is not one of a key's
+choices.
+
+```jsonc
+{
+  "$schema": "https://getservo.dev/config.json",
+  "model": { "default": "openai/gpt-6.2-sol" }
+}
+```
+
+Servo adds that line to a config file it creates. You can add it to a file you
+already have. The key itself needs no trust, but adding it to the `.servo.json`
+of a trusted project changes what you trusted, so
+[grant trust](/docs/customize/configuration-and-trust/#trust-a-project) again.
+
+The schema reads one file at a time, so it accepts some files Servo refuses:
+
+- A top-level key it does not know is taken as a plugin's block, so a misspelled
+  section name passes.
+- It cannot tell the two files apart, so a user-only key in `.servo.json` passes.
+- A rule that compares settings, such as a project raising a limit, is checked
+  when Servo starts.
+
+The published file describes the latest release.
+
+## Top-level keys
+
+| Key | User-only | Type | Default |
+|---|---|---|---|
+| `$schema` | No | string | none |
+| [`model`](/reference/configuration/models/#model) | `permissions`, `backup`, and `backup_switch` are user-only | object of roles | `default` required after overrides |
+| [`providers`](/reference/configuration/models/#providers) | All but `extra_body`, which a trusted project may set | object keyed by provider name | none built in |
+| [`budgets`](#budgets) | No | object | `system_prompt_warn_limit: 10000` |
+| [`sandbox`](/reference/configuration/sandbox-and-permissions/#sandbox) | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `open` |
+| [`bash`](/reference/configuration/sandbox-and-permissions/#bash) | `env_strip` is user-only; project limits may only be kept or lowered | object | limits on time and output |
+| [`tui`](/reference/configuration/terminal/#tui) | `disabled`, `hook_timeout_s`, `submit_while_running`, `editing_mode`, `diff_tint`, `start`, `max_width`, `max_completions`, `key_names`, `tips`, `notifications`, and programs in `components` are user-only | object | set key by key |
+| [`theme`](/reference/configuration/terminal/#theme) | Yes | string | `"dark"` |
+| [`context_files`](/reference/configuration/plugin-settings/#context_files) | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | set key by key |
+| [`budgeting`](/reference/configuration/plugin-settings/#budgeting) | Trusted project only, and only to tighten; host-owned `disabled`, `hook_timeout_s` are user-only | object | no limits |
+| [`hooks`](/reference/configuration/plugin-settings/#hooks) | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | `handlers: []` |
+| [`voice`](/reference/configuration/plugin-settings/#voice) | Yes | object | `language: "en"`, `record: "toggle"` |
+| [`telemetry`](#telemetry) | Yes | object | disabled |
+| [`logging`](#logging) | Yes | object | `level: "info"`, `include_content: false` |
+| [`update`](#update) | Yes | object | `check: true`, `auto: false` |
+| [`packages`](#packages) | Yes | object | none |
+| [`session`](#session) | `storage`, `on_disconnect`, and `on_ask_detached` are user-only | object | `auto_title: true`, `on_disconnect: "detach"`, `on_ask_detached: "wait"` |
+| [`experimental`](#experimental) | Yes | object | none |
+| [`trust`](#trust) | Yes | object | `deny_behavior: "quit"` |
+| [`permissions`](/reference/configuration/sandbox-and-permissions/#permissions) | `approval`, `auto.context`, and `auto.allow` are user-only; the rest may only be kept or tightened | object | `mode: "auto"`, no entries, `approval.headless: "never"` |
+| [`<plugin id>`](/reference/configuration/plugin-settings/#plugin-and-built-in-blocks) | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only; manifest-declared narrow rules apply | object | host-owned `disabled`, `hook_timeout_s`; plugin-owned settings |
+
+These plugins have settings of their own too:
+[`agents`](/reference/configuration/plugin-settings/#agents), [`automations`](/reference/configuration/plugin-settings/#automations), [`checkpoints`](/reference/configuration/plugin-settings/#checkpoints),
+[`compaction`](/reference/configuration/plugin-settings/#compaction), [`github`](/reference/configuration/plugin-settings/#github), [`auto_merge`](/reference/configuration/plugin-settings/#auto_merge), [`goals`](/reference/configuration/plugin-settings/#goals), [`jobs`](/reference/configuration/plugin-settings/#jobs), [`mcp`](/reference/configuration/plugin-settings/#mcp),
+[`search`](/reference/configuration/plugin-settings/#search),
+[`skills`](/reference/built-in-plugins/skills/#configuration), and
+[`worktree`](/reference/configuration/plugin-settings/#worktree).
+
+A top-level key that is neither a core key nor an installed plugin id is an
+error listing the installed plugins. The default build installs `core`,
+`secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`,
+`jobs`, `agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
+`workflows`, `memory`, `search`, `github`, `auto_merge`, `goals`, `mcp`, `budgeting`, `hooks`, and `automations`.
+
+`$schema` names the JSON Schema an editor checks the file against. Servo does not
+read it, and a project `.servo.json` that sets it needs no trust for it.
+
+## `budgets`
+
+{/* config:budgets */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `system_prompt_warn_limit` | No | integer | `10000` | Estimated-token threshold for a soft warning naming the top prompt contributors. `0` is rejected. The session still starts and the prompt is not trimmed. | after `/reload` |
+
+{/* /config */}
+
+## `telemetry`
+
+An absent `telemetry.otlp` disables tracing and exports nothing.
+
+{/* config:telemetry */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `otlp.endpoint` | Yes | string | required | Absolute `http://` or `https://` collector URL, required when `otlp` is present. Userinfo is rejected. For gRPC, an authority or root path with no query or fragment. For HTTP, the full traces URL, used verbatim; Servo never appends `/v1/traces`. Redirects are not followed. | restart |
+| `otlp.protocol` | Yes | `grpc` \| `http` | inferred from the endpoint | When omitted, a path ending in `/v1/traces` selects `http`; every other endpoint defaults to `grpc`. | restart |
+| `otlp.include_content` | Yes | boolean | `false` | Allow interaction content in span attributes. Credentials are never exported, even when true. | next session |
+
+{/* /config */}
+
+Config is reloaded per session create or resume, so opt-in and `include_content`
+follow that session's config while the process's exporter is shared.
+
+## `logging`
+
+Local diagnostic log at `<servo_home>/logs/servo.log`. Servo begins a new file
+each day, and when one reaches 25 MiB. It keeps up to six earlier days as
+`servo.log.<date>`, at most 50 MiB in all, and drops the oldest lines first.
+
+{/* config:logging */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `level` | Yes | `error` \| `warn` \| `info` \| `debug` \| `trace` \| `off` | `"info"` | Minimum level written locally. `SERVO_LOG_LEVEL` overrides it. | next session |
+| `include_content` | Yes | boolean | `false` | Write interaction content locally. Credentials are never written. Independent of `telemetry.otlp.include_content`. | next session |
+
+{/* /config */}
+
+## `update`
+
+{/* config:update */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `check` | Yes | boolean | `true` | Look for a newer Servo when a terminal starts, at most once a day, and say so in one line. It is one request to GitHub, which sends nothing about you or your version. A Servo built from source never looks. | restart |
+| `auto` | Yes | boolean | `false` | Install the newer Servo that the daily look finds, also when `check` is off. Only a Servo that came from a release can replace itself. | restart |
+
+{/* /config */}
+
+A newer version is said once a day at most, in the terminal and not in the
+conversation. [`servo update`](/reference/commands/update/) installs it, and so does
+[`/update`](/reference/slash-commands/update/).
+
+[`/update auto on`](/reference/slash-commands/update/#automatic-updates) turns on `auto` for you.
+
+## `session`
+
+{/* config:session */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `auto_title` | No | boolean | `true` | Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request. | next session |
+| `storage.limit` | Yes | string | `"16GiB"` | The most that all stored sessions may take together, or `none`. A size is a number with `KB`, `MB`, `GB`, or `TB` (powers of 1000) or `KiB`, `MiB`, `GiB`, or `TiB` (powers of 1024). | restart |
+| `storage.session_limit` | Yes | string | `"1GiB"` | The most that one session and its agents may take of what `trim` can name, also while the session is open, or `none`. Over it, the files of the oldest turns go first, then the oldest checkpoints, then the saved output and job logs of agents that have ended. | restart |
+| `storage.over_limit` | Yes | `trim` \| `delete` \| `warn` | `"trim"` | `trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `delete` does the same, and when that is not enough deletes whole sessions with their conversations, the least recently used first, but none that you keep or that holds unmerged or uncommitted work. `warn` removes none of it by itself, whatever its age, and says when the total is over. | restart |
+| `storage.trim` | Yes | array of strings | `["checkpoints", "snapshots", "outputs", "jobs"]` | What may be removed from a stored session, in this order. `checkpoints` is what `/undo` goes back to, `snapshots` is the files of each turn for a fork that starts there, `outputs` is command output that was too long to show the model, and `jobs` is the logs of background jobs. What is not listed is never removed by itself. | restart |
+| `storage.trim_after_days` | Yes | integer | `30` | Remove what `trim` lists from every session unused for this many days, even under the limit. `0` turns this off. | restart |
+| `on_disconnect` | Yes | `detach` \| `finish_turn` \| `stop` | `"detach"` | What a session that runs in a process of its own does when its last terminal is lost: its window is closed, its connection drops, or it is killed. `detach` goes on without a terminal. `finish_turn` lets the turn that is running end, refuses whatever it asks you, then stops the jobs and agents and ends the session. `stop` ends it at once. The conversation is kept in every case. | after `/reload` |
+| `on_ask_detached` | Yes | `wait` \| `refuse` \| time | `"wait"` | What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count, and it does not run out while you preview the session in `/sessions`. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal. | after `/reload` |
+| `output_instructions` | Yes | string | none | What the system prompt tells the model last about how to write its replies, in place of the default line, which asks for plain language in Markdown with Mermaid diagrams. An empty string says nothing. Agents are told the same. | after `/reload` |
+
+{/* /config */}
+
+The title request runs beside the first turn and never holds it up. A summarizer
+that is unreachable, slow, answers with nothing, or refuses or has its answer
+ended by the content filter leaves the first line of the message as the title,
+without a warning.
+
+A resumed or forked session is not titled again, and a name
+you give with [`/rename`](/reference/slash-commands/rename/) is never replaced by
+a generated one. A summarizer on a different provider than the default model is
+reached at that provider's own endpoint and key.
+
+`output_instructions` is how you want the model to write to you. Your text replaces the last line
+of the system prompt, and `""` removes the line. Without the key, the line is:
+
+```text
+Prefer plain language (ISO 24495-1:2023) in GFM markdown, with mermaid diagrams where they help. Mermaid is rendered automatically.
+```
+
+```jsonc title="~/.servo/config.json"
+{
+  "session": { "output_instructions": "Answer in short bullet points." }
+}
+```
+
+Two keys say what a session does [without a terminal](/docs/use/detach/). Both are
+user-only, so a project cannot decide it for you:
+
+```jsonc title="~/.servo/config.json"
+{
+  "session": {
+    "on_disconnect": "detach",
+    "on_ask_detached": "1h"
+  }
+}
+```
+
+- `on_disconnect` is for a terminal that is lost: its window is closed, its connection drops,
+  or it is killed. It counts only when no other terminal shows the session, and does not apply
+  to `/detach` or `/quit`.
+- `on_ask_detached` is for a question that comes up, or is still open, while no terminal shows
+  the session: a command that needs permission, a rerun the sandbox made necessary, or a
+  question of the model, one of its agents, or an MCP server. `wait` is the default and has no
+  limit. `refuse` answers no at once, also to a question that is open when the last terminal
+  leaves.
+
+  A time such as `90s`, `30m`, or `1h` waits that long and then refuses. It runs from when the
+  last terminal left, or from the question if that came later, and stops when a terminal shows
+  the session. The model is told that nobody is there to answer.
+
+`servo session send` and `servo session wait` do not count as a terminal for either key. In a
+detached run, [`--on-ask`](/reference/commands/run/#questions-in-a-detached-run) overrides
+`on_ask_detached`.
+
+## `trust`
+
+`trust` is user-only; project layers reject every key under it.
+
+{/* config:trust */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `deny_behavior` | Yes | `quit` \| `no_config` | `"quit"` | What bare `servo` does after you decline the startup trust question in the TUI for an untrusted project workspace (a repository or a directory with project config): exit without starting, or start with every layer of the untrusted project's config skipped and a warning that names its keys. Headless runs always refuse with the grant hint, and a child session inherits its parent surface's policy. | restart |
+
+{/* /config */}
+
+The notice names a long list of keys in short, as
+[the trust question does](/reference/commands/trust/#how-gated-keys-are-named).
+
+Trust decisions themselves live outside config in `$SERVO_HOME/trust.json`
+(version 2, canonical project roots paired with a content digest of the project's
+`.servo.json`, skill, and agent definition files, plus an optional sorted `approvals` list of
+`{root, plugin, entry, definition_sha256}` for exact plugin-entry approvals), managed
+with [`servo trust`](/reference/commands/trust/) and
+[`servo mcp approve`](/reference/commands/mcp/).
+
+Editing those files invalidates the
+grant; an approval is valid only while its root is trusted for current content, and a
+changed entry definition invalidates its approval. A version 1 store grants nothing
+until projects are granted again.
+
+## `experimental`
+
+`experimental` takes the same settings as the root of the file, for a config that more than one version of
+Servo reads. A version that does not take a setting there ignores it, where at the root it would refuse to start.
+
+```jsonc title="~/.servo/config.json"
+{
+  "jobs": { "max_log_bytes": 1048576 },
+  "experimental": {
+    "jobs": { "max_log_bytes": 2097152 },
+    "checkpoints": { "max_history": 50 }
+  }
+}
+```
+
+Here `checkpoints.max_history` is `50`, and `jobs.max_log_bytes` is `1048576`, because the root wins key by key.
+
+- It is user-only, and works in `-c` too, such as `-c experimental.checkpoints.max_history=50`. Within `-c` as within the
+  file, the root wins.
+- Both a key this version does not know and a value it does not accept are ignored. A provider whose `api` or
+  `preset` is not accepted is ignored whole.
+- `experimental` inside `experimental` is ignored.
+
+[`servo doctor`](/reference/commands/doctor/) lists every ignored setting, so a typo shows up there and
+`servo config ls --resolved` shows what is in force. Nothing is said when Servo starts, so keep settings that you rely
+on for safety, such as `sandbox` and `permissions`, at the root.
+
+## `packages`
+
+`packages` holds the settings of the [Agent Plugins](/docs/customize/agent-plugins/) you installed. It is user-only.
+
+```jsonc title="~/.servo/config.json"
+{
+  "packages": {
+    "auto_update": true,
+    "min_age_days": 7,
+    "overrides": {
+      "team-tools": {
+        "min_age_days": 14,
+        "env": {
+          "TRACKER_TOKEN": { "secret": "tracker" },
+          "TRACKER_USER": { "env": "USER" },
+          "TRACKER_PORT": "8080"
+        }
+      }
+    }
+  }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `auto_update` | boolean | `false` | Looks for updates once a day when a terminal starts, and installs those that change nothing about what runs outside the sandbox. The others wait for you. `servo run` never looks. |
+| `min_age_days` | integer | `7` | How many days Servo has to have known a version before an update takes it, from 0 to 365. `servo plugin update --latest` does not wait. |
+
+| Key under `overrides.<name>` | Type | Default | Meaning |
+|---|---|---|---|
+| `disabled` | boolean | `false` | Turns the Agent Plugin off and keeps it installed. `servo plugin disable` writes it. |
+| `auto_update`, `min_age_days` | as above | as above | What counts for this Agent Plugin instead. |
+| `env` | object | none | Variables that its programs get besides the few that every program does. Each is text, `{ "secret": "name" }` for a stored secret, or `{ "env": "NAME" }` for a variable of the environment Servo runs in. |
+
+A change applies after `/reload`.
+
+## Pricing
+
+What a model costs is set with `pricing` under `providers`, described under
+[Pricing](/reference/configuration/models/#pricing) on the Models and Providers page.
+
+## Refused keys and errors
+
+Configuration errors are two lines, naming the file and key, then a hint:
+
+```text
+Error: /repo/.servo.json sets providers.openai.base_url, which only user config may set
+Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
+```
+
+The startup checks run before the first request: required `model.default`, every
+explicit role's provider, `base_url`, and key source, plus every configured
+reasoning effort list and default. Credential values (environment variables or
+keychain secrets) are resolved only on first use, so an unset variable or locked
+keychain does not block startup.
+
+`--effort` validates the requested level against the resolved model
+before the session is built. `servo session inspect --system-prompt` and
+`servo plugin ls` load config with the model and key checks relaxed, so they can
+report what the build would assemble without a configured provider.
+
+## Default config
+
+What Servo behaves as if you had set, with every key at its default and nothing
+else in `~/.servo/config.json`. `model.default` has no default; everything else
+below is what an empty file gives you.
+
+Every plugin and built-in defaults to
+`disabled: false` (enabled); the ones with no settings of their own (`core`,
+`secrets`, `copilot`, `context`, `btw`, `reviewer`, `commands`, `workflows`, and the `sandbox` and
+`tui` plugin halves) are left out below except where shown for the host-owned keys they still accept.
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    // Required after environment and flag precedence; no default.
+    "default": "<provider>/<model-id>"
+  },
+
+  "providers": {},
+
+  "budgets": {
+    "system_prompt_warn_limit": 10000
+  },
+
+  "sandbox": {
+    // "none" on a platform other than macOS
+    "mode": "macos",
+    // read_deny and env_allow default to the lists in the sandbox reference.
+    "network": {
+      "mode": "open",
+      "allow": [],
+      "deny": [],
+      "listen": [],
+      "connect": []
+    }
+  },
+
+  "bash": {
+    "default_timeout_s": 120,
+    "max_timeout_s": 3600,
+    "inline_output_bytes": 16384,
+    "inline_output_lines": 400,
+    "max_output_bytes": 67108864,
+    "env_strip": []
+  },
+
+  "tui": {
+    "bash_verbosity": "command",
+    "transcript_verbosity": "condensed",
+    "submit_while_running": "steer",
+    "editing_mode": "default",
+    "diff_tint": true,
+    "start": "new",
+    "thinking_verbosity": "line",
+    "max_width": 120,
+    "tips": true,
+    "max_completions": 8,
+    "key_names": "auto",
+    "components": {
+      "titleline": {
+        "left": ["{cwd} {branch}"],
+        "center": [],
+        "right": ["{context.percent} context", "{cost}"]
+      },
+      "statusline": {
+        "left": ["{vim}", "{model}", "{effort}"],
+        "center": [],
+        "right": ["{hints}"]
+      }
+    },
+    "notifications": {
+      "method": "auto",
+      "on": ["needs_you", "error", "finished"],
+      "min_work_s": 30,
+      "detached": "system"
+    },
+    "disabled": false,
+    "hook_timeout_s": 5
+  },
+
+  // A built-in theme name, or the name of a file in ~/.servo/themes/.
+  "theme": "auto",
+
+  // No otlp block: tracing exports nothing.
+  "telemetry": {},
+
+  "logging": {
+    "level": "info",
+    "include_content": false
+  },
+
+  "update": {
+    "check": true,
+    "auto": false
+  },
+
+  "packages": {
+    "auto_update": false,
+    "min_age_days": 7,
+    "overrides": {}
+  },
+
+  "session": {
+    "auto_title": true,
+    "storage": {
+      "limit": "16GiB",
+      "session_limit": "1GiB",
+      "over_limit": "trim",
+      "trim": ["checkpoints", "snapshots", "outputs", "jobs"],
+      "trim_after_days": 30
+    },
+    "on_disconnect": "detach",
+    "on_ask_detached": "wait"
+  },
+
+  "experimental": {},
+
+  "trust": {
+    "deny_behavior": "quit"
+  },
+
+  "permissions": {
+    "mode": "auto",
+    "commands": {},
+    "files": {},
+    "read_only_commands": true,
+    "auto": {
+      "context": "commands",
+      "allow": [],
+      "flag": []
+    },
+    "approval": {
+      "headless": "never",
+      "roots": [],
+      "hosts": []
+    }
+  },
+
+  // `agents`, `auto_merge`, `automations`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `github`, `goals`, `hooks`, `jobs`, `mcp`,
+  // `voice`, and `worktree` are the default-build plugins with settings of their own; see the plugin settings reference.
+  // `skills` also ships by default, but its `global_dirs`/`project_dirs` defaults, like those of
+  // `agents`, are computed from the environment (home directory, `SERVO_HOME`) rather than a fixed
+  // value; see the skills plugin reference.
+  "budgeting": {
+    "limits": {},
+    "predictive_stopping": true
+  },
+  "hooks": {
+    "handlers": []
+  },
+  "compaction": {
+    "auto": false,
+    "auto_threshold_percent": 90,
+    "strategy": "per_message"
+  },
+  "context_files": {
+    "files": ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],
+    "read_nested": true,
+    "max_context_read_tokens": 3500,
+    "max_context_read_lines": 200,
+    "rule_files": {
+      "enabled": true,
+      "directories": [".cursor/rules"]
+    },
+    "instruction_files": {
+      "enabled": true,
+      "directories": [".github/instructions"]
+    }
+  },
+  "mcp": {
+    "servers": {}
+  },
+  "worktree": {
+    "root": "<SERVO_HOME>/worktrees",
+    "auto": false,
+    "default_prefix": "agents",
+    "snapshots": 100
+  },
+  "checkpoints": {
+    "max_history": 50,
+    "max_file_size": "50MiB",
+    "exclude": []
+  },
+  "jobs": {
+    "max_log_bytes": 52428800
+  },
+  "voice": {
+    "language": "en",
+    "record": "toggle",
+    "max_recording_s": 300
+  },
+  "agents": {
+    "max_depth": 2,
+    "caution_at": 4,
+    "max_running": 8,
+    "limits": {},
+    "models": {},
+    "allow_unenforced_read_only": false
+  }
+}
+```
+
+## Related
+
+- [Environment Variables](/reference/configuration/environment-variables/)
+- [Configuration](/reference/configuration/)
+- [Configuration and trust](/docs/customize/configuration-and-trust/)
+- [Set Up a Model Provider](/docs/setup-provider/)
