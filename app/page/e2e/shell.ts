@@ -150,6 +150,10 @@ export class Shell {
   look: Look = { glass: true, lights: "monotone", theme: "system" };
   /** The windows of the app, which all hear of a change of its look. */
   windows: Shell[] = [this];
+  /** The window that this one says things to: the panel over other apps, or the window that it belongs to. */
+  other: Shell | null = null;
+  /** What the item in the menu bar shows. */
+  bar = "";
   /** What the owner picks in a dialog of the system. */
   chosen: string | null = null;
   files: string[] = [];
@@ -194,6 +198,8 @@ export class Shell {
         return;
       }
       if (pathname === "/") {
+        // The page that listened is gone, and the new one counts from the start.
+        this.listens.clear();
         response.writeHead(200, { "Content-Type": "text/html", "Content-Security-Policy": csp });
         response.end(readFileSync(join(PAGE, "index.html"), "utf8").replace("<head>", '<head><script src="/shell.js"></script>'));
         return;
@@ -224,6 +230,20 @@ export class Shell {
   /** Pick an item of the menu bar, which has the shortcuts that macOS takes before the page. */
   menu(name: string) {
     this.emit("picked", name);
+  }
+
+  private prefers(change: object) {
+    this.look = Object.fromEntries(Object.entries({ ...this.look, ...change }).filter(([, it]) => it !== null)) as unknown as Look;
+    for (const it of this.windows) {
+      it.look = this.look;
+      it.emit("look", this.look);
+    }
+  }
+  /** Keep a shortcut for the quick window, unless it is one of macOS. */
+  private takes(quick: string | null): string | null {
+    if (quick === "Cmd+Space") return "system";
+    this.prefers({ quick });
+    return null;
   }
 
   private terminal(...call: (string | number)[]) {
@@ -285,17 +305,19 @@ export class Shell {
       case "choose_files": return this.files;
       case "copied_files": return [];
       case "look": return this.look;
-      case "prefer":
-        this.look = Object.fromEntries(Object.entries({ ...this.look, ...args.change }).filter(([, it]) => it !== null)) as unknown as Look;
-        for (const it of this.windows) {
-          it.look = this.look;
-          it.emit("look", this.look);
-        }
-        return;
+      case "prefer": return this.prefers(args.change);
       case "fonts": return { text: ["Helvetica"], code: ["Menlo"] };
+      case "pass_on": return this.other?.emit("told", args.said);
+      case "menu_bar": return void (this.bar = `${args.needs || ""}${args.isWorking ? " working" : ""}`.trim());
+      case "quick_open": return this.emit("opens", "quick");
+      case "quick_key": return this.takes(args.key);
+      case "quick_records": return;
+      case "quick_ground":
+        this.asked.push(args.part ? "glass" : "no glass");
+        return;
       // The page is drawn, so the window can show itself.
       case "drawn": return;
-      case "open_link": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit":
+      case "open_link": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide":
         this.asked.push([name, ...Object.values(args ?? {})].join(" "));
         return;
       default: throw new Error(`The shell has no ${name}`);

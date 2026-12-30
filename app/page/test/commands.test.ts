@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { expect, test } from "vitest";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -8,7 +8,7 @@ const found = (text: string, by: RegExp) => [...new Set([...text.matchAll(by)].m
 test("the page may use each command that the shell has", () => {
   const handled = found(read("shell/src/main.rs").split("generate_handler![")[1]!.split("]")[0]!, /\w+::(\w+),/g);
   const named = found(read("shell/build.rs"), /^\s+"(\w+)",$/gm);
-  const allowed = found(read("shell/capabilities/main.json").replaceAll("-", "_"), /"allow_(\w+)"/g);
+  const allowed = found(readdirSync(new URL("../../shell/capabilities/", import.meta.url)).map((it) => read(`shell/capabilities/${it}`)).join("").replaceAll("-", "_"), /"allow_(\w+)"/g);
   const used = found(read("page/src/host/tauri.ts"), /(?:invoke(?:<[^(]*>)?|drives)\(\s*"(\w+)"/g);
   expect(handled.length).toBeGreaterThan(20);
   expect(named).toEqual(handled);

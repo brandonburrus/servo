@@ -145,6 +145,16 @@ export class Place extends Store {
     this.go({ root });
   }
 
+  /** Show a conversation that began elsewhere, which may have no session yet. */
+  shows(it: Conversation) {
+    if (it.session) return this.open(it.session);
+    this.settle();
+    const spot = { root: it.root };
+    this.past = [...this.past.slice(0, this.at + 1), spot];
+    this.at = this.past.length - 1;
+    this.show(it, spot);
+    this.toField();
+  }
   /** A new session in `root` that goes on from what is there: a branch, a pull request, or a worktree. */
   newFrom(root: string, at: From) {
     this.new(root);

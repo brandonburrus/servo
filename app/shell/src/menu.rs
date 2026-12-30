@@ -1,6 +1,9 @@
 //! The menus of the app. Most items only tell the page their name, which does the work.
 
-use crate::look::{self, Look, MAIN, SETTINGS};
+use crate::{
+    look::{self, Look, MAIN, SETTINGS},
+    quick::{self, QUICK},
+};
 use serde_json::{Map, Value};
 use std::sync::Mutex;
 use tauri::{
@@ -138,6 +141,10 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
 }
 
 fn picked(app: &AppHandle, id: &str) {
+    // These are the keys that the owner tries for a shortcut.
+    if quick::is_recording() {
+        return;
+    }
     let choose = |name: &str, value: Value| {
         let _ = look::change(app, Map::from_iter([(name.to_owned(), value)]));
     };
@@ -155,6 +162,10 @@ fn picked(app: &AppHandle, id: &str) {
 
 /// Tell the page in front what was picked.
 fn tell(app: &AppHandle, name: &str) {
+    if quick::is_open() && ["undo", "redo"].contains(&name) {
+        let _ = app.emit_to(QUICK, "picked", name);
+        return;
+    }
     let in_settings = app
         .get_webview_window(SETTINGS)
         .is_some_and(|it| it.is_focused().unwrap_or(false));

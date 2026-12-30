@@ -48,7 +48,8 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 3, files and workspaces | Chats, new projects |
 | 3, pull requests (`S883`, `S978`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, `Create from…`, and signing in to GitHub |
 | 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, and `GitHub` are built |
-| 5, outside the window | Approving a command from a notification, the menu bar, the quick window, and dictation |
+| 5, the menu bar (`S725`, built) | The item in the menu bar and the quick window, without `Chats` and without starting the app at login |
+| 5, outside the window | Approving a command from a notification, and dictation |
 | 6, the inspector (`S184`, built) | Each step of a session with its records, what was sent for it, and the exact request |
 | 6, everything else | Cost and budgets, forks, storage, and what is new |
 
@@ -993,18 +994,23 @@ switches in the settings hold for the terminal as well. Whether the text is show
 - **It is the cog of Servo's logo**: plain when nothing works, with a dot while a session does, and with
   a number when sessions need the owner. The menu has `Needs you`, with what each session asks, then `Working`, then
   `New session`, `Quick window`, `Open Servo`, `Settings…`, and `Quit Servo`.
+- **One panel shows both**, the menu and the quick window. It comes over an app that fills the screen, has the
+  keyboard without bringing Servo to the front, and gives the keyboard back when it closes. `Escape`, a click
+  elsewhere, and the same shortcut or item again close it. What was typed into the quick window stays there.
+- **The panel holds no session of its own.** The main window, which only hides when it is closed, tells it what
+  there is and sends what it is given. The draft and the session in that window stay as they are.
 - **A shortcut that works in every app** opens a small window. The owner chooses it the first time,
   because every likely default belongs to macOS, VoiceOver, or another app.
 - **The quick window always says where a line will go**: a new session in the folder used last, or a
   session picked from the list that `Down` opens. `Return` sends and closes it, and `⌘Return`
   also opens the session. When something is in the way, such as a folder that is not trusted or no
   model, it stays open with the text and says what to do. A session that waits for an approval
-  offers `Open` there, and cannot be approved from it.
+  offers `Open` there, and cannot be approved from it. Slash commands and `!` need the window of a session, and say so.
 - **The list has the sessions that need the owner or work**, then a new session in each workspace or in
   `Chats`. The shortcut is recorded in the quick window itself, which the menu opens before there is one. A shortcut that
-  macOS uses is refused with the reason, and the settings can change it later.
+  macOS uses is refused with the reason, as is one without `⌃`, `⌥`, or `⌘`, or one that most apps use themselves, such as `⌘S`. The settings can change it later.
 - **The app stays in the menu bar** when its last window closes, so both go on working. A setting
-  changes that, and another starts it at login. Neither is on by itself.
+  takes the item out of the menu bar, and another starts the app at login, which is off by itself.
 
 ## Carrying Servo
 
@@ -1145,7 +1151,7 @@ are there at first.
 `task mac:test` checks the types, runs the unit tests of the page and the shell, and builds the page. What the app does with sessions runs against a real `servo rpc` with a scripted
 model, without a window, on Linux (`task mac:sessions`). `task mac:e2e` uses the built page in WebKit on Linux, with real clicks and keys and the same kind of Servo. It
 also measures each screen: icons and words in one line are level, buttons side by side have one shape, and nothing lies over a button. CI runs all three only when the app or the protocol changes, within the 10 minute cap.
-macOS itself (the windows, the menu bar, the Finder, a drop, notifications) is tried by hand in the real app, and the rest of how it looks is checked by eye, in the page's own scenes
+The browser, the item in the menu bar, and the quick window are used in the real app on a Mac in CI, when the shell or their own pages change. The rest of macOS (the windows, the menus, the Finder, a drop, notifications) is tried by hand in the real app, and the rest of how it looks is checked by eye, in the page's own scenes
 (`npm run dev` in `app/page`).
 
 ## Decisions

@@ -1,9 +1,11 @@
-import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Looks, SETTINGS_SOLID, rootOf } from "../model/look";
 import { type Adding, type Choice, type Control, type Group, type Listed, type Numbered, PAGES, numberIn, type PageId, type Row, found, pagesOf } from "../model/pages";
 import { linesOf, wantsSearch } from "../model/listing";
+import { KEY_HINT, type PanelHost } from "../model/quick";
 import type { Settings } from "../model/settings";
 import { useStore } from "../model/store";
+import { KeyRecorder, useRecorder } from "./KeyRecorder";
 import { useDrawn } from "./drawn";
 import { useLight } from "./App";
 import { GitHubPage } from "./GitHub";
@@ -125,6 +127,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
             </h2>
           </header>
           <div ref={body} className="sets scroll">
+            <PanelOf value={settings.host.panel ?? null}>
             {problem && (
               <div className="notice" role="alert" style={{ margin: 0 }}>
                 <span className="told"><b>{problem.message}</b>{problem.hint && <span className="hint" style={{ gridColumn: "1 / -1" }}>{problem.hint}</span>}</span>
@@ -146,6 +149,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
                 <Groups key={page.id} groups={page.groups} go={go} />
               </>
             ) : null}
+            </PanelOf>
           </div>
         </div>
       </div>
@@ -188,8 +192,28 @@ function Groups({ groups, go, none }: { groups: Group[]; go: (page: string) => v
   ));
 }
 
+/** What takes a new shortcut for the quick window. */
+const PanelOf = createContext<PanelHost | null>(null);
+
+function KeySetting({ row, at, panel }: { row: Row; at: string | undefined; panel: PanelHost }) {
+  const recorder = useRecorder(panel);
+  return (
+    <div className="srow" role="group" aria-label={row.label}>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span className="lb">{row.label}</span>
+        <span className="hp">{recorder.isOn && !recorder.why ? KEY_HINT : row.help}</span>
+        {recorder.why && <span className="hp bd" role="alert">{recorder.why}</span>}
+      </span>
+      <KeyRecorder is={recorder} name={row.label} at={at} />
+      {at && <button type="button" className="ib" aria-label={`Remove ${row.label}`} title="Remove" onClick={() => void panel.takeKey(null)}><Icon of="X" /></button>}
+    </div>
+  );
+}
+
 function Setting({ row, go }: { row: Row; go: (page: string) => void }) {
   const { act, control } = row;
+  const panel = useContext(PanelOf);
+  if (control?.is === "key") return panel && <KeySetting row={row} at={control.at} panel={panel} />;
   return (
     <div className="srow" role="group" aria-label={row.label}>
       {row.provider && <span className="tile"><Logo provider={row.provider} size={19} /></span>}
@@ -241,6 +265,7 @@ function Changer({ control, label, isFixed }: { control: Control; label: string;
           <span>{Math.round(control.at)}%</span>
         </span>
       );
+    case "key": return null;
     case "number": return <NumberField {...{ control, label, isFixed }} />;
     case "menu": return <Menu {...{ control, label, isFixed }} />;
   }

@@ -100,6 +100,25 @@ test("the list after an @ has files and agents, one heading for each, and one li
   expect(await page.run(() => [...document.querySelectorAll(".lst .lrow")].map((it) => it.classList.contains("on")).filter(Boolean).length)).toBe(1);
 });
 
+test("the menu of the item in the menu bar, and the quick window", async () => {
+  for (const query of ["quick=menu", "quick=menu&calm", "quick=quick"]) {
+    await open(query);
+    await isLevel(query);
+  }
+  await click(".qto .tx");
+  await isLevel("where a message can go");
+  await page.press("Escape");
+  await click(".keyrec");
+  await isLevel("a shortcut that is recorded");
+  await open("quick=quick&trust");
+  await click("textarea");
+  await page.type("Make it");
+  await page.press("Enter");
+  await click(".say button", "Look at it");
+  await open("settings=general");
+  await isLevel("the shortcut in the settings");
+});
+
 test("the terminals: one, two of them, what is pointed at, what is selected, and the question before one closes", async () => {
   await open("scene=files");
   await click('button[aria-label="Show the side panel"]');

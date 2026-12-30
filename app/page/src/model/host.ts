@@ -1,5 +1,6 @@
 import type { Chromium } from "./browser/views";
 import type { Look, LookChange } from "./look";
+import type { PanelHost } from "./quick";
 import type { Shells } from "./terminals";
 
 /**
@@ -61,6 +62,8 @@ export interface Host {
   settingsChanged(): void;
   /** The Chromium of the app, where it has one. */
   readonly chromium?: Chromium;
+  /** The menu bar and the panel over other apps, where there are some. */
+  readonly panel?: PanelHost;
   /** The shells of the owner, where the app runs on their computer. */
   readonly shells?: Shells;
   /** The page is ready to leave. */
