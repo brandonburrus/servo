@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Critic
 
-**Status**: Proposed at the lowest priority (P5), nothing built · **Owner**: @brandonburrus
+**Status**: Proposed at the lowest priority (P5), nothing built. The screens are in the [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4#critic), for the owner to approve · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F218`) · **Builds on**: [Subagents](subagents.md)
 
 A model rarely finds its own mistakes. One from another company makes different ones, so it is worth asking before a plan is followed or a change is pushed. Today the owner can do
@@ -26,7 +26,7 @@ Without words it looks at the last plan or answer, and the changes of the sessio
   that would get the code, and keeps the answer. With only one maker it says so and offers the session's own model.
 - **Only the owner starts it.** The definition is not in the list that the model reads, so it costs nothing until it is used.
 - **It gets** the task in the owner's words, what to look at, and the project. It doesn't get the conversation, which would bring the same assumptions along.
-- **Its answer** comes back as [every agent's result](subagents.md#results). The session's model says which points it accepts, and changes nothing until the owner says so.
+- **Its answer** comes back as [every agent's result](subagents.md#results). The session's model checks each point and asks which to fix, with those it accepts ticked. It changes nothing before the answer. For a plan or an answer it says what it would change and asks in words. With nothing found it says that in a line.
 
 The proposed text of the definition, all of it new:
 

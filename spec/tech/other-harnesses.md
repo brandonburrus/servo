@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Other harnesses
-description: "The planned support for the files of other coding agents: which project files Servo reads beside AGENTS.md, and /import, which copies a person's own setup from Claude Code, Codex, or Cursor once."
+description: "The planned support for the files of other coding agents: which project files Servo reads beside AGENTS.md, and /import, which copies a person's own setup from six other tools once."
 tags: [spec, tech, plugins, config, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
@@ -89,14 +89,14 @@ the files that match **and** that git ignores. A tracked file is never copied th
 ## `/import`
 
 ```
-/import [claude|codex|cursor]
-servo import [claude|codex|cursor] [--dry-run] [--yes]
+/import [claude|codex|cursor|copilot|opencode|pi]
+servo import [claude|codex|cursor|copilot|opencode|pi] [--dry-run] [--yes]
 ```
 
-It shows what it found, and copies what the owner leaves ticked into Servo's own files. Without a name it looks for all three. In a terminal the command opens
+It shows what it found, and copies what the owner leaves ticked into Servo's own files. Without a name it looks for all six. In a terminal the command opens
 the same screen. `--dry-run` prints the list. `--yes` takes what is ticked by default, for a script. Both are refused from a `bash` call.
 
-The screens are a [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4) that the owner has not approved yet.
+The owner approved the screens of the [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4) on 2026-12-30 and asked for Copilot, OpenCode, and Pi as well.
 
 ### What is copied
 
@@ -107,6 +107,18 @@ The screens are a [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4) that
 | Commands denied or asked about | `permissions` in `~/.claude/settings.json` | `prefix_rule` | Not yet | `permissions` in the config | Yes |
 | Commands allowed | The same | The same | Not yet | The same | **No** |
 | Skills and agents | They work already, and the screen says so | Skills do, and agents in TOML are listed as not copied | Skills do. Agents do once `S1039` is built | Nowhere | |
+
+| Kind | GitHub Copilot | OpenCode | Pi |
+|---|---|---|---|
+| Instructions | `~/.copilot/copilot-instructions.md`, and files in `~/.copilot/instructions` without `applyTo` | `~/.config/opencode/AGENTS.md` | `AGENTS.override.md`, or else `AGENTS.md` or `CLAUDE.md`, in `~/.pi/agent` |
+| MCP servers | `mcpServers` in `~/.copilot/mcp-config.json` | `mcp.servers` in `~/.config/opencode/opencode.json` or `.jsonc` | `mcpServers` in `~/.pi/agent/mcp.json` |
+| Permission rules | None: it keeps approvals for each folder, and the screen says that they are not copied | `permissions` with the action `shell` | None: Pi has no such rules |
+| Skills and agents | They work already | Not read from `~/.config/opencode` today, and listed as not copied | Skills in `~/.agents/skills` work already |
+
+- **Variables.** `{env:NAME}` of OpenCode and `$NAME` of Copilot become `${NAME}`. One with a default (`${NAME:-value}`), `{file:path}`, and a value of Pi that runs a command (`!command`) are not copied, and are listed with the reason.
+- **OpenCode's last rule that matches wins**, and in Servo a denied command always is. So a rule is copied only when no later one contradicts it. `git push *` becomes `"git push"`, and a pattern with a `*` or `?` elsewhere is listed as not copied.
+- **A server that is switched off** there (`disabled`, `enabled: false`) starts unticked.
+- **The same thing in two tools is copied once**: instructions with the same text, and servers with the same name and the same address or command. Two servers that share only the name are both listed, and one can be ticked.
 
 Not copied, and named with the reason when they are there: hooks, because each tool gives them other input; the model, because it needs a provider in Servo; themes and keys;
 logins; and memories and conversations. Memories can follow once their format is stable.
@@ -121,7 +133,7 @@ logins; and memories and conversations. Memories can follow once their format is
 - **A key never lands in the config.** A value in `env` or `headers` goes to the keychain and the config names it there. The screen says how many
   keys that is and shows none. With no keychain the server is not copied, and the screen says why. The same goes for a server with what looks like a key in its arguments or its address.
 - **`${NAME}` in a server** is filled from the environment only in a `.mcp.json` today, and `mcp.servers` would send it as it stands. `S1042` makes the owner's own config fill it in too.
-- **More files are closed to the model.** `~/.claude.json` is closed to its commands today. `~/.codex/config.toml` and `~/.cursor/mcp.json` join it, because they can hold keys too.
+- **More files are closed to the model.** `~/.claude.json` is closed to its commands today. `~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.copilot/mcp-config.json`, `~/.config/opencode/opencode.json`, and `~/.pi/agent/mcp.json` join it, because they can hold keys too.
 - **An imported server is not started by the import.** The next session does it, as for one that was added by hand. One that needs a sign-in shows `needs login`.
 - **An allowed command is copied only when Servo's rule is no wider.** A Servo rule also allows what follows the words, so `Bash(npm test)`, which allows that line alone, is listed as not copied.
 - **Too long is said.** `~/.servo/AGENTS.md` is cut at 3,500 tokens or 200 lines, like every context file. When the import would pass that, the screen says how much the model would not see.
@@ -132,12 +144,12 @@ logins; and memories and conversations. Memories can follow once their format is
 
 ### In the first setup
 
-When a folder of one of the three tools is found, the [setup](provider-setup.md#setup) gets one step before **Done**: "Bring your setup from Claude Code?" with **Choose what to bring**, which opens the screen above, and
+When a folder of one of the six tools is found, the [setup](provider-setup.md#setup) gets one step before **Done**: "Bring your setup from Claude Code?" with **Choose what to bring**, which opens the screen above, and
 **Not now**. `Esc` means not now. It is asked once. A person who has used Servo already is not asked, and finds `/import` in `/help`. What was chosen is written with the rest of the setup, in one go.
 
 ## Later
 
-GitHub Copilot, OpenCode, Pi, and Kilo as sources, in this order. Each has a global `AGENTS.md` or a file like it, and a list of MCP servers. `.vscode/mcp.json` and `.codex/config.toml` of a project
+Kilo as a source. `.vscode/mcp.json` and `.codex/config.toml` of a project
 could join the project's servers.
 
 ## Left out
@@ -157,4 +169,5 @@ could join the project's servers.
 | Overrides | Root, nested, with and without `AGENTS.md` beside it |
 | Worktrees | Untrusted, a tracked file that matches, a symlink, an existing file, over the limit, a fork and an agent |
 | Import | A key in `env`, no keychain, each rule form, a name that Servo has, a broken file, twice, twice with the owner's changes, left with `Esc` at each step |
-| Setup | None of the tools there, one, all three, asked only once |
+| Sources | Each of the six alone and all together, the same text and server in two, each form of a variable, a contradicted OpenCode rule |
+| Setup | None of the tools there, one, all six, asked only once |

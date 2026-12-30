@@ -24,16 +24,33 @@ instead, with a first message that says what matters for the next step, and the 
 ## The command
 
 ```
-/handoff [what the next session should do]
+/handoff [@agent | /workflow] [what comes next]
 ```
 
 1. Servo asks the session's own model to write the message. The [activity line](../DESIGN.md) says `Writing the handoff`, and `Esc` stops it with nothing changed.
-2. A new session opens in the same folder or worktree, on the same model, effort, and permission mode. Its prompt field holds the message, and one line above it says where it came from.
-3. The owner edits it and presses `Enter`. Until then nothing is sent, and a session that was left without sending is [not kept](detached-sessions.md).
+2. The prompt field holds the message. One line above it says where it came from, and one says [who gets it](#who-gets-it): a new session on the same model, unless the owner chooses otherwise.
+3. The owner edits it and presses `Enter`. Until then nothing is sent and no session, agent, or workflow is started. `Esc` goes back and drops the message.
 
-Without words, the message is about what is left to do. The screens are in the [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4).
+Without words, the message is about what is left to do.
 
-- **The earlier session stays** as after `/new`: it is saved, it is in `/sessions`, and what runs in it goes on there. A line names jobs and agents that stay behind, because the new session can't see them.
+### Who gets it
+
+`Tab` opens a list. Naming an agent or a workflow in the command chooses it from the start, and the owner still reads the message first.
+
+| Choice | What happens |
+|---|---|
+| A new session | The owner carries on there, in the same folder or worktree and permission mode, on this session's model and effort or on another of the models that `/model` offers. `←` and `→` change the effort |
+| An [agent](subagents.md) | The message is its task, as with `/agents start`. The owner stays in this session, and the report comes back here. The model and effort of the definition can be changed for this one |
+| A [workflow](workflows.md) | The message fills its one required text input, or the one the owner picks. The usual form asks for the others. It runs from this session |
+
+- **A workflow with no text input** is in the list and can't be chosen, with the reason.
+- **Nothing is remembered.** Each handoff begins with a new session on the same model.
+- **The model that writes the message is told who gets it**, by one line that is new text for it: `It goes to: {a new session | the agent <name>, <its description> | the workflow <name>, <its description>}.` Choosing somebody else afterwards does not write it anew.
+
+### Around it
+ The screens are in the [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4).
+
+- **With a new session, the earlier one stays** as after `/new`: it is saved, it is in `/sessions`, and what runs in it goes on there. A line names jobs and agents that stay behind, because the new session can't see them.
 - **What doesn't come along**: approvals given for the session, its goal, its budget's use, its pins, and its attachments. Limits of the config apply afresh.
 - **Refused** while a turn runs, in a session with no finished turn, and from an agent. A message that is already in the prompt field stays in the earlier session.
 - **`/sessions` and `/inspect` show the link** in both directions. `session.created` gets an optional `handed_off_from`, and the earlier log is not changed.
@@ -47,9 +64,10 @@ have to read all of it anew. It counts in `/cost` as `Handoff`, and in the sessi
 The proposed text for the model, all of it new:
 
 ```text
-The user is moving to a new session that knows nothing about this one. Write the first
-message for it, as the user would write it.
+The user is handing work to someone who knows nothing about this session. Write the
+message for them, as the user would write it.
 
+It goes to: {a new session, or the agent or workflow with its description}
 Next: {what the user typed, or "whatever is still left to do here"}
 
 Say what the goal is, what is done, what was decided and why, and what failed and should not
@@ -78,4 +96,4 @@ The new session's model reads what the owner sends as a user message, and is tol
 
 ## Tests
 
-With and without words; stopped while writing; a failed and a cut off reply; left without sending; jobs and an agent that still run; a worktree; a secret in the conversation; the link in both sessions; the draft over `servo rpc`.
+With and without words; stopped while writing; a failed and a cut off reply; left without sending; jobs and an agent that still run; a worktree; another model and effort; an agent and a workflow, named in the command and chosen in the list; a workflow without a text input; a secret in the conversation; the link in both sessions; the draft over `servo rpc`.
