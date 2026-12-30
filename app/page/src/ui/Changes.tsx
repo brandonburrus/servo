@@ -13,7 +13,7 @@ import { Icon, Ui } from "./icons";
 import { FindInText } from "./FindInFile";
 import { Lines } from "./Lines";
 import { PickedBar } from "./PickedBar";
-import { Notes, askToFix } from "./PullParts";
+import { AskToFix, Notes, askAbout } from "./PullParts";
 import { IN_IT, type Mark, Tree, useAbove, useTree } from "./Tree";
 
 export const MARKS: Record<Servo.ChangeStatus, Mark> = {
@@ -157,7 +157,7 @@ function File({ at, isWide, hasTree, pull }: { pull: Servo.Pull | null; at: Conv
       if (line !== null) places.set(line, [...(places.get(line) ?? []), one]);
     }
     const { number, url } = pull.summary;
-    return new Map([...places].map(([line, some]) => [line, <Notes threads={some} me={at.me} url={url} fix={(it) => askToFix(at, number, [it])} />]));
+    return new Map([...places].map(([line, some]) => [line, <Notes threads={some} me={at.me} url={url} fix={(it) => <AskToFix at={at} ask={askAbout(number, [it])} isPlain />} />]));
   }, [diff, pull, file?.path]);
   if (!file) return null;
   const shown = lines ?? (last.current?.path === file.path ? last.current.lines : null);
