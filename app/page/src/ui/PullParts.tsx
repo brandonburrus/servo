@@ -2,10 +2,11 @@ import type * as Servo from "servo-protocol";
 import { type ReactNode, useContext, useMemo } from "react";
 import type { Remark } from "../model/attach";
 import { colored } from "../model/colors";
-import type { Conversation } from "../model/conversation";
+import type { Conversation, ToFix } from "../model/conversation";
 import { languageOf } from "../model/diff";
 import { type PullMark, type Thread, type Tone, codeOf, countOf, isOpen, lookOf, named } from "../model/pulls";
 import { spelled } from "../model/seen";
+import { useStore } from "../model/store";
 import { ago } from "../model/words";
 import { FileIcon } from "./FileIcon";
 import { Icon, Ui } from "./icons";
@@ -67,11 +68,16 @@ export const remarkOf = (pull: number, { place, first, replies }: Thread): Remar
   text: [first.text.text, ...replies.map((it) => `${it.author ?? "Somebody"} answered: ${it.text.text}`)].join("\n\n"),
 });
 
-export function askToFix(at: Conversation, pull: number, threads: Thread[]) {
-  at.asksToFix(
-    threads.length === 1 ? `Fix what was said in the review of #${pull}:` : `Fix what was said in the review of #${pull}, each of these:`,
-    threads.map((it) => remarkOf(pull, it)),
-  );
+/** The request about what reviewers wrote. */
+export const askAbout = (pull: number, threads: Thread[]): ToFix => ({
+  words: threads.length === 1 ? `Fix what was said in the review of #${pull}:` : `Fix what was said in the review of #${pull}, each of these:`,
+  remarks: threads.map((it) => remarkOf(pull, it)),
+});
+
+/** Sends the request right away, once until Servo is done with it. */
+export function AskToFix({ at, ask, isPlain = false, name = "Ask to fix" }: { at: Conversation; ask: ToFix; isPlain?: boolean; name?: string }) {
+  const isAsked = useStore(at).hasAsked(ask);
+  return <button type="button" className={isPlain ? "tx tink" : "ch sml"} disabled={isAsked} onClick={() => at.asksToFix(ask)}>{isAsked ? "Asked" : name}</button>;
 }
 
 const lines = ({ start, end }: Servo.CommentPlace) => {
@@ -80,7 +86,7 @@ const lines = ({ start, end }: Servo.CommentPlace) => {
 };
 
 /** One comment on code with the lines it is about, and its replies. */
-export function ThreadCard({ thread, me, url, go, fix }: { thread: Thread; me: string | null; url: string; go?: (() => void) | undefined; fix?: (() => void) | undefined }) {
+export function ThreadCard({ thread, me, url, go, fix }: { thread: Thread; me: string | null; url: string; go?: (() => void) | undefined; fix?: ReactNode }) {
   const { place, first, replies } = thread;
   const code = useMemo(() => codeOf(place), [place]);
   const words = useMemo(() => colored(code.map((it) => it.text).join("\n"), languageOf(place.path)), [code, place.path]);
@@ -91,7 +97,7 @@ export function ThreadCard({ thread, me, url, go, fix }: { thread: Thread; me: s
         <button type="button" className="rvn" disabled={!go} onClick={go} title={go ? "Show in Files changed" : place.path}>
           <FileIcon path={place.path} size={15} /><span className="cut">{spelled(place.path.split("/").at(-1)!)}</span><span className="sm2">{says}</span>
         </button>
-        {fix && isOpen(thread) && <button type="button" className="tx tink" onClick={fix}>Ask to fix</button>}
+        {isOpen(thread) && fix}
       </div>
       {code.length > 0 && (
         <div className="rvc">
@@ -112,7 +118,7 @@ export function ThreadCard({ thread, me, url, go, fix }: { thread: Thread; me: s
 }
 
 /** The comments that stand under a line of the code. */
-export function Notes({ threads, me, url, fix }: { threads: Thread[]; me: string | null; url: string; fix?: ((it: Thread) => void) | undefined }) {
+export function Notes({ threads, me, url, fix }: { threads: Thread[]; me: string | null; url: string; fix?: ((it: Thread) => ReactNode) | undefined }) {
   return threads.map((it) => (
     <div key={it.id} className="rnote" role="note" aria-label={`Comment by ${nameOf(it.first.author, me)}`}>
       <Face who={it.first.author} />
@@ -121,7 +127,7 @@ export function Notes({ threads, me, url, fix }: { threads: Thread[]; me: string
         <Said text={it.first.text.text} isCut={!!it.first.text.cut} url={url} />
         {it.replies.map((one, n) => <div key={n} className="rpl"><b>{nameOf(one.author, me)}</b><When at={one.at} /><Said text={one.text.text} isCut={!!one.text.cut} url={url} /></div>)}
       </div>
-      {fix && <button type="button" className="tx tink" onClick={() => fix(it)}>Ask to fix</button>}
+      {fix?.(it)}
     </div>
   ));
 }
