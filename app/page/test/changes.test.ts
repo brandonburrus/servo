@@ -173,6 +173,8 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
     const { need } = it.stage as { need: Servo.NeedTrust };
     it.again({ trust: { accept: true, digest: need.digest } });
     await until("the turn ends", () => linesOf(it).at(-1) === "end: completed", 15_000);
+    // The end is shown a moment before the session is idle, and Servo refuses `/undo` until then.
+    await until("the session is idle", () => !it.isWorking);
   };
 
   test("shows what it changed, opens the panel by itself, and puts it back", () =>

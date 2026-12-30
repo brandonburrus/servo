@@ -21,6 +21,8 @@ export interface Own {
   closed: string[];
   /** How the sidebar is grouped, ordered, and filtered. */
   view?: Partial<View>;
+  /** The folder that the last new project went into. */
+  projects?: string;
 }
 
 export const ownLists = (own: Own, row: Servo.SessionRow) =>
@@ -460,6 +462,11 @@ export class Desk extends Store implements Listener {
     const { root } = await this.server.ask("folders.open", { path: folder });
     if (!this.own.roots.includes(root)) this.owns({ roots: [...this.own.roots, root] });
     return root;
+  }
+
+  /** The next new project goes into the same folder. */
+  keepsProjectsIn(folder: string) {
+    this.owns({ projects: folder });
   }
 
   /** Take a workspace out of the sidebar. Nothing of it is deleted. */

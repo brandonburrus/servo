@@ -59,6 +59,7 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
         .build()?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&item("new", "New Session", Some("Cmd+N"))?)
+        .item(&item("project", "New Project…", Some("Cmd+Shift+N"))?)
         .item(&item("folder", "Open Folder…", Some("Cmd+O"))?)
         .separator()
         .item(&item("search", "Search…", Some("Cmd+K"))?)

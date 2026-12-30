@@ -1,13 +1,10 @@
 import type * as Servo from "servo-protocol";
-import { type Look, type LookChange, OWN_FONT, SIZES, SYSTEM_FONTS, faceOf, solidOf } from "./look";
-import { type Json, type Rule, type RuleKind, Settings } from "./settings";
+import { type Look, type LookChange, OWN_FONT, POINTS, SYSTEM_FONTS, faceOf, solidOf } from "./look";
+import { type Listing, choicesOf, usable } from "./listing";
+import { type Rule, type RuleKind, Settings } from "./settings";
 import { MODES, cost, effortName } from "./words";
 
-export interface Choice {
-  id: string;
-  name: string;
-  /** What stands over it, for the first of a group. */
-  head?: string | undefined;
+export interface Choice extends Listing {
   provider?: string;
   face?: string;
 }
@@ -20,7 +17,22 @@ export interface Listed {
 export type Control =
   | { is: "switch"; on: boolean; set: (on: boolean) => void }
   | Listed
+  | Numbered
   | { is: "range"; at: number; from: number; to: number; set: (value: number) => void };
+/** A number that is typed. */
+export interface Numbered {
+  is: "number";
+  at: number | null;
+  /** What stands before or after it. */
+  unit?: "$" | "pt";
+  /** What an empty field means. Without it there is always a number. */
+  none?: string;
+  from: number;
+  to?: number;
+  /** What the arrow keys and the buttons add. */
+  step: number;
+  set: (value: number | null) => void;
+}
 export interface Row {
   id: string;
   label: string;
@@ -73,6 +85,7 @@ const ABOUT: Record<RuleKind, string | undefined> = {
   commands: undefined, read: "Reading files", write: "Changing files",
 };
 const NONE = "none";
+const RANGES = { size: { from: 11, to: 24 }, codeSize: { from: 9, to: 20 } } as const;
 
 const choices = (names: Record<string, string>): Choice[] =>
   Object.entries(names).map(([id, name]) => ({ id, name }));
@@ -82,7 +95,14 @@ export function amount(value: number): string {
   if (value >= 1e6) return `${Number((value / 1e6).toFixed(2))} million`;
   return value.toLocaleString("en-US");
 }
-const dollars = (value: number) => (Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`);
+
+/** The number that `text` writes, such as `$25`, `1,500` or `2.5m`, or `null` for none. */
+export function numberIn(text: string): number | null {
+  const bare = text.toLowerCase().replace(/[$,\s_]|pt$|px$/g, "");
+  const [, digits, by] = /^(\d+\.?\d*|\.\d+)(k|m|million)?$/.exec(bare) ?? [];
+  if (!digits) return null;
+  return Number((Number(digits) * (by === "k" ? 1e3 : by ? 1e6 : 1)).toFixed(4));
+}
 
 /** What was spent from `from` on, a day as `YYYY-MM-DD`, in the units of `cost`, and whether a price is missing. */
 export function spent(rows: Servo.UsageRow[], from: string): { cost: number; isPartial: boolean } {
@@ -127,12 +147,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     return found?.display_name ?? (id.join("/") || model);
   };
   const models = (at: string, first?: Choice): Choice[] => {
-    const all = known.flatMap((one) =>
-      one.models.filter((model) => (model.featured && !model.unusable) || `${one.name}/${model.id}` === at)
-        .map((model, n) => ({
-          id: `${one.name}/${model.id}`, name: model.display_name ?? model.id, provider: one.name,
-          head: n ? undefined : it.called(one.name),
-        })));
+    const all = choicesOf(known, at, (one) => it.called(one.name));
     // One that no provider lists is still what is set.
     const other = at && at !== first?.id && !all.some((one) => one.id === at)
       ? [{ id: at, name: nameOf(at), provider: at.split("/")[0]! }] : [];
@@ -164,9 +179,9 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     ].filter(Boolean).join(". ");
     const row = { ...own, ...kept("model.permissions", "Checked by", help) };
     if (!it.reviewers.length || own.control?.is !== "menu") return row;
-    const names = it.reviewers.map((one, n): Choice => ({
+    const names = it.reviewers.map((one): Choice => ({
       id: one.model, name: titleOf(one), provider: one.model.split("/")[0]!,
-      head: it.reviewers[n - 1]?.provider === one.provider ? undefined : one.provider,
+      group: one.provider,
     }));
     const other = at && !now ? [{ id: String(at), name: nameOf(String(at)), provider: String(at).split("/")[0]! }] : [];
     return { ...row, control: { ...own.control, choices: [own.control.choices[0]!, ...other, ...names] } };
@@ -231,31 +246,30 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
       control: {
         is: "menu", at, set: (id) => prefer({ [name]: id === own ? null : id }),
         choices: [
-          { id: own, name: own, head: "Comes with Servo", face: faceOf(own, kind) },
-          ...all.map((one, n) => ({ id: one, name: one, head: n ? undefined : "On this Mac", face: faceOf(one, kind) })),
+          { id: own, name: own, group: "Comes with Servo", face: faceOf(own, kind) },
+          ...all.map((one) => ({ id: one, name: one, group: "On this Mac", face: faceOf(one, kind) })),
         ],
       },
     };
   };
-  const size = (name: "size" | "codeSize", label: string): Row => ({
-    id: name, label,
+  const size = (name: "size" | "codeSize", label: string, help?: string): Row => ({
+    id: name, label, help,
     control: {
-      is: "segments", at: String(look[name] ?? 1),
-      choices: Object.entries(SIZES).map(([title, by]) => ({ id: String(by), name: title })),
-      set: (id) => prefer({ [name]: id === "1" ? null : Number(id) }),
+      is: "number", unit: "pt", ...RANGES[name], step: 1, at: Number(((look[name] ?? 1) * POINTS[name]).toFixed(1)),
+      set: (points) => prefer({ [name]: points === null || points === POINTS[name] ? null : points / POINTS[name] }),
     },
   });
   const appearance: Group[] = [
     {
       name: "Fonts", isSample: true, rows: [
         font("text", "font", "Text"), size("size", "Text size"),
-        font("code", "mono", "Code", "Lists fixed-width fonts only"), size("codeSize", "Code size"),
+        font("code", "mono", "Code", "Lists fixed-width fonts only"), size("codeSize", "Code size", "In files, changes and commands"),
       ],
     },
     {
       name: "Window", rows: [{
-        id: "solid", label: "Background", help: "How solid the window is. The desktop shows through a little",
-        control: { is: "range", at: solidOf(look), from: 30, to: 100, set: (solid) => prefer({ solid }) },
+        id: "solid", label: "Background", help: "How solid the windows are. At 0 the desktop shows through",
+        control: { is: "range", at: solidOf(look), from: 0, to: 100, set: (solid) => prefer({ solid }) },
       }],
     },
     {
@@ -330,7 +344,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
       ...(it.providers ?? []).map((one): Row => {
         const offers = known.find((each) => each.name === one.name);
         const state = stateOf(one, offers);
-        const count = offers?.models.length ?? 0;
+        const count = offers ? usable(offers).length : 0;
         // The address says something only where it is not the provider's own.
         const at = one.preset && !/localhost|127\.0\.0\.1/.test(one.base_url ?? "") ? undefined : hostOf(one.base_url);
         return {
@@ -428,18 +442,13 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
       help: all?.isPartial ? "Without models whose price isn’t known" : undefined,
     };
   };
-  const limit = (key: string, label: string, steps: number[], say: (value: number) => string, help?: string): Row => {
-    const at = it.value(key) as Json as number | undefined;
-    const all = at !== undefined && !steps.includes(at) ? [...steps, at].sort((a, b) => a - b) : steps;
-    return {
-      ...kept(key, label, help),
-      control: {
-        is: "menu", at: at === undefined ? NONE : String(at),
-        choices: [{ id: NONE, name: "No limit" }, ...all.map((one) => ({ id: String(one), name: say(one) }))],
-        set: (id) => it.set(key, id === NONE ? null : Number(id)),
-      },
-    };
-  };
+  const limit = (key: string, label: string, step: number, help?: string): Row => ({
+    ...kept(key, label, help),
+    control: {
+      is: "number", at: (it.value(key) as number | undefined) ?? null, none: "No limit", from: 0, step,
+      ...(key.endsWith(".cost") ? { unit: "$" as const } : {}), set: (value) => it.set(key, value),
+    },
+  });
   const budgets: Group[] = [
     {
       name: "Spent", rows: [
@@ -448,10 +457,10 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     },
     {
       name: "Stop a session at", rows: [
-        limit("budgeting.limits.cost", "Cost", [5, 10, 25, 50], dollars, "Its agents count too"),
-        limit("budgeting.limits.tokens", "Tokens", [1e6, 2e6, 1e7], amount),
-        limit("budgeting.limits.requests", "Requests to the model", [100, 200, 500], amount),
-        limit("budgeting.limits.turns", "Turns", [10, 50, 100], amount),
+        limit("budgeting.limits.cost", "Cost", 5, "Its agents count too"),
+        limit("budgeting.limits.tokens", "Tokens", 1e6),
+        limit("budgeting.limits.requests", "Requests to the model", 50),
+        limit("budgeting.limits.turns", "Turns", 10),
       ],
     },
     {

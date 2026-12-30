@@ -10,6 +10,10 @@
 @font-face{font-family:"JetBrains Mono";font-weight:600;src:url(/fonts/JetBrainsMono-SemiBold.ttf)}
 @font-face{font-family:"JetBrains Mono";font-weight:600;font-style:italic;src:url(/fonts/JetBrainsMono-SemiBoldItalic.ttf)}
 
+/* Corners have one center: the outer radius is the inner one and the gap between them. macOS rounds a window
+   without a toolbar by 16. The panels are 8 inside it, and what fills them another 8. */
+:root{--win:16px;--corner:calc(var(--win) - 8px);--inner:max(4px,calc(var(--corner) - 8px))}
+
 /* What the canvas leaves open. Both are read by the page, so they change in one place. */
 :root{--row:30px;--think:16px;--think-line:26px}
 .wsh,.wfo,.wsn{height:var(--row)}
@@ -74,7 +78,7 @@ header>.narrow{display:none!important}
 .md :is(td,th).center{text-align:center}.md caption{padding:6px;color:var(--dim)}
 .fnotes{display:flex;flex-direction:column;gap:4px;margin-top:18px;padding-top:12px;border-top:1px solid var(--hair);font-size:.84em;line-height:1.55;color:var(--dim)}.fnotes .mdin2{flex:0 1 auto}
 /* The settings are a window of their own, which macOS draws the edge of. */
-.setw.whole{position:absolute;inset:0;display:flex;animation:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
+.setw.whole{position:absolute;inset:0;display:flex;background:none;animation:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
 .setw .row.pg:hover:not(.on){background:var(--hov)}
 .sets{flex:1;min-height:0;overflow:auto;padding:4px 26px 26px;display:flex;flex-direction:column;gap:22px}
 .sets h3{margin:0 14px;font-size:13px;font-weight:600}
@@ -86,8 +90,8 @@ header>.narrow{display:none!important}
 .srow :is(.sw2,.sg,.ch,input):disabled{opacity:.5}
 .setw .srow .ch.lt{display:flex;align-items:center;gap:6px;max-width:260px}
 .setw .srow .ib{margin-right:-6px;color:var(--dim)}.setw .srow .ib:hover{color:var(--ink)}
-.fmenu{position:fixed;border-radius:14px;box-sizing:border-box}
-.fmenu .opts{border-radius:14px}
+.fmenu{position:fixed;border-radius:16px;box-sizing:border-box}
+.fmenu .opts{border-radius:16px}
 .setw .srow .fld{font-variant-ligatures:none;flex:0 1 240px;width:auto!important}
 .srow.adds{flex-wrap:wrap;gap:8px}.srow.adds .fld{flex:1 1 160px}
 .sets .none{margin:40px auto;color:var(--dim)}
@@ -137,3 +141,33 @@ span.tx.why:hover{background:none}
 .drophere[data-on]{visibility:visible;opacity:1;transition:opacity calc(var(--t)*90ms) linear}
 /* The window itself never scrolls, also not to bring what gets the keyboard into view: the shut panel stands beside it. */
 .sv,.win>.in{overflow:clip!important}
+/* The themes, each as a small window in its own colors. */
+.themes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:14px!important}
+.theme{display:flex;flex-direction:column;align-items:center;gap:9px;border-radius:12px;font-size:13px;line-height:18px;color:var(--dim)}
+.shot1{position:relative;width:100%;height:112px;border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px var(--hair)}.theme:hover .shot1{box-shadow:0 0 0 1px var(--fill2)}
+.theme.on{color:var(--ink);font-weight:600}.theme.on .shot1{box-shadow:0 0 0 2px var(--base2),0 0 0 4px var(--accent)}
+.shot1 .half2{position:absolute;inset:0;clip-path:polygon(0 0,58% 0,42% 100%,0 100%)}
+.sv.tiny{position:absolute;inset:0;height:112px;min-height:0;display:flex;--ba:1;background:var(--base)}
+.tiny i{display:block;border-radius:50%;flex:none}.tiny b{display:block;height:4px;border-radius:2px;background:var(--ink);opacity:.34}
+.tside{height:102px;width:31%;margin:5px 0 5px 5px;padding:7px 6px;box-sizing:border-box;border-radius:5px;background:var(--g1);box-shadow:inset 0 0 0 .5px var(--rim);display:flex;flex-direction:column;gap:3px}
+.tl3{display:flex;gap:2.5px;margin-bottom:5px}.tl3 i{width:4px;height:4px;background:#ff5f57}.tl3 i:nth-child(2){background:#febc2e}.tl3 i:nth-child(3){background:#28c840}
+.trow{display:flex;align-items:center;gap:4px;height:11px;padding:0 4px;border-radius:4px}.trow.on{background:var(--fill)}.trow i{width:4px;height:4px}.trow b{height:3px}
+.tmain{flex:1;min-width:0;box-sizing:border-box;height:112px;padding:12px 12px 8px;display:flex;flex-direction:column;gap:6px}.tiny .tme{align-self:flex-end;flex:none;width:46%;height:13px;border-radius:6.5px;background:var(--msg);opacity:1;margin-bottom:3px}
+.tfield{margin-top:auto;flex:none;height:17px;border-radius:8.5px;display:flex;align-items:center;justify-content:space-between;padding:0 3px 0 8px;background:var(--g1);box-shadow:inset 0 0 0 .5px var(--rim)}.tfield b{width:38%;opacity:.2}.tfield i{width:11px;height:11px;background:var(--accent)}
+/* Long menus */
+.mfind{display:flex;align-items:center;gap:7px;height:30px;margin:8px 8px 0;padding:0 10px;border-radius:10px}.mfind svg{color:var(--dim);flex:none}
+.mfind input{flex:1;min-width:0;width:100%;border:0;outline:0;background:none;color:inherit;font:inherit;font-size:13px}
+.mfind+.opts{max-height:min(60vh,476px,calc(var(--room) - 38px))}.opt.more1{color:var(--dim)}
+/* Numbers and the slider */
+.numb{display:flex;align-items:center;gap:6px}.numb label{display:flex;align-items:center;gap:3px;height:28px;width:112px;padding:0 10px;box-sizing:border-box;border-radius:8px;cursor:text}
+.numb label:focus-within{box-shadow:0 0 0 2px var(--accent)}.numb .wrong,.numb .wrong:focus-within{box-shadow:0 0 0 2px var(--bad)}.numb i{font-style:normal;color:var(--dim)}
+.numb input{flex:1;min-width:0;width:100%;border:0;outline:0;background:none;color:inherit;font:inherit;font-size:13px;text-align:right;font-variant-numeric:tabular-nums}.numb input::placeholder{color:var(--dim)}
+.numb:has(.steps2) label{width:72px}.steps2{display:flex;flex-direction:column;width:20px;height:28px;border-radius:8px;overflow:hidden}
+.steps2 button{flex:1;display:flex;align-items:center;justify-content:center}.steps2 button:hover{background:var(--hov)}.steps2 button:disabled{opacity:.35}
+.slide{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}.slide>span{width:36px;text-align:right}
+.slide input{-webkit-appearance:none;appearance:none;width:190px;height:20px;margin:0;background:none}
+.slide input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--accent) calc(10px + (100% - 20px)*var(--at)),var(--fill2) 0)}
+.slide input::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-8px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.slide input:focus-visible{outline:none}.slide input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 3px var(--accent)}
+/* The sample of the fonts */
+.codes{margin-top:10px;padding:8px 0;border-radius:12px;background:var(--sheet);box-shadow:inset 0 0 0 1px var(--hair);overflow:hidden}.fsm .codes .ln{margin:0;white-space:pre;cursor:default}
