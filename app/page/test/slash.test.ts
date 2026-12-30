@@ -56,6 +56,32 @@ describe.skipIf(!SERVO)("a command with the real Servo", { timeout: 60_000 }, ()
       expect(it.draft).toBe("");
     }));
 
+  test("opens a session for a purpose, which has a command that no other session has", () =>
+    inWorld([{ text: "First." }, { run: ["reflect show a"] }, { text: "I read it." }], async (world) => {
+      const line = { line: "Use pnpm here, never npm", folder: null, instead_of: null };
+      const waits = [{ id: "a", session: "ses_gone", at: 1_798_000_000, does: { line }, rank: 0 }];
+      const folder = join(world.home, ".servo/plugins/reflection");
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "suggestions.json"), JSON.stringify({ projects: { [world.project]: waits } }));
+      const { it, place } = await begin(world);
+      say(it, "Hello");
+      await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
+      say(it, "/reflect");
+      it.slash.act(await sheet(it, "page"), "review", ["suggestion:a"]);
+      await until("the review is shown", () => place.conversation !== it);
+      const review = place.conversation!;
+      const said = await sheet(review, "text");
+      expect([said.title, said.text]).toEqual(["Reflect", expect.stringContaining("Use pnpm here, never npm")]);
+      review.slash.close(said);
+      expect(it.slash.sheets).toEqual([]);
+      say(review, "Is it so?");
+      await until("the turn ends", () => linesOf(review).at(-1) === "end: completed");
+      const [first, second, third] = world.requests();
+      expect(first).not.toContain("reflect revise");
+      expect(second).toContain("reflect revise a");
+      expect(third).toContain("Use pnpm here, never npm");
+    }));
+
   test("shows a page whose rows can be read, and asks on it", () =>
     inWorld([], async (world) => {
       const { it } = await begin(world);

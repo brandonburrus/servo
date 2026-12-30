@@ -190,7 +190,7 @@ pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord
 pub use session::{
     AnswerCheck, BackupSummarizer, BlobStore, HeldRun, Identity, Ids, LastReply, ModelChoice,
     OffersAsked, Providers, RefreshedPermissions, ResumeFindings, SCHEMA_VERSION, Session,
-    SessionRefresh, SessionRefresher, SessionSettings, Turn, recorded_read_only,
+    SessionRefresh, SessionRefresher, SessionSettings, Turn, recorded_purpose, recorded_read_only,
 };
 pub use shell::{
     BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,

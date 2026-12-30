@@ -5,10 +5,11 @@ order: 38
 ---
 
 `/reflect` shows what [reflection](/reference/built-in-plugins/reflection/) made of the sessions it read in this
-project, and lets you decide on its suggestions. It asks no model and sends nothing. Reflection is experimental, and off by default.
+project, and lets you decide on its suggestions. The page asks no model and sends nothing. Reflection is experimental, and off by default.
 
 ```text
 /reflect
+/reflect review
 /reflect setup
 ```
 
@@ -34,6 +35,7 @@ today. When less was read than there is, an empty page says why, such as a daily
 | Key | Action |
 |---|---|
 | `Enter` | Accept a suggestion and change the files, once the end of its details was on screen |
+| `r` | [Review](#review) a suggestion together with Servo |
 | `e` | Edit the line or the command of a suggestion |
 | `d` | Decline a suggestion. Reflection doesn't make it again |
 | `u` | Undo the change to a memory, which reflection doesn't make again, or take a declined suggestion back |
@@ -42,6 +44,19 @@ today. When less was read than there is, an empty page says why, such as a daily
 | `/` | Search |
 | `Ctrl+K` | List everything that can be done |
 | `Esc` | Close the page |
+
+## Review
+
+`r` on a suggestion opens a session to talk it over, and `/reflect review` opens one for the first suggestion in
+the list. Servo shows the change and what led to it, and asks no model before you write. When a review of the project is open
+already, Servo goes there. With nothing to decide, it says so.
+
+The session uses your usual model. It can't write to your project where the
+[sandbox](/docs/use/permissions/) can enforce that. On other systems your permissions apply as in every session.
+
+Only this session has the [`reflect` command](/reference/built-in-plugins/reflection/#the-reflect-command), with which
+the model rewords a suggestion or notes why you don't want it. You decide in `/reflect`, which shows a reworded
+suggestion with `Written by the model in a review` and what it said before.
 
 ## Setup
 

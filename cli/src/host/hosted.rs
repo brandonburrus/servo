@@ -74,13 +74,14 @@ impl Hosted {
         Arc::clone(&self.updates)
     }
 
-    /// Open `session`, which works in `dir` if that is known, and remember it as one of this
-    /// terminal's.
+    /// Open `session`, which works in `dir` if that is known and is for `purpose`, and
+    /// remember it as one of this terminal's.
     async fn reached(
         &self,
         session: Asked,
         dir: Option<&Path>,
         effort: Option<ReasoningEffort>,
+        purpose: Purpose,
     ) -> Result<Opened> {
         let asked = self.manager.first();
         let first = asked.is_some();
@@ -89,6 +90,8 @@ impl Hosted {
             permissions: asked.permissions.mode,
             effort,
             read_only: asked.read_only,
+            purpose: purpose.of,
+            read_only_if_held: purpose.read_only,
             name: asked.name,
             base: asked.base,
             agent: asked.agent,
@@ -147,6 +150,14 @@ impl Hosted {
     }
 }
 
+/// What a plugin opens a session for.
+#[derive(Default)]
+struct Purpose {
+    of: Option<String>,
+    /// Whether it only reads where that can be enforced.
+    read_only: bool,
+}
+
 #[async_trait]
 impl Sessions for Hosted {
     /// Of `opts.open` only the effort is sent: a terminal opens sessions as a person's, which
@@ -159,7 +170,12 @@ impl Sessions for Hosted {
             worktree: opts.worktree,
             unsaved: opts.unsaved,
         };
-        self.reached(new, dir.as_deref(), opts.open.effort).await
+        let purpose = Purpose {
+            of: opts.purpose,
+            read_only: opts.read_only,
+        };
+        self.reached(new, dir.as_deref(), opts.open.effort, purpose)
+            .await
     }
 
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
@@ -189,7 +205,7 @@ impl Sessions for Hosted {
         let model = opts.model;
         let stored = Asked::Stored { id, model };
         let mut opened = self
-            .reached(stored, dir.as_deref(), opts.open.effort)
+            .reached(stored, dir.as_deref(), opts.open.effort, Purpose::default())
             .await?;
         opened.warnings.splice(0..0, skipped);
         Ok(opened.with_agent(agent))

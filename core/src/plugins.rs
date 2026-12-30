@@ -621,15 +621,31 @@ impl PluginSet {
     /// An owner-only command is absent when no person is attached to answer its
     /// questions: a surface without an owner can neither run it nor wait on it. One that is
     /// only for a run of an `automation` is absent anywhere else, and one that cannot be
-    /// used now is absent too.
+    /// used now is absent too. One for a session of a [purpose](servo_agent_sdk::Command::purpose)
+    /// is never here: [`index_of`](Self::index_of) has those a session hosts.
     #[must_use]
     pub fn index_for(&self, owner: bool, automation: bool) -> Vec<IndexEntry> {
+        self.index_where(|registered| {
+            (owner || !registered.requires_owner())
+                && (automation || !registered.automation_only())
+                && registered.command().purpose().is_none()
+        })
+    }
+
+    /// The command index of a session that has the commands `hosted`.
+    #[must_use]
+    pub fn index_of(&self, owner: bool, hosted: &[String]) -> Vec<IndexEntry> {
+        let mut index = self.index_where(|registered| owner || !registered.requires_owner());
+        index.retain(|entry| hosted.contains(&entry.name));
+        index
+    }
+
+    fn index_where(&self, has: impl Fn(&RegisteredCommand) -> bool) -> Vec<IndexEntry> {
         let mut entries: Vec<(i32, IndexEntry)> = self
             .contributions
             .commands()
             .iter()
-            .filter(|registered| owner || !registered.requires_owner())
-            .filter(|registered| automation || !registered.automation_only())
+            .filter(|registered| has(registered))
             .filter(|registered| !registered.spec().unlisted && registered.available())
             .map(|registered| {
                 let spec = registered.spec();

@@ -1038,6 +1038,8 @@ impl Shared {
                 let mut opts = CreateOpts::none();
                 opts.cwd = new.cwd;
                 opts.worktree = new.worktree;
+                opts.purpose = new.purpose;
+                opts.read_only = new.read_only;
                 sessions.create(opts).await?
             }
             _ => {

@@ -21,6 +21,8 @@ fn start() -> Start {
         project: ProjectConfigPolicy::IgnoreUntrusted,
         walk: ProjectWalk::default(),
         read_only: true,
+        purpose: Some("review".to_owned()),
+        read_only_if_held: true,
         name: Some("Login page".to_owned()),
         base: Some("origin/main".to_owned()),
         agent: Some("reviewer".to_owned()),

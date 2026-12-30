@@ -270,6 +270,13 @@ pub trait Command: Send + Sync {
         false
     }
 
+    /// What a session has to be [opened for](crate::NewSession::purpose) to have this command.
+    /// It is absent from the index, shims, and dispatcher of every other session, of a fork
+    /// of one that has it, and of the agents that one starts. A resume keeps it.
+    fn purpose(&self) -> Option<&str> {
+        None
+    }
+
     /// Whether the command can be used now, for one that comes and goes with something
     /// outside the session, such as an app. The host asks before each request to the model.
     /// A session that is under way gets the command without a reload, and keeps its system

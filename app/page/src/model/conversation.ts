@@ -146,7 +146,10 @@ export class Conversation extends Store {
   readonly slash = new Slash({
     ask: this.inSession.ask,
     ended: () => this.closeIfIdle(),
-    free: () => Promise.all(this.undoing.map((it) => it.over)),
+    free: async () => {
+      await Promise.all(this.undoing.map((it) => it.over));
+      this.goesOnIn = null;
+    },
     fails: (problem, line) => {
       if (line && !this.draft) this.comesBack(line, this.ofCommand ?? this.noneYet());
       if (this.stage.is !== "needs") this.fail(problem);
@@ -163,6 +166,7 @@ export class Conversation extends Store {
       this.goesOnIn = next;
       return { id: next.session!, cwd: next.cwd };
     },
+    wentTo: () => this.goesOnIn?.slash ?? null,
   });
   /** The session that the running command changed to. What it sends goes there. */
   private goesOnIn: Conversation | null = null;
@@ -198,6 +202,8 @@ export class Conversation extends Store {
   private beganHere = false;
   /** Where a new session works, as the owner or a command wants it. */
   private worktree: Servo.WorktreeChoice | null = null;
+  /** What a plugin opens it for, when one does. */
+  private purpose: Pick<Servo.NewSession, "purpose" | "read_only"> = {};
   /** The branch of the pull request that it was started from, until Servo has written that down. */
   fromPull: string | null = null;
   /** The branch that its worktree starts from, when that is not the one its folder is on. */
@@ -234,6 +240,11 @@ export class Conversation extends Store {
     const it = new Conversation(desk, cwd, root);
     it.worktree = worktree;
     return it;
+  }
+
+  /** Have it opened for what the plugin that asked for it says. */
+  isFor({ purpose, read_only }: Servo.NewSession) {
+    this.purpose = { ...(purpose ? { purpose } : {}), ...(read_only ? { read_only } : {}) };
   }
 
   /** The conversation of an agent, which is only read. */
@@ -531,7 +542,7 @@ export class Conversation extends Store {
               new: {
                 cwd: this.cwd, effort: this.chosen.effort ?? null, mode: this.chosen.mode ?? null,
                 model: this.chosen.model ?? null, ...(this.worktree ? { worktree: this.worktree } : {}),
-                ...(this.base ? { base: this.base } : {}),
+                ...(this.base ? { base: this.base } : {}), ...this.purpose,
               },
             }),
       };

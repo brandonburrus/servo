@@ -2450,6 +2450,11 @@ export interface EventSessionCreated {
   /** The configured endpoint name, not the encoder. */
   provider: string;
   /**
+   * What a plugin opened it for, whose [commands for that](crate::Command::purpose) it
+   * has. A fork of it has none.
+   */
+  purpose?: string | null;
+  /**
    * The effort the session started on, when its model supports effort
    * control. Absent means the model's default or no control at all.
    */
@@ -5420,6 +5425,16 @@ export interface NewPullText {
 export interface NewSession {
   /** The directory it works in; `None` is the manager's own. */
   cwd?: string | null;
+  /**
+   * What a plugin opens it for, in a word that the plugin chose. It has the
+   * [commands for that](crate::Command::purpose), which no other session has.
+   */
+  purpose?: string | null;
+  /**
+   * Whether it may not write to its project, where the sandbox can hold it to that.
+   * Elsewhere it is a session like any other.
+   */
+  read_only?: boolean;
   /** Whether it gets a worktree of its own. */
   worktree?: WorktreeChoice;
 }
@@ -9412,6 +9427,10 @@ export interface StartSession {
   effort?: ReasoningEffort | null;
   mode?: PermissionMode | null;
   model?: string | null;
+  /** What a plugin asked for it for, as `ui.switch` said. */
+  purpose?: string | null;
+  /** Whether it only reads, where the sandbox can hold it to that. */
+  read_only?: boolean;
   worktree?: WorktreeChoice;
 }
 

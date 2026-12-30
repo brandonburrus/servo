@@ -625,6 +625,8 @@ pub struct SessionSettings {
     pub depth: u8,
     /// The automation that starts it, when one does.
     pub automation: Option<AutomationRun>,
+    /// What a plugin opens it for, when one does.
+    pub purpose: Option<String>,
     /// Where the session was started.
     pub source: Option<SessionSource>,
     pub cwd: String,
@@ -6236,6 +6238,7 @@ pub(crate) fn identity_of(settings: &SessionSettings, prompt: &Prompt) -> Commit
         reasoning_effort: settings.reasoning_effort.clone(),
         forked_from: None,
         automation: settings.automation.clone(),
+        purpose: settings.purpose.clone(),
         source: settings.source,
         chat: settings.parent_id.is_none() && is_chat(&settings.cwd, &settings.session_id),
     }
@@ -6250,6 +6253,15 @@ pub fn recorded_read_only(events: &[servo_agent_sdk::Event]) -> bool {
     events.iter().any(|event| {
         matches!(event.payload, EventPayload::SessionReadOnly {})
             && event.seq().is_some_and(|seq| seq > copied_through)
+    })
+}
+
+/// What a plugin opened the session of this log for.
+#[must_use]
+pub fn recorded_purpose(events: &[servo_agent_sdk::Event]) -> Option<String> {
+    events.iter().find_map(|event| match &event.payload {
+        EventPayload::SessionCreated { purpose, .. } => purpose.clone(),
+        _ => None,
     })
 }
 

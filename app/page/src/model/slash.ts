@@ -46,6 +46,8 @@ export interface Around extends Asks {
   fill(text: string): void;
   /** Show another session. It answers with the one it opened. */
   switches(to: Servo.SwitchTo): Promise<Servo.Switched>;
+  /** The dialogs of the session that the command changed to, which is the one on screen. */
+  wentTo(): Slash | null;
   /** Settles when nothing else of the app has Servo run a command. */
   free(): Promise<unknown>;
   ended(): void;
@@ -316,11 +318,13 @@ export class Slash extends Store {
       case "ui.print": {
         const text = (params as Servo.Print).text.trim();
         if (!text) return true;
-        if (isLine(text)) this.say(text);
-        else {
+        const name = this.running?.name ?? "";
+        const next = this.around.wentTo();
+        if (!isLine(text)) {
           this.stopSaying();
-          this.open({ is: "text", title: capital((this.running?.name ?? "").replaceAll("-", " ")) || "Servo", text });
-        }
+          (next ?? this).open({ is: "text", title: capital(name.replaceAll("-", " ")) || "Servo", text });
+        } else if (next) next.sayOf(name, sentence(text));
+        else this.say(text);
         return true;
       }
       case "ui.progress":

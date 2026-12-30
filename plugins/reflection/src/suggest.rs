@@ -28,7 +28,7 @@ const LOCK: &str = ".suggestions.lock";
 /// The most that are shown to decide on.
 pub(crate) const MOST: usize = 5;
 /// The longest line that is suggested, in characters.
-const LINE: usize = 600;
+pub(crate) const LINE: usize = 600;
 /// The most bytes of context files that the call reads.
 pub(crate) const CONTEXT: usize = 48 * 1024;
 /// The unchanged lines that are shown around a change.
@@ -79,18 +79,29 @@ pub(crate) struct Suggestion {
     /// Whether the owner heard that it waits.
     #[serde(default)]
     pub(crate) told: bool,
+    /// What it did before a model changed it in a review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) before: Option<Does>,
+    /// Why the owner does not want it, as a model noted it in a review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) note: Option<String>,
+}
+
+/// What a suggestion that does `does` is called in a list.
+pub(crate) fn says(does: &Does) -> String {
+    match does {
+        Does::Line { line, .. } => line.clone(),
+        Does::Rule { pattern, denies } => match denies {
+            true => format!("Never run {pattern}"),
+            false => format!("Ask before {pattern}"),
+        },
+    }
 }
 
 impl Suggestion {
     /// What it is called in a list.
     pub(crate) fn says(&self) -> String {
-        match &self.does {
-            Does::Line { line, .. } => line.clone(),
-            Does::Rule { pattern, denies } => match denies {
-                true => format!("Never run {pattern}"),
-                false => format!("Ask before {pattern}"),
-            },
-        }
+        says(&self.does)
     }
 
     pub(crate) fn kind(&self) -> KindOf {
@@ -160,7 +171,12 @@ fn plain(text: &str) -> String {
 pub(crate) fn with_known(memories: &Memories, there: &[Suggestion]) -> Memories {
     let mut all = memories.clone();
     for one in there {
-        let about = one.says();
+        let about = match (&one.note, one.state) {
+            (Some(note), State::Declined) => {
+                format!("{} (why, as a model noted it: {note})", one.says())
+            }
+            _ => one.says(),
+        };
         let what = MemoryWhat::Save {
             about,
             details: String::new(),
@@ -199,14 +215,16 @@ pub(crate) fn line_of(outcome: &Outcome) -> String {
 /// The rule that `outcome` asks for, when it can be one.
 pub(crate) fn rule_of(outcome: &Outcome) -> Option<Does> {
     let (command, denies) = outcome.stops.as_ref()?;
+    rule(command, *denies)
+}
+
+/// The rule that denies `command`, or asks about it, when it can be one.
+pub(crate) fn rule(command: &str, denies: bool) -> Option<Does> {
     let pattern = command.split_whitespace().collect::<Vec<_>>().join(" ");
     let is_one = pattern.starts_with(|c: char| c.is_ascii_alphanumeric() || "./_~".contains(c))
         && pattern.chars().count() <= 200
         && crate::line(&pattern, 200) == pattern;
-    is_one.then_some(Does::Rule {
-        pattern,
-        denies: *denies,
-    })
+    is_one.then_some(Does::Rule { pattern, denies })
 }
 
 /// Whether `outcome` is something that everybody in the project needs, and no more than that.
@@ -424,6 +442,29 @@ impl Draft {
     }
 }
 
+/// What the line of `does` would change in the files of `project`, and `None` when one of them
+/// says it already, or why it has no place. It runs git and reads files.
+pub(crate) fn edits(project: &Project, does: &Does) -> Result<Option<Vec<Edit>>, String> {
+    match project.drafts(does) {
+        Ok(drafts) => {
+            let edits = drafts.into_iter().map(|draft| Edit {
+                file: project.root.join(&draft.path),
+                old: draft.old,
+                new: draft.new,
+            });
+            Ok(Some(edits.collect()))
+        }
+        Err(NoDraft::Said) => Ok(None),
+        Err(NoDraft::Full(path)) => Err(format!(
+            "{path} is as long as Servo reads it, so another line would not be seen. Take \
+             something out of it first."
+        )),
+        Err(_) => Err(NO_PLACE.to_owned()),
+    }
+}
+
+const NO_PLACE: &str = "No file of the project can take it.";
+
 /// What makes the changes.
 #[derive(Clone)]
 pub(crate) struct Maker {
@@ -440,22 +481,12 @@ impl Maker {
                     return Draft::Not("The context_files plugin is off.".to_owned());
                 };
                 let does = does.clone();
-                let drafts = tokio::task::spawn_blocking(move || {
-                    let edits = project.drafts(&does)?.into_iter().map(|draft| Edit {
-                        file: project.root.join(&draft.path),
-                        old: draft.old,
-                        new: draft.new,
-                    });
-                    Ok(edits.collect())
-                });
-                match drafts.await {
-                    Ok(Ok(edits)) => Draft::Files(edits),
-                    Ok(Err(NoDraft::Said)) => Draft::There,
-                    Ok(Err(NoDraft::Full(path))) => Draft::Not(format!(
-                        "{path} is as long as Servo reads it, so another line would not be seen. \
-                         Take something out of it first."
-                    )),
-                    _ => Draft::Not("No file of the project can take it.".to_owned()),
+                let edits = tokio::task::spawn_blocking(move || edits(&project, &does));
+                match edits.await {
+                    Ok(Ok(Some(edits))) => Draft::Files(edits),
+                    Ok(Ok(None)) => Draft::There,
+                    Ok(Err(why)) => Draft::Not(why),
+                    Err(_) => Draft::Not(NO_PLACE.to_owned()),
                 }
             }
             Does::Rule { pattern, denies } => {
@@ -645,22 +676,40 @@ pub(crate) fn new(session: &str, at: usize, does: Does, from: &Shown) -> Suggest
         },
         state: State::Waits,
         told: false,
+        before: None,
+        note: None,
     }
 }
 
 /// Put `suggestion` with those that are `there`, or say why not.
 pub(crate) fn put(there: &mut Vec<Suggestion>, suggestion: Suggestion) -> Result<(), &'static str> {
-    let says = plain(&suggestion.says());
-    let same = there.iter().find(|one| plain(&one.says()) == says);
-    match same.map(|one| one.state) {
+    match standing(there, &suggestion.says(), None) {
         Some(State::Declined) => Err("you declined it before"),
-        Some(State::Waits) => Err("it is suggested already"),
-        // It was accepted on another branch, or taken out since.
-        Some(State::Accepted) | None => {
+        Some(_) => Err("it is suggested already"),
+        None => {
             there.push(suggestion);
             Ok(())
         }
     }
+}
+
+/// How one of those that are `there`, but for `own`, stands that `says` this and keeps it from
+/// being suggested.
+pub(crate) fn standing(there: &[Suggestion], says: &str, own: Option<&str>) -> Option<State> {
+    let wanted = plain(says);
+    let is_same = |one: &&Suggestion| {
+        let before = one.before.as_ref().map(self::says);
+        [Some(one.says()), before]
+            .iter()
+            .flatten()
+            .any(|says| plain(says) == wanted)
+    };
+    let others = there.iter().filter(|one| Some(&*one.id) != own);
+    // An accepted one was accepted on another branch, or taken out since.
+    others
+        .filter(is_same)
+        .map(|one| one.state)
+        .find(|state| *state != State::Accepted)
 }
 
 #[cfg(test)]

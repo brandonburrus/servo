@@ -208,12 +208,28 @@ impl Kept {
         self.state().micros
     }
 
-    fn passes_file(&self, session: &SessionId) -> PathBuf {
+    /// What is this plugin's in the folder of `session`.
+    pub(crate) fn session_folder(&self, session: &SessionId) -> PathBuf {
         let folder = self.home.join(SESSIONS_DIR).join(session.as_str());
-        folder
-            .join(PLUGIN_STATE_DIR)
-            .join(crate::ID)
-            .join(PASSES_FILE)
+        folder.join(PLUGIN_STATE_DIR).join(crate::ID)
+    }
+
+    /// Make that folder, unless the session is gone, which this then says.
+    pub(crate) fn make_session_folder(&self, session: &SessionId) -> io::Result<bool> {
+        let mut folder = self.home.join(SESSIONS_DIR).join(session.as_str());
+        // Folder by folder, so that this never brings back one that was just deleted.
+        for name in [PLUGIN_STATE_DIR, crate::ID] {
+            folder.push(name);
+            match files::private_dir_in(&folder) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+                made => made?,
+            }
+        }
+        Ok(true)
+    }
+
+    fn passes_file(&self, session: &SessionId) -> PathBuf {
+        self.session_folder(session).join(PASSES_FILE)
     }
 
     pub(crate) fn about(&self, session: &SessionId) -> About {
@@ -224,17 +240,10 @@ impl Kept {
     pub(crate) fn keep(&self, session: &SessionId, about: &mut About) -> io::Result<()> {
         let old = about.passes.len().saturating_sub(PASSES);
         about.passes.drain(..old);
-        let file = self.passes_file(session);
-        let mut folder = self.home.join(SESSIONS_DIR).join(session.as_str());
-        // Folder by folder, so that this never brings back one that was just deleted.
-        for name in [PLUGIN_STATE_DIR, crate::ID] {
-            folder.push(name);
-            match files::private_dir_in(&folder) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-                made => made?,
-            }
+        match self.make_session_folder(session)? {
+            true => files::write(&self.passes_file(session), about),
+            false => Ok(()),
         }
-        files::write(&file, about)
     }
 }
 

@@ -180,3 +180,25 @@ async fn only_the_owners_sessions_of_this_project_can_be_read() {
         assert!(refused.contains("no session"), "{refused}");
     }
 }
+
+#[tokio::test]
+async fn a_session_says_what_it_was_opened_for_and_whether_it_is_open() {
+    let home = tempfile::tempdir().expect("a home");
+    let here = tempfile::tempdir().expect("a project");
+    let cwd = here.path().display().to_string();
+    let said = [json!({"type": "user.message", "msg_id": "msg_1",
+        "content": [{"type": "text", "text": "hello"}]})];
+    let own = stored(home.path(), &cwd, json!({}), &said);
+    let review = stored(home.path(), &cwd, json!({"purpose": "review"}), &said);
+
+    let listed = past(home.path(), &cwd, &own).list().await.expect("a list");
+
+    let of = |id: &SessionId| {
+        listed
+            .iter()
+            .find(|session| session.id == *id)
+            .expect("listed")
+    };
+    assert_eq!(of(&review).purpose.as_deref(), Some("review"));
+    assert!(of(&own).purpose.is_none() && !of(&own).is_open);
+}
