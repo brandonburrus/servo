@@ -9,6 +9,7 @@ export const pageIcons: Record<string, IconName> = {
   'use/prompting-and-context': 'message-square-code',
   'use/steering-and-questions': 'message-circle-dashed-check',
   'use/voice': 'mic',
+  'use/other-harnesses': 'cable',
   'use/scripting': 'file-terminal',
   'use/github-action': 'brand-github',
   'use/sessions': 'history',

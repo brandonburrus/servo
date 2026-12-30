@@ -10,6 +10,7 @@ the topic that owns the contract you are changing.
 * [Providers](providers.md) - The Provider encoder contract, retry policy, prompt caching, and how a model id resolves to a named endpoint.
 * [Provider APIs](provider-apis.md) - The built-in messages, responses, interactions, and generate_content encoders: how each carries the conversation, thinking, effort, caching, files, and structured answers, and when thinking can be sent back.
 * [GitHub Copilot](copilot.md) - The copilot plugin: Copilot's models and Copilot Fusion through GitHub's own runtime, how a conversation is kept and rebuilt, what reaches Servo from each Fusion step, sign-in, cost, and failures.
+* [ChatGPT plans](chatgpt-plans.md) - The planned sign-in with a ChatGPT plan: how OpenAI lets local tools use a person's plan, how it would fit Servo's providers, and what the plan can't do.
 * [Provider setup and backup models](provider-setup.md) - The guided setup, built-in provider presets, local server detection, key storage, the servo provider and /provider commands, the /model picker, and backup models.
 * [Executors and sandboxing](executors.md) - The Executor seam, the `none`, `macos`, and `linux` executors, network policy and denial audit, and the planned Docker sandbox.
 * [Sessions and storage](sessions.md) - Session filesystem layout, the authoritative event log, crash recovery and resume, and the SessionHandle API a frontend drives.
@@ -20,6 +21,7 @@ the topic that owns the contract you are changing.
 * [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: `servo run`, the TUI, and the session host.
 * [Plugin system](plugin-system.md) - Harness plugins and the `servo-agent-sdk` contract they are written against: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
 * [Agent Plugins](agent-plugins.md) - Support for Agent Plugins, built: installing plugins made for coding agents, in the format of the Agent Plugins specification, Claude Code's, and GitHub Copilot's, their approval and updates, and how their skills, MCP servers, hooks, agents, and commands run.
+* [Other harnesses](other-harnesses.md) - The planned support for the files of other coding agents: which project files Servo reads beside AGENTS.md, and /import, which copies a person's own setup from six other tools once.
 * [MCP client](mcp.md) - The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces.
 * [GitHub references](github.md) - The github plugin on gh's login: composer #<number> references, the completion list of the repository's issues and PRs, the bounded reference text the model reads, and what the harness does without it. Signing in to GitHub from an app, and pull requests by branch.
 * [Auto-merge](auto-merge.md) - /auto-merge: its settings and defaults, which pull requests it follows, what wakes the model and how it pushes and answers, whose comments count, and when a merge needs the owner's yes.
@@ -34,6 +36,7 @@ the topic that owns the contract you are changing.
 * [Starting and resuming sessions](starting-sessions.md) - Start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, model and worktree flags for the terminal, and further options such as --read-only, --fork, --trust, and --simple.
 * [Sessions screen](sessions-screen.md) - The /sessions screen: every running session and this project's saved ones in one place, switching without stopping anything, a preview that sends and answers, and starting one in the background.
 * [Session library](session-library.md) - The ways to find, export, archive, and delete sessions: one search over everything said, prompt recall, Markdown and JSON export, and deletion that never loses a worktree.
+* [Handoff](handoff.md) - The planned /handoff: how a long session hands its work to a fresh one, with a starting message that the owner edits before it is sent.
 * [Storage and memory limits](storage.md) - The limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and the bounds on a running process.
 * [Named shells](named-shells.md) - The shell parameter of the bash tool: commands that name a shell share a folder and exported variables, kept by Servo between fresh processes.
 * [Detached sessions](detached-sessions.md) - The split of a session from its terminal: a host process for each session, /detach and coming back, several surfaces at once, servo run --detach, sending from a script, and the connection they share.
@@ -41,6 +44,9 @@ the topic that owns the contract you are changing.
 * [Long commands](long-commands.md) - What happens when a `bash` call reaches the default time limit: it goes on as a background job, with its output, its permissions, and a wake.
 * [Wakes](wakes.md) - The `wake` command: how the model waits for background commands and agents, which jobs a wake covers, waking on a time or on output, and how a job's end is told once.
 * [Agent mentions](agent-mentions.md) - The `@agent` mention in the prompt field: what counts as one, and what the main session, which does the delegating, is told.
+* [Critic](critic.md) - The planned critic: a read-only agent on a model from another company that looks for problems in a plan or a change when the owner asks.
+* [Claude Code and Codex as agents](program-agents.md) - The planned @claude-code and @codex: how a session hands a task to the owner's own Claude Code or Codex, what Servo can and can't guard there, and how the answer comes back.
+* [Widgets](widgets.md) - The planned widgets: small programs that an owner asks Servo to make, which add an entry, a line, a page, or a command to the interface, and run in the sandbox without a say in permissions.
 * [Terminal attachments](terminal-attachments.md) - The ways to attach an image, a PDF, or a recording from the terminal: a key that reads the clipboard, a pasted path, and an @ mention, with the placeholder the field shows.
 * [Vim-style editing](vim-editing.md) - The modal editing of the prompt field: the modes, the commands, what Esc does in each mode, and how the mode is shown.
 * [Title line and status line](title-and-status-rows.md) - The tui.components keys: the templates and owner programs of the terminal's first and last row, and who may configure them.

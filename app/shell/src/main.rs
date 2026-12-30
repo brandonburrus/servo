@@ -79,6 +79,7 @@ fn main() {
             browser::browser_send,
             browser::browser_place,
             browser::browser_close,
+            browser::browser_take,
             terminals::terminal_shell,
             terminals::terminal_open,
             terminals::terminal_write,

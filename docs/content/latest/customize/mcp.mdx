@@ -155,25 +155,11 @@ Until you approve it, `servo mcp ls` shows the server as `needs approval`.
 
 ### Use a project's `.mcp.json`
 
-A project that already has a `.mcp.json` for Claude Code needs nothing more. Servo reads the
-one in the project root, and its servers wait for the same two decisions. For example:
+Servo also reads the `.mcp.json` that a project has for Claude Code. Its servers wait for the
+same two decisions. [Working with Other
+Harnesses](/docs/use/other-harnesses/#use-a-projects-mcpjson) has an example.
 
-```json title=".mcp.json"
-{
-  "mcpServers": {
-    "issues": {
-      "command": "npx",
-      "args": ["-y", "@acme/issues-mcp"],
-      "env": { "ISSUES_TOKEN": "${ISSUES_TOKEN}" }
-    }
-  }
-}
-```
-
-`${ISSUES_TOKEN}` is filled from your environment when the server starts, so the file holds
-no secret. To replace a server for yourself, define one with the same name in your user
-config, which wins. Servo never writes a `.mcp.json`.
-[The reference](/reference/built-in-plugins/mcp/#a-projects-mcpjson) lists what is read.
+### When a new server is ready
 
 A server you add in a terminal reaches a running session after `/reload`, and a new
 session picks it up at start. From then on you can ask for work that needs it:

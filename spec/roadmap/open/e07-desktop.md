@@ -42,7 +42,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S726** — Release the app signed and notarized with each version, signed in CI after the owner approves, and update it.
   - [ ] **S948** — Draw every shortcut in menus, hints, settings, and the quick window with Apple's symbols in Apple's order (`⌘K`, `⇧⌘Z`, `⌥⌘Esc`), never `Cmd+K`.
 - [ ] **F158 — Mac integrations** (M14) (P3) (after `F66`, `F67`) ([spec](../../tech/mac-app.md#the-release-after-the-first))
-  - [ ] **S727** — Show sessions in widgets.
+  - [ ] **S727** — Show sessions in macOS widgets.
   - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight.
   - [ ] **S729** — Start a session from Finder, and take text, links, and pictures from other apps.
 - [ ] **F160 — Linux app** (M18) (P3) (after `F71`, `F163`, `F165`, `F76`) ([ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
@@ -61,11 +61,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S742** — Put what a page says at the message field as the page's own, and let the owner point at something and add a note.
 - [ ] **F164 — Browser canvas** (M17) (P3) (after `F68`, `F166`) ([ADR-0086](../../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [ADR-0112](../../adr/0112-the-browser-is-a-part-of-the-mac-app.md), [spec](../../tech/browser.md))
   - [x] **S743** — Show in a prototype that Chromium works inside the Tauri app with its sandbox on and sends nothing by itself. [What it showed](../../tech/browser.md#what-the-prototype-showed): it does, and it cannot be kept beside the app. The owner tried it by hand and everything worked.
-  - [ ] **S187** — Drive embedded Chromium (CEF) with `browser`: open, read, click, type, wait, console, and network, in a tab of the Mac app that the owner sees and can take over, in the sessions that were started or resumed there. Built and tested on a Mac of GitHub's. Left are the [parts that are not built](../../tech/browser.md#not-built-yet), and trying Japanese typing and VoiceOver by hand.
+  - [ ] **S187** — Drive embedded Chromium (CEF) with `browser`: open, read, click, type, wait, console, and network, in a tab of the Mac app that the owner sees and can take over, in the sessions that were started or resumed there. Built and tested on a Mac of GitHub's, with downloads, its settings, and what the owner sees of the model's steps. Left are the [parts that are not built](../../tech/browser.md#not-built-yet), and trying Japanese typing and VoiceOver by hand.
   - [x] **S744** — Open a session's own servers freely and ask about every other site, held by the app and by a proxy, with passwords, files, and scripts left to the owner.
   - [x] **S745** — Give the model [pictures from a command](../../tech/browser.md#pictures-for-the-model), over every provider API, and with them `browser picture`.
-  - [ ] **S746** — Ship Chromium inside the app and say when it is old. The daily look for a new stable CEF, with a pull request for it, is there ([spec](../../tech/browser.md#delivering-chromium)).
+  - [ ] **S746** — Ship Chromium inside the app and say when it is old. The daily look for a new stable CEF, with a pull request for it, and the mark for an old one are there ([spec](../../tech/browser.md#delivering-chromium)).
 - [ ] **F165 — Panels** (M17) (P3) (after `F68`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md#panels))
   - [ ] **S747** — Show the pages of MCP servers (MCP Apps), with their calls decided by the permission rules.
   - [ ] **S748** — Let a plugin add a panel through the SDK that calls the plugin, follows the session, and keeps data.
   - [ ] **S749** — Let a panel start, message, and stop sessions of its project, once the owner approved that plugin.
+- [ ] **F222 — Evidence at the end of a task (deferred)**
+  - [ ] **S1068** — Parked by the owner on 2026-12-30, who liked the idea. The [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4#evidence) shows it: after the last edit, one line in the terminal and a card in the Mac app say which checks ran since, from Servo's own record of the commands, with the session's screenshots to compare and mark with notes. Servo runs no check and takes no picture itself.

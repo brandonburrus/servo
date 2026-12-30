@@ -52,13 +52,9 @@ If you run `cat services/billing/handler.rs`, the model also sees
 ### Scoped rules
 
 Rule files attach an instruction to a kind of file or a situation. Servo reads
-two formats from the directories you already use:
-
-- Cursor-style `*.mdc` files under `.cursor/rules`. Front matter says whether a
-  rule always applies, applies to files matching `globs`, is described for the
-  model to load when relevant, or is manual.
-- Copilot-style `*.instructions.md` files under `.github/instructions`. The
-  `applyTo` pattern says which files they cover.
+`*.mdc` files under `.cursor/rules` and `*.instructions.md` files under
+`.github/instructions`. [Working with Other
+Harnesses](/docs/use/other-harnesses/#rules-for-some-files-only) explains both formats.
 
 Always-on rules reach the model at the start. Pattern-scoped rules attach like
 nested files the first time a command touches a matching path. Described and

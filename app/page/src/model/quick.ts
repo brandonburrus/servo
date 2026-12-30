@@ -5,6 +5,7 @@ import { spelled } from "./seen";
 import { Problem } from "./server";
 import type { Item } from "./sidebar";
 import { COMMAND, isShell } from "./typed";
+import type { Forgets, Forgot } from "./browser/profiles";
 import { told } from "./words";
 
 /**
@@ -60,7 +61,7 @@ export type Told = { is: "known"; known: Known } | { is: "sent"; n: number } | {
 /** What the shell does for the menu bar and the panel. */
 export interface PanelHost {
   /** Say something to the page of the other window. */
-  tell(said: Asked | Told): void;
+  tell(said: Asked | Told | Forgets | Forgot): void;
   told(heard: (said: unknown) => void): void;
   /** What the item in the menu bar shows. */
   bar(needs: number, isWorking: boolean): void;

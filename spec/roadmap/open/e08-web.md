@@ -27,3 +27,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F162 — Passkey sign-in** (M16) (P3) (after `F71`) ([spec](../../tech/web.md#passkeys-later))
   - [ ] **S739** — Design and add a passkey that is asked for when the page is opened after a pause.
   - [ ] **S740** — Make it the default, and move browsers that already have a key.
+- [ ] **F221 — Phone companion app** (M21) (P5) (after `F71`)
+  - [ ] **S1051** — Design an app that follows sessions running on the owner's computer, answers their questions, and sends them messages: how a phone is paired, how it reaches the computer, what a notification may say, and which phones. Nothing runs on the phone itself.

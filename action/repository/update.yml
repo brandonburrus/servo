@@ -7,7 +7,7 @@ name: Update
 # hand, since a workflow may not change its own repository's workflows.
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "17 7 * * *"
   workflow_dispatch:
 
 permissions:

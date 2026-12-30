@@ -38,7 +38,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S928** — Suggest lines in context files and rules for commands in `/reflect`, by the ordered list of kinds, and make one when the owner accepts it, uncommitted and with the project still trusted. One correction is enough, by the owner or the model itself. The same lesson is not suggested again for a place where the owner declined it. `reflection.changes` says which kinds are on. (after `S927`, `S933`).
   - [ ] **S1053** — Suggest skills and hooks too. A skill waits in a notebook until its job came up twice. Hooks wait until a handler can be found on `PATH` and run in the session's sandbox (after `S928`).
   - [x] **S938** — Talk a suggestion over with a model in a session that `/reflect review` opens, the only one with a `reflect` command, which revises a suggestion and cannot accept or decline it (after `S928`).
-  - [ ] **S929** — Find stale, doubled, and contradicted lines in the project's context files, with `/reflect files` and in the background (after `S928`, `S933`).
+  - [x] **S929** — Find stale, doubled, and contradicted lines in the project's context files, in the background (after `S928`, `S933`).
   - [ ] **S934** — Suggest a workflow when the owner directs several agents, or rounds of judging and fixing, by hand, without scripts, with limits, and checked before it is shown (after `F58`, `S928`).
   - [ ] **S935** — Suggest an agent definition when the owner keeps describing the same helper by hand, such as a reviewer, or a change to the definition that covers it (after `S928`).
   - [ ] **S936** — Suggest an update to a ticket or other item that an MCP server gave and the owner corrected, and make it in a session that can run only that server's command, which asks with the exact change before each call that is not read-only. Keep the names and read-only tags of each server's tools between sessions (after `S928`).
@@ -47,3 +47,22 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S932** — Measure false and missed lessons with evals on long sessions that hold hidden instructions, before `reflection.auto` is released.
 - [ ] **F176 — Loops (deferred)** (M20) (P4)
   - [ ] **S800** — Parked by the owner on 2026-12-28, until a use turns up that nothing else covers. Looking at something again after a while is `wake --in` (`F206`), work that comes back every day is an automation (`F100`), and work that goes on until it is done is a goal (`F175`). What would be left is repeating a prompt in one conversation, which grows with each round.
+- [ ] **F220 — Project files of other harnesses (proposed)** (M20) (P3) (after `F48`) ([spec](../../tech/other-harnesses.md#project-files))
+  - [ ] **S1069** — Read `.claude/CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.override.md`, and `.claude/rules/**/*.md` with `paths`, by the rules that context files have.
+  - [ ] **S1038** — Put the files that `@path` names in a context file into the prompt, inside the workspace only, and name to the model each one that was not read.
+  - [ ] **S1039** — Load agents from `.cursor/agents`, commands from `.claude/commands`, and servers from `.cursor/mcp.json`, each behind the project's trust.
+  - [ ] **S1040** — Copy the ignored files that a trusted project's `.worktreeinclude` lists into each new worktree, and leave them out of what keeps an unused one.
+- [ ] **F218 — Critic** (M21) (P5) (after `F54`) ([spec](../../tech/critic.md))
+  - [ ] **S1041** — Look for problems in a plan or a change with `/critic`, in a read-only agent on a model from another company, which only the owner starts.
+- [ ] **F223 — Claude Code and Codex as agents** (M20) (P4) (after `F54`) ([ADR-0167](../../adr/0167-an-agent-can-be-another-program.md), [spec](../../tech/program-agents.md))
+  - [ ] **S1054** — Prove with the real programs that a task, a question about a command, a message on the way, a stop, and a continuation work, whether either runs inside Servo's sandbox, and what OpenAI's terms say. The ADR is accepted or dropped on this.
+  - [ ] **S1055** — Ask the owner once in each project, with what Servo doesn't guard, let only the model's own line start one, and have `auto` review its task.
+  - [ ] **S1056** — Run `@claude-code` as an agent in a worktree of its own, with its questions answered in Servo and its answer delivered to the session.
+  - [ ] **S1057** — Run `@codex` the same way, and both at once.
+  - [ ] **S1058** — Show both in `/agents` and as mentions in their own colors, with the plan in place of a price, and offer them for `/handoff` (after `S1052`).
+- [ ] **F224 — Widgets** (M21) (P4) ([spec](../../tech/widgets.md))
+  - [x] **S1059** — Mock an entry, a line in its five places, a page, the question before one is turned on, and `/widgets`, for the owner to approve. ([Mock](https://claude.ai/artifact/8Y7DsK9hstq8T5HiAEdJxN), approved 2026-12-30)
+  - [ ] **S1060** — Run a widget from `~/.servo/widgets` in the sandbox, and draw the rows it describes in the terminal within its limits.
+  - [ ] **S1061** — List, preview, turn on, and remove widgets with `/widgets`, and ask again when the files of one change.
+  - [ ] **S1062** — Have the model make one with `/widgets new <words>`, check it with `widget check <folder>`, and [have the command only](../../tech/widgets.md#when-the-model-has-the-command) after that or once the user writes `widget`.
+  - [ ] **S1063** — Draw the same rows in the Mac app and the web interface (after `F66`, `F71`).

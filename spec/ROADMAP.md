@@ -104,7 +104,8 @@ decision before it becomes a feature.
   (`F34`) keep only a folder and exported variables.
 - **Plugins as separate programs.** The [external plugin protocol](tech/protocols.md#external-plugin-protocol) (`F53`, `F85`) and its
   Python and TypeScript SDKs (`F82`, `F83`) are parked until there is a use that packages (`F183`) and MCP servers do not
-  cover. A slash command alone is not one.
+  cover. A slash command alone is not one. [Widgets](tech/widgets.md) (`F224`) take a few of its methods and leave the rest parked.
+- **Evidence at the end of a task.** Parked (`F222`). The owner liked the idea and the mock, and wants other work first.
 - **Language servers.** Diagnostics and definition lookup (`F57`) are parked.
 - **Project instruction bootstrap (`/init`).** Dropped. Good public skills already cover
   that kind of workflow.

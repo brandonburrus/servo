@@ -208,7 +208,7 @@ def write(text: str) -> None:
         time.sleep(0.02)
 
 
-RETURN, ESCAPE, M, B = 36, 53, 46, 11
+RETURN, ESCAPE, M, B, W, COMMA = 36, 53, 46, 11, 13, 43
 COMMAND, SHIFT, OPTION = Quartz.kCGEventFlagMaskCommand, Quartz.kCGEventFlagMaskShift, Quartz.kCGEventFlagMaskAlternate
 
 
@@ -392,6 +392,26 @@ def goes_through(app: App, theme: str, address: str) -> None:
     seen(says("and comes back with it"), lambda count, at: count > 40_000 and is_about(at, page))
 
 
+def sets(app: App, theme: str) -> None:
+    """The settings are a window of their own, and what they change has to reach the conversation in the other."""
+    says = lambda what: f"{theme}: {what}"  # noqa: E731
+
+    def turn(what: str) -> None:
+        key(COMMA, COMMAND)
+        app.press("Browser", "AXButton")
+        app.press("Browser", "AXCheckBox")
+        time.sleep(1)
+        Screen().show(f"{theme}-settings-{what}")
+        key(W, COMMAND)
+        check(says(f"the conversation is in front again after {what}"), app.find("Message", "AXTextArea") is not None)
+
+    turn("off")
+    seen(says("the page is gone when the browser is off"), lambda count, _: count < 500)
+    check(says("and there is no way to it"), app.find("Address", "AXTextField", seconds=1) is None and app.find("Browser", seconds=1) is None)
+    turn("on")
+    check(says("the way to it is back when it is on"), app.find("Browser") is not None)
+
+
 @contextlib.contextmanager
 def runs(app: Path, look: dict[str, object], replies: list[object]) -> Iterator[tuple[App, Path]]:
     """The app in a home of its own with one project, and a model that answers with `replies`."""
@@ -465,6 +485,7 @@ def main() -> None:
     for theme in ("dark", "light"):
         with runs(app, {"theme": theme}, [{"text": "Hi there"}]) as (running, home):
             goes_through(running, theme, f"localhost:{site.server_port}/")
+            sets(running, theme)
             check(f"{theme}: the app still runs", running.process.poll() is None)
             if theme == "light":
                 opens_folders(app, running, home)

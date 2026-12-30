@@ -39,6 +39,10 @@ fn call(app: &AppHandle, line: &Value) -> Result<(), String> {
             browser::browser_place(app.clone(), tab(), place)
         }
         "close" => browser::browser_close(app.clone(), tab()),
+        "take" => {
+            let id = serde_json::from_value(line["id"].clone()).map_err(wrong)?;
+            browser::browser_take(app.clone(), tab(), id, line["is_taken"] == true)
+        }
         other => Err(format!("there is no {other}")),
     }
 }

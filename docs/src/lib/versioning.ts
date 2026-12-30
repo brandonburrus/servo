@@ -119,7 +119,15 @@ export const DOC_TABS: Record<DocTabKey, DocTab> = {
     groups: [
       {
         label: 'Working in a Session',
-        pages: ['use/context-management', 'use/checkpoints', 'use/editors', 'use/ssh', 'use/voice', 'use/web-search'],
+        pages: [
+          'use/context-management',
+          'use/checkpoints',
+          'use/editors',
+          'use/ssh',
+          'use/voice',
+          'use/web-search',
+          'use/other-harnesses',
+        ],
       },
       {
         label: 'Bigger Tasks',

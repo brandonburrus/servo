@@ -28,11 +28,9 @@ with the owner on any site, the command, and that the web interface shows only w
 
 Everything on this page but these is built:
 
-- The mark at the place that the model clicked.
-- Downloads, which are refused.
-- The mark for an old Chromium.
-- In the settings: turning it off, and the list of projects with their size, cookies, and sites. A tab's menu clears the
-  cookies and sign-ins of its profile.
+- Updating the app from the mark for an old Chromium. The app cannot update itself yet (`S726`).
+- Offering to clear a project's browser when its last session is deleted.
+- A download in a tab that the owner opened or holds. It is refused, and only a step of the model can ask for one.
 - Opening a session as a preview when the model uses the browser. The command works while the app has the session open.
 - Measuring the [performance targets](#performance-targets) on a Mac.
 
@@ -67,7 +65,14 @@ Everything on this page but these is built:
   session, as for any command. Only the Mac app has the tab.
 - **`+` opens one for the owner.** A tab that the owner opened belongs to the owner: the model cannot
   see it until `Share with Servo` is pressed.
-- **An out-of-date Chromium has a mark**, with its age and a button that updates the app.
+- **Nothing opens when the model begins to use it.** The conversation gets one line with the page's icon, name, and address,
+  and the way to the browser is highlighted until the owner looked at it: `Browser` beside the button of the closed panel,
+  or `New` on its tab. Only `browser hand-over` opens the panel.
+- **A click of the model leaves a ring** at its place for about a second.
+- **A file that is loading has a row of its own**, over the one under the page: how far it is, with `Cancel`, and then `Show in
+  Finder`. It stays until it is closed or the next one comes.
+- **What a command took a picture of** is small under its step in the conversation, and large after a click.
+- **An out-of-date Chromium has a mark** with its age, which says what that means. The settings and the question about a site say it too.
 
 ## The `browser` command
 
@@ -132,7 +137,9 @@ message says so in the same way. In any other session the command does not exist
 
 - **With two apps**, the one that last had the session in view keeps its tabs until it leaves.
 - **`servo run` and automations do not have it**, because no app starts them.
-- **A setting of the app turns it off.** Without the [`canvas` plugin](canvases.md), which carries the command to the app,
+- **A setting of the app turns it off**, at once and for every session that is open: the tab goes, and the app
+  [takes its offer back](#how-it-is-held-to-this), so the command goes as when the app does. Turned on again, the tabs are there and [load
+  when they are shown](#tabs-that-rest). Without the [`canvas` plugin](canvases.md), which carries the command to the app,
   it is not there either.
 
 ## Which sites
@@ -217,7 +224,7 @@ everywhere but on the session's own servers:
 | Copying, cutting, and pasting with keys | Refused everywhere, as the clipboard is the owner's |
 | `eval` | Asked each time, with the whole script |
 | `upload` | Asked each time, with the files. Only files that the model could read itself, everywhere |
-| A download | Asked, with its name, size, and site. It goes to the session's `tmp/downloads`, marked as downloaded, at most 500 MB |
+| A download | Asked, with its name, size, and site. It goes to the session's `tmp/downloads`, marked as downloaded, at most 500 MB. One that a page begins by itself is refused |
 | Camera, microphone, location, notifications, the clipboard, USB, a certificate | Refused, also for the owner |
 | A dialog of the page | Shown to both. Whoever answers first |
 
@@ -290,7 +297,12 @@ its own.
   the one that Chromium's other apps share, so macOS has nothing to ask the owner about.
   macOS ties it to who signed the app: a copy that is signed ad hoc is asked about anew after each build.
 - **The settings list each project** with its size, the sites that have cookies, and the sites that
-  were allowed. Each can be cleared. Deleting a project's last session offers to.
+  were allowed, with their dates. Each can be taken back or cleared alone, and all that sites saved at once. A site that config
+  settles names its file there.
+- **Clearing all of a project gives it a new profile**, because Chromium holds the old one until the app quits. The old folder
+  is deleted at once, and what Chromium still wrote there before it starts again. Open pages begin again in the new one.
+  One site is cleared by Chromium itself, in all of the profile.
+- **Which sites have cookies** is read from Chromium's file with macOS's own `sqlite3`. Chromium writes it up to 30 seconds late.
 - **A session in a worktree** uses its project's.
 - **Nothing is taken over from the owner's browser**, and passkeys and extensions do not work in this
   one.
@@ -335,10 +347,10 @@ model -- bash -- session's host -- session connection -- Mac app -- Chromium
 
 | Call | Holds | Answer |
 |---|---|---|
-| `browser.offer`, from the app | Nothing. It has a browser for this session, for as long as it is connected | None |
+| `browser.offer`, from the app | It has a browser for this session, for as long as it is connected. With `is_withdrawn`, no longer | None |
 | `browser.run`, from the host | `run`, a number, `args`, `cwd` | `exit`, `stdout`, `stderr`, `picture?`, in base64 |
 | `browser.cancel`, from the host | `run`. Sent when the command is interrupted or runs out of time | None |
-| `browser.ask`, from the app | `run`, and what it `wants`: a `site` with the address, a `script`, or an `upload` with the files | `decision`, one of `deny`, `once`, `session`, and `project`; the `reason` when it may not; and the `files` as they were checked, which are the ones to give |
+| `browser.ask`, from the app | `run`, and what it `wants`: a `site` with the address, a `script`, an `upload` with the files, or a `download` with its address, name, and size | `decision`, one of `deny`, `once`, `session`, and `project`; the `reason` when it may not; and the `files` as they were checked, which are the ones to give |
 | `browser.proxy`, of [`servo rpc`](rpc.md#the-browser) | A profile and what it may reach | The proxy's `address`, and the profile's name and `password` |
 
 The first four are calls of the [session connection](protocols.md#session-connection). The app can already answer the
