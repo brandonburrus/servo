@@ -72,7 +72,7 @@ function List({ at, all, own }: { at: Conversation; all: Repository; own: PullMa
   const show = (it: { number: number }) => at.pulls.show(it.number);
   return (
     <>
-      <div className="lh">
+      <div className="lh prtop">
         <span className="lhs">{all.openAt > 0 && <span>{open.length ? `${open.length}${all.hasMore ? "+" : ""} open` : "None open"}</span>}</span>
         <span style={{ flex: 1 }} />
         <Again isReading={all.isReading} press={() => all.readOpen(true)} />
@@ -158,7 +158,7 @@ function One({ at, place, host, all, own, number, isWide }: { at: Conversation; 
   const isFiles = part === "files";
   return (
     <>
-      <div className="lh">
+      <div className="lh pbk">
         <button type="button" className="tx" onClick={() => view.show(null)}><Icon of="BACK" />All pull requests</button>
         <span style={{ flex: 1 }} />
         {!isOwn && summary && isPending(summary.state) && <button type="button" className="ch sml lt" onClick={() => void place.newFromPull(at.root, summary)}>Start a session</button>}
