@@ -5,7 +5,8 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 
 - `page/`: TypeScript and React. `src/model` holds what the app knows and never draws, `src/ui` draws it, and `src/host` is
   the only place that reaches outside of the page. The web interface is meant to use the same page with another `Host`.
-- `shell/`: Rust. The windows, the menu bar, and a `servo rpc` process for each window. A Cargo workspace of its own.
+- `shell/`: Rust. The windows, the menu bar, and a `servo rpc` process for each window. A Cargo workspace of its own. `src/browser` puts Chromium into the window, and `page/src/model/browser` has all that the
+  [browser](../spec/tech/browser.md) decides.
 
 ## Constraints
 

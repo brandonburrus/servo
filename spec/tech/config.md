@@ -1007,8 +1007,8 @@ Future domains, owned by existing roadmap slices, are:
 - **Automations** (`F100`): the user-only `automations.day_cost`, 25 USD by default
   ([automations](automations.md#limits)).
 - **Web interface** (`F71`): the user-only `web.port`, 5470 by default ([web interface](web.md#commands)).
-- **Canvases** (`F68`, `F164`, `F165`): `canvas.sites`, what a page may load from, and `browser.sites`, what the browser may
-  open, both maps from a site to `"allow"` or `"deny"`; and `canvas.panels.<name>`, `{ "sites": { "<site>": "allow" | "deny" },
+- **Canvases** (`F68`, `F164`, `F165`): `experimental.browser.sites`, what the browser of the Mac app may open, a map from a site to `"allow"` or `"deny"`, is
+  built. Planned are `canvas.sites`, the same for what a page may load from, and `canvas.panels.<name>`, `{ "sites": { "<site>": "allow" | "deny" },
   "sessions": "allow" | "deny" }`. Only the user's own config can allow, and a project can deny, through a new narrowing check,
   `DenyOnly` ([canvases](canvases.md#sites), [browser canvas](browser.md#which-sites)).
 - **Memory** (`F131`): the user-only `memory.approve`, `none` or `model` ([memory](memory.md#configuration)).

@@ -22,7 +22,7 @@ export class Chromium {
     const args = ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${this.folder}`, "--no-first-run", "--window-size=1000,700", "about:blank"];
     // A container has no user namespace for Chromium's own sandbox. These pages are the test's.
     if (process.platform === "linux") args.unshift("--no-sandbox");
-    this.child = spawn(program, args, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+    this.child = spawn(program, args, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], detached: true });
     let rest = "";
     (this.child.stdio[4] as Readable).setEncoding("utf8").on("data", (it: string) => {
       const all = (rest + it).split("\0");
@@ -65,7 +65,8 @@ export class Chromium {
 
   async end() {
     const gone = new Promise((done) => this.child.on("close", done));
-    this.child.kill("SIGKILL");
+    // Its processes write to the folder for a moment longer than the first one lives.
+    process.kill(-this.child.pid!, "SIGKILL");
     await gone;
     rmSync(this.folder, { recursive: true, force: true, maxRetries: 5 });
   }

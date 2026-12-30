@@ -56,6 +56,8 @@ const SHOWN_MOST = 8_000;
 const PATIENCE = 10_000;
 /** So long nothing may change before a step is over. */
 const QUIET = 80;
+/** What a page does so long after a step counts as what came of it. */
+const OWN_DOING = 2000;
 /** These stay open, so nothing waits for them to end. */
 const ENDLESS = new Set(["EventSource", "WebSocket", "Media", "Ping", "Prefetch"]);
 const LEFT_OUT = /^(authorization|proxy-authorization|cookie|set-cookie)$/i;
@@ -242,11 +244,15 @@ export class Tab {
   }
 
   /** The tab is about to go somewhere. The owner goes anywhere, and the model where it may. */
-  private async leaves({ requestId, request, frameId }: Told) {
+  private async leaves({ requestId, request, frameId, redirectedRequestId }: Told) {
     const { cdp } = this;
     const go = () => cdp.send("Fetch.continueRequest", { requestId });
     if (frameId !== this.main) return go();
-    const refused = this.holder === "owner" ? null : await this.asks(request.url);
+    // An address can carry something out, also to a site that may be opened. A redirect goes on with what led to it.
+    if (!redirectedRequestId) this.isAstray = this.isOwn && Date.now() - this.actedAt > OWN_DOING;
+    const refused = this.holder === "owner" ? null
+      : this.isAstray && !this.rules.isOwn(request.url) ? "a page of your own server went there by itself. Open it with `browser open` if you need it"
+      : await this.asks(request.url);
     if (refused !== null) {
       this.refusal = refused;
       this.say(`Stayed here, and not at ${siteOf(request.url) || "another page"}`);
@@ -260,6 +266,10 @@ export class Tab {
     await mine;
   }
   private refusal = "";
+  /** When the model last did something here. */
+  private actedAt = 0;
+  /** The page goes somewhere without that. */
+  private isAstray = false;
 
   /** Ask about a site that is not settled. It answers why not, or nothing when the model may go there. */
   private async asks(address: string): Promise<string | null> {
@@ -360,6 +370,7 @@ export class Tab {
     const until = Date.now() + PATIENCE;
     for (;;) {
       this.refusal = "";
+      this.actedAt = Date.now();
       const errorText = await this.goes(address).catch((error) => {
         throw new Failed(error.message);
       });
@@ -452,7 +463,9 @@ export class Tab {
     this.refusal = "";
     const own = new Set(this.pending);
     const wasLoading = this.isLoading;
+    this.actedAt = Date.now();
     const more = await act();
+    this.actedAt = Date.now();
     this.say(said);
     if (this.dialog) return `${said}.\nThe page shows a dialog (${this.dialog.type}): ${JSON.stringify(cut(this.dialog.message, 300))}\nPress Enter to accept it or Escape to dismiss it.`;
     await this.settles(isStopped, own, wasLoading);
@@ -665,6 +678,7 @@ export class Tab {
       if (!answer.allow) throw new Failed(answer.reason);
       if ((this.holder as string) === "owner") throw new Failed("The owner has the browser now.");
     }
+    this.actedAt = Date.now();
     const { result, exceptionDetails: wrong } = await this.cdp.send("Runtime.evaluate", {
       expression: script, awaitPromise: true, returnByValue: true, userGesture: true, timeout: PATIENCE,
     });

@@ -66,6 +66,7 @@ const PAGES: Record<string, string> = {
   "/noise": `<script>console.log('hello', 3); console.error('bad'); setTimeout(() => { throw new Error('thrown') }); fetch('/missing')</script>`,
   "/dialog": `<button onclick="out.textContent = confirm('Sure?')">Delete</button><p id=out></p>`,
   "/away": `<script>setTimeout(() => location.href = 'http://localhost:OTHER/', 100)</script><p>Stay`,
+  "/drifts": `<script>setTimeout(() => location.href = '/go?all=secret', 2200)</script><a href="http://localhost:OTHER/next">Over</a>`,
   "/long": `<ul>${Array.from({ length: 2000 }, (_, at) => `<li><button>Row ${at} of a long list</button></li>`).join("")}</ul>`,
   "/shadow": `<div id=h></div><script>h.attachShadow({ mode: 'open' }).innerHTML = '<label>Inner <input></label><button>Deep</button>'</script>`,
   "/swap": `<div id=x><button>Save</button></div><button onclick="x.innerHTML='<button>Delete all</button>'">Swap</button>
@@ -273,6 +274,17 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
     await new Promise((done) => setTimeout(done, 300));
     expect(tab.address).toBe(`${own}/away`);
     expect(asked.at(-1)).toMatchObject({ kind: "site" });
+  });
+
+  it("keeps a page of the session's server from going to an allowed site by itself", async () => {
+    allowed.add(`localhost:${siteOf(other).split(":")[1]}`);
+    await run("open", `${own}/drifts`);
+    await new Promise((done) => setTimeout(done, 2600));
+    expect(tab.address).toBe(`${own}/drifts`);
+    expect(tab.did).toMatch(/Stayed here/);
+    await run("click", await ref("Over"));
+    expect(siteOf(tab.address)).toContain("localhost");
+    expect(asked).toEqual([]);
   });
 
   it("asks for a script and a file on another site", async () => {
