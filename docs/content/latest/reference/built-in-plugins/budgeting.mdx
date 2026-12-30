@@ -119,7 +119,8 @@ The prices a cost limit uses are not settings of this plugin. They are
 cache rates `providers.<name>.caching.read_per_mtok` and `write_per_mtok` (and
 the same under a model), in USD per million tokens, user-only, described under
 [pricing](/reference/configuration/models/#pricing). A model none of them
-prices takes the price in the cached models.dev catalog, when there is one.
+prices is free on a local server such as Ollama. Elsewhere it takes the price in the
+cached models.dev catalog, when there is one.
 
 A trusted project's `.servo.json` may set the block only as a tightening: it may
 add a limit the user left unset, lower one (an equal value is allowed), and turn
@@ -175,7 +176,7 @@ price for the model.
 
 A `cost` limit set on a model with no known price stops at `TurnStart` and
 before any request is sent; an explicit price, a zero one included, is known and
-allowed. Without a cost limit an unpriced model still runs under the other
+allowed, and so is a local model, which is free. Without a cost limit an unpriced model still runs under the other
 limits.
 
 The estimate behind the predictive reasons is a quarter of the bytes in the

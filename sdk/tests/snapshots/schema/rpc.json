@@ -4606,6 +4606,10 @@
         "old": {
           "description": "Whether a change removed them.",
           "type": "boolean"
+        },
+        "part": {
+          "description": "Whether the message carried only a part of them.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -7504,6 +7508,17 @@
           "properties": {
             "diff": {
               "$ref": "#/$defs/FileDiff"
+            },
+            "file": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ChangedFile"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What `changes.file` takes, in a set of its own, for a surface that shows more of\nthe unchanged lines. Absent where the session cannot compare the file again."
             },
             "path": {
               "description": "The file, whose name says which language to colour it as.",

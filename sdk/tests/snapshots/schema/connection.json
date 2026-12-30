@@ -6939,6 +6939,10 @@
           "description": "Whether a change removed them, so that the file does not have them.",
           "type": "boolean"
         },
+        "part": {
+          "description": "Whether `text` is only a part of those lines, in the words that the person saw. A\nformatted file shows them without its marks.",
+          "type": "boolean"
+        },
         "path": {
           "description": "The file, inside the folder the session works in. Absolute for a text from outside of it\nthat the person gave whole.",
           "type": "string"
@@ -8897,6 +8901,10 @@
         "old": {
           "description": "Whether a change removed them.",
           "type": "boolean"
+        },
+        "part": {
+          "description": "Whether the message carried only a part of them.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -10770,6 +10778,17 @@
           "properties": {
             "diff": {
               "$ref": "#/$defs/FileDiff"
+            },
+            "file": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ChangedFile"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What `changes.file` takes, in a set of its own, for a surface that shows more of\nthe unchanged lines. Absent where the session cannot compare the file again."
             },
             "path": {
               "description": "The file, whose name says which language to colour it as.",
@@ -12985,6 +13004,15 @@
     "ReadFileChanges": {
       "description": "Read how one file differs, as it was when the set it is from was made.",
       "properties": {
+        "around": {
+          "description": "How many unchanged lines to have before and after each change, 3 when absent. A\nnumber larger than any file gives all of its lines.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "set": {
           "$ref": "#/$defs/ChangeSet",
           "description": "What [`ReadChanges`] answered, with no other file in it."

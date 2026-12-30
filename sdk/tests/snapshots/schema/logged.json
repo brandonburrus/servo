@@ -4023,6 +4023,10 @@
           "description": "Whether a change removed them, so that the file does not have them.",
           "type": "boolean"
         },
+        "part": {
+          "description": "Whether `text` is only a part of those lines, in the words that the person saw. A\nformatted file shows them without its marks.",
+          "type": "boolean"
+        },
         "path": {
           "description": "The file, inside the folder the session works in. Absolute for a text from outside of it\nthat the person gave whole.",
           "type": "string"
@@ -4382,6 +4386,10 @@
         },
         "old": {
           "description": "Whether a change removed them.",
+          "type": "boolean"
+        },
+        "part": {
+          "description": "Whether the message carried only a part of them.",
           "type": "boolean"
         }
       },

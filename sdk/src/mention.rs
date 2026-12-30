@@ -18,6 +18,7 @@ const CLOSE: &str = "\n</file>";
 /// Attributes of the block that lines of a file are sent in.
 const OLD: &str = " version=\"old\"";
 const CHANGED: &str = " changed=\"true\"";
+const PART: &str = " part=\"true\"";
 /// How the block of a resource begins.
 const RESOURCE: &str = "\n\n<resource ";
 /// How the block of an issue or a pull request begins.
@@ -91,10 +92,11 @@ pub fn excerpt_block(excerpt: &Excerpt, changed: bool) -> String {
     let Excerpt { path, text, .. } = excerpt;
     let lines = LineRange::from(excerpt);
     let old = if excerpt.old { OLD } else { "" };
+    let part = if excerpt.part { PART } else { "" };
     let changed = if changed { CHANGED } else { "" };
     let text = text.strip_suffix('\n').unwrap_or(text);
     format!(
-        "{OPEN}{path}\" lines=\"{lines}\"{old}{changed}>\n{}{CLOSE}",
+        "{OPEN}{path}\" lines=\"{lines}\"{old}{part}{changed}>\n{}{CLOSE}",
         neutralised(text)
     )
 }
@@ -190,6 +192,7 @@ fn selected(said: &HashMap<&str, String>) -> Option<LineRange> {
     let (first, last) = lines.split_once('-').unwrap_or((lines, lines));
     let range = LineRange::new(first.parse().ok()?, last.parse().ok()?)
         .with_old(said.get("version").is_some_and(|version| version == "old"))
+        .with_part(said.get("part").is_some_and(|part| part == "true"))
         .with_changed(said.get("changed").is_some_and(|changed| changed == "true"));
     Some(range)
 }

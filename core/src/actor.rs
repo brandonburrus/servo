@@ -1301,8 +1301,8 @@ impl SessionDriver for Driven {
         blocking(move || stored_attachment(blobs.as_ref(), &blob)).await
     }
 
-    async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {
-        self.changes.hunks(self, set, file).await
+    async fn file_changes(&self, set: &ChangeSet, file: usize, around: u32) -> Result<FileDiff> {
+        self.changes.hunks(self, set, file, around).await
     }
 
     async fn resolve_approval(

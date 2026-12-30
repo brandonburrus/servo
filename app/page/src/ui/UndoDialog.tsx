@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
-import { shownOf } from "../model/changes";
 import { spelled } from "../model/seen";
 import { Problem } from "../model/server";
 import { useStore } from "../model/store";
@@ -120,8 +119,7 @@ function inView(row: HTMLElement | null) {
 
 function File({ it, undo }: { it: Restored; undo: Undo }) {
   const isOpen = undo.open === it.path;
-  const found = undo.diffOf(it.path);
-  const shown = useMemo(() => found && !(found instanceof Problem) ? shownOf(found, it) : null, [found, it]);
+  const shown = undo.diffOf(it.path);
   const { counts } = it;
   return (
     <div style={{ flex: "none" }}>
@@ -133,10 +131,10 @@ function File({ it, undo }: { it: Restored; undo: Undo }) {
         <span className="num" style={{ width: 44, color: "var(--ok)" }}>{counts?.added ? `+${counts.added}` : ""}</span>
         <span className="num" style={{ width: 44, color: "var(--bad)" }}>{counts?.removed ? `−${counts.removed}` : ""}</span>
       </button>
-      <Grow show={isOpen && !!found}>
+      <Grow show={isOpen && !!shown}>
         <div style={{ margin: "4px 0 8px" }}>
           {shown?.is === "lines" ? <Lines diff={shown.diff} columns={1} most={260} label={`The lines of ${it.path}`} />
-          : <p style={{ margin: "0 10px", fontSize: 12, lineHeight: "18px", color: "var(--dim)" }}>{shown?.is === "words" ? shown.text : found instanceof Problem ? found.message : ""}</p>}
+          : <p style={{ margin: "0 10px", fontSize: 12, lineHeight: "18px", color: "var(--dim)" }}>{shown?.is === "words" ? shown.text : shown?.problem.message}</p>}
         </div>
       </Grow>
     </div>

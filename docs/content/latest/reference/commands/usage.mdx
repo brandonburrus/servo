@@ -122,14 +122,14 @@ the total.
 
 Costs are worked out when you run the command, from the prices in force then,
 not from what a session charged at the time. A price comes from
-`providers.<name>.pricing` or `providers.<name>.models.<id>.pricing`, else from
-the models.dev catalog Servo has cached, and the cache rates from
+`providers.<name>.pricing` or `providers.<name>.models.<id>.pricing`, else is `0`
+for a local model, else comes from the models.dev catalog Servo has cached, and the cache rates from
 `caching.read_per_mtok` and `write_per_mtok` or the catalog; see
 [Pricing](/reference/configuration/models/#pricing).
 
 Because a price inferred from the catalog follows the cache, a refresh that
 changes a model's price changes what an old session is reported at. A model
-priced at `0` shows `$0.0000`, and one with no known price shows `-`.
+priced at `0`, as a local one is, shows `$0.0000`, and one with no known price shows `-`.
 
 When there is nothing to add up, because no session is stored or nothing was
 sent on or after `--since`, the scope line is followed by `No usage recorded.`:

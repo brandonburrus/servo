@@ -1,13 +1,39 @@
 import type * as Servo from "servo-protocol";
-import { useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import { Icon } from "./icons";
 
+/** The height of the bar with the space around it. */
+const ROOM = 46;
+
+/**
+ * Places `children` right by what was picked, which goes from `top` to `bottom` of what scrolls: under it, or over it where
+ * there is no room below. It scrolls along, and stays in view for as long as enough of a long selection does.
+ */
+export function Beside({ top, bottom, left = 0, isHidden = false, children }: { top: number; bottom: number; left?: number | string; isHidden?: boolean; children: ReactNode }) {
+  const own = useRef<HTMLDivElement>(null);
+  const [isOver, setOver] = useState(false);
+  useLayoutEffect(() => {
+    let box = own.current!.parentElement;
+    while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    if (!box) return;
+    const from = box.scrollTop;
+    // It keeps its side while the owner scrolls.
+    setOver(bottom + ROOM > from + box.clientHeight && top - ROOM >= from);
+  }, [top, bottom]);
+  // Never over the first or last lines, where a short selection has nothing else.
+  const inner = Math.min(ROOM, bottom - top);
+  const [from, to] = isOver ? [top - ROOM, bottom - inner] : [top + inner, bottom + ROOM];
+  return (
+    <div ref={own} className={`beside-pick ${isOver ? "over" : ""}`} style={{ top: from, height: Math.max(to - from, ROOM), left, visibility: isHidden ? "hidden" : undefined }} onMouseDown={(event) => event.stopPropagation()}>
+      {children}
+    </div>
+  );
+}
+
 /** What can be done with lines that the owner picked, in the changes or in a file. */
-export function PickedBar({ at, of, canAttach, isBelow = false, clear }: {
-  at: Conversation; of: { excerpt: Servo.Excerpt; name: string } | null; canAttach: boolean;
-  /** At the lower edge of what it is in, and otherwise under the last line. */
-  isBelow?: boolean; clear: () => void;
+export function PickedBar({ at, of, canAttach, clear }: {
+  at: Conversation; of: { excerpt: Servo.Excerpt; name: string } | null; canAttach: boolean; clear: () => void;
 }) {
   const [note, setNote] = useState<string | null>(null);
   const attach = (words?: string) => {
@@ -16,7 +42,7 @@ export function PickedBar({ at, of, canAttach, isBelow = false, clear }: {
     clear();
   };
   return (
-    <div className="glass selbar in" style={{ ...(isBelow ? { bottom: 10 } : { top: 5 }), maxWidth: "calc(100% - 16px)", boxSizing: "border-box" }}>
+    <div className="glass selbar in">
       <span className="stx">{of?.name}</span>
       {canAttach && note === null && (
         <>
