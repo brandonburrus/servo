@@ -176,3 +176,12 @@ fn a_row_says_what_can_be_done_to_it() {
         ]
     );
 }
+
+#[test]
+fn a_plugin_that_reads_other_sessions_says_so() {
+    let reads = plugin("reflection", &["reflect"], &[]).with_reads_sessions(true);
+    let page = Plugins::new(vec![reads, plugin("tui", &[], &[])], Vec::new());
+    let said = |row| field(&page.read(row, Sheet::Details), "Reads");
+    assert_eq!(said(1).as_deref(), Some("this project's other sessions"));
+    assert_eq!(said(2), None);
+}

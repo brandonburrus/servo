@@ -53,6 +53,7 @@ servo-agent-plugin-hooks.workspace = true
 servo-agent-plugin-jobs.workspace = true
 servo-agent-plugin-mcp.workspace = true
 servo-agent-plugin-memory.workspace = true
+servo-agent-plugin-reflection.workspace = true
 servo-agent-plugin-reviewer.workspace = true
 servo-agent-plugin-sandbox.workspace = true
 servo-agent-plugin-search.workspace = true
@@ -102,6 +103,7 @@ servo-agent-plugin-hooks = { workspace = true, features = ["schema"] }
 servo-agent-plugin-jobs = { workspace = true, features = ["schema"] }
 servo-agent-plugin-mcp = { workspace = true, features = ["schema"] }
 servo-agent-plugin-memory = { workspace = true, features = ["schema"] }
+servo-agent-plugin-reflection = { workspace = true, features = ["schema"] }
 servo-agent-plugin-search = { workspace = true, features = ["schema"] }
 servo-agent-plugin-secrets = { workspace = true, features = ["fixtures"] }
 servo-agent-plugin-skills = { workspace = true, features = ["schema"] }
