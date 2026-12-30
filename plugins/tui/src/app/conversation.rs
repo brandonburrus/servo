@@ -900,7 +900,10 @@ impl Conversation {
             .and_then(|stamp| crate::commands::millis_of(&stamp.ts));
         let (payload, person) = as_tool_event(event.payload);
         let change = self.canonical.apply(&payload);
-        self.reviews.saw(&payload, self.replaying);
+        // What the person runs with `!` is not reviewed, and no call waits behind it.
+        if !person {
+            self.reviews.saw(&payload, self.replaying);
+        }
         let backup_note = payload.backup_note(self.main_model.as_deref(), &self.names);
         match payload {
             // A resume restates the model it is running with, and only when this
