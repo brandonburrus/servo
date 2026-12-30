@@ -1,10 +1,11 @@
 import type * as Servo from "servo-protocol";
-import { Fragment, type ReactNode, memo, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, memo, useEffect, useRef, useState, useMemo } from "react";
 import type { Attached } from "../model/attach";
 import type { Conversation } from "../model/conversation";
 import { type Remedy, remedyName } from "../model/failed";
 import { namesOf } from "../model/names";
 import { type Pictures, urlOf } from "../model/pictures";
+import { FROM, readBeside, split, tagsIn } from "../model/browser/marks";
 import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
 import { output, spelled } from "../model/seen";
 import { type Part, clock, ended, took } from "../model/words";
@@ -197,19 +198,23 @@ function Live({ row, at }: { row: Blocked; at: Conversation }) {
 }
 
 /** What the owner said. `sent` is on its way, and `block` is what Servo has of it. */
-export function Message({ text, sent = [], block, pictures, undo }: {
-  text: string; sent?: Attached[]; block?: Servo.UserBlock; pictures?: Pictures; undo?: (() => void) | undefined;
+export function Message({ text: whole, sent = [], block, pictures, undo, nameOf }: {
+  text: string; nameOf?: ((tag: string) => string | undefined) | undefined; sent?: Attached[]; block?: Servo.UserBlock; pictures?: Pictures; undo?: (() => void) | undefined;
 }) {
+  const { text, notes } = useMemo(() => split(whole), [whole]);
   const files = block?.attachments ?? [];
   const images = files.filter((it) => it.media_type.startsWith("image/"));
   const known = [
     ...sent.map((it) => it.tag.replace(/^@"?|"?(:[\d-]+)?$/g, "")), ...files.flatMap((it) => it.name ?? []),
     ...(block?.files ?? []).map((it) => it.path.replace(/^#/, "")),
   ];
-  const names = namesOf(text).filter((it) => known.some((path) => path === it.path || path.endsWith(`/${it.path}`)));
+  const names = [
+    ...namesOf(text).filter((it) => known.some((path) => path === it.path || path.endsWith(`/${it.path}`))).map((it) => ({ ...it, isMark: false })),
+    ...tagsIn(text).filter((it) => nameOf?.(it.tag)).map((it) => ({ ...it, path: it.tag, isMark: true })),
+  ].sort((a, b) => a.from - b.from);
   // The text says the others.
   const rest = files.filter((it) => !images.includes(it) && !names.some((name) => it.name === name.path || it.name?.endsWith(`/${name.path}`)));
-  const [isDone, copy] = useCopy(() => text);
+  const [isDone, copy] = useCopy(() => whole);
   return (
     <div className="mew">
       <span className="mact">
@@ -226,9 +231,10 @@ export function Message({ text, sent = [], block, pictures, undo }: {
         {sent.filter((it) => it.is === "picture" && it.data).map((it) => <Picture key={it.tag} name={spelled(it.name)} url={urlOf(it)} />)}
         {pictures && images.map((it, n) => <StoredPicture key={n} file={it} pictures={pictures} />)}
         <div className="me">
+          {notes.map((it) => <span key={it.n} className="tagf"><span className="wnum">{it.n}</span><b>{spelled(nameOf?.(it.tag) ?? it.tag)}</b> {spelled(it.note)}</span>)}
           {rest.map((it, n) => <span key={n} className="tagf"><b>{spelled(it.name ?? "File")}</b></span>)}
           {names.map((it, n) => (
-            <Fragment key={n}>{spelled(text.slice(names[n - 1]?.to ?? 0, it.from))}<span className="at">{spelled(text.slice(it.from, it.to))}</span></Fragment>
+            <Fragment key={n}>{spelled(text.slice(names[n - 1]?.to ?? 0, it.from))}<span className={it.isMark ? "at onpage" : "at"}>{spelled(text.slice(it.from, it.to))}</span></Fragment>
           ))}
           {spelled(text.slice(names.at(-1)?.to ?? 0))}
         </div>
@@ -301,7 +307,7 @@ export const RowView = memo(
     const { block } = row;
     const isLive = block.state === "live";
     switch (block.kind) {
-      case "user": return <Message text={typedIn(block.message)} block={block} pictures={at.pictures} undo={canUndo ? () => at.openUndo(block.message) : undefined} />;
+      case "user": return <Message text={typedIn(block.message)} nameOf={(tag) => at.markedAs(tag, row.order)} block={block} pictures={at.pictures} undo={canUndo ? () => at.openUndo(block.message) : undefined} />;
       case "reply":
         return (
           <>
@@ -331,6 +337,8 @@ export const RowView = memo(
       case "skill":
       case "question":
       case "outside": {
+        // What a page says about the annotations of the message before it, which that names already.
+        if (block.kind === "outside" && block.from === FROM && at.isBeside(row.order) && readBeside(block.message)) return null;
         if (isLive && !(block.kind === "command" && block.ran === "job")) return <Live row={row} at={at} />;
         const can = opens(block);
         const line = firstLine(block);

@@ -2,6 +2,7 @@ import type * as Servo from "servo-protocol";
 import { Problem, type Server } from "../server";
 import { Store } from "../store";
 import type { Wire } from "./cdp";
+import { type Mark, Marks, type Pin, type Tool } from "./marks";
 import { siteOf } from "./reading";
 import { Sites, addressOf } from "./sites";
 import { Misused, type Step, stepOf } from "./step";
@@ -16,6 +17,10 @@ export interface Around {
   readonly session: string | null;
   readonly root: string;
   readonly handle: string | null;
+  /** What the next message says so far. */
+  readonly draft: string;
+  /** What goes with it changed. */
+  marked(): void;
   /** The model has something to show, or needs the owner. */
   shows(isUrgent: boolean): void;
 }
@@ -71,6 +76,12 @@ export class Browser extends Store {
   private driven: Leaf | null = null;
   /** The model has the command only after the session read its settings again. */
   waitsForReload = false;
+  readonly marks = new Marks(() => {
+    this.changed();
+    this.at.marked();
+  });
+  /** What the owner marks things on the page with, while they do. */
+  tool: Tool | null = null;
   private last = 0;
   private runs = new Map<number, Run>();
   /** The run whose step is at work, which what a page wants belongs to. */
@@ -82,6 +93,46 @@ export class Browser extends Store {
 
   constructor(private readonly at: Around, private readonly views: Views, private readonly server: () => Server) {
     super();
+  }
+
+  protected override changed() {
+    super.changed();
+    this.pins();
+  }
+
+  // Marking
+
+  /** What the owner could mark is on `shown`. */
+  get canMark() {
+    const { shown } = this;
+    return !!shown?.tab && !!shown.address && !shown.hasCrashed && !shown.problem && !shown.wish;
+  }
+  marksWith(tool: Tool | null) {
+    this.tool = tool && this.canMark ? tool : null;
+    this.changed();
+  }
+
+  /** Have each page show what was marked on it. */
+  pins() {
+    for (const leaf of this.leaves) {
+      if (!leaf.tab) continue;
+      const pins: Pin[] = this.marks.pins(leaf.address, this.at.draft);
+      const now = JSON.stringify(pins);
+      if (now === (this.pinned.get(leaf.tab) ?? "[]")) continue;
+      this.pinned.set(leaf.tab, now);
+      leaf.tab.pins(pins);
+    }
+  }
+  private pinned = new WeakMap<Tab, string>();
+
+  /** What on the open page can be called something with `typed` in it. */
+  async named(typed: string): Promise<Mark[]> {
+    const { shown } = this;
+    if (!shown?.tab || !this.canMark) return [];
+    const { address } = shown;
+    const marked = typed ? [] : this.marks.of(this.at.draft).filter((it) => it.kind === "element" && it.address === address);
+    const things = (await shown.tab.things(typed, 8)) ?? [];
+    return this.marks.offer([...marked.flatMap((it) => it.thing ?? []), ...things.filter((it) => !marked.some((one) => one.thing?.selector === it.selector))], address);
   }
 
   // The session
@@ -393,6 +444,7 @@ export class Browser extends Store {
 
   pick(leaf: Leaf) {
     this.shown = leaf;
+    this.tool = null;
     this.changed();
   }
 

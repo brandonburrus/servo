@@ -73,7 +73,7 @@ export function Panel({ at, host, isOpen, isWide, hasSide, flipWide, hide }: {
               </div>
             </div>
             {tab === "Changes" && <Changes at={at} host={host} isWide={isWide} isOpen={isOpen} />}
-            {tab === "Browser" && browser && <Web at={at} browser={browser} host={host} isInView={isOpen} />}
+            {tab === "Browser" && browser && <Web at={at} browser={browser} host={host} isInView={isOpen} isWide={isWide} flipWide={flipWide} />}
           </>
         )}
       </aside>

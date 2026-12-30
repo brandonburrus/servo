@@ -205,7 +205,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
               ? [<div key="since" className="since" role="separator"><span>New since {since!.time}</span></div>, view]
               : [view];
           })}
-          {begins.map((it) => <Message key={it.id} text={it.text} sent={it.files} />)}
+          {begins.map((it) => <Message key={it.id} text={it.text} sent={it.files} nameOf={(tag) => at.markedAs(tag)} />)}
         </div>
         <div className="past" aria-hidden />
       </div>
@@ -253,8 +253,8 @@ function Box({ at, desk, place, offers, isAsking }: {
   const [pick, setPick] = useState(() => Math.floor(Math.random() * 1000));
   const { isWorking, draft } = at;
   const isBang = isShell(draft);
-  const isEmpty = !draft.trim() || draft.trim() === "!";
   const answers = at.answering;
+  const isEmpty = !draft.trim() ? !!answers || !at.marks.length : draft.trim() === "!";
   // Waiting for the owner is not work.
   const mode = (isWorking || (at.sending.length > 0 && at.stage.is !== "crashed")) && !isAsking ? "working" : null;
   const now = useRef({ mode, isEmpty, offers });
@@ -262,7 +262,7 @@ function Box({ at, desk, place, offers, isAsking }: {
   // What can be named in a message. Each kind of thing is a source of its own.
   const [finder] = useState(() => new Finder([
     commandsSource(() => commandOffers(desk.commandsFor(at), (name) => at.run(name))),
-    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers()),
+    filesSource((typed) => at.findNames(typed), iconUrlOf), numbersSource(() => at.numbers(), async (typed) => at.browser?.named(typed) ?? []),
     valuesSource({
       efforts: () => at.efforts(now.current.offers), setEffort: (effort) => void at.set({ effort }),
       complete: (command, typed) => at.complete({ kind: "arguments", command, typed }),

@@ -89,6 +89,15 @@ export function App({ desk, place, looks, shellAnswered }: {
         place.conversation?.showTab("Changes");
         panelIs(true);
       },
+      annotate: () => {
+        const { conversation } = place;
+        const browser = conversation?.browser;
+        if (!browser?.canMark) return;
+        browser.marksWith(browser.tool ? null : "element");
+        if (!browser.tool) return;
+        conversation!.showTab("Browser");
+        panelIs(true);
+      },
       search: () => setFinding((it) => !it), sessions: () => place.openAll(),
       settings: () => desk.takeSettings(),
       terminal: () => desk.toggleTerminal(), active: () => {

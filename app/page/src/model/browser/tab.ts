@@ -1,5 +1,6 @@
 import { Cdp, Refused, type Told, type Wire } from "./cdp";
 import { INSIDE, type Inside, WORLD } from "./inside";
+import type { Box, Pin, Thing } from "./marks";
 import { type Pressed, isOfClipboard, keyFor, pressed } from "./keys";
 import { FILLED, type FrameOf, type Reading, type Row, lineOf, read, siteOf } from "./reading";
 import type { Step } from "./step";
@@ -142,6 +143,7 @@ export class Tab {
     cdp.on("Page.frameStoppedLoading", ({ frameId }) => frameId === this.main && this.loads(false));
     cdp.on("Page.javascriptDialogOpening", ({ type, message }) => {
       this.dialog = { type, message };
+      for (const stop of this.stopped) stop();
       this.changed();
     });
     cdp.on("Page.javascriptDialogClosed", () => {
@@ -185,6 +187,7 @@ export class Tab {
     this.isLoading = it;
     this.changed();
     if (!it) void this.looksAround().catch(() => {});
+    if (this.pinned.length) this.pins(this.pinned);
   }
 
   private moved({ id, url, urlFragment = "", unreachableUrl, isWithin }: Told) {
@@ -438,8 +441,71 @@ export class Tab {
 
   /** The page as it looks now, as the address of a picture. */
   async picture(): Promise<string> {
-    const { data } = await this.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 80 });
-    return `data:image/jpeg;base64,${data}`;
+    const got = await this.orDialog(this.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 80 }));
+    if (!got) throw new Failed("A dialog of the page is open.");
+    return `data:image/jpeg;base64,${got.data}`;
+  }
+
+  // What the owner points at. It works whoever has the tab, and changes nothing for the page.
+
+  /** Ask the page itself. Nothing comes back while a dialog stops it, or once it is gone. */
+  private async peek<T>(name: keyof Inside, ...args: unknown[]): Promise<T | null> {
+    return this.orDialog(this.callIn<T>(this.main, name, ...args).catch(() => null));
+  }
+
+  thingAt = (x: number, y: number) => this.peek<Thing>("thingAt", x, y);
+  things = (typed: string, most: number) => this.peek<Thing[]>("things", typed, most);
+  within = (box: Box) => this.peek<string[]>("within", box);
+  stamp = () => this.peek<string>("stamp");
+  dots = () => this.peek<{ tag: string; box: Box }[]>("dots");
+  scrolled = () => this.peek<[number, number]>("scrolled");
+
+  /** Show `pins` on the page, also once it was loaded again. */
+  pins(pins: Pin[]) {
+    this.pinned = pins;
+    void this.peek("pins", pins);
+  }
+  private pinned: Pin[] = [];
+
+  /** Scroll what is at a point of the window. */
+  async wheel(at: [number, number], deltaX: number, deltaY: number) {
+    await this.mouse("mouseWheel", at, { deltaX, deltaY }).catch(() => {});
+  }
+
+  /** A picture of a part of the page as it is, and where the fields in it are that only the owner may see. */
+  async cutOut(box: Box): Promise<{ data: string; covers: Box[] }> {
+    const { cdp } = this;
+    await this.peek("pinsShown", false);
+    try {
+      for (let tries = 0; tries < 3; tries += 1) {
+        const before = await this.secretPlaces();
+        const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 1 }, captureBeyondViewport: true });
+        const covers = await this.secretPlaces();
+        if (JSON.stringify(before) === JSON.stringify(covers)) return { data, covers: covers.map((it) => ({ ...it, x: it.x - box.x, y: it.y - box.y })) };
+      }
+    } finally {
+      await this.peek("pinsShown", true);
+    }
+    throw new Failed("The page kept moving, so what is secret in it can't be covered.");
+  }
+
+  /** The fields for passwords and the like, and each frame that has one or can't be asked. */
+  private async secretPlaces(): Promise<Box[]> {
+    const own = await this.callIn<Box[]>(this.main, "secrets");
+    const [left, top] = await this.callIn<[number, number]>(this.main, "scrolled");
+    const frames = await Promise.all([...this.frames.keys()].filter((it) => it !== this.main).map(async (id): Promise<Box[]> => {
+      const inside = this.worlds.has(id) ? await this.callIn<Box[]>(id, "secrets").catch(() => null) : null;
+      if (inside && !inside.length) return [];
+      const { backendNodeId } = await this.cdp.send("DOM.getFrameOwner", { frameId: id });
+      // One that is not drawn has no place, and is in no picture.
+      const { quads } = await this.cdp.send("DOM.getContentQuads", { backendNodeId }).catch(() => ({ quads: [] }));
+      return quads.map((it: number[]) => {
+        const [xs, ys] = [0, 1].map((at) => it.filter((_, n) => n % 2 === at)) as [number[], number[]];
+        const [x, y] = [Math.min(...xs), Math.min(...ys)];
+        return { x: x + left, y: y + top, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+      });
+    }));
+    return [...own, ...frames.flat()];
   }
 
   /** The page moves, or it turns out that it does not. */
@@ -510,6 +576,10 @@ export class Tab {
     }
   }
 
+  private callIn<T>(frame: string, name: keyof Inside, ...args: unknown[]): Promise<T> {
+    return this.inside<T>(frame, name, undefined, ...args);
+  }
+
   /** Call one of the functions that run beside the page, of `inside.ts`. */
   private async inside<T>(frame: string, name: keyof Inside, objectId?: string, ...args: unknown[]): Promise<T> {
     const call = objectId
@@ -517,7 +587,10 @@ export class Tab {
         objectId, functionDeclaration: `function (...args) { return globalThis.servo[${JSON.stringify(name)}](this, ...args) }`,
         arguments: args.map((it) => (it && typeof it === "object" && "objectId" in it ? it : { value: it })),
       }
-      : { executionContextId: this.worlds.get(frame), functionDeclaration: `() => globalThis.servo[${JSON.stringify(name)}]()` };
+      : {
+        executionContextId: this.worlds.get(frame), functionDeclaration: `(...args) => globalThis.servo[${JSON.stringify(name)}](...args)`,
+        arguments: args.map((value) => ({ value })),
+      };
     const { result, exceptionDetails } = await this.cdp.send("Runtime.callFunctionOn", { ...call, returnByValue: true });
     if (exceptionDetails) throw new Failed(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
@@ -585,12 +658,24 @@ export class Tab {
   }
 
   private async mouse(type: string, [x, y]: [number, number], more: object = {}) {
-    // A page that shows a dialog answers only once that is closed.
-    await Promise.race([this.cdp.send("Input.dispatchMouseEvent", { type, x, y, ...more }), this.stops()]);
+    await this.orDialog(this.cdp.send("Input.dispatchMouseEvent", { type, x, y, ...more }));
   }
-  private async stops() {
-    while (!this.dialog) await sleep(30);
+
+  /** Wait for `asked`, or for a dialog of the page: until that is closed it answers nothing. */
+  private async orDialog<T>(asked: Promise<T>): Promise<T | null> {
+    if (this.dialog) return null;
+    let stop = () => {};
+    const stopped = new Promise<null>((done) => {
+      stop = () => done(null);
+      this.stopped.add(stop);
+    });
+    try {
+      return await Promise.race([asked, stopped]);
+    } finally {
+      this.stopped.delete(stop);
+    }
   }
+  private stopped = new Set<() => void>();
 
   private async point(row: Row, clicks: boolean) {
     if (row.more.includes("disabled")) throw new Failed(`${nameOf(row)} is disabled.`);
@@ -622,8 +707,8 @@ export class Tab {
     await this.guards();
     const { text, commands, ...key } = it;
     const down = { type: text ? "keyDown" : "rawKeyDown", ...key, ...(text ? { text, unmodifiedText: text } : {}), ...(commands ? { commands } : {}) };
-    await Promise.race([this.cdp.send("Input.dispatchKeyEvent", down), this.stops()]);
-    if (!this.dialog) await Promise.race([this.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...key }), this.stops()]);
+    await this.orDialog(this.cdp.send("Input.dispatchKeyEvent", down));
+    if (!this.dialog) await this.orDialog(this.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...key }));
   }
 
   private async type(row: Row, { text, clear, enter }: { text: string; clear: boolean; enter: boolean }) {

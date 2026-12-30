@@ -14,9 +14,20 @@ import { Grow } from "./Parts";
 /** What goes with the message, over its words. */
 export function AttachedRow({ at }: { at: Conversation }) {
   const all = at.attached;
+  const { marks } = at;
   return (
-    <Grow show={all.length > 0}>
+    <Grow show={all.length + marks.length > 0}>
       <ul aria-label="Attached" style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "3px 3px 9px", margin: 0, listStyle: "none" }}>
+        {marks.map((it, n) => (
+          <li key={`#${it.tag}`} className="att in" title={spelled(it.name)}>
+            <span className="wnum">{n + 1}</span>
+            <span style={{ display: "flex", flexDirection: "column", minWidth: 0, fontSize: 13, lineHeight: "17px" }}>
+              <span className="cut" style={{ fontWeight: 500 }}>{spelled(it.name)}</span>
+              <span className="cut" style={{ fontSize: 12, lineHeight: "16px", color: "var(--dim)" }}>{it.note ?? it.what}</span>
+            </span>
+            <button type="button" className="ib xs" aria-label={`Remove ${spelled(it.name)}`} title="Remove" onClick={() => at.unmark(it)}><Icon of="X" /></button>
+          </li>
+        ))}
         {all.map((it) => <Chip key={it.tag} it={it} remove={() => at.detach(it)} />)}
       </ul>
     </Grow>

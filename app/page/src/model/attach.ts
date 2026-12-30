@@ -318,7 +318,7 @@ export class Attachments {
       marks = moved(marks, text, next, "typed");
       text = next;
     }
-    const start = now ? `${text}\n\n` : text;
+    const start = now && text ? `${text}\n\n` : text;
     this.keep(now);
     this.marks = [...marks, ...this.marks.map((it) => ({ ...it, from: it.from + start.length, to: it.to + start.length }))];
     return start + now;

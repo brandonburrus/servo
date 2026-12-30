@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Browser, Leaf } from "../model/browser/browser";
+import type { Tool } from "../model/browser/marks";
 import type { Conversation } from "../model/conversation";
 import type { Host } from "../model/host";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import type icons from "../design/ui.json";
+import { MarkList, Marking, Tools, countOf } from "./Annotate";
 import { Icon, Ui } from "./icons";
 import { MenuItem, useMenuKeys } from "./RowMenu";
 
@@ -12,12 +14,17 @@ import { MenuItem, useMenuKeys } from "./RowMenu";
 const MOVES_FOR = 500;
 /** What covers the page waits at most so long for a picture of it. */
 const PICTURE_WITHIN = 150;
+/** Far from any window. A view that is hidden instead can't be drawn. */
+const OUT_OF_SIGHT = -30_000;
 
 /** The browser in the side panel. */
-export function Web({ at, browser, host, isInView }: { at: Conversation; browser: Browser; host: Host; isInView: boolean }) {
+export function Web({ at, browser, host, isInView, isWide, flipWide }: {
+  at: Conversation; browser: Browser; host: Host; isInView: boolean; isWide: boolean; flipWide: () => void;
+}) {
   useStore(at);
   useStore(browser);
-  const { shown } = browser;
+  const { shown, canMark } = browser;
+  const tool = canMark ? browser.tool : null;
   const [hasMenu, setMenu] = useState(false);
   const { ways, isLoading, sized } = shown?.tab ?? { ways: { back: false, forward: false }, isLoading: false, sized: null };
   const { address = "" } = shown ?? {};
@@ -44,11 +51,19 @@ export function Web({ at, browser, host, isInView }: { at: Conversation; browser
           {isLoading ? <Icon of="SPIN" /> : <Ui of="refresh-cw" size={15} />}
         </button>
         <Address key={shown?.id ?? ""} address={address} icon={!address ? "globe" : browser.sites.own(address) ? "server" : address.startsWith("https:") ? "lock-keyhole" : "globe"} go={(it) => void browser.goes(it)} />
+        {canMark && (tool || !isDriven(at, shown)) && (
+          <button type="button" className={`tx tink wcm ${tool ? "on" : ""}`} aria-pressed={!!tool} title="Annotate the page  ⇧⌘M" onClick={() => browser.marksWith(tool ? null : "element")}>
+            <Ui of="mouse-pointer-2" size={15} />Annotate
+          </button>
+        )}
         <button type="button" className={`ib sm ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} disabled={!shown?.tab} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
       </div>
-      <div className="wview">
-        <Page browser={browser} leaf={shown} isInView={isInView} />
-        <Bar at={at} browser={browser} leaf={shown} />
+      <div className="wmid">
+        <div className="wview">
+          <Page at={at} browser={browser} leaf={shown} isInView={isInView} tool={tool} />
+          {tool ? <Tools browser={browser} tool={tool} /> : <Bar at={at} browser={browser} leaf={shown} />}
+        </div>
+        {isWide && at.marks.length > 0 && <MarkList at={at} sent={() => { flipWide(); at.send(); }} />}
       </div>
       {hasMenu && shown?.tab && (
         <More close={() => setMenu(false)} items={[
@@ -112,15 +127,18 @@ function Bar({ at, browser, leaf }: { at: Conversation; browser: Browser; leaf: 
   if (!it) return null;
   return (
     <div className={`wbar ${it.isNeed ? "need" : ""}`} role="status">
-      {it.icon === "spin" ? <Icon of="SPIN" /> : it.icon && <Ui of={it.icon} size={15} color="var(--need)" />}
+      {it.icon === "spin" ? <Icon of="SPIN" /> : it.icon === "check" ? <span style={{ display: "flex", color: "var(--ok)" }}><Icon of="CHECK" /></span> : it.icon && <Ui of={it.icon} size={15} color="var(--need)" />}
       <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{it.says}</span>
       {it.acts.map(([name, does]) => <button key={name} type="button" className="ch sml" onClick={does}>{name}</button>)}
     </div>
   );
 }
 
+/** Servo is at work on the page, so it changes under the pointer. */
+const isDriven = (at: Conversation, leaf: Leaf | null) => at.isWorking && !!leaf?.isShared && !!leaf.tab?.did && leaf.tab.holder === "servo";
+
 interface Said {
-  icon?: keyof typeof icons | "spin";
+  icon?: keyof typeof icons | "spin" | "check";
   says: string;
   isNeed?: boolean;
   acts: [string, () => void][];
@@ -137,6 +155,9 @@ function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | nu
   }
   if (tab?.asksOwner) return { icon: "clock", says: "Servo waits for your answer", acts: [] };
   if (leaf?.blocked.length) return { says: `This page may not load from ${spelled(leaf.blocked[0]!)}, and could send there what it shows`, acts: [["Allow", () => void browser.lets(leaf)]] };
+  const { sent, isDone } = browser.marks;
+  if (isDone && !at.isWorking) return { icon: "check", says: `${countOf(sent.length)} done`, acts: [["Clear", () => browser.marks.clear()]] };
+  if (sent.length && at.isWorking && !tab?.did) return { icon: "spin", says: `Servo works on ${countOf(sent.length)}`, acts: [] };
   if (leaf && tab?.did) {
     return { ...(at.isWorking ? { icon: "spin" as const } : {}), says: `Servo ${spelled(tab.did).replace(/^\w/, (it) => it.toLowerCase()).replace(/"([^"]*)"/g, "“$1”")}`, acts: [["Take over", () => browser.take(leaf)]] };
   }
@@ -145,11 +166,15 @@ function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | nu
 }
 
 /** The place of the page. Its view lies over the app, so it goes away while something else is to be seen there. */
-function Page({ browser, leaf, isInView }: { browser: Browser; leaf: Leaf | null; isInView: boolean }) {
+function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser: Browser; leaf: Leaf | null; isInView: boolean; tool: Tool | null }) {
   const own = useRef<HTMLDivElement>(null);
   const [picture, setPicture] = useState<string | null>(null);
   const hasPage = !!leaf?.view && !!leaf.address && !leaf.hasCrashed && !leaf.problem;
   const view = leaf?.view ?? null;
+  // While the owner marks something, a picture of the page is here and the page is drawn where nobody sees it.
+  const [isAway, setAway] = useState(false);
+  const goes = !!tool && isAway;
+  useEffect(() => setAway(false), [tool === null, leaf, view]);
 
   useLayoutEffect(() => {
     if (!leaf || !view) return;
@@ -166,7 +191,7 @@ function Page({ browser, leaf, isInView }: { browser: Browser; leaf: Leaf | null
     };
     const look = () => {
       const { left: x, top: y, width, height } = div.getBoundingClientRect();
-      const covers = isInView && hasPage && isUnder(div, x, y, width, height);
+      const covers = !goes && isInView && hasPage && isUnder(div, x, y, width, height);
       if (covers && !isCovered && leaf.tab) {
         isHeld = true;
         hold = window.setTimeout(lets, PICTURE_WITHIN);
@@ -174,7 +199,7 @@ function Page({ browser, leaf, isInView }: { browser: Browser; leaf: Leaf | null
       }
       if (!covers && isCovered) setPicture(null);
       isCovered = covers;
-      const place = { x, y, width, height, is_shown: isInView && hasPage && (!covers || isHeld) && width > 0 && height > 0 };
+      const place = { x: goes ? OUT_OF_SIGHT : x, y, width, height, is_shown: isInView && hasPage && (!covers || isHeld) && width > 0 && height > 0 };
       const now = JSON.stringify(place);
       if (now !== last) browser.place(leaf, place);
       last = now;
@@ -206,11 +231,12 @@ function Page({ browser, leaf, isInView }: { browser: Browser; leaf: Leaf | null
       browser.place(leaf, { x: 0, y: 0, width: 800, height: 600, is_shown: false });
       setPicture(null);
     };
-  }, [browser, leaf, view, hasPage, isInView]);
+  }, [browser, leaf, view, hasPage, isInView, goes]);
 
   return (
     <div ref={own} className="scroll wscr">
-      {hasPage ? picture && <img src={picture} alt="" />
+      {hasPage && tool && isInView ? <Marking key={leaf!.id} at={at} browser={browser} leaf={leaf!} tool={tool} isReady={() => setAway(true)} />
+      : hasPage ? picture && <img src={picture} alt="" />
       : leaf?.hasCrashed ? <Says text="This page crashed" act="Load it again" press={() => void browser.steps("reload")} />
       : leaf?.problem ? <Says text={spelled(leaf.problem)} {...(leaf.address ? { act: "Try again", press: () => void browser.goes(leaf.address) } : {})} />
       : leaf?.was ? <Says text={`${spelled(leaf.was)} was closed when Servo started again`} act="Open it again" press={() => void browser.steps("reload")} />

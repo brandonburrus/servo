@@ -14,7 +14,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 The model changes a web page and cannot see what came of it. With this it opens the page, clicks
 through it, reads the errors, and the owner watches, or takes the mouse. It is a [canvas](canvases.md)
-like the others: a tab beside the conversation, with [notes](canvases.md#notes).
+like the others: a tab beside the conversation, with [annotations](canvases.md#notes).
 
 It is Chromium, drawn as a real view, and it is **a part of the [Mac app](mac-app.md)**: no plugin and no crate of
 its own, and nothing for it in the terminal or the [Linux app](linux-app.md). In the terminal the owner can install a
@@ -29,7 +29,7 @@ with the owner on any site, the command, and that the web interface shows only w
 Everything on this page but these is built:
 
 - [Pictures for the model](#pictures-for-the-model), and with them `browser picture`.
-- [Notes on a page](canvases.md#notes), and the mark at the place that the model clicked.
+- The mark at the place that the model clicked.
 - What a page shows of an allowed site in a frame. For now, every frame of another site is left out of what the model reads.
 - Downloads, which are refused.
 - The mark for an old Chromium, and the workflow that takes a new one.
@@ -343,7 +343,7 @@ command ran in, and is stored as an attached file is.
 - **At most 4 for each call**, each made smaller to fit 1,568 pixels. More are refused with a line
   that says so.
 - **Fields for passwords, cards, and one-time codes are covered**, as `read` leaves them out, before
-  the picture is kept or sent. The same holds for the picture in a [note](canvases.md#notes). Servo
+  the picture is kept or sent. The same holds for the picture in an [annotation](canvases.md#notes). Servo
   looks up where they are before and after it takes the picture, and takes it again when they moved.
   After the third time the command fails and says why. What a page shows as ordinary text cannot be
   told apart, here or in `read`.

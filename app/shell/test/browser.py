@@ -213,6 +213,22 @@ def main() -> None:
     size = app.script("a", "[innerWidth, innerHeight]")
     check(f"it is as large as its place: {size}", size == [450, 560])
 
+    # While the owner annotates, the app shows a picture of the page, which itself is far from the window.
+    app.say(do="place", tab="a", place={"x": -30000, "y": 40, "width": 450, "height": 560, "is_shown": True})
+    placed = app.wait(lambda it: it.get("did") == "place", 5)
+    check(f"a page can go out of sight: {placed}", placed and not placed["error"])
+    time.sleep(1)
+    before = app.cdp("a", "Page.captureScreenshot").get("data")
+    app.script("a", "document.body.style.cssText = 'background: red; height: 3000px'")
+    time.sleep(1)
+    after = app.cdp("a", "Page.captureScreenshot").get("data")
+    check("and is still drawn there", before and after and before != after)
+    app.cdp("a", "Input.dispatchMouseEvent", type="mouseWheel", x=200, y=200, deltaX=0, deltaY=300)
+    check("and still scrolls", app.becomes("a", "scrollY > 0", True, 5))
+    check("and keeps its size", app.script("a", "[innerWidth, innerHeight]") == size)
+    app.script("a", "document.body.style.cssText = ''")
+    app.say(do="place", tab="a", place={"x": 450, "y": 40, "width": 450, "height": 560, "is_shown": True})
+
     check("a tab of another profile opens", app.open("b", page, "two", shown=False))
     check("profiles have cookies of their own", app.becomes("b", "document.cookie", "who=two-key"))
     check("and passwords of their own", Proxy.profiles == {"one-key", "two-key"})

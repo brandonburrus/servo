@@ -104,7 +104,7 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
       },
       askIn: async (_: string, __: string, it: Servo.AskForBrowser) => (asked.push(it), decision),
     } as unknown as Server;
-    browser = new Browser({ session: "s", root: "/work", handle: "h", shows }, new Views(played, () => server), () => server);
+    browser = new Browser({ session: "s", root: "/work", handle: "h", draft: "", marked: () => {}, shows }, new Views(played, () => server), () => server);
     browser.knows({ ports: [{ port: ports[0]!, job: "web", pid: 7 }] });
   });
   afterEach(() => browser.end());
