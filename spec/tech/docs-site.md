@@ -141,6 +141,10 @@ a file over 2 MB.
 | GitHub cannot be reached | `npm run dev` and pull request checks go on without the video, and the page says that it did not load |
 | The same in the `Deploy docs` workflow (`SERVO_DOCS_VIDEOS=required`) | The build fails, so nothing is deployed |
 
+Each video has a note in `docs/videos/` that says what it shows and lists its scenes,
+so that a change can be checked against the videos without playing them.
+The owner reviews every video before it goes on a page, and a new edition of one too.
+
 `doc-videos` is never rewritten or deleted, because releases name its commits. GitHub
 Release assets were the alternative: publishing a release starts a docs deployment.
 

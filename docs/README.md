@@ -78,6 +78,9 @@ Every entry needs `title` and `description` frontmatter and may set `order`
   README says how to add one. `videos.json` names the commit and a checksum for each
   file, and `npm run dev` and every build download the ones that are missing. Without a
   network they go on without the videos. A deployment stops instead.
+- Each video has a note in [`videos/`](videos/README.md) that says what it shows. When a
+  change makes a video wrong, tell the owner, and ask before you replace or remake it:
+  they review every video before it goes on a page.
 - Internal links are root-relative and point at `/docs/...` or
   `/reference/...`. The build rewrites those prefixes to `/v/<version>/...`
   inside archived editions so a frozen page stays within its own version tree.
