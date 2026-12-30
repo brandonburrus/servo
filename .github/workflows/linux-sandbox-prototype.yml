@@ -1,0 +1,20 @@
+name: Linux sandbox prototype
+# Thrown away once it has answered: where bubblewrap works without setup.
+on:
+  push:
+    branches: ["agents/project-thread-e2zb09"]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: bash prototype/ci.sh
