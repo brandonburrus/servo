@@ -783,6 +783,9 @@ pub struct StartSession {
     /// Whether it only reads, where the sandbox can hold it to that.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// The session whose `session.handoff` wrote its first message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_off_from: Option<SessionId>,
 }
 
 impl StartSession {
@@ -811,6 +814,7 @@ impl StartSession {
         with_base => base: Option<String>,
         with_purpose => purpose: Option<String>,
         with_read_only => read_only: bool,
+        with_handed_off_from => handed_off_from: Option<SessionId>,
     );
 }
 

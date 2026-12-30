@@ -480,11 +480,11 @@ pub use secrets::{
 #[cfg(feature = "plugin")]
 pub use session::{
     Activity, ApprovalReport, BTW_PURPOSE, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery,
-    EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, OwnTurn,
-    PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
-    SessionOps, SessionRef, SharedWorktree, Spawned, StayOpen, StoredRecord, StreamItem,
-    SummarizerReply, SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages,
-    ViewStream, Viewed, WatchFrom, Watched, WorkOrigin, WorktreeLeft, counts_as_request,
+    EventStream, HANDOFF_PURPOSE, HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment,
+    OwnTurn, PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver,
+    SessionHandle, SessionOps, SessionRef, SharedWorktree, Spawned, StayOpen, StoredRecord,
+    StreamItem, SummarizerReply, SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem,
+    ViewPages, ViewStream, Viewed, WatchFrom, Watched, WorkOrigin, WorktreeLeft, counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};

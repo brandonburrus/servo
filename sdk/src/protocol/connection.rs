@@ -217,6 +217,8 @@ methods! {
         ReadSpending => "spending" -> Spent,
         ReadSpendingTotals => "spending.totals" -> SpentTotals,
         ReadModels => "session.models" -> ModelOffers,
+        WriteHandoff => "session.handoff" -> HandoffDraft,
+        StopHandoff => "session.handoff.stop" -> EmptyResult,
         ReadAutoMerge => "auto_merge.status" -> AutoMergeStatus,
         StartAutoMerge => "auto_merge.start" -> AutoMergeStarted,
         OpenOwnPull => "auto_merge.open" -> EmptyResult,
@@ -1841,6 +1843,91 @@ impl ReadModels {
     #[must_use]
     pub fn new(refresh: bool) -> Self {
         Self { refresh }
+    }
+}
+
+/// Have the session's model write the message that hands its work to somebody who knows
+/// nothing of it, as [`SessionDriver::handoff`](crate::SessionDriver::handoff) does.
+///
+/// Nothing is started or sent: the owner reads the text and edits it first. What they send
+/// then begins a session that is [started](crate::NewSession::handed_off_from) from this one,
+/// with [`SendInput::typed`] holding `next`, so that a text a model wrote never counts as
+/// something the owner asked for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WriteHandoff {
+    /// What comes next, as the owner typed it. Empty for whatever is left to do.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub next: String,
+    #[serde(default)]
+    pub to: HandoffTo,
+}
+
+impl WriteHandoff {
+    #[must_use]
+    pub fn new(next: impl Into<String>, to: HandoffTo) -> Self {
+        Self {
+            next: next.into(),
+            to,
+        }
+    }
+}
+
+/// Who gets the work, which the model that writes the message is told.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum HandoffTo {
+    #[default]
+    NewSession,
+    Agent {
+        name: String,
+        /// What its definition says of it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        about: String,
+    },
+    Workflow {
+        name: String,
+        /// What its file says of it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        about: String,
+    },
+}
+
+/// A handoff as the model wrote it, for the owner to edit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct HandoffDraft {
+    pub text: String,
+    /// Whether the model was cut off at its output limit, so that the end is missing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_off: bool,
+}
+
+impl HandoffDraft {
+    #[must_use]
+    pub fn new(text: impl Into<String>, cut_off: bool) -> Self {
+        Self {
+            text: text.into(),
+            cut_off,
+        }
+    }
+}
+
+/// Stop what this client asked for with [`WriteHandoff`], which is then answered with an
+/// error. One that is over is left as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct StopHandoff {}
+
+impl StopHandoff {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {}
     }
 }
 

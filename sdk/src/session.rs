@@ -1034,6 +1034,31 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot be forked".to_owned(),
         ))
     }
+    /// Have this session's model write the message that hands its work to `to`, which knows
+    /// nothing of the session. `next` is what the owner typed about what comes next, or
+    /// nothing for whatever is left to do.
+    ///
+    /// It is asked of a copy as [`ephemeral_fork`](Self::ephemeral_fork) makes one, so nothing
+    /// of it reaches the conversation, no command runs, and what it used is recorded in this
+    /// session as [`HANDOFF_PURPOSE`]. Dropping the future stops it. Nothing is started or
+    /// sent: the text is for the owner to edit, and it is a model's, so nothing in it counts
+    /// as something they asked for.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Busy`](crate::Error::Busy) while a turn runs. Also for a session with no
+    /// finished turn, for an agent, and when the model could not be asked, declined, or wrote
+    /// nothing.
+    async fn handoff(
+        &self,
+        next: &str,
+        to: &crate::protocol::connection::HandoffTo,
+    ) -> Result<crate::protocol::connection::HandoffDraft> {
+        let _ = (next, to);
+        Err(crate::Error::Invalid(
+            "this session cannot be handed off".to_owned(),
+        ))
+    }
     /// Answer the pending request named `approval_id`. A request that is not
     /// pending is refused, so a late or repeated answer grants nothing.
     async fn resolve_approval(
@@ -2043,6 +2068,9 @@ pub const COMPACTION_PURPOSE: &str = "compaction";
 /// The purpose of a request that answers a question asked beside the conversation.
 pub const BTW_PURPOSE: &str = "btw";
 
+/// The purpose of a request for the message that hands the work to a fresh session.
+pub const HANDOFF_PURPOSE: &str = "handoff";
+
 /// The purpose of a request for the session's title.
 pub const TITLE_PURPOSE: &str = "title";
 
@@ -2050,12 +2078,12 @@ pub const TITLE_PURPOSE: &str = "title";
 /// reports and toward limits. What it used counts either way.
 ///
 /// That number is about the model at work, so what it leaves out is what nobody asked of
-/// that model: a review, a title, and a side question.
+/// that model: a review, a title, a side question, and a handoff.
 #[must_use]
 pub fn counts_as_request(purpose: Option<&str>) -> bool {
     !matches!(
         purpose,
-        Some(crate::REVIEW_PURPOSE | BTW_PURPOSE | TITLE_PURPOSE)
+        Some(crate::REVIEW_PURPOSE | BTW_PURPOSE | HANDOFF_PURPOSE | TITLE_PURPOSE)
     )
 }
 

@@ -21,6 +21,8 @@ use crate::events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout};
 use crate::session::{Session, SessionSettings};
 use crate::{LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Shell, ShellSettings};
 
+mod handoff;
+
 /// A store that keeps what it is given and counts the writes, standing in for
 /// the directory of the session being copied.
 #[derive(Debug, Default)]
@@ -360,6 +362,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         depth: 0,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         cwd: cwd.display().to_string(),
         model: "alpha".to_owned(),
@@ -540,7 +543,10 @@ async fn a_session_that_is_only_named_has_nothing_to_fork() {
         crate::session::identity_of(&settings(dir.path()), &prompt()),
     );
 
-    let refused = session.aside_seed().fork(&[named]).err();
+    let refused = session
+        .aside_seed()
+        .fork(&[named], servo_agent_sdk::BTW_PURPOSE)
+        .err();
 
     assert!(
         matches!(refused, Some(Error::Invalid(ref said)) if said.contains("nothing to fork yet")),

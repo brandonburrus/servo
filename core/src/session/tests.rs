@@ -104,6 +104,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         depth: 0,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         cwd: cwd.display().to_string(),
         model: "test".to_owned(),
@@ -8265,6 +8266,7 @@ fn a_session_below_with_nothing_to_repair_still_records_what_it_left_running() {
         CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
             steered: false,

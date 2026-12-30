@@ -350,6 +350,7 @@ impl SessionStore {
                     depth,
                     source: started,
                     purpose,
+                    handed_off_from,
                     chat,
                     ..
                 } if !named => {
@@ -364,6 +365,7 @@ impl SessionStore {
                     *session_id = id.clone();
                     *forked_from = Some(from.clone());
                     *purpose = None;
+                    *handed_off_from = None;
                     // A person made the fork, whatever started what it was cut from.
                     *started = started.filter(|started| {
                         child.is_none()

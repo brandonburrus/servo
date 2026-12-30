@@ -177,6 +177,7 @@ fn spawned(id: &SessionId, cwd: &str, parent: Option<&SessionId>, depth: u8) -> 
             forked_from: None,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             chat: false,
         },
@@ -194,6 +195,7 @@ fn user_at(seq: u64, at: &str, text: &str) -> Event {
         CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from(format!("msg_{seq}")),
             content: vec![ContentPart::Text {
                 text: text.to_owned(),
@@ -3011,6 +3013,7 @@ fn a_boundary_that_cannot_sync_is_not_broadcast() {
             CommittedPayload::UserMessage {
                 keyed: Vec::new(),
                 typed: None,
+                drafted: false,
                 msg_id: MsgId::from("msg_1"),
                 content: Vec::new(),
                 steered: false,
@@ -3860,6 +3863,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from("msg_7"),
             content: vec![ContentPart::Text {
                 text: "first thing said".to_owned(),

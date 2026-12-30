@@ -1365,6 +1365,7 @@ fn user_said(text: &str) -> StreamItem {
     event(CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("m1".to_owned()),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
@@ -2678,6 +2679,7 @@ fn user_message(text: &str, steered: bool) -> StreamItem {
     event(CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("m2".to_owned()),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
@@ -2900,6 +2902,7 @@ fn user_message_of(content: Vec<ContentPart>, steered: bool) -> StreamItem {
     event(CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("m3".to_owned()),
         content,
         steered,
@@ -5764,6 +5767,7 @@ fn a_surface_that_sent_nothing_has_nothing_to_resume() {
         forked_from: None,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         chat: false,
     }));
@@ -10715,6 +10719,7 @@ fn the_agents_that_a_message_names_are_marked_in_it() {
     app.apply(event(CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("m_1".to_owned()),
         content: vec![ContentPart::Text {
             text: "@reviewer look @reviewer run and @explorer, not @src".to_owned(),
@@ -10754,6 +10759,7 @@ fn a_command_and_the_message_that_it_is_are_one_line() {
                 text: "be good".to_owned(),
             }],
             typed: Some("/goal be good".to_owned()),
+            drafted: false,
             steered: false,
             queue_id: None,
         }));

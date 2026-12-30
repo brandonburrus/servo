@@ -1040,6 +1040,7 @@ impl Shared {
                 opts.worktree = new.worktree;
                 opts.purpose = new.purpose;
                 opts.read_only = new.read_only;
+                opts.handed_off_from = new.handed_off_from;
                 sessions.create(opts).await?
             }
             _ => {

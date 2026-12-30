@@ -115,7 +115,13 @@ impl Contents {
                     self.worktrees.push(held);
                 }
             }
-            EventPayload::UserMessage { content, typed, .. } if own => {
+            EventPayload::UserMessage {
+                content,
+                typed,
+                drafted,
+                ..
+            } if own => {
+                let typed = typed.filter(|_| !drafted);
                 self.messages += 1;
                 let whole = joined(content.iter().filter_map(|part| match part {
                     ContentPart::Text { text } => Some(text.as_str()),

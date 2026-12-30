@@ -498,11 +498,13 @@ impl Fold {
                 msg_id,
                 content,
                 typed,
+                drafted,
                 keyed: _,
                 steered,
                 queue_id,
             } => {
-                let (message, files, skills) = said_by_owner(content, typed.as_deref());
+                let (message, files, skills) =
+                    said_by_owner(content, typed.as_deref().filter(|_| !drafted));
                 let mut user = UserBlock::default();
                 user.msg_id = Some(msg_id.clone());
                 user.files = files;

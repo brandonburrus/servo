@@ -92,6 +92,9 @@ pub struct NewSession {
     /// Elsewhere it is a session like any other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// The session whose `/handoff` wrote its first message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_off_from: Option<SessionId>,
 }
 
 impl NewSession {

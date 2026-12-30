@@ -1574,6 +1574,10 @@ event_payload! {
         /// Whether it began as a chat, in a folder of its own that is no project.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         chat: bool,
+        /// The session whose `/handoff` wrote the first message of this one, for the owner
+        /// to edit. Nothing else of that session is here. A fork of this one has none.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        handed_off_from: Option<SessionId>,
     },
     /// A stored session was opened again. It carries everything the rest of the
     /// log cannot be trusted for after a crash: what was recovered, and the
@@ -1737,6 +1741,11 @@ event_payload! {
         /// that is all the content is, or nobody typed it.
         @serde(default, skip_serializing_if = "Option::is_none")
         typed: Option<String>,
+        /// Whether the content began as a handoff that a model wrote and the owner sent.
+        /// `typed` is then what they asked for with it, which can be nothing, and only that
+        /// counts as their word.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        drafted: bool,
         /// Which bytes of `typed`, or of the text when that is absent, came from the owner's
         /// keyboard or from Servo's own voice input. Absent for a message of a program and in
         /// a log from before this was kept, and then nothing says that the words are theirs.

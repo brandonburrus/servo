@@ -29,6 +29,7 @@ fn says(history: &mut History, session: &str, text: &str, typed: Option<&str>) {
                 text: text.to_owned(),
             }],
             typed: typed.map(str::to_owned),
+            drafted: false,
             steered: false,
         },
     );
@@ -311,6 +312,7 @@ fn a_log_brings_the_flags_since_the_owners_last_message_back() {
         msg_id: servo_agent_sdk::MsgId::from("m"),
         content: Vec::new(),
         typed: Some("go on".to_owned()),
+        drafted: false,
         steered: false,
     };
     let events = [
