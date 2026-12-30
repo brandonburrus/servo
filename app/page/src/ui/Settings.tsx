@@ -83,7 +83,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
           </div>
         </nav>
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-          <header data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 12, height: 60, flex: "none", padding: "0 26px" }}>
+          <header data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 12, height: 56, flex: "none", padding: "0 26px" }}>
             {!isSearch && provider !== null && (
               <button type="button" className="ib" aria-label="Back" title="Back" style={{ margin: "0 -4px 0 -8px" }} onClick={() => go("providers")}><Icon of="BACK" /></button>
             )}
@@ -115,7 +115,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
 
 function titleOf(settings: Settings, provider: string) {
   if (!provider) return "Add a provider";
-  return settings.providers?.find((it) => it.name === provider)?.title ?? provider;
+  return settings.called(provider);
 }
 
 function Groups({ groups, go, none }: { groups: Group[]; go: (page: string) => void; none?: string }) {
