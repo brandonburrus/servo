@@ -123,7 +123,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       },
       search: () => setFinding((it) => !it), sessions: () => place.openAll(),
       settings: () => desk.takeSettings(),
-      find: () => findText(place.view), "find-next": () => place.view?.find.go(1), "find-previous": () => place.view?.find.go(-1),
+      find: () => findText(place), "find-next": () => findNext(place, 1), "find-previous": () => findNext(place, -1),
       active: () => {
         desk.readSettings();
         place.conversation?.changes.touch();
@@ -198,6 +198,7 @@ export function App({ desk, place, looks, shellAnswered }: {
               {at && (
                 <Panel
                   key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} question={question} widen={widen} isWide={isOver} hasSide={hasSide} opensFormatted={look.markdown !== "source"}
+                  showsIgnored={!!look.ignored} showIgnored={(is) => looks.set({ ignored: is || null })}
                   flipWide={() => setWide(!isWide)} hide={() => panelIs(false)}
                 />
               )}
@@ -222,7 +223,30 @@ const resized = (heard: () => void) => {
 };
 
 /** Open the search of what is in view: of a dialog that has one, or else of the conversation. */
-function findText(at: Conversation | null) {
+const IN_PANEL = ".slot.panel:not(.shut) .pane:not(.hid) [data-sought]";
+/** When the owner last clicked or typed in the conversation and in the side panel. */
+const used = { talk: 0, panel: 0 };
+for (const kind of ["pointerdown", "keydown"] as const)
+  addEventListener(kind, (event) => {
+    // The key that opens the search says nothing of where to look.
+    if (!(event.target instanceof Element) || (event instanceof KeyboardEvent && (event.metaKey || event.key === "Meta"))) return;
+    if (event.target.closest(".slot.panel")) used.panel = performance.now();
+    else if (event.target.closest("main")) used.talk = performance.now();
+  }, true);
+
+/** Whether a search is for the text in the side panel: it is the one used last, or there is no other. */
+const isInFile = (at: Conversation, isAlone: boolean) =>
+  !!document.querySelector(IN_PANEL) && (isAlone || !!document.querySelector(".slot.panel.wide") || Math.max(used.panel, at.files.shownAt) > used.talk);
+
+function findNext(place: Place, by: 1 | -1) {
+  const at = place.conversation;
+  if (at?.inFile.isOpen && isInFile(at, !place.view?.find.isOpen)) at.inFile.go(by);
+  // There the newest is the first.
+  else place.view?.find.go(by);
+}
+
+function findText(place: Place) {
+  const at = place.view;
   if (document.querySelector(".pal")) return;
   const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
   if (dialog) {
@@ -230,6 +254,12 @@ function findText(at: Conversation | null) {
     field?.focus();
     field?.select();
     return;
+  }
+  const inPanel = place.conversation;
+  if (inPanel && isInFile(inPanel, !at || at.isBlank)) {
+    // An editor has a selection of its own, and draws it itself.
+    const text = document.querySelector<HTMLElement>(`${IN_PANEL}.cme`) ? inPanel.files.selected : getSelection()?.toString().trim() ?? "";
+    return inPanel.inFile.open(text.length < 200 && !text.includes("\n") ? text : "");
   }
   if (!at || at.isBlank || document.querySelector(".slot.panel.wide")) return;
   const picked = getSelection()?.toString().trim() ?? "";

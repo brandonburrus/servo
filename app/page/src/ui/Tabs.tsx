@@ -28,7 +28,11 @@ export interface TabOf {
 const Unsaved = () => <i className="dot" role="img" aria-label="Not saved" style={{ background: "var(--accent)" }} />;
 
 /** A row of tabs. The chosen one stays in sight, an edge with more behind it fades, and a list of all is there when not all fit. */
-export function Tabs({ label, all, tabs, children }: { label: string; all: string; tabs: TabOf[]; children?: ReactNode }) {
+export function Tabs({ label, all, tabs, children, end }: {
+  label: string; all: string; tabs: TabOf[]; children?: ReactNode;
+  /** What stands after everything else. */
+  end?: ReactNode;
+}) {
   const strip = useRef<HTMLDivElement>(null);
   const [hasMore, setMore] = useState(false);
   const [isOpen, setOpen] = useState(false);
@@ -84,6 +88,7 @@ export function Tabs({ label, all, tabs, children }: { label: string; all: strin
       {hasMore && (
         <button type="button" className={`ib sm tmore ${isOpen ? "on" : ""}`} aria-label={all} title={all} aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}><Icon of="DOWN" /></button>
       )}
+      {end}
       {isOpen && <All label={all} tabs={tabs} close={() => setOpen(false)} />}
     </div>
   );

@@ -1,5 +1,7 @@
 import type * as Servo from "servo-protocol";
-import { useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { Named } from "../model/named";
+import { useStore } from "../model/store";
 import type { Node } from "../model/tree";
 import { spelled } from "../model/seen";
 import { FileIcon } from "./FileIcon";
@@ -64,7 +66,7 @@ function Menu({ x, y, attach, edit, close }: { x: number; y: number; attach: (()
 export const IN_IT: Mark = { title: "Changes in it", color: "var(--need)" };
 
 /** Files in their folders. The changes, the files of a project, and a pull request show one. */
-export function Tree({ nodes, chosen, isAbove, choose, keep, fold, markOf, isUnsaved, attach, edit }: {
+export function Tree({ nodes, chosen, isAbove, choose, keep, fold, markOf, isUnsaved, attach, edit, search }: {
   /** Over the lines, where there is no room beside them. */
   isAbove: boolean;
   nodes: Node[]; chosen: string | null; choose: (path: string) => void; keep?: (path: string) => void; fold: (folder: string) => void;
@@ -75,6 +77,8 @@ export function Tree({ nodes, chosen, isAbove, choose, keep, fold, markOf, isUns
   attach: (path: string) => (() => void) | null;
   /** What opens it in the owner's editor. */
   edit: (path: string) => (() => void) | null;
+  /** The field that finds a file by its name. */
+  search?: SearchOf;
 }) {
   const [menu, setMenu] = useState<{ path: string; x: number; y: number } | null>(null);
   const opens = (path: string) => (event: React.MouseEvent<HTMLElement>) => {
@@ -85,8 +89,11 @@ export function Tree({ nodes, chosen, isAbove, choose, keep, fold, markOf, isUns
   };
   return (
     <>
-    <div className={`scroll fl ${isAbove ? "above" : "beside"}`} role="group" aria-label="List of files">
+    <div className={`flc ${isAbove ? "above" : "beside"}`}>
+    {search && <FoundFiles search={search} choose={choose} keep={keep} attach={attach} opens={opens} markOf={markOf} />}
+    <Shown search={search?.of}>
       {nodes.map((it) => {
+        if (it.kind === "note") return <div key={it.path} className="row nd note" style={{ "--depth": it.depth } as React.CSSProperties}><span style={{ width: 12, flex: "none" }} /><span className="cut">{it.name}</span></div>;
         const isFolder = it.kind === "folder";
         const mark = markOf(it);
         const shut = it.kind === "file" ? it.shut : undefined;
@@ -96,7 +103,7 @@ export function Tree({ nodes, chosen, isAbove, choose, keep, fold, markOf, isUns
           <button
             type="button" className={`row nd ${it.path === chosen && !isFolder ? "on" : ""}`} title={shut === undefined ? it.path : shut || undefined} disabled={shut !== undefined}
             {...(isFolder ? { "aria-expanded": !it.isShut } : { "aria-pressed": it.path === chosen })}
-            onClick={() => (isFolder ? fold(it.path) : choose(it.path))} onDoubleClick={() => !isFolder && keep?.(it.path)} style={{ "--depth": it.depth, ...(it.isDim ? { opacity: 0.55 } : {}) } as React.CSSProperties}
+            onClick={() => (isFolder ? fold(it.path) : choose(it.path))} onDoubleClick={() => !isFolder && keep?.(it.path)} style={{ "--depth": it.depth, ...(it.isDim ? { opacity: 0.5 } : {}) } as React.CSSProperties}
           >
             <span style={{ width: 12, flex: "none", color: "var(--dim)" }}>
               {isFolder && <span className={`chev ${it.isShut ? "" : "on"}`}><Icon of="CHEV" /></span>}
@@ -112,8 +119,106 @@ export function Tree({ nodes, chosen, isAbove, choose, keep, fold, markOf, isUns
           </div>
         );
       })}
+    </Shown>
+    {search && <FindFile search={search} choose={choose} keep={keep} />}
     </div>
     {menu && <Menu {...menu} attach={attach(menu.path)} edit={edit(menu.path)} close={() => setMenu(null)} />}
     </>
+  );
+}
+
+interface SearchOf {
+  of: Named;
+  withIgnored: boolean;
+  /** Has it look among what Git ignores too, where it doesn't. */
+  showIgnored?: () => void;
+}
+const NO_SEARCH = new Named(() => Promise.resolve({ paths: [] }));
+
+/** The rows of the tree, which stay as they are behind what a search found. */
+function Shown({ search = NO_SEARCH, children }: { search?: Named | undefined; children: ReactNode }) {
+  return <div className="scroll fl" role="group" aria-label="List of files" hidden={useStore(search).isOn}>{children}</div>;
+}
+
+/** What the search found, in the place of the tree. */
+function FoundFiles({ search, choose, keep, attach, opens, markOf }: {
+  search: SearchOf; choose: (path: string) => void; keep: ((path: string) => void) | undefined; attach: (path: string) => (() => void) | null;
+  opens: (path: string) => (event: React.MouseEvent<HTMLElement>) => void; markOf: (node: Node) => Mark | null;
+}) {
+  const it = useStore(search.of);
+  const own = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    own.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
+  }, [it.path, it.foundFor]);
+  if (!it.isOn) return null;
+  if (!it.found.length) return (
+    <div className="scroll fl">
+      <p className="nofi" role="status">No file named “{spelled(it.foundFor!)}”</p>
+      {search.showIgnored && <button type="button" className="ch sml ffi" onClick={search.showIgnored}>Show gitignored files</button>}
+    </div>
+  );
+  return (
+    <div ref={own} id="found-files" className="scroll fl" role="listbox" aria-label="Files found">
+      {it.found.map(({ path, isDim }) => {
+        const cut = path.lastIndexOf("/");
+        const name = path.slice(cut + 1);
+        const [from, length] = [name.toLowerCase().indexOf(it.foundFor!.toLowerCase()), it.foundFor!.length];
+        const mark = markOf({ kind: "file", path, name, depth: 0 });
+        const attaches = attach(path);
+        const isOn = path === it.path;
+        return (
+          <div key={path} className={`ndw ${mark ? "mk" : ""}`} onContextMenu={opens(path)}>
+            <button
+              type="button" id={isOn ? "found-file" : undefined} tabIndex={-1} className={`row nd ffr ${isOn ? "on" : ""}`} role="option" aria-selected={isOn} title={path}
+              style={isDim ? { opacity: 0.5 } : {}} onClick={() => { it.choose(path); choose(path); }} onDoubleClick={() => keep?.(path)}
+            >
+              <FileIcon path={path} size={17} />
+              <span className="fft">
+                <span className="cut">{from < 0 ? spelled(name) : <>{spelled(name.slice(0, from))}<b>{spelled(name.slice(from, from + length))}</b>{spelled(name.slice(from + length))}</>}</span>
+                {cut > 0 && <span className="cut ffp">{spelled(path.slice(0, cut))}</span>}
+              </span>
+              {mark && <span className="nm2" style={{ color: mark.color }} title={mark.title}>{mark.letter}</span>}
+            </button>
+            {attaches && <button type="button" className="ib clp" aria-label={`Attach ${spelled(name)} to the message`} title="Attach to the message" onClick={attaches}><Icon of="CLIP" /></button>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function FindFile({ search, choose, keep }: { search: SearchOf; choose: (path: string) => void; keep: ((path: string) => void) | undefined }) {
+  const it = useStore(search.of);
+  const own = useRef<HTMLInputElement>(null);
+  const clear = () => {
+    it.look("", search.withIgnored);
+    own.current!.focus({ preventScroll: true });
+  };
+  return (
+    <label className="well ffd">
+      <Icon of="FIND" />
+      <input
+        ref={own} type="text" role="combobox" aria-label="Find a file" placeholder="Find a file" spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
+        aria-expanded={it.isOn} aria-controls="found-files" aria-activedescendant={it.isOn && it.path ? "found-file" : undefined}
+        value={it.text} onChange={(event) => it.look(event.target.value, search.withIgnored)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === "Escape" && it.text) clear();
+          else if (event.key === "ArrowDown") it.move(1);
+          else if (event.key === "ArrowUp") it.move(-1);
+          else if (event.key === "Enter") {
+            const { path } = it;
+            // What stands there can still be of what was typed before.
+            if (path && it.foundFor === it.text.trim()) {
+              choose(path);
+              if (event.metaKey) keep?.(path);
+            }
+          } else return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      />
+      {it.text && <button type="button" className="ib xs" aria-label="Clear" title="Clear  esc" onClick={clear}><Icon of="X" /></button>}
+    </label>
   );
 }

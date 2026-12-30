@@ -9,6 +9,7 @@ import { useStore } from "../model/store";
 import { type Node, treeOf } from "../model/tree";
 import { filesOf } from "../model/undo";
 import { Icon, Ui } from "./icons";
+import { FindInText } from "./FindInFile";
 import { Lines } from "./Lines";
 import { PickedBar } from "./PickedBar";
 import { IN_IT, type Mark, Tree, useAbove, useTree } from "./Tree";
@@ -154,8 +155,10 @@ function File({ at, isWide, hasTree }: { at: Conversation; isWide: boolean; hasT
         {shown?.is === "lines" && shown.diff.canFold && <Whole diff={shown.diff} show={(it) => changes.showWhole(it)} />}
       </div>
       {cause && <span className="tx why" title={cause.at_ms === null ? undefined : new Date(cause.at_ms).toLocaleString()}><span className="cut">{cause.text}</span></span>}
+      {shown?.is === "lines" && <FindInText find={at.inFile} />}
       {shown?.is === "lines" ? (
         <Lines
+          find={at.inFile}
           key={file.path} diff={shown.diff} columns={isWide && hasRoom && shown.diff.hasBoth ? 2 : 1} label={`The lines of ${file.path}`}
           picked={changes.picked} pick={(it) => changes.pick(it)}
         >

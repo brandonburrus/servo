@@ -28,6 +28,8 @@ export interface Look {
   opens?: "last" | "new";
   /** Whether sessions of a terminal are listed too, in the workspaces of the app. */
   terminal?: boolean;
+  /** Whether the files that Git ignores are listed too. */
+  ignored?: boolean;
 }
 export type LookChange = { [Name in keyof Look]?: Look[Name] | null | undefined };
 

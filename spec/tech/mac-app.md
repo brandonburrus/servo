@@ -651,9 +651,15 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **Unchanged lines are folded**, wherever the app draws a change that it has the whole file of, such as in `Changes` and in [`Undo`](#undo). Three stay before and after each change, and
   a row stands for the others with their number and the function that follows. A click shows 20 more beside the change, and a button shows the whole file.
 - **`Files`** has the workspace's files, with an icon for each kind. A click shows one with its
-  colors, where the owner can [type in it](#editing-a-file). Files that Git ignores are dimmed, `.git` is not listed, and [those that Servo never
+  colors, where the owner can [type in it](#editing-a-file). What Git ignores is not listed until `Show gitignored files` in the menu at the end of the tabs is on, and then it is dimmed. That holds for all
+  projects and stays for the next start. A folder that a message names is listed all the same, and a file that is open keeps its tab. `.git` is never listed, and [those that Servo never
   reads](terminal-attachments.md#which-paths-may-be-read) are listed and cannot be opened. It begins with the project's `README`. What the session
   changed has its mark in the tree and beside its lines. What changes on the disk is read again.
+- **`Find a file` stands at the bottom of the tree.** What it finds takes the place of the tree: at most 100 files, those whose name begins with the text first, then those that have it in their name, then in
+  their path. The arrows go through them, `Return` opens one, and with `⌘` its tab stays. `Esc` brings the tree back. Hidden files are found too, and gitignored ones while they are shown.
+- **`⌘F` finds text in the file**, also in a formatted one and in the shown lines of a change, with the bar of the [conversation](#the-conversation) over the top right of the text. `Return` and `⌘G` go down, and with `⇧` up. The text
+  stays where it is, with room over it to scroll its first lines out from under the bar. The search stays for the next file and begins there at the first place. Whether `⌘F` is for the file or the conversation follows
+  where the owner clicked or typed last, or that they just opened a file from a message. In the whole window it is for the file.
 - **Several files can be open at once, each in a tab** over the tree and the text. A click in the tree opens a file in a slanted tab, which the next click takes over. A double
   click, there or on the tab, and typing keep it. A file that is open already comes into view in its own tab, as far down as it was left. `×` or a middle click closes a tab, and
   nothing opens in the place of the last one. The path of the file stands over its text.

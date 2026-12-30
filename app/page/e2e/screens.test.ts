@@ -109,6 +109,15 @@ test("each part of the side panel", async () => {
       await click(`aside .segs .sg:nth-of-type(${n})`);
       await isLevel(`part ${n} of the panel in ${scene}`);
     }
+    if (scene !== "files") continue;
+    await click("aside .segs .sg:nth-of-type(1)");
+    await click('aside button[aria-label="More"]');
+    await isLevel("the menu of the files", true);
+    await click("aside .pop .opt:nth-of-type(1)");
+    await isLevel("the search in a file");
+    await click('input[aria-label="Find a file"]');
+    await page.type("r");
+    await isLevel("the files that were found");
   }
 });
 

@@ -8,6 +8,7 @@ import { Changes } from "./changes";
 import type { Desk } from "./desk";
 import { Files, isElsewhere, plainPath } from "./files";
 import { Find } from "./find";
+import { FindInFile } from "./find-in-file";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import { Jobs } from "./jobs";
@@ -161,6 +162,9 @@ export class Conversation extends Store {
   /** The search in it, which `⌘F` opens. */
   readonly find: Find = new Find(this.transcript, (before) =>
     new Promise((done, fail) => this.pageBefore(before, (it) => (it instanceof Problem ? fail(it) : done(it)), PAGE)));
+
+  /** The one in the file that the side panel shows. */
+  readonly inFile = new FindInFile();
 
   handle: string | null = null;
   viewers = 0;

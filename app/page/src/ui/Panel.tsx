@@ -26,7 +26,8 @@ const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33
 const ICONS = { Files: "files", Changes: "file-diff", Agents: "diamond", Browser: "globe" } as const satisfies Record<Tab, string>;
 
 /** The side panel, which can also take the whole window. The conversation keeps its place under it. */
-export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSide, opensFormatted, flipWide, hide }: {
+export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSide, opensFormatted, showsIgnored, showIgnored, flipWide, hide }: {
+  showsIgnored: boolean; showIgnored: (is: boolean) => void;
   /** Where a side question is, while one is open. */
   question: Room | null;
   /** Make the column of a side question this wide, or as wide as at first. */
@@ -99,7 +100,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                 <button type="button" className="ib" aria-label="Hide the side panel" title="Hide the side panel  ⌥⌘B" aria-pressed onClick={hide}><Icon of="PANEL" /></button>
               </div>
             </div>
-            {tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} opensFormatted={opensFormatted} />
+            {tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} {...{ opensFormatted, showsIgnored, showIgnored }} />
             : tab === "Agents" ? <Agents at={at} place={place} isOpen={isOpen} leaveWide={() => isWide && flipWide()} />
             : tab === "Browser" && browser ? <Web at={at} browser={browser} host={host} isInView={isOpen && !isCovered && isClear} isWide={isWide} flipWide={flipWide} />
             : <Changes at={at} host={host} isWide={isWide} isOpen={isOpen} />}

@@ -6,6 +6,7 @@ import { bytesOf } from "./pictures";
 import { destination } from "./rich";
 import { Problem, type Server } from "./server";
 import { Store } from "./store";
+import { Named } from "./named";
 import { type Node, inOrder } from "./tree";
 
 /** What stands beside the tree. */
@@ -157,6 +158,12 @@ export class Files extends Store {
   hit: { path: string; lines: [first: number, last: number]; isShown: boolean } | null = null;
   /** The row that the tree brings into view. */
   toRow: { path: string; isFolder: boolean } | null = null;
+  /** The folder that a message named last. It is shown also where Git ignores it. */
+  private named: string | null = null;
+  /** When a message or a search last brought a file up. */
+  shownAt = 0;
+  /** The search for one by its name. */
+  readonly search = new Named((text, ignored) => this.server().ask("files.find", { root: this.root!, text, by_name: true, ignored }));
   /** What messages have that is on no disk, by the paths that stand for it here. */
   private readonly held = new Map<string, { id: object | string; read: () => Promise<Content> }>();
   private lastHeld = 0;
@@ -241,6 +248,7 @@ export class Files extends Store {
       const names = path.split("/");
       (isFolder ? names : names.slice(0, -1)).forEach((_, at) => this.open.add(names.slice(0, at + 1).join("/")));
       this.toRow = { path, isFolder };
+      if (isFolder) this.named = path;
     }
     if (isFolder) return;
     if (this.path !== path) this.turnTo(path);
@@ -251,6 +259,8 @@ export class Files extends Store {
   }
 
   private forget() {
+    this.named = null;
+    this.search.look("", false);
     const { tabs } = this;
     this.tabs = [];
     for (const it of tabs) this.leave(it.path);
@@ -345,12 +355,19 @@ export class Files extends Store {
     return this.folders.has("");
   }
 
-  /** The rows of the tree. */
-  get nodes(): Node[] {
+  /**
+   * The rows of the tree. What Git ignores is among them with `withIgnored`, and without it only a folder that a
+   * message named, and the way to it.
+   */
+  nodes(withIgnored = true): Node[] {
     const rows: Node[] = [];
+    const { named } = this;
+    const isShown = (path: string) => named !== null && (path === named || path.startsWith(`${named}/`) || named.startsWith(`${path}/`));
     const walk = (folder: string, depth: number) => {
       const own = this.folders.get(folder);
-      for (const it of inOrder(own?.entries ?? [])) {
+      const all = inOrder(own?.entries ?? []);
+      const entries = withIgnored ? all : all.filter((it) => !it.ignored || isShown(join(folder, it.name)));
+      for (const it of entries) {
         const path = join(folder, it.name);
         const isDim = !!it.ignored || !!it.denied;
         if (it.kind !== "folder" || it.denied) {
@@ -363,7 +380,8 @@ export class Files extends Store {
         rows.push({ kind: "folder", path, name: it.name, depth, isShut, isDim });
         if (!isShut) walk(path, depth + 1);
       }
-      if (own?.hasMore) rows.push({ kind: "file", path: join(folder, "…"), name: "More files are not shown", depth, isDim: true, shut: "" });
+      if (own?.hasMore) rows.push({ kind: "note", path: join(folder, "…"), name: "More files are not shown", depth, isDim: true });
+      else if (all.length && !entries.length) rows.push({ kind: "note", path: join(folder, "…"), name: "Only gitignored files", depth, isDim: true });
     };
     walk("", 0);
     return rows;
@@ -386,14 +404,22 @@ export class Files extends Store {
     this.hear();
   }
 
+  /** What is selected in the editor. */
+  get selected(): string {
+    const state = this.content?.is === "text" ? this.content.edit.state : null;
+    return state ? state.sliceDoc(state.selection.main.from, state.selection.main.to).trim() : "";
+  }
+
   /** Show the file at `path`, with the folders around it open. */
   reveal(path: string) {
+    this.shownAt = performance.now();
     this.wanted = { path };
     this.touch();
   }
 
   /** Show what a message names, by its whole path. A folder opens in the tree. */
   goTo(path: string, lines: [number, number] | null, isFolder: boolean) {
+    this.shownAt = performance.now();
     this.wanted = { path, lines, isFolder };
     this.touch();
   }
@@ -402,6 +428,7 @@ export class Files extends Store {
   hold(name: string, id: object | string, read: () => Promise<Content>) {
     let path = [...this.held].find(([, it]) => it.id === id)?.[0];
     if (!path) this.held.set((path = `${HELD}${(this.lastHeld += 1)}/${name}`), { id, read });
+    this.shownAt = performance.now();
     this.wanted = { path };
     this.touch();
   }
@@ -505,7 +532,10 @@ export class Files extends Store {
 
   hears({ root, paths }: Servo.FilesChanged) {
     if (root !== this.root || !this.isWatched) return;
-    if (paths.some((it) => it === "" || this.open.has(it))) void this.read();
+    if (paths.some((it) => it === "" || this.open.has(it))) {
+      void this.read();
+      this.search.again();
+    }
     else if (this.path && paths.includes(this.path)) void this.show();
   }
 }

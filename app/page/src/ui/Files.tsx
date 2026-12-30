@@ -10,6 +10,10 @@ import { useStore } from "../model/store";
 import type { Node } from "../model/tree";
 import { Icon, Ui } from "./icons";
 import { FileIcon } from "./FileIcon";
+import type { FindInFile } from "../model/find-in-file";
+import { FindInText, bringUp, useSought } from "./FindInFile";
+import { lightUp, rangesIn, reveal } from "./found";
+import { useMenuKeys } from "./RowMenu";
 import { type TabOf, Tabs } from "./Tabs";
 import { useSpot } from "./spot";
 import { Editor } from "./Editor";
@@ -27,7 +31,11 @@ const split = (path: string): [folder: string, name: string] => [isHeld(path) ? 
 const NO_LINES: ReadonlySet<number> = new Set();
 
 /** The files of the folder that a session works in, which can be read and edited here. */
-export function Files({ at, host, isOpen, opensFormatted }: { at: Conversation; host: Host; isOpen: boolean; opensFormatted: boolean }) {
+export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgnored }: {
+  at: Conversation; host: Host; isOpen: boolean; opensFormatted: boolean;
+  /** Whether what Git ignores is listed too, in all projects. */
+  showsIgnored: boolean; showIgnored: (is: boolean) => void;
+}) {
   useStore(at);
   const it = useStore(at.files);
   const edits = useStore(it.edits);
@@ -66,7 +74,18 @@ export function Files({ at, host, isOpen, opensFormatted }: { at: Conversation; 
     const status = changed.get(node.path)?.status;
     return status ? (status === "added" ? ADDED : CHANGED) : null;
   };
-  const nodes = it.nodes;
+  const [hasMenu, setMenu] = useState(false);
+  const { content } = it;
+  const canFind = it.path !== null && (content?.is === "text" || content?.is === "lines");
+  const { now: place } = useStore(at.branches);
+  const repository = !!place?.repository;
+  // Without a repository Git ignores nothing, and there is nothing to switch.
+  const withIgnored = showsIgnored || (!!place && !repository);
+  const nodes = it.nodes(withIgnored);
+  const flipIgnored = (is: boolean) => {
+    showIgnored(is);
+    it.search.look(it.search.text, is);
+  };
   const telling = apart(it.tabs.map((one) => one.path));
   const tabs = it.tabs.map((one, n): TabOf => {
     const { path } = one;
@@ -87,10 +106,18 @@ export function Files({ at, host, isOpen, opensFormatted }: { at: Conversation; 
               type="button" className={`ib sm ${hasTree ? "on" : ""}`} aria-label="File tree" title={hasTree ? "Hide the file tree" : "Show the file tree"} aria-pressed={hasTree}
               onClick={flipTree}
             ><Icon of="TREE" /></button>
-            <Tabs label="Open files" all="All open files" tabs={tabs} />
+            <Tabs label="Open files" all="All open files" tabs={tabs} end={(canFind || repository) && (
+              <button type="button" className={`ib sm fmo ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
+            )} />
           </>
         )}
       </div>
+      {hasMenu && (
+        <More
+          close={() => setMenu(false)} find={canFind ? () => at.inFile.open() : null}
+          ignored={repository ? { isOn: showsIgnored, flip: () => flipIgnored(!showsIgnored) } : null}
+        />
+      )}
       {it.problem ? <p className="none">{spelled(it.problem.message)}{it.problem.hint ? ` ${spelled(it.problem.hint)}` : ""}</p>
       : nodes.length ? (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: isAbove ? "column" : "row", gap: 6, padding: "0 8px 8px" }}>
@@ -102,10 +129,40 @@ export function Files({ at, host, isOpen, opensFormatted }: { at: Conversation; 
             }}
             edit={(path) => () => host.edit(`${it.root}/${path}`)}
             choose={(path) => it.choose(path)} keep={(path) => it.keep(path)} fold={(folder) => void it.fold(folder)} markOf={markOf} isUnsaved={(node) => (node.kind === "folder" ? node.isShut && edits.hasStuck(it.root, node.path) : edits.isStuck(it.root, node.path))}
+            search={{ of: it.search, withIgnored, ...(repository && !showsIgnored ? { showIgnored: () => flipIgnored(true) } : {}) }}
           />}
           <File at={at} opensFormatted={opensFormatted} change={it.path ? changed.get(it.path) : undefined} />
         </div>
       ) : it.isRead ? <p className="none">No files yet.</p> : null}
+    </>
+  );
+}
+
+/** What the row of tabs has beside them. */
+function More({ find, ignored, close }: { find: (() => void) | null; ignored: { isOn: boolean; flip: () => void } | null; close: () => void }) {
+  const keys = useMenuKeys<HTMLDivElement>(true);
+  return (
+    <>
+      <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed", zIndex: 4 }} onClick={close} />
+      <div
+        {...keys} className="glass pop tr on" role="menu" aria-label="More"
+        style={{ position: "absolute", top: 78, right: 12, width: 226, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
+      >
+        {find && (
+          <button type="button" className="opt" role="menuitem" onClick={() => { close(); find(); }}>
+            <span style={{ display: "flex", justifyContent: "center", width: 15, flex: "none", color: "var(--dim)" }}><Icon of="FIND" /></span>
+            <span className="cut" style={{ flex: 1, textAlign: "left" }}>Find in this file</span>
+            <span className="v" aria-hidden>⌘F</span>
+          </button>
+        )}
+        {ignored && (
+          <button type="button" className="opt" role="menuitemcheckbox" aria-checked={ignored.isOn} onClick={() => { close(); ignored.flip(); }}>
+            <Ui of="eye" size={15} stroke={1.4} color="var(--dim)" />
+            <span className="cut" style={{ flex: 1, textAlign: "left" }}>Show gitignored files</span>
+            {ignored.isOn && <Icon of="TICK" />}
+          </button>
+        )}
+      </div>
     </>
   );
 }
@@ -170,11 +227,12 @@ function File({ at, opensFormatted, change }: {
           <button type="button" className="ch go edb" onClick={() => { void edit.save(); edit.toText(); }}>Try again</button>
         </div>
       )}
+      {!compared && (text || shown?.is === "lines") && <FindInText find={at.inFile} done={text && !isDoc ? () => text.edit.toText() : undefined} />}
       {compared ? (
         <Lines diff={compared} columns={1} label={`How your text of ${shownPath} differs`} />
       ) : text && isDoc ? (
         <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", position: "relative", overflow: "hidden" }}>
-          <Scrolled key={shownPath} spot={files.spotOf(shownPath, true)}>
+          <Scrolled key={shownPath} spot={files.spotOf(shownPath, true)} find={at.inFile} text={text.edit.text}>
             <Pictures.Provider value={pictures}><Doc
               text={text.edit.text} picked={picked}
               pick={(next, isMore) => files.pick(next && {
@@ -188,11 +246,11 @@ function File({ at, opensFormatted, change }: {
         </div>
       ) : text ? (
         <Editor
-          key={shownPath} edit={text.edit} label={`The text of ${shownPath}`} marked={marked} hit={files.hit?.path === shownPath ? files.hit : null} typed={() => files.keep(shownPath)} spot={files.spotOf(shownPath, false)}
+          key={shownPath} edit={text.edit} label={`The text of ${shownPath}`} marked={marked} hit={files.hit?.path === shownPath ? files.hit : null} typed={() => files.keep(shownPath)} spot={files.spotOf(shownPath, false)} find={at.inFile}
           bar={(from, to, clear) => <PickedBar key={`${from} ${to}`} at={at} canAttach={!!inside} of={text.edit.excerpt(from, to, inside ?? path)} clear={clear} />}
         />
       ) : shown?.is === "lines" ? (
-        <Lines key={shownPath} diff={shown.diff} columns={1} label={`The text of ${shownPath}`} />
+        <Lines key={shownPath} diff={shown.diff} columns={1} find={at.inFile} label={`The text of ${shownPath}`} />
       ) : (
         <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex", overflow: "hidden" }}>
           {shown?.is === "picture" ? (
@@ -205,9 +263,25 @@ function File({ at, opensFormatted, change }: {
 }
 
 /** A formatted file, as far down as it was left. */
-const Scrolled = ({ spot, children }: { spot: Spot; children: ReactNode }) => (
-  <div ref={useSpot(spot)} className="scroll md doc" style={{ position: "absolute", inset: 0, overflow: "auto", padding: "18px 14px 64px", boxSizing: "border-box" }}>{children}</div>
-);
+function Scrolled({ spot, find, text, children }: { spot: Spot; find: FindInFile; text: string; children: ReactNode }) {
+  const box = useSpot(spot);
+  const { isOpen } = useStore(find);
+  const down = () => {
+    const it = box.current!;
+    return { top: it.getBoundingClientRect().top, scale: it.getBoundingClientRect().height / it.offsetHeight || 1 };
+  };
+  useSought<Range>(find, box, text, {
+    all: (pattern) => rangesIn(box.current!, pattern),
+    at: (it) => (it.getBoundingClientRect().top - down().top) / down().scale + box.current!.scrollTop,
+    top: () => box.current!.scrollTop,
+    mark: (all, now) => lightUp(all, all[now] ?? null, "file-"),
+    show: (it) => {
+      reveal(it, box.current!);
+      bringUp(it.getBoundingClientRect(), box.current!);
+    },
+  });
+  return <div ref={box} data-sought className={`scroll md doc ${isOpen ? "fnr" : ""}`} style={{ position: "absolute", inset: 0, overflow: "auto", padding: "18px 14px 64px", boxSizing: "border-box" }}>{children}</div>;
+}
 
 /** The file changed while the owner edited it, and they say which of the two stays. */
 function Meanwhile({ edit, isComparing, compare, useTheirs }: { edit: Edit; isComparing: boolean; compare: () => void; useTheirs: () => void }) {

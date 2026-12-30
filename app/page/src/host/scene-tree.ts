@@ -95,7 +95,7 @@ export function tree(branch: string | null, isLinked: boolean, isMeanwhile = fal
     root: "/Users/sam/api", repository: true, linked: isLinked, current, changed: 3,
     branches: [...branches].filter(([name]) => name !== current).map(([name, age]) => ({ name, age, remote: name === "webhook-retries" })),
   });
-  return (method: string, params: { path?: string; branch?: string; text?: string; sha256?: string }): object | null => {
+  return (method: string, params: { path?: string; branch?: string; text?: string; ignored?: boolean; sha256?: string }): object | null => {
     switch (method) {
       case "workspaces.branches": return now();
       case "workspaces.switch":
@@ -112,6 +112,14 @@ export function tree(branch: string | null, isLinked: boolean, isMeanwhile = fal
         for (const [name, ...rest] of names)
           entries.set(name!, { name: name!, kind: rest.length ? "folder" : "file", ignored: name === "target", denied: name === ".env" });
         return { entries: [...entries.values()] } satisfies Servo.FileList;
+      }
+      case "files.find": {
+        const { text = "", ignored = false } = params;
+        const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+        const found = Object.keys(TEXTS).filter((it) => it !== ".env" && it.toLowerCase().includes(text.toLowerCase()));
+        const rank = (path: string) => [0, 1][nameOf(path).toLowerCase().indexOf(text.toLowerCase())] ?? 2;
+        const paths = found.filter((it) => ignored || !it.startsWith("target/")).sort((a, b) => rank(a) - rank(b));
+        return { paths, ignored: paths.filter((it) => it.startsWith("target/")) } satisfies Servo.FoundFiles;
       }
       case "files.read": {
         const path = params.path!;

@@ -6,18 +6,20 @@ import { describe, expect, test } from "vitest";
 import type { Branches } from "../src/model/branches";
 import type { Conversation } from "../src/model/conversation";
 import { Files, Shown, apart, linked } from "../src/model/files";
+import { Named } from "../src/model/named";
 import type { Server } from "../src/model/server";
 import { type Reply, SERVO, World, linesOf, until } from "./world";
 
 /** A project by its paths. What ends with `!` is ignored by git, and with `?` kept from being read. */
 const world = (paths: string[]) => {
-  const at = { root: "/w", paths, texts: {} as Record<string, string>, asked: [] as string[], watched: [] as string[] };
+  const at = { root: "/w", paths, texts: {} as Record<string, string>, asked: [] as string[], watched: [] as string[], lists: null as ((path: string) => object[]) | null };
   const ask = async (method: string, params: { path: string; paths: string[] }) => {
     if (method === "files.read") {
       at.asked.push(params.path);
       const text = at.texts[params.path] ?? params.path;
       return { bytes: 1, kind: "text", text, sha256: text } satisfies Servo.FileContent;
     }
+    if (at.lists) return { entries: at.lists(params.path) } as Servo.FileList;
     const top = params.path ? `${params.path}/` : "";
     const entries = new Map<string, Servo.FileEntry>();
     for (const it of at.paths) {
@@ -33,7 +35,7 @@ const world = (paths: string[]) => {
   const branches = { problem: null, read: async () => ({ root: at.root }) } as unknown as Branches;
   return { at, it: new Files(() => server, branches) };
 };
-const rows = (it: Files) => it.nodes.map((one) => `${" ".repeat(one.depth)}${one.name}${one.kind === "folder" ? "/" : ""}${one.isDim ? " dim" : ""}`);
+const rows = (it: Files, withIgnored = true) => it.nodes(withIgnored).map((one) => `${" ".repeat(one.depth)}${one.name}${one.kind === "folder" ? "/" : ""}${one.isDim ? " dim" : ""}`);
 
 describe("the files of a project", () => {
   test("begin shut, with what the project says of itself", async () => {
@@ -49,6 +51,63 @@ describe("the files of a project", () => {
     expect(at.watched).toEqual(["README.md", "", "src", "src/ui"]);
     await it.fold("src");
     expect(at.watched).toEqual(["README.md", "", "src/ui"]);
+  });
+
+  test("are without what Git ignores until the owner wants it, but for a folder that a message names", async () => {
+    const { at, it } = world([]);
+    const file = (name: string, ignored = false) => ({ name, kind: "file", ignored });
+    at.lists = (path) => (path === "logs" ? [file("one.log", true)]
+      : [{ name: "build", kind: "folder", ignored: true }, { name: "logs", kind: "folder" }, { name: "src", kind: "folder" }, file("a.log", true), file("b.ts")]);
+    it.watch();
+    await until("they are read", () => it.content !== null);
+    // A folder with nothing else in it isn't ignored itself.
+    await it.fold("logs");
+    const own = ["logs/", " Only gitignored files dim", "src/", "b.ts"];
+    expect(rows(it, false)).toEqual(own);
+    expect(rows(it)).toEqual(["build/ dim", "logs/", " one.log dim", "src/", "a.log dim", "b.ts"]);
+    // One that is open keeps its tab.
+    it.choose("a.log");
+    expect([rows(it, false), it.path]).toEqual([own, "a.log"]);
+  });
+
+  test("have an ignored folder that a message names, with what is in it", async () => {
+    const { at, it } = world(["src/a.ts"]);
+    const list = (path: string) => (path === "dist" ? [{ name: "js", kind: "folder", ignored: true }] : path === "dist/js" ? [{ name: "x.js", kind: "file", ignored: true }]
+      : [{ name: "dist", kind: "folder", ignored: true }, { name: "other", kind: "folder", ignored: true }, { name: "a.ts", kind: "file" }]);
+    at.lists = list;
+    it.watch();
+    await until("they are read", () => it.content !== null);
+    expect(rows(it, false)).toEqual(["a.ts"]);
+    it.goTo("/w/dist/js", null, true);
+    await until("it is there", () => it.nodes(false).length > 1);
+    expect(rows(it, false)).toEqual(["dist/ dim", " js/ dim", "  x.js dim", "a.ts"]);
+  });
+
+  test("are found by name, and what was found before stays until the next is there", async () => {
+    const asked: [string, boolean][] = [];
+    const waiting: ((it: Servo.FoundFiles) => void)[] = [];
+    const it = new Named((text, withIgnored) => {
+      asked.push([text, withIgnored]);
+      return new Promise((done) => waiting.push(done));
+    });
+    it.look("l", false);
+    expect(it.isOn).toBe(false);
+    it.look("li", false);
+    waiting[1]!({ paths: ["src/limit.rs", "lib.rs"] });
+    waiting[0]!({ paths: ["late"] });
+    await until("they are there", () => it.isOn);
+    expect([it.found.map((one) => one.path), it.path]).toEqual([["src/limit.rs", "lib.rs"], "src/limit.rs"]);
+    it.move(1);
+    it.move(1);
+    expect(it.path).toBe("lib.rs");
+    it.look("li ", false);
+    expect(asked).toHaveLength(2);
+    it.look("li", true);
+    expect([asked.at(-1), it.path]).toEqual([["li", true], "lib.rs"]);
+    waiting[2]!({ paths: ["lib.rs", "out/li.js"], ignored: ["out/li.js"] });
+    await until("the others are there", () => it.found[1]?.isDim === true);
+    it.look("", true);
+    expect(it.isOn).toBe(false);
   });
 
   test("are without what Git keeps for itself, which is a file in a worktree", async () => {
@@ -77,7 +136,7 @@ describe("the files of a project", () => {
     expect(it.picked).toBeNull();
     at.paths.push("c.ts");
     it.hears({ root: "/w", paths: [""] });
-    await until("the new file is there", () => it.nodes.length === 3);
+    await until("the new file is there", () => it.nodes().length === 3);
     leave();
     expect(at.watched).toEqual([]);
     it.touch();
@@ -164,7 +223,7 @@ describe("the files of a project", () => {
     await it.fold("src");
     at.paths = ["a.ts"];
     it.hears({ root: "/w", paths: [""] });
-    await until("it is gone", () => it.nodes.length === 1);
+    await until("it is gone", () => it.nodes().length === 1);
     expect(it.problem).toBeNull();
   });
 });
@@ -212,7 +271,7 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
       await until("a file is there", () => it.files.content?.is === "text");
       expect(it.files.path).toBe("README.md");
       writeFileSync(join(world.project, "new.txt"), "new\n");
-      await until("the new file is there", () => it.files.nodes.some((one) => one.path === "new.txt"));
+      await until("the new file is there", () => it.files.nodes().some((one) => one.path === "new.txt"));
       leave();
       expect(it.isNew).toBe(true);
     }));
