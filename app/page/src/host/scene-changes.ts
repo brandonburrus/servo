@@ -1,7 +1,7 @@
 import type * as Servo from "servo-protocol";
 
 /** What the rate limiter's session changed, as the design draws it, and `/undo` over it. */
-const LIMIT = `//! Limits how often one key can call.
+export const LIMIT = `//! Limits how often one key can call.
 
 use std::time::{Duration, Instant};
 
@@ -29,7 +29,7 @@ impl Limits {
         b.take_one()
     }
 }`;
-const TESTS = `use api::limit::Limits;
+export const TESTS = `use api::limit::Limits;
 
 #[tokio::test]
 async fn a_full_bucket_says_when_to_try_again() {

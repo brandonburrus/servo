@@ -46,6 +46,12 @@ export function runsHere(place: Place, at: Conversation, name: string, args: str
         else if (place.conversation === at) place.toJobs();
       });
       return true;
+    case "branch":
+    case "worktree":
+      // Without a repository Servo says why there is neither.
+      if (at.branchLabel === null) return false;
+      place.toBranches();
+      return true;
     case "undo":
       at.openUndo();
       return true;

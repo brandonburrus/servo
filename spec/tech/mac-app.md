@@ -39,19 +39,20 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, changes (`S323`, built) | The panel with `Changes`: the tree, one or two columns, the whole window, lines that are attached or commented on, and undo |
 | 2, commands (`S1017`, built) | The list of commands behind the message field, every slash command with its pages and forms, and shell commands with `!` |
 | 2, files in a message (`S188`, built) | Files, folders, agents, issues, and pull requests after `@` and `#`; files that are dropped, pasted, or chosen; pictures in sent messages |
+| 2, files and branches (`S870`, built) | The files of a workspace, with lines of one attached; the branch menu, new sessions in a worktree, and moving one there |
 | 3, finding and managing sessions (`S1022`, `S979`, `S872`, built) | Pinning, renaming, archiving, exporting, and deleting a session, how the sidebar is grouped, sorted, and filtered, the card beside a row, the page with all sessions, `⌘K`, and a workspace's name, icon, and color |
-| 2, everyday work | A command's full output, notifications, worktrees, `servo app` |
+| 2, everyday work | A command's full output, notifications, `servo app` |
 | 2, agents and jobs (`S1014`, built) | The tree of agents in the panel, the conversation of one with messages and stop, and the background jobs with their output |
-| 3, files and workspaces | The files of a workspace, chats, new projects |
+| 3, files and workspaces | Chats, new projects |
 | 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, and `Budgets` are built, and signing in to GitHub with pull requests in the sidebar |
 | 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
 | 6, everything else | The inspector, cost and budgets, forks, side questions, storage, what is new, and diagrams |
 
 Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
 The first start has no `New project…`, `Just chat`, or GitHub step yet. They come with what they lead to.
-Until the rest of the settings, the inspector, forks, and storage have their own places, each of their commands opens its page in a dialog, and so do `/branch` and `/worktree`. `/config` alone opens the settings window.
+Until the rest of the settings, the inspector, forks, and storage have their own places, each of their commands opens its page in a dialog. `/branch` and `/worktree` open the branch menu, or their page where there is no branch. `/config` opens the settings window.
 Of the changes, pictures side by side are not there, nor what a pull request's reviewers wrote, nor the way from a file to the step that changed it. A file opens in the editor at its start.
-Of the sidebar, `Create from…` is not there, nor anything about pull requests: no icon, order, filter, or entry in the context menu. A file that `⌘K` finds opens in the editor, and a match in a conversation opens the session at its end. A workspace's page in the settings has its look and its folder.
+Of the sidebar, `Create from…` is not there, nor anything about pull requests: no icon, order, filter, or entry in the context menu. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view, and a match in a conversation opens the session at its end. A workspace's page in the settings has its look and its folder.
 A turn that failed offers `Try again`, `Compact and try again` when the conversation no longer fits the model, or `Fix key…` when the provider refused the key. That one opens the provider's form over the session. The other buttons that lead to the settings come with them.
 
 ## The window
@@ -81,8 +82,8 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **The toolbar** has the way to what is in view, the branch, a button for background jobs with how
   many run, and, while the panel is closed, the button that opens it. The way starts with the workspace, then the session, then each
   agent that was entered or the inspector, and a click on a part goes back to it. An agent has its diamond before its
-  name. When there is no room for the whole way, a button in its middle lists the parts that are left out. The branch opens a
-  list to switch, to start a new one, and to move into a worktree.
+  name. When there is no room for the whole way, a button in its middle lists the parts that are left out. The branch opens [a
+  menu](#the-branch-menu) to switch, to start a new one, and to move into a worktree.
 - **Buttons that stand together look alike.** Those at the top of the sidebar and in the toolbar have icons of one size and
   weight on one line, and no ground of their own until the pointer is on them. The one for a new session stands over the filter
   of the list. In the toolbar, those that belong together share one
@@ -260,6 +261,17 @@ Two cyan lights are on the rim of the message field, half a turn apart, and say 
 - **Nothing jumps.** Speed and brightness ease from state to state. When all is quiet again, the lights roll on to the next middle and dim.
 - **With `Reduce motion` they stay in the middle**, and only their brightness and color change.
 - **A draft that waits in a window without the keyboard does not move them**, so it costs no power.
+
+### The branch menu
+
+The button beside the way names the branch that the session works on, with another icon in a worktree. Without a repository there is none.
+
+- **It lists the current branch first**, with how many files have changes, then the others, the newest commit first. One that only `origin` has says so. From nine on they can be searched.
+- **A click switches the folder.** Servo refuses while files have changes or a session is at work there, and the reason stands above the message field.
+- **`New branch`** asks for a name in its row, makes the branch, and keeps what is not committed.
+- **`Work in a new worktree`**, in a session that has not begun, gives it one with its first message. Choosing a branch then says where the worktree starts, and switches nothing.
+- **`Move to a new worktree`**, in one that has begun, [moves it](rpc.md#about-sessions) with the changes that are not committed. The folder it leaves stays as it is.
+- **While Servo does one of these**, the button says so and can't be pressed.
 
 ### A new session
 
@@ -586,7 +598,8 @@ shown, the oldest first, with `1 of 3` when more wait.
   of views. The app edits no file itself.
 - **`Files`** has the workspace's files, with an icon for each kind. A click shows one with its
   colors, to read only. Files that Git ignores are dimmed, and [those that Servo never
-  reads](terminal-attachments.md#which-paths-may-be-read) are listed and cannot be opened.
+  reads](terminal-attachments.md#which-paths-may-be-read) are listed and cannot be opened. It begins with the project's `README`. What the session
+  changed has its mark in the tree and beside its lines. What changes on the disk is read again, and lines stay picked while the file is the same.
 - **A Markdown file opens formatted**, as [above](#markdown). Two buttons switch between that and the source, and a
   setting says which comes first. In both a part can be picked and attached: a paragraph, a list, or a table of the
   formatted file stands for its lines.

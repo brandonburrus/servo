@@ -98,7 +98,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 | `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | `blocks`, `older`, and `newer`, as [below](#the-conversation-as-blocks), from the log of the session. It starts no host, asks no trust, and runs nothing. What the log of a session that nobody has open leaves unfinished is shown as stopped |
 | `sessions.blob` | `id`, `blob`, `offset?` | A part of a file that was sent in the session, as `blob.read` answers it, from the store. It starts no host |
-| `sessions.open` | `id`, or `new` {`cwd` or `chat: true`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
+| `sessions.open` | `id`, or `new` {`cwd` or `chat: true`, `model?`, `effort?`, `mode?`, `worktree?`, `base?`}, `as?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
 | `folders.list` | `path?` | The `folders` inside one, at most 1,000, and which are repositories. Without a path, the listed projects and the home folder. It lists no files, no hidden folders, and nothing in a folder that may not be read. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
 | `sessions.close` | `handle`, `end?` | `{}`. Leaves it running, as `/detach` does. With `end`, it ends when no other surface has it open, and otherwise only its turn is interrupted |
@@ -159,6 +159,12 @@ Also for the [Mac app](mac-app.md):
 - **`sessions.pin`** takes `id` and `pinned`, and a row says `pinned`. It is only for
   showing: `keep` is what protects a session from [trimming](storage.md). It is kept beside the log, as
   `keep` is, so pinning does not count as using a session.
+- **`base` of `new`** is the branch that a new worktree starts from, in place of the one that the project is on. It is refused with
+  `invalid` when the session gets no new worktree.
+- **`sessions.move_to_worktree`** takes the `id` of a stored session, and answers the `root` of its new worktree, the `cwd` in it, its `branch`,
+  and `notes`. The worktree starts at the same commit and gets [what is not committed](fork-worktrees.md), the session goes on there under the same `id`, and the folder that it leaves
+  stays as it is. An app that has it open gets `sessions.moved`. It is refused with `busy` while a turn or job runs, and with `invalid` for a chat,
+  for a session that is in a worktree of its own already, and for one without a message. After a failure nothing has changed.
 - **`sessions.fork`** takes `id`, `turn?`, `files?` (`turn` or `now`), and `here?`. The answer's `kind` is `made`, with the new `id`, its `worktree`,
   `branch`, which `files` it has, and `notes`, or `choose`. That comes when the files differ and `files` is left out: nothing is made, and it
   has what `changed`, each path with its lines, or why the files of that turn are `unknown`. This is the question of [`/fork`](fork-worktrees.md#which-files-it-starts-with).
@@ -195,6 +201,11 @@ A workspace is such a `root` with what the owner calls it.
 - **`workspaces.create`** makes the folder, runs `git init` there when `git` is `true`, without a commit, and trusts it, since
   it is empty. It refuses what is there already with `exists`, and a path in the Servo home or in a folder that may not be read with `denied`.
   Without `git` it refuses a path inside a repository, since the trust would be for that repository.
+- **`workspaces.branches`** takes `folder` and `changes`. It answers the `root` that the calls [about files](#about-files) take, whether there is a `repository`,
+  whether the checkout is a `linked` worktree, the `current` branch, and the other `branches`, the newest commit first, each with its `name`, `age`, and whether it
+  is only `remote`. One that another worktree is on is left out. With `changes` it also has how many files are `changed`, for a trusted project.
+- **`workspaces.switch`** takes `folder` and `branch`, and `new` to make it first. It answers what `workspaces.branches` does. A new branch keeps what is not committed, and a switch is refused
+  when something is not. It is refused with `untrusted` for a project that is not trusted, since its hooks run, and with `busy` while a session is at work in that checkout.
 - **`workspaces.references`** takes `root` and the `typed` digits, and answers what `complete` does in a session for a `#`, for a message that starts one. It answers at once with
   what is known, and an app asks again while `reading` is there. A project that is not trusted has none.
 - **`workspaces.pulls`** takes `root` and answers `pulls`, the newest one of each branch: `branch`, `number`, `title`,
@@ -228,8 +239,8 @@ because nothing of the project runs or reaches a model.
 | `files.read` | `root`, `path` | `kind` and `bytes`. For a `text`, UTF-8 of at most 4 MiB, also `text`, `lines`, and `sha256`. For a `picture` of at most 32 MiB, `data_b64`, `media_type`, and `sha256`. Else it is `large` or `other` |
 | `files.watch` | `root`, `paths`, the open folders and file, at most 200. Each call replaces the last | Then `files.changed` with those that changed, within a second. No `paths` ends it |
 
-- **`root` has to be the root of a listed workspace, one of its worktrees, or a folder from
-  `folders.open`.** A worktree counts only when its own `.git` points back at the repository, since a
+- **`root` has to be the root of a listed workspace, a folder from `folders.open`, or a worktree of
+  either.** A worktree counts only when its own `.git` points back at the repository, since a
   repository can name any folder as its worktree. Any other is refused with `denied`.
 - **Nothing outside `root` is read.** All four open each folder on the way, from the top of the disk, one at a time and
   through no link. A link is listed and not followed.
@@ -534,6 +545,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 | Process | `bye`, a closed input, and a kill, each with a turn running; two apps and a terminal on one session; refused for the agent; over a pipe that is slow |
 | Sessions | List, watch, read, open, new, close, stop; a first prompt that moves the session, with calls under way; an answer from a preview leaves `on_ask_detached` running; each `needs` and its reply; a project that changes between the question and the reply; a delete with an old token; an archived session |
 | Forks and exports | Each answer of `sessions.fork`; `sessions.take` shown, confirmed, refused after a change, and undone; an `out` that exists |
+| Branches | Listed for a folder that may be read; switched and made; refused without trust, with changes, and while a session works there; a session moved with what is not committed |
 | Workspaces | Named, renamed, and back; two processes; an unknown icon; a folder that is gone; a command that tries to write the file |
 | Files | A folder of 100,000; ignored and denied; a link out, and a file swapped for one while it is read; a root that nobody chose; not UTF-8; watching while Git switches a branch |
 | Records | Each sheet against the terminal's `/inspect`; a session that runs; a hash that does not match |

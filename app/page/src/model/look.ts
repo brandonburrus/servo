@@ -16,6 +16,8 @@ export interface Look {
   solid?: number;
   /** Whether workspaces have their icons and colors. */
   icons?: boolean;
+  /** How a Markdown file opens in the side panel. */
+  markdown?: "formatted" | "source";
   /** What the app opens with. */
   opens?: "last" | "new";
 }

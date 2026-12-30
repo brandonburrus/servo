@@ -1,8 +1,10 @@
 import type * as Servo from "servo-protocol";
 import { type Attached, Attachments, type Given } from "./attach";
+import { Branches } from "./branches";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
 import { Changes } from "./changes";
 import type { Desk } from "./desk";
+import { Files } from "./files";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import { Jobs } from "./jobs";
@@ -58,6 +60,10 @@ interface Chosen {
   mode?: Servo.PermissionMode | undefined;
 }
 
+/** The parts of the side panel, in their order. */
+export const TABS = ["Files", "Changes", "Agents"] as const;
+export type Tab = (typeof TABS)[number];
+
 /** One session as the app shows it, or one that has not begun. */
 export class Conversation extends Store {
   session: string | null = null;
@@ -94,6 +100,8 @@ export class Conversation extends Store {
     ask: async (method, params) => this.server.askIn(await this.open(), method, params),
   };
   readonly changes = new Changes(this.inSession);
+  readonly branches = new Branches((method, params) => this.server.ask(method, params as Servo.ListBranches & Servo.SwitchBranch), () => this.cwd);
+  readonly files = new Files(() => this.server, this.branches);
   agents: Servo.AgentInfo[] = [];
   readonly jobs = new Jobs(this.inSession);
   /** For the conversation of an agent, the session that has it, and what that calls it. */
@@ -104,6 +112,8 @@ export class Conversation extends Store {
   commands: Servo.SlashState[] | null = null;
   /** Whether the owner opened or closed the side panel for it. Until then it opens at the first changed file. */
   panel: boolean | null = null;
+  /** What the side panel shows, once the owner or a command said so. */
+  private tab: Tab | null = null;
   private hasChanged = false;
   private looksForChanges: ReturnType<typeof setTimeout> | null = null;
   /** The dialog that puts files back, while it is open. */
@@ -157,8 +167,10 @@ export class Conversation extends Store {
   private asksLater: ReturnType<typeof setTimeout> | null = null;
 
   private beganHere = false;
-  /** Where a command wants a new session to work. */
+  /** Where a new session works, as the owner or a command wants it. */
   private worktree: Servo.WorktreeChoice | null = null;
+  /** The branch that its worktree starts from, when that is not the one its folder is on. */
+  private base: string | null = null;
 
   private constructor(private readonly desk: Desk, public cwd: string, public root: string) {
     super();
@@ -403,6 +415,7 @@ export class Conversation extends Store {
               new: {
                 cwd: this.cwd, effort: this.chosen.effort ?? null, mode: this.chosen.mode ?? null,
                 model: this.chosen.model ?? null, ...(this.worktree ? { worktree: this.worktree } : {}),
+                ...(this.base ? { base: this.base } : {}),
               },
             }),
       };
@@ -424,6 +437,8 @@ export class Conversation extends Store {
       if (!("opened" in opening))
         throw new Problem("This Servo is newer than the app", "Update the app.");
       const { handle, warnings } = opening.opened;
+      this.worktree = null;
+      this.base = null;
       this.warn(warnings);
       if (wasNew || this.transcript.isEmpty) await this.place(handle);
       await this.view(handle);
@@ -507,7 +522,10 @@ export class Conversation extends Store {
   }
 
   moves(id: string, cwd: string | null) {
-    if (id === this.session) return;
+    if (id === this.session) {
+      if (cwd) this.worksIn(cwd);
+      return;
+    }
     this.movedFrom = this.session;
     this.desk.keepDraft(this.desk.draftKey(this), "");
     this.desk.moved(this, this.session, id);
@@ -541,8 +559,19 @@ export class Conversation extends Store {
   /** `servo rpc` is gone, and the host goes on. */
   wasLost() {
     this.close();
+    this.files.wasLost();
     if (this.stage.is === "open" || this.stage.is === "opening")
       this.stage = { is: this.session ? "stored" : "new" };
+    this.changed();
+  }
+
+  /** It goes on in another folder, whose files and branch are others. */
+  private worksIn(cwd: string) {
+    if (cwd === this.cwd) return;
+    this.cwd = cwd;
+    void this.branches.read();
+    this.files.touch();
+    this.changes.touch();
     this.changed();
   }
 
@@ -649,8 +678,13 @@ export class Conversation extends Store {
       const isNamed = title !== this.title;
       this.title = title;
       if (isNamed) this.desk.named(this);
-      this.branch = state.session.branch ?? null;
-      this.cwd = state.session.cwd ?? this.cwd;
+      const { branch = null, cwd } = state.session;
+      if (cwd) this.worksIn(cwd);
+      if (branch !== this.branch) {
+        this.branch = branch;
+        void this.branches.read();
+        this.files.touch();
+      }
     }
     if (state.agents) {
       this.agents = state.agents.list;
@@ -706,8 +740,13 @@ export class Conversation extends Store {
   get isPanelOpen() {
     return this.panel ?? this.hasChanged;
   }
-  showPanel(is: boolean) {
+  /** What the panel shows. Before a session has begun nothing can have changed. */
+  get panelTab(): Tab {
+    return this.tab ?? (this.isBlank ? "Files" : "Changes");
+  }
+  showPanel(is: boolean, tab: Tab | null = null) {
     this.panel = is;
+    this.tab = tab ?? this.tab;
     this.changed();
   }
 
@@ -715,6 +754,7 @@ export class Conversation extends Store {
   filesChanged(): void {
     if (this.inside) return this.inside.of.filesChanged();
     this.changes.touch();
+    this.files.touch();
     if (this.panel !== null || this.hasChanged || this.looksForChanges !== null) return;
     this.looksForChanges = setTimeout(async () => {
       const { handle } = this;
@@ -742,6 +782,70 @@ export class Conversation extends Store {
       this.undoing = this.undoing.filter((it) => it !== mine);
     });
     this.changed();
+  }
+
+  // Where it works
+
+  /** Whether the first message gets a new worktree. */
+  get makesWorktree() {
+    return this.isNew && this.worktree !== null && typeof this.worktree === "object";
+  }
+  /** What the branch button says, or null where there is no branch. */
+  get branchLabel(): string | null {
+    const { now } = this.branches;
+    const current = (this.stage.is === "open" ? this.branch : null) ?? (now ? (now.current ?? null) : this.branch);
+    if (now && !now.repository) return null;
+    if (this.makesWorktree) return `New worktree from ${this.base ?? current ?? "here"}`;
+    return current ?? (now ? "No branch" : null);
+  }
+  /** The branch that the menu marks: the one it is on, or that its worktree starts from. */
+  get branchHere(): string | null {
+    return (this.makesWorktree ? this.base : null) ?? this.branches.now?.current ?? null;
+  }
+
+  /** Begin in a new worktree, or in the folder as it is. */
+  toggleWorktree() {
+    this.worktree = this.makesWorktree ? null : { new: null };
+    this.base = null;
+    this.changed();
+  }
+
+  /** Go to `branch`, or have the new worktree start from it. */
+  async chooseBranch(branch: string, isNew = false) {
+    if (this.makesWorktree) {
+      this.base = branch === this.branches.now?.current ? null : branch;
+      return this.changed();
+    }
+    try {
+      await this.branches.switchTo(branch, isNew);
+      this.branch = this.branches.now?.current ?? null;
+      this.filesChanged();
+      this.changed();
+    } catch (error) {
+      this.fail(Problem.of(error));
+    }
+  }
+
+  /** Whether it can go on in a worktree of its own: it is stored, and in the project's own checkout. */
+  get canMove() {
+    return !this.isBlank && !!this.session && this.branches.now?.repository === true && !this.branches.now.linked;
+  }
+
+  /** Go on in a new worktree, with the files as they are. */
+  async moveToWorktree() {
+    const { session } = this;
+    if (!session || !this.canMove) return;
+    try {
+      await this.branches.during("Making a worktree", async () => {
+        const place = await this.server.ask("sessions.move_to_worktree", { id: session });
+        this.branch = place.branch;
+        this.worksIn(place.cwd);
+        const hint = place.notes?.join(" ") || "The files that were not committed came along. The folder it left stays as it was.";
+        this.say(new Problem(`This session works on ${place.branch} now`, hint, "done"));
+      });
+    } catch (error) {
+      this.fail(Problem.of(error));
+    }
   }
 
   // What goes with the message
@@ -1245,6 +1349,10 @@ export class Conversation extends Store {
     this.root = root;
     this.cwd = root;
     this.chosen = {};
+    this.worktree = null;
+    this.base = null;
+    void this.branches.read();
+    this.files.touch();
     this.usualMode = null;
     this.attachments.moves();
     if (this.draft) return this.wrote(this.draft);

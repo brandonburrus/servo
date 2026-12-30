@@ -87,6 +87,7 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
             Some("Alt+Cmd+B"),
         )?)
         .item(&item("changes", "Changes", Some("Cmd+1"))?)
+        .item(&item("files", "Files", Some("Cmd+2"))?)
         .item(&item("sessions", "All Sessions", Some("Cmd+Shift+A"))?)
         .item(&item("terminal", "Show or Hide Terminal Sessions", None)?)
         .separator()

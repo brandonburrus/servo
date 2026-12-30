@@ -1,4 +1,4 @@
-import type { Conversation } from "./conversation";
+import type { Conversation, Tab } from "./conversation";
 import type { Desk } from "./desk";
 import { Hall } from "./hall";
 import { runsHere } from "./own";
@@ -11,8 +11,6 @@ import { Store } from "./store";
  * on as it was left.
  */
 type Spot = { root: string } | { session: string; agent?: string } | { hall: number };
-/** The parts of the side panel. */
-export type Tab = "Changes" | "Agents";
 const same = (a: Spot | null, b: Spot | null) => JSON.stringify(a) === JSON.stringify(b);
 
 /** What the window shows, and what it showed before. */
@@ -20,21 +18,26 @@ export class Place extends Store {
   conversation: Conversation | null = null;
   /** The agent of it that was entered, whose conversation stands in its place. */
   agent: Conversation | null = null;
-  /** The part of the side panel that is shown. */
-  tab: Tab = "Changes";
   areJobsOpen = false;
   /** The page with all sessions, which is in the place of a conversation. */
   hall: Hall | null = null;
   /** Goes to where a search found something in a conversation, by the number of its event. */
   finds: (at: Conversation, seq: number, text: string) => void = () => {};
-  /** Shows a file of the project at `root`. */
-  showsFile = (root: string, path: string) => this.desk.host.edit(`${root}/${path}`);
+  /** Show a file of the project at `root`: beside the conversation, and without one in the owner's editor. */
+  showsFile(root: string, path: string) {
+    const at = this.conversation;
+    if (at?.root !== root) return this.desk.host.edit(`${root}/${path}`);
+    at.files.reveal(path);
+    at.showPanel(true, "Files");
+  }
   /** Changes when the field should get the keyboard, or the card. */
   fieldCalls = 0;
   cardCalls = 0;
   endCalls = 0;
   /** The menu under the field that a command opens. */
   menu: { kind: "Model" | "Effort"; calls: number } | null = null;
+  /** Changes when the menu of the branch button should open. */
+  branchCalls = 0;
   quits: () => void = () => {};
   private past: Spot[] = [];
   private at = -1;
@@ -151,9 +154,7 @@ export class Place extends Store {
 
   /** Show a part of the side panel. */
   toTab(tab: Tab) {
-    this.tab = tab;
-    this.conversation?.showPanel(true);
-    this.changed();
+    this.conversation?.showPanel(true, tab);
   }
   toJobs(are = true) {
     this.areJobsOpen = are;
@@ -183,6 +184,11 @@ export class Place extends Store {
 
   toMenu(kind: "Model" | "Effort") {
     this.menu = { kind, calls: (this.menu?.calls ?? 0) + 1 };
+    this.changed();
+  }
+
+  toBranches() {
+    this.branchCalls += 1;
     this.changed();
   }
 

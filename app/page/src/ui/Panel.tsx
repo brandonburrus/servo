@@ -1,29 +1,28 @@
 import { useRef, useState } from "react";
-import type { Conversation } from "../model/conversation";
+import { type Conversation, type Tab, TABS } from "../model/conversation";
 import type { Host } from "../model/host";
-import type { Place, Tab } from "../model/place";
+import type { Place } from "../model/place";
 import { useStore } from "../model/store";
 import { Agents, liveCount } from "./Agents";
 import { Changes } from "./Changes";
+import { Files } from "./Files";
 import { Icon, Line, Ui } from "./icons";
 
 const WIDTH = { usual: 620, least: 400, most: 860 };
 const WIDE = "M10 2h4v4M14 2l-4.67 4.67M2 14l4.67 -4.67M6 14h-4v-4";
 const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33h4v4";
 
-/** What it can show. Each part of the app that needs a place beside the conversation adds its own here. */
-const TABS: { name: Tab; icon: React.ComponentProps<typeof Ui>["of"] }[] = [
-  { name: "Changes", icon: "file-diff" }, { name: "Agents", icon: "diamond" },
-];
+/** The icon of each part. One that needs a place beside the conversation adds its name to `TABS`. */
+const ICONS = { Files: "files", Changes: "file-diff", Agents: "diamond" } as const satisfies Record<Tab, string>;
 
 /** The side panel, which can also take the whole window. The conversation keeps its place under it. */
-export function Panel({ at, place, host, isOpen, isWide, hasSide, flipWide, hide }: {
-  at: Conversation; place: Place; host: Host; isOpen: boolean; isWide: boolean; hasSide: boolean; flipWide: () => void; hide: () => void;
+export function Panel({ at, place, host, isOpen, isWide, hasSide, opensFormatted, flipWide, hide }: {
+  at: Conversation; place: Place; host: Host; isOpen: boolean; isWide: boolean; hasSide: boolean; opensFormatted: boolean; flipWide: () => void; hide: () => void;
 }) {
   const own = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("panel")) || WIDTH.usual);
-  const { tab } = useStore(place);
-  const count = liveCount(useStore(at));
+  const tab = useStore(at).panelTab;
+  const count = liveCount(at);
   // Once it was open, it stays drawn, so that it is still there while it slides away.
   const wasOpen = useRef(isOpen);
   if (isOpen) wasOpen.current = true;
@@ -62,9 +61,9 @@ export function Panel({ at, place, host, isOpen, isWide, hasSide, flipWide, hide
               <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, padding: `6px 9px 8px ${isWide && !hasSide ? 82 : 12}px` }}>
                 <div className="well segs" role="group" aria-label="Show">
                   {TABS.map((it) => (
-                    <button key={it.name} type="button" className={`sg ${tab === it.name ? "on" : ""}`} aria-pressed={tab === it.name} onClick={() => place.toTab(it.name)}>
-                      <span style={{ display: "flex", marginRight: 5 }}><Ui of={it.icon} size={14} /></span><span className="nm">{it.name}</span>
-                      {it.name === "Agents" && count > 0 && <span className="cnt" style={{ marginLeft: 6 }}>{count}</span>}
+                    <button key={it} type="button" className={`sg ${tab === it ? "on" : ""}`} aria-pressed={tab === it} onClick={() => at.showPanel(true, it)}>
+                      <span style={{ display: "flex", marginRight: 5 }}><Ui of={ICONS[it]} size={14} /></span><span className="nm">{it}</span>
+                      {it === "Agents" && count > 0 && <span className="cnt" style={{ marginLeft: 6 }}>{count}</span>}
                     </button>
                   ))}
                 </div>
@@ -77,6 +76,7 @@ export function Panel({ at, place, host, isOpen, isWide, hasSide, flipWide, hide
               </div>
             </div>
             {tab === "Agents" ? <Agents at={at} place={place} isOpen={isOpen} leaveWide={() => isWide && flipWide()} />
+            : tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} opensFormatted={opensFormatted} />
             : <Changes at={at} host={host} isWide={isWide} isOpen={isOpen} />}
           </>
         )}

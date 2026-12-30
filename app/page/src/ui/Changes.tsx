@@ -1,5 +1,5 @@
 import type * as Servo from "servo-protocol";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { changedBy, viewName } from "../model/changes";
 import type { Conversation } from "../model/conversation";
 import type { Host } from "../model/host";
@@ -10,7 +10,8 @@ import { type Node, treeOf } from "../model/tree";
 import { filesOf } from "../model/undo";
 import { Icon } from "./icons";
 import { Lines } from "./Lines";
-import { type Mark, Tree } from "./Tree";
+import { PickedBar } from "./PickedBar";
+import { type Mark, Tree, useAbove, useTree } from "./Tree";
 
 const MARKS: Record<Servo.ChangeStatus, Mark> = {
   added: { letter: "A", title: "Added", color: "var(--ok)" },
@@ -23,8 +24,6 @@ const IN_IT: Mark = { letter: "•", title: "Changes in it", color: "var(--need)
 
 /** From this width on, both sides of a change have room beside each other. */
 const TWO = 860;
-/** Below this width of the panel, the files stand over their lines. */
-const ABOVE = 460;
 
 const Counts = ({ of }: { of: Servo.LineCounts | null | undefined }) => (
   <>
@@ -39,17 +38,9 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
   const it = useStore(at.changes);
   const canRead = isOpen && !at.isNew && at.stage.is !== "needs";
   useEffect(() => (canRead ? it.watch() : undefined), [it, canRead]);
-  const [hasTree, setTree] = useState(() => localStorage.getItem("tree") !== "off");
+  const [hasTree, flipTree] = useTree();
   const [menu, setMenu] = useState(false);
-  const own = useRef<HTMLDivElement>(null);
-  const [isAbove, setAbove] = useState(false);
-  useLayoutEffect(() => {
-    const see = () => setAbove(own.current!.clientWidth < ABOVE);
-    const eye = new ResizeObserver(see);
-    eye.observe(own.current!);
-    see();
-    return () => eye.disconnect();
-  }, []);
+  const [own, isAbove] = useAbove();
 
   const { set, problem } = it;
   const files = set?.files ?? [];
@@ -75,10 +66,7 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
           <>
             <button
               type="button" className={`ib sm ${hasTree ? "on" : ""}`} aria-label="File tree" title={hasTree ? "Hide the file tree" : "Show the file tree"} aria-pressed={hasTree}
-              onClick={() => {
-                localStorage.setItem("tree", hasTree ? "off" : "on");
-                setTree(!hasTree);
-              }}
+              onClick={flipTree}
             ><Icon of="TREE" /></button>
             <span className="lhs" title={set?.about}><span>{filesOf(files.length)}</span><Counts of={sum} /></span>
           </>
@@ -163,7 +151,7 @@ function File({ at, host, isWide, hasTree }: { at: Conversation; host: Host; isW
           key={file.path} diff={shown.diff} columns={isWide && hasRoom && shown.diff.hasBoth ? 2 : 1} label={`The lines of ${file.path}`}
           picked={changes.picked} pick={(it) => changes.pick(it)}
         >
-          {changes.picked && <Bar key={`${changes.picked.a}`} at={at} path={inside} name={excerptOf(shown.diff, changes.picked, inside ?? file.path)?.name ?? ""} diff={shown.diff} />}
+          {changes.picked && <PickedBar key={`${changes.picked.a}`} at={at} canAttach={!!inside} of={excerptOf(shown.diff, changes.picked, inside ?? file.path)} clear={() => changes.pick(null)} />}
         </Lines>
       ) : (
         <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: 12, display: "flex" }}>
@@ -174,40 +162,3 @@ function File({ at, host, isWide, hasTree }: { at: Conversation; host: Host; isW
   );
 }
 
-/** What can be done with the picked lines. */
-function Bar({ at, path, name, diff }: { at: Conversation; path: string | null; name: string; diff: Parameters<typeof excerptOf>[0] }) {
-  const [note, setNote] = useState<string | null>(null);
-  const { changes } = at;
-  const clear = () => changes.pick(null);
-  const attach = (words?: string) => {
-    const it = path && changes.picked && excerptOf(diff, changes.picked, path);
-    if (!it) return;
-    at.attachLines({ excerpt: it.excerpt, ...(words ? { note: words } : {}) });
-    clear();
-  };
-  return (
-    <div className="glass selbar in" style={{ top: 5, maxWidth: "calc(100% - 16px)", boxSizing: "border-box" }}>
-      <span className="stx">{name}</span>
-      {path && note === null && (
-        <>
-          <button type="button" className="ch go" onClick={() => attach()} style={{ display: "flex", alignItems: "center", gap: 6 }}><Icon of="CLIP" />Attach as context</button>
-          <button type="button" className="tx tink" aria-label="Comment" title="Comment" onClick={() => setNote("")}><Icon of="NOTE" /><span className="stl">Comment</span></button>
-        </>
-      )}
-      {note !== null && (
-        <>
-          <input
-            type="text" aria-label="Comment" placeholder="What should change here?" value={note} autoFocus style={{ flex: "0 1 210px", minWidth: 0, paddingLeft: 10, fontSize: 13 }}
-            onChange={(event) => setNote(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && note.trim() && !event.nativeEvent.isComposing) attach(note.trim());
-              if (event.key === "Escape") setNote(null);
-            }}
-          />
-          <button type="button" className="ch go" disabled={!note.trim()} onClick={() => attach(note.trim())}>Add</button>
-        </>
-      )}
-      <button type="button" className="ib sm" data-clear aria-label="Clear the selection" title="Clear the selection" onClick={clear}><Icon of="X" /></button>
-    </div>
-  );
-}

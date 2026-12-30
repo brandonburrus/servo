@@ -1,10 +1,12 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { Tab } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { type Looks, rootOf } from "../model/look";
 import type { Place } from "../model/place";
 import { SILENT } from "../model/server";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { BranchButton } from "./Branch";
 import { Hall } from "./Hall";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Diamond } from "./Agents";
@@ -54,8 +56,8 @@ export function App({ desk, place, looks, shellAnswered }: {
   const drawn = useRef({ at, hasPanel });
   if (drawn.current.at === at && drawn.current.hasPanel !== hasPanel) before.current ??= places();
   drawn.current = { at, hasPanel };
-  const panelIs = (is: boolean) => {
-    place.conversation?.showPanel(is);
+  const panelIs = (is: boolean, tab: Tab | null = null) => {
+    place.conversation?.showPanel(is, tab);
     if (!is) setWide(false);
   };
   const isOver = hasPanel && isWide;
@@ -85,12 +87,13 @@ export function App({ desk, place, looks, shellAnswered }: {
       new: () => place.newHere(), folder: () => void place.chooseFolder(), back: () => place.move(-1),
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
       stop: () => place.view?.stop(), sidebar: () => shut((it) => !it), panel: () => panelIs(!place.conversation?.isPanelOpen),
-      changes: () => place.toTab("Changes"),
+      changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
       search: () => setFinding((it) => !it), sessions: () => place.openAll(),
       settings: () => desk.takeSettings(),
       terminal: () => desk.toggleTerminal(), active: () => {
         desk.readSettings();
         place.conversation?.changes.touch();
+        place.conversation?.files.touch();
       },
       quit: () => {
         const { working } = desk;
@@ -158,7 +161,7 @@ export function App({ desk, place, looks, shellAnswered }: {
               />
               {at && (
                 <Panel
-                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} isWide={isOver} hasSide={hasSide}
+                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} isWide={isOver} hasSide={hasSide} opensFormatted={look.markdown !== "source"}
                   flipWide={() => setWide(!isWide)} hide={() => panelIs(false)}
                 />
               )}
@@ -291,8 +294,8 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
         {agent && <Diamond />}
         <h1 className="cut" title={name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{name}</h1>
       </nav>
-      {branch && (
-        <span className={`glass br ${agent ? "in" : ""}`} title={`The branch it works on: ${branch}`} aria-label={`Branch ${branch}`}>
+      {!agent ? <BranchButton key={keyOf(at)} at={at} place={place} /> : branch && (
+        <span className="glass br in" title={`The branch it works on: ${branch}`} aria-label={`Branch ${branch}`}>
           <Ui of="git-branch" size={15} /><span className="cut">{branch}</span>
         </span>
       )}

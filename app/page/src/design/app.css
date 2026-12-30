@@ -129,6 +129,10 @@ span.tx.why:hover{background:none}
 .ch:disabled{opacity:.5;pointer-events:none}
 /* A part of the way is always laid out as a row, which would keep it when there is no room. */
 @container (max-width:520px){main .crumb.hide-s{display:none!important}}
+/* The menu of the branch button. */
+.fldb{display:flex;align-items:center;gap:7px;height:28px;padding:0 9px;margin:0 0 6px;border-radius:10px;color:var(--dim)}
+.fldb input,.sv input.bare{flex:1;min-width:0;height:26px;padding:0;background:none;border:0;outline:none;color:var(--ink);font:inherit}
+.br:disabled{opacity:.7}.row.nd:disabled{cursor:default}
 .drophere{position:absolute;left:50%;bottom:calc(100% + 12px);transform:translateX(-50%);display:flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:16px;font-size:13px;white-space:nowrap;z-index:4;pointer-events:none;visibility:hidden;opacity:0}
 .drophere[data-on]{visibility:visible;opacity:1;transition:opacity calc(var(--t)*90ms) linear}
 /* The window itself never scrolls, also not to bring what gets the keyboard into view: the shut panel stands beside it. */

@@ -2138,6 +2138,108 @@ extension Servo {
         }
     }
 
+    /// One branch that a checkout could switch to.
+    public struct BranchRow: Codable, Hashable, Sendable {
+        /// How long ago its last commit was made, in git's words.
+        public var age: Swift.String
+        public var name: Swift.String
+        /// Whether only `origin` has it.
+        public var remote: Swift.Bool
+
+        public init(
+            age: Swift.String,
+            name: Swift.String,
+            remote: Swift.Bool = false
+        ) {
+            self.age = age
+            self.name = name
+            self.remote = remote
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case age
+            case name
+            case remote
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            age = try box.decode(Swift.String.self, forKey: .age)
+            name = try box.decode(Swift.String.self, forKey: .name)
+            remote = try box.decodeIfPresent(Swift.Bool.self, forKey: .remote) ?? false
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(age, forKey: .age)
+            try box.encode(name, forKey: .name)
+            if remote != false { try box.encode(remote, forKey: .remote) }
+        }
+    }
+
+    /// Where a folder stands in its repository.
+    public struct Branches: Codable, Hashable, Sendable {
+        /// The others, the newest commit first, without those that another worktree is on.
+        public var branches: [Servo.BranchRow]
+        /// How many files are not as the last commit has them, when that was asked. Nothing for
+        /// a project that is not trusted, where git could run what the project says.
+        public var changed: Swift.Int?
+        /// The branch it is on. Nothing when it is on a commit that no branch was chosen for.
+        public var current: Swift.String?
+        /// Whether the checkout is a worktree beside the main one.
+        public var linked: Swift.Bool
+        /// Whether it is in a git repository at all. Without one there is nothing else here.
+        public var repository: Swift.Bool
+        /// The top of the checkout, which the calls about files take as their `root`. It is the
+        /// folder itself outside of a repository, or when only that folder may be read.
+        public var root: Swift.String
+
+        public init(
+            branches: [Servo.BranchRow] = [],
+            changed: Swift.Int? = nil,
+            current: Swift.String? = nil,
+            linked: Swift.Bool = false,
+            repository: Swift.Bool = false,
+            root: Swift.String
+        ) {
+            self.branches = branches
+            self.changed = changed
+            self.current = current
+            self.linked = linked
+            self.repository = repository
+            self.root = root
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case branches
+            case changed
+            case current
+            case linked
+            case repository
+            case root
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            branches = try box.decodeIfPresent([Servo.BranchRow].self, forKey: .branches) ?? []
+            changed = try box.decodeIfPresent(Swift.Int.self, forKey: .changed)
+            current = try box.decodeIfPresent(Swift.String.self, forKey: .current)
+            linked = try box.decodeIfPresent(Swift.Bool.self, forKey: .linked) ?? false
+            repository = try box.decodeIfPresent(Swift.Bool.self, forKey: .repository) ?? false
+            root = try box.decode(Swift.String.self, forKey: .root)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if branches != [] { try box.encode(branches, forKey: .branches) }
+            try box.encodeIfPresent(changed, forKey: .changed)
+            try box.encodeIfPresent(current, forKey: .current)
+            if linked != false { try box.encode(linked, forKey: .linked) }
+            if repository != false { try box.encode(repository, forKey: .repository) }
+            try box.encode(root, forKey: .root)
+        }
+    }
+
     /// What a `PageContent::Browser` lists.
     ///
     /// Rows are named by their place in `rows` everywhere: in `BrowserRow::under`, in
@@ -12814,6 +12916,41 @@ extension Servo {
         }
     }
 
+    /// List the branches that the checkout around `folder` could switch to.
+    ///
+    /// `folder` is in a project of `Workspaces` or in a worktree of one, or it
+    /// was opened with `OpenFolder`.
+    public struct ListBranches: Codable, Hashable, Sendable {
+        /// Whether to count the changed files as well, which takes longer in a large project.
+        public var changes: Swift.Bool
+        public var folder: Swift.String
+
+        public init(
+            changes: Swift.Bool = false,
+            folder: Swift.String
+        ) {
+            self.changes = changes
+            self.folder = folder
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case changes
+            case folder
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            changes = try box.decodeIfPresent(Swift.Bool.self, forKey: .changes) ?? false
+            folder = try box.decode(Swift.String.self, forKey: .folder)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if changes != false { try box.encode(changes, forKey: .changes) }
+            try box.encode(folder, forKey: .folder)
+        }
+    }
+
     /// What can be set up: the built-in providers first, then those of the public catalog. It
     /// looks for the servers that run on this machine.
     public struct ListChoices: Codable, Hashable, Sendable {
@@ -14180,6 +14317,25 @@ extension Servo {
         }
     }
 
+    /// Have a session go on in a new worktree of its project, with the files as they are now.
+    ///
+    /// What was not committed comes along and still is not committed, and the folder the session
+    /// leaves stays as it is. A session that is open hears of it as
+    /// `SessionMoved`.
+    public struct MoveToWorktree: Codable, Hashable, Sendable {
+        public var id: Servo.SessionId
+
+        public init(
+            id: Servo.SessionId
+        ) {
+            self.id = id
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case id
+        }
+    }
+
     /// The session that took the place of another. Its host is running, and is found as the one
     /// of any session is.
     public struct Moved: Codable, Hashable, Sendable {
@@ -14217,6 +14373,52 @@ extension Servo {
             try box.encodeIfPresent(cwd, forKey: .cwd)
             try box.encode(sessionId, forKey: .sessionId)
             if warnings != [] { try box.encode(warnings, forKey: .warnings) }
+        }
+    }
+
+    /// Where a session went on.
+    public struct MovedToWorktree: Codable, Hashable, Sendable {
+        public var branch: Swift.String
+        /// The folder in it that the session works in.
+        public var cwd: Swift.String
+        /// What the owner should hear, such as that the worktree is not trusted.
+        public var notes: [Swift.String]
+        /// The top of the new worktree.
+        public var root: Swift.String
+
+        public init(
+            branch: Swift.String,
+            cwd: Swift.String,
+            notes: [Swift.String] = [],
+            root: Swift.String
+        ) {
+            self.branch = branch
+            self.cwd = cwd
+            self.notes = notes
+            self.root = root
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case branch
+            case cwd
+            case notes
+            case root
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            branch = try box.decode(Swift.String.self, forKey: .branch)
+            cwd = try box.decode(Swift.String.self, forKey: .cwd)
+            notes = try box.decodeIfPresent([Swift.String].self, forKey: .notes) ?? []
+            root = try box.decode(Swift.String.self, forKey: .root)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(branch, forKey: .branch)
+            try box.encode(cwd, forKey: .cwd)
+            if notes != [] { try box.encode(notes, forKey: .notes) }
+            try box.encode(root, forKey: .root)
         }
     }
 
@@ -23569,8 +23771,8 @@ extension Servo {
     }
 
     /// An open session goes on in another folder: a new one that got a worktree for its first
-    /// message, as another session, or a chat that was made a project, under the same `id`. The
-    /// handle is now that one's, and the app joins it anew.
+    /// message, as another session, or a chat that was made a project or one that was moved to a
+    /// worktree, under the same `id`. The handle is now that one's, and the app joins it anew.
     public struct SessionMoved: Codable, Hashable, Sendable {
         /// Nothing for a folder whose name is not UTF-8.
         public var cwd: Swift.String?
@@ -25367,6 +25569,9 @@ extension Servo {
 
     /// A session that is to be made.
     public struct StartSession: Codable, Hashable, Sendable {
+        /// The branch or commit that a new worktree starts from, which is where the folder's
+        /// checkout is when nothing is said.
+        public var base: Swift.String?
         /// Whether it is a chat, which belongs to no project and takes no `cwd` and no worktree.
         public var chat: Swift.Bool
         /// The folder it works in. A chat has one of its own.
@@ -25377,6 +25582,7 @@ extension Servo {
         public var worktree: Servo.WorktreeChoice
 
         public init(
+            base: Swift.String? = nil,
             chat: Swift.Bool = false,
             cwd: Swift.String? = nil,
             effort: Servo.ReasoningEffort? = nil,
@@ -25384,6 +25590,7 @@ extension Servo {
             model: Swift.String? = nil,
             worktree: Servo.WorktreeChoice = Servo.WorktreeChoice.auto
         ) {
+            self.base = base
             self.chat = chat
             self.cwd = cwd
             self.effort = effort
@@ -25393,6 +25600,7 @@ extension Servo {
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case base
             case chat
             case cwd
             case effort
@@ -25403,6 +25611,7 @@ extension Servo {
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
+            base = try box.decodeIfPresent(Swift.String.self, forKey: .base)
             chat = try box.decodeIfPresent(Swift.Bool.self, forKey: .chat) ?? false
             cwd = try box.decodeIfPresent(Swift.String.self, forKey: .cwd)
             effort = try box.decodeIfPresent(Servo.ReasoningEffort.self, forKey: .effort)
@@ -25413,6 +25622,7 @@ extension Servo {
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(base, forKey: .base)
             if chat != false { try box.encode(chat, forKey: .chat) }
             try box.encodeIfPresent(cwd, forKey: .cwd)
             try box.encodeIfPresent(effort, forKey: .effort)
@@ -26076,6 +26286,48 @@ extension Servo {
             case sSHCONNECTION = "SSH_CONNECTION"
             case wAYLANDDISPLAY = "WAYLAND_DISPLAY"
             case xAUTHORITY = "XAUTHORITY"
+        }
+    }
+
+    /// Switch the checkout around `folder` to another branch, where it is.
+    ///
+    /// It is refused while a session works in that checkout, while files that git knows have
+    /// changes, and in a project that is not trusted, since its hooks run.
+    public struct SwitchBranch: Codable, Hashable, Sendable {
+        public var branch: Swift.String
+        public var folder: Swift.String
+        /// Whether to make it, from the commit that the checkout is on. One of that name is then
+        /// refused, and otherwise one that is not there is.
+        public var new: Swift.Bool
+
+        public init(
+            branch: Swift.String,
+            folder: Swift.String,
+            new: Swift.Bool = false
+        ) {
+            self.branch = branch
+            self.folder = folder
+            self.new = new
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case branch
+            case folder
+            case new
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            branch = try box.decode(Swift.String.self, forKey: .branch)
+            folder = try box.decode(Swift.String.self, forKey: .folder)
+            new = try box.decodeIfPresent(Swift.Bool.self, forKey: .new) ?? false
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(branch, forKey: .branch)
+            try box.encode(folder, forKey: .folder)
+            if new != false { try box.encode(new, forKey: .new) }
         }
     }
 
@@ -28542,6 +28794,11 @@ extension Servo.MakeProject: ServoCall {
     public typealias Reply = Servo.EmptyResult
 }
 
+extension Servo.MoveToWorktree: ServoCall {
+    public static let method = "sessions.move_to_worktree"
+    public typealias Reply = Servo.MovedToWorktree
+}
+
 extension Servo.OpenSession: ServoCall {
     public static let method = "sessions.open"
     public typealias Reply = Servo.Opening
@@ -28642,6 +28899,11 @@ extension Servo.StopVoice: ServoCall {
     public typealias Reply = Servo.EmptyResult
 }
 
+extension Servo.ListBranches: ServoCall {
+    public static let method = "workspaces.branches"
+    public typealias Reply = Servo.Branches
+}
+
 extension Servo.CreateWorkspace: ServoCall {
     public static let method = "workspaces.create"
     public typealias Reply = Servo.FolderRoot
@@ -28665,6 +28927,11 @@ extension Servo.FindReferences: ServoCall {
 extension Servo.SetWorkspace: ServoCall {
     public static let method = "workspaces.set"
     public typealias Reply = Servo.EmptyResult
+}
+
+extension Servo.SwitchBranch: ServoCall {
+    public static let method = "workspaces.switch"
+    public typealias Reply = Servo.Branches
 }
 
 extension Servo.Bye: ServoNotice {
