@@ -1,18 +1,20 @@
-//! Changing the project's repository with the owner's sign-in.
+//! Changing the project's repository with the owner's sign-in, or with their `gh`.
 //!
 //! The sign-in reaches only the repositories that the owner chose for Servo's app, and there
 //! only what the owner may do themselves. So GitHub is asked first whether it reaches this
 //! one, and whoever wants to change something goes another way when it does not.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use serde_json::Value;
+use serde_json::{Value, json};
 use servo_agent_sdk::{GitHubMethod, GitHubProblem, GitHubRefusal, GitHubWriter, SecretValue};
 use tokio::sync::Mutex;
 
 use crate::account::Account;
 use crate::api::{Asked, Change};
+use crate::gh::Gh;
 use crate::reader::stays_inside;
 use crate::repository::{GITHUB, Repository};
 
@@ -196,6 +198,58 @@ impl GitHubWriter for Writer {
 
     async fn password(&self) -> Result<SecretValue, GitHubProblem> {
         self.token(None).await.map(SecretValue::new)
+    }
+}
+
+/// The login of `gh`, for one repository.
+#[derive(Clone, Debug)]
+pub(crate) struct GhWriter {
+    pub(crate) gh: Gh,
+    pub(crate) folder: PathBuf,
+    pub(crate) repository: Repository,
+}
+
+#[async_trait]
+impl GitHubWriter for GhWriter {
+    async fn send(
+        &self,
+        method: GitHubMethod,
+        path: &str,
+        body: Value,
+    ) -> Result<Value, GitHubRefusal> {
+        if !stays_inside(path) {
+            return Err(GitHubRefusal::new(GitHubProblem::NoSuch, None, None));
+        }
+        let Repository { host, owner, name } = &self.repository;
+        let path = format!("repos/{owner}/{name}/{path}");
+        let method = match method {
+            GitHubMethod::Post => "POST",
+            GitHubMethod::Put => "PUT",
+            GitHubMethod::Patch => "PATCH",
+            GitHubMethod::Delete => "DELETE",
+            _ => "GET",
+        };
+        let args = ["--method", method, &path];
+        self.gh
+            .change(&self.folder, host, &args, &body, ASKING)
+            .await
+    }
+
+    async fn mutate(&self, mutation: &str, variables: Value) -> Result<Value, GitHubRefusal> {
+        if !mutation.starts_with("mutation") {
+            return Err(GitHubRefusal::new(GitHubProblem::NoSuch, None, None));
+        }
+        let body = json!({ "query": mutation, "variables": variables });
+        let host = &self.repository.host;
+        let args = ["graphql"];
+        self.gh
+            .change(&self.folder, host, &args, &body, ASKING)
+            .await
+    }
+
+    async fn password(&self) -> Result<SecretValue, GitHubProblem> {
+        // Git asks `gh` by itself.
+        Err(GitHubProblem::NoSuch)
     }
 }
 

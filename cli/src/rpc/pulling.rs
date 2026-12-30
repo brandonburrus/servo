@@ -16,12 +16,13 @@ use servo_agent_core::{
     LoadedConfig, PluginSet, PluginSettings, ProjectConfigPolicy, RedactionBoundary,
 };
 use servo_agent_sdk::protocol::rpc::{
-    BranchPull, BranchPulls, FindReferences, ListOpenPulls, ListPulls, NoPulls, OpenPulls,
-    PullAnswer, PullState, ReadPull,
+    BranchPull, BranchPulls, ChangePull, CheckLog, FindReferences, ListOpenPulls, ListPullChoices,
+    ListPulls, NoPulls, OpenPulls, PullAnswer, PullChoices, PullState, ReadCheckLog, ReadPull,
+    RerunCheck,
 };
 use servo_agent_sdk::{
-    Completions, ErrorCode, GitHubProblem, GitHubReader, GitHubRepository, HostContext, NameSign,
-    NameSource, RpcError, display_safe,
+    Completions, EmptyResult, ErrorCode, GitHubProblem, GitHubReader, GitHubRepository,
+    HostContext, NameSign, NameSource, RpcError, display_safe,
 };
 use tokio::time::Instant;
 
@@ -100,6 +101,7 @@ pub(super) struct Pulling {
     branches: Kept<GitHubRepository, BranchPulls>,
     open: Kept<GitHubRepository, OpenPulls>,
     whole: Kept<(GitHubRepository, u64), PullAnswer>,
+    choices: Kept<GitHubRepository, PullChoices>,
     /// What knows the numbers of each project, which reads them once for all that is typed.
     numbers: Mutex<HashMap<PathBuf, (Instant, Numbers)>>,
 }
@@ -180,10 +182,16 @@ type Numbers = Option<Arc<dyn NameSource>>;
 impl Pulling {
     /// Ask GitHub again, for another login may see something else.
     pub(super) fn forget(&self) {
+        self.changed();
+        self.choices.forget();
+        self.numbers().clear();
+    }
+
+    /// Ask GitHub again for the pull requests, for one is another now.
+    fn changed(&self) {
         self.branches.forget();
         self.open.forget();
         self.whole.forget();
-        self.numbers().clear();
     }
 
     fn numbers(&self) -> MutexGuard<'_, HashMap<PathBuf, (Instant, Numbers)>> {
@@ -341,6 +349,50 @@ pub(super) async fn read(app: Arc<App>, asked: ReadPull) -> Result<PullAnswer> {
     })
 }
 
+pub(super) async fn choices(app: Arc<App>, asked: ListPullChoices) -> Result<PullChoices> {
+    Ok(match reader(&app, asked.root).await? {
+        Ok((reader, hide)) => app.pulling.choices(&*reader, &hide).await,
+        Err(why) => change::no_choices(why, None),
+    })
+}
+
+/// [`reader`] for what can't be answered without one.
+async fn needed(
+    app: &Arc<App>,
+    root: PathBuf,
+) -> Result<(Arc<dyn GitHubReader>, RedactionBoundary)> {
+    reader(app, root).await?.map_err(|why| match why {
+        NoPulls::Untrusted => RpcError::of(
+            ErrorCode::Untrusted,
+            "The project is not trusted",
+            "trust it with folders.trust",
+        ),
+        _ => RpcError::of(
+            ErrorCode::NotAvailable,
+            "The github plugin is off",
+            "turn it on in the config",
+        ),
+    })
+}
+
+pub(super) async fn change(app: Arc<App>, asked: ChangePull) -> Result<EmptyResult> {
+    let (reader, hide) = needed(&app, asked.root.clone()).await?;
+    app.pulling.change(&*reader, &hide, asked).await?;
+    Ok(EmptyResult::new())
+}
+
+pub(super) async fn log(app: Arc<App>, asked: ReadCheckLog) -> Result<CheckLog> {
+    let (reader, hide) = needed(&app, asked.root.clone()).await?;
+    change::read_log(&*reader, &hide, &asked).await
+}
+
+pub(super) async fn rerun(app: Arc<App>, asked: RerunCheck) -> Result<EmptyResult> {
+    let (reader, hide) = needed(&app, asked.root.clone()).await?;
+    app.pulling.rerun(&*reader, &hide, &asked).await?;
+    Ok(EmptyResult::new())
+}
+
+mod change;
 mod open;
 #[cfg(test)]
 mod tests;

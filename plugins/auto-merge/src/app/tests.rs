@@ -198,7 +198,8 @@ async fn one_that_the_model_opens_is_shown_as_such() {
     track.update(|state| {
         state.opening = Some(Opening {
             turn: TurnId::new("turn-1"),
-            settings: Settings::default(),
+            settings: Some(Settings::default()),
+            draft: false,
         });
     });
     assert!(there.known().opening);
@@ -206,4 +207,32 @@ async fn one_that_the_model_opens_is_shown_as_such() {
     let stop = there.app.stop(session, StopAutoMerge::new(None)).await;
     stop.expect("it is off");
     assert!(!there.known().opening);
+}
+
+#[tokio::test]
+async fn a_pull_request_can_be_opened_without_auto_merge() {
+    let there = There::new().await;
+    let track = there.world.track().await;
+    track.update(|state| state.kept.branches = vec!["retry".to_owned()]);
+    let open = |asked| there.app.open(there.world.handle(), asked);
+    let asked = OpenOwnPull::new(true, None);
+    assert_eq!(code(open(asked).await), ErrorCode::Exists);
+
+    let world = World::new();
+    let track = world.track().await;
+    world.rest(&track);
+    let app = App {
+        hub: Arc::clone(&world.hub),
+        around: world.around.clone(),
+    };
+    let said = app.open(world.handle(), asked).await;
+    assert_eq!(code(said), ErrorCode::Invalid, "there is no work yet");
+    world.commit("wait", "b.txt", "b\n", "B");
+    app.open(world.handle(), asked).await.expect("it is asked");
+    let opening = track
+        .state()
+        .opening
+        .clone()
+        .expect("the model prepares it");
+    assert_eq!((opening.settings, opening.draft), (None, true));
 }

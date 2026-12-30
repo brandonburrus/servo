@@ -144,6 +144,8 @@ impl Api {
                 match method {
                     GitHubMethod::Post => client.post(address).body(body.to_string()),
                     GitHubMethod::Put => client.put(address).body(body.to_string()),
+                    GitHubMethod::Patch => client.patch(address).body(body.to_string()),
+                    GitHubMethod::Delete => client.delete(address).body(body.to_string()),
                     _ => client.get(address),
                 }
             }

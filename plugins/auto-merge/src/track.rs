@@ -351,7 +351,9 @@ pub(crate) struct Kept {
 pub(crate) struct Opening {
     /// The turn that Servo started for it.
     pub(crate) turn: TurnId,
-    pub(crate) settings: Settings,
+    /// What auto-merge does for it, when the owner wants that.
+    pub(crate) settings: Option<Settings>,
+    pub(crate) draft: bool,
 }
 
 /// The turn that Servo started for a pull request, while it runs.
