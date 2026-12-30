@@ -215,3 +215,40 @@ fn a_new_provider_can_be_read_before_it_is_written() {
     assert!(config.providers.contains_key("anthropic"));
     assert_eq!(text(&sources), "{}");
 }
+
+fn setting(path: &[&str], value: Value) -> (Vec<String>, Value) {
+    (path.iter().map(|&name| name.to_owned()).collect(), value)
+}
+
+#[test]
+fn the_settings_of_a_plugin_are_written_together_where_they_work() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let sources = sources(&dir, "{\n  // mine\n  \"tui\": {},\n}\n");
+    let settings = [
+        setting(&["strategy"], json!("searxng")),
+        setting(&["searxng", "url"], json!("https://a.com")),
+    ];
+    let edit = save_plugin_settings(&sources, "search", &settings).expect("writes");
+    assert!(edit.changed);
+    assert!(text(&sources).contains("// mine"), "{}", text(&sources));
+    let written = json!({"strategy": "searxng", "searxng": {"url": "https://a.com"}});
+    let settings = read_user_config(&sources).expect("reads").settings;
+    assert_eq!(settings["experimental"]["search"], written);
+}
+
+#[test]
+fn a_plugin_writes_only_its_own_settings() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let sources = sources(&dir, "{}");
+    let refused = [
+        ("model", setting(&["default"], json!("a/b"))),
+        ("Not an id", setting(&["a"], json!(1))),
+        ("search", setting(&["disabled"], json!(true))),
+        ("search", setting(&[], json!({}))),
+    ];
+    for (plugin, setting) in refused {
+        let written = save_plugin_settings(&sources, plugin, &[setting]);
+        assert!(written.is_err(), "{plugin}");
+    }
+    assert_eq!(text(&sources), "{}");
+}

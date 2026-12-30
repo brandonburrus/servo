@@ -238,8 +238,8 @@ matches through `approves_inherited(plugin, entry, definition_in)`, where
 Only approvals inherited from there are compared that way.
 
 With the `pricing` feature, `config.host().extension::<PriceTable>()` returns the
-`PriceTable` the user's config and the cached models.dev catalog state. It is
-empty when neither states a price, and `None` when the host attached no table.
+`PriceTable` the user's config and the cached models.dev catalog state, with a price
+of zero for a local server that states none. It is empty when nothing has a price, and `None` when the host attached no table.
 Prices are user-only, so a project cannot add to it.
 
 `PriceTable::get(provider, model)` returns the model's `Pricing`: the model's

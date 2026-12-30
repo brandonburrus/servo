@@ -81,6 +81,21 @@ describe.skipIf(!SERVO)("managing sessions", { timeout: 30_000 }, () => {
       await until("it has the name", () => again.lists.pinned[0]?.name === "Lemons");
     }));
 
+  test("a name that is typed in the title goes with its session", () =>
+    inWorld(2, async (world) => {
+      const { desk, place, root, id } = await begun(world);
+      const other = await says(desk, root, "Again");
+      place.open(id);
+      desk.manage.rename(id, "title");
+      place.open(other);
+      expect(desk.manage.renames).toBe(null);
+      expect(desk.item(id)?.name).toBe("The title");
+      // One in the sidebar is still in view, so opening its session leaves it.
+      desk.manage.rename(id);
+      place.open(id);
+      expect(desk.manage.renames).toEqual({ id, at: "sidebar" });
+    }));
+
   test("archiving puts a session away, and undoing brings it back", () =>
     inWorld(2, async (world) => {
       const { desk, place, root, id } = await begun(world);

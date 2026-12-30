@@ -11,7 +11,7 @@ use servo_agent_sdk::protocol::rpc::{
     CardChanges, CardFrom, CardText, ReadCard, ReadSession, SessionCard,
 };
 use servo_agent_sdk::view::{BlockKind, BlocksFrom, ReadBlocks};
-use servo_agent_sdk::{ChangeView, SessionDriver as _, SessionId, SessionRef as _};
+use servo_agent_sdk::{ChangeView, ChangedFile, SessionDriver as _, SessionId, SessionRef as _};
 
 use super::workspaces::{Result, beside};
 use super::{App, failure, refusal};
@@ -41,6 +41,13 @@ pub(super) async fn read(app: Arc<App>, asked: ReadCard) -> Result<SessionCard> 
     );
     let (changes, jobs) = running.unwrap_or_default();
     Ok(card?.with_text(text?).with_changes(changes).with_jobs(jobs))
+}
+
+/// Whether a command of the session is known to have changed the file. While one runs, nobody
+/// can tell yet what it changed, so that counts once it ends.
+fn is_own(file: &ChangedFile) -> bool {
+    let causes = file.causes.as_ref();
+    causes.is_some_and(|all| all.iter().any(|one| one.call.is_some()))
 }
 
 impl App {
@@ -112,11 +119,13 @@ impl App {
             let changes = changes.await.ok().and_then(std::result::Result::ok);
             let _ = session.leave().await;
             let changes = changes.map(|set| {
-                let counts = set.files.iter().filter_map(|file| file.counts);
+                // The owner and other programs work in the same folder, and that is not the session's.
+                let own: Vec<_> = set.files.iter().filter(|file| is_own(file)).collect();
+                let counts = own.iter().filter_map(|file| file.counts);
                 let (added, removed) = counts.fold((0, 0), |(added, removed), counts| {
                     (added + counts.added, removed + counts.removed)
                 });
-                CardChanges::new(set.files.len(), added, removed)
+                CardChanges::new(own.len(), added, removed)
             });
             Some((changes, u32::try_from(jobs).unwrap_or(u32::MAX)))
         };
