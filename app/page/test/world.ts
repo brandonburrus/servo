@@ -26,7 +26,7 @@ export class NodeHost implements Host {
   gone: Promise<void> = Promise.resolve();
   /** What the owner picks in the dialog of the system. */
   chosen: string | null = null;
-  constructor(private readonly program: string, private readonly env: NodeJS.ProcessEnv, readonly folder: string) {
+  constructor(private readonly program: string, readonly env: NodeJS.ProcessEnv, readonly folder: string) {
     mkdirSync(folder, { recursive: true });
   }
   async start(heard: (lines: string[]) => void, over: (said: string) => void) {
@@ -172,6 +172,11 @@ export class World {
       SERVO_BASE_URL: `http://127.0.0.1:${port}/v1`, SERVO_API_KEY_ENV: "MOCK_API_KEY",
       MOCK_API_KEY: "scenario-key", SERVO_MODELS_DEV_URL: "",
     };
+  }
+
+  /** What the model was asked for its replies, oldest first. */
+  requests(): string[] {
+    return readFileSync(join(this.home, "asked.jsonl"), "utf8").trim().split("\n");
   }
 
   async opens(name = "app") {

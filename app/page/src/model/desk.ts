@@ -12,6 +12,7 @@ import { type Item, type Lists, VIEW, type View, byUse, heldAs, isAgent, itemOf,
 import { Manage } from "./manage";
 import { Start } from "./start";
 import { Store } from "./store";
+import type { Terminal } from "./terminals";
 
 /**
  * What the owner set up in the app: the workspaces that they opened here, and the sessions that were
@@ -415,6 +416,7 @@ export class Desk extends Store implements Listener {
     this.rows.delete(id);
     const it = this.conversations.get(id);
     it?.browser?.end();
+    it?.terminals?.end();
     this.conversations.delete(id);
     this.recent = this.recent.filter((one) => one !== it);
     this.keepDraft(id, "");
@@ -591,7 +593,7 @@ export class Desk extends Store implements Listener {
     this.sees(it);
     it.closeIfIdle();
     const left = this.recent.filter(
-      (one) => one.viewers === 0 && one.stage.is !== "open" && one.stage.is !== "opening" && !one.holdsFiles && !one.browser?.leaves.length,
+      (one) => one.viewers === 0 && one.stage.is !== "open" && one.stage.is !== "opening" && !one.holdsFiles && !one.browser?.leaves.length && !one.terminals?.all.length,
     );
     for (const old of left.slice(0, -MOST_KEPT)) {
       this.recent = this.recent.filter((one) => one !== old);
@@ -706,6 +708,12 @@ export class Desk extends Store implements Listener {
       })
       .map((row) => ({ id: row.id, name: row.title ?? "New session" }))
       .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** The terminals in which something runs. */
+  get running(): Terminal[] {
+    const all = new Set([...this.conversations.values(), ...this.fresh.values()]);
+    return [...all].flatMap((it) => it.terminals?.running ?? []);
   }
 
   async stop(ids: string[]) {

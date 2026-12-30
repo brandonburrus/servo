@@ -8,8 +8,9 @@ mod menu;
 mod notices;
 mod servo;
 mod shell_env;
+mod terminals;
 
-use tauri::{Manager, RunEvent, WindowEvent};
+use tauri::{Manager, RunEvent, WindowEvent, webview::PageLoadEvent};
 
 fn main() {
     browser::set_up();
@@ -17,6 +18,13 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_liquid_glass::init())
         .manage(servo::Servo::default())
+        .manage(terminals::Terminals::default())
+        // A page that starts again knows nothing of the terminals it had.
+        .on_page_load(|page, load| {
+            if load.event() == PageLoadEvent::Started {
+                page.state::<terminals::Terminals>().end(page.label());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::start,
             commands::send,
@@ -49,6 +57,12 @@ fn main() {
             browser::browser_send,
             browser::browser_place,
             browser::browser_close,
+            terminals::terminal_shell,
+            terminals::terminal_open,
+            terminals::terminal_write,
+            terminals::terminal_taken,
+            terminals::terminal_resize,
+            terminals::terminal_close,
         ])
         .setup(|app| {
             std::thread::spawn(notices::clear);
@@ -92,7 +106,10 @@ fn main() {
             RunEvent::Reopen { .. } => {
                 look::front(app);
             }
-            RunEvent::Exit => browser::stop(),
+            RunEvent::Exit => {
+                app.state::<terminals::Terminals>().end_all();
+                browser::stop();
+            }
             _ => {}
         });
 }

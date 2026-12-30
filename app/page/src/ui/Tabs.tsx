@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { spelled } from "../model/seen";
 import { Icon } from "./icons";
+import { NameField } from "./NameField";
 import { useMenuKeys } from "./RowMenu";
 
 /** So much of the next tab stays in sight beside the chosen one. */
@@ -22,16 +23,20 @@ export interface TabOf {
   isUnsaved?: boolean;
   pick: () => void;
   keep?: () => void;
+  /** It is being renamed, and this gets the name, or null when it stays. */
+  named?: (name: string | null) => void;
   close: () => void;
 }
 
 const Unsaved = () => <i className="dot" role="img" aria-label="Not saved" style={{ background: "var(--accent)" }} />;
 
 /** A row of tabs. The chosen one stays in sight, an edge with more behind it fades, and a list of all is there when not all fit. */
-export function Tabs({ label, all, tabs, children, end }: {
+export function Tabs({ label, all, tabs, children, end, moves }: {
   label: string; all: string; tabs: TabOf[]; children?: ReactNode;
   /** What stands after everything else. */
   end?: ReactNode;
+  /** The owner drags the tab `from` to where `to` is. */
+  moves?: (from: string, to: string) => void;
 }) {
   const strip = useRef<HTMLDivElement>(null);
   const [hasMore, setMore] = useState(false);
@@ -74,12 +79,15 @@ export function Tabs({ label, all, tabs, children, end }: {
         {tabs.map((it) => (
           <span
             key={it.id} className={`tmt ${it.isOn ? "on" : ""} ${it.isLoose ? "pv" : ""} ${it.isUnsaved ? "uns" : ""}`} title={it.tip}
-            onAuxClick={(event) => event.button === 1 && it.close()}
+            data-tab={it.id} onAuxClick={(event) => event.button === 1 && it.close()}
+            onPointerDown={(event) => moves && event.button === 0 && !it.named && drags(event, it.id, moves)}
           >
-            <button type="button" className="tbn" aria-pressed={it.isOn} onClick={it.pick} onDoubleClick={it.keep}>
-              {it.icon}<span className="cut">{spelled(it.name)}</span>
-              {it.apart && <span className="cut tdir">{spelled(it.apart)}</span>}
-            </button>
+            {it.named ? <span className="tbn">{it.icon}<NameField name={it.name} label="Name of the tab" allowsNone done={it.named} /></span> : (
+              <button type="button" className="tbn" aria-pressed={it.isOn} onClick={it.pick} onDoubleClick={it.keep}>
+                {it.icon}<span className="cut">{spelled(it.name)}</span>
+                {it.apart && <span className="cut tdir">{spelled(it.apart)}</span>}
+              </button>
+            )}
             <button type="button" className="tbx" aria-label={`Close ${spelled(it.name)}`} onClick={it.close}>{it.isUnsaved && <Unsaved />}<Icon of="X" /></button>
           </span>
         ))}
@@ -92,6 +100,23 @@ export function Tabs({ label, all, tabs, children, end }: {
       {isOpen && <All label={all} tabs={tabs} close={() => setOpen(false)} />}
     </div>
   );
+}
+
+/** Take a tab along with the pointer: it changes places with the next one once the pointer is past the middle of that. */
+function drags(event: React.PointerEvent, id: string, moves: (from: string, to: string) => void) {
+  const row = event.currentTarget.parentElement!;
+  const move = ({ clientX: x }: PointerEvent) => {
+    const all = [...row.querySelectorAll<HTMLElement>("[data-tab]")];
+    const at = all.findIndex((it) => it.dataset.tab === id);
+    const to = all.find((it, n) => {
+      const { left, width } = it.getBoundingClientRect();
+      return n < at ? x < left + width / 2 : n > at && x > left + width / 2;
+    });
+    if (at >= 0 && to) moves(id, to.dataset.tab!);
+  };
+  const stop = new AbortController();
+  window.addEventListener("pointermove", move, stop);
+  for (const kind of ["pointerup", "pointercancel"]) window.addEventListener(kind, () => stop.abort(), stop);
 }
 
 function All({ label, tabs, close }: { label: string; tabs: TabOf[]; close: () => void }) {

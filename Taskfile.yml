@@ -403,9 +403,9 @@ tasks:
     dir: app/shell
     deps: [mac:page]
     cmds:
-      - cargo fmt --check
-      - cargo clippy --all-targets --locked -- -D warnings
-      - cargo test --locked
+      - cargo fmt --all --check
+      - cargo clippy --workspace --all-targets --locked -- -D warnings
+      - cargo test --workspace --locked
 
   mac:sessions:
     desc: Run the tests of the Mac app's page, its sessions against a real `servo rpc` included, also on Linux
@@ -420,6 +420,7 @@ tasks:
     cmds:
       - npm --prefix app/page run build:scenes
       - cargo build -p servo-agent --locked
+      - cd app/shell && cargo build -p servo-agent-app-terminals --locked
       - SERVO_BIN={{.ROOT_DIR}}/target/debug/servo npm --prefix app/page run test:e2e -- {{.CLI_ARGS}}
 
   mac:test:

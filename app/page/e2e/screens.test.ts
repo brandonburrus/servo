@@ -100,12 +100,32 @@ test("the list after an @ has files and agents, one heading for each, and one li
   expect(await page.run(() => [...document.querySelectorAll(".lst .lrow")].map((it) => it.classList.contains("on")).filter(Boolean).length)).toBe(1);
 });
 
+test("the terminals: one, two of them, what is pointed at, what is selected, and the question before one closes", async () => {
+  await open("scene=files");
+  await click('button[aria-label="Show the side panel"]');
+  await click("aside .segs .sg", "Terminal");
+  await isLevel("a terminal");
+  const area = await page.run(() => {
+    const { left: x, top: y } = document.querySelector(".tscr")!.getBoundingClientRect();
+    return { x, y };
+  });
+  await page.move({ x: area.x + 80, y: area.y + 100 });
+  await isLevel("the output under the pointer", true);
+  await page.drag({ x: area.x + 10, y: area.y + 80 }, { x: area.x + 200, y: area.y + 130 });
+  await isLevel("selected lines", true);
+  await click('button[aria-label="New terminal"]');
+  await isLevel("two terminals");
+  await click('aside [aria-label="Terminals"] .tbn', null, 2);
+  await isLevel("a terminal's name", true);
+  await page.press("Escape");
+});
+
 test("each part of the side panel", async () => {
   for (const scene of ["files", "agents"]) {
     await open(`scene=${scene}`);
     if (scene === "files") await click('button[aria-label="Show the side panel"]');
     else if (await page.run(look, 'button[aria-label="Show the side panel"]', null, false)) await click('button[aria-label="Show the side panel"]');
-    for (const n of [1, 2, 3]) {
+    for (const n of [1, 2, 3, 4, 5]) {
       await click(`aside .segs .sg:nth-of-type(${n})`);
       await isLevel(`part ${n} of the panel in ${scene}`);
     }

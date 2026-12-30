@@ -1,7 +1,9 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { type ChildProcess, spawn } from "node:child_process";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize } from "node:path";
+import { createInterface } from "node:readline";
 import type { StoreFile } from "../src/model/host";
 import type { Look } from "../src/model/look";
 import type { NodeHost } from "../test/world";
@@ -9,6 +11,7 @@ import type { NodeHost } from "../test/world";
 const PAGE = new URL("../dist/", import.meta.url).pathname;
 const SCENES = new URL("../dist-scenes/", import.meta.url).pathname;
 const CONFIG = new URL("../../shell/tauri.conf.json", import.meta.url);
+const TERMINALS = new URL("../../shell/target/debug/terminals-for-tests", import.meta.url).pathname;
 const TYPES: Record<string, string> = {
   ".css": "text/css", ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".ttf": "font/ttf",
   ".svg": "image/svg+xml",
@@ -41,7 +44,10 @@ function inPage() {
     error(...all);
   };
   new EventSource("/heard").onmessage = (it) => {
-    const { id, message } = JSON.parse(it.data) as { id: number; message: unknown };
+    const { id, message } = JSON.parse(it.data) as { id: number; message: { message?: unknown } };
+    // Tauri gives a page bytes as they are.
+    const { bytes } = (message?.message ?? {}) as { bytes?: string };
+    if (bytes !== undefined) message.message = Uint8Array.from(atob(bytes), (one) => one.charCodeAt(0)).buffer;
     calls.get(id)?.(message);
   };
   Object.assign(window, {
@@ -143,6 +149,12 @@ export class Shell {
   private line: ServerResponse | null = null;
   private waits: string[] = [];
   private index = 0;
+  /** The program that has the terminals, as the app does, and what hears each of them. */
+  private terminals: ChildProcess | null = null;
+  /** What they showed, one part after the other, and the size that the page gave the last one. */
+  readonly printed: string[] = [];
+  size: { columns: number; rows: number } | null = null;
+  private readonly hearing = new Map<string, (it: object) => void>();
 
   constructor(private readonly host: NodeHost) {
     const csp = policy();
@@ -185,6 +197,7 @@ export class Shell {
     return listens(this.server);
   }
   close() {
+    this.terminals?.stdin?.end();
     this.server.closeAllConnections();
     this.server.close();
   }
@@ -201,6 +214,23 @@ export class Shell {
   /** Pick an item of the menu bar, which has the shortcuts that macOS takes before the page. */
   menu(name: string) {
     this.emit("picked", name);
+  }
+
+  private terminal(...call: (string | number)[]) {
+    if (!this.terminals) {
+      if (!existsSync(TERMINALS)) throw new Error("The terminals are not built. Run `cargo build -p servo-agent-app-terminals` in app/shell.");
+      this.terminals = spawn(TERMINALS, { env: { ...this.host.env, PS1: "$ ", BASH_SILENCE_DEPRECATION_WARNING: "1" }, stdio: ["pipe", "pipe", "inherit"] });
+      createInterface({ input: this.terminals.stdout! }).on("line", (line) => {
+        const [id, what, given = ""] = line.split("\t");
+        const heard = this.hearing.get(id!);
+        if (what === "shows") this.printed.push(Buffer.from(given, "hex").toString());
+        if (what === "shows") heard?.({ bytes: Buffer.from(given, "hex").toString("base64") });
+        else if (what === "runs") heard?.({ runs: given || null });
+        else if (what === "over") heard?.({ over: true });
+        else throw new Error(given);
+      });
+    }
+    this.terminals.stdin!.write(`${call.join("\t")}\n`);
   }
 
   private async invoke(name: string, args: any): Promise<unknown> {
@@ -221,6 +251,19 @@ export class Shell {
         await host.start((lines) => tell({ lines }), (over) => tell({ over }));
         return true;
       }
+      case "terminal_shell": return "bash";
+      case "terminal_open": {
+        const id = Number(String(args.heard).split(":")[1]);
+        let index = 0;
+        this.size = { columns: args.columns, rows: args.rows };
+        this.hearing.set(String(args.id), (message) => this.say(id, { index: index++, message }));
+        return this.terminal("open", args.id, args.columns, args.rows, "/bin/bash", args.folder, join(host.folder, "marks"));
+      }
+      case "terminal_write": return this.terminal("write", args.id, Buffer.from(args.text).toString("hex"));
+      case "terminal_resize":
+        this.size = { columns: args.columns, rows: args.rows };
+        return this.terminal("resize", args.id, args.columns, args.rows);
+      case "terminal_taken": case "terminal_close": return this.terminal(name.slice("terminal_".length), args.id);
       case "send": return host.send(args.line);
       case "close": return host.close();
       case "end": return host.kill();

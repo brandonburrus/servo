@@ -22,6 +22,7 @@ import { orderOf } from "./rows";
 import { Problem } from "./server";
 import { Slash } from "./slash";
 import { Store } from "./store";
+import { Terminals } from "./terminals";
 import { Transcript } from "./transcript";
 import { COMMAND, isShell } from "./typed";
 import { type Answering, type Asks, Undo } from "./undo";
@@ -73,7 +74,7 @@ interface Chosen {
 }
 
 /** The parts of the side panel, in their order. */
-export const TABS = ["Files", "Changes", "Agents", "Browser"] as const;
+export const TABS = ["Files", "Changes", "Terminal", "Browser", "Agents"] as const;
 export type Tab = (typeof TABS)[number];
 
 /** One session as the app shows it, or one that has not begun. */
@@ -116,6 +117,8 @@ export class Conversation extends Store {
   readonly files: Files;
   /** What the model and the owner browse beside it, in an app that can. */
   readonly browser: Browser | null;
+  /** The shells of the owner beside it, in an app that can have them. */
+  readonly terminals: Terminals | null;
   agents: Servo.AgentInfo[] = [];
   readonly jobs = new Jobs(this.inSession);
   /** For the conversation of an agent, the session that has it, and what that calls it. */
@@ -201,6 +204,7 @@ export class Conversation extends Store {
       // One that has not begun is gone with the app.
       write: (it) => this.session && desk.keepTabs(this.session, it),
     });
+    this.terminals = desk.host.shells ? new Terminals(desk.host.shells, () => this.cwd) : null;
     this.browser = desk.views && new Browser(around(this, (isUrgent) => this.showsBrowser(isUrgent)), desk.views, () => this.server);
   }
 
@@ -858,6 +862,7 @@ export class Conversation extends Store {
   showPanel(is: boolean, tab: Tab | null = null) {
     this.panel = is;
     this.tab = tab ?? this.tab;
+    if (is && tab === "Terminal") this.terminals?.opened();
     this.changed();
   }
   /** The model opened a page. A panel that the owner closed stays closed, unless it needs them. */
@@ -1016,9 +1021,21 @@ export class Conversation extends Store {
     });
     return beside && readBeside(beside)?.find((it) => it.tag === tag)?.name;
   }
-  /** Whether the block right before the one at `order` is a message of the owner's. */
+  /** Whether the block at `order` went with a message of the owner's, which is right before it and others of its kind. */
   isBeside(order: number): boolean {
-    return !!this.transcript.lastBlock((it, at) => (at < order ? it.kind === "user" : undefined));
+    return !!this.transcript.lastBlock((it, at) => (at < order && it.kind !== "outside" ? it.kind === "user" : undefined));
+  }
+  /** What went with the message at `order` and is not the owner's, by where it came from. */
+  besideOf(order: number): ReadonlyMap<string, string> {
+    let all = new Map<string, string>();
+    this.transcript.lastBlock((it, at) => {
+      if (at <= order) return null;
+      // Only what stands right after it is its own.
+      if (it.kind === "outside") all.set(it.from, it.message);
+      else all = new Map();
+      return undefined;
+    });
+    return all;
   }
 
   /** Put words where the caret is in the field. */
@@ -1132,7 +1149,13 @@ export class Conversation extends Store {
 
   /** Name lines of a file at the end of the draft, with what the owner says about them. */
   attachLines({ excerpt, note }: { excerpt: Servo.Excerpt; note?: string }) {
-    const name = this.attachments.addLines(excerpt);
+    this.names(this.attachments.addLines(excerpt), note);
+  }
+  /** Name something from a terminal there. */
+  attachText(text: string, note?: string) {
+    this.names(this.attachments.addText(text), note);
+  }
+  private names(name: string, note?: string) {
     this.toField?.();
     // The same lines once more say nothing new, but a note about them does.
     if (!note && this.attachments.of(this.draft).some((it) => it.tag === name)) return;
@@ -1313,7 +1336,7 @@ export class Conversation extends Store {
   /** Give Servo the files of a message. It takes them once, so each time that it is sent they go again. */
   private async upload(handle: string, { text, attached, marks }: Letter) {
     await attached.look(text);
-    const { files, excerpts, expand } = attached.loadOf(text);
+    const { files, excerpts, expand, beside: printed } = attached.loadOf(text);
     const attachments: string[] = [];
     for (const it of files) {
       if (it.data === undefined) {
@@ -1324,7 +1347,8 @@ export class Conversation extends Store {
       attachments.push(taken.attachment_id);
       this.pictures.put(`sha256:${taken.sha256}`, it);
     }
-    const { beside, pictures } = loadFor(marks);
+    const { beside: marked, pictures } = loadFor(marks);
+    const beside = [...marked, ...printed];
     for (const { name, data } of pictures) {
       const taken = await this.server.askIn(handle, "attachment", { name, data_b64: data });
       attachments.push(taken.attachment_id);

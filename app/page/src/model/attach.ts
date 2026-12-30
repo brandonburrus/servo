@@ -10,13 +10,15 @@ export interface Attached {
   name: string;
   /** From the project on, or absolute when it is elsewhere. What was copied has none. */
   path: string | null;
-  is: "picture" | "pdf" | "audio" | "text" | "lines" | "folder";
+  is: "picture" | "pdf" | "audio" | "text" | "lines" | "folder" | "terminal";
   /** Base64 of a file that is sent whole. A text is read by Servo when the message is sent. */
   data?: string | undefined;
   media?: string | undefined;
   bytes?: number | undefined;
   /** What goes with the message as it was seen: lines, or a whole text from outside the project. */
   excerpt?: Servo.Excerpt | undefined;
+  /** What a terminal showed. */
+  shown?: string | undefined;
   /** What Servo holds of a message that another surface sent and that was taken back here. */
   staged?: string | undefined;
 }
@@ -25,12 +27,18 @@ export interface Attached {
 export interface Load {
   files: Attached[];
   excerpts: Servo.Excerpt[];
+  /** What terminals showed, which are not the owner's words. */
+  beside: Servo.OutsideText[];
   /** Where the text names something that Servo reads, in bytes. */
   expand: Servo.Range_of_uint[];
 }
 
 /** What came from outside: a path, or the bytes of something that has none. */
 export type Given = { path: string } | { name: string; bytes: Uint8Array };
+
+const TERMINAL = "terminal";
+/** Whether `from` is how a message names what a terminal showed, such as `terminal-2`. */
+export const isTerminal = (from: string) => /^terminal(-\d+)?$/.test(from);
 
 const FILE_MOST = 32 * 1024 * 1024;
 /** What Servo holds at most for one message. */
@@ -45,7 +53,7 @@ const isInside = (path: string | null): path is string => path !== null && !path
 const rangeOf = ({ is, excerpt }: Omit<Attached, "tag">): [number, number] | null =>
   excerpt && is === "lines" ? [excerpt.first, excerpt.last] : null;
 const isSame = (one: Omit<Attached, "tag">, other: Omit<Attached, "tag">) =>
-  one.path === other.path && one.data === other.data && one.staged === other.staged && one.excerpt?.text === other.excerpt?.text &&
+  one.path === other.path && one.data === other.data && one.staged === other.staged && one.shown === other.shown && one.excerpt?.text === other.excerpt?.text &&
   !!one.excerpt?.old === !!other.excerpt?.old && !!one.excerpt?.part === !!other.excerpt?.part;
 
 export function base64Of(bytes: Uint8Array): string {
@@ -265,6 +273,12 @@ export class Attachments {
     return this.holds(this.freeTag(own), own);
   }
 
+  /** Name what a terminal showed. */
+  addText(shown: string): string {
+    const own = { name: TERMINAL, path: null, is: "terminal", shown } as const;
+    return this.holds(this.freeTag(own), own);
+  }
+
   private holds(tag: string, it: Omit<Attached, "tag">): string {
     this.held.set(tag, { ...it, tag });
     return tag;
@@ -302,7 +316,7 @@ export class Attachments {
       })
       .map((it) => ({ start: at(it.from), end: at(it.end) }));
     // Two files with the same bytes both go, because the text says the names of both.
-    return { files: all.filter((it) => it.data || it.staged), excerpts: lines, expand };
+    return { files: all.filter((it) => it.data || it.staged), excerpts: lines, expand, beside: all.flatMap((it) => (it.shown === undefined ? [] : { from: it.tag.slice(1), text: it.shown })) };
   }
 
   /**
@@ -340,7 +354,7 @@ export class Attachments {
   }
 
   /** What Servo gave back of a message that waited. It answers its text, which names all of it. */
-  took({ text, attachments = [], excerpts = [], expand = [] }: Servo.Taken): string {
+  took({ text, attachments = [], excerpts = [], expand = [], beside = [] }: Servo.Taken): string {
     const names = namesOf(text);
     const coder = new TextEncoder();
     const typed = new Set(expand.map((it) => it.start));
@@ -359,6 +373,7 @@ export class Attachments {
       if (at) this.holds(text.slice(at.from, at.to), own);
       else lost.push(this.holds(this.freeTag(own), own));
     }
+    for (const { from, text: shown } of beside) if (isTerminal(from)) this.holds(`@${from}`, { name: TERMINAL, path: null, is: "terminal", shown });
     this.marks = names.filter((it) => !isTyped(it) && !this.at(text, it)).map((it) => ({ from: it.from, to: it.end, is: "pasted" }));
     return [text, ...lost].filter(Boolean).join(" ");
   }
@@ -366,7 +381,7 @@ export class Attachments {
   /** The folder is another one, where the same names are other files. */
   moves() {
     this.none.clear();
-    for (const [tag, it] of this.held) if (!it.data && !it.staged && !(it.is === "text" && it.excerpt)) this.held.delete(tag);
+    for (const [tag, it] of this.held) if (!it.data && !it.staged && it.shown === undefined && !(it.is === "text" && it.excerpt)) this.held.delete(tag);
   }
 
   /** `text` as it is kept on the disk: a file that only this window has could not be found again. */
