@@ -173,7 +173,7 @@ as `session.on_ask_detached` says.
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept; `capabilities.parts`, the kinds of input they take; and the dialect keys `capabilities.system_role`, `capabilities.reasoning.echo`, and `capabilities.request_params` (see [Dialect and request knobs](/reference/configuration/provider-apis/#dialect-and-request-knobs)). |
 | `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed and `caching.ttl` how long it keeps an entry (see [Prompt caching](#prompt-caching)); `caching.read_per_mtok` and `caching.write_per_mtok` say what cache reads and writes cost (see [Pricing](#pricing)). |
-| `pricing` | Yes | object | What the provider charges for every model that has no `pricing` of its own: `input_per_mtok` and `output_per_mtok`, both required. A model nothing prices takes the models.dev catalog's price (see [Pricing](#pricing)). |
+| `pricing` | Yes | object | What the provider charges for every model that has no `pricing` of its own: `input_per_mtok` and `output_per_mtok`, both required. A model nothing prices is free on a local server and takes the models.dev catalog's price elsewhere (see [Pricing](#pricing)). |
 | `display_name` | Yes | string | What Servo calls the provider where a person reads it, 1 to 60 characters. Without it Servo uses the name it knows, then the entry's own. |
 | `models` | Yes | object | Per-model profiles keyed by model id; currently `display_name`, `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode`, `ttl`, and the cache rates), `capabilities`, `request`, and `flag_above`, described on this page and on [Provider APIs](/reference/configuration/provider-apis/). |
 
@@ -480,7 +480,10 @@ own, and on a model under `models.<id>`, where it wins over the provider's.
   negative, non-finite, or non-number rate is refused at load with a message
   that names the key. A rate is rounded to the nearest millionth of a dollar,
   and one too large to hold is refused.
-- A model that neither it nor its provider prices takes the price in the
+- **Local models are free.** A model of `ollama`, `lmstudio`, or `llamacpp` costs `$0`
+  when you state no price. If the server is on another machine and its entry names a key,
+  Servo can't tell whether it is a paid service, so state the price, which can be `0`.
+- Any other model that neither it nor its provider prices takes the price in the
   [models.dev catalog](#the-modelsdev-catalog) when the catalog lists it: its
   input and output rates, its cache read and write rates, and, for a model that
   charges more for a long request, the input size past which the higher rates
@@ -494,8 +497,8 @@ own, and on a model under `models.<id>`, where it wins over the provider's.
   price could zero a cost limit you set. A project file that sets it is refused
   naming the file and key, and a `pricing` key anywhere else, such as
   `bash.pricing`, is refused with the two places it can live.
-- A model with no price anywhere, not stated and not in the catalog (or the
-  catalog has not been cached yet), has no known price. With `limits.cost` set
+- A model with no price anywhere, not stated, not local, and not in the catalog (or
+  the catalog has not been cached yet), has no known price. With `limits.cost` set
   it stops the turn at its start or before a request
   (`budget cannot be checked`), because the cap cannot be enforced without a
   price; an explicit price, including `0`, is known.
