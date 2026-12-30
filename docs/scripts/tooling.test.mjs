@@ -236,6 +236,33 @@ test('verifySite wants an llms.txt whose pages were all built', (t) => {
   assert.deepEqual(about(), []);
 });
 
+test('verifySite follows llms.txt into the index of each part', (t) => {
+  const root = fixture();
+  cleanup(t, root);
+  writeFileSync(
+    join(root, 'versions.json'),
+    JSON.stringify({ current: '0.1.0', releases: [{ version: '0.1.0', released: '2026-01-01', archived: false, cratesPublished: false }] }),
+  );
+  const dist = join(root, 'dist');
+  mkdirSync(join(dist, 'docs'), { recursive: true });
+  mkdirSync(join(dist, 'llms'));
+  writeFileSync(join(dist, 'docs', 'index.html'), '');
+  writeFileSync(join(dist, 'docs', 'install.md'), '');
+  writeFileSync(join(dist, 'llms.txt'), '- [Guides](https://getservo.dev/llms/guides.txt)\n');
+  const about = () => verifySite(dist, root).errors.filter((error) => error.includes('llms'));
+  const part = (text) => writeFileSync(join(dist, 'llms', 'guides.txt'), text);
+
+  part('- [Gone](https://getservo.dev/docs/gone.md)\n');
+  assert.deepEqual(about(), [
+    'llms/guides.txt: broken link "/docs/gone.md"',
+    'llms.txt: no index lists "/docs/install.md"',
+  ]);
+  part('- [Install](https://getservo.dev/docs/install.md)\n');
+  assert.deepEqual(about(), []);
+  part(`- [Install](https://getservo.dev/docs/install.md)${' '.repeat(11 * 1024)}`);
+  assert.match(about()[0], /^llms\/guides\.txt: \d+ bytes, over the 10240/);
+});
+
 function indexingErrors(t, files) {
   const root = fixture();
   cleanup(t, root);

@@ -42,8 +42,7 @@ first three split the documentation pages, and each shows only its own sidebar:
     then prompting, steering, models, and the two session pages from `use/`. Its
     sidebar ends with links to the first pages of Guides and Customize.
   - **Guides** has the other `use/` pages, starting with
-    `use/context-management`, then
-    `understand/` as How Servo Works.
+    `use/context-management`, then `understand/` as How Servo Works.
   - **Customize** has the `customize/` pages.
 
   The links to the previous and next page run through all three tabs. Archived
@@ -104,9 +103,13 @@ the current root-relative path.
 ## Markdown pages
 
 Each current page is also published as Markdown beside its address
-(`/docs/use/sessions.md`, `/reference/commands/run.md`), and `/llms.txt` lists
-them by group with each description, following <https://llmstxt.org>. Archived
-editions have neither. The site is static, so there is no content negotiation.
+(`/docs/use/sessions.md`, `/reference/commands/run.md`). `/llms.txt`, following
+<https://llmstxt.org>, does not list them all, because a model that fetches it
+would spend its context on pages it does not need. It lists the parts of the
+manual, and each part has an index at `/llms/<part>.txt` with the title, address,
+and description of its pages: one for each guide tab, and one for each reference
+page that has pages below it (`docs/src/lib/llms.ts`). The few other reference
+pages are in `/llms.txt` itself. Archived editions have none of this. The site is static, so there is no content negotiation.
 
 MDX components are written as what they show by
 `docs/src/lib/plain-markdown.ts`. The CLI embeds the same pages for `servo docs`
@@ -214,7 +217,8 @@ entry: it needs no archive and leaves `current` alone.
   `/v/<version>/index.html` for an archived older release;
 - `dist/CNAME` not equal to `getservo.dev`, or a missing sitemap or Pagefind
   index;
-- a missing `llms.txt`, or a link in it to a page that was not built;
+- a missing `llms.txt`, a link in it or in the index of a part to a page that was
+  not built, a current page that no index lists, or an index over 10 KiB;
 - an archived page that is not `noindex`, or one listed in the sitemap;
 - two indexable pages with the same `<title>`. A nested page's `<title>` carries
   its parent's title, which tells the Hooks plugin page from the SDK's, and a

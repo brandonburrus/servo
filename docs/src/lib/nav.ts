@@ -1,6 +1,7 @@
 import { getCollection, type CollectionEntry } from 'astro:content';
 import { manifest } from './site';
 import { archivesEnabled } from './build-mode';
+import { llmsIndexes, type LlmsIndexes } from './llms';
 import {
   appendPluginSdkApiLink,
   archivedReleases,
@@ -102,6 +103,15 @@ export function sectionNavGroups(entries: DocEntry[], version: string, section: 
   const nested = nestNavEntries(sorted);
   const withSdkApi = section === 'reference' ? appendPluginSdkApiLink(nested, release) : nested;
   return [{ area: section, label: SECTION_LABELS[section], items: withSdkApi }];
+}
+
+/** The parts of the current manual, as `/llms.txt` lists them. */
+export async function manualIndexes(): Promise<LlmsIndexes> {
+  const entries = await latestEntries();
+  return llmsIndexes(
+    docTabNavigation(entries, 'start').reading,
+    sectionNavGroups(entries, manifest.current, 'reference'),
+  );
 }
 
 export function flattenedNav(groups: NavGroup[]): NavEntry[] {
