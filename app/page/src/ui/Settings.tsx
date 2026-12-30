@@ -1,10 +1,15 @@
-import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Looks, SETTINGS_SOLID, rootOf } from "../model/look";
 import { type Adding, type Choice, type Control, type Group, type Listed, type Numbered, PAGES, numberIn, type PageId, type Row, found, pagesOf } from "../model/pages";
 import { linesOf, wantsSearch } from "../model/listing";
+import { KEY_HINT, type PanelHost } from "../model/quick";
 import type { Settings } from "../model/settings";
 import { useStore } from "../model/store";
+import { Bar, Coming } from "./Coming";
+import { KeyRecorder, useRecorder } from "./KeyRecorder";
+import { useDrawn } from "./drawn";
 import { useLight } from "./App";
+import { GitHubPage } from "./GitHub";
 import { Icon, Line, Logo, SpaceIcon, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
 import { Segments } from "./Segments";
@@ -58,6 +63,8 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
   const page = root === null ? pages.find((it) => it.id === (provider === null ? at : "providers"))! : null;
   const looked = rootOf({ ...look, solid: SETTINGS_SOLID }, isLight);
   const problem = server.state.is === "failed" ? server.state.problem : settings.problem;
+  // The tests know this wait by its length (0.4 s): change e2e/shell.ts with it.
+  useDrawn((isPainted) => settings.host.drawn(isPainted), settings.isRead || !!problem, 400);
   // How the app looks is known before anything is drawn.
   const isWaiting = !settings.isRead && !problem && (isSearch || page?.id !== "look");
 
@@ -88,7 +95,7 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
                   key={it.id} type="button" className={`row pg ${isOn ? "on" : ""}`} aria-current={isOn ? "page" : undefined}
                   style={{ marginTop: it.id === "models" ? 12 : 0 }} onClick={() => go(it.id)}
                 >
-                  <span className="tile"><Ui of={it.icon} size={17} /></span>
+                  <span className="tile">{it.logo ? <Logo provider={it.logo} size={17} /> : <Ui of={it.icon} size={17} />}</span>
                   <span className="cut">{it.name}</span>
                 </button>
               );
@@ -123,6 +130,7 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
             {close && <button type="button" className="ib" aria-label="Close" title="Close  esc" style={{ margin: "0 -8px 0 auto" }} onClick={close}><Icon of="X" /></button>}
           </header>
           <div ref={body} className="sets scroll">
+            <PanelOf value={settings.host.panel ?? null}>
             {problem && (
               <div className="notice" role="alert" style={{ margin: 0 }}>
                 <span className="told"><b>{problem.message}</b>{problem.hint && <span className="hint" style={{ gridColumn: "1 / -1" }}>{problem.hint}</span>}</span>
@@ -137,12 +145,14 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
             )
             : provider !== null ? <Provider key={provider} settings={settings} name={provider} leave={() => go("providers")} />
             : page === null ? <Workspace key={at} settings={settings} root={root!} />
+            : page.id === "github" ? <GitHubPage settings={settings} />
             : settings.isRead || page.id === "look" ? (
               <>
                 {page.id === "look" && <Themes at={look.theme} set={(theme) => looks.set({ theme })} />}
                 <Groups key={page.id} groups={page.groups} go={go} />
               </>
             ) : null}
+            </PanelOf>
           </div>
         </div>
       </div>
@@ -153,16 +163,16 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
 /** The shape of a page until Servo has said what is set. It only comes when that takes a moment. */
 function Skeleton() {
   return (
-    <div className="skel" role="status" aria-label="Loading">
+    <Coming label="Loading" className="skel">
       {[[150], [190, 130], [120, 170, 140]].map((rows, n) => (
-        <section key={n} aria-hidden>
-          <h3><i style={{ width: 84 }} /></h3>
+        <section key={n}>
+          <h3><Bar w={84} /></h3>
           <div className="card2">
-            {rows.map((width) => <div key={width} className="srow"><i style={{ width }} /><i style={{ width: 96, marginLeft: "auto" }} /></div>)}
+            {rows.map((width) => <div key={width} className="srow"><Bar w={width} /><span style={{ marginLeft: "auto" }}><Bar w={96} /></span></div>)}
           </div>
         </section>
       ))}
-    </div>
+    </Coming>
   );
 }
 
@@ -186,8 +196,28 @@ function Groups({ groups, go, none }: { groups: Group[]; go: (page: string) => v
   ));
 }
 
+/** What takes a new shortcut for the quick window. */
+const PanelOf = createContext<PanelHost | null>(null);
+
+function KeySetting({ row, at, panel }: { row: Row; at: string | undefined; panel: PanelHost }) {
+  const recorder = useRecorder(panel);
+  return (
+    <div className="srow" role="group" aria-label={row.label}>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span className="lb">{row.label}</span>
+        <span className="hp">{recorder.isOn && !recorder.why ? KEY_HINT : row.help}</span>
+        {recorder.why && <span className="hp bd" role="alert">{recorder.why}</span>}
+      </span>
+      <KeyRecorder is={recorder} name={row.label} at={at} />
+      {at && <button type="button" className="ib" aria-label={`Remove ${row.label}`} title="Remove" onClick={() => void panel.takeKey(null)}><Icon of="X" /></button>}
+    </div>
+  );
+}
+
 function Setting({ row, go }: { row: Row; go: (page: string) => void }) {
   const { act, control } = row;
+  const panel = useContext(PanelOf);
+  if (control?.is === "key") return panel && <KeySetting row={row} at={control.at} panel={panel} />;
   return (
     <div className="srow" role="group" aria-label={row.label}>
       {row.provider && <span className="tile"><Logo provider={row.provider} size={19} /></span>}
@@ -240,6 +270,7 @@ function Changer({ control, label, isFixed }: { control: Control; label: string;
           <span>{Math.round(control.at)}%</span>
         </span>
       );
+    case "key": return null;
     case "number": return <NumberField {...{ control, label, isFixed }} />;
     case "menu": return <Menu {...{ control, label, isFixed }} />;
   }

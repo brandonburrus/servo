@@ -442,6 +442,19 @@ impl Manager {
         self.inner.cwd.get().cloned().filter(|dir| dir.is_dir())
     }
 
+    /// What the plugins of the surface's folder contribute to the surface by the config as it
+    /// is now.
+    pub(crate) fn own_now(&self) -> std::result::Result<crate::host::Own, Fail> {
+        let folder = self.surface_dir();
+        let sources = app::sources_at(folder.as_deref(), self.policy(), self.given())?;
+        let (_, _, set) = app::load_from(&sources.with_walk(self.seen()), Load::Listing)?;
+        Ok(crate::host::Own::of(
+            &plugins::commands(&set),
+            &plugins::statuses(&set),
+            &plugins::dictations(&set),
+        ))
+    }
+
     /// Settle what [`SessionControl::startup`] is asked for, keeping why it could not be.
     fn settle(&self) -> Result<StartupStep> {
         // Ahead of everything, as for every start, and here and not before the frontend:

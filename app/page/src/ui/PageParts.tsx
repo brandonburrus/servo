@@ -4,6 +4,7 @@ import { colored } from "../model/colors";
 import { Diff, languageOf } from "../model/diff";
 import { destination } from "../model/rich";
 import { output, spelled } from "../model/seen";
+import { sentence } from "../model/words";
 import { Icon } from "./icons";
 import { Lines } from "./Lines";
 import { Grow } from "./Parts";
@@ -89,7 +90,7 @@ function Part({ it }: { it: Servo.PagePart }): ReactNode {
   switch (it.type) {
     case "text": return it.language ? <Code text={it.text} language={it.language} /> : it.text.trim() ? <p className="ptext">{spelled(it.text)}</p> : null;
     case "source": return <Code text={it.text} language={it.language} line={it.line} isNumbered />;
-    case "note": return <p className="pnote">{spelled(it.text)}</p>;
+    case "note": return <p className="pnote">{spelled(sentence(it.text))}</p>;
     case "markdown": return <Rich text={it.text} />;
     case "spans": return <p className="ptext"><Spans spans={it.spans} /></p>;
     case "rule": return <hr className="prule" />;

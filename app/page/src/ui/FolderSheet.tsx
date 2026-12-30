@@ -4,6 +4,7 @@ import type { Looks } from "../model/look";
 import { rootOf } from "../model/look";
 import { useStore } from "../model/store";
 import { useLight } from "./App";
+import { ComingRows } from "./Coming";
 import { Dialog } from "./Dialog";
 import { Icon, Ui } from "./icons";
 
@@ -44,6 +45,7 @@ function FolderSheet({ folders, act }: { folders: Folders; act: "Open" | "Save" 
             <span style={{ color: "var(--dim)", display: "flex" }}><Icon of="CHEV" /></span>
           </button>
         ))}
+        {!list.length && isReading && <ComingRows label="Reading the folder" as="skf" icon={16} rows={[96, 130, 74, 110, 88]} />}
         {!list.length && !isReading && <p>No folders in here.</p>}
         {folders.hasMore && <p>There are more. Type the path of one that is missing.</p>}
       </div>

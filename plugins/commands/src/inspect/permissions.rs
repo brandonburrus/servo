@@ -1,9 +1,9 @@
 //! Who let a command run or kept it from running, and why, in words.
 
 use servo_agent_sdk::{
-    Allowance, AllowedBy, ApprovalBy, EventPayload, PagePart, PermissionAccess, PermissionCause,
-    PermissionDecision, PermissionItem, PermissionMode, PermissionVerdict, ReviewAnswer,
-    ReviewContext, ReviewResult, Role,
+    Allowance, AllowedBy, ApprovalBy, EventPayload, InspectedStep, PagePart, PermissionAccess,
+    PermissionCause, PermissionDecision, PermissionItem, PermissionMode, PermissionVerdict,
+    ReviewAnswer, ReviewContext, ReviewResult, Role,
 };
 
 use super::book::Book;
@@ -53,6 +53,23 @@ pub(super) fn ran_because(allowed: &Allowance) -> String {
         _ => return "Something this version of Servo does not know let it run.".to_owned(),
     };
     format!("{without}, {why}.")
+}
+
+/// Who or what let the command of `step` run, when the log says so.
+pub(super) fn let_run_by(step: &InspectedStep) -> Option<&'static str> {
+    let allowed = step.events.iter().find_map(|event| match &event.payload {
+        EventPayload::ToolStarted { allowed, .. } => allowed.as_ref(),
+        _ => None,
+    })?;
+    match allowed.by {
+        AllowedBy::ReadOnly => Some("Read only"),
+        AllowedBy::Entry => Some("Rule"),
+        AllowedBy::Mode => Some("Mode"),
+        AllowedBy::ProjectEdit => Some("Project edit"),
+        AllowedBy::Reviewer => Some("Reviewer"),
+        AllowedBy::Session | AllowedBy::Owner => Some("You"),
+        _ => None,
+    }
 }
 
 /// What came of a review. `held` says that the command did not run for it.

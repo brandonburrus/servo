@@ -23,6 +23,8 @@ use tokio::process::Command;
 use crate::hook::{bounded_reason, redact_value, stored};
 use crate::process;
 
+mod copilot;
+
 /// What a hook gives as its reason when it gives none.
 const NO_REASON: &str = "blocked by hook";
 
@@ -46,6 +48,9 @@ pub(crate) fn handlers(host: &HostContext) -> Vec<Arc<dyn ConfiguredHook>> {
 /// Where `hook` runs, when that is not the folder of the session. A project that is not
 /// trusted could put a program there that the hook takes for one of its own.
 fn folder(package: &Package, hook: &PackageHook, trusted: bool) -> Option<PathBuf> {
+    if hook.folder.is_some() {
+        return hook.folder.clone();
+    }
     match (hook.dialect, trusted) {
         (PackageDialect::Claude, true) => None,
         _ => Some(package.root.clone()),
@@ -91,8 +96,13 @@ impl ConfiguredHook for PackagedHandler {
         let input = match self.hook.dialect {
             PackageDialect::Claude => claude_input(self.hook.event, &payload, ctx),
             PackageDialect::Standard => standard_input(self.hook.event, &payload, ctx),
+            dialect => copilot::input(self.hook.event, dialect, &payload, ctx),
         };
         let input = redact_value(&Value::Object(input), ctx);
+        if self.hook.dialect.is_copilot() {
+            let ran = async { process::ask(self.command(ctx).await?, &input).await };
+            return copilot::answer(self.hook.event, ran.await, &payload, ctx);
+        }
         let command = self.command(ctx).await?;
         if self.hook.in_background {
             let timeout = self.hook.timeout;
@@ -105,7 +115,7 @@ impl ConfiguredHook for PackagedHandler {
         let ran = process::ask(command, &input).await?;
         match self.hook.dialect {
             PackageDialect::Claude => claude_answer(self.hook.event, ran, &payload, ctx),
-            PackageDialect::Standard => standard_answer(self.hook.event, ran),
+            _ => standard_answer(self.hook.event, ran),
         }
     }
 }
@@ -125,7 +135,7 @@ impl PackagedHandler {
             }
             PackageEvent::PreToolUse => self.is_about(payload),
             PackageEvent::PostToolUse => {
-                let told_apart = self.hook.dialect == PackageDialect::Claude;
+                let told_apart = self.hook.dialect != PackageDialect::Standard;
                 self.is_about(payload) && !(told_apart && has_failed(payload))
             }
             PackageEvent::PostToolUseFailure => self.is_about(payload) && has_failed(payload),
@@ -266,6 +276,16 @@ fn output_text(payload: &HookPayload) -> &str {
     text.unwrap_or_default()
 }
 
+/// How a command failed, and what it said.
+fn failure(payload: &HookPayload) -> String {
+    let how = match payload.exit_code {
+        Some(code) => format!("Exit code {code}"),
+        None if payload.timed_out == Some(true) => "Timed out".to_owned(),
+        None => "Ended by a signal".to_owned(),
+    };
+    format!("{how}\n{}", output_text(payload))
+}
+
 fn claude_input(
     event: PackageEvent,
     payload: &HookPayload,
@@ -319,12 +339,7 @@ fn claude_input(
                     }),
                 ),
                 PackageEvent::PostToolUseFailure => {
-                    let how = match payload.exit_code {
-                        Some(code) => format!("Exit code {code}"),
-                        None if payload.timed_out == Some(true) => "Timed out".to_owned(),
-                        None => "Ended by a signal".to_owned(),
-                    };
-                    add("error", json!(format!("{how}\n{output}")));
+                    add("error", json!(failure(payload)));
                     add("is_interrupt", json!(false));
                 }
                 _ => {}

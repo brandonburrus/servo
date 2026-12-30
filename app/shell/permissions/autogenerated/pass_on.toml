@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pass-on"
+description = "Enables the pass_on command without any pre-configured scope."
+commands.allow = ["pass_on"]
+
+[[permission]]
+identifier = "deny-pass-on"
+description = "Denies the pass_on command without any pre-configured scope."
+commands.deny = ["pass_on"]

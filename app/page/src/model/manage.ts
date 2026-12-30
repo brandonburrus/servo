@@ -5,6 +5,7 @@ import { Problem } from "./server";
 import type { Item } from "./sidebar";
 import { Store } from "./store";
 import { Transcript } from "./transcript";
+import { told } from "./words";
 
 /** A line at the bottom of the sidebar that says what was done, for a moment. */
 export interface Toast {
@@ -83,7 +84,7 @@ export class Manage extends Store {
   }
   fails(error: unknown) {
     const problem = Problem.of(error);
-    this.tell([problem.message, problem.hint].filter(Boolean).join(". "));
+    this.tell(told(problem));
   }
 
   // What changes at once

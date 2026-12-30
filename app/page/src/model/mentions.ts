@@ -76,7 +76,7 @@ export function filesSource(named: (typed: string) => Promise<Named>, src: (path
         }));
         const rows = [...files, ...agents];
         if (!rows.length && found.isReading && !isLate) return;
-        tell({ rows, none: found.isReading ? "Looking through the files" : "No file or agent is called that" });
+        tell({ rows, none: found.isReading ? "Looking through the files" : "No file or agent is called that", ...(found.isReading ? { isComing: true } : {}) });
       };
       follow(() => named(typed), () => mine === last, show)
         .catch(() => mine === last && tell({ rows: [], none: "", isAbsent: true }));
@@ -105,7 +105,7 @@ export function numbersSource(numbers: () => Promise<Servo.Completions>, onPage:
         tags: [{ text: `#${it.tag}` }], put: `#${it.tag} `,
       })));
       let here: Offer[] = [];
-      let there: Offers = { rows: [], none: "Asking GitHub" };
+      let there: Offers = { rows: [], none: "Asking GitHub", isComing: true };
       const tells = () => {
         if (mine !== last) return;
         tell({ ...there, rows: [...here, ...there.rows], isAbsent: !!there.isAbsent && !here.length });
@@ -130,7 +130,7 @@ export function numbersSource(numbers: () => Promise<Servo.Completions>, onPage:
         }));
         if (!rows.length && found.reading && !isLate) return;
         const offers: Offers = {
-          rows, none: found.problem ?? (found.reading ? "Asking GitHub" : "No issue or pull request like that"),
+          rows, none: found.problem ?? (found.reading ? "Asking GitHub" : "No issue or pull request like that"), ...(found.reading && !found.problem ? { isComing: true } : {}),
         };
         there = { ...offers, isAbsent: !!found.absent };
         tells();

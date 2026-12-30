@@ -1210,6 +1210,13 @@ pub trait SessionControl: Send + Sync + 'static {
 }
 
 pub trait SessionSurfaces: Send + Sync + 'static {
+    /// `session` has loaded its config and its plugins again.
+    ///
+    /// A frontend says so before it asks what they contribute now. The default has nothing
+    /// of its own to look at again. Whoever has reads its files beside the frontend's loop.
+    fn reloaded(&self, session: &Arc<dyn SessionHandle>) {
+        let _ = session;
+    }
     /// The presentation settings of the workspace at `cwd`.
     ///
     /// A frontend calls this when it switches to a session in another workspace so

@@ -375,6 +375,56 @@ fn the_standard_runs_a_hook_from_the_package() {
 }
 
 #[test]
+fn a_hook_for_copilot_runs_in_the_package_with_what_it_sets() {
+    let hooks = json!({ "version": 1, "hooks": { "preToolUse": [
+        { "bash": "x \"${COPILOT_PLUGIN_ROOT}\" $A", "env": { "A": "${PLUGIN_ROOT}/a", "KEY": "own" } },
+        { "exec": "./run", "args": ["${PLUGIN_DATA}"], "cwd": "sub" },
+        { "exec": "node", "args": ["guard.mjs"] },
+    ] } });
+    let schema = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+    let of_the_standard = json!({ "$schema": schema, "name": "demo" }).to_string();
+    for (manifest, place) in [
+        (r#"{"name":"demo"}"#, "hooks.json"),
+        (&of_the_standard, "com.github.copilot/hooks/hooks.json"),
+    ] {
+        let mut world = World::new(&[
+            ("plugin.json", manifest),
+            (place, &hooks.to_string()),
+            ("sub/run*", "#!/bin/sh"),
+        ]);
+        world.grant(&[("KEY", Grant::Secret("pat".to_owned()))]);
+        let packages = world.load();
+        let hooks = &packages.list[0].hooks;
+        let root = world.copy();
+        let shown = root.display();
+        assert_eq!(
+            hooks[0].program,
+            PackageProgram::Shell(format!("x \"{shown}\" $A"))
+        );
+        let env: BTreeMap<&str, String> = (hooks[0].env.iter())
+            .map(|(name, value)| (name.as_str(), value.to_string()))
+            .collect();
+        assert_eq!(env["A"], format!("{shown}/a"));
+        assert_eq!(env["COPILOT_PLUGIN_ROOT"], shown.to_string());
+        assert_eq!(env["KEY"], "(secret pat)", "what the owner gives counts");
+        assert_eq!(hooks[0].folder.as_ref(), Some(&root));
+        let data = world.home().join("packages-data/demo");
+        assert_eq!(
+            hooks[1].program,
+            PackageProgram::Direct {
+                program: root.join("sub").join("./run").display().to_string(),
+                args: vec![data.display().to_string()],
+            }
+        );
+        assert_eq!(hooks[1].folder, Some(root.join("sub")));
+        let PackageProgram::Direct { program, .. } = &hooks[2].program else {
+            panic!("it runs directly");
+        };
+        assert_eq!(program, "node", "a name to find on PATH");
+    }
+}
+
+#[test]
 fn a_program_starts_only_in_the_plugin_or_its_data() {
     for (cwd, starts) in [
         ("sub", true),

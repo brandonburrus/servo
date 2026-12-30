@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use servo_agent_sdk::{
     ContextSourcesHandle, Memories, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed,
     MemoryProblem, MemoryStore, ModelRef, NoDraft, OwnChoice, OwnModel, OwnRequest, PastSession,
-    ReplyEnd, SessionId, SessionMemory, SessionOps,
+    ReplyEnd, SessionCtx, SessionId, SessionMemory, SessionOps,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -49,8 +49,8 @@ pub(crate) struct Inner {
     pub(crate) latest: Option<Arc<Reflection>>,
     /// The plugin as each open session has it now, which a reload replaces.
     pub(crate) open: HashMap<SessionId, Arc<Reflection>>,
-    /// The sessions that rounds are timed for.
-    pub(crate) timed: BTreeSet<String>,
+    /// The sessions that rounds are timed for, each as it was opened last.
+    pub(crate) timed: HashMap<SessionId, SessionCtx>,
     /// When a session could not be read, so that it does not stand in the way of others.
     pub(crate) failed: HashMap<SessionId, Instant>,
 }

@@ -4,6 +4,21 @@ import { covered } from "./level";
 
 const SIDEBAR = 'nav[aria-label="Sessions"] [data-id]';
 
+test("a window opens with what is in it", () =>
+  inApp({ replies: [{ text: "Hello." }] }, async (app) => {
+    const opened = async (it: typeof app) => {
+      await it.until("it is open", () => "opened" in window);
+      return it.page.run(() => (window as never as { opened: string }).opened);
+    };
+    expect(await opened(app)).toContain("New session in");
+    await app.send("Hi");
+    await app.says("Hello.");
+    await app.again();
+    const again = await opened(app);
+    for (const part of ["The title", "Hello."]) expect(again).toContain(part);
+    expect(await opened(await app.settings())).toMatch(/General[^]*Models/);
+  }));
+
 for (const panel of [false, true]) {
   test(`every button in view can be clicked, at each size of the window${panel ? " with the panel" : ""}`, () =>
     inApp({ replies: [{ run: ["echo hello"] }, { text: "Hello." }], files: { "a.md": "# A\n" } }, async (app) => {
@@ -102,6 +117,8 @@ test("the first start leads from a folder to an answer", () =>
   inApp({ hasProject: false, replies: [{ text: "Welcome." }] }, async (app) => {
     app.shell.chosen = app.world.project;
     await app.click("button", "Choose a folder");
+    // Nobody is signed in to GitHub here, and it can be left for later.
+    await app.click("button", "Not now");
     await app.box(FIELD);
     await app.send("Hi");
     await app.says("Welcome.");

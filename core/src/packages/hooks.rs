@@ -10,6 +10,8 @@ use servo_agent_sdk::packages::{PackageDialect, PackageEvent, PackageProgram};
 use super::contents::Contents;
 use super::standard;
 
+pub(super) mod copilot;
+
 /// The tool of Claude Code that Servo's one tool is for a hook.
 const BASH: &str = "Bash";
 /// The starts of a session that Servo has, by the names that Claude Code gives them.
@@ -25,8 +27,14 @@ const FOR_THE_STANDARD: u64 = 60;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hook {
     pub event: PackageEvent,
+    /// Whose rules its input and its answer follow.
+    pub dialect: PackageDialect,
     /// With every placeholder as the package writes it.
     pub program: PackageProgram,
+    /// What it sets for its program, where only folders of the package are to be filled in.
+    pub env: Vec<(String, String)>,
+    /// The folder of the package that it runs in, when it names one.
+    pub folder: Option<String>,
     /// The starts of a session that it is asked at, when those are not all.
     pub starts: Vec<String>,
     /// The command lines that it is asked about, when those are not all.
@@ -38,20 +46,30 @@ pub struct Hook {
 
 impl Hook {
     /// Everything that says what it runs and when.
-    pub(super) fn definition(&self, dialect: PackageDialect) -> Value {
+    pub(super) fn definition(&self) -> Value {
         let program = match &self.program {
             PackageProgram::Direct { program, args } => json!({ "command": program, "args": args }),
             PackageProgram::Shell(line) => json!({ "shell": line }),
         };
-        json!({
+        let mut definition = json!({
             "event": self.event.as_str(),
-            "claude": dialect == PackageDialect::Claude,
+            "claude": self.dialect == PackageDialect::Claude,
             "program": program,
             "starts": self.starts,
             "only": self.only,
             "timeout": self.timeout_s,
             "background": self.in_background,
-        })
+        });
+        // What the other formats do not have is not in theirs, so that a hook of one is the
+        // hook that was approved before Servo knew this one.
+        if self.dialect.is_copilot() {
+            definition["copilot"] = json!({
+                "own_names": self.dialect == PackageDialect::Copilot,
+                "env": self.env,
+                "folder": self.folder,
+            });
+        }
+        definition
     }
 }
 
@@ -193,24 +211,30 @@ fn claude(event: PackageEvent, matcher: &str, handler: &Value) -> Result<Hook, R
     };
     let timeout_s = match handler.get("timeout") {
         None => longest,
-        Some(seconds) => {
-            let seconds = seconds.as_f64().filter(|seconds| *seconds > 0.0);
-            let seconds = seconds.ok_or("its timeout is not a number of seconds")?;
-            // In range by the clamp, and whole by the rounding.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let seconds = seconds.ceil().clamp(1.0, LONGEST as f64) as u64;
-            seconds
-        }
+        Some(timeout) => seconds(timeout, LONGEST)?,
     };
     let is_set = |key: &str| handler.get(key) == Some(&Value::Bool(true));
     Ok(Hook {
         event,
+        dialect: PackageDialect::Claude,
         program,
+        env: Vec::new(),
+        folder: None,
         starts,
         only,
         timeout_s,
         in_background: is_set("async") || is_set("asyncRewake"),
     })
+}
+
+/// `timeout` in whole seconds, and no more than `longest`.
+fn seconds(timeout: &Value, longest: u64) -> Result<u64, String> {
+    let seconds = timeout.as_f64().filter(|seconds| *seconds > 0.0);
+    let seconds = seconds.ok_or("its timeout is not a number of seconds")?;
+    // In range by the clamp, and whole by the rounding.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let seconds = seconds.ceil().clamp(1.0, longest as f64) as u64;
+    Ok(seconds)
 }
 
 fn never_fires() -> Refusal {
@@ -274,7 +298,10 @@ pub(super) fn add_standard(
             match direct(handler, check) {
                 Ok(program) => contents.hooks.push(Hook {
                     event: known,
+                    dialect: PackageDialect::Standard,
                     program,
+                    env: Vec::new(),
+                    folder: None,
                     starts: match known {
                         // A session that goes on is not a new one there.
                         PackageEvent::SessionStart => vec!["startup".to_owned()],
