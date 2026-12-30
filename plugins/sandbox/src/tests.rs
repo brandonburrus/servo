@@ -5775,6 +5775,9 @@ fn resolved_local_addresses_are_blocked_by_default() {
         "::ffff:127.0.0.1",
         "fe80::1",
         "fc00::1",
+        "fd12:3456:789a::1",
+        "fdff:ffff::1",
+        "64:ff9b::10.0.0.5",
     ] {
         let address = address.parse().expect("address");
         assert_eq!(
@@ -5783,15 +5786,20 @@ fn resolved_local_addresses_are_blocked_by_default() {
             "{address}"
         );
     }
+    for address in ["93.184.216.34", "2606:4700::1111", "64:ff9b::93.184.216.34"] {
+        let address = address.parse().expect("address");
+        assert_eq!(
+            resolved_denial_reason(&hostname_only, &[], "public.test", 80, address),
+            None,
+            "{address}"
+        );
+    }
+    let explicit_v6 = policy(NetworkMode::Allowlist, &["[fd12:3456:789a::1]:80"], &[]);
+    let address = "fd12:3456:789a::1".parse().expect("address");
     assert_eq!(
-        resolved_denial_reason(
-            &hostname_only,
-            &[],
-            "public.test",
-            80,
-            "93.184.216.34".parse().expect("address")
-        ),
-        None
+        resolved_denial_reason(&explicit_v6, &[], "fd12:3456:789a::1", 80, address),
+        None,
+        "a rule names it"
     );
     let explicit_ip = policy(NetworkMode::Allowlist, &["10.0.0.5:80"], &[]);
     assert_eq!(
