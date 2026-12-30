@@ -297,6 +297,9 @@ describe("Markdown", () => {
     const [first] = parse('<p align="center" style="position:fixed" onclick="x" id="a" class="b">t</p>').children;
     const { position: _, children: __, ...rest } = first as Tag;
     expect(rest).toEqual({ type: "tag", name: "p", align: "center" });
+    const [picture] = parse('<picture><source media="(prefers-color-scheme: dark)" srcset="d.png 1x, e.png 2x"><img src="l.png" width="80%" height="9em" onerror="x" loading="eager"></picture>').children;
+    const tags = (picture as unknown as Tag & { children: Tag[] }).children[0]!.children.map(({ position: _, children: __, ...it }: any) => it);
+    expect(tags).toEqual([{ type: "tag", name: "source", look: "dark", href: "d.png" }, { type: "tag", name: "img", href: "l.png", width: "80%" }]);
     const deep = parse("<div>".repeat(5000));
     expect(shape(deep).match(/<div>/g)!.length).toBe(40);
   });

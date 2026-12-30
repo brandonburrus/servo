@@ -452,7 +452,7 @@ How these pages work:
 - **A file has the icon of its kind**, from the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) under the MIT license, and a folder the open or closed one of the app's own icons.
 - **A sent message shows its pictures** over its words, each in a box of one size so that nothing moves when it arrives. A click shows one large.
 - **Lines of a file are attached** from `Files` or `Changes`, with `Attach as context`. They are
-  a mention with the file's name and the line numbers. The model gets the lines [as the owner
+  a mention with the file's name and the line numbers. Selected text goes as exactly those words, and is named as a part of its lines. The model gets the lines [as the owner
   saw them](terminal-attachments.md#lines-of-a-file), with the path and the numbers.
 - **Waiting messages** are listed above the field, and can be edited or taken back.
 - **Prompts are recalled** with the up arrow in an empty field, and on through older ones while the
@@ -522,6 +522,8 @@ strikethrough, and `#123` as a link in a project on GitHub.
 
 - **HTML that GitHub allows is drawn**, such as `<details>`, `<kbd>`, `<sub>`, `<br>`, and tables. It becomes the page's own elements, with none of its styles, classes, or
   handlers. Any other tag stays text. A picture is a link, since loading it would tell its server that somebody reads the reply.
+- **A file shows the pictures of its own project**, found from where the file is or, after a `/`, from the top of the project. `<picture>` has the one for the light or the dark look, as on GitHub. A picture
+  from anywhere else stays a link here too, and nothing outside the project is read.
 
 - **Bold, italic, and inline code have the color of the text around them**, unlike in the terminal. Inline code has a fixed-width font on a quiet ground.
   Links and code blocks have colors.
@@ -544,7 +546,7 @@ strikethrough, and `#123` as a link in a project on GitHub.
     `drawing-tones.ts` has the same rules and words as `plugins/tui/src/diagram/`, so a change to one goes into the other. Colors that a diagram
     brings along are left out, as in the terminal.
   - A search looks in the text of a diagram, which is shown while the search is at a place in it.
-- **HTML is shown as text**, and a picture from the network is a link. A page that the model read could
+- **A picture from the network is a link.** A page that the model read could
   otherwise have it load an address with something in it.
 
 ### Voice
@@ -614,11 +616,13 @@ shown, the oldest first, with `1 of 3` when more wait.
   goes back, and so does the same button.
 - **`Changes`** has the views of [`/diff`](visibility.md): the last turn, uncommitted, the session,
   and the branch. The changed files stand in a tree, each with a mark for
-  new, changed, or deleted, and beside it are the changes of the chosen one, in one column or two, colored, with the name of each part of the file, and pictures side by side. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
+  new, changed, or deleted, and beside it is the chosen one with its changes, in one column or two, colored, with the name of each part of the file, and pictures side by side. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
   lines, and comments on them or attaches them. The comments go to the field as they do in the terminal, each as a mention such as `@limit.rs:24`.
   What reviewers of the branch's pull request wrote stands under its line too, with `Ask to fix`. A menu goes back
   to an earlier state with [`Undo`](#undo). An agent that works in its own worktree has its changes in the same menu
   of views. The app edits no file itself.
+- **Unchanged lines are folded**, wherever the app draws a change that it has the whole file of, such as in `Changes` and in [`Undo`](#undo). Three stay before and after each change, and
+  a row stands for the others with their number and the function that follows. A click shows 20 more beside the change, and a button shows the whole file.
 - **`Files`** has the workspace's files, with an icon for each kind. A click shows one with its
   colors, to read only. Files that Git ignores are dimmed, and [those that Servo never
   reads](terminal-attachments.md#which-paths-may-be-read) are listed and cannot be opened. It begins with the project's `README`. What the session
@@ -626,8 +630,11 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **A Markdown file opens formatted**, as [above](#markdown). Two buttons switch between that and the source, and a
   setting says which comes first. In both a part can be picked and attached: a paragraph, a list, or a table of the
   formatted file stands for its lines.
+- **Text is selected by dragging over it**, in a file, a formatted file, and a change, as far as the file goes when the pointer leaves the view. A double click takes a word, `⇧` and a click go on to there, and a click lets go. The number of a line picks
+  the whole line, dragging over numbers picks several, and a double click on one takes the block. A click on a part of a formatted file picks that part.
+- **What can be done with a selection stands right by it**, in `Files` and in `Changes`: under it, or over it where there is no room below. It scrolls along, and stays in view while a long selection does.
 - **Files are always a tree, as they are in the project**, in `Changes`, `Files`, and a [pull request](#the-pull-requests-view): folders with their files, and never
-  only a flat list or a menu. The tree is left of the code, and above it when the panel is narrow. A button folds it away, and the setting `File tree` puts it at the right or above. A folder that holds only one folder shares its line.
+  only a flat list or a menu. The tree is left of the code, and above it when the panel is narrow. A button folds it away, and the setting `File tree` puts it at the right or above. Each folder has a row of its own, and what is in it stands further in.
 - **`Agents`** has the tree of [`/agents`](subagents.md) with what each does and costs. One opens in
   the place of the conversation, where it can be messaged and stopped, and the toolbar shows the way
   back. An agent that ended says how, and goes on when it is written to.
@@ -728,7 +735,8 @@ refuses goes back to what it was, with the reason below it.
 What is on the pages below comes with the part of the app that it is about, so a setting without an effect is never shown.
 
 - **The window has the same ground as the main one**, glass included. How solid they are goes from 0, where the desktop
-  shows through nearly unchanged, to 100. The blur goes away together with the ground.
+  shows through nearly unchanged, to 100. The blur goes away together with the ground, but the
+  settings keep theirs, since the text of the main window would show through them.
 - **Amounts and sizes are typed**, as in `$25`, `2.5m`, or 16 points. An empty limit means none.
 - **Every menu of models has all that a provider offers**, the newest first, with a line that opens the rest and a
   search over all of them. The themes are shown as small windows in the app's own colors.

@@ -61,7 +61,13 @@ impl ChangeSource for Source {
         Ok(ChangeSet::new(view.clone(), self.id, files.to_vec()))
     }
 
-    async fn hunks(&self, _: &dyn SessionOps, set: &ChangeSet, file: usize) -> Result<FileDiff> {
+    async fn hunks(
+        &self,
+        _: &dyn SessionOps,
+        set: &ChangeSet,
+        file: usize,
+        _around: u32,
+    ) -> Result<FileDiff> {
         assert_eq!(set.about, self.id, "a set goes back to who made it");
         assert_eq!(file, 1);
         Ok(FileDiff::Binary)
@@ -131,10 +137,10 @@ async fn the_views_come_in_one_order_and_each_from_who_has_it() {
         assert_eq!(set.files[0].causes, Some(vec![cause.clone()]));
         assert_eq!(set.files[1].causes, None);
         assert_eq!(
-            changes.hunks(&Nobody, &set, 1).await.expect("a diff"),
+            changes.hunks(&Nobody, &set, 1, 3).await.expect("a diff"),
             FileDiff::Binary
         );
-        let missing = changes.hunks(&Nobody, &set, 2).await.unwrap_err();
+        let missing = changes.hunks(&Nobody, &set, 2, 3).await.unwrap_err();
         assert!(missing.to_string().contains("no such file"), "{missing}");
     }
 }

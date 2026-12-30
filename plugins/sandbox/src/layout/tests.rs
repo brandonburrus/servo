@@ -1,8 +1,9 @@
 use std::path::Path;
 
-use servo_agent_sdk::PROJECT_FILES;
+use servo_agent_sdk::{ExecutorContext, PROJECT_FILES, default_read_deny, resolve_read_deny};
 
-use super::{normalized, project_config_files, project_roots};
+use super::{Layout, normalized, project_config_files, project_roots};
+use crate::ahead::Followed;
 
 include!("../../../../testing/project-walk/cases.rs");
 
@@ -28,6 +29,59 @@ fn write(root: &Path, relative: &str, contents: &str) {
     let path = root.join(relative);
     std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
     std::fs::write(path, contents).expect("write");
+}
+
+/// The home is made to lead elsewhere after its paths were followed, so one that the layout
+/// followed itself would name the new place.
+#[test]
+fn a_layout_takes_every_path_of_the_home_from_what_was_followed_ahead() {
+    let tree = tempfile::tempdir().expect("temp dir");
+    let root = normalized(tree.path());
+    for place in ["before", "after"] {
+        write(&root, &format!("{place}/.servo/config.json"), "{}");
+        write(&root, &format!("{place}/kept/config.jsonc"), "{}");
+        write(&root, &format!("{place}/.ssh/config"), "");
+    }
+    write(&root, "work/file", "");
+    let home = root.join("home");
+    let lead_to = |place: &str| {
+        let _ = std::fs::remove_file(&home);
+        std::os::unix::fs::symlink(root.join(place), &home).expect("a link");
+    };
+    let (servo_home, config) = (home.join(".servo"), home.join("kept/config.jsonc"));
+    let context = ExecutorContext::new(
+        root.join("work"),
+        Some(home.clone()),
+        Some(servo_home.clone()),
+        Some(config.clone()),
+        root.join("tmp"),
+    )
+    .with_read_deny(resolve_read_deny(Some(&home), &default_read_deny()));
+    let of_the_home = |layout: Layout| {
+        let Layout {
+            protected,
+            readable,
+            readable_locks,
+            ssh,
+            read_deny,
+            locks,
+            ..
+        } = layout;
+        format!("{protected:?} {readable:?} {readable_locks:?} {ssh:?} {read_deny:?} {locks:?}")
+    };
+
+    lead_to("before");
+    let ahead = Followed::of(Some(&home), Some(&servo_home), Some(config));
+    let own = of_the_home(Layout::after(&context, &Followed::default()));
+    let all = format!("{:?}", Layout::after(&context, &Followed::default()));
+    assert_eq!(format!("{:?}", Layout::after(&context, &ahead)), all);
+    lead_to("after");
+
+    assert_eq!(of_the_home(Layout::after(&context, &ahead)), own);
+    assert_ne!(
+        of_the_home(Layout::after(&context, &Followed::default())),
+        own
+    );
 }
 
 #[test]

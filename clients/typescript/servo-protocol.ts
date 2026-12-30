@@ -3512,6 +3512,11 @@ export interface Excerpt {
   /** Whether a change removed them, so that the file does not have them. */
   old?: boolean;
   /**
+   * Whether `text` is only a part of those lines, in the words that the person saw. A
+   * formatted file shows them without its marks.
+   */
+  part?: boolean;
+  /**
    * The file, inside the folder the session works in. Absolute for a text from outside of it
    * that the person gave whole.
    */
@@ -4546,6 +4551,8 @@ export interface LineRange {
   last: number;
   /** Whether a change removed them. */
   old?: boolean;
+  /** Whether the message carried only a part of them. */
+  part?: boolean;
 }
 
 /** Which side of a comparison a line is on. */
@@ -6052,6 +6059,11 @@ export interface PagePartFile {
 export interface PagePartDiff {
   type: "diff";
   diff: FileDiff;
+  /**
+   * What `changes.file` takes, in a set of its own, for a surface that shows more of
+   * the unchanged lines. Absent where the session cannot compare the file again.
+   */
+  file?: ChangedFile | null;
   /** The file, whose name says which language to colour it as. */
   path: string;
 }
@@ -7388,6 +7400,11 @@ export interface ReadFile {
 
 /** Read how one file differs, as it was when the set it is from was made. */
 export interface ReadFileChanges {
+  /**
+   * How many unchanged lines to have before and after each change, 3 when absent. A
+   * number larger than any file gives all of its lines.
+   */
+  around?: number | null;
   /** What `ReadChanges` answered, with no other file in it. */
   set: ChangeSet;
 }
