@@ -12,6 +12,7 @@ import http.server
 import io
 import json
 import os
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,13 @@ def check(what: str, is_so: object) -> None:
     print("ok  " if is_so else "FAIL", what, flush=True)
     if not is_so:
         FAILED.append(what)
+
+
+class Server(http.server.ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        """Without a look for the name of this computer, for which macOS asks its owner about local networks."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 class Site(http.server.BaseHTTPRequestHandler):
@@ -90,8 +98,10 @@ def value(of: object, name: str) -> object:
     return None if error else it
 
 
-def named(of: object) -> str:
-    return " ".join(str(it) for name in ("AXTitle", "AXDescription", "AXValue") if isinstance(it := value(of, name), str) and it)
+def names(of: object) -> list[str]:
+    """Its title, its description, and its value, which are often the same."""
+    said = [value(of, name) for name in ("AXTitle", "AXDescription", "AXValue")]
+    return list(dict.fromkeys(it for it in said if isinstance(it, str) and it))
 
 
 class App:
@@ -115,15 +125,15 @@ class App:
         until = time.monotonic() + seconds
         while True:
             for it, _ in self.walk():
-                said = named(it)
-                if (said == name or (starts and said.startswith(name))) and (not role or value(it, "AXRole") == role):
+                is_it = any(said == name or (starts and said.startswith(name)) for said in names(it))
+                if is_it and (not role or value(it, "AXRole") == role):
                     return it
             if time.monotonic() > until:
                 return None
             time.sleep(0.3)
 
     def says(self) -> str:
-        return " | ".join(said for it, _ in self.walk() if (said := named(it)))
+        return " | ".join(said for it, _ in self.walk() for said in names(it))
 
     def press(self, name: str, role: str = "", **more: object) -> bool:
         it = self.find(name, role, **more)  # type: ignore[arg-type]
@@ -286,7 +296,8 @@ def goes_through(app: App, theme: str, address: str) -> None:
     app.press("Hide", "AXButton")
     seen(says("the page comes back after the side question"), lambda count, at: count > 40_000 and is_about(at, page))
 
-    app.sizes(1000, 640)
+    left, top, right, bottom = box(app.window)
+    app.sizes(right - left - 80, bottom - top - 100)
     time.sleep(0.5)
 
     def in_window(count: int, at: Box) -> bool:
@@ -294,7 +305,7 @@ def goes_through(app: App, theme: str, address: str) -> None:
         return count > 25_000 and at != page and at[2] <= around[2] and at[3] <= around[3] - 30
 
     seen(says("the page follows the window when it gets smaller"), in_window)
-    app.sizes(1080, 760)
+    app.sizes(right - left, bottom - top)
     seen(says("and when it gets its size back"), lambda count, at: count > 40_000 and is_about(at, page))
     app.press("Browse in the whole window")
     seen(says("the page takes the whole window"), lambda count, at: at[2] - at[0] > 1.2 * (page[2] - page[0]) and count > 60_000)
@@ -309,7 +320,7 @@ def goes_through(app: App, theme: str, address: str) -> None:
 
 def main() -> None:
     app = Path(sys.argv[1]).resolve()
-    site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    site = Server(("127.0.0.1", 0), Site)
     threading.Thread(target=site.serve_forever, daemon=True).start()
     here = Path(__file__).resolve().parent
     for theme in ("dark", "light"):
