@@ -1645,12 +1645,23 @@ impl ReadChanges {
 pub struct ReadFileChanges {
     /// What [`ReadChanges`] answered, with no other file in it.
     pub set: ChangeSet,
+    /// How many unchanged lines to have before and after each change, 3 when absent. A
+    /// number larger than any file gives all of its lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub around: Option<u32>,
 }
 
 impl ReadFileChanges {
     #[must_use]
     pub fn new(set: ChangeSet) -> Self {
-        Self { set }
+        Self { set, around: None }
+    }
+
+    /// With up to `around` unchanged lines before and after each change.
+    #[must_use]
+    pub fn with_around(mut self, around: u32) -> Self {
+        self.around = Some(around);
+        self
     }
 }
 

@@ -76,6 +76,8 @@ header>.narrow{display:none!important}
 /* The lines of a file. Each side of a change scrolls by itself, and both go together. */
 .half{flex:1;min-width:0;overflow-x:auto;overflow-y:hidden}.half.after{border-left:1px solid var(--hair)}
 .ln.gap{color:var(--dim);cursor:default;background:var(--well)}.ln.gap .n{cursor:default}.ln.gap .n:hover{color:var(--dim)}
+.ln.gap.more{width:100%;box-sizing:border-box;height:21px;border-radius:0;text-align:left;cursor:pointer;background:color-mix(in srgb,var(--c2) 13%,transparent)}.ln.gap.more:hover,.ln.gap.more:focus-visible{color:var(--ink);background:color-mix(in srgb,var(--c2) 22%,transparent)}
+.unfl{position:sticky;left:0;display:flex;min-width:0;max-width:100%}.unfl .n{display:flex!important;align-items:center;justify-content:flex-end;cursor:pointer!important;color:inherit!important}.unfl .fn{margin-left:1.5em;opacity:.75}
 .ln.lack{height:21px;background:var(--well);opacity:.6;cursor:default}
 .ln .n{height:21px;padding:0;user-select:none;-webkit-user-select:none}
 .ln{-webkit-user-select:none}.ln.s{box-shadow:none}
