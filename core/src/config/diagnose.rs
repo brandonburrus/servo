@@ -87,6 +87,8 @@ pub struct ConfigDiagnosisSettings {
     pub providers: Vec<ProviderDiagnosis>,
     /// Effective sandbox mode.
     pub sandbox_mode: String,
+    /// Whether no config named it.
+    pub sandbox_mode_is_default: bool,
     /// Effective network policy, including local listen and connect ports.
     pub sandbox_network: servo_agent_sdk::NetworkPolicy,
     /// The permission mode, entries, and their sources, as a session starts with
@@ -542,6 +544,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
             })
             .collect(),
         sandbox_mode: extracted.sandbox.mode,
+        sandbox_mode_is_default: extracted.sandbox.mode_is_default,
         sandbox_network: extracted.sandbox.network,
         permissions: extracted.permissions,
         reviewer,

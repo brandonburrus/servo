@@ -63,14 +63,14 @@ servo run --permissions manual --allow "cargo test" "Fix the flaky test"
 servo run --deny "git push" "Fix the flaky test"
 ```
 
-On macOS, `--read-only` keeps every command from writing to the project, which suits a
+`--read-only` keeps every command from writing to the project, which suits a
 review or a question:
 
 ```sh
 servo run --read-only "Why does this test fail?"
 ```
 
-On a system without a sandbox, such as Linux, the run starts with a warning: the model
+On a system without a sandbox, such as Linux without bubblewrap, the run starts with a warning: the model
 is told not to write, and nothing stops it if it does.
 
 If a missing command would make the result useless, stop at the first one:
