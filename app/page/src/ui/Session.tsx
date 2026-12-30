@@ -305,9 +305,11 @@ function Box({ at, desk, place, offers, isAsking }: {
   }, [at, place.fieldCalls]);
   useEffect(() => {
     at.putsNames = (names) => field.current!.insert(names);
+    at.toField = () => field.current?.focus();
     const stop = desk.host.drops((paths) => at.attach(paths.map((path) => ({ path }))), setOver);
     return () => {
       at.putsNames = null;
+      at.toField = null;
       setOver(false);
       stop();
     };
