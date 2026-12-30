@@ -561,6 +561,8 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **`⌘1`, `⌘2`, and `⌘5` open `Changes`, `Files`, and `Pull requests`**, and `⌃` with the backtick key [the terminal](#terminals). All are in the menu `View`, with one that opens and closes the panel.
 - **Its own two buttons are at its top right**: one shows it in the whole window, and one closes it. While it is closed, the one that opens it is at the
   same place in the toolbar.
+- **Its left edge drags**, until the conversation is 400 points wide. The width stays for the next start, and a double click goes back to the usual one. In a
+  smaller window the panel gives way, and gets its width back with the window's.
 - **The whole window** has it in the place of the conversation, for a review. The changes are in two columns when they fit, and comments and attached lines are counted in a button that leads back to the message. `Esc`
   goes back, and so does the same button.
 - **`Changes`** has the views of [`/diff`](visibility.md): the last turn, uncommitted, the session,
@@ -570,6 +572,7 @@ shown, the oldest first, with `1 of 3` when more wait.
   What reviewers of the branch's pull request wrote stands under its line too, with `Ask to fix`. A menu goes back
   to an earlier state with [`Undo`](#undo). An agent that works in its own worktree has its changes in the same menu
   of views. The app edits no file itself.
+- **The changes are read again** after each command, when the window gets the focus, and when the owner comes back to `Changes`. Reading them takes about a second in a repository of 60,000 files, so nothing reads them at intervals.
 - **Unchanged lines are folded**, wherever the app draws a change that it has the whole file of, such as in `Changes` and in [`Undo`](#undo). Three stay before and after each change, and
   a row stands for the others with their number and the function that follows. A click shows 20 more beside the change, and a button shows the whole file.
 - **`Files`** has the workspace's files, with an icon for each kind. A click shows one with its

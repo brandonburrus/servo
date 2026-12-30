@@ -57,6 +57,7 @@ export class Changes extends Store {
   private isStale = true;
   private wasChosen = false;
   private reading = 0;
+  private isReading = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private lastRead = -Infinity;
 
@@ -66,7 +67,8 @@ export class Changes extends Store {
 
   watch() {
     this.isWatched = true;
-    if (this.isStale) this.soon();
+    // Nobody says when the owner or another program changes a file, so it is read again for each look.
+    this.touch();
     return () => {
       this.isWatched = false;
     };
@@ -81,13 +83,16 @@ export class Changes extends Store {
   private soon() {
     this.timer ??= setTimeout(() => {
       this.timer = null;
-      if (this.isWatched) void this.read();
+      // In a large repository it takes a second, so it never runs twice at once for the same view.
+      if (this.isWatched && !this.isReading) void this.read();
     }, Math.max(0, this.lastRead + REST - Date.now()));
   }
 
   private async read() {
     const mine = (this.reading += 1);
+    this.isReading = true;
     this.isStale = false;
+    let isGone = false;
     try {
       const { views } = await this.asks.ask("changes.views", {});
       if (mine !== this.reading) return;
@@ -102,12 +107,15 @@ export class Changes extends Store {
       if (mine !== this.reading) return;
       const problem = Problem.of(error);
       // It is read again once the session is back.
-      if (problem.code === "gone") this.isStale = true;
+      if (problem.code === "gone") this.isStale = isGone = true;
       else this.problem = problem;
     }
+    this.isReading = false;
     this.isRead = this.isRead || !this.isStale;
     this.lastRead = Date.now();
     this.changed();
+    // Something changed meanwhile. When the session is gone, its return says so.
+    if (this.isStale && this.isWatched && !isGone) this.soon();
   }
 
   private takes(set: Servo.ChangeSet | null) {

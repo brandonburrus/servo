@@ -5,7 +5,11 @@ import { useStore } from "../model/store";
 import { Changes } from "./Changes";
 import { Icon, Line, Ui } from "./icons";
 
-const WIDTH = { usual: 620, least: 400, most: 860 };
+/** `least` is what the owner can make it. In a small window it is `small`, whatever they chose. */
+const WIDTH = { usual: 620, least: 400, small: 360 };
+/** What it leaves: the sidebar, and as much of the conversation as can be read well, or more until the owner drags it. */
+const SIDEBAR = 272;
+const TALK = { least: 400, usual: 508 };
 const WIDE = "M10 2h4v4M14 2l-4.67 4.67M2 14l4.67 -4.67M6 14h-4v-4";
 const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33h4v4";
 
@@ -17,7 +21,7 @@ export function Panel({ at, host, isOpen, isWide, hasSide, flipWide, hide }: {
   at: Conversation; host: Host; isOpen: boolean; isWide: boolean; hasSide: boolean; flipWide: () => void; hide: () => void;
 }) {
   const own = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(() => Number(localStorage.getItem("panel")) || WIDTH.usual);
+  const [width, setWidth] = useState(() => Number(localStorage.getItem("panel")) || null);
   const [tab, setTab] = useState<(typeof TABS)[number]["name"]>("Changes");
   // Once it was open, it stays drawn, so that it is still there while it slides away.
   const wasOpen = useRef(isOpen);
@@ -27,22 +31,24 @@ export function Panel({ at, host, isOpen, isWide, hasSide, flipWide, hide }: {
     const it = event.currentTarget;
     const from = own.current!.offsetWidth;
     it.setPointerCapture(event.pointerId);
-    let next = from;
+    let next: number | null = null;
     const move = (to: PointerEvent) => {
-      next = Math.min(WIDTH.most, Math.max(WIDTH.least, from + event.clientX - to.clientX));
+      const most = Math.max(WIDTH.small, window.innerWidth - (hasSide ? SIDEBAR : 0) - TALK.least);
+      next = Math.min(most, Math.max(WIDTH.least, from + event.clientX - to.clientX));
       setWidth(next);
     };
     it.addEventListener("pointermove", move as EventListener);
     it.addEventListener("lostpointercapture", () => {
       it.removeEventListener("pointermove", move as EventListener);
-      localStorage.setItem("panel", String(next));
+      if (next !== null) localStorage.setItem("panel", String(next));
     }, { once: true });
   };
+  const left = width === null ? SIDEBAR + TALK.usual : (hasSide ? SIDEBAR : 0) + TALK.least;
   const wideName = isWide ? "Back to the conversation" : "Review in the whole window";
   return (
     <div
       ref={own} className={`slot panel ${isOpen ? "" : "shut"} ${isWide ? "wide" : ""}`}
-      style={{ flex: "none", position: "relative", "--pw": `min(${width}px, max(360px, 100vw - 780px))` } as React.CSSProperties}
+      style={{ flex: "none", position: "relative", "--pw": `min(${width ?? WIDTH.usual}px, max(${WIDTH.small}px, 100vw - ${left}px))` } as React.CSSProperties}
     >
       <aside
         className="pane" aria-label="Side panel" inert={!isOpen}
@@ -76,7 +82,7 @@ export function Panel({ at, host, isOpen, isWide, hasSide, flipWide, hide }: {
       </aside>
       {isOpen && !isWide && <div className="grip" onPointerDown={drag} onDoubleClick={() => {
         localStorage.removeItem("panel");
-        setWidth(WIDTH.usual);
+        setWidth(null);
       }} />}
     </div>
   );
