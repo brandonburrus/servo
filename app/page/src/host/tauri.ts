@@ -83,6 +83,9 @@ export class TauriHost implements Host {
     await getCurrentWebviewWindow().listen<Look>("look", (it) => heard(it.payload));
     return await invoke<Look>("look");
   }
+  fills(heard: (isFull: boolean) => void) {
+    void getCurrentWebviewWindow().listen<boolean>("full", (it) => heard(it.payload));
+  }
   prefer(change: LookChange) {
     return invoke<void>("prefer", { change }).catch(() => {});
   }

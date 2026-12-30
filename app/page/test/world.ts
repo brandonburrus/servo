@@ -84,6 +84,7 @@ export class NodeHost implements Host {
   reveal() {}
   edit() {}
   picks() {}
+  fills() {}
   quit() {}
 }
 
