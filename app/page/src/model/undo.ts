@@ -1,5 +1,5 @@
 import type * as Servo from "servo-protocol";
-import { isOthers } from "./changes";
+import { type Shown, isOthers, readLines, shownOf } from "./changes";
 import { Problem } from "./server";
 import { Store } from "./store";
 
@@ -105,7 +105,7 @@ export class Undo extends Store {
   others: ReadonlySet<string> = new Set();
 
   private outcomes = new Map<string, Outcome | Problem>();
-  private diffs = new Map<string, Servo.FileDiff | Problem>();
+  private diffs = new Map<string, Shown>();
   private list: Page | null = null;
   private sheet: (Page & { of: string }) | null = null;
   /** The point whose files the second page is asked for, and the end of that act. */
@@ -243,7 +243,7 @@ export class Undo extends Store {
   get outcome(): Outcome | Problem | null {
     return (this.chosen && this.outcomes.get(this.chosen.id)) ?? null;
   }
-  diffOf(path: string): Servo.FileDiff | Problem | null {
+  diffOf(path: string): Shown | null {
     return this.diffs.get(`${this.chosen?.id} ${path}`) ?? null;
   }
 
@@ -305,9 +305,15 @@ export class Undo extends Store {
       const { parts } = await this.asks.ask("page.detail", { page_id: sheet.id, row });
       const diff = parts?.find((it) => it.type === "diff");
       const why = parts?.find((it) => it.type === "text");
-      this.diffs.set(key, diff?.diff ?? new Problem(why?.text || "There is nothing to show."));
+      if (!diff) this.diffs.set(key, { is: "words", text: why?.text || "There is nothing to show." });
+      else {
+        const shown = diff.file ? await readLines(this.asks, { view: { kind: "session" }, about: "", files: [] }, diff.file) : null;
+        const { status } = (this.outcomes.get(chosen.id) as Outcome).files.find((it) => it.path === open)!;
+        // Servo's page has the lines near each change, also when it can't give the others.
+        this.diffs.set(key, shown?.is === "lines" ? shown : shownOf(diff.diff, { path: open, status }));
+      }
     } catch (error) {
-      if (this.sheet === sheet) this.diffs.set(key, Problem.of(error));
+      if (this.sheet === sheet) this.diffs.set(key, { is: "failed", problem: Problem.of(error) });
     }
     this.changed();
   }

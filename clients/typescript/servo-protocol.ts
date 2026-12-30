@@ -5942,6 +5942,11 @@ export interface PagePartFile {
 export interface PagePartDiff {
   type: "diff";
   diff: FileDiff;
+  /**
+   * What `changes.file` takes, in a set of its own, for a surface that shows more of
+   * the unchanged lines. Absent where the session cannot compare the file again.
+   */
+  file?: ChangedFile | null;
   /** The file, whose name says which language to colour it as. */
   path: string;
 }
@@ -7278,6 +7283,11 @@ export interface ReadFile {
 
 /** Read how one file differs, as it was when the set it is from was made. */
 export interface ReadFileChanges {
+  /**
+   * How many unchanged lines to have before and after each change, 3 when absent. A
+   * number larger than any file gives all of its lines.
+   */
+  around?: number | null;
   /** What `ReadChanges` answered, with no other file in it. */
   set: ChangeSet;
 }

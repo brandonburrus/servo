@@ -3,12 +3,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { changedBy, viewName } from "../model/changes";
 import type { Conversation } from "../model/conversation";
 import type { Host } from "../model/host";
-import { excerptOf } from "../model/diff";
+import { type Diff, excerptOf } from "../model/diff";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { type Node, treeOf } from "../model/tree";
 import { filesOf } from "../model/undo";
-import { Icon } from "./icons";
+import { Icon, Ui } from "./icons";
 import { Lines } from "./Lines";
 import { type Mark, Tree } from "./Tree";
 
@@ -153,6 +153,7 @@ function File({ at, host, isWide, hasTree }: { at: Conversation; host: Host; isW
         {inside && file.status !== "deleted" && (
           <button type="button" className="ib sm" aria-label="Attach this file" title="Attach this file" onClick={() => at.attach([{ path: inside }])}><Icon of="CLIP" /></button>
         )}
+        {shown?.is === "lines" && shown.diff.canFold && <Whole diff={shown.diff} show={(it) => changes.showWhole(it)} />}
         {path && file.status !== "deleted" && (
           <button type="button" className="ib sm" aria-label="Open in your editor" title="Open in your editor" onClick={() => host.edit(path)}><Icon of="OUT" /></button>
         )}
@@ -172,6 +173,13 @@ function File({ at, host, isWide, hasTree }: { at: Conversation; host: Host; isW
       )}
     </div>
   );
+}
+
+/** Every line of the file, or only those near its changes. */
+function Whole({ diff, show }: { diff: Diff; show: (isWhole: boolean) => void }) {
+  const isWhole = !useStore(diff).folds.length;
+  const name = isWhole ? "Show only the changes" : "Show the whole file";
+  return <button type="button" className={`ib sm ${isWhole ? "on" : ""}`} aria-label={name} title={name} onClick={() => show(!isWhole)}><Ui of={isWhole ? "chevrons-down-up" : "chevrons-up-down"} /></button>;
 }
 
 /** What can be done with the picked lines. */
