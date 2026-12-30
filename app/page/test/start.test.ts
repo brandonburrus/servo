@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 import { failedBy } from "../src/model/failed";
 import type { Server } from "../src/model/server";
 import { Setup, costOfChecks, checkerNote, fits, freeName, hostOf, offered } from "../src/model/setup";
+import { short } from "../src/model/seen";
 import { broughtBy } from "../src/model/start";
 import { SERVO, World, linesOf, until } from "./world";
 
@@ -116,6 +117,12 @@ describe.skipIf(!SERVO)("the first start", { timeout: 30_000 }, () => {
       setup.other(world.address, "chat_completions", "work");
       first.hasPicked();
       const key = setup.key!;
+      // The key is still about the provider.
+      expect([first.step, first.stands]).toEqual(["Model", "Provider"]);
+      expect(short(world.project)).toBe("~/work");
+      key.use("none");
+      await until("the server wants a key", () => key.check.is === "bad");
+      expect(key.check).toMatchObject({ problem: { hint: "the server wants a key: paste one, or name the variable that holds it" } });
       // No test writes to a keychain, so a variable holds the key.
       key.use("variable");
       key.names("WRONG_KEY");
@@ -124,6 +131,7 @@ describe.skipIf(!SERVO)("the first start", { timeout: 30_000 }, () => {
       key.names("MOCK_API_KEY");
       await until("the key works", () => key.check.is === "good");
       expect(setup.models.map((it) => it.id).sort()).toEqual(["other", "scenario"]);
+      expect(first.stands).toBe("Model");
       setup.picks("scenario");
       expect(configOf(world).providers).toBeUndefined();
 
@@ -146,6 +154,8 @@ describe.skipIf(!SERVO)("the first start", { timeout: 30_000 }, () => {
       // It is trusted already. The provider refuses the key once, and another one is set.
       const it = desk.newConversation(world.project);
       desk.shows(it);
+      it.readUsual();
+      await until("the mode is known", () => it.usualMode === "all");
       it.write("Hello?");
       it.send();
       await until("the turn fails", () => it.failed !== null);
@@ -171,5 +181,30 @@ describe.skipIf(!SERVO)("the first start", { timeout: 30_000 }, () => {
       expect(desk.own.roots).toEqual([world.project]);
       desk.remove(world.project);
       expect(desk.first!.step).toBe("Folder");
+    }));
+
+  test("asks for a model when there are workspaces and none", () =>
+    World.with([], "all", async (world) => {
+      const { host } = await world.opens();
+      await host.write("workspaces", JSON.stringify({ roots: [world.project], sessions: [] }));
+      const known = await world.opens();
+      expect(known.desk.first).toBe(null);
+
+      bare(world);
+      const { desk } = await world.opens();
+      const first = desk.first!;
+      expect(first.steps).toEqual(["Provider", "Model", "Permissions"]);
+      await until("the providers are listed", () => first.setup.choices !== null);
+      // It can be left, and doesn't come back by itself.
+      first.close();
+      expect(desk.first).toBe(null);
+      desk.isReady();
+      await desk.server.ask("providers.list", {});
+      expect(desk.first).toBe(null);
+
+      const it = desk.newConversation(world.project);
+      expect((await it.offers()).providers).toEqual([]);
+      desk.setUp(it);
+      expect(desk.first).not.toBe(null);
     }));
 });

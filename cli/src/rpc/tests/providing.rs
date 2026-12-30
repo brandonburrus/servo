@@ -6,7 +6,7 @@ use crate::providers::admin::tests::provider;
 fn an_app_sets_a_provider_up_and_chooses_a_model() {
     at_home_with(
         "rpc::tests::providing::an_app_sets_a_provider_up_and_chooses_a_model",
-        &[("GOOD", "good")],
+        &[("GOOD", "good"), ("BAD", "bad")],
         |root| async move {
             let config = root.join("home/.servo/config.json");
             std::fs::write(&config, "{}").expect("written");
@@ -27,7 +27,15 @@ fn an_app_sets_a_provider_up_and_chooses_a_model() {
                 "key": {"env": "BAD"},
             });
             let refused = other.call("providers.check", setup.clone()).await;
-            assert!(refused.get("error").is_some(), "{refused}");
+            let hint = &refused["error"]["data"]["hint"];
+            assert_eq!(hint, "check the key in $BAD", "{refused}");
+            let keyless = json!({
+                "name": "work", "preset": "llamacpp", "base_url": setup["base_url"], "key": "none",
+            });
+            let refused = other.call("providers.check", keyless).await;
+            let hint = &refused["error"]["data"]["hint"];
+            let paste = "the server wants a key: paste one, or name the variable that holds it";
+            assert_eq!(hint, paste, "{refused}");
             setup["key"] = json!({"env": "GOOD"});
             let checked = other.call("providers.check", setup.clone()).await;
             assert_eq!(checked["result"]["models"][1]["id"], "small", "{checked}");
