@@ -1,3 +1,4 @@
+import { readFileSync, readdirSync } from "node:fs";
 import type * as Servo from "servo-protocol";
 import { describe, expect, test } from "vitest";
 import { askOf } from "../src/model/ask";
@@ -7,7 +8,7 @@ import { DOTS, FRONT, SIDE, SWAY_TIME, TURN_TIME, facesAt } from "../src/model/m
 import { type Tag, namedIn } from "../src/model/html";
 import { alertOf, destination, isTitle, parse, plain, settled } from "../src/model/rich";
 import { output, spelled, spelledWith } from "../src/model/seen";
-import { linesOf } from "../src/model/server";
+import { Problem, linesOf } from "../src/model/server";
 import { type Lists, VIEW, type View, heldAs, itemsOf, listsOf } from "../src/model/sidebar";
 import { COMMAND, isShell, leftOf, partsOf } from "../src/model/typed";
 import * as Words from "../src/model/words";
@@ -414,4 +415,21 @@ test("takes no break for typed that a browser leaves where words were deleted", 
   // These were there before.
   expect([leftOf("a\nb", "a\n"), leftOf("\nx", "\n"), leftOf("a\n\n", "a\n"), leftOf("ab\n", "a\n")]).toEqual(["a\n", "\n", "a\n", "a\n"]);
   expect(leftOf("a b c", "a c")).toBe("a c");
+});
+
+test("what stands by itself begins with a capital, unless a name does", () => {
+  const said = {
+    "couldn't reach GitHub": "Couldn't reach GitHub", "usage: /config": "Usage: /config", "gh isn't installed": "gh isn't installed",
+    "src/a.rs is gone": "src/a.rs is gone", "`ls` failed": "`ls` failed", "macOS asks you": "macOS asks you", "3 files": "3 files", "": "",
+  };
+  for (const [text, is] of Object.entries(said)) expect(Words.sentence(text)).toBe(is);
+  expect(Words.told(new Problem("the key is wrong", "add another one"))).toBe("The key is wrong. Add another one");
+  expect(Words.told(new Problem("nothing came back"))).toBe("Nothing came back");
+});
+
+test("a spinner says that a session or a program of it works, and never that something loads", () => {
+  const folder = new URL("../src/ui/", import.meta.url);
+  const files = readdirSync(folder).filter((it) => readFileSync(new URL(it, folder), "utf8").includes('of="SPIN"'));
+  // What loads has a shape of `Coming.tsx`. The checks of a pull request run on GitHub, so their icon is still.
+  expect(files.sort()).toEqual(["JobList.tsx", "PageParts.tsx", "Pulls.tsx", "Rows.tsx", "Session.tsx", "Side.tsx", "Sidebar.tsx", "Terminal.tsx", "Web.tsx"]);
 });

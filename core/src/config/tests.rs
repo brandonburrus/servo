@@ -1,6 +1,7 @@
 use super::*;
 use crate::trust::{TRUST_FILE, TrustStore};
 use serde_json::json;
+use servo_agent_sdk::StricterRule;
 use std::fs;
 
 /// A config directory with the given files, plus `.git` so it reads as a
@@ -6786,6 +6787,56 @@ fn trust_is_not_renewed_for_what_the_person_did_not_change() {
     edit_plugin_setting(&sources, &edit.with_keep_trust(true)).expect_err("it changed");
     assert_eq!(read_json(&file), json!({ "hello": { "other": 1 } }));
     assert!(!is_trusted(&sources));
+}
+
+#[test]
+fn a_stricter_rule_is_written_as_it_was_shown() {
+    let dir = trusted_project(&[]);
+    let sources = project_sources(&dir);
+    let file = dir.path().join(".servo.json");
+    let ask = StricterRule::new("git push", false);
+    let draft = draft_project_rule(&sources, &ask)
+        .expect("a draft")
+        .expect("a change");
+    assert_eq!((&draft.old, draft.is_first), (&None, true));
+    assert!(!file.exists());
+    assert!(add_project_rule(&sources, &ask, &draft).expect("written"));
+    assert_eq!(fs::read_to_string(&file).expect("it is there"), draft.new);
+    let want = json!({ "commands": { "git push": "ask" } });
+    assert_eq!(read_json(&file)["permissions"], want);
+    assert!(is_trusted(&sources));
+    assert!(!add_project_rule(&sources, &ask, &draft).expect("it is there already"));
+
+    assert_eq!(draft_project_rule(&sources, &ask).expect("a look"), None);
+    let deny = StricterRule::new("git push", true);
+    let draft = draft_project_rule(&sources, &deny)
+        .expect("a draft")
+        .expect("a stricter one");
+    assert!(!draft.is_first);
+    assert!(add_project_rule(&sources, &deny, &draft).expect("written"));
+    assert_eq!(draft_project_rule(&sources, &ask).expect("a look"), None);
+
+    let other = StricterRule::new("npm publish", true);
+    let draft = draft_project_rule(&sources, &other)
+        .expect("a draft")
+        .expect("a change");
+    fs::write(&file, "{}").expect("somebody writes");
+    assert!(!add_project_rule(&sources, &other, &draft).expect("a look"));
+    assert_eq!(read_json(&file), json!({}));
+    let draft = draft_project_rule(&sources, &other)
+        .expect("a draft")
+        .expect("a change");
+    add_project_rule(&sources, &other, &draft).expect_err("somebody else changed it");
+}
+
+#[test]
+fn a_rule_that_cannot_hold_is_refused() {
+    let dir = trusted_project(&[("other.json", "{}")]);
+    let sources = project_sources(&dir);
+    draft_project_rule(&sources, &StricterRule::new("", true)).expect_err("it names nothing");
+    let file = dir.path().join(".servo.json");
+    std::os::unix::fs::symlink("other.json", file).expect("a link");
+    draft_project_rule(&sources, &StricterRule::new("rm", true)).expect_err("a link");
 }
 
 #[test]

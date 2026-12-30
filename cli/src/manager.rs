@@ -442,6 +442,19 @@ impl Manager {
         self.inner.cwd.get().cloned().filter(|dir| dir.is_dir())
     }
 
+    /// What the plugins of the surface's folder contribute to the surface by the config as it
+    /// is now.
+    pub(crate) fn own_now(&self) -> std::result::Result<crate::host::Own, Fail> {
+        let folder = self.surface_dir();
+        let sources = app::sources_at(folder.as_deref(), self.policy(), self.given())?;
+        let (_, _, set) = app::load_from(&sources.with_walk(self.seen()), Load::Listing)?;
+        Ok(crate::host::Own::of(
+            &plugins::commands(&set),
+            &plugins::statuses(&set),
+            &plugins::dictations(&set),
+        ))
+    }
+
     /// Settle what [`SessionControl::startup`] is asked for, keeping why it could not be.
     fn settle(&self) -> Result<StartupStep> {
         // Ahead of everything, as for every start, and here and not before the frontend:
@@ -1148,6 +1161,14 @@ impl Manager {
         self.take_startup();
         let sources = self.user_sources().with_walk(self.seen());
         write(&sources, &|id, enabled| self.toggle(session, id, enabled)).map_err(failed)
+    }
+
+    /// The config of the project at `cwd`, else of the surface's folder, which has to be
+    /// trusted.
+    fn project_sources(&self, cwd: Option<PathBuf>) -> Result<servo_agent_core::Sources> {
+        let cwd = cwd.or_else(|| self.surface_dir());
+        let policy = ProjectConfigPolicy::RequireTrust;
+        app::sources_at(cwd.as_deref(), policy, self.given()).map_err(failed)
     }
 }
 
@@ -2344,6 +2365,36 @@ impl ConfigAdmin for Manager {
                 .resettle(&session, &change.key)
                 .map_err(|error| saved_only(&change.key, &error))?;
             Ok(change)
+        })
+        .await
+    }
+
+    async fn draft_project_rule(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        rule: &servo_agent_sdk::StricterRule,
+    ) -> Result<Option<servo_agent_sdk::RuleDraft>> {
+        let (cwd, rule) = (session.cwd(), rule.clone());
+        self.on_blocking_pool("the project's rules", move |manager| {
+            let sources = manager.project_sources(cwd)?;
+            servo_agent_core::draft_project_rule(&sources, &rule)
+                .map_err(|error| failed(app::fail_from(error)))
+        })
+        .await
+    }
+
+    async fn add_project_rule(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        rule: &servo_agent_sdk::StricterRule,
+        draft: &servo_agent_sdk::RuleDraft,
+    ) -> Result<bool> {
+        for_a_person("a project's trust is not renewed")?;
+        let (cwd, rule, draft) = (session.cwd(), rule.clone(), draft.clone());
+        self.on_blocking_pool("the project's rules", move |manager| {
+            let sources = manager.project_sources(cwd)?;
+            servo_agent_core::add_project_rule(&sources, &rule, &draft)
+                .map_err(|error| failed(app::fail_from(error)))
         })
         .await
     }

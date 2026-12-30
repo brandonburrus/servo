@@ -178,6 +178,19 @@ describe("what a message has attached", () => {
     const { files, excerpts, expand } = own.loadOf(text);
     expect([files.map((it) => it.staged), excerpts, expand]).toEqual([["f1"], [excerpt], [{ start: 16, end: 25 }]]);
   });
+
+  it("is what terminals showed, apart from the owner's words, and comes back from Servo with its name", () => {
+    const { own } = draft();
+    const [one, two] = [own.addText("ok"), own.addText("FAILED")];
+    expect([one, two]).toEqual(["@terminal", "@terminal-2"]);
+    const text = `Why ${two} after ${one}?`;
+    const beside = [{ from: "terminal-2", text: "FAILED" }, { from: "terminal", text: "ok" }];
+    expect(own.loadOf(text)).toEqual({ files: [], excerpts: [], expand: [], beside });
+    expect(own.loadOf("Why?").beside).toEqual([]);
+    const other = draft().own;
+    expect(other.took({ text, beside })).toBe(text);
+    expect(other.loadOf(text).beside).toEqual(beside);
+  });
 });
 
 describe("the icon of a file", () => {

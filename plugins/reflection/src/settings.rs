@@ -10,6 +10,23 @@ const MOST_MINUTES: u64 = 24 * 60;
 /// The most hours that a session rests. One older than twice that is not read at all.
 const MOST_HOURS: u64 = 7 * 24;
 
+/// A kind of change that reflection makes or suggests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Change {
+    /// Memories, which it changes by itself.
+    Memory,
+    /// Lines in the files that tell agents how to work in the project.
+    ContextFiles,
+    /// Commands that are denied, or that need your permission.
+    Permissions,
+}
+
+impl Change {
+    pub(crate) const ALL: [Self; 3] = [Self::Memory, Self::ContextFiles, Self::Permissions];
+}
+
 /// The settings as written.
 #[derive(Debug, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -30,6 +47,10 @@ pub(crate) struct Raw {
     /// What reflection may cost in a day in US dollars, over all sessions together. At the limit
     /// it waits for the next day. Only your own config can set it.
     pub(crate) day_cost: f64,
+    /// What reflection may change or suggest: `memory` for your memories, `context_files` for
+    /// lines in files such as `AGENTS.md`, and `permissions` for commands to deny or to ask
+    /// about. Only memories are changed without asking. Only your own config can set it.
+    pub(crate) changes: Vec<Change>,
 }
 
 impl Default for Raw {
@@ -40,6 +61,7 @@ impl Default for Raw {
             every_minutes: 30,
             idle_hours: 3,
             day_cost: 1.0,
+            changes: Change::ALL.to_vec(),
         }
     }
 }
@@ -52,6 +74,7 @@ pub(crate) struct Settings {
     pub(crate) idle: Duration,
     /// In millionths of a US dollar.
     pub(crate) day_micros: u64,
+    pub(crate) changes: Vec<Change>,
 }
 
 /// An amount of US dollars in millionths of one. `None` for one that is no limit.
@@ -73,6 +96,11 @@ impl Settings {
             let wants = "reflection.day_cost has to be an amount of US dollars, such as 1";
             Error::Invalid(wants.to_owned())
         })?;
+        if raw.changes.is_empty() {
+            let wants =
+                "reflection.changes names nothing. reflection.disabled turns the plugin off";
+            return Err(Error::Invalid(wants.to_owned()));
+        }
         let every = within("every_minutes", raw.every_minutes, MOST_MINUTES)?;
         let idle = within("idle_hours", raw.idle_hours, MOST_HOURS)?;
         Ok(Self {
@@ -81,6 +109,7 @@ impl Settings {
             every: Duration::from_secs(every * 60),
             idle: Duration::from_secs(idle * 60 * 60),
             day_micros,
+            changes: raw.changes,
         })
     }
 }

@@ -11,6 +11,10 @@ const TERMINALS: Record<string, string> = {
 
 /** Do what `/name` does in the app itself. It answers whether there was anything. */
 export function runsHere(place: Place, at: Conversation, name: string, args: string): boolean {
+  if (name === "inspect" && args.trim() === "cost") {
+    place.inspect(true);
+    return true;
+  }
   if (args) return false;
   const said = TERMINALS[name];
   if (said) {
@@ -63,7 +67,10 @@ export function runsHere(place: Place, at: Conversation, name: string, args: str
       at.slash.open({ is: "usage" });
       return true;
     case "cost":
-      void at.slash.run("inspect", "cost");
+      place.inspect(true);
+      return true;
+    case "inspect":
+      place.inspect();
       return true;
     case "help":
       at.slash.sayOf(name, "Type / to see every command. A line that begins with ! runs in a shell.");

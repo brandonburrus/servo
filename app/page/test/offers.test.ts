@@ -45,14 +45,18 @@ test("a slash at the start of a message lists the commands in groups, and elsewh
   }
 });
 
-test("a session offers what it has, with its skills at the end", () => {
+test("a session offers what it has, with skills, workflows, and MCP prompts apart at the end", () => {
   const { type, finder } = commands([
-    slash("cost"), slash("theme"), slash("tidy", { kind: "Skill" }), slash("linear:triage", { kind: "MCP prompt" }), slash("own"),
+    slash("cost"), slash("theme"), slash("linear:triage", { kind: "MCP prompt" }), slash("improve", { kind: "Workflow" }),
+    slash("tidy", { kind: "Skill" }), slash("tools:lint", { kind: "Command" }), slash("own"),
   ]);
   type("/");
   expect(finder.offers!.rows.map((it) => [it.name, it.group, it.tags?.[0]?.text])).toEqual([
-    ["cost", "What happened", undefined], ["own", "Others", undefined], ["tidy", "Skills", "Skill"], ["linear:triage", "Skills", "linear"],
+    ["cost", "What happened", undefined], ["own", "Others", undefined], ["tidy", "Skills", "Skill"],
+    ["tools:lint", "Skills", "Command"], ["improve", "Workflows", "Workflow"], ["linear:triage", "MCP prompts", "linear"],
   ]);
+  const drawings = new Set(["tidy", "improve", "linear:triage"].map((name) => finder.offers!.rows.find((it) => it.name === name)!.drawing!.path));
+  expect(drawings.size).toBe(3);
 });
 
 test("Return runs a command at once, and Tab writes its name", () => {

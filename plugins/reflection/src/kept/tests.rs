@@ -9,6 +9,7 @@ fn pass(at: i64) -> Pass {
         model: "mine/small".to_owned(),
         cost_micros: None,
         outcomes: Vec::new(),
+        offered: Vec::new(),
         dropped: Vec::new(),
     }
 }

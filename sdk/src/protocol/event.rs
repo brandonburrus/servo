@@ -2430,6 +2430,8 @@ event_payload! {
     /// The model asked the owner a question during a bash call.
     QuestionRequested("question.requested") {
         question_id: QuestionId,
+        /// The call that asks. For an agent's it is the agent's number and its call, such as
+        /// `2/call_7`, which is no call of the session that records it.
         call_id: CallId,
         question: String,
         @serde(default, skip_serializing_if = "Option::is_none")
@@ -2448,6 +2450,10 @@ event_payload! {
         look: crate::protocol::QuestionLook,
         @serde(default, skip_serializing_if = "Option::is_none")
         page: Option<Box<QuestionPage>>,
+        /// The agent that asks, when it comes from one below the session that
+        /// records it.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        agent: Option<AskingAgent>,
     },
     /// The pending question was answered, declined, or cancelled.
     QuestionResolved("question.resolved") {

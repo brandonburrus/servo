@@ -5,6 +5,7 @@ import { Edits } from "./edits";
 import type { KeptTabs } from "./files";
 import type { Host, StoreFile } from "./host";
 import { Notices } from "./notices";
+import { Pulls } from "./pulls";
 import type { Detail } from "./rows";
 import { setHome } from "./seen";
 import { type Listener, Problem, Server } from "./server";
@@ -12,6 +13,7 @@ import { type Item, type Lists, VIEW, type View, byUse, heldAs, isAgent, itemOf,
 import { Manage } from "./manage";
 import { Start } from "./start";
 import { Store } from "./store";
+import type { Terminal } from "./terminals";
 
 /**
  * What the owner set up in the app: the workspaces that they opened here, and the sessions that were
@@ -56,12 +58,17 @@ export class Desk extends Store implements Listener {
   problem: Problem | null = null;
   /** What the owner is asked before they can work, while they are asked it. */
   first: Start | null = null;
+  /** The folders that the app was asked to open and has not yet, as by `servo app`. */
+  handed: string[] = [];
   /** Hears which project the first start ended in. */
   settled: (root: string) => void = () => {};
   own: Own = { roots: [], sessions: [], closed: [] };
   /** Whether sessions of a terminal are listed too, as the settings say. */
   showsTerminal = false;
 
+  /** Whose sign-in reaches GitHub, once Servo has said so. */
+  github: Servo.GitHubStanding | null = null;
+  private repositories = new Map<string, Pulls>();
   private rows = new Map<string, Servo.SessionRow>();
   private workspaces: Servo.Workspace[] = [];
   private seen = new Map<string, number>();
@@ -91,6 +98,11 @@ export class Desk extends Store implements Listener {
     this.views = host.chromium ? new Views(host.chromium, () => this.server) : null;
   }
 
+  /** Whether there is nothing to show yet: no sessions, no first start, and no reason why. */
+  get isLoading() {
+    return !this.first && this.server.state.is !== "failed" && !(this.isRead && (this.isListed || this.problem));
+  }
+
   async start() {
     const read = async <T>(file: StoreFile, or: T): Promise<T> => {
       try {
@@ -104,9 +116,17 @@ export class Desk extends Store implements Listener {
     this.tabs = await read("tabs", {});
     this.own = await read("workspaces", this.own);
     this.showsTerminal = (await this.host.look((it) => this.withTerminal(!!it.terminal))).terminal ?? false;
+    await this.readHanded();
     this.asksFirst();
     void this.notices.start();
     await this.server.start();
+  }
+
+  async readHanded() {
+    const more = await this.host.opened?.().catch(() => []);
+    if (!more?.length) return;
+    this.handed.push(...more);
+    this.changed();
   }
 
   async leave() {
@@ -207,7 +227,9 @@ export class Desk extends Store implements Listener {
     if (this.server.state.is === "ready") setHome(this.server.state.welcome.user_home ?? "");
     this.notices.takeOver();
     // The owner chose these before. Servo only knows those that a session worked in.
-    for (const path of this.own.roots) this.server.call("folders.open", { path }, () => {});
+    // Their pull requests are asked for once each is known.
+    for (const path of this.own.roots) this.server.call("folders.open", { path }, () => this.pullsOf(path).readBranches(true));
+    this.readGitHub();
     void this.list();
     this.readSettings();
     for (const it of this.recent) {
@@ -237,6 +259,7 @@ export class Desk extends Store implements Listener {
   /** The owner changed Servo's settings here, so what is open takes them over, after its turn if it works. */
   takeSettings() {
     this.readSettings();
+    this.readGitHub();
     for (const one of this.recent)
       if (one.handle) this.server.callIn(one.handle, "apply", {}, () => {});
     this.changes += 1;
@@ -276,6 +299,7 @@ export class Desk extends Store implements Listener {
       for (const row of running) this.put(row);
       // One may have been named while it was read.
       for (const it of this.conversations.values()) if (it.handle && it.title) this.marksTitle(it);
+      for (const it of this.conversations.values()) this.startedFrom(it);
       this.workspaces = workspaces;
       this.problem = null;
       this.isListed = true;
@@ -307,6 +331,17 @@ export class Desk extends Store implements Listener {
     this.regroup();
   }
 
+  /** Have Servo write down which pull request a session was started from, now that it is stored. */
+  private startedFrom(it: Conversation) {
+    const { session: id, fromPull: branch } = it;
+    const row = id && this.rows.get(id);
+    if (!row || !branch) return;
+    if (row.worked?.includes(branch)) return void (it.fromPull = null);
+    // Its row shows it at once. It is said again with the next list when that did not work.
+    this.rows.set(id, { ...row, worked: [branch, ...(row.worked ?? [])] });
+    this.server.call("sessions.started_from", { id, branch }, () => {});
+  }
+
   /** Whether the row is known. One that is not has to be listed. */
   private put(running: Servo.RunningRow): boolean {
     const row = this.rows.get(running.id);
@@ -315,7 +350,7 @@ export class Desk extends Store implements Listener {
     const open = this.conversations.get(running.id);
     this.rows.set(running.id, {
       ...row, running: running.running, title: (open?.handle ? open.title : null) ?? running.title ?? row.title ?? null, cwd: running.cwd,
-      root: running.root ?? row.root ?? null,
+      root: running.root ?? row.root ?? null, worked: running.worked ?? [],
       // Going on in one brings it back, and what it came to before is no news any more.
       archived: false, ended: null,
     });
@@ -324,6 +359,7 @@ export class Desk extends Store implements Listener {
 
   private sessionsChanged(change: Servo.SessionsChanged) {
     // One can end before the list had it, such as a short one of a terminal.
+    const isOver = change.changed.some((it) => it.worked?.length && it.running.state === "idle" && this.rows.get(it.id)?.running?.state !== "idle");
     const isAllKnown = change.changed.map((it) => this.put(it)).every(Boolean) && change.removed.every((id) => this.rows.has(id));
     for (const id of change.removed) {
       const row = this.rows.get(id);
@@ -338,6 +374,8 @@ export class Desk extends Store implements Listener {
     }
     if (isAllKnown) this.regroupSoon();
     else void this.list();
+    // The turn may have opened a pull request, or changed one.
+    if (isOver) for (const it of change.changed) if (it.worked?.length) this.pullsOf(it.root ?? it.cwd).readBranches(true, true);
     for (const row of change.changed) {
       const shown = this.conversations.get(row.id);
       if (!shown) continue;
@@ -380,7 +418,7 @@ export class Desk extends Store implements Listener {
 
   private get known() {
     const inView = new Set([...this.conversations.keys()].filter(this.isShown));
-    return { seen: this.seen, inView, own: new Set(this.own.sessions) };
+    return { seen: this.seen, inView, own: new Set(this.own.sessions), pullOf: this.pullIn };
   }
 
   /** How the sidebar is. */
@@ -422,6 +460,7 @@ export class Desk extends Store implements Listener {
     this.rows.delete(id);
     const it = this.conversations.get(id);
     it?.browser?.end();
+    it?.terminals?.end();
     this.conversations.delete(id);
     this.recent = this.recent.filter((one) => one !== it);
     this.keepDraft(id, "");
@@ -485,6 +524,51 @@ export class Desk extends Store implements Listener {
     });
   }
 
+  // Pull requests
+
+  /** Those of the project at `root`, for all of its sessions. */
+  pullsOf(root: string): Pulls {
+    let it = this.repositories.get(root);
+    if (!it) this.repositories.set(root, (it = new Pulls(() => this.server, root, () => this.regroupSoon())));
+    return it;
+  }
+  /** The name that GitHub knows the owner by. */
+  get me() {
+    return this.github?.login ?? null;
+  }
+  /** Read those of every workspace again where that was long ago. */
+  readPulls(again = false) {
+    if (this.server.state.is !== "ready") return;
+    for (const root of this.own.roots) this.pullsOf(root).readBranches(again);
+  }
+  /** The owner may have signed in or out, or picked other repositories. */
+  readGitHub() {
+    this.server.call("github.status", {}, (it) => {
+      // An older Servo has none.
+      if (it instanceof Problem) return;
+      const was = this.github;
+      this.github = it;
+      if (was && (was.via !== it.via || was.login !== it.login)) this.githubChanged();
+      this.changed();
+    });
+  }
+  private githubChanged() {
+    for (const it of this.repositories.values()) it.forget();
+    this.readPulls(true);
+    // Servo takes an answer without a sign-in for a few seconds more.
+    clearTimeout(this.asksAgain);
+    this.asksAgain = setTimeout(() => this.readPulls(true), 16_000);
+  }
+  private asksAgain: ReturnType<typeof setTimeout> | undefined;
+  /** What auto-merge does for a session is another. */
+  mergeChanged() {
+    this.regroupSoon();
+  }
+  private pullIn = (row: Servo.SessionRow): Item["pull"] => {
+    const it = this.repositories.get(rootOf(row))?.ofWork(row.worked);
+    return it ? { ...it, isMerging: !!this.conversations.get(row.id)?.mergeOf(it.number)?.on } : null;
+  };
+
   private withTerminal(shows: boolean) {
     if (shows === this.showsTerminal) return;
     this.showsTerminal = shows;
@@ -516,6 +600,7 @@ export class Desk extends Store implements Listener {
   async add(folder: string): Promise<string> {
     const { root } = await this.server.ask("folders.open", { path: folder });
     if (!this.own.roots.includes(root)) this.owns({ roots: [...this.own.roots, root] });
+    this.pullsOf(root).readBranches();
     return root;
   }
 
@@ -598,7 +683,7 @@ export class Desk extends Store implements Listener {
     this.sees(it);
     it.closeIfIdle();
     const left = this.recent.filter(
-      (one) => one.viewers === 0 && one.stage.is !== "open" && one.stage.is !== "opening" && !one.holdsFiles && !one.browser?.leaves.length,
+      (one) => one.viewers === 0 && one.stage.is !== "open" && one.stage.is !== "opening" && !one.holdsFiles && !one.isSending && !one.browser?.leaves.length && !one.terminals?.all.length,
     );
     for (const old of left.slice(0, -MOST_KEPT)) {
       this.recent = this.recent.filter((one) => one !== old);
@@ -692,6 +777,9 @@ export class Desk extends Store implements Listener {
         for (const it of this.recent) it.files.hears(params as Servo.FilesChanged);
         return;
       }
+      case "github.signed_in":
+        this.first?.github.told(params as Servo.GitHubSignedIn);
+        return this.readGitHub();
       case "browser.refused":
         for (const it of this.conversations.values()) it.browser?.wasRefused(params as Servo.BrowserRefused);
         return;
@@ -713,6 +801,12 @@ export class Desk extends Store implements Listener {
       })
       .map((row) => ({ id: row.id, name: row.title ?? "New session" }))
       .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** The terminals in which something runs. */
+  get running(): Terminal[] {
+    const all = new Set([...this.conversations.values(), ...this.fresh.values()]);
+    return [...all].flatMap((it) => it.terminals?.running ?? []);
   }
 
   async stop(ids: string[]) {

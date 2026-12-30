@@ -406,6 +406,16 @@ pub trait SessionRef: Send + Sync {
         self.dir()
             .map(|dir| dir.join(PLUGIN_STATE_DIR).join(plugin))
     }
+    /// The session at the top of the tree this one is part of: the one that a surface has
+    /// open, when this is an agent's. It is this session itself when nothing is above it.
+    fn top_id(&self) -> SessionId {
+        self.id()
+    }
+    /// [`plugin_dir`](Self::plugin_dir) of the session at the [top](Self::top_id), for what
+    /// holds for it and all of its agents.
+    fn top_plugin_dir(&self, plugin: &str) -> Option<PathBuf> {
+        self.plugin_dir(plugin)
+    }
     /// Whether all of `plugin`'s hooks are still being called in this session.
     ///
     /// A fail-open hook that errors, panics, runs past its timeout, or gives an
@@ -725,6 +735,11 @@ pub trait SessionOps: SessionRef {
         Err(crate::Error::Invalid(
             "this session handle cannot keep a warning".to_owned(),
         ))
+    }
+    /// Keep `warning` where the owner sees it: in the log of the session that they have open,
+    /// also when this is one of its agents. Otherwise it is [`log_warning`](Self::log_warning).
+    async fn warn_owner(&self, code: &str, warning: &Warning) -> Result<()> {
+        self.log_warning(code, warning).await
     }
     /// Have the session take a turn that nobody typed, once what it does now and what waits
     /// for it is done, and say which turn that will be.

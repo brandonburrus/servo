@@ -5,24 +5,30 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandActivity, FrontendServices, Memories, MemoryProblem, NoticeKind, OpenPage, PastSession,
-    Result, SessionHandle, SessionId, SlashCommand, StoredSession, SwitchTo,
+    CommandActivity, ConfigAdmin, FrontendServices, Memories, MemoryProblem, NoticeKind, OpenPage,
+    PageAnswer, PageField, PageQuestion, PastSession, Result, SessionHandle, SessionId,
+    SlashCommand, StoredSession, SwitchTo,
 };
 use tokio::time::MissedTickBehavior;
 
-use crate::page::{self, Look, Redact};
+use crate::page::{self, Look, Offer, Offers, Redact};
 use crate::pass::Reflection;
 use crate::setup;
+use crate::suggest::{Does, Maker, State};
 
 const SUMMARY: &str = "Look through what Servo learned from finished sessions.";
 const DETAILS: &str = "When nothing has happened in a session for a few hours, Servo reads it again \
-     in the background and keeps what would have made it go better as [memories](/memory): what \
-     you had to correct or told it, and commands that only worked another way.\n\n\
-     - `u` undoes a change to a memory, for good\n\
-     - `o` opens the session that a memory came from\n\
+     in the background and keeps what would have made it go better: what you had to correct or \
+     told it, and commands that only worked another way. What is about you becomes a \
+     [memory](/memory). What everybody in the project needs becomes a suggestion, for a line in \
+     its instructions or for a command to deny or to ask about.\n\n\
+     - `Enter` accepts a suggestion and makes the change, `e` edits it, and `d` declines it for \
+     good\n\
+     - `u` undoes a change to a memory, for good, or takes a declined suggestion back\n\
+     - `o` opens the session that it came from\n\
      - `s`, or `/reflect setup`, turns it on or off and sets the model, how often it looks, and \
      what it may cost\n\n\
-     What you typed yourself or what commands showed is saved at once. What may weaken security, \
+     Of the memories, what you typed yourself or what commands showed is saved at once. What may weaken security, \
      and anything that only the model said, waits for you in `/memory`.";
 
 /// How often the notes are read again while the page is up.
@@ -100,6 +106,7 @@ impl SlashCommand for ReflectSlash {
             session,
             redact,
             sessions: Vec::new(),
+            config: services.config(),
         };
         if let Err(why) = up.list().await {
             tell(&(up.redact)(&format!(
@@ -137,9 +144,18 @@ struct Up {
     session: Arc<dyn SessionHandle>,
     redact: Arc<Redact>,
     sessions: Vec<PastSession>,
+    config: Option<Arc<dyn ConfigAdmin>>,
 }
 
 impl Up {
+    fn maker(&self) -> Maker {
+        Maker {
+            project: self.reflection.project(),
+            config: self.config.clone(),
+            session: Arc::clone(&self.session),
+        }
+    }
+
     async fn list(&mut self) -> Result<()> {
         self.sessions = self.session.past_sessions()?.list().await?;
         Ok(())
@@ -150,11 +166,13 @@ impl Up {
             Some(store) => store.read().await?,
             None => Memories::default(),
         };
+        let offers = Offers::read(&self.reflection, &self.maker()).await;
         let redact = Arc::clone(&self.redact);
         Ok(Look::new(
             &self.reflection,
             &self.sessions,
             &memories,
+            offers,
             redact,
         ))
     }
@@ -197,7 +215,10 @@ impl Up {
                             Some(name) => self.undo(name).await,
                             None => None,
                         },
-                        _ => None,
+                        what => match look.offer(row) {
+                            Some(offer) => self.decide(page, what, offer).await,
+                            None => None,
+                        },
                     }
                 }
             };
@@ -213,6 +234,47 @@ impl Up {
         }
     }
 
+    /// Do `what` with a suggestion, as it stands on the page. Gives what there is to say.
+    async fn decide(&self, page: &dyn OpenPage, what: &str, offer: &Offer) -> Option<String> {
+        let suggestion = &offer.suggestion;
+        let (state, does, said) = match what {
+            page::ACCEPT => {
+                let draft = offer.draft.as_ref()?;
+                match self.maker().make(&suggestion.does, draft).await {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        return Some("It changed meanwhile. Read it once more".to_owned());
+                    }
+                    Err(why) => return Some(format!("Nothing was accepted: {why}")),
+                }
+                let said = "Done, and not committed. It works from the next session on";
+                (State::Accepted, None, said)
+            }
+            page::DECLINE => (State::Declined, None, "Declined. It is not suggested again"),
+            page::TAKE_BACK => (State::Waits, None, "It is there to decide on again"),
+            page::EDIT => {
+                let does = edited(page, &suggestion.does).await?;
+                (
+                    State::Waits,
+                    Some(does),
+                    "Changed. Nothing is written before you accept it",
+                )
+            }
+            _ => return None,
+        };
+        let project = &self.reflection.project;
+        let kept = self.reflection.kept.change_suggestions(project, |there| {
+            if let Some(one) = there.iter_mut().find(|one| one.id == suggestion.id) {
+                one.state = state;
+                one.does = does.unwrap_or_else(|| one.does.clone());
+            }
+        });
+        Some(match kept {
+            Ok(()) => said.to_owned(),
+            Err(error) => format!("What you decided could not be written down: {error}"),
+        })
+    }
+
     async fn undo(&self, name: &str) -> Option<String> {
         let store = self.reflection.memories.store()?;
         Some(match store.undo(name).await {
@@ -220,6 +282,28 @@ impl Up {
             Err(problem) => problem.to_string(),
         })
     }
+}
+
+/// `does` with the text that the owner types for it. `None` when they leave it.
+async fn edited(page: &dyn OpenPage, does: &Does) -> Option<Does> {
+    let (title, now) = match does {
+        Does::Line { line, .. } => ("Edit the line", line),
+        Does::Rule { pattern, .. } => ("Edit the command", pattern),
+    };
+    let field = PageField::new(now.clone());
+    let question = PageQuestion::new(title).with_field(Some(field));
+    let Some(PageAnswer::Typed(typed)) = page.ask(question).await else {
+        return None;
+    };
+    let typed = crate::line(&typed, 600);
+    if typed.is_empty() || typed == *now {
+        return None;
+    }
+    let mut does = does.clone();
+    match &mut does {
+        Does::Line { line: text, .. } | Does::Rule { pattern: text, .. } => *text = typed,
+    }
+    Some(does)
 }
 
 #[cfg(test)]

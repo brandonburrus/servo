@@ -1,7 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { Browser } from "./browser/browser";
 import { FROM, type Mark, Marks, joined, loadFor, readBeside, split } from "./browser/marks";
-import { type Attached, Attachments, type Given } from "./attach";
+import { type Attached, Attachments, FROM_GITHUB, type Given, type Remark } from "./attach";
 import { Branches } from "./branches";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
 import { Changes } from "./changes";
@@ -9,6 +9,7 @@ import type { Desk } from "./desk";
 import { Files, isElsewhere, plainPath } from "./files";
 import { Find } from "./find";
 import { FindInFile } from "./find-in-file";
+import { ASKED, type Request, type ToFix, keyOf, readBack, written } from "./fixes";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import { Jobs } from "./jobs";
@@ -18,14 +19,16 @@ import { type Named, namedOf } from "./mentions";
 import { fitting } from "./offers";
 import { FullOutput } from "./output";
 import { Pictures } from "./pictures";
+import { type PullMark, type Pulls, PullsView } from "./pulls";
 import { orderOf } from "./rows";
 import { Problem } from "./server";
 import { Slash } from "./slash";
 import { Store } from "./store";
+import { Terminals } from "./terminals";
 import { Transcript } from "./transcript";
 import { COMMAND, isShell } from "./typed";
 import { type Answering, type Asks, Undo } from "./undo";
-import { capital } from "./words";
+import { sentence } from "./words";
 
 /** How many blocks are read at once when they are not to be drawn at once. It is the most there is. */
 const PAGE = 1000;
@@ -73,7 +76,7 @@ interface Chosen {
 }
 
 /** The parts of the side panel, in their order. */
-export const TABS = ["Files", "Changes", "Agents", "Browser"] as const;
+export const TABS = ["Files", "Changes", "Terminal", "Browser", "Agents", "Pull requests"] as const;
 export type Tab = (typeof TABS)[number];
 
 /** One session as the app shows it, or one that has not begun. */
@@ -87,6 +90,8 @@ export class Conversation extends Store {
 
   readonly transcript = new Transcript();
   isLoaded = false;
+  /** It is being read for the first time, so there is nothing of it to show yet. */
+  isComing = false;
   isLoadingOlder = false;
   /** What waits for the owner, the oldest first. */
   asks: Ask[] = [];
@@ -116,6 +121,8 @@ export class Conversation extends Store {
   readonly files: Files;
   /** What the model and the owner browse beside it, in an app that can. */
   readonly browser: Browser | null;
+  /** The shells of the owner beside it, in an app that can have them. */
+  readonly terminals: Terminals | null;
   agents: Servo.AgentInfo[] = [];
   readonly jobs = new Jobs(this.inSession);
   /** For the conversation of an agent, the session that has it, and what that calls it. */
@@ -190,6 +197,8 @@ export class Conversation extends Store {
   private beganHere = false;
   /** Where a new session works, as the owner or a command wants it. */
   private worktree: Servo.WorktreeChoice | null = null;
+  /** The branch of the pull request that it was started from, until Servo has written that down. */
+  fromPull: string | null = null;
   /** The branch that its worktree starts from, when that is not the one its folder is on. */
   private base: string | null = null;
 
@@ -201,6 +210,7 @@ export class Conversation extends Store {
       // One that has not begun is gone with the app.
       write: (it) => this.session && desk.keepTabs(this.session, it),
     });
+    this.terminals = desk.host.shells ? new Terminals(desk.host.shells, () => this.cwd) : null;
     this.browser = desk.views && new Browser(around(this, (isUrgent) => this.showsBrowser(isUrgent)), desk.views, () => this.server);
   }
 
@@ -361,22 +371,36 @@ export class Conversation extends Store {
     this.lookUp();
     if (this.inside) {
       // One that waits for its turn has said nothing.
-      if (session && !(this.isOver && !this.wasLive)) void this.open().catch((error: unknown) => this.fail(Problem.of(error)));
+      if (session && !(this.isOver && !this.wasLive)) {
+        this.comes(true);
+        void this.open().catch((error: unknown) => this.fail(Problem.of(error))).finally(() => this.comes(false));
+      }
       return;
     }
     if (this.stage.is !== "stored" || !session) return;
-    if (this.desk.isRunning(session)) return void this.open().catch(() => {});
+    this.comes(true);
+    if (this.desk.isRunning(session)) return void this.open().catch(() => {}).finally(() => this.comes(false));
     this.server.call("sessions.read", { id: session }, (it) => {
       if (this.stage.is !== "stored") return;
-      if (it instanceof Problem) this.fail(it);
-      else this.show(it.blocks, !!it.older);
+      if (it instanceof Problem) {
+        this.comes(false);
+        this.fail(it);
+      } else this.show(it.blocks, !!it.older);
     });
+  }
+
+  private comes(is: boolean) {
+    const now = is && !this.isLoaded;
+    if (now === this.isComing) return;
+    this.isComing = now;
+    this.changed();
   }
 
   private show(blocks: Servo.Block[], older: boolean) {
     blocks.forEach(this.arrives);
     this.transcript.show(blocks, older);
     this.isLoaded = true;
+    this.isComing = false;
     this.read();
   }
 
@@ -606,6 +630,14 @@ export class Conversation extends Store {
     this.giveBack();
   }
 
+  /** Leave the question alone, with all that waited to be sent. It is still where it was written. */
+  forget() {
+    if (this.stage.is !== "needs") return;
+    this.outbox = [];
+    this.sending = [];
+    this.stands({ is: this.session ? "stored" : "new" });
+  }
+
   moves(id: string, cwd: string | null) {
     if (id === this.session) {
       if (cwd) this.worksIn(cwd);
@@ -767,6 +799,7 @@ export class Conversation extends Store {
         for (const [kind, what] of Object.entries(change)) it?.told(`view.${kind}`, what);
         return;
       }
+      case "auto_merge.changed": return this.takesMerge(params as Servo.AutoMergeStatus);
       case "agent.closed": return this.within.get((params as Servo.AgentClosed).agent)?.isClosed();
       case "ui.warn": {
         const it = params as { message: string; hint?: string };
@@ -855,11 +888,13 @@ export class Conversation extends Store {
   }
   /** What the panel shows: what was chosen here last, and the files before that. */
   get panelTab(): Tab {
-    return this.tab ?? "Files";
+    // Nothing is said about them once Servo can't see them.
+    return this.tab === "Pull requests" && !this.repository.isShown ? "Files" : (this.tab ?? "Files");
   }
   showPanel(is: boolean, tab: Tab | null = null) {
     this.panel = is;
     this.tab = tab ?? this.tab;
+    if (is && tab === "Terminal") this.terminals?.opened();
     this.changed();
   }
   /** The model opened a page. A panel that the owner closed stays closed, unless it needs them. */
@@ -927,12 +962,13 @@ export class Conversation extends Store {
   /** Begin in a new worktree, or in the folder as it is. */
   toggleWorktree() {
     this.worktree = this.makesWorktree ? null : { new: null };
-    this.base = null;
+    this.base = this.fromPull = null;
     this.changed();
   }
 
   /** Go to `branch`, or have the new worktree start from it. */
   async chooseBranch(branch: string, isNew = false) {
+    if (this.isNew) this.fromPull = null;
     if (this.makesWorktree) {
       this.base = branch === this.branches.now?.current ? null : branch;
       return this.changed();
@@ -945,6 +981,21 @@ export class Conversation extends Store {
     } catch (error) {
       this.fail(Problem.of(error));
     }
+  }
+
+  /** Begin in a new worktree of the project that starts from `base`, or in the worktree at `cwd` that is there already. */
+  startsFrom(at: { base: string } | { cwd: string }, pull: string | null = null) {
+    if (!this.isNew) return;
+    this.fromPull = pull;
+    if ("cwd" in at) {
+      this.worktree = this.base = null;
+      this.worksIn(at.cwd);
+    } else {
+      this.worksIn(this.root);
+      this.worktree = { new: null };
+      this.base = at.base;
+    }
+    this.changed();
   }
 
   /** Whether it can go on in a worktree of its own: it is stored, and in the project's own checkout. */
@@ -992,7 +1043,7 @@ export class Conversation extends Store {
   }
   /** Whether it has something that is nowhere else. */
   get holdsFiles() {
-    return this.isAttaching || this.marks.length > 0 || this.attached.some((it) => it.path === null || !!it.excerpt);
+    return this.isAttaching || this.marks.length > 0 || this.attached.some((it) => it.path === null || !!it.excerpt || !!it.remark);
   }
   get attachedCount() {
     return this.attached.length + this.marks.length;
@@ -1018,9 +1069,21 @@ export class Conversation extends Store {
     });
     return beside && readBeside(beside)?.find((it) => it.tag === tag)?.name;
   }
-  /** Whether the block right before the one at `order` is a message of the owner's. */
+  /** Whether the block at `order` went with a message of the owner's, which is right before it and others of its kind. */
   isBeside(order: number): boolean {
-    return !!this.transcript.lastBlock((it, at) => (at < order ? it.kind === "user" : undefined));
+    return !!this.transcript.lastBlock((it, at) => (at < order && it.kind !== "outside" ? it.kind === "user" : undefined));
+  }
+  /** What went with the message at `order` and is not the owner's, by where it came from. */
+  besideOf(order: number): ReadonlyMap<string, string> {
+    let all = new Map<string, string>();
+    this.transcript.lastBlock((it, at) => {
+      if (at <= order) return null;
+      // Only what stands right after it is its own.
+      if (it.kind === "outside") all.set(it.from, it.message);
+      else all = new Map();
+      return undefined;
+    });
+    return all;
   }
 
   /** Put words where the caret is in the field. */
@@ -1133,12 +1196,164 @@ export class Conversation extends Store {
 
   /** Name lines of a file at the end of the draft, with what the owner says about them. */
   attachLines({ excerpt, note }: { excerpt: Servo.Excerpt; note?: string }) {
-    const name = this.attachments.addLines(excerpt);
+    this.names(this.attachments.addLines(excerpt), note);
+  }
+  /** Name something from a terminal there. */
+  attachText(text: string, note?: string) {
+    this.names(this.attachments.addText(text), note);
+  }
+  private names(name: string, note?: string) {
     this.toField?.();
     // The same lines once more say nothing new, but a note about them does.
     if (!note && this.attachments.of(this.draft).some((it) => it.tag === name)) return;
     const said = `${name} ${note ? `${note}\n` : ""}`;
     this.write(this.draft + (note && this.draft && !this.draft.endsWith("\n") ? "\n" : /\S$/u.test(this.draft) ? " " : "") + said);
+  }
+
+  // Its pull request
+
+  /** What the panel shows of the project's pull requests. */
+  readonly pulls = new PullsView();
+  /** How auto-merge stands, once Servo has said so. */
+  merge: Servo.AutoMergeStatus | null = null;
+  get repository(): Pulls {
+    return this.desk.pullsOf(this.root);
+  }
+  /** The name that GitHub knows the owner by. */
+  get me() {
+    return this.desk.me;
+  }
+  /** Its own pull request: of a branch that it worked on, or the one it was started from. */
+  get pull(): PullMark | null {
+    const worked = this.session ? this.desk.row(this.session)?.worked : undefined;
+    return this.repository.ofWork([...(this.fromPull ? [this.fromPull] : []), ...(worked ?? [])]);
+  }
+  /** The pull request of the branch that its folder is on, whoever worked there. */
+  get pullHere(): PullMark | null {
+    return this.repository.of(this.branch ?? this.branches.now?.current ?? null);
+  }
+  /** What auto-merge does about `number`, when it is one of the session's. */
+  mergeOf = (number: number): Servo.AutoMergePull | null => this.merge?.pulls.find((it) => it.number === number) ?? null;
+  async readMerge() {
+    if (this.isNew || this.inside || this.stage.is === "needs") return;
+    try {
+      this.takesMerge(await this.inSession.ask("auto_merge.status", {}));
+    } catch {
+      // Without the plugin there is none, and the pull request says the rest.
+    }
+  }
+  private takesMerge(merge: Servo.AutoMergeStatus) {
+    this.merge = merge;
+    this.changed();
+    this.desk.mergeChanged();
+  }
+  /** Turn auto-merge off for `number`, or have it go on after it stopped by itself. */
+  async setsMerge(number: number, to: "stop" | "continue") {
+    try {
+      await this.inSession.ask(`auto_merge.${to}`, { number });
+      await this.readMerge();
+    } catch (error) {
+      if (this.stage.is !== "needs") this.fail(Problem.of(error));
+    }
+  }
+
+  /** Put lines of a pull request into the field, with a note about them. Nothing is sent. */
+  attachRemark(remark: Remark, note = "") {
+    const tag = this.attachments.addRemark(remark);
+    this.toField?.();
+    this.write(`${this.draft}${this.draft && !this.draft.endsWith("\n") ? "\n" : ""}${note} ${tag} `.replace(/(^|\n) /, "$1"));
+  }
+
+  /** What was asked for with a button, with the ID of its message, or `null` until that is made. */
+  private asksSent = new Map<string, string | null>();
+  /** The requests that this window sent, by the ID of their message. */
+  private requests = new Map<string, Request>();
+  /** Those that wait until one before them can take them in. */
+  private later: Request[] = [];
+  /** One that takes the place of a message in the line, which Servo is giving back. */
+  joining: { id: string; request: Request } | null = null;
+
+  /**
+   * Send what a button beside a pull request asks for, in the owner's name. What is in the field stays there.
+   * During a turn it waits for the next one, together with others about the same pull request.
+   */
+  asksToFix({ pull, all }: Request) {
+    const to = this.inside?.of ?? this;
+    const fresh = all.filter((it) => !to.isAskedFor(pull, it));
+    if (!fresh.length) return;
+    for (const it of fresh) to.asksSent.set(keyOf(pull, it), null);
+    to.later.push({ pull, all: fresh });
+    to.joins();
+    to.changed();
+  }
+  /** Whether Servo has still to do all of it, or is at it. */
+  hasAsked({ pull, all }: Request): boolean {
+    return all.every((it) => this.isAskedFor(pull, it));
+  }
+  private isAskedFor(pull: number, it: ToFix): boolean {
+    const id = this.asksSent.get(keyOf(pull, it));
+    if (id === undefined) return false;
+    if (id === null || this.sending.some((one) => one.id === id) || this.queue.some((one) => one.id === id)) return true;
+    // It was read, so it is done once a turn has ended after it.
+    const isOpen = this.transcript.lastBlock((block) =>
+      block.kind === "turn_end" || block.kind === "failure" ? false : block.kind === "user" && block.queue_id === id ? true : undefined);
+    return isOpen ?? this.isWorking;
+  }
+  private forgets(id: string) {
+    for (const [key, one] of this.asksSent) if (one === id) this.asksSent.delete(key);
+    this.requests.delete(id);
+  }
+
+  /** Send what waits in `later`, or put it to a request that waits for its turn. */
+  private joins() {
+    while (!this.joining) {
+      const { pull } = this.later[0] ?? {};
+      if (pull === undefined) return;
+      const isOne = ({ id }: { id: string }) => this.requests.get(id)?.pull === pull;
+      const old = this.queue.find((it) => !it.steering && isOne(it));
+      // It is on its way to Servo, and comes into the line in a moment.
+      if (!old && this.isWorking && this.sending.some((it) => it.waits && isOne(it))) return;
+      const all = this.later.filter((it) => it.pull === pull).flatMap((it) => it.all);
+      this.later = this.later.filter((it) => it.pull !== pull);
+      if (!old || !this.handle) {
+        this.sendsRequest({ pull, all });
+        continue;
+      }
+      const before = this.requests.get(old.id)!;
+      this.joining = { id: old.id, request: { pull, all: [...before.all, ...all] } };
+      this.server.callIn(this.handle, "queue.take", { queue_id: old.id }, (it) => {
+        const { request } = this.joining!;
+        this.joining = null;
+        if (!(it instanceof Problem)) this.queue = this.queue.filter((one) => one.id !== old.id);
+        // It can have been read just now, and then only the new ones go.
+        this.sendsRequest(it instanceof Problem ? { pull, all } : request);
+        this.joins();
+        this.changed();
+      });
+    }
+  }
+  private sendsRequest(request: Request) {
+    const id = `${ASKED}${crypto.randomUUID()}`;
+    this.requests.set(id, request);
+    for (const it of request.all) this.asksSent.set(keyOf(request.pull, it), id);
+    void this.post(written(request).text, "queue", this.noneYet(), undefined, [], id);
+  }
+  /** What a message asks for, when a button sent it. */
+  requestOf(id: string | null | undefined, order?: number): Request | null {
+    if (!id?.startsWith(ASKED)) return null;
+    return this.requests.get(id) ?? (order === undefined ? null : readBack(this.besideOf(order).get(FROM_GITHUB)));
+  }
+  /** Whether the block at `order` is what went with such a message, which shows it. */
+  isOfRequest(order: number): boolean {
+    return !!this.transcript.lastBlock((it, at) =>
+      at >= order || it.kind === "outside" ? undefined : it.kind === "user" && this.requestOf(it.queue_id, at) !== null);
+  }
+  /** Show in the panel what a request is about, or all of its pull request. */
+  opensToFix(pull: number, it: ToFix | null) {
+    if (!this.repository.isShown) return;
+    this.showPanel(true, "Pull requests");
+    this.pulls.show(pull, it?.is === "comment" ? "files" : it?.is === "check" ? "checks" : "talk");
+    if (it?.is === "comment") this.pulls.choose(it.remark.path);
   }
 
   // Saying
@@ -1214,7 +1429,7 @@ export class Conversation extends Store {
   }
 
   /** Send `text`. The conversation shows `line` until Servo shows it. */
-  private post(text: string, way: Way, own: Attachments, line?: string, marks: Mark[] = []) {
+  private post(text: string, way: Way, own: Attachments, line?: string, marks: Mark[] = [], id = `tauri-${crypto.randomUUID()}`) {
     if (!this.slash.said?.isWorking) this.slash.hush();
     this.sentCount += 1;
     const { session } = this.inside?.of ?? this;
@@ -1222,7 +1437,7 @@ export class Conversation extends Store {
     // Servo takes a message with an ID it has seen as the same one, so a message that is sent again
     // after a crash is not there twice.
     const attached = line === undefined ? own : own.asArguments(text, line.replace(COMMAND, "").trim());
-    const letter: Letter = { id: `tauri-${crypto.randomUUID()}`, text, way, attached, marks, ...(line ? { line, own } : {}) };
+    const letter: Letter = { id, text, way, attached, marks, ...(line ? { line, own } : {}) };
     this.outbox.push(letter);
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
     this.sending = [...this.sending, { id: letter.id, text: line ?? text, files: [...attached.of(text), ...loadFor(marks).pictures.map((it) => pictureOf(it.name, it.data))], waits }];
@@ -1248,6 +1463,7 @@ export class Conversation extends Store {
     for (const id of ids) if (!this.queue.some((it) => it.id === id)) this.sent.delete(id);
     if (this.sending.some((it) => ids.includes(it.id)))
       this.sending = this.sending.filter((it) => !ids.includes(it.id));
+    this.joins();
   }
 
   /** What Servo took but never showed, such as when a hook refused it, does not stay here. */
@@ -1287,6 +1503,7 @@ export class Conversation extends Store {
       else this.fail(problem);
     } finally {
       this.isPumping = false;
+      this.joins();
       this.changed();
     }
   }
@@ -1312,9 +1529,11 @@ export class Conversation extends Store {
   readonly pictures = new Pictures((asked) => this.server.ask("sessions.blob", { id: this.session!, ...asked }));
 
   /** Give Servo the files of a message. It takes them once, so each time that it is sent they go again. */
-  private async upload(handle: string, { text, attached, marks }: Letter) {
+  private async upload(handle: string, { id, text, attached, marks }: Letter) {
+    const request = this.requests.get(id);
+    if (request) return { beside: [{ from: FROM_GITHUB, text: written(request).beside }] };
     await attached.look(text);
-    const { files, excerpts, expand } = attached.loadOf(text);
+    const { files, excerpts, expand, beside: printed } = attached.loadOf(text);
     const attachments: string[] = [];
     for (const it of files) {
       if (it.data === undefined) {
@@ -1325,7 +1544,8 @@ export class Conversation extends Store {
       attachments.push(taken.attachment_id);
       this.pictures.put(`sha256:${taken.sha256}`, it);
     }
-    const { beside, pictures } = loadFor(marks);
+    const { beside: marked, pictures } = loadFor(marks);
+    const beside = [...marked, ...printed];
     for (const { name, data } of pictures) {
       const taken = await this.server.askIn(handle, "attachment", { name, data_b64: data });
       attachments.push(taken.attachment_id);
@@ -1345,7 +1565,9 @@ export class Conversation extends Store {
     this.sending = [];
     for (const it of outbox.reverse()) this.letterBack(it);
   }
-  private letterBack({ line, text, own, attached, marks }: Letter) {
+  private letterBack({ id, line, text, own, attached, marks }: Letter) {
+    // Nobody typed it, so it does not go into the field. Its button is there again.
+    if (this.requests.has(id)) return this.forgets(id);
     this.browser?.marks.back(marks);
     this.comesBack(line ?? (marks.length ? split(text).text : text), own ?? attached);
   }
@@ -1407,6 +1629,10 @@ export class Conversation extends Store {
       if (it instanceof Problem) return this.fail(it);
       const mine = this.sent.get(id);
       this.sent.delete(id);
+      if (id.startsWith(ASKED)) {
+        this.forgets(id);
+        return this.changed();
+      }
       if (!mine) {
         const own = this.noneYet();
         const { text, notes } = split(it.text);
@@ -1452,7 +1678,7 @@ export class Conversation extends Store {
         const check = await this.server.askIn(this.handle, "permission.covers", {
           glob: trimmed, item, permission_id: rule.permission,
         });
-        if (check.problem) return capital(spelled(check.problem));
+        if (check.problem) return sentence(spelled(check.problem));
         if (!check.covers) return "Doesn't cover this command";
       }
       return null;

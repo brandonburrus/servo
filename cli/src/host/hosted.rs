@@ -10,11 +10,11 @@ use servo_agent_core::connection::RemoteSession;
 use servo_agent_core::host::HostState;
 use servo_agent_core::{OnDisconnect, StoreError};
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked, ListFilter,
-    Listing, ModelNames, Opened, Placed, Presentation, PromptAdornment, ReasoningEffort, Result,
-    ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionId, SessionLibrary as _,
-    SessionRef as _, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep,
-    StatusContribution, Taken, Warning,
+    CreateOpts, Dictation, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked,
+    ListFilter, Listing, ModelNames, Opened, Placed, Presentation, PromptAdornment,
+    ReasoningEffort, Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionId,
+    SessionLibrary as _, SessionRef as _, SessionSurfaces, Sessions, SlashCommandEntry,
+    StartupAnswer, StartupStep, StatusContribution, Taken, Warning,
 };
 
 use self::new_mode::NewMode;
@@ -37,7 +37,7 @@ pub(crate) struct Hosted {
     manager: Arc<Manager>,
     hosts: Arc<Hosts>,
     library: Arc<Library>,
-    own: Mutex<Own>,
+    own: Arc<Mutex<Own>>,
     open: OpenHere,
     /// What it has told of the sessions of other hosts.
     told: Mutex<Told>,
@@ -55,7 +55,7 @@ impl Hosted {
             manager,
             hosts,
             library: Arc::new(library),
-            own: Mutex::new(own),
+            own: Arc::new(Mutex::new(own)),
             open: OpenHere::default(),
             told: Mutex::default(),
             newer: Daily::default(),
@@ -122,8 +122,10 @@ impl Hosted {
     /// it, and what those contribute belongs together: the key starts the microphone that
     /// `/voice` sets up and whose status is shown.
     fn take_own(&self, answer: &StartupAnswer) {
-        if let (Some(commands), Some(statuses)) = (&answer.commands, &answer.statuses) {
-            *self.own() = Own::of(commands, statuses);
+        if let (Some(commands), Some(statuses), Some(dictations)) =
+            (&answer.commands, &answer.statuses, &answer.dictations)
+        {
+            *self.own() = Own::of(commands, statuses, dictations);
         }
     }
 
@@ -357,9 +359,27 @@ impl SessionControl for Hosted {
 }
 
 /// What the plugins of the session's host contribute, beside what the terminal's own do for
-/// the terminal. What listens is only the terminal's, so [`SessionSurfaces::dictations`] has
-/// nothing to change.
+/// the terminal. What listens is only the terminal's.
 impl SessionSurfaces for Hosted {
+    /// A plugin that was turned on or off brings or takes what the terminal has of it. All
+    /// else stays, such as a download that `/voice` began. So do its settings, which are
+    /// read when the terminal starts.
+    fn reloaded(&self, _: &Arc<dyn SessionHandle>) {
+        let manager = Arc::clone(&self.manager);
+        let own = Arc::clone(&self.own);
+        // It reads files, and the terminal draws meanwhile.
+        tokio::task::spawn_blocking(move || {
+            // Held while the config is read, so that what is read last counts.
+            let mut own = own.lock().unwrap_or_else(PoisonError::into_inner);
+            // One that does not load changes nothing, and the session has said so.
+            if let Ok(now) = manager.own_now()
+                && !own.is_like(&now)
+            {
+                *own = now;
+            }
+        });
+    }
+
     /// The terminal reads the same files as the host.
     fn presentation(&self, cwd: &Path) -> Presentation {
         self.manager.presentation(cwd)
@@ -390,6 +410,11 @@ impl SessionSurfaces for Hosted {
     ) -> Option<Vec<Arc<dyn StatusContribution>>> {
         let session = self.open.remote(session).ok()?;
         Some(self.own().statuses_with(&session))
+    }
+
+    fn dictations(&self, session: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<dyn Dictation>>> {
+        self.open.remote(session).ok()?;
+        Some(self.own().dictations.clone())
     }
 }
 

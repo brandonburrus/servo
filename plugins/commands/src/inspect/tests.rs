@@ -361,6 +361,48 @@ fn the_views_are_what_ran_what_went_wrong_and_what_was_asked() {
     );
 }
 
+/// An app is told of each command who let it run, also of those that nobody was asked about.
+#[test]
+fn an_app_is_told_who_let_each_command_run() {
+    let ran = |by: &str| {
+        let mut start = started("c", by);
+        start["allowed"] = json!({"by": by});
+        command(3, by, by, vec![(5, start), (6, finished("c", 0, 1, ""))])
+    };
+    let ways = [
+        "read_only",
+        "entry",
+        "mode",
+        "project_edit",
+        "reviewer",
+        "session",
+        "owner",
+    ];
+    let mut inspection = inspection();
+    inspection.steps.extend(ways.map(ran));
+    let allowed = |browser: &Browser| {
+        let rows = listed(browser, "Permissions").into_iter();
+        rows.map(|(_, cells)| cells.concat()).collect::<Vec<_>>()
+    };
+    let plain = Book::new(inspection.clone(), &prices(), None);
+    assert_eq!(allowed(&plain.browser()), ["You said no", "Blocked"]);
+    let told = Book::new(inspection, &prices(), None).with_who();
+    assert_eq!(
+        allowed(&told.browser()),
+        [
+            "You said no",
+            "Blocked",
+            "Read only",
+            "Rule",
+            "Mode",
+            "Project edit",
+            "Reviewer",
+            "You",
+            "You"
+        ]
+    );
+}
+
 /// The view of cost has each step's own share: a reply's request is on the first step it
 /// made, and the time of a command on the command.
 #[test]

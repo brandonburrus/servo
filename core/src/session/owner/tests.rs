@@ -36,6 +36,7 @@ fn requested(id: &str) -> CommittedPayload {
         own_words: asked.own_words,
         look: asked.look,
         page: asked.page,
+        agent: None,
     }
 }
 

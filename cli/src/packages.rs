@@ -487,6 +487,12 @@ fn hook_line(hook: &Hook) -> (String, Vec<String>) {
         }
     };
     let mut notes = Vec::new();
+    if let Some(folder) = hook.folder.as_deref().filter(|folder| !folder.is_empty()) {
+        notes.push(format!("in {}", word(folder)));
+    }
+    for (name, value) in &hook.env {
+        notes.push(format!("with {name}={}", word(value)));
+    }
     if let Some(only) = &hook.only {
         notes.push(format!("only for the command {only}"));
     }

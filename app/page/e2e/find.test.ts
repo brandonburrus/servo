@@ -103,6 +103,8 @@ test("⌘F finds text in the changes", () =>
     await app.click(".nd", "new.ts");
     await app.click(".ln [data-words]", "const value3 ");
     app.shell.menu("find");
+    // The menu's word comes to the page after a moment, and what is typed before it goes elsewhere.
+    await app.until("the field has the keyboard", () => !!document.activeElement?.matches("[data-find]"));
     await app.page.type("needle");
     await expect.poll(() => counted(app)).toBe("1 of 1");
     await app.until("it is in view", () => {

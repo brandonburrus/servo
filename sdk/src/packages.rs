@@ -249,6 +249,8 @@ pub struct PackageHook {
     pub program: PackageProgram,
     /// What it gets beside [`BASE_ENV`](crate::BASE_ENV).
     pub env: Vec<(String, PackageValue)>,
+    /// Where it runs, when that is not up to its dialect.
+    pub folder: Option<PathBuf>,
     /// The starts of a session that it is asked at, `startup` or `resume`. It is asked at
     /// every one when there are none here.
     pub starts: Vec<String>,
@@ -267,6 +269,7 @@ impl PackageHook {
             dialect,
             program,
             env: Vec::new(),
+            folder: None,
             starts: Vec::new(),
             only: None,
             timeout: Duration::from_secs(60),
@@ -282,7 +285,7 @@ pub enum PackageEvent {
     UserPromptSubmit,
     PreToolUse,
     PostToolUse,
-    /// After a command that failed, which only Claude Code tells apart.
+    /// After a command that failed, which the specification does not tell apart.
     PostToolUseFailure,
     Stop,
 }
@@ -316,6 +319,18 @@ pub enum PackageDialect {
     Claude,
     /// The Agent Plugins specification.
     Standard,
+    /// GitHub Copilot's, for a hook that has its event by Copilot's own name, `preToolUse`.
+    Copilot,
+    /// GitHub Copilot's, for one that has it by the name that VS Code and Claude Code give it,
+    /// `PreToolUse`. It is told the same in other fields.
+    CopilotCompatible,
+}
+
+impl PackageDialect {
+    #[must_use]
+    pub fn is_copilot(self) -> bool {
+        matches!(self, Self::Copilot | Self::CopilotCompatible)
+    }
 }
 
 /// What a [`PackageHook`] runs.

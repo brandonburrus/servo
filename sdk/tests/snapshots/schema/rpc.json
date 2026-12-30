@@ -1015,6 +1015,13 @@
         "root": {
           "description": "The top of the checkout, which the calls about files take as their `root`. It is the\nfolder itself outside of a repository, or when only that folder may be read.",
           "type": "string"
+        },
+        "worktrees": {
+          "description": "The other worktrees of the repository that are there, where a session can be started too.\nThe main checkout is never one of them.",
+          "items": {
+            "$ref": "#/$defs/WorktreeRow"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -5032,6 +5039,10 @@
     "ListPulls": {
       "description": "Find the pull request of each branch of a project.",
       "properties": {
+        "refresh": {
+          "description": "Ask GitHub now, and do not take what it said within the last 5 minutes.",
+          "type": "boolean"
+        },
         "root": {
           "description": "As [`Workspace::root`] has it, or a worktree of one.",
           "type": "string"
@@ -9114,6 +9125,17 @@
           },
           "type": "array"
         },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingAgent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The agent that asks, when it is not the session itself."
+        },
         "allow_blank": {
           "type": "boolean"
         },
@@ -10207,6 +10229,13 @@
             "string",
             "null"
           ]
+        },
+        "worked": {
+          "description": "As [`SessionRow::worked`].",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -10740,6 +10769,13 @@
         },
         "updated_at": {
           "type": "string"
+        },
+        "worked": {
+          "description": "The branches that hold its work, the last one last: that of the pull request it was\nstarted from, and those that it or an agent of it committed to, pushed, or opened a\npull request for. Their pull requests are the session's.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -11153,6 +11189,23 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "StartFromPull": {
+      "description": "Say that a session was started from a pull request, which is then its own. Only the app knows\nthat, and the session has to be stored.",
+      "properties": {
+        "branch": {
+          "description": "The branch of the pull request.",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "id",
+        "branch"
+      ],
       "type": "object"
     },
     "StartSession": {
@@ -12577,6 +12630,25 @@
         }
       ]
     },
+    "WorktreeRow": {
+      "description": "A worktree beside the main checkout of a repository.",
+      "properties": {
+        "branch": {
+          "description": "The branch it is on. Nothing when it is on a commit that no branch was chosen for.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
     "WriteAgent": {
       "description": "Write the definition of this name in the owner's folder or a trusted project's. What the\nfile says beyond these fields stays as it is.",
       "properties": {
@@ -13443,6 +13515,15 @@
       "from": "app",
       "params": {
         "$ref": "#/$defs/SeeSession"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "sessions.started_from": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/StartFromPull"
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"

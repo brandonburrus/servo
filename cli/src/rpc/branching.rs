@@ -7,7 +7,7 @@ use servo_agent_core::host::{HostFiles, HostState};
 use servo_agent_core::{ProjectConfigPolicy, ProjectRoot, SessionStore, TrustStore, is_chat};
 use servo_agent_plugin_worktree::git::{self, Checkout, agent};
 use servo_agent_sdk::protocol::rpc::{
-    BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch,
+    BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch, WorktreeRow,
 };
 use servo_agent_sdk::{AgentWorktree, Error, ErrorCode, RpcError, SessionId};
 
@@ -69,6 +69,9 @@ impl Place {
         let top = &checkout.root;
         let rows = git::branches(top).map_err(from_git)?.into_iter();
         let rows = rows.map(|branch| BranchRow::new(branch.name, branch.remote, branch.age));
+        let trees = git::list(top).map_err(from_git)?.into_iter();
+        let trees = trees.filter(|tree| !tree.main && tree.path != *top && tree.path.is_dir());
+        let trees = trees.map(|tree| WorktreeRow::new(tree.path, tree.branch));
         let changed = match changes && places.is_trusted(top) {
             true => Some(git::dirty_files(top, true).map_err(from_git)?.len()),
             false => None,
@@ -78,7 +81,8 @@ impl Place {
             .with_linked(checkout.is_linked())
             .with_current(checkout.branch().map(str::to_owned))
             .with_branches(rows.collect())
-            .with_changed(changed))
+            .with_changed(changed)
+            .with_worktrees(trees.collect()))
     }
 }
 

@@ -196,3 +196,16 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S809** — Show the current run and every workflow to the owner on `/workflows`, start one with `/<name>` and `servo run --workflow`, keep past runs with their results, and print the graph as JSON.
   - [x] **S811** — Start a workflow from an automation that names it, without a model (after `F100`).
   - [x] **S158** — Prove the workflow is removable and does not introduce a second agent loop.
+- [x] **F56 — Web search and fetch** (M20) (P3) (after `F38`) ([ADR-0129](../../adr/0129-search-starts-as-a-trial-and-halts-at-its-limit.md), [spec](../../tech/web-search.md))
+  - [x] **S150** — Return a bounded set of search results with source URLs through `search`, with keyless Exa as a trial that the owner agrees to before the first query is sent.
+  - [x] **S1018** — Return a bounded set of results through `search` from Tavily, whose key the first search asks for in a masked field, checks, and keeps in the keychain. The owner can say no, which stops search for the session.
+  - [x] **S151** — Hold `search` to its network and credential boundary: one host, no redirects, no query with a known secret, a user-only config, and results marked as data.
+  - [x] **S950** — Halt the session when the trial's limit is reached, until the owner sets up a service or continues without search, which the model is told as an error (after `S150`, `S1018`).
+  - [x] **S951** — Search through `exa` and `firecrawl` with the owner's key (after `S1018`).
+  - [x] **S952** — Search through the owner's own server with `searxng` (after `S1018`).
+  - [x] **S953** — Search with the keyless trial from a second network, once with a filter, and see how its limit differs there (after `S150`).
+  - [x] **S954** — Halt an agent whose search reaches the limit, and ask through the top session, with one answer for all of its agents (after `S950`).
+  - [x] **S152** — Read one public page with [`fetch`](../../tech/web-pages.md) as bounded Markdown, without a key. An address that the owner typed or a search found needs no permission check ([ADR-0152](../../adr/0152-an-address-the-owner-gave-is-opened-without-a-check.md)), and a page that needs a browser comes through the owner's search service.
+- [x] **F215 — Agent Plugins for GitHub Copilot** (P3) (after `F183`) ([spec](../../tech/agent-plugins.md))
+  - [x] **S1035** — Read Copilot's plugin lists and its own manifest, and load the agents and commands that a package has for it, naming what is skipped. ([reader](../../../core/src/packages/copilot.rs))
+  - [x] **S1036** — Run the hooks that a package has for Copilot by Copilot's rules, where they can refuse and never approve (after `S1035`). ([rules](../../../plugins/hooks/src/packaged/copilot.rs))

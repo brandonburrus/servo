@@ -22,7 +22,7 @@ fn host() -> HostContext {
 fn it_says_that_it_reads_sessions_and_only_the_owner_sets_it() {
     let manifest = plugin().manifest();
     assert!(manifest.reads_sessions && Manifest::is_valid_id(&manifest.id));
-    assert_eq!(manifest.narrow.len(), 5);
+    assert_eq!(manifest.narrow.len(), 6);
 }
 
 #[tokio::test]

@@ -65,6 +65,8 @@ mod command;
 #[cfg(feature = "plugin")]
 mod context;
 #[cfg(feature = "plugin")]
+mod context_sources;
+#[cfg(feature = "plugin")]
 mod diagram;
 #[cfg(feature = "plugin")]
 mod dictation;
@@ -279,6 +281,10 @@ pub use context::{
     IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
 };
 #[cfg(feature = "plugin")]
+pub use context_sources::{
+    ContextDraft, ContextSources, ContextSourcesHandle, ContextStrategy, NoDraft, ProjectContext,
+};
+#[cfg(feature = "plugin")]
 pub use diagram::{Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramKind, DiagramLink};
 #[cfg(feature = "plugin")]
 pub use dictation::{Dictation, DictationEvent, RecordMode, Recording};
@@ -348,8 +354,9 @@ pub use lines::{
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked, ListFilter,
     Listing, OpenOptions, Opened, Placed, PluginAdmin, Presentation, Reconnected, ResumeOpts,
-    ResumeTarget, SessionControl, SessionSurfaces, Sessions, StartupAnswer, StartupQuestion,
-    StartupStep, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
+    ResumeTarget, RuleDraft, SessionControl, SessionSurfaces, Sessions, StartupAnswer,
+    StartupQuestion, StartupStep, StricterRule, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
+    WorktreeRemoved,
 };
 #[cfg(feature = "plugin")]
 pub use manifest::{
