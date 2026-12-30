@@ -248,6 +248,20 @@ of each its number, title, address, and whether it is a draft, open, merged, or 
 older than those 100 shows none.
 The address is made from the repository and the number, and not taken from the answer. After a failure it is asked again after 15 seconds.
 
+### The branches of a session
+
+The plugin writes down which branches hold work of a session, in `worked.json` of its own folder there, at most 50. `servo rpc` gives them as `worked` with
+[each session](rpc.md#about-sessions), and an app shows their pull requests as the session's. After each command of the session or of an agent below it, the plugin
+looks at the logs that git keeps of each branch, for a move that came while the command ran:
+
+- **A commit counts**, and so do an amended or picked one, a merge with a commit of its own, and a rebase. A branch that was only made, or that a pull or a fast-forward moved, does not.
+- **A push counts**, as the log of the remote's branch says it.
+- **`gh pr create` counts** when it succeeds, for the branch it names with `--head`, or else the one it ran on. `gh` refuses to open a second one.
+- **Only some branches are looked at**: the one the command's folder is on, and those the command names, itself or by the folder of a worktree. So what another session
+  does meanwhile in another worktree is not taken for its own. Two that commit in one checkout in the same second can't be told apart.
+
+A command that went on as a job counts only for what it did until then. A session from before this has none until it works on a branch again.
+
 ### One pull request
 
 For the [pull requests view](mac-app.md#the-pull-requests-view) of the Mac app, through [`servo rpc`](rpc.md#about-workspaces). The same rules hold: from the host, for a trusted project

@@ -322,7 +322,9 @@ fn a_host_that_is_killed_while_a_worktree_is_made_is_told_and_forgotten() {
             let lost = placed.unwrap_err();
             assert!(lost.to_string().contains("was lost"), "{lost}");
             home.clear("hold");
-            assert!(hosts(&home).is_empty(), "nobody takes it for one that runs");
+            // Its connection closes a moment before its lock does.
+            let forgotten = || hosts(&home).is_empty();
+            eventually("nobody takes it for one that runs", forgotten).await;
             assert_eq!(home.worktrees(), 0);
             let next = new_session(&terminal, &home).await;
             let there = moved(&terminal, &next).await;

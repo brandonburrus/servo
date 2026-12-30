@@ -5,17 +5,17 @@ use servo_agent_sdk::packages::PackageValue;
 
 use super::*;
 
-fn ctx() -> HandlerCtx {
+pub(super) fn ctx() -> HandlerCtx {
     HandlerCtx::new("/").with_session(SessionId::from("sess_1"))
 }
 
-fn at(point: HookPoint) -> HookPayload {
+pub(super) fn at(point: HookPoint) -> HookPayload {
     let mut payload = HookPayload::new(point);
     payload.cwd = Some("/".to_owned());
     payload
 }
 
-fn before(command: &str) -> HookPayload {
+pub(super) fn before(command: &str) -> HookPayload {
     let mut payload = at(HookPoint::ToolBefore);
     payload.tool_name = Some("bash".to_owned());
     payload.call_id = Some("call_1".to_owned());
@@ -23,7 +23,7 @@ fn before(command: &str) -> HookPayload {
     payload
 }
 
-fn after(command: &str, code: i32) -> HookPayload {
+pub(super) fn after(command: &str, code: i32) -> HookPayload {
     let mut payload = before(command);
     payload.point = HookPoint::ToolAfter;
     payload.exit_code = Some(code);
@@ -31,11 +31,11 @@ fn after(command: &str, code: i32) -> HookPayload {
     payload
 }
 
-fn hook(event: PackageEvent, dialect: PackageDialect, line: &str) -> PackageHook {
+pub(super) fn hook(event: PackageEvent, dialect: PackageDialect, line: &str) -> PackageHook {
     PackageHook::new(event, dialect, PackageProgram::Shell(line.to_owned()))
 }
 
-fn handler(hook: PackageHook) -> PackagedHandler {
+pub(super) fn handler(hook: PackageHook) -> PackagedHandler {
     PackagedHandler {
         id: "demo#0".to_owned(),
         package: "demo".to_owned(),
@@ -55,19 +55,19 @@ async fn standard(event: PackageEvent, line: &str, payload: HookPayload) -> Resu
     handler(hook).call(payload, &ctx()).await
 }
 
-fn deny(reason: &str) -> HookOutcome {
+pub(super) fn deny(reason: &str) -> HookOutcome {
     HookOutcome::Deny {
         reason: reason.to_owned(),
     }
 }
 
-fn block(reason: &str) -> HookOutcome {
+pub(super) fn block(reason: &str) -> HookOutcome {
     HookOutcome::Block {
         reason: reason.to_owned(),
     }
 }
 
-fn says(text: &str) -> HookOutcome {
+pub(super) fn says(text: &str) -> HookOutcome {
     HookOutcome::Context {
         text: text.to_owned(),
     }

@@ -2,9 +2,12 @@ import type * as Servo from "servo-protocol";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import type { Place } from "../model/place";
+import { lookOf } from "../model/pulls";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { Awaited } from "./Coming";
 import { Icon, Ui } from "./icons";
+import { PullIcon } from "./PullParts";
 
 const WIDTH = 248;
 /** From this many on, the branches can be searched. */
@@ -39,6 +42,7 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
     if (button.current) open();
   }, [place.branchCalls]);
 
+  useStore(at.repository);
   const label = at.branchLabel;
   if (label === null) return null;
   const close = () => {
@@ -46,6 +50,7 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
     place.toField();
   };
   const here = at.branchHere;
+  const pull = at.isNew ? null : at.pullHere;
   const rows: Servo.BranchRow[] = now?.branches ?? [];
   // The branch that the folder is on comes first, also when the new worktree starts from another.
   const all = [...(now?.current ? [{ name: now.current, age: "", remote: false }] : []), ...rows];
@@ -73,8 +78,8 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
         ref={button} type="button" className={`glass br ${isOpen ? "on" : ""}`} aria-label={`Branch ${label}`} aria-expanded={isOpen} disabled={!!doing}
         title={doing ? `${doing}…` : spelled(label)} onClick={() => (isOpen ? close() : open())}
       >
-        {doing ? <Icon of="SPIN" /> : <Ui of={isTree ? "folder-git-2" : "git-branch"} size={15} />}
-        <span className="cut">{doing ? `${doing}…` : spelled(label)}</span><Icon of="DOWN" />
+        <Ui of={isTree ? "folder-git-2" : "git-branch"} size={15} />
+        <span className="cut">{doing ? <Awaited>{doing}…</Awaited> : spelled(label)}</span><Icon of="DOWN" />
       </button>
       {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={close} />}
       <div
@@ -104,6 +109,19 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
           {!found.length && <p className="mnote" style={{ padding: "6px 10px" }}>{words ? "No branch is called that" : "There is no other branch"}</p>}
         </div>
         <div className="sepl" />
+        {pull && (
+          <button
+            type="button" className="opt" title={spelled(pull.title)}
+            onClick={() => {
+              close();
+              at.pulls.show(pull.number);
+              at.showPanel(true, "Pull requests");
+            }}
+          >
+            <PullIcon of={pull} isMerging={!!at.mergeOf(pull.number)?.on} size={14} />
+            <span className="cut" style={{ flex: 1 }}>Pull request {pull.number}, {lookOf(pull.state).name.toLowerCase()}</span>
+          </button>
+        )}
         {/* A new worktree gets a branch of its own by itself. */}
         {!at.makesWorktree && (name === null ? row(<Icon of="BRANCH" />, "New branch", () => setName("")) : (
           <div className="opt" style={{ boxSizing: "border-box" }}>

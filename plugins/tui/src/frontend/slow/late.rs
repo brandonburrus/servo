@@ -544,6 +544,23 @@ async fn the_commands_of_plugins_that_are_loaded_again_are_there_without_being_a
     desk.shows("/changelog  /help").await;
 }
 
+/// The host may have something of its own that depends on the plugins.
+#[tokio::test(start_paused = true)]
+async fn the_host_is_told_that_the_session_loaded_its_plugins_again() {
+    let desk = Desk::open().await;
+    desk.commits(servo_agent_sdk::CommittedPayload::SessionReloaded {
+        system_prompt_layout: None,
+        system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+        system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+        plugins: Vec::new(),
+        api: None,
+        executor: None,
+        reasoning_effort_cleared: false,
+    });
+    desk.settles().await;
+    assert_eq!(desk.host.did(), ["reloaded session-0"]);
+}
+
 /// A line that waits behind a command which loads the plugins again is read with the
 /// commands that there are then.
 #[tokio::test(start_paused = true)]

@@ -1,4 +1,5 @@
 import type * as Servo from "servo-protocol";
+import type { PullMark, PullState } from "./pulls";
 
 /** What the sidebar shows: the sessions that wait for the owner, those they pinned, and the others in groups. */
 
@@ -13,7 +14,7 @@ export type From = "app" | "terminal" | "automation";
 /** How the owner has the sidebar. It belongs to the app, not to Servo. */
 export interface View {
   group: "workspace" | "status" | "none";
-  sort: "used" | "name" | "status";
+  sort: "used" | "name" | "status" | "pull";
   /** What each row says beside its name. */
   repository: boolean;
   branch: boolean;
@@ -23,12 +24,14 @@ export interface View {
   states: State[];
   branches: string[];
   from: From[];
+  /** Of the pull request of its branch. */
+  pulls: (PullState | "none")[];
 }
 export const VIEW: View = {
   group: "workspace", sort: "used", repository: false, branch: false, time: false, archived: false,
-  states: [], branches: [], from: [],
+  states: [], branches: [], from: [], pulls: [],
 };
-export const isFiltered = (view: View) => view.states.length + view.branches.length + view.from.length > 0;
+export const isFiltered = (view: View) => view.states.length + view.branches.length + view.from.length + view.pulls.length > 0;
 
 export interface Item {
   id: Servo.SessionId;
@@ -43,6 +46,8 @@ export interface Item {
   state: State;
   branch: string | null;
   from: From;
+  /** The newest one of its branch. */
+  pull: (PullMark & { isMerging: boolean }) | null;
   isPinned: boolean;
   isArchived: boolean;
 }
@@ -94,10 +99,14 @@ export const rootOf = (row: Servo.SessionRow) => row.root ?? row.cwd;
 /** The latest first. */
 export const byUse = (a: Item, b: Item) => b.used - a.used || (a.id < b.id ? 1 : -1);
 const RANK: State[] = ["needsYou", "working", "finished", "idle"];
+/** Those that something is still to be done for come first. */
+const PULLS: View["pulls"] = ["open", "draft", "merged", "closed", "none"];
+const stateOf = (it: Item): View["pulls"][number] => (it.pull && PULLS.includes(it.pull.state as PullState) ? (it.pull.state as PullState) : "none");
 const ORDERS: Record<View["sort"], (a: Item, b: Item) => number> = {
   used: byUse,
   name: (a, b) => a.name.localeCompare(b.name) || byUse(a, b),
   status: (a, b) => RANK.indexOf(a.state) - RANK.indexOf(b.state) || byUse(a, b),
+  pull: (a, b) => PULLS.indexOf(stateOf(a)) - PULLS.indexOf(stateOf(b)) || byUse(a, b),
 };
 
 /** What is known of the sessions beside their rows. */
@@ -106,6 +115,7 @@ export interface Known {
   inView: Set<string>;
   /** The ones that go on in the app. */
   own?: Set<string>;
+  pullOf?: (row: Servo.SessionRow) => Item["pull"];
 }
 
 export function listsOf(
@@ -131,7 +141,7 @@ export function listsOf(
   const waits = (it: Item) => now.held?.has(it.id) ?? it.mark === "needsYou";
   const fits = (it: Item) => {
     const has = <T>(chosen: T[], value: T | null) => !chosen.length || (value !== null && chosen.includes(value));
-    return has(view.states, it.state) && has(view.branches, it.branch) && has(view.from, it.from);
+    return has(view.states, it.state) && has(view.branches, it.branch) && has(view.from, it.from) && has(view.pulls, stateOf(it));
   };
   const order = ORDERS[view.sort];
   const cut = (all: Item[], key: string, most: number) => {
@@ -182,7 +192,7 @@ function firstOf(items: Item[], most: number): Item[] {
 export function itemOf(row: Servo.SessionRow, known: Known): Item {
   const item: Item = {
     id: row.id, name: row.title ?? "New session", used: Date.parse(row.updated_at) || 0,
-    root: rootOf(row), state: "idle", branch: row.branch ?? null,
+    root: rootOf(row), state: "idle", branch: row.branch ?? null, pull: known.pullOf?.(row) ?? null,
     from: row.source === "automation" ? "automation" : !known.own || known.own.has(row.id) ? "app" : "terminal",
     isPinned: row.pinned === true, isArchived: row.archived === true,
   };

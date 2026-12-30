@@ -9,8 +9,8 @@ use serde_json::json;
 use servo_agent_core::{ProjectConfigPolicy, ProjectContent, SessionStore};
 use servo_agent_core::{TrustStore, host::HostState};
 use servo_agent_sdk::{
-    CommandActivity, FrontendServices, OpenOptions, Placed, SlashCommand, SlashCommandOptions,
-    WorktreeChoice,
+    CommandActivity, FrontendServices, OpenOptions, Placed, PluginAdmin as _, SlashCommand,
+    SlashCommandOptions, WorktreeChoice,
 };
 
 use super::super::tests::{
@@ -31,7 +31,7 @@ fn hosted(root: &Path) -> Hosted {
     Hosted::new(
         Arc::new(manager),
         hosts,
-        Own::of(&commands, &[Arc::new(Says)]),
+        Own::of(&commands, &[Arc::new(Says)], &[]),
     )
 }
 
@@ -446,6 +446,67 @@ fn a_terminal_takes_its_own_from_the_plugins_its_startup_loaded() {
             // It runs once, and one that is refused takes nothing away.
             sessions.startup().await.unwrap_err();
             assert_eq!(sessions.own().commands.len(), own.len());
+        },
+    );
+}
+
+/// The host leaves out the commands of a plugin that is turned off, and the terminal has its
+/// own copy of those that act on it.
+#[cfg(feature = "voice")]
+#[test]
+fn a_plugin_that_is_turned_off_or_on_changes_what_the_terminal_has_of_it() {
+    at_home(
+        "host::hosted::tests::a_plugin_that_is_turned_off_or_on_changes_what_the_terminal_has_of_it",
+        |root| async move {
+            let project = ProjectContent::resolve(&root.join("project")).expect("a project");
+            let trust = TrustStore::at(root.join("home/.servo/trust.json"));
+            trust.grant(&project).expect("a grant");
+            let launch = Launch {
+                frontend: "tui".to_owned(),
+                resume: None,
+            };
+            let manager = Arc::new(Manager::for_surface(launch, Given::default()));
+            let hosts = Hosts::new(root.join("home/.servo"), program(&root));
+            let sessions = Hosted::new(manager, hosts, Own::default());
+            sessions.startup().await.expect("settled");
+            let session = sessions
+                .create(new_in(&root))
+                .await
+                .expect("it opens")
+                .session;
+            let voice = || {
+                let commands = sessions.slash_commands(&session).expect("it is here");
+                let mut commands = commands.into_iter();
+                commands.find(|command| command.name() == "voice")
+            };
+            let before = voice().expect("it is on");
+            sessions.reloaded(&session);
+            let held = Arc::downgrade(&sessions.own);
+            eventually("it is read", || held.strong_count() == 1).await;
+            // What it does meanwhile, such as a download, goes on.
+            assert!(Arc::ptr_eq(&before, &voice().expect("it is still on")));
+            for enabled in [false, true] {
+                sessions
+                    .manager
+                    .set_plugin_enabled_for_session(&session, "voice", enabled)
+                    .await
+                    .expect("it is written");
+                session.reload().await.expect("it loads");
+                sessions.reloaded(&session);
+                // The host and the terminal load on their own, and either can be first.
+                let listens = || {
+                    !sessions
+                        .dictations(&session)
+                        .expect("it is here")
+                        .is_empty()
+                };
+                eventually("the command follows", || voice().is_some() == enabled).await;
+                eventually("the source follows", || listens() == enabled).await;
+            }
+            sessions
+                .close(session, EndReason::Completed)
+                .await
+                .expect("it ends");
         },
     );
 }

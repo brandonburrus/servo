@@ -103,6 +103,7 @@ export default defineConfig({
     '/docs/concepts/providers-and-models/': '/docs/use/models/',
     '/docs/concepts/sandboxing/': '/docs/use/permissions/',
     '/docs/use/sandbox-and-permissions/': '/docs/use/permissions/',
+    '/docs/use/auto-review/': '/docs/use/permissions/',
     '/docs/concepts/secrets/': '/docs/customize/secrets/',
     '/docs/concepts/sessions/': '/docs/use/sessions/',
     '/docs/concepts/skills/': '/docs/customize/skills/',

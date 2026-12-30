@@ -1,6 +1,7 @@
 import type { NewProject } from "../model/project";
 import { short } from "../model/seen";
 import { useStore } from "../model/store";
+import { told } from "../model/words";
 import { Dialog } from "./Dialog";
 
 /** What the owner says about a new project. Return makes it. */
@@ -31,7 +32,7 @@ export function ProjectSheet({ project, close }: { project: NewProject; close: (
             <button type="button" role="switch" className={`sw2 ${project.git ? "on" : ""}`} aria-checked={project.git} aria-label="Set up git" onClick={() => project.set({ git: !project.git })}><i /></button>
           </div>
         </div>
-        {problem && <p className="serr" role="alert">{[problem.message, problem.hint].filter(Boolean).join(" ")}</p>}
+        {problem && <p className="serr" role="alert">{told(problem)}</p>}
         <div className="sbtns">
           <span className="snote">It starts empty, and a new session opens in it.</span>
           <button type="button" className="ch lt" onClick={close}>Cancel</button>

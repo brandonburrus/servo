@@ -1,7 +1,7 @@
 //! What one session has seen of the notes, and what it did to them.
 
-use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ use crate::store::{Entry, Key, Scope};
 /// The most notes that a session changes.
 pub(crate) const MOST_CHANGES: usize = 20;
 
-const FILE: &str = "session.json";
+pub(crate) const FILE: &str = "session.json";
 
 /// One thing that a call did.
 #[derive(Clone, Debug)]
@@ -33,6 +33,50 @@ struct Kept {
     changed: usize,
     /// The digest of each note as this session saw it last.
     seen: BTreeMap<String, String>,
+    #[serde(default, flatten)]
+    start: Start,
+}
+
+/// What reflection has to know to tell whether the session needed a note.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Start {
+    /// The start of the digest of every note that there was when the session began.
+    there: Option<BTreeMap<String, String>>,
+    /// Those that it was told of.
+    listed: BTreeSet<String>,
+    /// Those that the model read.
+    opened: BTreeSet<String>,
+}
+
+/// As much of a digest as tells the texts of one note apart.
+const DIGEST: usize = 16;
+
+fn short(entry: &Entry) -> String {
+    entry.note.digest().chars().take(DIGEST).collect()
+}
+
+impl Start {
+    /// What was kept of a session in `file`, which may be another one than those served here.
+    pub(crate) fn read(file: &Path) -> std::io::Result<Self> {
+        let text = files::read(file)?.unwrap_or_default();
+        let kept: Kept = serde_json::from_str(&text).unwrap_or_default();
+        Ok(kept.start)
+    }
+
+    /// Whether `entry` was there and said the same.
+    pub(crate) fn had(&self, entry: &Entry) -> bool {
+        let there = self.there.as_ref();
+        there.and_then(|there| there.get(&entry.key.id())) == Some(&short(entry))
+    }
+
+    pub(crate) fn listed(&self, key: &Key) -> bool {
+        self.listed.contains(&key.id())
+    }
+
+    pub(crate) fn opened(&self, key: &Key) -> bool {
+        self.opened.contains(&key.id())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -86,6 +130,31 @@ impl Sessions {
         self.keep(session, |kept| {
             for entry in entries {
                 kept.seen.insert(entry.key.id(), entry.note.digest());
+            }
+        });
+    }
+
+    /// The session was told of `listed` when there were `entries`. After a compaction it is
+    /// told again, and what there was at its start stays.
+    pub(crate) fn started(&self, session: &dyn SessionOps, entries: &[Entry], listed: &[&Entry]) {
+        self.keep(session, |kept| {
+            for entry in listed {
+                kept.seen.insert(entry.key.id(), entry.note.digest());
+                kept.start.listed.insert(entry.key.id());
+            }
+            kept.start.there.get_or_insert_with(|| {
+                let there = entries.iter().map(|entry| (entry.key.id(), short(entry)));
+                there.collect()
+            });
+        });
+    }
+
+    /// The model read `entries`.
+    pub(crate) fn opened(&self, session: &dyn SessionOps, entries: &[Entry]) {
+        self.keep(session, |kept| {
+            for entry in entries {
+                kept.seen.insert(entry.key.id(), entry.note.digest());
+                kept.start.opened.insert(entry.key.id());
             }
         });
     }

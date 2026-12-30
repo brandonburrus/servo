@@ -4,6 +4,7 @@ import { spelled } from "../model/seen";
 import { Problem, type Server } from "../model/server";
 import { APIS, type Chosen, Key, Setup, fits, freeName, hostOf, isReady, offered } from "../model/setup";
 import { useStore } from "../model/store";
+import { Awaited, ComingRows } from "./Coming";
 import { price, room } from "./ModelCard";
 import { Told } from "./Rows";
 import { Icon, Logo, NoLogo } from "./icons";
@@ -62,7 +63,9 @@ export function Providers({ setup, picked = () => {} }: { setup: Setup; picked?:
         <div className="foot1"><span /><button type="button" className="ch" onClick={() => void setup.load()}>Try again</button></div>
       </>
     );
-  if (!choices) return <p className="says" role="status"><Icon of="SPIN" />Looking at what is set up, and for servers on this Mac</p>;
+  if (!choices) return (
+    <ComingRows label="Looking at what is set up, and for servers on this Mac" as="pick1" icon={20} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }} rows={[84, 62, 96, 70, 58, 88, 74, 66]} />
+  );
   if (isOther) return <Other taken={setup.taken} back={() => setOther(false)} go={(url, api, name) => {
     setup.other(url, api, name);
     picked();
@@ -229,9 +232,10 @@ function Checked({ setup, children }: { setup: Setup; children?: string }) {
   const { check, value } = key;
   const title = spelled(setup.at!.title);
   const say = (icon: ReactNode, text: string) => <p className="says" role="status">{icon}{text}</p>;
+  const says = (text: string) => <p className="says" role="status"><Awaited>{text}</Awaited></p>;
   switch (check.is) {
     case "none": return value || key.way !== "paste" ? null : say(null, "Servo checks the key as soon as it is there. That costs nothing");
-    case "asking": return say(<Icon of="SPIN" />, setup.needsKey && key.way !== "none" ? "Checking the key. That costs nothing" : `Asking ${title} for its models`);
+    case "asking": return says(setup.needsKey && key.way !== "none" ? "Checking the key. That costs nothing" : `Asking ${title} for its models`);
     case "good": {
       const works = check.note ? spelled(check.note) : setup.needsKey && key.way !== "none" ? "The key works" : setup.at!.local ? `${title} answers on this Mac` : `${title} answers`;
       return say(<Icon of="CHECK" />, `${works.replace(/\.$/, "")}${children ? `. ${children}` : ""}`);
@@ -314,12 +318,12 @@ export function KeyAndModel({ setup, hasModels, act, isBusy, done, back }: {
         </>
       )}
       {hasModels ? <Checked setup={setup}>{hasNone ? "It lists no models, so type the ID of one" : "Choose a model"}</Checked> : <Checked setup={setup} />}
+      {hasModels && key?.check.is === "asking" && <div style={{ paddingTop: 16 }}><ComingRows label="Asking for the models" as="srow" end={110} className="card2" rows={[130, 104, 146, 92]} /></div>}
       <Grow show={setup.isAnswered}>
         {hasModels && <div style={{ paddingTop: 16 }}><Models setup={setup} chosen={setup.model} pick={(id) => setup.picks(id)} /></div>}
         {setup.problem && <Wrong problem={setup.problem} />}
         <div className="foot1">
           <span>{hasModels ? "You can change it for each session" : ""}</span>
-          {isBusy && <Icon of="SPIN" />}
           <button type="button" className="ch go lg" disabled={!goes || isBusy} onClick={done}>{act}</button>
         </div>
       </Grow>
@@ -384,7 +388,7 @@ function ChangeKey({ server, provider, done }: { server: Server; provider: strin
   }, [server, provider]);
   const cancel = <button type="button" className="ch" onClick={() => done(null)}>Cancel</button>;
   if (problem) return <><Wrong problem={problem} /><div className="foot1"><span />{cancel}</div></>;
-  if (!known) return <><p className="says" role="status"><Icon of="SPIN" />Looking at what is set up</p><div className="foot1"><span />{cancel}</div></>;
+  if (!known) return <><ComingRows label="Looking at what is set up" as="srow" end={120} className="card2" rows={[96]} /><div className="foot1"><span />{cancel}</div></>;
   return <Changing {...known} cancel={cancel} done={() => done(provider)} />;
 }
 
@@ -403,7 +407,7 @@ function Changing({ store, title, usual, cancel, done }: {
     >
       <KeyFields store={store} title={title} usual={usual} />
       {check.is === "bad" ? <Wrong problem={check.problem} />
-      : <p className="says" role="status">{isAsking && <Icon of="SPIN" />}Servo checks the key before it keeps it. That costs nothing</p>}
+      : <p className="says" role="status">{isAsking ? <Awaited>Checking the key. That costs nothing</Awaited> : "Servo checks the key before it keeps it. That costs nothing"}</p>}
       <div className="foot1">
         <span />{cancel}
         <button type="submit" className="ch go lg" disabled={!store.value || isAsking}>Save</button>

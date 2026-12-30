@@ -11,12 +11,13 @@ use std::time::Duration;
 use servo_agent_core::connection::{Lane, Outbound, encode_tell};
 use servo_agent_core::host::{HostFiles, HostRecord, HostState, NewsKind};
 use servo_agent_core::{SessionIndex, SessionStore, is_chat, storage};
+use servo_agent_plugin_github as github;
 use servo_agent_plugin_worktree::git;
 use servo_agent_sdk::protocol::rpc::{
     LIST_LIMIT, LastEvent, LastEventKind, ListSessions, Now, RunState, RunningRow, RunningSessions,
     SessionList, SessionRow, SessionsChanged,
 };
-use servo_agent_sdk::{AttentionKind, Error, Result, SessionId, SessionMeta};
+use servo_agent_sdk::{AttentionKind, Error, PLUGIN_STATE_DIR, Result, SessionId, SessionMeta};
 
 use super::workspaces::{self, Roots};
 use crate::host::unseen;
@@ -105,6 +106,7 @@ fn rows(home: &Path) -> Result<Rows> {
     let found = HostFiles::new(home).list();
     let found = found.map_err(|error| failed(running::unread(&error)))?;
     let mut roots = Roots::default();
+    let store = SessionStore::new(home);
     let hosts = found.hosts.into_iter().filter_map(|host| {
         let now = now(&host)?;
         // A folder that JSON cannot name would keep all of the others from the app.
@@ -115,7 +117,9 @@ fn rows(home: &Path) -> Result<Rows> {
             let root = roots.of(&host.cwd);
             let chat = host.cwd.to_str().is_some_and(|cwd| is_chat(cwd, &id));
             let row = RunningRow::new(host.session, host.cwd, host.title, now);
-            (id, row.with_root(Some(root)).with_chat(chat))
+            let worked = store.dir(&id).map(|dir| worked(&dir)).unwrap_or_default();
+            let row = row.with_root(Some(root)).with_chat(chat);
+            (id, row.with_worked(worked))
         })
     });
     Ok(hosts.collect())
@@ -230,9 +234,11 @@ fn rows_with(
         let archived = marks.archived.contains(&meta.id) && running.is_none();
         let kept = marks.kept.contains(&meta.id);
         let pinned = marks.pinned.contains(&meta.id);
+        let worked = store.dir(&meta.id).map(|dir| worked(&dir));
         SessionRow::new(meta)
             .with_root(Some(root))
             .with_branch(branch)
+            .with_worked(worked.unwrap_or_default())
             .with_running(running)
             .with_archived(archived)
             .with_kept(kept)
@@ -240,6 +246,18 @@ fn rows_with(
             .with_ended(ended)
     });
     rows.collect()
+}
+
+/// The branches that hold work of the session in `dir`, whose pull requests are its own. The
+/// branch that its folder is on says nothing: others work there too, and some only read.
+fn worked(dir: &Path) -> Vec<String> {
+    let plugin = dir.join(PLUGIN_STATE_DIR).join(github::ID);
+    let mut worked = github::worked_on(&plugin);
+    let from = storage::started_from(dir).filter(|from| !worked.contains(from));
+    if let Some(from) = from {
+        worked.insert(0, from);
+    }
+    worked
 }
 
 /// Read files away from the threads that pass messages on.

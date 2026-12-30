@@ -42,6 +42,8 @@ pub(crate) struct Check {
     pub(crate) stands: Stands,
     /// The job whose log says what went wrong, for one of GitHub's own.
     pub(crate) job: Option<u64>,
+    /// The workflow that job is of, and what it ran for.
+    pub(crate) workflow: Option<(String, String)>,
     /// What it says of itself, for any other.
     pub(crate) says: String,
     pub(crate) url: Option<String>,
@@ -244,7 +246,7 @@ autoMergeRequest { enabledAt } isInMergeQueue mergeCommit { oid } \
 reviewRequests(first: 1) { totalCount } reviewThreads(first: 100) { nodes { isResolved } } \
 commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { \
 __typename ... on CheckRun { name status conclusion databaseId detailsUrl title summary \
-checkSuite { app { slug } } } ... on StatusContext { context state description targetUrl } \
+checkSuite { app { slug } workflowRun { event workflow { name } } } } ... on StatusContext { context state description targetUrl } \
 } } } } } } }";
 
 const PLACE: &str = "viewer { login } repository(owner: $owner, name: $name) { \
@@ -506,7 +508,9 @@ impl RawPull {
 fn checks_once(checks: Vec<Check>) -> Vec<Check> {
     let mut once: Vec<Check> = Vec::with_capacity(checks.len());
     for check in checks {
-        match once.iter_mut().find(|known| known.name == check.name) {
+        let is_same =
+            |known: &&mut Check| known.name == check.name && known.workflow == check.workflow;
+        match once.iter_mut().find(is_same) {
             Some(known) if known.job.is_some() && check.job > known.job => *known = check,
             // Two that only share a name both count.
             _ => once.push(check),
@@ -537,6 +541,11 @@ fn check(raw: &Value) -> Check {
         .filter_map(text)
         .filter(|said| !said.trim().is_empty())
         .collect();
+    let workflow = raw.pointer("/checkSuite/workflowRun").and_then(|run| {
+        let workflow = run.pointer("/workflow/name")?.as_str()?;
+        let event = run.get("event")?.as_str()?;
+        Some((workflow.to_owned(), event.to_owned()))
+    });
     let url = text("detailsUrl").or_else(|| text("targetUrl"));
     let is_page = |url: &&str| {
         url.starts_with("https://")
@@ -550,6 +559,7 @@ fn check(raw: &Value) -> Check {
         ),
         stands,
         job: job.filter(|_| own == Some("github-actions")),
+        workflow,
         says: says.join("\n\n"),
         url: url.filter(is_page).map(str::to_owned),
     }
