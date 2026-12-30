@@ -1149,6 +1149,14 @@ impl Manager {
         let sources = self.user_sources().with_walk(self.seen());
         write(&sources, &|id, enabled| self.toggle(session, id, enabled)).map_err(failed)
     }
+
+    /// The config of the project at `cwd`, else of the surface's folder, which has to be
+    /// trusted.
+    fn project_sources(&self, cwd: Option<PathBuf>) -> Result<servo_agent_core::Sources> {
+        let cwd = cwd.or_else(|| self.surface_dir());
+        let policy = ProjectConfigPolicy::RequireTrust;
+        app::sources_at(cwd.as_deref(), policy, self.given()).map_err(failed)
+    }
 }
 
 impl Manager {
@@ -2344,6 +2352,36 @@ impl ConfigAdmin for Manager {
                 .resettle(&session, &change.key)
                 .map_err(|error| saved_only(&change.key, &error))?;
             Ok(change)
+        })
+        .await
+    }
+
+    async fn draft_project_rule(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        rule: &servo_agent_sdk::StricterRule,
+    ) -> Result<Option<servo_agent_sdk::RuleDraft>> {
+        let (cwd, rule) = (session.cwd(), rule.clone());
+        self.on_blocking_pool("the project's rules", move |manager| {
+            let sources = manager.project_sources(cwd)?;
+            servo_agent_core::draft_project_rule(&sources, &rule)
+                .map_err(|error| failed(app::fail_from(error)))
+        })
+        .await
+    }
+
+    async fn add_project_rule(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        rule: &servo_agent_sdk::StricterRule,
+        draft: &servo_agent_sdk::RuleDraft,
+    ) -> Result<bool> {
+        for_a_person("a project's trust is not renewed")?;
+        let (cwd, rule, draft) = (session.cwd(), rule.clone(), draft.clone());
+        self.on_blocking_pool("the project's rules", move |manager| {
+            let sources = manager.project_sources(cwd)?;
+            servo_agent_core::add_project_rule(&sources, &rule, &draft)
+                .map_err(|error| failed(app::fail_from(error)))
         })
         .await
     }

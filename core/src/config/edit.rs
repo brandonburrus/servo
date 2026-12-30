@@ -1,5 +1,7 @@
 //! Reading and changing the user's own config file.
 
+use servo_agent_sdk::{RuleDraft, StricterRule};
+
 use super::*;
 
 /// The user config file as it stands, for reading and editing it as a whole.
@@ -365,6 +367,67 @@ pub fn edit_project_key(
         check(&LoadedConfig::read(&candidate)?)
     };
     edit_trusted(sources, &file, key, &change, accept)
+}
+
+/// What `rule` would write into the `.servo.json` at the root of the project that `sources`
+/// is in. `None` when a rule there or of the owner's is as strict for the same commands.
+pub fn draft_project_rule(
+    sources: &Sources,
+    rule: &StricterRule,
+) -> Result<Option<RuleDraft>, ConfigError> {
+    let root = files::repository_root(&sources.cwd).unwrap_or_else(|| sources.cwd.clone());
+    let file = root.join(files::PROJECT_FILE);
+    if file.is_symlink() {
+        return Err(ConfigError::file(
+            &file,
+            "is a link, which is not followed",
+            "change the file that it leads to in an editor",
+        ));
+    }
+    let glob = CommandGlob::parse(&rule.pattern).map_err(|error| {
+        ConfigError::file(&file, error.to_string(), "name a command as it is typed")
+    })?;
+    let verdict = rule.verdict();
+    let there = super::load_permissions_config(sources)?.commands;
+    let is_as_strict = |one: &CommandRule| one.glob == glob && one.verdict >= verdict;
+    if there.iter().any(is_as_strict) {
+        return Ok(None);
+    }
+    let key = ["permissions", "commands", &rule.pattern].map(str::to_owned);
+    let change = files::Change::Set(Value::from(verdict.as_str()));
+    let Some((old, new)) = files::edited(&file, &key, &change)? else {
+        return Ok(None);
+    };
+    let mut candidate = sources
+        .clone()
+        .with_project_config(ProjectConfigPolicy::RequireTrust);
+    candidate.instead = Some((file.clone(), new.clone()));
+    LoadedConfig::read(&candidate)?;
+    let holds = |one: &CommandRule| one.verdict != PermissionVerdict::Allow;
+    let draft = RuleDraft::new(file, old, new);
+    Ok(Some(draft.with_is_first(!there.iter().any(holds))))
+}
+
+/// Write `rule` when that changes exactly what `draft` says, and say whether it did. The
+/// project stays trusted, as with [`edit_project_key`]. Only the person may ask for it.
+pub fn add_project_rule(
+    sources: &Sources,
+    rule: &StricterRule,
+    draft: &RuleDraft,
+) -> Result<bool, ConfigError> {
+    if draft_project_rule(sources, rule)?.as_ref() != Some(draft) {
+        return Ok(false);
+    }
+    let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
+    let home = store.path().parent().unwrap_or(Path::new("/"));
+    let locks = home.join(servo_agent_sdk::LOCKS_DIR);
+    replace_file(
+        Some(sources),
+        &locks,
+        &draft.file,
+        &draft.old,
+        Some(&draft.new),
+    )
 }
 
 /// Change a project file and keep the project trusted, when it is trusted with the file as it
