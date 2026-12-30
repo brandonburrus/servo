@@ -224,6 +224,11 @@ async fn an_agent_that_works_is_stopped_with_its_run() {
     stage.stands(WorkflowState::Stopped).await;
     // Whoever stopped it knows.
     assert!(stage.news().is_empty());
+    // The session ends later, and the run has ended only once.
+    stage.reopen().await;
+    let logged = stage.logged();
+    let ended = logged.iter().filter(|kind| *kind == "workflow.ended");
+    assert_eq!(ended.count(), 1, "{logged:?}");
     let (code, said) = stage.workflow(&["stop"]).await;
     assert_eq!((code, said.contains("no workflow is running")), (2, true));
     // The next one gets the next number, and the first can still be looked at.

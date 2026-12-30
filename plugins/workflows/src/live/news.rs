@@ -40,6 +40,10 @@ impl Live {
             held.stored.told_at = ended_steps;
         }
         if state.is_over() {
+            // What it still had at work can end later than the run.
+            if std::mem::replace(&mut held.told_over, true) {
+                return;
+            }
             let ms = held.stored.lasted_ms(0);
             let mut news = WorkflowNews::ended(&self.name, self.number, state, ms);
             if let WorkflowNews::Ended {

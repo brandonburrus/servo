@@ -81,6 +81,8 @@ struct Held {
     fresh: Vec<usize>,
     /// Whether the session was told that the run is interrupted.
     told_paused: bool,
+    /// Whether its end was told, which is news once.
+    told_over: bool,
     /// The worktrees that are being ended.
     closing: BTreeSet<usize>,
 }
@@ -154,6 +156,7 @@ impl Live {
                 reported,
                 fresh: Vec::new(),
                 told_paused,
+                told_over: false,
                 closing: BTreeSet::new(),
             }),
             slots,

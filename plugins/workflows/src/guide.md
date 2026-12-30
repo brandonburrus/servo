@@ -60,6 +60,7 @@ they can only read. An agent also sees an image, if its model takes images.
 - A question to the user: `ask: go ahead, change it` with 2 to 20 choices, and the question as its
   text, which can have values in it. It gives `answer`, one of the choices, and `comment`, what the
   user typed beside it. Its only other setting is `if`. The steps after it wait for the answer.
+  It is the only way to ask during a run: an agent cannot ask the user anything.
 - A group: headings below it. It gives the results of its steps.
 
 ## Settings
