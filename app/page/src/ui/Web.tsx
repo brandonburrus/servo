@@ -124,16 +124,16 @@ function Foot({ at, browser, leaf, tool }: { at: Conversation; browser: Browser;
   if (!it && !canMark) return null;
   return (
     <div className={`wbar ${it?.isNeed && !tool ? "need" : ""}`}>
-      {leaf && isUnseen(leaf) && <button type="button" className="ch sml wshr" onClick={() => browser.share(leaf)}>Share with Servo</button>}
+      {leaf && isUnseen(leaf) && <button type="button" className="ch sml wshare" onClick={() => browser.share(leaf)}><Ui of="eye" size={15} />Share with Servo</button>}
       {canMark && (
-        <button type="button" className={`tx tink wcm ${tool ? "on" : ""}`} aria-pressed={!!tool} title="Annotate the page  ⇧⌘M" onClick={() => browser.marksWith(tool ? null : "element")}>
+        <button type="button" className={`ch sml wcm ${tool ? "on" : ""}`} aria-pressed={!!tool} title="Annotate the page  ⇧⌘M" onClick={() => browser.marksWith(tool ? null : "element")}>
           <Ui of="mouse-pointer-2" size={15} />Annotate
         </button>
       )}
       {tool ? <Tools browser={browser} tool={tool} /> : it && (
         <>
           {it.icon === "spin" ? <Icon of="SPIN" /> : it.icon === "check" ? <span style={{ display: "flex", color: "var(--ok)" }}><Icon of="CHECK" /></span> : it.icon && <Ui of={it.icon} size={15} color="var(--need)" />}
-          <span role="status" className={it.isShort ? "wst cut" : "wst"} title={it.isShort ? it.says : undefined}>{it.says}</span>
+          <span role="status" className={it.isShort ? "wsaid cut" : "wsaid"} title={it.isShort ? it.says : undefined}>{it.says}</span>
           {it.acts.map(([name, does]) => <button key={name} type="button" className="ch sml" onClick={does}>{name}</button>)}
         </>
       )}
