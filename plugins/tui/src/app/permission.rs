@@ -38,8 +38,8 @@ use servo_agent_sdk::{
 use servo_agent_sdk::protocol::WorkflowStart;
 
 use super::{
-    Action, App, Block, Conversation, Front, PATH_CELLS, Standing, cut, holds_through_approval,
-    shorten,
+    Action, AgentAsk, App, Block, Conversation, Front, PATH_CELLS, Standing, cut,
+    holds_through_approval, shorten,
 };
 use crate::input::Input;
 use crate::keymap::{Context, KeyAction, Keymap};
@@ -634,7 +634,7 @@ impl Conversation {
             },
         );
         if ask.agent.is_some() {
-            self.agent_asks.push_back(ask);
+            self.agent_asks.push_back(AgentAsk::Permission(ask));
         } else {
             self.permissions.push_back(ask);
         }
@@ -643,12 +643,32 @@ impl Conversation {
 
     /// How many agents wait for an answer.
     pub(crate) fn agents_asking(&self) -> usize {
-        let asking = self.permissions.iter().chain(&self.agent_asks);
-        asking
-            .filter_map(|ask| ask.agent.as_ref())
+        let asked = self.permissions.iter().map(|ask| ask.agent.as_ref());
+        let held = self.agent_asks.iter().map(AgentAsk::agent);
+        let on_screen = self.question.iter().map(|asked| asked.agent.as_ref());
+        let behind = self.questions.iter().map(|asked| asked.agent.as_ref());
+        asked
+            .chain(held)
+            .chain(on_screen)
+            .chain(behind)
+            .flatten()
             .map(|agent| agent.id.as_str())
             .collect::<HashSet<_>>()
             .len()
+    }
+
+    /// Whether one of them asks something else than a permission.
+    pub(crate) fn agents_ask_more(&self) -> bool {
+        let held = |ask: &AgentAsk| matches!(ask, AgentAsk::Question(_));
+        self.agent_asks.iter().any(held)
+            || self.question.as_ref().is_some_and(|it| it.agent.is_some())
+            || self.questions.iter().any(|it| it.agent.is_some())
+    }
+
+    /// How many permission questions wait.
+    pub(crate) fn permissions_waiting(&self) -> usize {
+        let held = |ask: &&AgentAsk| matches!(ask, AgentAsk::Permission(_));
+        self.permissions.len() + self.agent_asks.iter().filter(held).count()
     }
 
     /// The folder a call names for itself, spelled out.
@@ -707,15 +727,15 @@ impl Conversation {
 
     fn drop_permissions(&mut self, gone: impl Fn(&Ask) -> bool) -> bool {
         let front = self.permissions.front().is_some_and(&gone);
-        let waiting = |app: &Self| app.permissions.len() + app.agent_asks.len();
-        let before = waiting(self);
+        let before = self.permissions_waiting();
         self.permissions.retain(|ask| !gone(ask));
-        self.agent_asks.retain(|ask| !gone(ask));
+        self.agent_asks
+            .retain(|ask| !matches!(ask, AgentAsk::Permission(ask) if gone(ask)));
         self.taking_agents &= !self.agent_asks.is_empty();
         if front {
             self.stand_permission();
         }
-        waiting(self) != before
+        self.permissions_waiting() != before
     }
 
     /// Start the wait of the question that is on screen from now on.
@@ -735,9 +755,13 @@ impl App {
         if self.front() != Front::Prompt || (writes && !self.taking_agents) {
             return;
         }
-        if let Some(ask) = self.agent_asks.pop_front() {
-            self.permissions.push_back(ask);
-            self.stand_permission();
+        match self.agent_asks.pop_front() {
+            Some(AgentAsk::Permission(ask)) => {
+                self.permissions.push_back(ask);
+                self.stand_permission();
+            }
+            Some(AgentAsk::Question(asked)) => self.question = Some(asked.into()),
+            None => {}
         }
         self.taking_agents &= !self.agent_asks.is_empty();
     }

@@ -101,7 +101,7 @@ pub use changes::ChangeSources;
 pub use child::{
     AgentOpen, AgentSetup, ChildHost, ChildRequest, ChildSession, Children, CurrentSession,
     Hosting, LinePlace, ModelSelector, OpenedAgent, Place, ReasoningSelector, SharedContext,
-    commands_from, granted_from, taken,
+    TopSession, commands_from, granted_from, taken,
 };
 pub use clock::rfc3339_millis;
 pub use config::{

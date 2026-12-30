@@ -13,11 +13,11 @@ use servo_agent_sdk::ModelNames;
 use servo_agent_sdk::display_safe;
 use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed, WorkflowNews};
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, AssistantBlock, BrowserCell, CallId, ContentPart, Escalation,
-    Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, NetworkGrant, NoticeKind,
-    PermissionAnswer, PermissionId, QuestionId, QuestionLook, QuestionReply, ReapOutcome,
-    SecretAnswer, StartupQuestion, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage,
-    WakeTrigger, Warning,
+    ApprovalDecision, ApprovalId, AskingAgent, AssistantBlock, BrowserCell, CallId, ContentPart,
+    Escalation, Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, NetworkGrant,
+    NoticeKind, PermissionAnswer, PermissionId, QuestionId, QuestionLook, QuestionReply,
+    ReapOutcome, SecretAnswer, StartupQuestion, ToolCallDelta, TransientPayload, TurnId,
+    TurnReason, Usage, WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
     CHATS_DIR, CommandLevel, Delivery, MentionedFile, Notifications, SessionId, StreamItem,
@@ -1438,6 +1438,10 @@ impl Approval {
 /// One owner question waiting for an answer.
 pub(crate) struct Question {
     pub(crate) id: QuestionId,
+    /// The agent that asks, when it is not the session.
+    pub(crate) agent: Option<AskingAgent>,
+    /// The call of that agent.
+    call_id: Option<CallId>,
     pub(crate) text: String,
     pub(crate) title: Option<String>,
     pub(crate) choices: Vec<String>,
@@ -1470,6 +1474,8 @@ impl Question {
         let selected = vec![false; choices.len()];
         Self {
             id,
+            agent: None,
+            call_id: None,
             text,
             title,
             choices,
@@ -1485,6 +1491,13 @@ impl Question {
             reading: None,
             standing: Standing::default(),
         }
+    }
+
+    /// The same question, asked by `agent` in its call `call_id`.
+    fn asked_by(mut self, agent: Option<AskingAgent>, call_id: CallId) -> Self {
+        self.call_id = agent.is_some().then_some(call_id);
+        self.agent = agent;
+        self
     }
 
     /// Show `look` beside its words.
@@ -1540,7 +1553,10 @@ impl Question {
 
 /// A live question that is waiting for the one on screen to close.
 pub(crate) struct WaitingQuestion {
-    id: QuestionId,
+    pub(crate) id: QuestionId,
+    /// The call that asks, as the log names it.
+    call_id: CallId,
+    pub(crate) agent: Option<AskingAgent>,
     text: String,
     title: Option<String>,
     choices: Vec<String>,
@@ -1562,6 +1578,22 @@ impl From<WaitingQuestion> for Question {
         )
         .with_look(asked.look)
         .on_page(asked.page)
+        .asked_by(asked.agent, asked.call_id)
+    }
+}
+
+/// What an agent asks.
+pub(crate) enum AgentAsk {
+    Permission(permission::Ask),
+    Question(WaitingQuestion),
+}
+
+impl AgentAsk {
+    pub(crate) fn agent(&self) -> Option<&AskingAgent> {
+        match self {
+            Self::Permission(ask) => ask.agent.as_ref(),
+            Self::Question(asked) => asked.agent.as_ref(),
+        }
     }
 }
 
@@ -4117,14 +4149,7 @@ impl App {
                 false => Action::None,
             },
             Some(KeyAction::QuestionDecline | KeyAction::Cancel) => self.decline_question(),
-            Some(KeyAction::Interrupt) => {
-                if self.status.busy() {
-                    self.status = Status::Stopping;
-                    Action::Interrupt
-                } else {
-                    Action::None
-                }
-            }
+            Some(KeyAction::Interrupt) => self.interrupt_question(),
             Some(KeyAction::CursorUp) => {
                 if choice && !context {
                     self.move_question_pick(false);
@@ -4215,12 +4240,7 @@ impl App {
             Some(KeyAction::QuestionDecline | KeyAction::Cancel) => {
                 return self.decline_question();
             }
-            Some(KeyAction::Interrupt) => {
-                if self.status.busy() {
-                    self.status = Status::Stopping;
-                    return Action::Interrupt;
-                }
-            }
+            Some(KeyAction::Interrupt) => return self.interrupt_question(),
             _ => {
                 let question = self.question.as_ref();
                 if let Some(reading) = question.and_then(|question| question.reading.as_ref()) {
@@ -4330,11 +4350,27 @@ impl App {
         self.resolve_question(QuestionReply::Declined)
     }
 
+    /// Stop the turn, which takes its question with it. What an agent asks is no reason to stop
+    /// the turn of the session above it, so only the agent's command is stopped.
+    fn interrupt_question(&mut self) -> Action {
+        if self.question.as_ref().is_some_and(|it| it.agent.is_some()) {
+            return self.resolve_question(QuestionReply::Cancelled);
+        }
+        if self.status.busy() {
+            self.status = Status::Stopping;
+            return Action::Interrupt;
+        }
+        Action::None
+    }
+
     /// Resolve the question on screen locally and bring the next one forward.
     fn resolve_question(&mut self, reply: QuestionReply) -> Action {
         let Some(question) = self.question.take() else {
             return Action::None;
         };
+        if question.agent.is_some() {
+            self.following = question.call_id;
+        }
         self.show_next_question();
         Action::ResolveQuestion(question.id, reply)
     }

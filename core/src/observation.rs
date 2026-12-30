@@ -846,10 +846,12 @@ impl<'a> Observation<'a> {
                 title,
                 choices,
                 multiple,
+                agent,
                 ..
             } => new("question.requested", LogLevel::Info)
                 .log("question_id", question_id.as_str())
                 .log("call_id", call_id.as_str())
+                .log("agent", agent.as_ref().map(|agent| agent.id.as_str()))
                 .log("multiple", multiple.then_some(true))
                 .content(Some("question"), None, || question.as_str())
                 .content(Some("title"), None, || title.as_deref())

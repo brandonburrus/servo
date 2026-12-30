@@ -77,7 +77,8 @@ const oneLine = (text: string) => spelled(text).replaceAll("\n", " ");
 
 function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
   const ask = empty(it.order, spelled(it.question));
-  if (it.title) ask.reasons = [spelled(it.title)];
+  if (it.agent) ask.reasons.push(`Agent ${spelled(it.agent.id)} (${spelled(it.agent.label)})`);
+  if (it.title) ask.reasons.push(spelled(it.title));
   if (it.warning) ask.warning = spelled(it.warning);
   const choices = it.choices ?? [];
   ask.question = {

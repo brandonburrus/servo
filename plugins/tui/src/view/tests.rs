@@ -202,6 +202,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         dictating: false,
         effort: None,
         agents_asking: 0,
+        agents_ask_more: false,
         agents_held: false,
         cwd: "~/src/servo",
         max_width: None,

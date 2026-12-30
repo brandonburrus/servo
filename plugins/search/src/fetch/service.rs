@@ -56,7 +56,7 @@ impl Reads for Pages {
                 if held.tells(&message) {
                     let hint = "Check your account there, or set search.page_service to false";
                     let warning = Warning::new(&message, hint);
-                    let _ = session.log_warning(ID, &warning).await;
+                    let _ = session.warn_owner(ID, &warning).await;
                 }
                 return Some(Err(format!(
                     "{name} was asked too, but {why}. The user was told."

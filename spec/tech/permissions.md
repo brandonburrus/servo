@@ -519,6 +519,9 @@ nobody, and what would ask is refused in it.
 - **The agent holds no slot while it waits** ([subagents](subagents.md#limits)), and the
   others keep working.
 - **`Ctrl+C` in the box** refuses that question and leaves the owner's own turn running.
+- **A command can ask more than permission.** Only one that says so may ask from an agent, as [`search`](web-search.md#agents) does. Its question
+  waits in the same queue, and `Ctrl+C` stops the command. The attention line then says that agents need `you`. The next step of a
+  command that was just answered opens at once.
 - With no surface attached, a session that has a [host](detached-sessions.md#while-nobody-is-attached)
   waits for one, unless `session.on_ask_detached` says otherwise. A question that is refused then is
   recorded as refused by `policy`, because nobody is there to answer. The headless rule applies only to

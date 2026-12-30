@@ -68,9 +68,9 @@ fn over(why: Ended, agent: bool) -> Refusal {
     };
     Refusal::failed(match agent {
         true => format!(
-            "{why}, and an agent cannot ask the user to set up another service. Go on with what \
-             you have, and say in your answer what you could not look up and that web search has \
-             to be set up from the main session."
+            "{why}, and nobody is here to set up another service. If this ran in a job, run \
+             search directly instead. Otherwise go on with what you have, and say in your answer \
+             what you could not look up and that web search has to be set up from the main session."
         ),
         false => format!(
             "{why}, and nobody is here to set up another service. If this ran in a job, run search \
@@ -84,9 +84,9 @@ const NOBODY: &str = "the user has not chosen a web search service, and cannot b
 Nothing was sent. If this ran in a job, run search directly instead. Otherwise go on with what \
 you have, and tell the user what you could not look up.";
 
-const AGENT: &str = "the user has not chosen a web search service, and an agent cannot ask them. \
-Nothing was sent. Go on with what you have, and say in your answer what you could not look up \
-and that web search has to be set up from the main session.";
+const AGENT: &str = "the user has not chosen a web search service, and cannot be asked here. \
+Nothing was sent. If this ran in a job, run search directly instead. Otherwise go on with what \
+you have, and say in your answer what you could not look up and that web search has to be set up from the main session.";
 
 /// What the owner is told of a search that could not ask them.
 const UNASKED: &str = "A web search did not run, because it needs a search service of yours";
@@ -161,6 +161,10 @@ impl Command for SearchCommand {
 
     /// Nothing in the project changes.
     fn honors_read_only(&self) -> bool {
+        true
+    }
+
+    fn asks_for_agents(&self) -> bool {
         true
     }
 
@@ -310,7 +314,7 @@ impl Call<'_> {
             Some(Access::Trial) | None => {}
             Some(access) => return self.search(&access).await,
         }
-        let mut asking = self.held.asking.lock().await;
+        let mut asking = self.turn_to_ask(io).await;
         // Another search may have asked while this one waited.
         match self.ready().await? {
             Some(Access::Trial) => {
@@ -320,7 +324,7 @@ impl Call<'_> {
                     Ok(found) => return Ok((Service::Trial, found)),
                     Err(why) => why,
                 };
-                asking = self.held.asking.lock().await;
+                asking = self.turn_to_ask(io).await;
                 match self.ready().await? {
                     Some(Access::Trial) | None => self.halt(io, why).await,
                     Some(access) => {
@@ -333,9 +337,21 @@ impl Call<'_> {
                 drop(asking);
                 self.search(&access).await
             }
-            None if self.session.depth() > 0 => Err(Refusal::failed(AGENT)),
             None => self.begin(io).await,
         }
+    }
+
+    /// Wait until no other search of the session or an agent asks the owner.
+    async fn turn_to_ask(&self, io: &mut CommandIo) -> tokio::sync::MutexGuard<'_, ()> {
+        if let Ok(asking) = self.held.asking.try_lock() {
+            return asking;
+        }
+        io.waits_for_answer();
+        self.held.asking.lock().await
+    }
+
+    fn is_agent(&self) -> bool {
+        self.session.depth() > 0
     }
 
     /// The service to use, unless the owner wants no search in this session. One that they
@@ -445,15 +461,15 @@ impl Call<'_> {
         if self.held.tells(message) {
             // A session that cannot keep a warning still gives the model its answer.
             let warning = Warning::new(message, hint);
-            let _ = self.session.log_warning(ID, &warning).await;
+            let _ = self.session.warn_owner(ID, &warning).await;
         }
     }
 
     /// Ask the owner of the first search how they want to search, and do it.
     async fn begin(&self, io: &mut CommandIo) -> Outcome<(Service, Vec<Found>)> {
-        let nobody = Refusal::failed(NOBODY);
+        let nobody = Refusal::failed(if self.is_agent() { AGENT } else { NOBODY });
         loop {
-            let asked = setup::first(io, &self.query.words).await;
+            let asked = setup::first(io, &self.query.words, self.is_agent()).await;
             match self.said(asked, &nobody).await? {
                 Some(First::Trial) => {
                     self.keep(&Access::Trial).await;
@@ -475,13 +491,9 @@ impl Call<'_> {
     /// Hold the search that the trial refused until the owner sets up a service, or goes on
     /// without search.
     async fn halt(&self, io: &mut CommandIo, why: Ended) -> Outcome<(Service, Vec<Found>)> {
-        if self.session.depth() > 0 {
-            self.tell(UNASKED, UNASKED_HINT).await;
-            return Err(over(why, true));
-        }
-        let nobody = over(why, false);
+        let nobody = over(why, self.is_agent());
         loop {
-            let asked = setup::paused(io, why).await;
+            let asked = setup::paused(io, why, self.is_agent()).await;
             match self.said(asked, &nobody).await? {
                 Some(()) => {
                     if let Some(found) = self.set_up(io, &nobody).await? {
