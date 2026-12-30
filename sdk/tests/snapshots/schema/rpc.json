@@ -11446,7 +11446,7 @@
           "type": "string"
         },
         "files": {
-          "description": "The files that trust covers, from the root.",
+          "description": "The files that trust covers, from the root, and the `.mcp.json` of the folder, whose\nservers wait for trust and then for an approval each.",
           "items": {
             "type": "string"
           },

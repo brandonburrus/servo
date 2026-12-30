@@ -64,7 +64,7 @@ export function Panel({ at, place, host, isOpen, isWide, hasSide, opensFormatted
         {wasOpen.current && (
           <>
             <div style={{ containerType: "inline-size", containerName: "ptop" }}>
-              <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, padding: `6px 9px 8px ${isWide && !hasSide ? 82 : 12}px` }}>
+              <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
                 <div className="well segs" role="group" aria-label="Show">
                   {TABS.map((it) => (
                     <button key={it} type="button" className={`sg ${tab === it ? "on" : ""}`} aria-pressed={tab === it} onClick={() => at.showPanel(true, it)}>

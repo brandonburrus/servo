@@ -141,10 +141,10 @@ export function Sidebar({ desk, place, hide, search }: {
       className="glass" aria-label="Sessions"
       style={{
         position: "absolute", top: 8, bottom: 8, left: 8, width: 264, boxSizing: "border-box",
-        borderRadius: "var(--corner)", padding: "8px 8px 12px", display: "flex", flexDirection: "column", gap: 18,
+        borderRadius: "var(--corner)", padding: "0 8px 12px", display: "flex", flexDirection: "column", gap: 18,
       }}
     >
-      <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: "calc(var(--strip) - 32px)", flex: "none", padding: "0 2px 0 10px" }}>
+      <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: "calc(var(--strip) - 16px)", marginBottom: -8, flex: "none", padding: "0 2px 0 10px" }}>
         <Lights margin={12} />
         <button type="button" className="ib" aria-label="Hide the sidebar" title="Hide the sidebar" onClick={hide}>
           <Icon of="SIDE" />
@@ -242,7 +242,7 @@ export function Sidebar({ desk, place, hide, search }: {
       )}
     </nav>
     {menu && <button type="button" className="veil" aria-label="Close" onClick={closeMenu} onContextMenu={(e) => { e.preventDefault(); closeMenu(); }} />}
-    <NewMenu place={place} isOpen={menu === "new"} close={closeMenu} className="tr" style={{ top: 48, left: 64 }} />
+    <NewMenu place={place} isOpen={menu === "new"} close={closeMenu} className="tr" style={{ top: "calc(var(--strip) - 12px)", left: 64 }} />
     <ViewMenu desk={desk} isOpen={menu === "view"} close={closeMenu} />
     {menu && typeof menu !== "string" && ("item" in menu
       ? <RowMenu desk={desk} item={menu.item} x={menu.x} y={menu.y} at="sidebar" close={closeMenu} />
