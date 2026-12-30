@@ -42,6 +42,7 @@ Each `PastPart` has the number of its event in `seq` and one of these in `what`:
 | `Owner(PastWords)` | A message: its `text`, and in `keyed` the byte ranges that came from the keyboard or from `/voice` |
 | `Model(String)` | A reply, without what the model thought |
 | `Command(PastCommand)` | The `line` without comments and here-documents, `passed`, and `by_owner` for one run with `!`. `passed` is `None` when the command was cut off or became a background job |
+| `Agent(PastTask)` | An agent that was started: the `task` it was given, its `definition`, `read_only`, and how many `requests` it made |
 | `Refused { line, reason }` | A permission question that was answered with no |
 | `Undone { files }` | The files that `/undo` put back |
 
