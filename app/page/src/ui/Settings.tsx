@@ -1,7 +1,7 @@
 import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Looks, rootOf } from "../model/look";
 import { type Adding, type Choice, type Control, type Group, type Listed, type Numbered, PAGES, numberIn, type PageId, type Row, found, pagesOf } from "../model/pages";
-import { linesOf, wantsSearch } from "../model/offers";
+import { linesOf, wantsSearch } from "../model/listing";
 import type { Settings } from "../model/settings";
 import { useStore } from "../model/store";
 import { useLight } from "./App";
@@ -420,7 +420,7 @@ const Themes = ({ at, set }: { at: string; set: (theme: Theme) => void }) => (
         <button key={id} type="button" className={`theme ${id === at ? "on" : ""}`} aria-pressed={id === at} onClick={() => set(id)}>
           <span className="shot1" aria-hidden>
             <Tiny isLight={id !== "dark"} />
-            {id === "system" && <span className="half"><Tiny isLight={false} /></span>}
+            {id === "system" && <span className="half2"><Tiny isLight={false} /></span>}
           </span>
           <span className="tname">{name}</span>
         </button>

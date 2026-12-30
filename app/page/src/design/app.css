@@ -120,7 +120,7 @@ header>.narrow{display:none!important}
 .theme{display:flex;flex-direction:column;align-items:center;gap:9px;border-radius:12px;font-size:13px;line-height:18px;color:var(--dim)}
 .shot1{position:relative;width:100%;height:112px;border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px var(--hair)}.theme:hover .shot1{box-shadow:0 0 0 1px var(--fill2)}
 .theme.on{color:var(--ink);font-weight:600}.theme.on .shot1{box-shadow:0 0 0 2px var(--base2),0 0 0 4px var(--accent)}
-.half{position:absolute;inset:0;clip-path:polygon(0 0,58% 0,42% 100%,0 100%)}
+.half2{position:absolute;inset:0;clip-path:polygon(0 0,58% 0,42% 100%,0 100%)}
 .sv.tiny{position:absolute;inset:0;height:112px;min-height:0;display:flex;--ba:1;background:var(--base)}
 .tiny i{display:block;border-radius:50%;flex:none}.tiny b{display:block;height:4px;border-radius:2px;background:var(--ink);opacity:.34}
 .tside{height:102px;width:31%;margin:5px 0 5px 5px;padding:7px 6px;box-sizing:border-box;border-radius:7px;background:var(--g1);box-shadow:inset 0 0 0 .5px var(--rim);display:flex;flex-direction:column;gap:3px}

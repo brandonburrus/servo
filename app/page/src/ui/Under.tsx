@@ -2,7 +2,7 @@ import type * as Servo from "servo-protocol";
 import { type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import type { Desk } from "../model/desk";
-import { choicesOf, linesOf, wantsSearch } from "../model/offers";
+import { choicesOf, linesOf, wantsSearch } from "../model/listing";
 import type { Place } from "../model/place";
 import { MODES, cost, effortName } from "../model/words";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";

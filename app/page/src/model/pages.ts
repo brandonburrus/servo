@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { type Look, type LookChange, OWN_FONT, POINTS, SYSTEM_FONTS, faceOf, solidOf } from "./look";
-import { type Listing, choicesOf, usable } from "./offers";
+import { type Listing, choicesOf, usable } from "./listing";
 import { type Rule, type RuleKind, Settings } from "./settings";
 import { MODES, cost, effortName } from "./words";
 

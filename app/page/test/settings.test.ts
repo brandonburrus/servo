@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { type Look, type LookChange, Looks, faceOf, rootOf, solidOf } from "../src/model/look";
-import { choicesOf, linesOf, usable } from "../src/model/offers";
+import { choicesOf, linesOf, usable } from "../src/model/listing";
 import { type Page, type Row, amount, found, numberIn, pagesOf, since, spent } from "../src/model/pages";
 import { Settings } from "../src/model/settings";
 import { NodeHost, SERVO, World, until } from "./world";
