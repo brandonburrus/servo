@@ -7,6 +7,7 @@ import { QUESTION, roomFor } from "../model/room";
 import { SILENT } from "../model/server";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { useDrawn } from "./drawn";
 import { BranchButton } from "./Branch";
 import { lastInView } from "./FindInTalk";
 import { Hall } from "./Hall";
@@ -204,7 +205,10 @@ export function App({ desk, place, looks, shellAnswered }: {
   }, []);
 
   const isStarting = !!desk.first && server.state.is !== "failed";
-  const isLoading = !isStarting && server.state.is !== "failed" && !(desk.isRead && (desk.isListed || desk.problem));
+  // A conversation comes a moment after the list of them.
+  const isThere = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at && (at.isNew || at.isLoaded));
+  const hasNone = !at && !desk.lists.groups.length;
+  useDrawn((isPainted) => desk.host.drawn(isPainted), !desk.isLoading && (isStarting || isThere || hasNone || !!desk.problem || server.state.is === "failed"), 700);
   const root = rootOf(look, isLight);
   return (
     <OpenLink.Provider value={(url) => desk.host.openLink(url)}>
@@ -214,7 +218,7 @@ export function App({ desk, place, looks, shellAnswered }: {
           <div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} />
           {isStarting ? (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}><StartPage start={desk.first!} server={server} isShellSilent={!shellAnswered()} /></div>
-          ) : isLoading ? <Loading /> : (
+          ) : desk.isLoading ? <Loading /> : (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
               <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
                 <Sidebar desk={desk} place={place} hide={() => showSide(false)} search={() => setFinding(true)} />
@@ -233,7 +237,7 @@ export function App({ desk, place, looks, shellAnswered }: {
             </div>
           )}
         </div>
-        {isFinding && !isStarting && !isLoading && <Palette place={place} acts={menu.current} close={() => setFinding(false)} />}
+        {isFinding && !isStarting && !desk.isLoading && <Palette place={place} acts={menu.current} close={() => setFinding(false)} />}
         <ManageSheet desk={desk} />
         {project && <ProjectSheet project={project} close={() => place.projects(false)} />}
         {at && <UndoDialog key={keyOf(at)} at={at} />}

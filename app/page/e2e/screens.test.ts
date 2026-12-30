@@ -264,17 +264,26 @@ test("the pull requests, in every part", async () => {
   await isLevel("a comment beside two columns");
 });
 
-test("a comment on code goes into the message with one click, and its words don't", async () => {
+test("asking to fix a comment sends it at once, without its words, and what is typed stays", async () => {
   await open("scene=reading&github=servo");
+  await click('[aria-label="Message"]');
+  await page.type("half a thought");
   await click('button[aria-label="Show the side panel"]');
   await wait(400);
   await click("aside .segs .sg", "Pull requests");
   await click(".rvf .tx", "Ask to fix");
-  await wait(200);
-  const said = await page.run(() => document.querySelector<HTMLElement>('[aria-label="Message"]')!.innerText);
-  expect(said).toContain("Fix what was said in the review of #412: ");
-  expect(said).toContain("limit.rs:24");
-  expect(said).not.toContain("bursts");
+  await wait(300);
+  const now = () => page.run(() => ({
+    field: document.querySelector<HTMLElement>('[aria-label="Message"]')!.innerText.trim(), log: document.querySelector<HTMLElement>('[role="log"]')!.innerText,
+    asked: [...document.querySelectorAll<HTMLButtonElement>("aside button:disabled")].map((it) => it.innerText),
+  }));
+  const { field, log, asked } = await now();
+  expect(field).toBe("half a thought");
+  expect(log).toContain("Fix what was said in the review of #412:");
+  expect(log).toContain("limit.rs:24");
+  expect(log).not.toContain("bursts");
+  expect(asked).toEqual(["Asked"]);
+  await isLevel("a request that was sent");
 });
 
 test("where the sidebar and the menus name a pull request", async () => {
@@ -292,6 +301,67 @@ test("where the sidebar and the menus name a pull request", async () => {
     await isLevel(name, true);
     await click('[aria-label="Create from"] .opt');
   }
+});
+
+test("the line over the pull requests starts where the list does, also in the whole window", async () => {
+  await open("scene=reading&github=servo");
+  await click('button[aria-label="Show the side panel"]');
+  await click("aside .segs .sg", "Pull requests");
+  await click("aside .lh .tx", "All pull requests");
+  const starts = () => page.run(() => ["aside .lhs span", "aside .prs .mh", "aside .prw svg"].map((css) => {
+    const range = document.createRange();
+    const it = document.querySelector(css)!;
+    if (it.matches("svg")) return it.getBoundingClientRect().left;
+    range.selectNodeContents(it);
+    return range.getBoundingClientRect().left;
+  }));
+  for (const width of ["beside", "whole"]) {
+    if (width === "whole") await click("aside [data-wide]");
+    await wait(600);
+    const [line, heading, icon] = await starts();
+    expect(Math.abs(line! - heading!), width).toBeLessThan(1);
+    expect(Math.abs(line! - icon!), width).toBeLessThan(1);
+    // Its words are as high as the button at its other end.
+    const [words, button] = await page.run(() => ["aside .lhs span", "aside .lh .ib svg"].map((css) => {
+      const { top, bottom } = document.querySelector(css)!.getBoundingClientRect();
+      return (top + bottom) / 2;
+    }));
+    expect(Math.abs(words! - button!), width).toBeLessThan(1);
+  }
+});
+
+test("a button under the pointer stands out from its card in light", async () => {
+  /** How far the colors of the button and of what is under it are apart, from 0 to 255. */
+  const apart = () => page.run(() => {
+    const button = document.querySelector<HTMLElement>("button.ch:hover");
+    if (!button) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const to = canvas.getContext("2d", { willReadFrequently: true })!;
+    const under: string[] = [];
+    for (let at = button.parentElement; at; at = at.parentElement) under.unshift(getComputedStyle(at).backgroundColor);
+    const paint = (all: string[]) => {
+      for (const it of all) { to.fillStyle = it; to.fillRect(0, 0, 1, 1); }
+      return [...to.getImageData(0, 0, 1, 1).data];
+    };
+    const card = paint(["#fff", ...under]);
+    const own = paint([getComputedStyle(button).backgroundColor]);
+    return Math.max(...card.map((it, n) => Math.abs(it - own[n]!)));
+  });
+  const over = async (css: string, text: string) => {
+    await page.move((await page.run(look, css, text, false))!);
+    await wait(250);
+    expect(await apart(), text).toBeGreaterThan(20);
+  };
+  await open("settings=github&github=out");
+  await click(".srow .ch", "Sign in…");
+  // The pointer stays where the next button comes.
+  await over(".srow .ch", "Copy and open GitHub");
+  await open("scene=reading&github=servo");
+  await click('button[aria-label="Show the side panel"]');
+  await click("aside .segs .sg", "Pull requests");
+  await over("aside .gate .ch", "Ask to fix");
+  await over("aside .gate .ch", "Turn on…");
 });
 
 test("signing in to GitHub, in the settings and at the first start", async () => {

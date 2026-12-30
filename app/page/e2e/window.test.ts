@@ -4,6 +4,24 @@ import { covered } from "./level";
 
 const SIDEBAR = 'nav[aria-label="Sessions"] [data-id]';
 
+test("a window opens with what is in it", () =>
+  inApp({ replies: [{ text: "Hello." }] }, async (app) => {
+    const opened = async (it: typeof app) => {
+      await it.until("it is open", () => "opened" in window);
+      return it.page.run(() => (window as never as { opened: string }).opened);
+    };
+    expect(await opened(app)).toContain("New session in");
+    await app.send("Hi");
+    await app.says("Hello.");
+    await app.again();
+    const again = await opened(app);
+    // A window waits for its conversation for 0.7 s and no longer, which a busy machine can take to load it.
+    const waited = await app.page.run(() => (window as never as { openedAfter: number }).openedAfter);
+    if (waited < 650) for (const part of ["The title", "Hello."]) expect(again).toContain(part);
+    else expect(again).toMatch(/The title|Loading/);
+    expect(await opened(await app.settings())).toMatch(/General[^]*Models/);
+  }));
+
 for (const panel of [false, true]) {
   test(`every button in view can be clicked, at each size of the window${panel ? " with the panel" : ""}`, () =>
     inApp({ replies: [{ run: ["echo hello"] }, { text: "Hello." }], files: { "a.md": "# A\n" } }, async (app) => {

@@ -10,3 +10,8 @@
 .setw .lb.ghc{font:600 17px/24px var(--code);letter-spacing:.08em;user-select:all}
 .half:is(.before,.after) .rnote{width:min(520px,calc(50cqw - 60px))}.said1 .md table{font-size:13px;line-height:19px}.said1 .md :is(th,td){padding:6px 10px}
 .tev .tl3{display:block;margin:0;padding-top:1px}.pper .cut{padding-top:1px}
+/* The line over the list starts where the headings and the icons under it do, also in the whole window. */
+.lh.prtop{width:100%;max-width:1060px;margin-inline:auto;box-sizing:border-box;padding-inline:18px 11px}
+.lh.pbk>.tx:first-child{margin-left:-4px}.pah{padding-left:0}
+/* A button on a light card would turn as white as the card under the pointer. */
+.sv.light :is(.setw,.pcard) .ch:not(.go,.del):hover{background:color-mix(in srgb,var(--fill),var(--ink) 9%)!important}

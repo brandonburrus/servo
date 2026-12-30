@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
-import type { Conversation } from "../model/conversation";
+import type { Conversation, ToFix } from "../model/conversation";
 import { excerptOf } from "../model/diff";
 import type { Host } from "../model/host";
 import type { Place } from "../model/place";
@@ -19,7 +19,7 @@ import { FindInText } from "./FindInFile";
 import { Icon, Ui } from "./icons";
 import { Lines } from "./Lines";
 import { PickedBar } from "./PickedBar";
-import { Face, Notes, PullIcon, Said, Stands, ThreadCard, When, askToFix, checkCount, nameOf } from "./PullParts";
+import { Face, Notes, PullIcon, Said, Stands, ThreadCard, When, AskToFix, askAbout, checkCount, nameOf } from "./PullParts";
 import { OpenLink } from "./Rich";
 import { IN_IT, type Mark, Tree, useAbove, useTree } from "./Tree";
 
@@ -72,7 +72,7 @@ function List({ at, all, own }: { at: Conversation; all: Repository; own: PullMa
   const show = (it: { number: number }) => at.pulls.show(it.number);
   return (
     <>
-      <div className="lh">
+      <div className="lh prtop">
         <span className="lhs">{all.openAt > 0 && <span>{open.length ? `${open.length}${all.hasMore ? "+" : ""} open` : "None open"}</span>}</span>
         <span style={{ flex: 1 }} />
         <Again isReading={all.isReading} press={() => all.readOpen(true)} />
@@ -137,8 +137,8 @@ interface Shown {
   me: string | null;
   /** Whether it is the one of the session's branch, which Servo can work on here. */
   isOwn: boolean;
-  /** Puts threads into the message, where the session can do something about them. */
-  fix: ((threads: Thread[]) => void) | null;
+  /** The button that has threads fixed, where the session can do something about them. */
+  fix: ((threads: Thread[], name?: string) => ReactNode) | null;
 }
 
 function One({ at, place, host, all, own, number, isWide }: { at: Conversation; place: Place; host: Host; all: Repository; own: PullMark | null; number: number; isWide: boolean }) {
@@ -152,13 +152,13 @@ function One({ at, place, host, all, own, number, isWide }: { at: Conversation; 
   const isOwn = own?.number === number;
   const shown: Shown | null = pull && {
     at, pull, me, isOwn,
-    fix: isOwn && isPending(pull.summary.state) ? (threads) => askToFix(at, number, threads) : null,
+    fix: isOwn && isPending(pull.summary.state) ? (threads, name) => <AskToFix at={at} ask={askAbout(number, threads)} {...(name ? { name } : { isPlain: true })} /> : null,
   };
   const part = shown ? view.part : "talk";
   const isFiles = part === "files";
   return (
     <>
-      <div className="lh">
+      <div className="lh pbk">
         <button type="button" className="tx" onClick={() => view.show(null)}><Icon of="BACK" />All pull requests</button>
         <span style={{ flex: 1 }} />
         {!isOwn && summary && isPending(summary.state) && <button type="button" className="ch sml lt" onClick={() => void place.newFromPull(at.root, summary)}>Start a session</button>}
@@ -285,11 +285,11 @@ function Merging({ at, pull, me, isOwn, fix }: Shown) {
     if (gate.tone === "ok") return null;
     if (gate.id === "checks") {
       const failed = pull.checks.filter((it) => it.state === "failed");
-      return failed.length > 0 && fix ? <button type="button" className="ch sml" onClick={() => asksToMend(at, failed)}>Ask to fix</button>
+      return failed.length > 0 && fix ? <AskToFix at={at} ask={askToMend(failed)} />
       : <button type="button" className="tx" onClick={() => at.pulls.toPart("checks")}>Show</button>;
     }
     return gate.id === "state" && pull.conflicts && gate.tone === "bad" && fix
-      ? <button type="button" className="ch sml" onClick={() => at.asksToFix(`Settle the conflicts of #${number} with its base branch.`, [])}>Ask to fix</button> : null;
+      ? <AskToFix at={at} ask={{ words: `Settle the conflicts of #${number} with its base branch.`, remarks: [] }} /> : null;
   };
   return (
     <section className="pcard mbox" aria-label="Ready to merge?">
@@ -315,9 +315,9 @@ function Merging({ at, pull, me, isOwn, fix }: Shown) {
 }
 
 /** The name of a check is chosen by whoever set it up, so it stands in quotes, on one line. */
-const asksToMend = (at: Conversation, failed: Servo.PullCheck[]) => {
+const askToMend = (failed: Servo.PullCheck[]): ToFix => {
   const names = failed.slice(0, 5).map((it) => `“${spelled(it.name).replace(/[“”\n]/g, "").slice(0, 80)}”`);
-  at.asksToFix(names.length === 1 ? `Fix the failing check ${names[0]}.` : `Fix the failing checks ${names.join(", ")}${failed.length > 5 ? ` and ${failed.length - 5} more` : ""}.`, []);
+  return { remarks: [], words: names.length === 1 ? `Fix the failing check ${names[0]}.` : `Fix the failing checks ${names.join(", ")}${failed.length > 5 ? ` and ${failed.length - 5} more` : ""}.` };
 };
 
 function Activity(it: Shown) {
@@ -365,11 +365,11 @@ function Event({ it, at, pull, me, fix }: Shown & { it: Happened }) {
           <Said text={it.text} isCut={it.isCut} url={url} />
           {threads.map((one) => (
             <ThreadCard
-              key={one.id} thread={one} me={me} url={url} fix={fix ? () => fix([one]) : undefined}
+              key={one.id} thread={one} me={me} url={url} fix={fix?.([one])}
               go={pull.files.some((file) => file.path === one.place.path) ? () => at.pulls.toPart("files", one.place.path) : undefined}
             />
           ))}
-          {fix && open.length > 1 && <footer className="rvb"><button type="button" className="ch sml" onClick={() => fix(open)}>{open.length === 2 ? "Ask to fix both" : `Ask to fix all ${open.length}`}</button></footer>}
+          {fix && open.length > 1 && <footer className="rvb">{fix(open, open.length === 2 ? "Ask to fix both" : `Ask to fix all ${open.length}`)}</footer>}
         </article>
       </div>
     );
@@ -446,7 +446,7 @@ function Checks({ at, pull, fix }: Shown) {
                 <div key={n} className="prc">
                   <Stands is={checkTone(it.state)} /><span className="cut" title={spelled(it.name)}>{spelled(it.name)}</span>
                   <span className="cut sm2" style={{ flex: 1 }}>{it.state === "running" && lasted(it) ? `for ${lasted(it)}` : lasted(it)}</span>
-                  {it.state === "failed" && fix && <button type="button" className="ch sml" onClick={() => asksToMend(at, [it])}>Ask to fix</button>}
+                  {it.state === "failed" && fix && <AskToFix at={at} ask={askToMend([it])} />}
                   {url && <button type="button" className="ib sm" aria-label={`Open ${spelled(it.name)} in the browser`} title={url} onClick={() => open(url)}><Icon of="OUT" /></button>}
                 </div>
               );
@@ -547,7 +547,7 @@ function PullFiles({ at, pull, me, isOwn, fix, isWide }: Shown & { isWide: boole
                   attach={(note) => {
                     if (!excerpt) return;
                     const { path, first, last, text } = excerpt.excerpt;
-                    at.asksToFix(note ?? "", [{ pull: summary.number, path, first, last, code: text }]);
+                    at.attachRemark({ pull: summary.number, path, first, last, code: text }, note);
                   }}
                 />
               )}

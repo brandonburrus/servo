@@ -48,6 +48,15 @@ export type Stage =
 export type Way = "steer" | "queue";
 export const otherWay = (way: Way): Way => (way === "steer" ? "queue" : "steer");
 
+/** What a button beside a pull request asks Servo to do, with what others wrote about it. */
+export interface ToFix {
+  words: string;
+  remarks: Remark[];
+}
+const keyOf = ({ words, remarks }: ToFix) => JSON.stringify([words, remarks]);
+/** How the ID of a message starts that such a button sent. It stays with the message, so the app knows it again. */
+export const ASKED = "tauri-fix-";
+
 interface Letter {
   id: string;
   text: string;
@@ -829,6 +838,7 @@ export class Conversation extends Store {
       if (was !== this.isWorking) this.read();
       if (was && !this.isWorking) {
         this.keepUnsent();
+        this.forgetsAsk((id) => !this.isUnread(id));
         this.refresh();
         this.closeIfIdle();
         this.browser?.marks.ended(state.activity.last_turn?.reason === "completed");
@@ -1230,12 +1240,36 @@ export class Conversation extends Store {
     }
   }
 
-  /** Put `words` into the field, with what somebody wrote on GitHub about each of `remarks`. Nothing is sent. */
-  asksToFix(words: string, remarks: Remark[]) {
-    const tags = remarks.map((it) => this.attachments.addRemark(it));
-    const said = tags.length > 1 ? `${words}\n${tags.map((it) => `- ${it}`).join("\n")}\n` : `${words}${tags.length ? ` ${tags[0]} ` : ""}`;
+  /** Put lines of a pull request into the field, with a note about them. Nothing is sent. */
+  attachRemark(remark: Remark, note = "") {
+    const tag = this.attachments.addRemark(remark);
     this.toField?.();
-    this.write(`${this.draft}${this.draft && !this.draft.endsWith("\n") ? "\n" : ""}${said}`);
+    this.write(`${this.draft}${this.draft && !this.draft.endsWith("\n") ? "\n" : ""}${note} ${tag} `.replace(/(^|\n) /, "$1"));
+  }
+
+  /** What was asked for with a button and is not done yet, with the ID of its message. */
+  private toFix = new Map<string, string>();
+  /** Send what a button beside a pull request asks for, in the owner's name. What is in the field stays there. */
+  asksToFix(ask: ToFix) {
+    const to = this.inside?.of ?? this;
+    if (to.hasAsked(ask)) return;
+    const own = to.noneYet();
+    const tags = ask.remarks.map((it) => own.addRemark(it));
+    const text = tags.length > 1 ? `${ask.words}\n${tags.map((it) => `- ${it}`).join("\n")}` : [ask.words, ...tags].join(" ");
+    const id = `${ASKED}${crypto.randomUUID()}`;
+    to.toFix.set(keyOf(ask), id);
+    void to.post(text, to.usualWay, own, undefined, [], id);
+  }
+  /** Whether Servo has still to do it, or is at it. */
+  hasAsked(ask: ToFix): boolean {
+    const id = this.toFix.get(keyOf(ask));
+    return !!id && (this.isWorking || this.isUnread(id));
+  }
+  private isUnread(id: string) {
+    return this.sending.some((it) => it.id === id) || this.queue.some((it) => it.id === id);
+  }
+  private forgetsAsk(is: (id: string) => boolean) {
+    for (const [key, id] of this.toFix) if (is(id)) this.toFix.delete(key);
   }
 
   // Saying
@@ -1311,7 +1345,7 @@ export class Conversation extends Store {
   }
 
   /** Send `text`. The conversation shows `line` until Servo shows it. */
-  private post(text: string, way: Way, own: Attachments, line?: string, marks: Mark[] = []) {
+  private post(text: string, way: Way, own: Attachments, line?: string, marks: Mark[] = [], id = `tauri-${crypto.randomUUID()}`) {
     if (!this.slash.said?.isWorking) this.slash.hush();
     this.sentCount += 1;
     const { session } = this.inside?.of ?? this;
@@ -1319,7 +1353,7 @@ export class Conversation extends Store {
     // Servo takes a message with an ID it has seen as the same one, so a message that is sent again
     // after a crash is not there twice.
     const attached = line === undefined ? own : own.asArguments(text, line.replace(COMMAND, "").trim());
-    const letter: Letter = { id: `tauri-${crypto.randomUUID()}`, text, way, attached, marks, ...(line ? { line, own } : {}) };
+    const letter: Letter = { id, text, way, attached, marks, ...(line ? { line, own } : {}) };
     this.outbox.push(letter);
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
     this.sending = [...this.sending, { id: letter.id, text: line ?? text, files: [...attached.of(text), ...loadFor(marks).pictures.map((it) => pictureOf(it.name, it.data))], waits }];
@@ -1443,7 +1477,8 @@ export class Conversation extends Store {
     this.sending = [];
     for (const it of outbox.reverse()) this.letterBack(it);
   }
-  private letterBack({ line, text, own, attached, marks }: Letter) {
+  private letterBack({ id, line, text, own, attached, marks }: Letter) {
+    this.forgetsAsk((it) => it === id);
     this.browser?.marks.back(marks);
     this.comesBack(line ?? (marks.length ? split(text).text : text), own ?? attached);
   }

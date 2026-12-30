@@ -134,8 +134,8 @@ export class TauriHost implements Host {
   show() {
     void invoke("show");
   }
-  drawn() {
-    void invoke("drawn");
+  drawn(isPainted: boolean) {
+    void invoke("drawn", { isPainted });
   }
   settingsChanged() {
     void invoke("settings_changed");

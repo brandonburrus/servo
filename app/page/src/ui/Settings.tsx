@@ -6,6 +6,7 @@ import { KEY_HINT, type PanelHost } from "../model/quick";
 import type { Settings } from "../model/settings";
 import { useStore } from "../model/store";
 import { KeyRecorder, useRecorder } from "./KeyRecorder";
+import { useDrawn } from "./drawn";
 import { useLight } from "./App";
 import { GitHubPage } from "./GitHub";
 import { Icon, Line, Logo, SpaceIcon, Ui } from "./icons";
@@ -61,6 +62,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
   const page = root === null ? pages.find((it) => it.id === (provider === null ? at : "providers"))! : null;
   const looked = rootOf({ ...look, solid: SETTINGS_SOLID }, isLight);
   const problem = server.state.is === "failed" ? server.state.problem : settings.problem;
+  useDrawn((isPainted) => settings.host.drawn(isPainted), settings.isRead || !!problem, 400);
   // How the app looks is known before anything is drawn.
   const isWaiting = !settings.isRead && !problem && (isSearch || page?.id !== "look");
 
