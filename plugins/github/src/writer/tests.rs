@@ -156,5 +156,5 @@ async fn a_change_that_a_stale_token_was_refused_is_made_with_a_new_one() {
     let still = reach.writer(&account, &shop()).await.expect("as before");
     assert!(still.is_some());
     let first = Reach::default().writer(&account, &shop()).await;
-    assert_eq!(first.expect_err("not known"), GitHubProblem::Unreachable);
+    assert_eq!(first.expect_err("not known"), GitHubProblem::Status(502));
 }

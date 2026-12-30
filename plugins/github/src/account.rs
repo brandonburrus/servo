@@ -15,14 +15,17 @@ use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{LOCKS_DIR, SecretStore, SecretValue, SecretsHandle};
 use tokio::time::Instant;
 
-use crate::api::{Api, Asked};
+use crate::api::{Api, Asked, name_of};
 use crate::gh::{Gh, Problem};
+use crate::renewing::beside;
 use crate::repository::GITHUB;
 
 /// The secret that holds the sign-in. `servo secret set` refuses the name.
 const SECRET: &str = "github/github.com";
 /// Where the owner enters the code. No other address is ever shown.
 const ENTERED_AT: &str = "https://github.com/login/device";
+/// Where GitHub gives tokens.
+const RENEWS_AT: &str = "login/oauth/access_token";
 /// How long before its end a token is renewed.
 const EARLY: u64 = 60;
 /// The longest that a code is waited for, whatever GitHub says.
@@ -34,6 +37,12 @@ const ASKING: Duration = Duration::from_secs(20);
 /// How long to wait for another Servo that renews the token, and between two looks.
 const PATIENCE: Duration = Duration::from_secs(30);
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
+/// The waits before each try to keep a renewed token.
+const KEEPING: [Duration; 3] = [
+    Duration::ZERO,
+    Duration::from_millis(200),
+    Duration::from_secs(1),
+];
 
 /// Servo as GitHub knows it. Nothing of it is a secret.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,7 +155,7 @@ struct Inner {
     /// Held while the sign-in is changed. GitHub takes a token to renew with only once, so
     /// two processes that renew must not do so at the same time.
     lock: Option<PathBuf>,
-    turn: tokio::sync::Mutex<()>,
+    turn: Arc<tokio::sync::Mutex<()>>,
     client: Client,
     api: Api,
     gh: Gh,
@@ -169,7 +178,7 @@ impl Account {
         Self(Arc::new(Inner {
             secrets,
             lock: servo_home.map(|home| home.join(LOCKS_DIR).join("github.lock")),
-            turn: tokio::sync::Mutex::default(),
+            turn: Arc::default(),
             client,
             api,
             gh,
@@ -199,7 +208,10 @@ impl Account {
 
     /// Whose login is used. `folder` is where `gh` is run.
     pub async fn via(&self, folder: &Path) -> Via {
-        if let Some(login) = self.login().await {
+        if let Some(login) = self.login().await
+            // One that ended is renewed here, or it is over.
+            && !matches!(self.token(None).await, Ok(None))
+        {
             return Via::Servo(login);
         }
         match self.gh(folder).await {
@@ -267,7 +279,7 @@ impl Account {
                 ("device_code", entering.device.expose_secret()),
                 ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
             ];
-            let asked = self.0.post::<Granted>("login/oauth/access_token", &form);
+            let asked = self.0.post::<Granted>(RENEWS_AT, &form);
             // A network that is gone for a moment does not make the code useless.
             let Ok(granted) = asked.await else { continue };
             match granted.error.as_deref() {
@@ -331,51 +343,85 @@ impl Account {
         if is_good(&kept) {
             return Ok(Some(kept.access));
         }
-        let inner = Arc::clone(&self.0);
-        let refused = refused.map(str::to_owned);
-        // In a task of its own: GitHub takes the old token once, so whoever stops waiting must
-        // not keep the new one from being kept.
-        let renewing = tokio::spawn(async move { inner.renew(refused.as_deref()).await });
-        renewing.await.unwrap_or(Err(Problem::Unreachable))
+        self.0.renew(refused).await
     }
 }
 
+/// The right to change the sign-in, in this process and among all of them.
+type Turn = (tokio::sync::OwnedMutexGuard<()>, Option<File>);
+
 impl Inner {
-    async fn renew(&self, refused: Option<&str>) -> Result<Option<String>, Problem> {
-        let _turn = self.turn().await.map_err(|_| Problem::Unreachable)?;
+    async fn renew(self: &Arc<Self>, refused: Option<&str>) -> Result<Option<String>, Problem> {
+        let turn = self.turn().await.map_err(Problem::NotRenewed)?;
         // Another Servo may have done it while this one waited.
         let Some(kept) = self.kept().await else {
             return Ok(None);
         };
-        let lasts = kept.until.is_none_or(|until| until > now() + EARLY);
-        if lasts && refused != Some(kept.access.as_str()) {
+        let ended = kept.until.is_some_and(|until| until <= now() + EARLY);
+        if !ended && refused != Some(kept.access.as_str()) {
             return Ok(Some(kept.access));
         }
-        let Some(refresh) = &kept.refresh else {
+        let Some(refresh) = kept.refresh.clone() else {
+            // It cannot be renewed, so it is over.
             let _ = self.forget().await;
             return Ok(None);
         };
+        // GitHub takes the old token once, so nothing may come between its answer and the
+        // keychain: not whoever stops waiting, and not the end of the runtime.
+        let inner = Arc::clone(self);
+        beside(async move {
+            let _turn = turn;
+            inner.renew_with(kept, &refresh).await
+        })
+        .await
+        .unwrap_or_else(|why| Err(Problem::NotRenewed(why)))
+    }
+
+    /// Give `refresh` to GitHub for a new sign-in, and keep that one.
+    async fn renew_with(&self, kept: Kept, refresh: &str) -> Result<Option<String>, Problem> {
+        let not_renewed = |problem: Problem| Problem::NotRenewed(problem.to_string());
+        // The keychain can refuse a `servo` that it does not know. Then GitHub is not asked at
+        // all, because the new sign-in would be lost and the old one used up.
+        self.keep(&kept)
+            .await
+            .map_err(|problem| Problem::NotRenewed(problem.to_string()))?;
         let form = [
             ("client_id", self.client.id),
             ("grant_type", "refresh_token"),
-            ("refresh_token", refresh.as_str()),
+            ("refresh_token", refresh),
         ];
-        let granted: Granted = self
-            .post("login/oauth/access_token", &form)
-            .await
-            .map_err(|_| Problem::Unreachable)?;
+        // The connections of `self.api` belong to a runtime that may end meanwhile.
+        let said = self.api.apart().post(RENEWS_AT, &form, ASKING).await;
+        // What serde says would quote the answer.
+        let granted: Granted = serde_json::from_slice(&said.map_err(not_renewed)?)
+            .map_err(|_| not_renewed(Problem::Unreadable))?;
         match granted.error.as_deref() {
             None => {}
-            // It ended, was used before, or the owner withdrew it.
-            Some("bad_refresh_token") => {
-                let _ = self.forget().await;
-                return Ok(None);
+            // It ended, was used before, or the owner withdrew it. For one that was used before,
+            // GitHub says that the client is wrong, and Servo's is always the same.
+            Some("bad_refresh_token" | "incorrect_client_credentials") => {
+                // A Servo with another home has a lock of its own, and can have been first.
+                return match self.read().await {
+                    Ok(Some(newer)) if newer.refresh != kept.refresh => Ok(Some(newer.access)),
+                    Ok(_) => {
+                        let _ = self.forget().await;
+                        Ok(None)
+                    }
+                    Err(problem) => Err(Problem::NotRenewed(problem.to_string())),
+                };
             }
-            Some(_) => return Err(Problem::Unreachable),
+            Some(kind) => return Err(not_renewed(Problem::Failed(name_of(kind)))),
         }
-        let renewed = granted.kept(kept.login).ok_or(Problem::Unreachable)?;
-        // One that cannot be kept is still good for now.
-        let _ = self.keep(&renewed).await;
+        let renewed = granted
+            .kept(kept.login)
+            .ok_or_else(|| not_renewed(Problem::Unreadable))?;
+        // It could be kept a moment ago, so this is worth more than one try.
+        for wait in KEEPING {
+            tokio::time::sleep(wait).await;
+            if self.keep(&renewed).await.is_ok() {
+                break;
+            }
+        }
         Ok(Some(renewed.access))
     }
 
@@ -392,8 +438,12 @@ impl Inner {
 
     /// What is kept, or `None` when it cannot be read: `gh` still works then.
     async fn kept(&self) -> Option<Kept> {
-        let value = self.with_store(|store| store.get(SECRET)).await.ok()??;
-        serde_json::from_str(value.expose_secret()).ok()
+        self.read().await.ok()?
+    }
+
+    async fn read(&self) -> Result<Option<Kept>, SignInProblem> {
+        let value = self.with_store(|store| store.get(SECRET)).await?;
+        Ok(value.and_then(|value| serde_json::from_str(value.expose_secret()).ok()))
     }
 
     async fn keep(&self, kept: &Kept) -> Result<(), SignInProblem> {
@@ -429,8 +479,8 @@ impl Inner {
     }
 
     /// Wait for the turn to change the sign-in, here and among all processes.
-    async fn turn(&self) -> Result<(tokio::sync::MutexGuard<'_, ()>, Option<File>), String> {
-        let here = self.turn.lock().await;
+    async fn turn(&self) -> Result<Turn, String> {
+        let here = Arc::clone(&self.turn).lock_owned().await;
         let Some(path) = &self.lock else {
             return Ok((here, None));
         };
