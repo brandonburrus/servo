@@ -12,7 +12,7 @@ What is measured, and why, is in [`spec/tech/quality.md`](../../spec/tech/qualit
 | --- | --- | --- |
 | `public` | 18 of Terminal-Bench 4.1, listed in `tasks.txt` | OpenCode and Servo |
 | `memory` | 12, and 3 guards | Memory off and on |
-| `goals` | 2 so far | A message and `/goal` |
+| `goals` | 3 so far | A message and `/goal` |
 | `wide` | 4 so far | Subagents off, on, and asked for, and a workflow |
 
 ## Run it on GitHub

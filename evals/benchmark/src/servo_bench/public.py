@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,6 +45,11 @@ class PublicTrial:
     @property
     def key(self) -> str:
         return f"{NAME}/{self.task}/{self.arm}/{self.repeat}"
+
+    @property
+    def name(self) -> str:
+        """What Harbor calls it. Trials with one name would share their containers."""
+        return f"{self.task}-{self.arm}-{self.repeat}"
 
 
 def trials(repeats: int | None = None, arms: tuple[str, ...] = ARMS) -> list[PublicTrial]:
@@ -115,11 +121,29 @@ async def _harbor(trial: PublicTrial, setup: PublicSetup, folder: Path) -> Any:
 
     config = TrialConfig(
         task=TaskConfig(path=setup.benchmark / trial.task),
-        trial_name=folder.name,
-        trials_dir=folder.parent,
+        trial_name=trial.name,
+        trials_dir=folder,
         agent=AgentConfig(**setup.agent(trial)),
     )
     return await (await Trial.create(config)).run()
+
+
+_LOOPS: list[asyncio.AbstractEventLoop] = []
+_STARTING = threading.Lock()
+
+
+def _loop() -> asyncio.AbstractEventLoop:
+    """The one event loop of all trials.
+
+    Harbor lets only one trial at a time build a task's image, with a lock that works in a
+    single loop. With a loop for each trial, the second one waits for it forever.
+    """
+    with _STARTING:
+        if not _LOOPS:
+            loop = asyncio.new_event_loop()
+            threading.Thread(target=loop.run_forever, name="harbor", daemon=True).start()
+            _LOOPS.append(loop)
+        return _LOOPS[0]
 
 
 def servo_usage(servo: Path, home: Path) -> dict[str, Any] | None:
@@ -195,10 +219,10 @@ def run_public(trial: PublicTrial, setup: PublicSetup, folder: Path) -> dict[str
         "cost_usd": None,
         "seconds": None,
     }
-    folder.parent.mkdir(parents=True, exist_ok=True)
-    logs = folder / "agent"
+    folder.mkdir(parents=True, exist_ok=True)
+    logs = folder / trial.name / "agent"
     try:
-        result = asyncio.run(_harbor(trial, setup, folder))
+        result = asyncio.run_coroutine_threadsafe(_harbor(trial, setup, folder), _loop()).result()
     except Exception as error:
         # Whatever Harbor raises here, the next trial can still run.
         record["error"] = f"{type(error).__name__}: {error}"

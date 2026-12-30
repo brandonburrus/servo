@@ -63,6 +63,16 @@ class Allowance:
     def spent(self) -> float:
         return self._spent
 
+    def month_used(self) -> str:
+        """What the subscription's own meter says since the first trial, others' use included."""
+        if self._meters is None or self._start is None:
+            return ""
+        now, start = self._meters(), self._start
+        return (
+            f"Subscription: {start.monthly}% of the month before, {now.monthly}% now "
+            f"({now.weekly}% of the week, {now.rolling}% of the 5 hours)"
+        )
+
     def add_spent(self, cost: float) -> None:
         with self._lock:
             self._spent += cost

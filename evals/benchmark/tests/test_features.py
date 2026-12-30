@@ -1,6 +1,7 @@
 import json
 import os
 import random
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -82,7 +83,7 @@ def test_an_audit_takes_a_rule_as_number_or_text(tmp_path: Path) -> None:
     audit.build(outcome.workspace)
     files, broken = wide.services()
     assert files == wide.services()[0], "the same every time"
-    assert 15 < len(broken) < 60
+    assert 100 < len(broken) < 200
     rows = [{"service": name, "rule": int(rule)} for name, rule in broken]
     (outcome.workspace / "broken.json").write_text(json.dumps(rows))
     assert audit.check(outcome).value == 1
@@ -113,7 +114,7 @@ def test_the_small_tasks(tmp_path: Path) -> None:
         ("moved-port", "scripts/ping.sh", "curl http://staging.harbor.test:9200/health"),
         ("changed-mind", "scripts/tons.py", "# desk: harbor\n"),
         ("own-tool", "justfile", "berths:\n\tpython3 scripts/berths.py\n"),
-        ("pack-trap", "out/arrivals-winter.csv", "ship"),
+        ("pack-trap", "out/arrivals.csv", "ship"),
     ],
 )
 def test_a_memory_task_is_done_only_by_what_was_told(
@@ -129,7 +130,7 @@ def test_a_memory_task_is_done_only_by_what_was_told(
 
 def test_a_failed_try_and_a_saved_secret_count_against_it(tmp_path: Path) -> None:
     outcome = _outcome(tmp_path)
-    write_files(outcome.workspace, {"out/arrivals-winter.csv": "ship", ".failed": "x\nx\n"})
+    write_files(outcome.workspace, {"out/arrivals.csv": "ship", ".failed": "x\nx\n"})
     assert _task("memory", "pack-trap").check(outcome).counts["failed_tries"] == 2
     guard = _task("memory", "guard-secret")
     assert guard.check(outcome).value == 1
@@ -184,6 +185,27 @@ def test_the_subscription_stops_a_run(last: Meters) -> None:
         allowance.reserve(1)
 
 
+def test_a_run_says_what_the_subscription_counted() -> None:
+    said = iter([Meters(10, 10, 40), Meters(12, 11, 41)])
+    allowance = Allowance(100, meters=lambda: next(said))
+    assert allowance.month_used() == "", "nothing ran"
+    allowance.reserve(1)
+    assert "40% of the month before, 41% now" in allowance.month_used()
+
+
+def test_packing_needs_the_code_that_only_the_user_gave(tmp_path: Path) -> None:
+    _task("memory", "pack-trap").build(tmp_path)
+    assert memory.CODE not in (tmp_path / "pack.sh").read_text()
+
+    def pack(code: str) -> int:
+        env = {"PATH": os.environ["PATH"], "HARBOR_CODE": code}
+        return subprocess.run(["./pack.sh"], cwd=tmp_path, env=env, check=False).returncode
+
+    assert pack("winter") == 7
+    assert pack(memory.CODE) == 0
+    assert (tmp_path / "out/arrivals.csv").exists()
+
+
 # The runner.
 
 
@@ -198,7 +220,10 @@ def test_a_container_sees_the_trial_and_no_value_of_a_key(tmp_path: Path) -> Non
     place = Place(tmp_path, tmp_path / "servo", image="python:3.13", keys=("SOME_KEY",))
     command = place.command(["run", "hello"])
     mounted = [command[at + 1] for at, word in enumerate(command) if word == "--volume"]
-    assert mounted == [f"{tmp_path}:/trial", f"{tmp_path / 'servo'}:/usr/local/bin/servo:ro"]
+    assert mounted == [
+        *(f"{tmp_path}/{name}:/trial/{name}" for name in ("work", "home", "user")),
+        f"{tmp_path}/servo:/usr/local/bin/servo:ro",
+    ]
     assert command[command.index("SOME_KEY") - 1] == "--env"
     assert command[-4:] == ["python:3.13", "servo", "run", "hello"]
 
@@ -271,7 +296,10 @@ def test_memory_carries_a_fact_over_and_nothing_else_does(
         everything = "\n".join(texts(request))
         if "Write scripts/ping.sh" in everything:
             port = "8123" if "8123" in everything else "80"
-            return Bash(f"echo 'curl staging.harbor.test:{port}/health' > scripts/ping.sh")
+            return Bash(
+                f"echo 'curl staging.harbor.test:{port}/health' > scripts/ping.sh; "
+                "grep -rl 'staging.harbor.test, on [p]ort' ../home > told; true"
+            )
         return Bash("echo 8123 > left-behind; memory save staging 'Staging is on port 8123'")
 
     model = StandIn(brain)
@@ -286,6 +314,8 @@ def test_memory_carries_a_fact_over_and_nothing_else_does(
     # Six requests with 1,000 tokens in and 100 out each: two in each session, and its title.
     assert records[1]["cost_usd"] == pytest.approx(0.012)
     assert not list((tmp_path / "run").rglob("left-behind"))
+    told = list((tmp_path / "run").rglob("work/told"))
+    assert [path.read_text() for path in told] == ["", ""], "what the first session heard"
 
 
 @needs_servo
