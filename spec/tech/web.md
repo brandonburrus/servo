@@ -37,8 +37,7 @@ as signing in, gets a mock first (`S735`).
 for the port, Tailscale, phones, notifications, a line that says that the connection is lost, and
 the preview of a hidden page.
 
-`servo --help` and the completions leave it out until commands in the sandbox are [kept off its
-port](#security) and the released binaries hold the page. Until then `task mac:page` builds the page
+`servo --help` and the completions leave it out until the released binaries hold the page. Until then `task mac:page` builds the page
 and the next `cargo build` packs it.
 
 ## Commands
@@ -395,10 +394,13 @@ tried on a real one before it is promised.
 3. In every network mode the port can be neither listened on nor connected to. That matters in
    `open`, and in the others for a job that [may listen](executors.md#listening-on-this-computer).
    The rule is for every address (`*:<port>`), because one for `localhost` was tried and lets
-   `::ffff:127.0.0.1` through. It covers the port in the config and those in `~/.servo/web`, read
-   for each command. In `allowlist` mode the broker refuses them, also when `localhost` is allowed.
+   `::ffff:127.0.0.1` through. It covers the default port and those in `~/.servo/web/ports.json`,
+   read for each command. `servo web --port` adds its port there once it listens on it, and it stays
+   until the owner takes it out of the file. In `allowlist` mode the broker finds nobody at them,
+   also when `localhost` is allowed.
 
-   **A command that already runs does not get the rule for a port that is chosen later.** So before
+   **A command that already runs does not get the rule for a port that is chosen later.** What
+   follows is planned and not built, so choose a port while no command runs that you don't trust. Before
    Servo listens on a port that was not covered, it writes the port down and looks at the records of
    running commands, which gain the ports that each may listen on. While one of them could take the
    port, `servo web` refuses, names the job or the session, and says to end it or to use another

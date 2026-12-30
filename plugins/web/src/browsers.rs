@@ -8,6 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use servo_agent_sdk::{DEFAULT_WEB_PORT, WEB_PORTS_FILE};
 
 use crate::base64;
 use crate::password::Password;
@@ -104,7 +105,7 @@ impl Browsers {
                     password: None,
                     browsers,
                 };
-                write(folder, &kept)?;
+                write(folder, FILE, &kept)?;
                 kept
             }
             Err(error) => return Err(error),
@@ -116,6 +117,21 @@ impl Browsers {
             kept: Mutex::new(kept),
             servo,
         })
+    }
+
+    /// Write down that `port` belongs to the web interface, which is what the sandbox goes by.
+    pub(crate) fn keep_port(&self, port: u16) -> io::Result<()> {
+        let _one_at_a_time = self.kept();
+        let mut ports: Vec<u16> = match fs::read(self.folder.join(WEB_PORTS_FILE)) {
+            Ok(kept) => serde_json::from_slice(&kept)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        if port == DEFAULT_WEB_PORT || ports.contains(&port) {
+            return Ok(());
+        }
+        ports.push(port);
+        write(&self.folder, WEB_PORTS_FILE, &ports)
     }
 
     /// The ID of this Servo.
@@ -294,7 +310,7 @@ impl Browsers {
         let mut next = kept.clone();
         let done = change(&mut next)?;
         if next != *kept {
-            write(&self.folder, &next)?;
+            write(&self.folder, FILE, &next)?;
             *kept = next;
         }
         Ok(done)
@@ -386,13 +402,13 @@ fn create(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// Put `kept` in the place of the file, whole or not at all.
-fn write(folder: &Path, kept: &Kept) -> io::Result<()> {
-    let next = folder.join(format!("{FILE}.tmp{}", id()?));
+/// Put `kept` in the place of a file, whole or not at all.
+fn write(folder: &Path, name: &str, kept: &impl Serialize) -> io::Result<()> {
+    let next = folder.join(format!("{name}.tmp{}", id()?));
     let written = create(&next).and_then(|mut file| {
         file.write_all(&serde_json::to_vec_pretty(kept)?)?;
         file.sync_all()?;
-        fs::rename(&next, folder.join(FILE))
+        fs::rename(&next, folder.join(name))
     });
     if written.is_err() {
         let _ = fs::remove_file(&next);
@@ -548,5 +564,16 @@ mod tests {
         );
         assert_eq!(name_of("\u{7}"), "A browser");
         assert_eq!(name_of(&"x".repeat(500)).len(), NAME_MOST);
+    }
+
+    #[test]
+    fn a_port_that_was_chosen_is_kept_once() {
+        let home = tempfile::tempdir().expect("a folder");
+        let browsers = Browsers::open(&home.path().join(servo_agent_sdk::WEB_DIR)).expect("open");
+        for port in [7612, DEFAULT_WEB_PORT, 7612, 7613] {
+            browsers.keep_port(port).expect("written");
+        }
+        let kept = servo_agent_sdk::web_ports(Some(home.path()));
+        assert_eq!(kept, [DEFAULT_WEB_PORT, 7612, 7613]);
     }
 }

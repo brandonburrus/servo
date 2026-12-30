@@ -126,7 +126,8 @@ $ job start --port 5173 -- npm run dev
 - **Connecting to this computer stays refused**, except to the ports in `sandbox.network.connect`, a list for the user's own
   config only, such as `[3000, 5432]`. In `allowlist` mode the broker lets them through as well, since it is where commands
   are sent. Servo's own port is refused also when it is listed.
-- **In the mode `open` and without a sandbox** nothing is asked or ended. `--port` then only says which server is the
+- **In the mode `open` and without a sandbox** nothing is asked or ended. In `open`, only the ports of the
+  [web interface](web.md#security) stay closed. `--port` then only says which server is the
   session's, for the [browser](browser.md#which-sites).
 - **An agent's jobs** follow the same rules, and count as the session's.
 - **What was allowed for a project** is kept in `~/.servo/grants.json`, by the canonical project root, together with the sites of the

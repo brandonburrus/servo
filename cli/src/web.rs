@@ -6,7 +6,7 @@ use crate::args::{Fail, WebArgs};
 
 /// Where it listens unless told otherwise.
 #[cfg(feature = "web")]
-const PORT: u16 = 5470;
+const PORT: u16 = servo_agent_sdk::DEFAULT_WEB_PORT;
 
 #[cfg(not(feature = "web"))]
 pub(crate) fn run(_: WebArgs, _: &[ConfigOverride]) -> Result<u8, Fail> {
@@ -116,9 +116,19 @@ mod serving {
         if port.is_none() && is_over_ssh {
             return Err(over_ssh().await);
         }
-        let on = listen(port.unwrap_or(PORT))
-            .await
-            .map_err(|error| taken(port.unwrap_or(PORT), &error))?;
+        let port = port.unwrap_or(PORT);
+        let on = listen(port).await.map_err(|error| taken(port, &error))?;
+        // A free one is used once, and with it the sign-ins there. One that was taken is left to
+        // whoever has it.
+        if port != 0 {
+            web.keep_port(port).map_err(|error| {
+                Fail::new(
+                    format!("port {port} could not be kept from commands: {error}"),
+                    format!("look at {}", folder.display()),
+                )
+                .exiting(1)
+            })?;
+        }
         let control = Control::listen(folder).map_err(|error| {
             Fail::new(
                 format!("another servo web could not reach this one: {error}"),

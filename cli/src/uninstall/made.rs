@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use servo_agent_sdk::{
     AUTOMATIONS_DIR, BROWSER_DIR, CACHE_DIR, CONFIG_FILE, DELETED_DIR, KEPT_FILE, KEYBINDS_FILE,
     LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, NETWORK_DENIALS_FILE, PACKAGE_CACHE_DIR, RUN_DIR,
-    SESSIONS_DIR, TRUST_FILE, TRUST_FILES_FILE, USAGE_DIR, WEB_DIR, WORKTREES_DIR,
+    SESSIONS_DIR, TRUST_FILE, TRUST_FILES_FILE, USAGE_DIR, WEB_DIR, WEB_PORTS_FILE, WORKTREES_DIR,
 };
 
 use crate::automation::service::LOG_FILE;
@@ -92,7 +92,7 @@ const FOLDERS: &[Folder] = &[
     ("mcp", |name| name == "pids"),
     ("models", |name| name == "voice"),
     (WEB_DIR, |name| {
-        name == "control.sock" || of_any(name, &["browsers.json"])
+        name == "control.sock" || of_any(name, &["browsers.json", WEB_PORTS_FILE])
     }),
 ];
 

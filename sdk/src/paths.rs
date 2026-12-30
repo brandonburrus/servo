@@ -102,6 +102,8 @@ pub const SESSION_TMP_DIR: &str = "tmp";
 pub const BROWSER_DIR: &str = "browser";
 /// Who is signed in to the web interface.
 pub const WEB_DIR: &str = "web";
+/// The ports that the web interface was at, in [`WEB_DIR`].
+pub const WEB_PORTS_FILE: &str = "ports.json";
 
 /// Session index file.
 pub const META_FILE: &str = "meta.json";

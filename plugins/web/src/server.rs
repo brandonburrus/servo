@@ -154,6 +154,16 @@ impl Web {
         })
     }
 
+    /// Keep the commands in the sandbox off `port` from now on, also while Servo is not
+    /// there. Someone else there could give a browser a page that stays.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written down.
+    pub fn keep_port(&self, port: u16) -> io::Result<()> {
+        self.browsers.keep_port(port)
+    }
+
     /// A code that lets one browser in. The one before it stops working.
     ///
     /// # Errors
