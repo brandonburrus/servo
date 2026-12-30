@@ -45,7 +45,7 @@ with the owner on any site, the command, and that the web interface shows only w
   session, as for any command. Only the Mac app has the tab.
 - **`+` opens one for the owner.** A tab that the owner opened belongs to the owner: the model cannot
   see it until `Share with Servo` is pressed.
-- **An out-of-date Chromium has a mark**, with its age and a button that updates it.
+- **An out-of-date Chromium has a mark**, with its age and a button that updates the app.
 
 ## The `browser` command
 
@@ -265,13 +265,17 @@ model -- bash -- session's host -- session connection -- Mac app -- Chromium
   it is started with `<-loopback>` in its list of exceptions, which takes that away. The proxy looks
   a name up itself, checks the address, and connects to that same address, so a name cannot change
   in between.
-- **Each profile has a proxy** with an address and a password of its own: one for each project's other
-  sites, and one for each of a session's own servers, with the sites that its pages may load from. So
-  the proxy knows by the password whose request it is, and never has to take a page's word. The
-  app sends the lists, and again when one changes.
+- **One proxy knows each profile by its password**: there is one for each project's other sites, and one for each of a
+  session's own servers, with the sites that its pages may load from. So the proxy never has to take a page's word. The
+  app sends the lists, and again when one changes. The address is the same for all, because Chromium is started with it
+  (`--proxy-server`): nothing gets out before a profile is ready, and Chromium's own requests go there too, without a
+  password. A proxy set for a profile would lose against it.
+- **The app answers when Chromium asks for the password**, which needs `--disable-chrome-login-prompt`. Without it, a
+  window of Chrome's own asks the owner.
 - **Two checks agree on a site**: the app before each step and each change of address, and the
   proxy for each connection.
-- **Direct connections (WebRTC)** are limited to what goes through the proxy.
+- **Direct connections (WebRTC)** are limited to what goes through the proxy, and Chromium looks up no name itself
+  (`--host-resolver-rules`).
 
 | New | Holds | Answer |
 |---|---|---|
@@ -285,6 +289,21 @@ model -- bash -- session's host -- session connection -- Mac app -- Chromium
 The first four are calls of the [session connection](protocols.md#session-connection). The app can already
 answer the owner's questions there, so they give it no new power. In the sandbox,
 `~/.servo/browser` and `~/.servo/grants.json` can be neither read nor written.
+
+### What Chromium asks for by itself
+
+**The browser sends nothing to Google**, or to anyone else, that no page asked for. This is the owner's rule. Left alone,
+Chromium asks Google for updates of its parts, the time, what a form's fields are for, whether a password was leaked,
+translation, and whether its AI search is offered here.
+
+- **Each of these is switched off**, by a switch, a feature, or a preference.
+- **The proxy refuses what is left.** A request without a profile's password is refused, wherever it goes. One with a
+  password is refused at the addresses of these services, because Chromium makes some of them for a profile.
+- **A test holds it there**, because each new Chromium can add one: with pages of its own open, forms filled in, and an
+  address that does not exist, the proxy may see no other request.
+
+It has a price: Chromium does not warn about dangerous sites, and learns of a revoked certificate only with a new version.
+A site that the owner opens can still load from Google itself.
 
 ### Pictures for the model
 
@@ -313,46 +332,43 @@ A dev server has to listen on a port, and the sandbox refuses that for an ordina
 
 ## Delivering Chromium
 
-- **It is CEF**, Chromium made for embedding. The app downloads it the first time a browser is opened,
-  106 MB on Apple silicon and 117 MB on Intel, after a yes. It is kept beside the app's own files and
-  updated by itself.
-- **It is signed by the owner's team**, because macOS loads nothing else into the app. A workflow
-  looks for a new stable CEF once a day, and the owner approves its signing as they do a release. It
-  is published in this repository as `browser-<version>`, notarized, with a signature that the app
-  checks before it unpacks anything. Such a release is never marked as the latest (`make_latest:
-  false`), because the install script and `servo update` take the one that is.
-- **The app looks once a day**, and says when a new one is there. It is used after the app starts
-  again, since Chromium can be loaded once in a process.
-- **It is behind Chrome.** On 2026-12-24 the newest stable CEF was 10 days old, and Chrome had fixed
-  security problems twice since. From 14 days on the tab has a mark, and the question about a site
-  says how old it is.
+- **It is CEF**, Chromium made for embedding, through the Rust package `cef`, **inside the app**. It cannot be kept beside
+  it: Chromium's sandbox lets its processes read only the app that started them, so they cannot load it from elsewhere.
+- **It adds about 110 MB to the download** and 340 MB on disk, and there is one download for each processor.
+- **It is signed and notarized with the app**, as macOS wants for all that the app loads.
+- **A fix for Chromium is a new version of the app.** A workflow looks for a new stable CEF once a day and opens a pull
+  request that takes it. The owner approves the release as any other.
+- **It is behind Chrome.** On 2026-12-29 the newest stable CEF 158 was from 2026-12-03. From 14 days on the tab has a mark,
+  and the question about a site says how old it is.
 - **Its own sandbox stays on.** Servo never starts Chromium without it.
+- **It starts with the first tab.** Until then nothing of it is loaded.
 
-**A prototype comes first** (`S743`), and waits for nothing else here. Reading Chromium's source
-suggests that its sandbox lets a page's process read only what is inside the app itself, so that one
-kept elsewhere would not start. If that is so, **Chromium goes into the app**: the download grows by
-about 105 MB for each processor, there is one download for each, and a fix for Chromium means a new
-version of the app. The owner chose this over a separate program that is drawn into the panel, and
-over Apple's web view.
+### What the prototype showed
 
-The prototype has to answer:
+A prototype (`S743`) ran on 2026-12-29 on macOS 26 with Apple silicon: a Tauri window, its page on one side and Chromium
+on the other, driven through the developer protocol in the app's own process.
 
-1. Whether Chromium starts from outside the app, with its sandbox on, in a signed and notarized app.
-2. Whether typing in Japanese, VoiceOver, drag, menus, and scrolling work as in a browser, and what
-   a crash of Chromium does to the app.
-3. Whether every request reaches the proxy: to this computer, from sockets and workers, name
-   lookups, and direct connections. Whether each profile keeps to its own proxy and password, with
-   several open at once.
-4. Whether a click through CDP counts as a real one, and whether the app can tell the owner's input
-   from the model's.
-5. What it takes in memory and on disk.
+| Question | Answer |
+|---|---|
+| Does it work in a Tauri app? | Yes. Chromium wants an app object of its own class, and Tauri uses the one that is there when it is made first |
+| Does it start from beside the app? | No, whatever it is told about where the app is |
+| Is every process of it in the sandbox? | Yes, all but the app itself |
+| Does every request reach the proxy? | Yes: pages, sockets, all kinds of workers, and event streams. Direct connections and WebTransport get nowhere |
+| Do profiles stay apart? | Yes, cookies and passwords, with two open at once |
+| Does a click through the protocol count as a real one? | Yes, for the page. The app can tell it from the owner's, which arrives as an event of macOS |
+| What does it take? | About 370 MB of memory with one tab, and 0.3 ms for a step of the protocol |
+| Does it send anything to Google? | No, in 10 minutes with filled-in forms and a failed address, with everything switched off. Without that, it asked seven of Google's services |
+| What does a crash do? | A page, the graphics, and the network each come back, and the app goes on. A crash in Chromium's main part would take the app along, since it runs in it |
+
+The owner then tried it by hand on their Mac, on 2026-12-29, with a page for typing, dragging, menus, VoiceOver, and
+scrolling. Everything worked, also text that several keys compose. What was tried was not recorded one by one, so the
+browser's own tests by hand (`S187`) repeat typing in Japanese and VoiceOver.
 
 ## Failure modes
 
 | What happens | What is seen |
 |---|---|
 | The Mac app is not running, or quits | The command fails and says so. The tabs come back with their addresses, and load when they are shown |
-| Chromium is not there yet | The owner gets the question about the download. The command waits up to 10 minutes, and says why |
 | A page's process crashes | The tab says so with a button, and the step fails. Other tabs go on |
 | Chromium itself crashes | The app may go with it. Sessions go on in their hosts, and the app opens again where it was |
 | A page never finishes loading | A step waits up to 10 seconds, then answers with what is there and says that it still loads |
@@ -367,7 +383,7 @@ None of these is measured yet.
 
 | Metric | Target | Measured by |
 |---|---|---|
-| The first tab after the app started, Chromium being there | p95 at most 2 s | Interface test |
+| The first tab after the app started | p95 at most 2 s | Interface test |
 | A click to its answer, on a page that does nothing slow | p95 at most 400 ms | End-to-end test against Chromium |
 | `read` of a page with 2,000 elements | p95 at most 300 ms, at most 4,000 tokens | The same |
 | Added to a request by the proxy | p95 at most 5 ms, and 60 ms for the first to a local port | Criterion bench |
@@ -393,14 +409,16 @@ model's command to it is tested with a scripted model and a stand-in for the app
 | Taking over | A sign-in, and nothing of it in `network` afterwards; during a click, while typing, and while loading; steps, `read`, and `picture` meanwhile; given back by a message; `hand-over` answered with no, and with nobody there; the owner typing in the message field while the model types in the page |
 | Profiles | Two projects; two sessions of one; a sign-in that goes to another site and comes back; cleared; a command that reads the folder |
 | Pictures | Each covered field, in a frame, and on a page that moves while the picture is taken; from a pipe; from a job, refused; the 5th; a model that cannot see; each provider API; after a resume and a fork |
-| Delivery | `releases/latest` still leads to Servo after a new Chromium; the first download, broken off, with a wrong signature, and an older one than is there; an update while tabs are open |
+| Delivery | The app's signature with Chromium in it; Chromium's processes in the sandbox; the age that the mark shows |
+| Nothing by itself | Pages of its own, filled-in forms, an address that fails, a foreign language, and 10 minutes of waiting, with no other request at the proxy; the same without the switches, where the test has to notice |
 
 ## Decisions
 
 | Decision | Why |
 |---|---|
 | Embedded Chromium, as a real view | The owner's choice. The page behaves as in a browser, and the model gets all of its tools |
-| Inside the app if it cannot be kept beside it | The owner's choice. It is how such apps are usually made |
+| Inside the app | It cannot be kept beside it, and for that case it is the owner's choice. It is how such apps are usually made |
+| Nothing to Google by itself | The owner's choice |
 | The session's own servers open, every other site asks | The owner's choice. An address alone can carry the owner's code away |
 | Passwords, files, and scripts stay with the owner | The owner's choice. The rest can be done without asking, or nothing would get done |
 | Two commands, `canvas` and `browser` | The owner's choice. Each can be turned off, and rules can name them |
