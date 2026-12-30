@@ -2436,6 +2436,11 @@ impl MarkdownCache {
             .map(|state| state.lines.as_slice())
             .unwrap_or(&[])
     }
+
+    /// How many rows the last render took.
+    pub(crate) fn height(&self) -> usize {
+        self.state.as_ref().map_or(0, |state| state.lines.len())
+    }
 }
 
 struct MarkdownState {
