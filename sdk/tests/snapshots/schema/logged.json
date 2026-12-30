@@ -1056,6 +1056,15 @@
         "req_id": {
           "$ref": "#/$defs/ReqId"
         },
+        "shared_prompt": {
+          "description": "How many bytes of the system prompt were marked to be cached on their\nown, since sessions in other folders send them too. Recorded only with\n`cache_markers`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "system_prompt_sha256": {
           "$ref": "#/$defs/Sha256Hex"
         },

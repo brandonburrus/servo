@@ -40,7 +40,7 @@ avoidable cache miss gone.
 - Until a compaction the prompt names a folder the session has left. The message says which one counts, commands start in the new one, and
   the sandbox is that of the new one.
 - A context file that is the same in both folders is not told again, since it is compared by its name in the project and its text.
-- A new session in another worktree still has a prompt of its own, and so a cache of its own.
+- A new session in another worktree has a prompt of its own. [ADR-0155](0155-the-prompt-names-the-folder-last.md) has it share most of it.
 
 ## Related
 

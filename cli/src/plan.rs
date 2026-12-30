@@ -159,7 +159,7 @@ impl Role {
                 );
                 match agent.as_ref().and_then(|agent| agent.verbatim.as_ref()) {
                     // Already scrubbed by the session that sent it.
-                    Some(text) => prompt.with_text(text),
+                    Some((text, layout)) => prompt.copied(text, layout.as_ref()),
                     None => prompt,
                 }
             }

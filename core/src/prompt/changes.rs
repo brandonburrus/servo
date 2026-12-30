@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 
 use servo_agent_sdk::PromptPart;
 
-use super::CORE_BASE;
+use super::CORE_ENVIRONMENT;
 use crate::hash::sha256_hex;
 
 /// The hash of a block whose text is told apart by its entries.
@@ -52,11 +52,11 @@ impl Piece {
         }
     }
 
-    /// The folder to work in, which the base names. It is told apart by its path, so a
+    /// The folder to work in, which has a block of its own. It is told apart by its path, so a
     /// move is one folder that came and one that went.
     pub(crate) fn folder(path: &str) -> Self {
         Self {
-            block: CORE_BASE.to_owned(),
+            block: CORE_ENVIRONMENT.to_owned(),
             kind: Some(PromptPart::FOLDER.to_owned()),
             name: path.to_owned(),
             text: path.to_owned(),

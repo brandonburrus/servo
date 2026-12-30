@@ -129,6 +129,7 @@ fn session_created(id: &str) -> CommittedPayload {
 
 fn model_request(req: &str) -> EventPayload {
     EventPayload::ModelRequest {
+        shared_prompt: None,
         cache_ttl: None,
         cache_key: None,
         max_output_tokens: None,

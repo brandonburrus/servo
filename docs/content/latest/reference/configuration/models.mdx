@@ -315,7 +315,7 @@ marked.
 | Mode | What Servo sends |
 |---|---|
 | `prefix` | Nothing extra. For providers that cache the longest shared prefix by themselves, which is most of them. |
-| `markers` | The same request with `cache_control` breakpoints on the system message, the end of the previous request, and the last message. For providers that cache only where they are told to, such as Claude, directly or behind OpenRouter or LiteLLM. |
+| `markers` | The same request with `cache_control` breakpoints on the system message, the part of it that other worktrees share, the end of the previous request, and the last message. For providers that cache only where they are told to, such as Claude, directly or behind OpenRouter or LiteLLM. |
 | `none` | The same bytes as `prefix`, and none of the notices Servo prints when something invalidates the cache. For endpoints with no cache worth hearing about. |
 
 ```jsonc

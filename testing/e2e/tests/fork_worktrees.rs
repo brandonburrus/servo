@@ -835,3 +835,41 @@ fn a_take_is_refused_while_either_session_works_and_after_a_merge() {
         "{said}"
     );
 }
+
+/// New sessions in two worktrees send the same up to where they say which one they work
+/// in, and a provider that caches only at a marker is given one there.
+#[test]
+fn sessions_in_two_worktrees_share_the_prompt_before_the_folder() {
+    let mock = Mock::start(vec![to("here", says("one")), to("there", says("two"))]);
+    let work = Workspace::repo();
+    work.configure(&json!({"providers": {"mock": {"caching": {"mode": "markers"}}}}));
+    work.write("AGENTS.md", "Write tests first.\n");
+    work.git(&["add", "AGENTS.md"]);
+    work.git(&["commit", "--quiet", "-m", "instructions"]);
+    let there = work.home.join("a-second-checkout");
+    let path = there.to_str().expect("a path in UTF-8");
+    work.git(&["worktree", "add", "--quiet", "-b", "second", path]);
+
+    work.succeeds(&mock, &["run", "here"]);
+    let output = work
+        .command(&mock)
+        .current_dir(&there)
+        .args(["run", "there"])
+        .output()
+        .expect("servo runs");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+
+    let system = |said| {
+        let request = mock.requests_to(said).pop().expect("a request");
+        messages(&request)[0]["content"].clone()
+    };
+    let (one, two) = (system("here"), system("there"));
+    assert_eq!(one[0], two[0]);
+    let shared = one[0]["text"].as_str().expect("a text");
+    assert!(shared.contains("Write tests first."), "{shared}");
+    assert!(shared.contains("installed on PATH"), "{shared}");
+    assert_eq!(one[0]["cache_control"], json!({"type": "ephemeral"}));
+    let own = two[1]["text"].as_str().expect("the rest");
+    assert!(own.starts_with("Environment:\n- os: "), "{own}");
+    assert!(own.contains("a-second-checkout"), "{own}");
+}

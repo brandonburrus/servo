@@ -999,6 +999,10 @@ pub struct ModelRequest {
     /// means the provider's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtl>,
+    /// How many bytes of `system_prompt` sessions in other folders send as well. With
+    /// `cache_markers`, the encoder has the provider cache them on their own too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_prompt: Option<u64>,
     /// Names the conversation whose prompt cache this request belongs to, for an
     /// API that takes such a key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1037,6 +1041,7 @@ impl ModelRequest {
             dialect: Dialect::default(),
             max_output_tokens: None,
             cache_ttl: None,
+            shared_prompt: None,
             cache_key: None,
             replay_thinking: BTreeSet::new(),
             media,

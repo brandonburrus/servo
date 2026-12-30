@@ -250,26 +250,27 @@ You are servo, a helpful coding agent.
 
 Keep going until the task is done, and check your work by running it. Do what was asked and no more. In your last message, say what changed and name anything you could not finish or check.
 
-Environment:
-- os: {os} ({arch})
-- cwd: {workspace_root}
-
 The commands below are installed on PATH for this session. Run `<name> --help`
 before first use.
 
 {command_index}
 
+Environment:
+- os: {os} ({arch})
+- cwd: {workspace_root}
+
 Prefer plain language (ISO 24495-1:2023) in GFM markdown, with mermaid diagrams where they help. Mermaid is rendered automatically.
 ```
 
-Three contributions produce it, and the split is what lets a plugin place its own block:
+Four blocks make it up, and the split is what lets a plugin place its own:
 
-- `core.base` — the opening, how to work, and the `Environment:` list. Order 0.
+- `core.base` — the opening and how to work. Order 0.
 - `core.index` — the command section, its introduction included. Order 100, so a plugin block at a lower order renders between the base prompt and the index and one at a higher order renders just before the closing line. The index sorts at `i32::MAX` priority within its order, so a block that asks for 100 still renders above it.
-- The closing line is written by the builder after every contribution and counted toward `core.base`, so the per-contribution byte counts add up to the prompt's size exactly. Each contribution's token count is its own `bytes / 4`, which is an estimate per block rather than a share of the total, so the counts do not sum to `total_tokens`.
+- `core.environment` — the `Environment:` list, which the builder writes after every contribution, what an agent is told about itself included. All before it is the same in every checkout of the project, so a new session or agent in another worktree finds it in the provider's cache ([ADR-0155](../adr/0155-the-prompt-names-the-folder-last.md)). A base that an agent's definition brings replaces this block too.
+- The closing line is written by the builder after that and counted toward `core.base`, so the per-contribution byte counts add up to the prompt's size exactly. Each contribution's token count is its own `bytes / 4`, which is an estimate per block rather than a share of the total, so the counts do not sum to `total_tokens`.
 
 - The base prompt says nothing about how `bash` works. The tool description carries that, so it is written once, next to the schema it applies to. A one-line introduction and three sentences on how to work are a deliberate bet: how the model behaves is a benchmark question, not a wording question, and these are the cheapest things to tune later.
-- Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block. The architecture sits beside the operating system on one line, as `macos (aarch64)`. The `cwd` value is bounded to 120 bytes with a leading ellipsis, keeping the tail, so a long but valid checkout path cannot push the base contribution past its token budget or raise a startup base-budget warning.
+- Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block. The architecture sits beside the operating system on one line, as `macos (aarch64)`. The `cwd` value is bounded to 120 bytes with a leading ellipsis, keeping the tail, so a long but valid checkout path costs little. It is not held to the budget of the base.
 - The prompt names nothing that changes by itself and nothing the model can ask for: no date, which `date` prints, and no shell, which the tool's name already says. A session resumed on a later day renders the same bytes, so it keeps the provider's prompt cache ([ADR-0076](../adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)). What does change it is [told in a message](#a-prompt-that-changes).
 - The closing line, whose wording the owner approved, asks for plain language as ISO 24495-1:2023 describes it, and says that the terminal draws `mermaid` diagrams. The user's own `session.output_instructions` takes its place in every prompt, an agent's too, and an empty one leaves it out (`S984`). That text counts as `core.output_instructions`, so it is not held to the budget of the base. It asks for no form of summary, which gave paragraphs where a table or a list says more.
 - The tool description, not the prompt, says what a named shell keeps.

@@ -51,7 +51,7 @@ fn a_copy_of_a_session_with_an_owner_is_refused_what_only_an_owner_answers() {
         scope: Scope::Names(vec!["ask".to_owned()]),
         no_tools: false,
         agent: Some(AgentPrompt {
-            verbatim: verbatim.map(str::to_owned),
+            verbatim: verbatim.map(|text| (text.to_owned(), None)),
             ..AgentPrompt::default()
         }),
     };

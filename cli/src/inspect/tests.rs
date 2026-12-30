@@ -285,7 +285,7 @@ fn a_command_index_shows_up_as_its_own_contribution() {
         .map(|size| size["id"].as_str().unwrap())
         .collect();
     assert_eq!(ids.first(), Some(&"core.base"), "{ids:?}");
-    assert_eq!(ids.last(), Some(&"core.index"), "{ids:?}");
+    assert_eq!(ids[1..], ["core.index", "core.environment"], "{ids:?}");
     assert_eq!(report["commands"][0]["name"], "job");
     assert_eq!(report["commands"][0]["summary"], "Background jobs");
 }

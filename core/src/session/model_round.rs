@@ -228,8 +228,12 @@ impl<'a> ModelRound<'a> {
         let logged = (messages_changed || !replayable)
             .then(|| logged_view(snapshot, Some(&policy_id)))
             .filter(|logged| !replayable || request.messages != *logged);
-        let (request, thinking_digest) = self.mark_thinking(request).await.map_err(unsent)?;
+        let (mut request, thinking_digest) = self.mark_thinking(request).await.map_err(unsent)?;
         self.session.check_thinking_switch(&request);
+        // Counted in the session's own prompt, so it says nothing of one a hook wrote.
+        if !request.cache_markers || request.system_prompt != self.session.prompt.text() {
+            request.shared_prompt = None;
+        }
         let request = Arc::new(request);
         let (messages_blob, tools_blob) = self
             .session
@@ -322,6 +326,12 @@ impl<'a> ModelRound<'a> {
         request.dialect = profile.dialect;
         request.max_output_tokens = profile.max_output_tokens;
         request.cache_ttl = profile.cache_ttl.filter(|_| request.cache_markers);
+        request.shared_prompt = self
+            .session
+            .prompt
+            .shared()
+            .filter(|_| request.cache_markers)
+            .and_then(|bytes| u64::try_from(bytes).ok());
         request.cache_key = (profile.cache_key || takes_cache_key(&self.session.settings.api))
             .then(|| self.session.cache_key());
         request
@@ -626,6 +636,7 @@ impl<'a> ModelRound<'a> {
             dialect: built.request.dialect,
             max_output_tokens: built.request.max_output_tokens,
             cache_ttl: built.request.cache_ttl,
+            shared_prompt: built.request.shared_prompt,
             cache_key: built.request.cache_key.clone(),
             thinking_digest: built.thinking_digest.clone(),
         };

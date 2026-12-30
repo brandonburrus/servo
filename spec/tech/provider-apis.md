@@ -124,7 +124,8 @@ dropping signatures there would fail the next request. Both keep all of their th
 - **Output limit**: `max_tokens` is required. It is `request.max_completion_tokens` if set, else
   the most the model allows as listed by the provider or the catalog, else 8,192. The number is
   chosen before encoding and recorded.
-- **Caching**: a breakpoint after the system prompt, the top-level `cache_control` that follows
+- **Caching**: a breakpoint after the system prompt, one inside it where `shared_prompt` says that
+  the part other folders share ends, the top-level `cache_control` that follows
   the end of the conversation, and one before the newest reply, where the previous request
   ended. The last is needed because a cache lookup reaches back only 20 blocks, and one turn can
   add more. `caching.ttl` is `5m` or `1h`.

@@ -1493,6 +1493,72 @@ async fn a_model_declared_as_marked_is_asked_with_markers_and_the_record_says_so
     assert_eq!(recorded_markers(&keeps), [true]);
 }
 
+/// How much of the prompt sessions in other folders send too goes with a marked request
+/// and into its record, unless a hook wrote another prompt.
+#[tokio::test]
+async fn a_marked_request_says_how_much_of_the_prompt_is_shared() {
+    async fn asked(mode: crate::config::CacheMode, rewrite: bool) -> (ModelRequest, Option<u64>) {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = marked_by(mode);
+        if rewrite {
+            set.hooks = vec![pointed(
+                "rewriter",
+                servo_agent_sdk::HookPoint::ModelRequest,
+                |event: &mut TestEvent<'_>| {
+                    let TestEvent::ModelRequest { request } = event else {
+                        panic!("asked at another point");
+                    };
+                    request.system_prompt.insert_str(0, "Be brief. ");
+                    Ok(TestOutcome::Continue)
+                },
+            )];
+        }
+        let env = PromptEnv::new("linux", "x86_64", "/src/repo");
+        let mut core = servo_agent_sdk::Registry::new("core");
+        core.prompt(crate::prompt::base());
+        let mut contributions = servo_agent_sdk::Contributions::default();
+        contributions.add(core);
+        let prompt = crate::prompt::render(&env, &contributions, &[], 10_000).await;
+        let mut session = Session::start(
+            set,
+            prompt,
+            provider.clone(),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        let recorded =
+            committed_of(&keeps, on_request)
+                .into_iter()
+                .find_map(|payload| match payload {
+                    servo_agent_sdk::EventPayload::ModelRequest { shared_prompt, .. } => {
+                        shared_prompt
+                    }
+                    _ => None,
+                });
+        (provider.asked()[0].clone(), recorded)
+    }
+
+    let (request, recorded) = asked(crate::config::CacheMode::Markers, false).await;
+    let at = request.shared_prompt.expect("the folder comes last");
+    assert_eq!(recorded, Some(at));
+    let at = usize::try_from(at).expect("a short prompt");
+    assert!(request.system_prompt[at..].starts_with("Environment:"));
+
+    for (mode, rewrite) in [
+        (crate::config::CacheMode::Prefix, false),
+        (crate::config::CacheMode::Markers, true),
+    ] {
+        let (request, recorded) = asked(mode, rewrite).await;
+        assert_eq!((request.shared_prompt, recorded), (None, None), "{mode:?}");
+    }
+}
+
 #[tokio::test]
 async fn the_prefix_and_none_modes_ask_without_markers() {
     for mode in [
@@ -8349,6 +8415,7 @@ fn a_new_encoder_version_is_a_cause_only_for_the_same_api() {
             1,
             "2026-12-09T10:00:00.000Z",
             CommittedPayload::ModelRequest {
+                shared_prompt: None,
                 cache_ttl: None,
                 cache_key: None,
                 max_output_tokens: None,

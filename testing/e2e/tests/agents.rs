@@ -1249,12 +1249,23 @@ fn an_agent_that_could_only_start_one_too_deep_is_refused() {
         says("done"),
     ]);
     let workspace = Workspace::new();
-    workspace.configure(&json!({"agents": {"max_depth": 1}}));
+    workspace.configure(&json!({
+        "agents": {"max_depth": 1},
+        "permissions": {"mode": "all"},
+        "providers": {"mock": {"caching": {"mode": "markers"}}},
+    }));
     workspace.succeeds(&mock, &["run", "greet me"]);
 
-    let copy = mock.requests_to("go deeper").pop().expect("a request");
-    assert!(offered(&copy).contains(&"agent".to_owned()));
-    let result = tool_result(&copy);
+    // The same bytes in the same parts, so it finds its parent's cache.
+    let copies = mock.requests_to("go deeper");
+    let parent = messages(&mock.requests()[0])[0].clone();
+    assert_eq!(parent["content"].as_array().map(Vec::len), Some(2));
+    for copy in &copies {
+        assert_eq!(messages(copy)[0], parent);
+    }
+    let copy = copies.last().expect("a request");
+    assert!(offered(copy).contains(&"agent".to_owned()));
+    let result = tool_result(copy);
     assert!(
         result.ends_with(
             "\nagent: this session is 1 below the top one and agents.max_depth is 1, so it \
