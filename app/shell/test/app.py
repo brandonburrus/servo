@@ -317,7 +317,7 @@ def main() -> None:
         project, kept = home / "work", home / "Library/Application Support/dev.getservo.mac"
         for it in (project, kept, home / ".servo"):
             it.mkdir(parents=True)
-        (home / ".servo/config.json").write_text(json.dumps({"sandbox": {"mode": "none"}, "permissions": {"mode": "ask"}}))
+        (home / ".servo/config.json").write_text(json.dumps({"sandbox": {"mode": "none"}, "permissions": {"mode": "all"}}))
         (kept / "workspaces.json").write_text(json.dumps({"roots": [str(project)]}))
         (kept / "look.json").write_text(json.dumps({"theme": theme}))
         script = home / "script.json"
